@@ -39825,7 +39825,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "url: an http or https address, height: points tall (default 320), as wide as it is offered; any other scheme shows a dashed note in place"
+                                    "text" : "url: an http or https address, height: points tall, as wide as it is offered; any other scheme shows a dashed note in place"
                                   }
                                 ],
                                 "component" : "Column",
@@ -39924,12 +39924,254 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "url: an http or https address, height: points tall (default 320), as wide as it is offered; any other scheme shows a dashed note in place"
+                                "text" : "url: an http or https address, height: points tall, as wide as it is offered; any other scheme shows a dashed note in place"
                               },
                               {
                                 "component" : "WebView",
                                 "height" : 220,
                                 "url" : "https:\/\/example.com"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "No height: the WebView takes the height the rest of the pane leaves, as a frame-less Table does, so controls above or below it stay put. Here a Column 220 points tall holds a line of text and a WebView with no height, which takes the rest"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "controls above the page"
+                                      },
+                                      {
+                                        "component" : "WebView",
+                                        "url" : "https:\/\/example.com"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "height" : 220
+                                        }
+                                      }
+                                    ],
+                                    "spacing" : 4
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "No height: the WebView takes the height the rest of the pane leaves, as a frame-less Table does, so controls above or below it stay put. Here a Column 220 points tall holds a line of text and a WebView with no height, which takes the rest"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "controls above the page"
+                                  },
+                                  {
+                                    "component" : "WebView",
+                                    "url" : "https:\/\/example.com"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "height" : 220
+                                    }
+                                  }
+                                ],
+                                "spacing" : 4
                               }
                             ],
                             "component" : "Column",

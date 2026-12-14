@@ -596,6 +596,21 @@ enum PluginCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Print what an agent needs to use one plugin: each of its panes with what it is for, and
+    /// each action an agent may call with what it does and takes. Starts the plugin's backend
+    /// when an action needs it. Open a pane with `wheel pane kind <pane> plugin --plugin <id>
+    /// --plugin-pane <pane id>`; call an action with `wheel plugin action "$WHEEL_PANE" <id>.<name>
+    /// --args-file <file>`.
+    Describe {
+        /// The plugin's id.
+        plugin: String,
+        /// The space the plugin is resolved in; the space of the calling pane, else none.
+        #[arg(long)]
+        space: Option<String>,
+        /// Print the record as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print a plugin backend's log: its stderr (and stdout over a unix socket) and its `log`
     /// messages.
     Logs {
@@ -1440,7 +1455,11 @@ enum PaneCommand {
     /// `width`, `height`, `elements` `[{id, role, label, frame, offscreen, checked, value}]` and the
     /// page's visible `text`. An id is `<snapshot>:<k>`; the act commands refuse one from an
     /// older snapshot with `stale_snapshot`. `--shot <path>` also writes the pane's PNG. Reads the
-    /// main frame only; a cross-origin or nested iframe's controls are not listed.
+    /// main frame only; a cross-origin or nested iframe's controls are not listed. A plugin pane
+    /// answers with the controls its view holds, in reading order: `revision`, `elements`
+    /// `[{id, role, label, press, set, value or checked, disabled}]` and the view's `text`; a
+    /// plugin control's id is its path in the view, the same while the control stays in it, and
+    /// an id the view no longer holds is refused with `unknown_element`.
     Observe {
         pane: String,
         /// Also write the pane's picture to this absolute path.
@@ -1449,19 +1468,26 @@ enum PaneCommand {
     },
     /// Click an element of the latest `observe`: the Mac's mouse events at the middle of its
     /// visible part, which the page sees as the person's click. Prints `{element, action, detail}`.
+    /// On a plugin pane a click presses the control as its button would, or flips a CheckBox or
+    /// Toggle, and prints `{element, action}`; a control with no press action is refused with
+    /// `not_clickable`, a disabled one with `disabled`.
     Click {
         pane: String,
         /// An element id from the latest observe, `<snapshot>:<k>`.
         element: String,
     },
     /// Focus an element of the latest `observe` and type text into it, one key event per character.
+    /// On a plugin pane the text is added to a TextField's value; any other control is refused
+    /// with `not_typable`.
     Type {
         pane: String,
         element: String,
         text: String,
     },
     /// Focus an element of the latest `observe`, select what it holds and type text over it (an
-    /// empty text clears it).
+    /// empty text clears it). On a plugin pane it writes the value of a control that holds one
+    /// (a TextField's text, a Slider's or Stepper's number, a CheckBox's `true` or `false`, a
+    /// picker's choice); a control that holds none is refused with `not_settable`.
     Set {
         pane: String,
         element: String,
@@ -1469,7 +1495,8 @@ enum PaneCommand {
     },
     /// Press a key in a browser pane: `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, `Up`, `Down`,
     /// `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Space` or one character, with `cmd+`,
-    /// `ctrl+`, `alt+` or `shift+` in front. With `--element` the element takes focus first.
+    /// `ctrl+`, `alt+` or `shift+` in front. With `--element` the element takes focus first. A
+    /// plugin pane takes no key: it is refused, and `click`, `set` and `type` act on its controls.
     Key {
         pane: String,
         key: String,
@@ -1478,6 +1505,7 @@ enum PaneCommand {
     },
     /// Scroll a browser pane's page, or with `--element` the nearest scrollable parent of an
     /// element of the latest `observe`, by `dx,dy` CSS pixels (positive scrolls right and down).
+    /// A plugin pane scrolls its view by `dy` points.
     Scroll {
         pane: String,
         /// `dx,dy`, for example `0,600`.
@@ -5702,6 +5730,34 @@ fn print_changed(key: &str, all: &[SettingInfo], json: bool) -> Result<(), Fail>
     Ok(())
 }
 
+/// Print one plugin's panes and agent actions with their text.
+async fn plugin_help(conn: &mut Conn, plugin: String, space: Option<String>, json: bool) -> Result<(), Fail> {
+    let req = conn.req();
+    let ServerMsg::PluginHelp { help, .. } = conn
+        .call(ClientMsg::PluginHelp { req: Some(req), plugin, space, pane: calling_pane(), dir: None }, req)
+        .await?
+    else {
+        return Err(Fail::Other("unexpected reply to plugin_help".into()));
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&help).map_err(other)?);
+        return Ok(());
+    }
+    println!("{}", help.id);
+    // A text may span lines; indent the rest so none reads as a plugin of its own.
+    let indent = |text: &str| text.trim().replace('\n', "\n    ");
+    for pane in &help.panes {
+        println!("  pane {}: {}", pane.id, indent(pane.description.as_deref().unwrap_or(&pane.title)));
+    }
+    for action in &help.actions {
+        println!("  action {}.{}: {}", help.id, action.name, indent(action.help.as_deref().unwrap_or("(no help text)")));
+    }
+    if let Some(why) = &help.backend_error {
+        println!("  backend did not start, so the action texts are missing: {}", indent(why));
+    }
+    Ok(())
+}
+
 /// Print the plugin packages a space can use, each with its panes.
 async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result<(), Fail> {
     let req = conn.req();
@@ -8080,6 +8136,10 @@ async fn run() -> ExitCode {
             Command::Plugin(PluginCommand::Ls { space, json }) => {
                 let space = default_space(&mut conn, space).await?;
                 plugin_ls(&mut conn, space, json).await
+            }
+            Command::Plugin(PluginCommand::Describe { plugin, space, json }) => {
+                let space = default_space(&mut conn, space).await?;
+                plugin_help(&mut conn, plugin, space, json).await
             }
             Command::Plugin(PluginCommand::Logs { plugin, space, tail }) => {
                 let space = default_space(&mut conn, space).await?;

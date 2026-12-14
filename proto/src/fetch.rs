@@ -146,6 +146,46 @@ where
 /// How long one request may take, connecting included.
 const DEADLINE: Duration = Duration::from_secs(60);
 
+/// Blocking requests this process has open at once. Each opens its own connection, and wheeld
+/// refuses a peer's connections past `MAX_PER_PEER` (16, daemon/src/remote.rs), which the socket,
+/// video ranges and other windows also use; a page of thumbnails asked together went past it and
+/// the refused ones failed with `tls handshake eof`. A request over the cap waits for a place.
+const MAX_IN_FLIGHT: usize = 8;
+
+static IN_FLIGHT: Gate = Gate::new(MAX_IN_FLIGHT);
+
+/// A counting gate: `enter` blocks while `cap` places are held.
+struct Gate {
+    cap: usize,
+    held: std::sync::Mutex<usize>,
+    freed: std::sync::Condvar,
+}
+
+/// One place in a [`Gate`], given back on drop.
+struct Place<'a>(&'a Gate);
+
+impl Gate {
+    const fn new(cap: usize) -> Self {
+        Gate { cap, held: std::sync::Mutex::new(0), freed: std::sync::Condvar::new() }
+    }
+
+    fn enter(&self) -> Place<'_> {
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        while *held >= self.cap {
+            held = self.freed.wait(held).unwrap_or_else(|e| e.into_inner());
+        }
+        *held += 1;
+        Place(self)
+    }
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        *self.0.held.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
 /// [`get`] for a caller with no async runtime, to the wheeld whose socket is at `socket_url`
 /// (`ws://host:port/ws…`, or `wss://…` secured by `tls`). Blocks until answered.
 pub fn get_blocking(
@@ -195,6 +235,8 @@ fn blocking<T>(
         _ => format!("{authority}:{}", if secure { 443 } else { 80 }),
     };
     let host = with_port.rsplit_once(':').map_or("", |(host, _)| host).trim_matches(['[', ']']).to_owned();
+    // Waiting for a place is outside DEADLINE: the 60 s count from the connect.
+    let _place = IN_FLIGHT.enter();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -217,4 +259,29 @@ fn blocking<T>(
         .await
         .map_err(|_| format!("wheeld at {with_port} did not answer in {}s", DEADLINE.as_secs()))?
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Gate;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn gate_never_holds_more_than_its_cap() {
+        let gate = Gate::new(3);
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..24 {
+                s.spawn(|| {
+                    let _place = gate.enter();
+                    let held = now.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(held, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 3);
+        assert_eq!(*gate.held.lock().unwrap(), 0);
+    }
 }

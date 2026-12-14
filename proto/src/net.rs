@@ -17,9 +17,9 @@ pub const KEEPALIVE_MISSES: libc::c_int = 3;
 /// Turn on TCP keepalive for `tcp` with the times above.
 pub fn keep_alive(tcp: &impl AsRawFd) -> std::io::Result<()> {
     let fd = tcp.as_raw_fd();
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     let idle = libc::TCP_KEEPALIVE;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     let idle = libc::TCP_KEEPIDLE;
     for (level, name, value) in [
         (libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1),

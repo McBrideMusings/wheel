@@ -15,7 +15,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use wheel_proto::{
-    BackendInfo, BackendState, BackendTransport, PluginInfo, PluginPaneInfo, PluginScope, PluginViewInfo,
+    AgentActionHelp, BackendInfo, BackendState, BackendTransport, PluginHelp, PluginInfo, PluginPaneInfo, PluginScope, PluginViewInfo,
     ServerMsg, ViewInfo,
 };
 
@@ -166,6 +166,7 @@ struct RawPane {
     reads: Vec<String>,
     #[serde(default)]
     actions: Vec<String>,
+    description: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -323,6 +324,7 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
             script: pane.script,
             reads: pane.reads,
             actions: pane.actions,
+            description: pane.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty()),
         });
     }
     let views = parse_views(raw.view)?;
@@ -515,6 +517,7 @@ pub(crate) fn find_entry(package: &Package, view: bool, id: &str) -> Result<Plug
         script: v.script.clone(),
         reads: v.reads.clone(),
         actions: v.actions.clone(),
+        description: None,
     })
 }
 
@@ -873,19 +876,64 @@ impl AppState {
             .map_or_else(|| PathBuf::from("plugins"), |p| p.join("plugins"))
     }
 
-    /// Every package a space can use, and every `[[external_backend]]` it can read. A package
-    /// whose id an external backend has reports that backend in place of its own `[backend]`; an
-    /// external backend with no package of its id is listed by itself, with its `wheel.toml` as
-    /// its folder and no panes.
-    pub fn plugin_ls(&self, space: Option<&str>, pane: Option<&str>, dir: Option<&str>) -> Result<Vec<PluginInfo>, String> {
-        let cwd = match (dir, space, pane) {
+    /// The project folder a plugin lookup is for: `dir`, else `pane`'s project, else `space`'s.
+    fn plugin_lookup_dir(&self, space: Option<&str>, pane: Option<&str>, dir: Option<&str>) -> Result<Option<String>, String> {
+        Ok(match (dir, space, pane) {
             (Some(dir), _, _) => Some(crate::spaces::project_root(&crate::dirs::expand_home(dir))),
             (None, None, Some(pane)) => Some(self.pane_project(pane)?),
             (None, space, _) => match self.settings_space(space)? {
                 Some((id, cwd)) => Some(self.project_of(&id, pane, cwd)?),
                 None => None,
             },
-        };
+        })
+    }
+
+    /// What an agent needs to use plugin `plugin`: its panes with their descriptions, and each
+    /// action its `[agent] actions` grant with the help its backend sent in `initialize`. A package
+    /// that grants actions has its backend started when it is not running, as `plugin_action`
+    /// starts it.
+    pub async fn plugin_help(
+        &self,
+        plugin: &str,
+        space: Option<String>,
+        pane: Option<String>,
+        dir: Option<String>,
+    ) -> Result<PluginHelp, String> {
+        let state = self.me.upgrade().ok_or("wheeld is stopping")?;
+        let id = plugin.to_string();
+        let (cwd, info) = tokio::task::spawn_blocking(move || {
+            let cwd = state.plugin_lookup_dir(space.as_deref(), pane.as_deref(), dir.as_deref())?;
+            let packages = discover(cwd.as_deref(), &state.machine_plugins());
+            resolve(&packages, &id).map(|p| (cwd, p.info.clone()))
+        })
+        .await
+        .map_err(|e| format!("plugin lookup failed: {e}"))??;
+        let mut said = BTreeMap::new();
+        let mut backend_error = None;
+        if !info.agent_actions.is_empty() {
+            let started = async {
+                let source = self.backend_source(cwd.as_deref(), plugin).await?;
+                self.backends.ensure(self, &source, cwd.as_deref().unwrap_or("")).await
+            };
+            match started.await {
+                Ok(backend) => said = backend.help(),
+                Err(why) => backend_error = Some(why),
+            }
+        }
+        let actions = info
+            .agent_actions
+            .iter()
+            .map(|name| AgentActionHelp { name: name.clone(), help: said.get(name).cloned() })
+            .collect();
+        Ok(PluginHelp { id: info.id, panes: info.panes, actions, backend_error })
+    }
+
+    /// Every package a space can use, and every `[[external_backend]]` it can read. A package
+    /// whose id an external backend has reports that backend in place of its own `[backend]`; an
+    /// external backend with no package of its id is listed by itself, with its `wheel.toml` as
+    /// its folder and no panes.
+    pub fn plugin_ls(&self, space: Option<&str>, pane: Option<&str>, dir: Option<&str>) -> Result<Vec<PluginInfo>, String> {
+        let cwd = self.plugin_lookup_dir(space, pane, dir)?;
         let externals = crate::external_backends::resolve(&self.machine_file, cwd.as_deref());
         let mut out: Vec<PluginInfo> = discover(cwd.as_deref(), &self.machine_plugins())
             .into_iter()
@@ -1371,6 +1419,16 @@ actions = ["go"]
         }
         let ok = "[plugin]\nid=\"x\"\nversion=\"1\"\n[[pane]]\nid=\"p\"\ntitle=\"P\"\nscript=\"ui/main.luau\"\n";
         assert!(parse_manifest(ok).is_ok());
+    }
+
+    #[test]
+    fn a_pane_description_is_read_and_a_blank_one_is_none() {
+        let head = "[plugin]\nid=\"x\"\nversion=\"1\"\n";
+        let pane = |extra: &str| format!("{head}[[pane]]\nid=\"p\"\ntitle=\"P\"\nscript=\"p.luau\"\n{extra}");
+        let m = parse_manifest(&pane("description=\" Shows a picture. \"\n")).unwrap();
+        assert_eq!(m.panes[0].description.as_deref(), Some("Shows a picture."));
+        assert_eq!(parse_manifest(&pane("description=\" \"\n")).unwrap().panes[0].description, None);
+        assert_eq!(parse_manifest(&pane("")).unwrap().panes[0].description, None);
     }
 
     #[test]

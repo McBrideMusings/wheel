@@ -47,7 +47,7 @@ pub const DEFAULT_INSTANCE: &str = "wheel";
 /// The protocol this build speaks, which `status` reports as `protocol` (1 when absent): a label
 /// for logs and reports. No client decides anything from it; what a client may send is the
 /// server's `ops`, and whether it can connect is `compat` (ADR-0050).
-pub const PROTOCOL_VERSION: u32 = 55;
+pub const PROTOCOL_VERSION: u32 = 56;
 
 /// The largest file `PUT /uploads/<pane>/<name>` takes (protocol 3): 100 MB.
 pub const UPLOAD_MAX_BYTES: u64 = 100 << 20;
@@ -366,6 +366,10 @@ pub struct BackendInfo {
     pub feeds: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<String>,
+    /// What its `initialize` reply said each action does and takes, by action name: the text an
+    /// agent reads before calling it. An action it says nothing about has no entry.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub help: std::collections::BTreeMap<String, String>,
     /// The video streams its `initialize` reply named (ADR-0053), by their own names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub streams: Vec<String>,
@@ -388,6 +392,30 @@ pub struct PluginPaneInfo {
     pub reads: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<String>,
+    /// What the pane is for, in a sentence: the text an agent reads to pick it. Optional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// An action an agent pane may invoke and what its backend says it does and takes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentActionHelp {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+}
+
+/// What an agent needs to use one plugin: its panes and the actions it may invoke, each with its
+/// text. The reply to `plugin_help`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PluginHelp {
+    pub id: String,
+    pub panes: Vec<PluginPaneInfo>,
+    pub actions: Vec<AgentActionHelp>,
+    /// Why the backend did not start, when it granted actions and could not be asked for their
+    /// text: the panes and action names above still come from the manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_error: Option<String>,
 }
 
 /// One `[[view]]` of a plugin's manifest: a full-screen view (ADR-0064), run as a pane script is.
@@ -2036,6 +2064,22 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dir: Option<String>,
     },
+    /// What an agent needs to use plugin `plugin`: its panes with their descriptions and the
+    /// actions its `[agent] actions` grant, each with the help its backend sent in `initialize`.
+    /// The package resolves as `plugin_ls` resolves it (`dir`, else `pane`, else `space`); a
+    /// package that grants actions has its backend started if it is not running. Replies
+    /// `plugin_help`. `PROTOCOL_VERSION` 56.
+    PluginHelp {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        plugin: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
+    },
     /// The script the plugin pane or agent pane `pane` shows, read off disk now. Replies `plugin_source`.
     /// `pane` may be a view's address ([`ViewInfo::address`]) in place of a pane id, here and in
     /// `feed_subscribe`, `feed_unsubscribe`, `plugin_action`, `plugin_stream` and `plugin_embed`,
@@ -3021,6 +3065,8 @@ pub enum ServerMsg {
     /// Every plugin package, in reply to `plugin_ls`, ordered project, machine, built-in: the
     /// order an id resolves in, so the first record carrying an id is the one a pane runs.
     Plugins { req: u64, plugins: Vec<PluginInfo> },
+    /// One plugin's panes and agent actions with their text, in reply to `plugin_help`.
+    PluginHelp { req: u64, help: PluginHelp },
     /// A plugin pane's script: the reply to `plugin_source` (with its `req`), and sent unasked to
     /// every connection whenever the script file of a plugin pane some space shows changes on
     /// disk (`req` absent), a view's script whenever it changes too (with `pane` its address and
@@ -3499,6 +3545,7 @@ impl ServerMsg {
             | ServerMsg::Artifact { req, .. }
             | ServerMsg::Artifacts { req, .. }
             | ServerMsg::Plugins { req, .. }
+            | ServerMsg::PluginHelp { req, .. }
             | ServerMsg::PluginLogs { req, .. }
             | ServerMsg::PluginAction { req, .. }
             | ServerMsg::PluginEmbed { req, .. }

@@ -60,6 +60,9 @@ def main() -> None:
         except subprocess.CalledProcessError:
             print(f"left out {plugin['id']}: {folder} is in no git checkout", file=sys.stderr)
             continue
+        # A manifest that does not load lists no backend, and the copy would delete the host's program.
+        if plugin.get("error"):
+            sys.exit(f"plugin {plugin['id']} does not load: {plugin['error']}")
         repo, rel = top.name, folder.relative_to(top)
         home = repo if rel == Path(".") else f"{repo}/{rel.as_posix()}"
         for f in git(top, "ls-files", "-z", "--", str(rel)).split("\0"):

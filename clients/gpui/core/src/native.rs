@@ -124,9 +124,11 @@ pub enum Embedded {
     /// it to the backend; `fills` crops the picture to fill the slot; `gain` is the audio's, 0 to 1.
     /// `relay` is set when wheeld runs on another machine, whose socket this one cannot open.
     Stream { stream: String, socket: Option<String>, error: Option<String>, input: bool, fills: bool, gain: f32, relay: Option<Relay> },
-    /// A video with player controls: `url` is an http or https address, or with `media` the path
-    /// of a file on that wheeld's machine.
-    Video { url: String, media: Option<Media> },
+    /// A video: `url` is an http or https address, or with `media` the path of a file on that
+    /// wheeld's machine. `controls` draws the player's own controls over the picture; `playing`
+    /// plays or pauses it and `seek` moves it to that second, each when its value changes (None
+    /// leaves it to the person).
+    Video { url: String, media: Option<Media>, controls: bool, playing: Option<bool>, seek: Option<f64> },
     /// A Files pane's file in Quick Look: `path` is a file on this Mac (a remote file's cached
     /// copy), and a new `version` shows it again.
     QuickLook { path: String, version: Option<String> },
@@ -533,6 +535,10 @@ pub enum BrowserEvent {
     EmbedSize { pane: String, height: f32 },
     /// `pane`'s page finished loading.
     Loaded { pane: String },
+    /// Video embed `pane` is at `time` of `duration` seconds (None until it is known) and is
+    /// `playing` or not: raised when it is ready, about 4 times a second while it plays, and when
+    /// it starts, stops or jumps.
+    Playback { pane: String, time: f64, duration: Option<f64>, playing: bool },
 }
 /// The answer to `render_pane` or `inspect_pane` `id`: a PNG or a movie, as bytes.
 #[derive(Debug)]

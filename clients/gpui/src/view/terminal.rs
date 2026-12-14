@@ -660,7 +660,7 @@ impl Client {
             .child(paint);
         let key = format!("term:{id}");
         let over = self.file_drag.as_ref().is_some_and(|(k, _)| *k == key);
-        composer::drop_target(Some(&key), over, |client, key, paths| {
+        composer::drop_target(Some(&key), over, |client, key, paths, _| {
             if let Some(pane) = key.strip_prefix("term:") {
                 client.term_drop(pane, paths);
             }

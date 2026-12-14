@@ -26,6 +26,12 @@ struct FillTests {
         #expect(!pane(#"ui.VideoStream{ stream = "p.s", height = 200 }"#).fillsPane)
     }
 
+    @Test func aWebViewWithNoHeightFillsThePaneBesideControls() {
+        #expect(pane(#"ui.Column{ ui.Text("controls"), ui.WebView{ url = "https://example.com" } }"#).fillsPane)
+        #expect(!pane(#"ui.Column{ ui.Text("controls"), ui.WebView{ url = "https://example.com", height = 320 } }"#).fillsPane)
+        #expect(!pane(#"ui.WebView{ artifact = "a", height = "content" }"#).fillsPane)
+    }
+
     @Test func aFrameWithInfiniteMaxHeightFillsThePane() {
         #expect(pane(#"ui.Column{ ui.Text("No stream"), modifiers = { { frame = { maxWidth = "infinity", maxHeight = "infinity", alignment = "center" } } } }"#).fillsPane)
         #expect(pane(#"ui.ZStack{ ui.Column{ ui.Text("a"), modifiers = { { frame = { maxHeight = "infinity" } } } } }"#).fillsPane)

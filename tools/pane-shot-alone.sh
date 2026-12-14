@@ -1,10 +1,10 @@
 #!/bin/bash
-# Check `wheel pane shot` of panes no window draws. A throwaway wheeld holds two spaces: A, the one
+# Check `wheel pane shot` of panes no window draws. A throwaway wheeld holds three spaces: A, the one
 # the hidden GPUI app's window shows, with a terminal; B, which no window shows, with a project
 # plugin pane (whose two WebViews never open a page: a missing artifact and a refused address), a
 # plugin pane whose WebView shows a local http page, an artifact web pane, a browser
 # pane on a local page, an agent pane (the fake agent), a popped-out terminal and a terminal moved
-# to the tray. The check
+# to the tray; C, which no window shows either, with one plugin pane whose WebView has no height. The check
 #   1. shoots A's terminal (the window's own drawing) and each pane of B (drawn alone in a window
 #      nobody sees), and reads each PNG's size;
 #   2. confirms `wheel client ls` and the terminals' sizes in `wheel status --json` are the same
@@ -16,7 +16,10 @@
 #      its own page;
 #   5. counts the WebView plugin pane's colours: the page's background (0,192,128) must fill part
 #      of the shot, and the canvas a requestAnimationFrame paints (192,0,128) must show, so the page
-#      drawn alone loaded, ran its script and was drawn into the shot.
+#      drawn alone loaded, ran its script and was drawn into the shot;
+#   6. shoots space C's one pane, a plugin pane whose Column holds a line of text above a WebView
+#      with no `height` on a page of one colour (0,128,192): that colour must run from under the
+#      text to the pane's bottom edge, over three quarters of a pane more than 500 points tall.
 # SHOTS=<dir> keeps the PNGs.
 #
 #   tools/pane-shot-alone.sh [path to a Wheel*.app holding Contents/MacOS/Wheel]
@@ -50,7 +53,7 @@ printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" > "$T/machine.toml"
 # B's folder is its own project, whatever wheel.toml a folder above it holds.
 : > "$T/b/wheel.toml"
 printf '<!doctype html><title>browser page</title><h1>ALONE BROWSER MARKER</h1><p>a file page in a browser pane no window shows</p>\n' > "$T/b/page.html"
-printf '[plugin]\nid = "alone"\nversion = "0.1.0"\n\n[[pane]]\nid = "main"\ntitle = "Alone"\nscript = "panes/main.luau"\n\n[[pane]]\nid = "web"\ntitle = "Alone web"\nscript = "panes/web.luau"\n' > "$T/b/.wheel/plugins/alone/wheel-plugin.toml"
+printf '[plugin]\nid = "alone"\nversion = "0.1.0"\n\n[[pane]]\nid = "main"\ntitle = "Alone"\nscript = "panes/main.luau"\n\n[[pane]]\nid = "web"\ntitle = "Alone web"\nscript = "panes/web.luau"\n\n[[pane]]\nid = "fill"\ntitle = "Alone fill"\nscript = "panes/fill.luau"\n' > "$T/b/.wheel/plugins/alone/wheel-plugin.toml"
 printf 'return { init = function() return {} end, update = function() end, view = function() return ui.WebView({ url = "http://127.0.0.1:%s/", height = 400, modifiers = { { frame = { maxWidth = "infinity" } } } }) end }\n' "$PAGE_PORT" > "$T/b/.wheel/plugins/alone/panes/web.luau"
 # One colour fills the page; a canvas a requestAnimationFrame paints covers its left half.
 cat > "$T/site/index.html" <<'HTML'
@@ -59,6 +62,8 @@ cat > "$T/site/index.html" <<'HTML'
 <canvas id="c" width="64" height="64"></canvas>
 <script>requestAnimationFrame(() => { const g = document.getElementById("c").getContext("2d"); g.fillStyle = "rgb(192, 0, 128)"; g.fillRect(0, 0, 64, 64); });</script>
 HTML
+printf '<!doctype html><title>fill</title><style>html, body { margin: 0; height: 100%%; background: rgb(0, 128, 192); }</style>\n' > "$T/site/fill.html"
+printf 'return { init = function() return {} end, update = function() end, view = function() return ui.Column({ ui.Text("FILL CONTROL"), ui.WebView({ url = "http://127.0.0.1:%s/fill.html" }) }) end }\n' "$PAGE_PORT" > "$T/b/.wheel/plugins/alone/panes/fill.luau"
 python3 -m http.server "$PAGE_PORT" --bind 127.0.0.1 --directory "$T/site" > "$T/site.out" 2>&1 &
 PIDS+=($!)
 printf 'return { init = function() return {} end, update = function() end, view = function() return ui.Column({ ui.Row({ ui.WebView({ artifact = "no-such-artifact", height = 40 }), ui.WebView({ url = "http://127.0.0.1:1/", height = 40 }) }), ui.Text("ALONE PLUGIN MARKER"), ui.Text("drawn with no window on its space") }) end }\n' > "$T/b/.wheel/plugins/alone/panes/main.luau"
@@ -74,6 +79,7 @@ w() { env -u WHEEL_SPACE -u WHEEL_PANE "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" 
 
 SPACE_A=$(w space new --dir "$T/a")
 SPACE_B=$(w space new --dir "$T/b")
+SPACE_C=$(w space new --dir "$T/b")
 TERM_A=$(w pane ls | awk -v s="$SPACE_A" '$1 == s {print $2; exit}')
 PLUGIN_B=$(w pane ls | awk -v s="$SPACE_B" '$1 == s {print $2; exit}')
 w pane kind "$TERM_A" terminal > /dev/null
@@ -88,6 +94,8 @@ BROWSER_B=$(w pane split "$WEB_B" right)
 w pane kind "$BROWSER_B" browser --page "file://$T/b/page.html" > /dev/null
 WEBVIEW_B=$(w pane split "$PLUGIN_B" down)
 w pane kind "$WEBVIEW_B" plugin --plugin alone --plugin-pane web > /dev/null
+FILL_C=$(w pane ls | awk -v s="$SPACE_C" '$1 == s {print $2; exit}')
+w pane kind "$FILL_C" plugin --plugin alone --plugin-pane fill > /dev/null
 AGENT_B=$(w pane split "$BROWSER_B" down)
 w pane start "$AGENT_B" agent --agent claude > "$T/start.txt" 2>&1
 POP_B=$(w pane split "$AGENT_B" right)
@@ -97,7 +105,7 @@ w pane background "$TRAY_B" > /dev/null
 w term send "$TRAY_B" 'echo tray-$((6*7))' --enter > /dev/null 2>&1 || true
 w term send "$POP_B" 'echo popped-$((6*7))' --enter > /dev/null 2>&1 || true
 w term send "$TERM_A" 'echo shown-$((6*7))' --enter > /dev/null 2>&1 || true
-echo "space A $SPACE_A: terminal $TERM_A; space B $SPACE_B: plugin $PLUGIN_B, plugin with a WebView $WEBVIEW_B, tray terminal $TRAY_B, web $WEB_B, browser $BROWSER_B, agent $AGENT_B, popped terminal $POP_B"
+echo "space C $SPACE_C: plugin with a filling WebView $FILL_C; space A $SPACE_A: terminal $TERM_A; space B $SPACE_B: plugin $PLUGIN_B, plugin with a WebView $WEBVIEW_B, tray terminal $TRAY_B, web $WEB_B, browser $BROWSER_B, agent $AGENT_B, popped terminal $POP_B"
 w pane ls
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
@@ -149,6 +157,7 @@ shoot "$WEB_B" unshown-web
 shoot "$BROWSER_B" unshown-browser
 shoot "$AGENT_B" unshown-agent
 shoot "$POP_B" popped-terminal
+shoot "$FILL_C" unshown-plugin-fill
 
 AFTER_VIEWS=$(views)
 AFTER_SIZES=$(sizes)
@@ -157,7 +166,7 @@ echo "terms after:"; echo "$AFTER_SIZES"
 [ "$BEFORE_VIEWS" = "$AFTER_VIEWS" ] && pass "2 wheel client ls lists the same windows and views before and after" || fail "2 the views changed"
 [ "$BEFORE_SIZES" = "$AFTER_SIZES" ] && pass "2 no terminal changed size" || fail "2 a terminal changed size"
 curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["log"]))' > "$T/client.log"
-for pane in "$PLUGIN_B" "$WEBVIEW_B" "$TRAY_B" "$WEB_B" "$BROWSER_B" "$AGENT_B" "$POP_B"; do
+for pane in "$PLUGIN_B" "$WEBVIEW_B" "$FILL_C" "$TRAY_B" "$WEB_B" "$BROWSER_B" "$AGENT_B" "$POP_B"; do
   grep -q "pane $pane: shot .* drawn alone, " "$T/client.log" && pass "2 the app drew $pane alone" || fail "2 the app log has no 'pane $pane: shot … drawn alone'"
   grep -q "pane $pane: drawn alone while still waiting" "$T/client.log" && fail "2 $pane did not finish loading: $(grep "pane $pane: drawn alone while" "$T/client.log")" || pass "2 $pane loaded before it was drawn"
 done
@@ -201,6 +210,27 @@ if [ -f "$SHOTS/unshown-plugin-webview.png" ]; then
   grep -q '"GET / ' "$T/site.out" && pass "5 the WebView fetched its page" || fail "5 the page server logged no GET /"
 else
   fail "5 no WebView shot to read"
+fi
+
+# 6. A WebView with no height takes the height the Column leaves it: its page's colour runs from
+# under the text to the pane's bottom edge, over three quarters of a pane more than 500 points tall.
+if [ -f "$SHOTS/unshown-plugin-fill.png" ]; then
+  read -r _ _ FIRST LAST _ HEIGHT _ WIDTH <<< "$(python3 "$ROOT/tools/png-colours.py" --rows "$SHOTS/unshown-plugin-fill.png" 0,128,192)"
+  PANE=$(grep -o "pane $FILL_C: shot [0-9]* drawn alone at [0-9.]*x[0-9.]*" "$T/client.log" | tail -n 1 | awk '{print $NF}')
+  echo "fill shot: ${WIDTH}x${HEIGHT} px, page colour on rows $FIRST..$LAST, pane ${PANE:-?} points"
+  python3 - "$FIRST" "$LAST" "$HEIGHT" "$WIDTH" "${PANE:-0x0}" <<'PY'
+import sys
+first, last, height, width = (int(v) for v in sys.argv[1:5])
+pane_h = float(sys.argv[5].split("x")[1])
+# The shot is the page's body, under the pane's title row: in a pane over 500 points tall, a
+# 320-point band covers well under three quarters of it.
+span = (last - first + 1) / height if first >= 0 else 0
+print("page colour on %.0f%% of the shot's rows, %d px from its bottom edge; pane %.0f points tall" % (100 * span, height - 1 - last, pane_h))
+sys.exit(0 if pane_h > 500 and span > 0.75 and height - 1 - last < 0.06 * height else 1)
+PY
+  [ $? -eq 0 ] && pass "6 the WebView with no height fills the pane below the text" || fail "6 the WebView with no height does not fill the pane"
+else
+  fail "6 no fill shot to read"
 fi
 
 msg=$(w pane shot p999 "$SHOTS/p999.png" 2>&1) && fail "3 p999 was shot" || { echo "$msg" | grep -q "no pane p999" && pass "3 p999: $msg" || fail "3 p999: $msg"; }

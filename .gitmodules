@@ -1,0 +1,4 @@
+[submodule "clients/gpui/vendor/gpui-glass"]
+	path = clients/gpui/vendor/gpui-glass
+	url = ssh://git@forgejo/pierce/gpui-glass.git
+	branch = wheel

@@ -97,6 +97,17 @@ impl ViewNode {
         self.draft.as_ref().or_else(|| self.props.get("value"))
     }
 
+    /// Whether the component itself takes the height its stack offers: a Table, a vertical List,
+    /// or a `WebView` or `VideoStream` with no `height`.
+    pub fn takes_height_itself(&self) -> bool {
+        match self.component.as_str() {
+            "Table" => true,
+            "List" => self.string("direction") != Some("horizontal"),
+            "WebView" | "VideoStream" => !self.props.contains_key("height"),
+            _ => false,
+        }
+    }
+
     pub fn string(&self, key: &str) -> Option<&str> {
         self.props.get(key).and_then(Json::as_str)
     }
@@ -139,8 +150,8 @@ pub struct ViewTree {
     root: Option<Ref>,
     /// The Modals with `presented` set, drawn over the pane.
     modals: Vec<Ref>,
-    /// Whether the view takes the pane's height itself (a frame-less Table, vertical List or
-    /// height-less VideoStream), so the pane has no scroll view.
+    /// Whether the view takes the pane's height itself (a frame-less Table or vertical List, or a
+    /// height-less WebView or VideoStream), so the pane has no scroll view.
     fills_pane: bool,
     /// The node a check holds a pointer on.
     pub hover_held: Option<String>,
@@ -412,17 +423,14 @@ impl ViewTree {
         if frames.iter().any(|f| f.get("maxHeight").and_then(Json::as_str) == Some("infinity")) {
             return true;
         }
-        let scrolls = n.component == "Table"
-            || (n.component == "List" && n.string("direction") != Some("horizontal"))
-            || (n.component == "VideoStream" && !n.props.contains_key("height"));
-        if scrolls && frames.is_empty() {
+        if n.takes_height_itself() && frames.is_empty() {
             return true;
         }
         n.parts().iter().filter_map(|id| self.nodes.get(*id)).any(|c| self.fills(c))
     }
 
     /// Whether node `n`'s content takes the height its stack offers, its own frames aside, as
-    /// SwiftUI lays it out: a vertical List, a Table, a VideoStream with no height, or a node
+    /// SwiftUI lays it out: a vertical List, a Table, a WebView or VideoStream with no height, or a node
     /// holding a child that stretches. Unlike [`Self::fills`], any frame on a List leaves it
     /// taking the height unless the frame gives one.
     pub fn takes_height(&self, n: &ViewNode) -> bool {
@@ -459,10 +467,7 @@ impl ViewTree {
             if let Some(&t) = memo.get(n.id.as_str()) {
                 return t;
             }
-            let scrolls = n.component == "Table"
-                || (n.component == "List" && n.string("direction") != Some("horizontal"))
-                || (n.component == "VideoStream" && !n.props.contains_key("height"));
-            let mut tall = scrolls;
+            let mut tall = n.takes_height_itself();
             for c in n.parts().iter().filter_map(|id| nodes.get(*id)) {
                 // Every child is visited, so each node's answer is found whatever its parent's is.
                 tall |= ViewTree::framed_height(visit(nodes, c, memo), c);
@@ -708,6 +713,23 @@ mod tests {
         let column = tree.root().unwrap();
         assert!(!tree.fills(column) && tree.takes_height(column), "its own height stops the Column filling the pane, not its content taking that height");
         assert!(!tree.fills_pane());
+    }
+
+    #[test]
+    fn a_web_view_with_no_height_takes_what_the_pane_leaves_and_one_with_a_height_keeps_it() {
+        let column = |web: Json| json!({"component": "Column", "children": [{"component": "Text", "text": "controls"}, web]});
+        let mut tree = ViewTree::default();
+        tree.reconcile(&PaneNode::from_json(column(json!({"component": "WebView", "url": "https://example.com"}))).unwrap());
+        let web = tree.node("root/WebView0").unwrap();
+        assert!(web.takes_height_itself() && tree.stretches(web), "a WebView with no height takes its stack's height");
+        assert!(tree.fills_pane() && tree.takes_height(tree.root().unwrap()), "so the Column beside its controls fills the pane");
+        for height in [json!(320), json!("content")] {
+            tree.reconcile(&PaneNode::from_json(column(json!({"component": "WebView", "artifact": "a", "height": height})))
+                .unwrap());
+            let web = tree.node("root/WebView0").unwrap();
+            assert!(!web.takes_height_itself() && !tree.stretches(web), "height {height} keeps the WebView its own height");
+            assert!(!tree.fills_pane(), "height {height}: the pane scrolls");
+        }
     }
 
     #[test]

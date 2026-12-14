@@ -67,6 +67,9 @@ pub async fn run() -> anyhow::Result<i32> {
     }
     for (name, action) in table.actions {
         let (folder, ran, action) = (folder.clone(), ran.clone(), Arc::new(action));
+        if let Some(help) = action.help.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+            backend.describe(&name, help);
+        }
         backend.action(&name, move |call| invoke(call, action.clone(), folder.clone(), ran.clone()));
     }
     // The guard ends every command still running once this process is gone, however it went.

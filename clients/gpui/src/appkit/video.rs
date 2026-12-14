@@ -1,18 +1,30 @@
-//! A plugin page's `ui.Video` in its embed slot, as WheelUI's `PaneVideo`: an AVPlayerView with
-//! its own controls. A web address plays as AVPlayer plays it. A file is on wheeld's machine:
+//! A plugin page's `ui.Video` in its embed slot, as WheelUI's `PaneVideo`: an AVPlayerView, with
+//! its own controls unless the page sets `controls = false`. The page's `playing` and `seek` drive
+//! the player when they change, and an [`Observer`] reports where it is as `playback` frames. A web address plays as AVPlayer plays it. A file is on wheeld's machine:
 //! AVFoundation asks this loader for the byte ranges it wants, and each is a `GET /file` with
 //! wheeld's token and certificate trust, so seeking fetches only what is shown.
 
+use block2::RcBlock;
+use futures::channel::mpsc::UnboundedSender;
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_av_foundation::{
-    AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVURLAsset,
+    AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput, AVURLAsset,
 };
-use objc2_av_kit::AVPlayerView;
-use objc2_foundation::{NSData, NSError, NSObject, NSObjectProtocol, NSString, NSURL};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
+use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
+use objc2_core_image::CIImage;
+use objc2_core_media::CMTime;
+use objc2_foundation::{NSData, NSDictionary, NSError, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSObject, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString, NSURL};
 use serde_json::{Value, json};
-use wheel_gpui_core::native::Media;
+use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
+use wheel_gpui_core::native::{BrowserEvent, Frame, Media};
+
+/// The player's properties the observer hears change: the item's readiness, and the player's rate (play, pause, the end).
+const ITEM_KEYS: [&str; 1] = ["status"];
+const PLAYER_KEYS: [&str; 1] = ["rate"];
 
 /// The most one request to wheeld asks for.
 const CHUNK: u64 = 1 << 20;
@@ -104,18 +116,114 @@ impl Loader {
     }
 }
 
+struct Watch {
+    key: String,
+    frames: UnboundedSender<Frame>,
+    player: Retained<AVPlayer>,
+    /// A seek the page asked for before the item could take one.
+    pending_seek: Cell<Option<f64>>,
+    /// What it last reported, so the same facts go out once.
+    last: RefCell<Option<(f64, Option<f64>, bool)>>,
+    /// Whether it plays, as last told to or reported by the player: a page's `playing` that
+    /// matches it is the page sending back what it heard, and starts nothing.
+    playing: Cell<Option<bool>>,
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements; it is made, observed and dropped on the main thread.
+    #[unsafe(super(NSObject))]
+    #[name = "WheelVideoObserver"]
+    #[ivars = Watch]
+    struct Observer;
+
+    unsafe impl NSObjectProtocol for Observer {}
+
+    impl Observer {
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn observe(&self, _key: Option<&NSString>, _object: Option<&AnyObject>, _change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>, _context: *mut c_void) {
+            // The watch's cells are the main thread's; AVFoundation posts a main-thread player's changes there.
+            if MainThreadMarker::new().is_none() {
+                eprintln!("video {}: a change was posted off the main thread; skipped", self.ivars().key);
+                return;
+            }
+            self.ready_seek();
+            self.report();
+        }
+    }
+);
+
+impl Observer {
+    fn new(watch: Watch) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(watch);
+        // SAFETY: NSObject's designated initializer.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn ready(&self) -> bool {
+        // SAFETY: plain properties of the player read on the main thread.
+        unsafe { self.ivars().player.currentItem().is_some_and(|i| i.status() == AVPlayerItemStatus::ReadyToPlay) }
+    }
+
+    /// Seek to `seconds` now, or once the item is ready.
+    fn seek(&self, seconds: f64) {
+        self.ivars().pending_seek.set(Some(seconds));
+        self.ready_seek();
+    }
+
+    fn ready_seek(&self) {
+        if !self.ready() {
+            return;
+        }
+        if let Some(seconds) = self.ivars().pending_seek.take() {
+            // SAFETY: a seek on the main thread; zero tolerance lands on the second asked for.
+            unsafe {
+                let zero = CMTime::with_seconds(0., 600);
+                self.ivars().player.seekToTime_toleranceBefore_toleranceAfter(CMTime::with_seconds(seconds, 600), zero, zero);
+            }
+        }
+    }
+
+    /// Send where the player is, once per change: nothing until the item is ready.
+    fn report(&self) {
+        if !self.ready() {
+            return;
+        }
+        let w = self.ivars();
+        // SAFETY: plain properties of the player and its item, read on the main thread.
+        let (time, duration, playing) = unsafe {
+            let duration = w.player.currentItem().map(|i| i.duration().seconds()).filter(|d| d.is_finite());
+            (w.player.currentTime().seconds(), duration, w.player.rate() != 0.)
+        };
+        let time = if time.is_finite() { (time * 1000.).round() / 1000. } else { 0. };
+        let facts = (time, duration, playing);
+        if w.last.borrow().as_ref() == Some(&facts) {
+            return;
+        }
+        *w.last.borrow_mut() = Some(facts);
+        w.playing.set(Some(playing));
+        let _ = w.frames.unbounded_send(Frame::Event(BrowserEvent::Playback { pane: w.key.clone(), time, duration, playing }));
+    }
+}
+
 pub struct VideoEmbed {
     pub view: Retained<AVPlayerView>,
     player: Retained<AVPlayer>,
     item: Retained<AVPlayerItem>,
+    /// The frames the item shows, read for a pane shot: the player view's own drawing holds no picture.
+    output: Retained<AVPlayerItemVideoOutput>,
     // AVFoundation holds its delegate weakly.
     _loader: Option<Retained<Loader>>,
     shown: (String, Option<Media>),
+    observer: Retained<Observer>,
+    time_observer: Retained<AnyObject>,
+    /// The page's `controls` and `seek` as last applied.
+    applied: (bool, Option<f64>),
 }
 
 impl VideoEmbed {
-    /// A player for `url`: a web address, or with `media` a file on that wheeld's machine.
-    pub fn new(url: &str, media: Option<&Media>, frame: objc2_foundation::NSRect, mtm: MainThreadMarker) -> Option<Self> {
+    /// A player for `url`: a web address, or with `media` a file on that wheeld's machine. Its
+    /// playback goes to `frames` as embed `key`'s.
+    pub fn new(url: &str, media: Option<&Media>, key: &str, frames: UnboundedSender<Frame>, frame: objc2_foundation::NSRect, mtm: MainThreadMarker) -> Option<Self> {
         // A custom scheme is what makes AVFoundation ask the loader.
         let address = match media {
             Some(_) => "wheel-file:///video".to_owned(),
@@ -132,15 +240,72 @@ impl VideoEmbed {
                 loader
             });
             let item = AVPlayerItem::playerItemWithAsset(&asset, mtm);
+            let output = AVPlayerItemVideoOutput::initWithPixelBufferAttributes(AVPlayerItemVideoOutput::alloc(), None);
+            item.addOutput(&output);
             let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
             let view = AVPlayerView::initWithFrame(AVPlayerView::alloc(mtm), frame);
             view.setPlayer(Some(&player));
-            Some(Self { view, player, item, _loader: loader, shown: (url.to_owned(), media.cloned()) })
+            let observer = Observer::new(Watch { key: key.to_owned(), frames, player: player.clone(), pending_seek: Cell::new(None), last: RefCell::new(None), playing: Cell::new(None) });
+            for k in ITEM_KEYS {
+                item.addObserver_forKeyPath_options_context(&observer, &NSString::from_str(k), NSKeyValueObservingOptions::New, std::ptr::null_mut());
+            }
+            for k in PLAYER_KEYS {
+                player.addObserver_forKeyPath_options_context(&observer, &NSString::from_str(k), NSKeyValueObservingOptions::New, std::ptr::null_mut());
+            }
+            let tick = observer.clone();
+            let block = RcBlock::new(move |_: CMTime| tick.report());
+            let time_observer = player.addPeriodicTimeObserverForInterval_queue_usingBlock(CMTime::with_seconds(0.25, 600), None, &block);
+            Some(Self { view, player, item, output, _loader: loader, shown: (url.to_owned(), media.cloned()), observer, time_observer, applied: (true, None) })
         }
+    }
+
+    /// Apply the page's `controls`, its `seek` when it changed since last applied, and its
+    /// `playing` when it differs from what the player last did.
+    pub fn apply(&mut self, controls: bool, playing: Option<bool>, seek: Option<f64>) {
+        let (was_controls, was_seek) = self.applied;
+        let was_playing = self.observer.ivars().playing.get();
+        // SAFETY: AVKit and AVFoundation calls on the main thread.
+        unsafe {
+            if controls != was_controls {
+                self.view.setControlsStyle(if controls { AVPlayerViewControlsStyle::Default } else { AVPlayerViewControlsStyle::None });
+            }
+            if seek != was_seek && let Some(seconds) = seek {
+                self.observer.seek(seconds);
+            }
+            if playing.is_some() && playing != was_playing {
+                self.observer.ivars().playing.set(playing);
+                match playing {
+                    Some(true) => {
+                        // Play at the end starts from the top, as the player's own button does.
+                        let end = self.item.duration().seconds();
+                        if end.is_finite() && self.player.currentTime().seconds() >= end {
+                            self.observer.seek(0.);
+                        }
+                        self.player.play();
+                    }
+                    Some(false) => self.player.pause(),
+                    None => {}
+                }
+            }
+        }
+        self.applied = (controls, seek);
     }
 
     pub fn shows(&self, url: &str, media: Option<&Media>) -> bool {
         self.shown.0 == url && self.shown.1.as_ref() == media
+    }
+
+    /// The frame it shows, fitted into the view's shape on black as the player draws it, as a PNG.
+    pub fn png(&self) -> Option<Vec<u8>> {
+        // SAFETY: the item's own output, read on the main thread.
+        let buffer = unsafe { self.output.copyPixelBufferForItemTime_itemTimeForDisplay(self.item.currentTime(), std::ptr::null_mut()) }?;
+        // SAFETY: a pixel buffer the output handed over, never written again.
+        let image = unsafe { CIImage::imageWithCVPixelBuffer(&buffer) };
+        let rep = NSBitmapImageRep::initWithCIImage(NSBitmapImageRep::alloc(), &image);
+        // SAFETY: an empty properties dictionary is what the PNG encoder accepts.
+        let frame = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?.to_vec();
+        let size = self.view.bounds().size;
+        letterbox(&frame, size.width / size.height)
     }
 
     /// What `/state` reports: whether AVFoundation could read the video, and how long it is.
@@ -153,14 +318,59 @@ impl VideoEmbed {
             _ => "loading",
         };
         let seconds = (duration.timescale > 0).then(|| duration.value as f64 / f64::from(duration.timescale));
-        json!({"url": self.shown.0, "status": status, "seconds": seconds})
+        // SAFETY: as above.
+        let (time, rate) = unsafe { (self.player.currentTime().seconds(), self.player.rate()) };
+        json!({"url": self.shown.0, "status": status, "seconds": seconds, "time": time.is_finite().then_some(time), "playing": rate != 0.,
+            "controls": self.applied.0})
     }
+}
+
+/// `frame` (a PNG) centred on black in a picture of `aspect` (width over height), scaled to fit.
+fn letterbox(frame: &[u8], aspect: f64) -> Option<Vec<u8>> {
+    let frame = image::load_from_memory(frame).ok()?.to_rgba8();
+    let (w, h) = (f64::from(frame.width()), f64::from(frame.height()));
+    if !aspect.is_finite() || aspect <= 0. || w < 1. || h < 1. {
+        return None;
+    }
+    let (cw, ch) = if w / h > aspect { (w, (w / aspect).round()) } else { ((h * aspect).round(), h) };
+    let mut out = image::RgbaImage::from_pixel(cw as u32, ch as u32, image::Rgba([0, 0, 0, 255]));
+    image::imageops::replace(&mut out, &frame, ((cw - w) / 2.) as i64, ((ch - h) / 2.) as i64);
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    Some(png)
 }
 
 impl Drop for VideoEmbed {
     fn drop(&mut self) {
-        // SAFETY: stops the sound before the view goes.
-        unsafe { self.player.pause() };
+        // SAFETY: stops the sound before the view goes, and removes every observation added in `new`.
+        unsafe {
+            self.player.pause();
+            self.player.removeTimeObserver(&self.time_observer);
+            for k in ITEM_KEYS {
+                self.item.removeObserver_forKeyPath(&self.observer, &NSString::from_str(k));
+            }
+            for k in PLAYER_KEYS {
+                self.player.removeObserver_forKeyPath(&self.observer, &NSString::from_str(k));
+            }
+        }
         self.view.removeFromSuperview();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 4×2 frame in a square view sits in the middle rows of a 4×4 black picture.
+    #[test]
+    fn a_frame_is_fitted_into_the_views_shape_on_black() {
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(4, 2, image::Rgba([255, 0, 0, 255]))).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let out = image::load_from_memory(&letterbox(&png, 1.).unwrap()).unwrap().to_rgba8();
+        assert_eq!(out.dimensions(), (4, 4));
+        assert_eq!(out.get_pixel(0, 0).0, [0, 0, 0, 255]);
+        assert_eq!(out.get_pixel(0, 1).0, [255, 0, 0, 255]);
+        assert_eq!(out.get_pixel(3, 2).0, [255, 0, 0, 255]);
+        assert_eq!(out.get_pixel(3, 3).0, [0, 0, 0, 255]);
     }
 }

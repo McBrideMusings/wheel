@@ -30,6 +30,8 @@ pub mod perms;
 pub mod prefs;
 pub mod popped;
 pub mod procs;
+pub mod design;
+pub mod icons;
 pub mod racks;
 pub mod route;
 pub mod running;

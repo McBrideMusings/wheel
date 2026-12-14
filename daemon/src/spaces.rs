@@ -2844,6 +2844,23 @@ impl AppState {
         }
     }
 
+    /// Whether `op` of `wheel pane inspect` can run on `pane`: every op on a browser pane, and on a
+    /// plugin pane the ones that read or act on its view (`observe`, `click`, `type`, `set`, `scroll`).
+    pub(crate) fn inspectable_pane(&self, pane: &str, op: &str) -> Result<(), String> {
+        let spaces = self.spaces.lock().unwrap();
+        let kind = spaces
+            .spaces
+            .iter()
+            .find_map(|s| space_find(s, pane))
+            .ok_or_else(|| format!("no such pane {pane}"))?;
+        match kind {
+            PaneKind::Browser { .. } => Ok(()),
+            PaneKind::Plugin { .. } if matches!(op, "observe" | "click" | "type" | "set" | "scroll") => Ok(()),
+            PaneKind::Plugin { .. } => Err(format!("{pane} is a plugin pane, which takes observe, click, type, set and scroll, not {op}")),
+            _ => Err(format!("{pane} is not a browser pane")),
+        }
+    }
+
     /// Whether some browser pane, in any space, is on a page of this machine's loopback at `port`
     /// (`http://localhost:<port>/…` and the like), which is what `/loopback/<port>` may reach.
     pub(crate) fn browser_on_loopback(&self, port: u16) -> bool {

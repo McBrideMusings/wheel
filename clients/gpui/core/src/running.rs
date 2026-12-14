@@ -246,6 +246,88 @@ pub fn status_words(waiting: bool, running: usize) -> (&'static str, Option<Stri
     (lead, tasks)
 }
 
+/// What the running turn is doing right now, which sets the status line's words and colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Phase {
+    Model,
+    Thinking,
+    Writing,
+    Waiting,
+    Tool(ToolTone),
+}
+
+/// The kind of call a running tool line is, grouped by what the person would call it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ToolTone {
+    Run,
+    Look,
+    Edit,
+    Net,
+    Agent,
+}
+
+impl Phase {
+    /// The line's colour: one hue per kind of work, so a glance says what the agent is doing.
+    pub fn tint(self) -> u32 {
+        match self {
+            Phase::Model | Phase::Thinking => 0xbf5af2,
+            Phase::Writing => 0x30d158,
+            Phase::Waiting => 0xff9f0a,
+            Phase::Tool(ToolTone::Run) => 0xff9f0a,
+            Phase::Tool(ToolTone::Look) => 0x0a84ff,
+            Phase::Tool(ToolTone::Edit) => 0x30d158,
+            Phase::Tool(ToolTone::Net) => 0x64d2ff,
+            Phase::Tool(ToolTone::Agent) => 0xff6482,
+        }
+    }
+}
+
+/// The running turn's phase, its words (`Running cargo build`, `Thinking`) and when it began, in
+/// seconds since 1970, from the transcript's last row: an open call, an open thought, a reply
+/// still streaming, else the wait for the model. `waiting` (a permission request) wins.
+pub fn live_line(t: &crate::transcript::Transcript, waiting: bool) -> (Phase, String, Option<f64>) {
+    use crate::transcript::Kind;
+    if waiting {
+        return (Phase::Waiting, "Waiting on you".into(), None);
+    }
+    let Some(row) = t.rows.last() else { return (Phase::Model, "Waiting for the model".into(), None) };
+    match &row.kind {
+        Kind::Tool { kind, .. } if row.open => {
+            let label = match row.chat_row().kind {
+                wheel_chat::RowKind::Tool { title, kind, content, detail, .. } => wheel_chat::words::tool_row_words(title, kind, "in_progress".into(), content, detail).label,
+                _ => String::new(),
+            };
+            let tone = match kind.as_str() {
+                "execute" => ToolTone::Run,
+                "edit" | "delete" | "move" => ToolTone::Edit,
+                "fetch" | "mcp" => ToolTone::Net,
+                "subagent" | "skill" => ToolTone::Agent,
+                _ => ToolTone::Look,
+            };
+            (Phase::Tool(tone), label, row.started)
+        }
+        Kind::Thought(_) if row.open => (Phase::Thinking, "Thinking".into(), row.started),
+        Kind::Reply(_) => (Phase::Writing, "Writing the reply".into(), row.started),
+        _ => (Phase::Model, "Waiting for the model".into(), row.started),
+    }
+}
+
+/// When the running turn began, in seconds since 1970: the last message the person sent that is
+/// no longer queued. None for replayed history.
+pub fn turn_started(t: &crate::transcript::Transcript) -> Option<f64> {
+    use crate::transcript::Kind;
+    t.rows.iter().rev().find(|r| matches!(r.kind, Kind::User { queued: false, .. })).and_then(|r| r.started)
+}
+
+/// How bright the shimmer is at character `i` of `n` at `secs` into the animation: a soft band
+/// sweeping left to right once every 1.6 s, 0 outside it and 1 at its middle.
+pub fn shimmer(i: usize, n: usize, secs: f32) -> f32 {
+    let span = n as f32 + 6.;
+    let at = (secs / 1.6).fract() * span - 3.;
+    let d = (i as f32 - at).abs();
+    (1. - d / 3.).max(0.)
+}
+
 /// A strip row's height: its 4 pt of padding above and below one `text_xs` line.
 pub const ROW: f32 = 24.;
 /// A `text_xs` line, and the lines' box inside an open row: 4 pt of padding above and below.
@@ -271,10 +353,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_turn_starts_at_the_last_message_that_left_the_queue() {
+        use crate::transcript::{Kind, Row, Transcript};
+        let mut t = Transcript::default();
+        let user = |id, queued, at| Row::new(id, Kind::User { text: String::new(), queued }, None, Some(at));
+        t.rows.push(user(0, false, 10.));
+        t.rows.push(user(1, false, 20.));
+        t.rows.push(user(2, true, 30.));
+        assert_eq!(turn_started(&t), Some(20.));
+    }
+
+    #[test]
     fn the_status_line_leads_with_what_the_turn_waits_on() {
         assert_eq!(status_words(true, 2), ("Waiting on you", Some("2 running tasks".to_owned())));
         assert_eq!(status_words(false, 1), ("Working…", Some("1 running task".to_owned())));
         assert_eq!(status_words(false, 0), ("Working…", None));
+    }
+
+    #[test]
+    fn the_shimmer_sweeps_across_and_leaves_the_rest_dim() {
+        assert_eq!(shimmer(0, 10, 0.8 * 0.0), 0.0);
+        let mid = (0..10).map(|i| shimmer(i, 10, 0.8)).fold(0., f32::max);
+        assert!(mid > 0.9);
+        assert!(shimmer(9, 10, 0.0) == 0.);
     }
 
     fn shell(tail: &[&str]) -> BackgroundTask {

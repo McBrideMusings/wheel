@@ -1,6 +1,6 @@
 # ADR-0042: A pane script embeds a terminal, a web view or an agent chat by naming it
 
-A pane script places another pane's terminal with `ui.Terminal{pane, height?}`, an agent pane's conversation with `ui.AgentChat{pane, height?}`, and a web page with `ui.WebView{url, height?}`. Each fills the width it is given and is `height` points tall (320 when the script gives none). `WebView` shows only `http` and `https` addresses; anything else draws a note in its place.
+A pane script places another pane's terminal with `ui.Terminal{pane, height?}`, an agent pane's conversation with `ui.AgentChat{pane, height?}`, and a web page with `ui.WebView{url, height?}`. Each fills the width it is given and is `height` points tall. With no `height`, a `Terminal` or `AgentChat` is 320 points tall, and a `WebView` takes the height the rest of the pane leaves, as a frame-less `Table` does, so a page can give a web view the whole pane with controls around it. `WebView` shows only `http` and `https` addresses; anything else draws a note in its place.
 
 These are Wheel components under ADR-0031. Checked first: WheelUI's basic components have no terminal, agent conversation or web component; SwiftUI has no terminal or agent conversation, and its `WebView` (WebKit for SwiftUI) needs macOS 26 and iOS 26, above WheelUI's macOS 15 and iOS 18. `WebView` keeps that SwiftUI name and its `url` argument, so a page written for it reads the same when WheelUI moves to SwiftUI's.
 

@@ -1,7 +1,7 @@
 # A Rust and GPUI client for wheeld. Its own workspace, so the daemon's workspace
 # and Cargo.lock never pull in GPUI (ADR-0020: the server depends on no client).
 [workspace]
-members = [".", "check", "core", "luau", "tab-icons"]
+members = [".", "check", "core", "ios", "luau", "plugin-view", "tab-icons"]
 default-members = ["."]
 
 [package]
@@ -33,6 +33,7 @@ tungstenite = "0.30"
 wheel-proto = { path = "../../proto", features = ["fetch"] }
 wheel-gpui-core = { path = "core" }
 wheel-luau = { path = "luau" }
+wheel-plugin-view = { path = "plugin-view" }
 regex = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 wheel-diagrams = { path = "../../diagrams" }
@@ -67,19 +68,19 @@ objc2-core-location = { version = "0.3.2", default-features = false, features = 
 objc2-video-toolbox = { version = "0.3.2", default-features = false, features = ["std", "objc2", "block2", "objc2-core-media", "objc2-core-video", "VTDecompressionSession", "VTDecompressionProperties", "VTErrors", "VTSession"] }
 objc2-game-controller = { version = "0.3.2", default-features = false, features = ["std", "block2", "GCController", "GCDevice", "GCExtendedGamepad", "GCPhysicalInputProfile", "GCControllerElement", "GCControllerButtonInput", "GCControllerAxisInput", "GCControllerDirectionPad"] }
 objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
-objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-media", "objc2-core-video", "AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "AVAnimation", "AVQueuedSampleBufferRendering", "AVSampleBufferDisplayLayer", "AVSampleBufferVideoRenderer", "objc2-quartz-core", "AVAsset", "AVAssetResourceLoader", "AVPlayer", "AVPlayerItem", "dispatch2"] }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-media", "objc2-core-video", "AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "AVAnimation", "AVQueuedSampleBufferRendering", "AVSampleBufferDisplayLayer", "AVSampleBufferVideoRenderer", "objc2-quartz-core", "AVAsset", "AVAssetResourceLoader", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "dispatch2"] }
 objc2-av-kit = { version = "0.3.2", default-features = false, features = ["std", "AVPlayerView", "objc2-app-kit", "objc2-av-foundation"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMAttachment", "objc2-core-video"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-graphics", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"] }
 sherpa-rs = { version = "=0.6.8", default-features = false, features = ["download-binaries", "static"] }
 ureq = "3"
-gpui = { git = "https://github.com/zed-industries/zed.git", branch = "gpui-embedded-in-gpui", default-features = false, features = ["test-support"] }
+gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false, features = ["test-support"] }
 # The Files pane's editor colours code with these grammars (ADR-0068).
-gpui-component = { path = "vendor/gpui-component", default-features = false, features = ["tree-sitter-languages"] }
+gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false, features = ["tree-sitter-languages"] }
 # The Files pane's diff of a file changed on disk against unsaved edits.
 similar = "2"
-gpui_macos = { path = "vendor/gpui_macos", default-features = false }
-gpui_platform = { git = "https://github.com/zed-industries/zed.git", branch = "gpui-embedded-in-gpui", features = ["font-kit", "test-support"] }
+gpui_macos = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false }
+gpui_platform = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", features = ["font-kit", "test-support"] }
 
 # The same profiles as the daemon's workspace (../../Cargo.toml), which this workspace does not
 # inherit: debug builds keep line tables but not variable debug info, and release builds reuse the
@@ -98,6 +99,3 @@ opt-level = 0
 [patch.crates-io]
 async-task = { git = "https://github.com/smol-rs/async-task.git", rev = "b4486cd71e4e94fbda54ce6302444de14f4d190e" }
 calloop = { git = "https://github.com/zed-industries/calloop" }
-
-[patch."https://github.com/zed-industries/zed.git"]
-gpui_macos = { path = "vendor/gpui_macos" }

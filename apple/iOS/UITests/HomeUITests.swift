@@ -79,6 +79,35 @@ final class HomeUITests: XCTestCase {
         sync("allowed")
     }
 
+    /// Home keeps its place when a space opens and back returns (wheel-j91c1.1): scrolled until the first rows are off screen,
+    /// a row's tap and the page's back, then the same row sits where it was. Script: `ios-home-scroll.sh`.
+    func testHomeKeepsScroll() throws {
+        let pair = try XCTUnwrap(env["WHEEL_PAIR_JSON"], "WHEEL_PAIR_JSON")
+        app = .paired(pair)
+        app.launch()
+        allowNotifications()
+
+        let first = app.buttons["space sp01"]
+        XCTAssertTrue(first.waitForExistence(timeout: 40), "home lists sp01 once paired")
+        let list = any("home")
+        for _ in 0..<4 where first.isHittable { list.swipeUp() }
+        XCTAssertFalse(first.isHittable, "scrolled until sp01 is off screen")
+        let target = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'space sp' AND identifier != 'space sp01'")).allElementsBoundByIndex.first { $0.isHittable }
+        let row = try XCTUnwrap(target, "a row is on screen after scrolling")
+        let id = row.identifier
+        let before = row.frame.minY
+        shot("scroll-before")
+        row.tap()
+        XCTAssertTrue(waitUntil { self.app.pageBack.exists }, "the space opened under its own header")
+        app.pageBack.tap()
+        let back = app.buttons[id]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "back goes home and lists \(id)")
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(back.frame.minY, before, accuracy: 4, "\(id) is where it was")
+        XCTAssertFalse(first.isHittable, "sp01 is still off screen")
+        shot("scroll-after")
+    }
+
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }
 
     /// Polls up to 15 s for `condition`.

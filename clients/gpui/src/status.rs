@@ -16,7 +16,7 @@ pub fn dot(status: &PaneStatus, shown: &HashSet<&'static str>, id: impl Into<gpu
     // Hovering the mark names its status, as the Swift client's `.help(status.label)` does.
     let slot = div().id(id.into()).tooltip(crate::tooltip::tip(&label(status))).w(px(12.)).h(px(12.)).flex().items_center().justify_center().flex_none();
     let mark = match status {
-        PaneStatus::Working { .. } => return Some(slot.child(arc()).into_any_element()),
+        PaneStatus::Working { .. } => return Some(slot.child(arc(BLUE)).into_any_element()),
         PaneStatus::NeedsYou { .. } => div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(ORANGE)),
         PaneStatus::Stopped { .. } => div().w(px(9.)).h(px(9.)).rounded_full().border(px(1.8)).border_color(rgb(RED)),
         PaneStatus::Done => div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(BLUE)),
@@ -27,8 +27,8 @@ pub fn dot(status: &PaneStatus, shown: &HashSet<&'static str>, id: impl Into<gpu
 
 /// The 3/4 arc, 1.8 px wide with round ends, turning clockwise once a second in eight steps. The
 /// drawing backend turns it (`gpui_macos::spinner_mark`), so it asks for no frames.
-fn arc() -> impl IntoElement {
-    canvas(|_, _, _| (), |bounds, _, window, _| window.paint_quad(gpui_macos::spinner_mark(bounds, rgb(BLUE).into()))).w(px(12.)).h(px(12.))
+pub fn arc(color: u32) -> impl IntoElement {
+    canvas(move |_, _, _| (), move |bounds, _, window, _| window.paint_quad(gpui_macos::spinner_mark(bounds, rgb(color).into()))).w(px(12.)).h(px(12.))
 }
 
 /// A space's agents as marks: one per agent pane, most urgent first, the 12 px slots overlapping

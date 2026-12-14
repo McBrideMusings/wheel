@@ -8,7 +8,7 @@ mod alone;
 pub use alone::draw_alone;
 mod card_rows;
 mod body;
-pub(crate) mod scoped;
+pub(crate) use wheel_plugin_view::scoped;
 pub use card_rows::PAGE_H as CARD_PAGE_H;
 mod closing;
 mod commands;
@@ -49,13 +49,10 @@ pub use sidebar::pane_window_closed;
 mod perms;
 mod local_store;
 mod plugin;
-mod plugin_canvas;
-mod plugin_controls;
-mod plugin_date;
-mod plugin_draw;
-pub use plugin_draw::{COMPONENTS as PLUGIN_COMPONENTS, MODIFIERS as PLUGIN_MODIFIERS};
+pub use wheel_plugin_view::{COMPONENTS as PLUGIN_COMPONENTS, MODIFIERS as PLUGIN_MODIFIERS};
+pub use wheel_plugin_view::HostActions;
+use wheel_plugin_view::{DateActions, DrawActions, KeyActions};
 mod plugin_embeds;
-mod plugin_keys;
 mod modes;
 mod picker;
 mod procs;
@@ -488,6 +485,8 @@ pub struct Client {
     plugin_menu: plugin::Menus,
     /// The colour panel and share picker previewed panes' ColorPickers and ShareLinks open.
     plugin_panels: plugin::Panels,
+    /// `wheel pane observe|click|type|set|scroll` asks of plugin panes, run by `run_plugin_inspects` where the window has a context: (request id, pane, op, arg).
+    plugin_inspects: Vec<(u64, String, String, Option<String>)>,
     /// The agent panes showing the Luau agent view in place of the native one; client memory only (ADR-0022).
     pub(crate) agent_views: HashSet<String>,
     /// The plugin packages each space can use, as `plugin_ls` last listed them, for the empty pane's buttons.
@@ -677,13 +676,7 @@ pub struct Client {
     pending_pane: Option<String>,
 }
 
-/// One footer control as drawn: the context meter (`context`) or a config option by id.
-#[derive(Clone, Debug)]
-pub struct Control {
-    pub agent: String,
-    pub id: String,
-    pub bounds: Bounds<Pixels>,
-}
+pub use wheel_plugin_view::{Control, recorded};
 
 /// Reply blocks by (agent, row id), with the text, link generation and streaming they were made with.
 type Parsed = RefCell<HashMap<(String, usize), (String, (u64, u64), bool, Rc<Vec<Block>>)>>;
@@ -774,7 +767,7 @@ impl Client {
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
-            browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
+            browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
@@ -937,10 +930,13 @@ impl Client {
                             }
                             return false;
                         }
-                        // `wheel pane eval|dom|shot --selector|record|observe|click|type|set|key|scroll` on a browser pane's page, or `open` to send it to a page.
+                        // `wheel pane eval|dom|shot --selector|record|observe|click|type|set|key|scroll` on a browser pane's page, or `open` to send it to a page; `observe|click|type|set|scroll` on a plugin pane's view.
                         ServerMsg::InspectPane { id, pane, action, arg } => {
                             if self.opened.get(pane).map(String::as_str) == Some("browser") {
                                 self.native.inspect(*id, pane, action, arg.as_deref());
+                            } else if self.plugins.contains_key(pane) {
+                                // A plugin pane is read and driven from its view tree (`wheel_luau::drive`), run where the window has a context.
+                                self.plugin_inspects.push((*id, pane.clone(), action.clone(), arg.clone()));
                             } else {
                                 self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
                             }
@@ -1866,6 +1862,7 @@ impl Client {
             Frame::Event(BrowserEvent::StreamEnded { pane, socket, why, shown }) => self.stream_ended(&pane, &socket, &why, shown),
             Frame::Event(BrowserEvent::Link { pane, url, keys }) => self.open_page_link(&pane, &url, keys, cx),
             Frame::Event(BrowserEvent::EmbedSize { pane, height }) => self.embed_sized(&pane, height, cx),
+            Frame::Event(BrowserEvent::Playback { pane, time, duration, playing }) => self.video_playback(&pane, time, duration, playing, cx),
             // What waits on a page's load (a pane drawn alone for a shot) reads it from the host's status; the frame wakes it.
             Frame::Event(BrowserEvent::Loaded { .. }) => {}
             Frame::Answer(Answer::Rendered { id, png }) => {
@@ -2440,7 +2437,7 @@ impl Client {
             return self.term_key(&embed, e, cx);
         }
         // Then a plugin page's onKeyPress, onExitCommand and keyboardShortcut, and its presented Modal's Escape.
-        let phase = if e.is_held { plugin_keys::KeyPhase::Repeat } else { plugin_keys::KeyPhase::Down };
+        let phase = if e.is_held { wheel_plugin_view::keys::KeyPhase::Repeat } else { wheel_plugin_view::keys::KeyPhase::Down };
         if let Some(pane) = self.focus.current.clone().filter(|p| self.plugins.contains_key(p)) && self.plugin_key(&pane, k, phase, cx) {
             return true;
         }
@@ -3725,7 +3722,7 @@ fn agent_pane(pane: &str, agent: Option<&str>, t: Option<&Transcript>, column: O
         .children(card)
         .children(list)
         .when_some(composer.voice, |d, pill| d.child(div().flex_none().mt(px(COMPOSER_ABOVE)).child(pill)))
-        .when(!composer.hidden && !composer_is_pill, |d| d.child(composer::drop_target(agent, attach.over, |c, a, p| c.attach_paths(a, p), div().flex_none().flex().flex_col()
+        .when(!composer.hidden && !composer_is_pill, |d| d.child(composer::drop_target(agent, attach.over, |c, a, p, cx| c.attach_paths(a, p, cx), div().flex_none().flex().flex_col()
             .children(attach.hint)
             .children(attach.snippets)
             .children(attach.chips)
@@ -3763,6 +3760,42 @@ fn user_bubble(text: gpui::Div) -> gpui::Div {
     div().max_w(gpui::relative(0.78)).px(px(12.)).py(px(7.)).rounded(px(14.)).bg(rgb(crate::racks::SURFACE_CARD)).text_color(rgb(crate::racks::TEXT_PRIMARY)).child(text)
 }
 
+/// `a` moved `by` (0 to 1) of the way to `b`, per colour channel.
+fn mix(a: u32, b: u32, by: f32) -> u32 {
+    let ch = |shift: u32| {
+        let (x, y) = (((a >> shift) & 0xff) as f32, ((b >> shift) & 0xff) as f32);
+        ((x + (y - x) * by).round() as u32) << shift
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+/// The line under the last message while a turn runs: a turning arc and the turn's current work
+/// in words, a bright band sweeping across them, in the colour of that kind of work, then how long
+/// the step has run and how many background tasks run. Every frame asks for the next one.
+fn live_status(agent: &str, phase: crate::running::Phase, words: &str, since: Option<f64>, turn: Option<f64>, tasks: Option<String>, controls: &Rc<crate::view::scoped::Scoped<Control>>) -> gpui::Div {
+    let now = settings::now_ms();
+    let tint = phase.tint();
+    let base = mix(crate::racks::TEXT_SECONDARY, tint, 0.55);
+    let secs = (now % 1_000_000) as f32 / 1000.;
+    let chars: Vec<char> = words.chars().collect();
+    let n = chars.len();
+    let mut text = div().relative().flex().flex_none();
+    for (i, c) in chars.into_iter().enumerate() {
+        let lit = crate::running::shimmer(i, n, secs);
+        text = text.child(div().text_color(rgb(mix(base, 0xffffff, lit * 0.8))).child(c.to_string()));
+    }
+    let probe = gpui::canvas(|_, _, _| (), |_, _, window, _| window.request_animation_frame()).absolute().top_0().left_0().size_full();
+    let length = |from: f64| wheel_chat::format_elapsed((now as f64 / 1000. - from).max(0.));
+    let step = since.map(length);
+    let whole = turn.map(length);
+    div().h(px(STATUS_LINE)).flex().items_center().gap(px(8.)).text_size(px(13.))
+        .child(crate::status::arc(tint))
+        .child(text.child(probe).child(recorded(agent, "status", controls)))
+        .when_some(step, |d, step| d.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(step)))
+        .when_some(whole, |d, whole| d.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(format!("· turn {whole}"))))
+        .when_some(tasks, |d, tasks| d.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("·")).child(div().text_color(rgb(crate::racks::ACCENT)).child(tasks)))
+}
+
 impl Client {
     /// Row `ix` of `agent`'s transcript, or the running line after the last row while a turn is
     /// in progress. Its texts are recorded in `drawn` with their layouts when they are painted, so
@@ -3785,10 +3818,9 @@ impl Client {
             }
             // HANDOFF.md §4.7: what the turn waits on, then its running background tasks.
             let waiting = crate::perms::waiting(&self.perms, agent).is_some();
-            let (lead, tasks) = crate::running::status_words(waiting, t.footer.as_ref().map_or(0, |f| f.tasks.len()));
-            return div().h(px(STATUS_LINE)).flex().items_center().gap(px(8.)).text_size(px(13.))
-                .child(div().relative().text_color(rgb(if waiting { crate::racks::NEEDS_YOU } else { crate::racks::TEXT_SECONDARY })).child(lead).child(recorded(agent, "status", &self.controls)))
-                .when_some(tasks, |d, tasks| d.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("·")).child(div().text_color(rgb(crate::racks::ACCENT)).child(tasks)));
+            let (_, tasks) = crate::running::status_words(waiting, t.footer.as_ref().map_or(0, |f| f.tasks.len()));
+            let (phase, words, since) = crate::running::live_line(t, waiting);
+            return live_status(agent, phase, &words, since, crate::running::turn_started(t), tasks, &self.controls);
         };
         // An earlier conversation's rows key their texts and caches apart from the live ones.
         let key = past.map_or_else(|| agent.to_owned(), |id| format!("{agent}~{id}"));
@@ -3813,14 +3845,12 @@ impl Client {
         let el = if own.is_none() { div() } else if let Some(k) = item { self.work_el(agent, t, ix, k, &mut texts, cx) } else { match &row.kind {
             Kind::User { text, queued } => div().flex().flex_col().items_end().pb_1()
                 .when(*queued, |d| d.child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued")))
-                .child(user_bubble(self.history_pieces(text, |piece| texts.inline("user", &self.linked_text(agent, piece), crate::racks::TEXT_PRIMARY), cx)
-                    .unwrap_or_else(|| texts.inline("user", &self.linked_text(agent, text), crate::racks::TEXT_PRIMARY))))
+                .child(user_bubble(self.user_content(agent, text, &mut texts, cx)))
                 .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, *queued, false, queue, &self.controls, cx))),
             // Drawn as a queued message is, with the same line under it less Edit.
             Kind::Reload { text } => div().flex().flex_col().items_end().pb_1()
                 .child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued"))
-                .child(user_bubble(self.history_pieces(text, |piece| texts.inline("user", &self.linked_text(agent, piece), crate::racks::TEXT_PRIMARY), cx)
-                    .unwrap_or_else(|| texts.inline("user", &self.linked_text(agent, text), crate::racks::TEXT_PRIMARY))))
+                .child(user_bubble(self.user_content(agent, text, &mut texts, cx)))
                 .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, true, true, queue, &self.controls, cx))),
             Kind::Reply(x) => {
                 let blocks = {
@@ -3898,12 +3928,6 @@ impl Client {
         };
         el.w_full().pb_1()
     }
-}
-
-/// A zero-size element that records where its parent was drawn, so a check can press it.
-pub fn recorded(agent: &str, id: &str, controls: &Rc<crate::view::scoped::Scoped<Control>>) -> impl IntoElement {
-    let (agent, id, controls, scope) = (agent.to_owned(), id.to_owned(), controls.clone(), controls.scope());
-    canvas(move |bounds, _, _| controls.push(&scope, Control { agent, id, bounds }), |_, _, _, _| ()).absolute().top_0().left_0().size_full()
 }
 
 /// What an agent's status line draws: the footer items that fit and whether "…" follows them,

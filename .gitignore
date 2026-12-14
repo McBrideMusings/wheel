@@ -18,6 +18,7 @@ target/
 DerivedData*
 *.xcuserdatad
 apple/*.xcodeproj
+clients/gpui/ios/host/*.xcodeproj
 apple/Vendor/
 # Written by tools/build-chat-lib.sh.
 apple/WheelChat/Generated/

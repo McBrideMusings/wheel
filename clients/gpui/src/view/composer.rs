@@ -421,6 +421,10 @@ impl Client {
             self.composer_errors.insert(agent.to_owned(), "A file could not be attached; remove it to send.".into());
             return;
         }
+        if tray.is_some_and(Tray::uploading) {
+            self.composer_errors.insert(agent.to_owned(), "A file is still uploading; your message is still in the box.".into());
+            return;
+        }
         if self.link != Link::Up {
             self.composer_errors.insert(agent.to_owned(), "Not connected to wheeld; your message is still in the box.".into());
             return;
@@ -562,13 +566,47 @@ impl Client {
     }
 
     /// Attach files and folders to `agent`'s next message, where they are.
-    pub fn attach_paths(&mut self, agent: &str, paths: &[PathBuf]) {
+    pub fn attach_paths(&mut self, agent: &str, paths: &[PathBuf], cx: &mut Context<Self>) {
         let tray = self.attachments.entry(agent.to_owned()).or_default();
         for path in paths {
             tray.add_file(path);
         }
         self.composer_errors.remove(agent);
         self.log_local(format!("attach {} to {agent}", paths.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>().join(", ")));
+        self.upload_attachments(agent, cx);
+    }
+
+    /// Send each chip's file to the machine `agent` runs on, so the path its message carries is one
+    /// the agent can read: wheeld stores it under the pane's uploads and answers with that path.
+    /// Nothing goes when the agent runs on this Mac, where the file already is.
+    fn upload_attachments(&mut self, agent: &str, cx: &mut Context<Self>) {
+        if self.endpoint.remote.is_none() {
+            return;
+        }
+        let Some(pane) = self.agent_pane_id(agent) else { return };
+        let Some(tray) = self.attachments.get_mut(agent) else { return };
+        for (id, path, name) in tray.unsent() {
+            tray.upload_started(id);
+            let (endpoint, target) = (self.endpoint.clone(), format!("/uploads/{pane}/{}", wheel_proto::hosts::query_value(&name)));
+            let (done, answer) = futures::channel::oneshot::channel();
+            std::thread::spawn(move || done.send(composer::upload(&endpoint, &path, target)));
+            let agent = agent.to_owned();
+            cx.spawn(async move |this, cx| {
+                let Ok(answer) = answer.await else { return };
+                let _ = this.update(cx, |this, cx| {
+                    if let Err(why) = &answer {
+                        this.log(format!("upload {name} to {agent}: {why}"));
+                    }
+                    let Some(tray) = this.attachments.get_mut(&agent) else { return };
+                    match answer {
+                        Ok(stored) => tray.upload_done(id, stored),
+                        Err(why) => tray.upload_failed(id, why),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     fn remove_attachment(&mut self, agent: &str, id: u64) {
@@ -582,7 +620,7 @@ impl Client {
     /// ⌘V in `agent`'s composer (`AppModel.pasteAttachments`): files on the pasteboard become
     /// chips and an image with no text becomes a PNG chip. True when it attached; text is
     /// the input's to paste.
-    pub(super) fn attach_pasted(&mut self, agent: &str, cx: &mut App) -> bool {
+    pub(super) fn attach_pasted(&mut self, agent: &str, cx: &mut Context<Self>) -> bool {
         let Some(item) = cx.read_from_clipboard() else { return false };
         let mut paths = vec![];
         let mut image = None;
@@ -594,7 +632,7 @@ impl Client {
             }
         }
         if !paths.is_empty() {
-            self.attach_paths(agent, &paths);
+            self.attach_paths(agent, &paths, cx);
             true
         } else if item.text().is_some() {
             false
@@ -603,6 +641,7 @@ impl Client {
             tray.add_image(&bytes, &composer::attachments_folder(), &composer::stamp_now());
             self.composer_errors.remove(agent);
             self.log(format!("attach a pasted image to {agent}: {} bytes", bytes.len()));
+            self.upload_attachments(agent, cx);
             true
         } else {
             false
@@ -618,7 +657,7 @@ impl Client {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = chosen.await {
                 let _ = this.update(cx, |c, cx| {
-                    c.attach_paths(&agent, &paths);
+                    c.attach_paths(&agent, &paths, cx);
                     cx.notify();
                 });
             }
@@ -666,7 +705,7 @@ pub(super) const PLUS_MENU: &str = "+";
 /// sends no mouse move: the drop is found by where the pointer is instead. The drag's moves name
 /// the files (`Client::file_drag`), and the release over the box's hitbox attaches them.
 /// `key` names the target in `file_drag` (an agent id, or `term:<pane>`); `on_drop` takes the files.
-pub(super) fn drop_target(agent: Option<&str>, over: bool, on_drop: fn(&mut Client, &str, &[PathBuf]), el: gpui::Div, cx: &mut Context<Client>) -> gpui::Div {
+pub(super) fn drop_target(agent: Option<&str>, over: bool, on_drop: fn(&mut Client, &str, &[PathBuf], &mut Context<Client>), el: gpui::Div, cx: &mut Context<Client>) -> gpui::Div {
     let Some(agent) = agent.map(str::to_owned) else { return el };
     let (moved, released, weak) = (agent.clone(), agent, cx.entity().downgrade());
     el.relative()
@@ -687,7 +726,7 @@ pub(super) fn drop_target(agent: Option<&str>, over: bool, on_drop: fn(&mut Clie
                 let Some(client) = weak.upgrade() else { return };
                 let dropped = client.update(cx, |c, cx| {
                     let Some((_, paths)) = c.file_drag.take_if(|(a, _)| *a == agent) else { return false };
-                    on_drop(c, &agent, &paths);
+                    on_drop(c, &agent, &paths, cx);
                     cx.notify();
                     true
                 });

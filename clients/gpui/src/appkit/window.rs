@@ -8,7 +8,7 @@
 //! resize callback borrows the app, which the caller holds while it runs.
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{MainThreadMarker, MainThreadOnly as _, rc::Retained};
-use objc2_app_kit::{NSAnimatablePropertyContainer as _, NSAnimationContext, NSApplication, NSColor, NSScreen, NSView, NSWindow, NSFloatingWindowLevel, NSNormalWindowLevel, NSPopUpMenuWindowLevel, NSWindowCollectionBehavior};
+use objc2_app_kit::{NSAnimatablePropertyContainer as _, NSAnimationContext, NSApplication, NSColor, NSScreen, NSView, NSWindow, NSFloatingWindowLevel, NSNormalWindowLevel, NSPopUpMenuWindowLevel, NSWindowCollectionBehavior, NSWindowStyleMask};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use std::ffi::c_void;
 
@@ -207,6 +207,8 @@ pub fn grow(ptr: *mut c_void, from: [f64; 4], point: [f64; 2], still: bool) -> b
 pub fn run_unseen(ptr: *mut c_void) -> bool {
     let Some(view) = view(ptr) else { return false };
     later(view, |_, window, mtm| {
+        // A titled window is clamped to its screen's visible frame, so a pane taller than the screen never reached its size.
+        window.setStyleMask(NSWindowStyleMask::Borderless);
         window.setAlphaValue(0.);
         window.setIgnoresMouseEvents(true);
         window.setHasShadow(false);
