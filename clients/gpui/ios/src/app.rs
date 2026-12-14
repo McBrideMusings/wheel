@@ -35,6 +35,8 @@ pub struct Remote {
     /// `status.host`: the name it gives itself and its platform.
     pub host_name: Option<String>,
     pub platform: String,
+    /// Where this server's term streams report (`terminal.rs`).
+    pub term_events: wheel_gpui_core::term_stream::Events,
     /// Kept so its socket lives as long as the app.
     _connection: Connection,
 }
@@ -76,6 +78,8 @@ pub struct Phone {
     pub remotes: Vec<Remote>,
     pub route: Route,
     pub start: Start,
+    /// Text a launch types into the first terminal page it opens (`WHEEL_IOS_TYPE`), a check's hook.
+    pub start_typed: Option<String>,
     /// The pairing screen, while no server is kept or one is being added.
     pub pair: Option<Entity<crate::pair::PairScreen>>,
     /// Home's search field, while it shows.
@@ -86,6 +90,14 @@ pub struct Phone {
     pub swipe: crate::space::Swipe,
     /// A space asked for on home (its server and the request), opened once wheeld makes it.
     pub opening: Option<(usize, u64)>,
+    /// The terms the shown page and its neighbours draw, by `terminal::term_key`.
+    pub terms: HashMap<String, crate::terminal::PhoneTerm>,
+    /// Each shown space's terminal look from its `terminal.*` settings, by `plugin_key(server, space)`.
+    pub term_looks: HashMap<String, wheel_gpui_core::terminal::Look>,
+    /// The keyboard's focus while a terminal page holds it.
+    pub term_focus: gpui::FocusHandle,
+    /// The key bar's ctrl, armed for the next key.
+    pub ctrl_armed: bool,
     pub plugins: PluginHosts<()>,
     /// Which server each plugin host's key belongs to.
     pub plugin_servers: HashMap<String, usize>,
@@ -121,9 +133,23 @@ impl Phone {
         log::info!("wheel-ios: show {route:?}");
         self.swipe = Default::default();
         self.route = route;
+        if let Route::Space { server, space, .. } = &self.route
+            && !self.term_looks.contains_key(&plugin_key(*server, space))
+        {
+            let (server, space) = (*server, space.clone());
+            self.ask_settings(server, space);
+        }
         self.report_view();
         self.sync_plugins();
         cx.notify();
+    }
+
+    /// `space`'s settings, resolved by its server; the reply sets its terminal look.
+    fn ask_settings(&mut self, server: usize, space: String) {
+        let req = self.req();
+        if let Some(remote) = self.remotes.get(server) {
+            remote.send(&ClientMsg::SettingsLs { req: Some(req), space: Some(space) });
+        }
     }
 
     /// `view` to every server: the shown one names its space and pane, the others nothing.
@@ -231,6 +257,20 @@ impl Phone {
             ServerMsg::StatusChanged { space, pane, status, space_status } => {
                 layout::apply_status(&mut remote.layout.spaces, space, pane.as_deref(), status.clone(), space_status.clone());
             }
+            ServerMsg::Settings { req, space, settings } => {
+                // A space's terminals draw from its `terminal.*` settings.
+                if let Some(space) = space {
+                    self.term_looks.insert(plugin_key(server, space), wheel_gpui_core::terminal::Look::from_settings(settings));
+                }
+                // A broadcast may change every other space's resolved list: ask for each again.
+                if req.is_none() {
+                    let prefix = format!("{server}/");
+                    let held: Vec<String> = self.term_looks.keys().filter_map(|k| k.strip_prefix(&prefix)).filter(|s| Some(*s) != space.as_deref()).map(str::to_owned).collect();
+                    for space in held {
+                        self.ask_settings(server, space);
+                    }
+                }
+            }
             _ => self.on_plugin_message(server, message),
         }
     }
@@ -245,6 +285,7 @@ impl Phone {
         };
         if let Some((space, page)) = found {
             self.start = Start::default();
+            self.ask_settings(server, space.clone());
             self.route = Route::Space { server, space, page };
             self.report_view();
         }
@@ -271,10 +312,23 @@ impl Phone {
         let connection = Connection::open(endpoint.clone());
         let (out, mut events) = connection.subscribe();
         let index = self.remotes.len();
-        self.remotes.push(Remote { id, label, endpoint, out, up: false, down: Some("connecting".into()), layout: Layout::default(), host_name: None, platform: String::new(), _connection: connection });
+        let (term_events, mut term_stream) = futures::channel::mpsc::unbounded();
+        self.remotes.push(Remote { id, label, endpoint, out, up: false, down: Some("connecting".into()), layout: Layout::default(), host_name: None, platform: String::new(), term_events, _connection: connection });
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this.update(cx, |phone: &mut Phone, cx| phone.on_event(index, event, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            while let Some((term, stream, event)) = term_stream.next().await {
+                let alive = this.update(cx, |phone: &mut Phone, cx| {
+                    phone.term_event(index, &term, stream, event);
+                    cx.notify();
+                });
+                if alive.is_err() {
                     break;
                 }
             }
@@ -316,6 +370,10 @@ pub fn key_pane(key: &str) -> &str {
 impl Render for Phone {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.controls.enter(wheel_plugin_view::scoped::SHELL);
+        self.sync_terms(window);
+        if self.start_typed.is_some() {
+            self.type_when_attached(window, cx);
+        }
         let screen = if let Some(pair) = &self.pair {
             pair.clone().into_any_element()
         } else {
@@ -331,12 +389,15 @@ impl Render for Phone {
 
 /// Opens the app's window: the kept servers connect, a pairing code (`WHEEL_IOS_PAIR`) or a local
 /// listener (`WHEEL_IOS_URL`, `WHEEL_IOS_TOKEN`) adds one, and with none the pairing screen shows.
-pub fn open(cx: &mut App, start: Start, pair: Option<String>, local: Option<(String, String)>) {
+pub fn open(cx: &mut App, start: Start, typed: Option<String>, pair: Option<String>, local: Option<(String, String)>) {
     wheel_plugin_view::init(cx);
+    if let Err(e) = cx.text_system().add_fonts(wheel_views::terminal::fonts()) {
+        log::error!("wheel-ios: the terminal's fonts: {e:#}");
+    }
     gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
     cx.spawn(async move |cx| {
         let found = cx.background_spawn(async move { kept_endpoints(pair, local) }).await;
-        cx.update(|cx| show(cx, start, found))
+        cx.update(|cx| show(cx, start, typed, found))
     })
     .detach();
 }
@@ -373,18 +434,23 @@ fn kept_endpoints(pair: Option<String>, local: Option<(String, String)>) -> Vec<
     out
 }
 
-fn show(cx: &mut App, start: Start, found: Vec<(String, String, Endpoint)>) {
+fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, String, Endpoint)>) {
     cx.open_window(WindowOptions::default(), move |window, cx| {
         let phone = cx.new(|cx: &mut Context<Phone>| {
             let mut phone = Phone {
                 remotes: vec![],
                 route: Route::Home,
                 start,
+                start_typed: typed,
                 pair: None,
                 search: None,
                 folded: Default::default(),
                 swipe: Default::default(),
                 opening: None,
+                terms: HashMap::new(),
+                term_looks: HashMap::new(),
+                term_focus: cx.focus_handle(),
+                ctrl_armed: false,
                 plugins: PluginHosts::default(),
                 plugin_servers: HashMap::new(),
                 controls: Rc::default(),

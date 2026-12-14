@@ -4,28 +4,17 @@
 //! stream; a pane's grid goes as `term_resize` on the window's connection, held while the grid moves or a window edge
 //! is dragged and sent once, as the grid the move ended at.
 use super::*;
-use gpui::{BorderStyle, Font, Hsla, InputHandler, ScrollWheelEvent, TextAlign, TextRun, UTF16Selection, WeakEntity, WindowAppearance, fill, font, outline, point, size};
+use gpui::{InputHandler, ScrollWheelEvent, UTF16Selection, WeakEntity, WindowAppearance};
 use std::path::PathBuf;
 use std::time::Instant;
 use wheel_gpui_core::term_stream::StreamEvent;
 use wheel_proto::TermStreamMsg;
-use wheel_gpui_core::terminal::{self as vt, CellMetrics, KeyInput, Look, MouseAction, PADDING_X, PADDING_Y, ResizeHold, RgbColor, TermModel};
+use wheel_gpui_core::terminal::{self as vt, CellMetrics, KeyInput, Look, MouseAction, PADDING_X, PADDING_Y, ResizeHold, TermModel};
 
-/// The face the terminal draws with when a space names none: Ghostty's own, bundled.
-pub const FONT: &str = "JetBrains Mono";
+pub use wheel_views::terminal::{FONT, fonts};
 const BLINK_MS: u64 = 600;
 /// Grids a pane keeps in its history for the hidden check.
 const GRIDS_KEPT: usize = 32;
-
-/// The four JetBrains Mono faces, added to the app's text system once at launch.
-pub fn fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
-    vec![
-        std::borrow::Cow::Borrowed(include_bytes!("../../vendor/jetbrains-mono/JetBrainsMono-Regular.ttf").as_slice()),
-        std::borrow::Cow::Borrowed(include_bytes!("../../vendor/jetbrains-mono/JetBrainsMono-Bold.ttf").as_slice()),
-        std::borrow::Cow::Borrowed(include_bytes!("../../vendor/jetbrains-mono/JetBrainsMono-Italic.ttf").as_slice()),
-        std::borrow::Cow::Borrowed(include_bytes!("../../vendor/jetbrains-mono/JetBrainsMono-BoldItalic.ttf").as_slice()),
-    ]
-}
 
 /// One drawn terminal pane: the term it shows, where its body is, and its own state.
 #[derive(Debug, Clone)]
@@ -91,30 +80,13 @@ impl Terms {
     }
 }
 
-fn rgb_hsla(c: RgbColor) -> Hsla {
-    gpui::Rgba { r: f32::from(c.r) / 255., g: f32::from(c.g) / 255., b: f32::from(c.b) / 255., a: 1. }.into()
-}
-
-/// The cell of `family` at `points`, as Ghostty measures it at the window's scale.
-fn cell_for(window: &Window, family: &str, points: f64, line_height: f64) -> CellMetrics {
-    let ts = window.text_system();
-    let id = ts.resolve_font(&font(family.to_owned()));
-    let scale = f64::from(window.scale_factor());
-    let s = px(points as f32);
-    let advance = ts.advance(id, s, 'm').map(|a| f64::from(f32::from(a.width))).unwrap_or(points * 0.6);
-    let line = f64::from(f32::from(ts.ascent(id, s))) + f64::from(f32::from(ts.descent(id, s))).abs();
-    CellMetrics::from_face(advance * scale, line * scale, scale, line_height)
-}
+use wheel_views::terminal::{cell_for, family};
 
 /// A terminal pane's body in window points (x, y, width, height): the pane under its title row,
 /// inside the 1 pt border `pane_element` draws on every edge. The grid is sized from this, so it
 /// is the end rect at once, never a frame behind the paint.
 pub(super) fn body_of(r: Rect) -> [f32; 4] {
     [r.x + 1., r.y + TITLE + 1., (r.w - 2.).max(1.), (r.h - TITLE - 2.).max(1.)]
-}
-
-fn family(look: &Look) -> String {
-    if look.font_family.is_empty() { FONT.to_owned() } else { look.font_family.clone() }
 }
 
 impl Client {
@@ -541,88 +513,10 @@ impl Client {
         let handle = self.handle.clone();
         let weak = cx.entity().downgrade();
         let input_pane = id.clone();
+        let selection_colour = selection;
         let paint = canvas(|_, _, _| (), move |bounds, (), window, cx| {
-            let (cw, ch) = (px(cell.width as f32), px(cell.height as f32));
-            window.paint_quad(fill(bounds, rgb_hsla(frame.background)));
-            let x0 = bounds.origin.x + px(PADDING_X as f32);
-            let y0 = bounds.origin.y + px(PADDING_Y as f32);
-            let face = |bold: bool, italic: bool| Font {
-                weight: if bold { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL },
-                style: if italic { gpui::FontStyle::Italic } else { gpui::FontStyle::Normal },
-                ..font(fam.clone())
-            };
-            let shape = |window: &mut Window, text: &str, colour: Hsla, s: &vt::Segment| {
-                let run = TextRun {
-                    len: text.len(),
-                    font: face(s.bold, s.italic),
-                    color: colour,
-                    background_color: None,
-                    underline: s.underline.then_some(UnderlineStyle { thickness: px(1.), color: Some(colour), wavy: false }),
-                    strikethrough: s.strikethrough.then_some(StrikethroughStyle { thickness: px(1.), color: Some(colour) }),
-                };
-                window.text_system().shape_line(text.to_owned().into(), px(points), &[run], (!s.wide).then_some(cw))
-            };
-            let colour = |s: &vt::Segment| {
-                let c = rgb_hsla(s.fg);
-                if s.faint { c.opacity(0.5) } else { c }
-            };
-            for (r, row) in frame.rows.iter().enumerate() {
-                let y = y0 + ch * r as f32;
-                let segments = vt::segments(row, frame.background, selection);
-                // Backgrounds first, one quad per run of one colour.
-                let mut run: Option<(u16, u16, RgbColor)> = None;
-                for s in segments.iter().map(|s| (s.col, s.cells, s.bg)).chain(std::iter::once((u16::MAX, 0, None))) {
-                    match (run, s.2) {
-                        (Some((from, to, c)), Some(bg)) if to == s.0 && c == bg => run = Some((from, s.0 + s.1, c)),
-                        _ => {
-                            if let Some((from, to, c)) = run.take() {
-                                window.paint_quad(fill(Bounds { origin: point(x0 + cw * f32::from(from), y), size: size(cw * f32::from(to - from), ch) }, rgb_hsla(c)));
-                            }
-                            run = s.2.map(|bg| (s.0, s.0 + s.1, bg));
-                        }
-                    }
-                }
-                for s in &segments {
-                    if s.text.trim().is_empty() && !s.underline && !s.strikethrough {
-                        continue;
-                    }
-                    let line = shape(window, &s.text, colour(s), s);
-                    let _ = line.paint(point(x0 + cw * f32::from(s.col), y), ch, TextAlign::Left, None, window, cx);
-                }
-            }
-            // The cursor last, over its cell.
-            let cursor_colour = rgb_hsla(frame.cursor_color.unwrap_or(frame.foreground));
-            let mut cursor_bounds = Bounds { origin: point(x0, y0), size: size(cw, ch) };
-            if let Some((col, row)) = frame.cursor.at {
-                let cells = frame.rows.get(usize::from(row)).and_then(|r| r.get(usize::from(col)));
-                let wide = cells.is_some_and(|c| c.width == vt::Width::Wide);
-                cursor_bounds = Bounds { origin: point(x0 + cw * f32::from(col), y0 + ch * f32::from(row)), size: size(if wide { cw * 2. } else { cw }, ch) };
-                if frame.cursor.visible && marked.is_none() {
-                    use vt::CursorVisualStyle as V;
-                    match (focused, frame.cursor.shape) {
-                        (false, _) | (true, V::BlockHollow) => window.paint_quad(outline(cursor_bounds, cursor_colour, BorderStyle::Solid)),
-                        (true, _) if !blink_on => {}
-                        (true, V::Bar) => window.paint_quad(fill(Bounds { origin: cursor_bounds.origin, size: size(px(1.), ch) }, cursor_colour)),
-                        (true, V::Underline) => window.paint_quad(fill(Bounds { origin: point(cursor_bounds.origin.x, cursor_bounds.origin.y + ch - px(1.)), size: size(cursor_bounds.size.width, px(1.)) }, cursor_colour)),
-                        (true, _) => {
-                            window.paint_quad(fill(cursor_bounds, cursor_colour));
-                            // The glyph under a block cursor draws in the page's colour.
-                            if let Some(c) = cells.filter(|c| !c.text.is_empty() && !c.invisible) {
-                                let s = vt::Segment { col, cells: if wide { 2 } else { 1 }, text: c.text.clone(), fg: frame.background, bg: None, bold: c.bold, italic: c.italic, faint: false, underline: false, strikethrough: false, wide };
-                                let line = shape(window, &s.text, rgb_hsla(frame.background), &s);
-                                let _ = line.paint(cursor_bounds.origin, ch, TextAlign::Left, None, window, cx);
-                            }
-                        }
-                    }
-                }
-            }
-            // Text an input method is composing sits at the cursor, underlined, over the page.
-            if let Some(text) = marked.as_deref().filter(|t| !t.is_empty()) {
-                let s = vt::Segment { col: 0, cells: 0, text: text.to_owned(), fg: frame.foreground, bg: None, bold: false, italic: false, faint: false, underline: true, strikethrough: false, wide: true };
-                let line = shape(window, text, rgb_hsla(frame.foreground), &s);
-                window.paint_quad(fill(Bounds { origin: cursor_bounds.origin, size: size(line.width().max(cw), ch) }, rgb_hsla(frame.background)));
-                let _ = line.paint(cursor_bounds.origin, ch, TextAlign::Left, None, window, cx);
-            }
+            let look = wheel_views::terminal::Paint { family: fam.clone(), points, cell, selection: selection_colour, focused, blink_on, marked: marked.clone() };
+            let cursor_bounds = wheel_views::terminal::paint(bounds, &frame, &look, window, cx);
             if focused {
                 window.handle_input(&handle, TermInput { client: weak.clone(), pane: input_pane.clone(), cursor: cursor_bounds }, cx);
             }

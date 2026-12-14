@@ -11,6 +11,7 @@ mod pair;
 mod plugin;
 mod space;
 mod symbols;
+mod terminal;
 
 use std::time::Duration;
 
@@ -18,8 +19,8 @@ use std::time::Duration;
 /// space `WHEEL_IOS_SPACE` names, or the space holding pane `WHEEL_IOS_PANE`. `WHEEL_IOS_PAIR`
 /// pairs with the wheeld whose code (`wheel remote pair`) it is and keeps it; `WHEEL_IOS_URL`
 /// (`ws://host:port/ws`) with `WHEEL_IOS_TOKEN` adds a local listener for this launch.
-/// `WHEEL_IOS_SCREEN=text_input` opens the text input lab, and `WHEEL_IOS_TYPE=<text>` then types
-/// `<text>` into its field through UIKit.
+/// `WHEEL_IOS_TYPE=<text>` types `<text>` through UIKit into the first terminal page the app opens,
+/// or with `WHEEL_IOS_SCREEN=text_input` into the text input lab's field.
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
@@ -36,26 +37,47 @@ pub extern "C" fn wheel_ios_start() {
         "app" => {
             let start = app::Start { space: env("WHEEL_IOS_SPACE"), pane: env("WHEEL_IOS_PANE") };
             let local = env("WHEEL_IOS_URL").zip(env("WHEEL_IOS_TOKEN"));
-            app::open(cx, start, env("WHEEL_IOS_PAIR"), local)
+            app::open(cx, start, typed, env("WHEEL_IOS_PAIR"), local)
         }
         other => log::error!("wheel-ios: no screen named {other}"),
     });
 }
 
 /// Types `text` the way the software keyboard does: `insertText:` on the first responder, reached
-/// through UIKit's responder chain (`sendAction:to:nil` passes the sender as the argument).
+/// through UIKit's responder chain (`sendAction:to:nil` passes the sender as the argument). A
+/// newline is the Return key, which UIKit delivers to a text field's delegate as
+/// `textFieldShouldReturn:`, never as inserted text.
 fn type_into_first_responder(text: &str) -> bool {
     use objc::runtime::{BOOL, NO, Object};
     use objc::{class, msg_send, sel, sel_impl};
-    unsafe {
-        let text = std::ffi::CString::new(text).unwrap_or_default();
-        let string: *mut Object = msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()];
-        let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
-        let nil: *mut Object = std::ptr::null_mut();
-        let sent: BOOL =
-            msg_send![app, sendAction: sel!(insertText:) to: nil from: string forEvent: nil];
-        sent != NO
+    let mut sent = true;
+    for (i, line) in text.split('\n').enumerate() {
+        unsafe {
+            let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
+            if i > 0 {
+                let window: *mut Object = msg_send![app, keyWindow];
+                let field: *mut Object =
+                    if window.is_null() { window } else { msg_send![window, firstResponder] };
+                let delegate: *mut Object =
+                    if field.is_null() { field } else { msg_send![field, delegate] };
+                sent &= !delegate.is_null();
+                if !delegate.is_null() {
+                    let _: BOOL = msg_send![delegate, textFieldShouldReturn: field];
+                }
+            }
+            if line.is_empty() {
+                continue;
+            }
+            let line = std::ffi::CString::new(line).unwrap_or_default();
+            let string: *mut Object =
+                msg_send![class!(NSString), stringWithUTF8String: line.as_ptr()];
+            let nil: *mut Object = std::ptr::null_mut();
+            let ok: BOOL =
+                msg_send![app, sendAction: sel!(insertText:) to: nil from: string forEvent: nil];
+            sent &= ok != NO;
+        }
     }
+    sent
 }
 
 /// How long the self-test waits for UIKit to make the backed field first responder.

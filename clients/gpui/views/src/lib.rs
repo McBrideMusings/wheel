@@ -2,3 +2,4 @@
 //! platform of their own. A platform piece (an SF Symbol raster, a pasteboard) comes in as an
 //! argument or a trait, as `wheel-plugin-view`'s `PluginClient` does it.
 pub mod tile;
+pub mod terminal;

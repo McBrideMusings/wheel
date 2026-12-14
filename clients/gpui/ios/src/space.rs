@@ -20,6 +20,19 @@ const PILL_ITEM_GAP: f32 = 2.;
 const PILL_INSET: f32 = 3.;
 const PILL_BOTTOM: f32 = 30.;
 const PILL_DOT: f32 = 6.;
+/// Room the pane pill takes along the bottom, over the safe area: the pill and its margins.
+pub const PILL_ZONE: f32 = PILL_H + PILL_BOTTOM - 20. + 8.;
+
+/// The page header's height under a top safe area of `top`.
+pub fn header_height(top: f32) -> f32 {
+    top + HEADER_CONTROL + 2. * GAP + 1.
+}
+
+/// Whether the software keyboard is up: it then sets the bottom inset, far past the home indicator's.
+pub fn keyboard_up(window: &Window) -> bool {
+    window.safe_area_insets().bottom.as_f32() > 100.
+}
+
 /// The share of the screen's width a swipe must travel to move to the next page.
 const TURN_SHARE: f32 = 0.22;
 
@@ -36,7 +49,9 @@ pub struct Swipe {
 /// What a pane is called on its page: the name a person or an agent gave it, the title its
 /// program set, else its label.
 pub fn pane_name(leaf: &Leaf) -> String {
-    leaf.name.clone().or_else(|| leaf.title.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| leaf.label.clone())
+    // An agent's conversation title names it; a shell's own title (its folder) does not.
+    let title = leaf.title.clone().filter(|_| leaf.kind == "agent");
+    leaf.name.clone().or(title).filter(|n| !n.is_empty()).unwrap_or_else(|| wheel_gpui_core::tray::title(leaf))
 }
 
 impl Phone {
@@ -48,15 +63,19 @@ impl Phone {
         let space_name = space.name.clone();
         let pages = Phone::pages(space);
         let up = self.remotes[server].up;
-        let header_h = safe.top.as_f32() + HEADER_CONTROL + 2. * GAP + 1.;
+        let header_h = header_height(safe.top.as_f32());
         let body_h = h - header_h;
+        // A terminal page follows the system's light or dark appearance, as the SwiftUI app's does;
+        // the rest of the app stays dark.
+        let light = !matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);
+        let page_bg = |leaf: Option<&Leaf>| if light && leaf.is_some_and(|l| l.kind == "terminal") { 0xFFFFFF } else { racks::BG_PANE };
         // The pages in a row, the shown one under the screen, moved by a swipe in progress.
         let offset = -(page as f32) * w + if self.swipe.live && self.swipe.dx.abs() > self.swipe.dy.abs() { self.swipe.dx } else { 0. };
         let mut strip = div().absolute().top(px(header_h)).left(px(offset)).h(px(body_h)).w(px(w * pages.len().max(1) as f32)).flex().flex_row();
         for (i, leaf) in pages.iter().enumerate() {
             let near = i + 1 >= page && i <= page + 1;
-            let body = if near { self.page_body(server, leaf, w, body_h, window, cx) } else { div() };
-            strip = strip.child(div().w(px(w)).h(px(body_h)).flex_none().overflow_hidden().bg(rgb(racks::BG_PANE)).child(body));
+            let body = if near { self.page_body(server, leaf, i == page, w, body_h, window, cx) } else { div() };
+            strip = strip.child(div().w(px(w)).h(px(body_h)).flex_none().overflow_hidden().bg(rgb(page_bg(Some(leaf)))).child(body));
         }
         let shown = pages.get(page);
         div()
@@ -64,15 +83,18 @@ impl Phone {
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(racks::BG_PANE))
+            .bg(rgb(page_bg(shown)))
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| this.swiped(e, window, cx)))
             .child(strip)
-            .child(self.page_header(shown, &space_name, safe.top.as_f32(), up, cx))
-            .child(self.pane_pill(server, space_id, &pages, page, safe.bottom.as_f32(), cx))
+            .child(self.page_header(shown, &space_name, safe.top.as_f32(), up, page_bg(shown), cx))
+            .when_not(keyboard_up(window), |d| d.child(self.pane_pill(server, space_id, &pages, page, safe.bottom.as_f32(), cx)))
     }
 
     /// What a page draws: a plugin pane's page, or (until its slice lands) the pane's tile and kind.
-    fn page_body(&mut self, server: usize, leaf: &Leaf, w: f32, h: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn page_body(&mut self, server: usize, leaf: &Leaf, shown: bool, w: f32, h: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        if leaf.kind == "terminal" {
+            return self.term_page(server, leaf.term.as_deref(), shown, window, cx);
+        }
         if leaf.kind == "plugin" {
             let key = plugin_key(server, &leaf.id);
             let page = self.plugin_element(&key, w, h, window, cx);
@@ -116,21 +138,21 @@ impl Phone {
         cx.notify();
     }
 
-    fn page_header(&self, shown: Option<&Leaf>, space_name: &str, top: f32, up: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn page_header(&self, shown: Option<&Leaf>, space_name: &str, top: f32, up: bool, bg: u32, cx: &mut Context<Self>) -> gpui::Div {
         let control = |d: gpui::Stateful<gpui::Div>| d.bg(rgb(racks::SURFACE_CONTROL)).border(px(1.)).border_color(rgb(racks::LINE_HAIRLINE));
-        let back = control(div().id("page back").w(px(HEADER_CONTROL)).h(px(HEADER_CONTROL)).rounded_full().flex().items_center().justify_center())
+        let back = control(div().id("page back").flex_none().w(px(HEADER_CONTROL)).h(px(HEADER_CONTROL)).rounded_full().flex().items_center().justify_center())
             .child(self.symbol("chevron.left", 17., racks::TEXT_PRIMARY))
             .on_click(cx.listener(|this, _, _, cx| this.show(Route::Home, cx)));
-        let mut title = control(div().id("page title").flex_1().h(px(HEADER_CONTROL)).rounded_full().px(px(12.)).flex().flex_row().items_center().gap(px(GAP_SMALL)));
+        let mut title = control(div().id("page title").flex_1().min_w_0().overflow_hidden().h(px(HEADER_CONTROL)).rounded_full().px(px(12.)).flex().flex_row().items_center().gap(px(GAP_SMALL)));
         if let Some(leaf) = shown {
             title = title.child(self.tile_source().div(header::tile(leaf), 24., 6., 10., cx));
         }
         let name = shown.map(pane_name).unwrap_or_else(|| space_name.to_owned());
         let subtitle = if up { space_name.to_owned() } else { format!("{space_name} · Reconnecting…") };
-        title = title.child(div().flex().flex_col().min_w_0()
+        title = title.child(div().flex_1().flex().flex_col().min_w_0()
             .child(div().text_size(px(racks::size::HEADER_TITLE)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).truncate().child(name))
             .child(div().text_size(px(racks::size::HEADER_SUBTITLE)).text_color(rgb(racks::TEXT_SECONDARY)).truncate().child(subtitle)));
-        div().absolute().top_0().left_0().right_0().pt(px(top + GAP)).pb(px(GAP)).px(px(HEADER_SIDE)).bg(rgb(racks::BG_PANE))
+        div().absolute().top_0().left_0().right_0().pt(px(top + GAP)).pb(px(GAP)).px(px(HEADER_SIDE)).bg(rgb(bg))
             .border_b(px(1.)).border_color(rgb(racks::LINE_SEPARATOR))
             .flex().flex_row().items_center().gap(px(GAP_SMALL))
             .child(back)
@@ -165,3 +187,4 @@ trait WhenNot: Sized {
     }
 }
 impl WhenNot for gpui::Div {}
+impl WhenNot for gpui::Stateful<gpui::Div> {}
