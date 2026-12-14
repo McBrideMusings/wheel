@@ -51,6 +51,9 @@ pub struct Action {
     pub run: String,
     /// Seconds a run may take before it is killed; default [`ACTION_TIMEOUT`].
     pub timeout: Option<f64>,
+    /// What the action does and the arguments it takes (`ARG_<KEY>`): the text an agent reads
+    /// before it calls the action.
+    pub help: Option<String>,
 }
 
 pub const FEED_TIMEOUT: f64 = 10.0;
@@ -137,6 +140,13 @@ mod tests {
         let now = &c.feeds["now"];
         assert_eq!((now.run.as_str(), now.every, now.output, now.timeout), ("date +%s", Some(2.0), Output::Auto, None));
         assert_eq!(c.actions["add"].run, "echo $ARG_NAME");
+        assert_eq!(c.actions["add"].help, None);
+    }
+
+    #[test]
+    fn an_action_carries_its_help_text() {
+        let c = from_manifest("[commands.actions.add]\nrun = \"echo\"\nhelp = \"Add a name. Args: {name}\"\n").unwrap().unwrap();
+        assert_eq!(c.actions["add"].help.as_deref(), Some("Add a name. Args: {name}"));
     }
 
     #[test]

@@ -111,6 +111,7 @@ const key = (feed: string, params: Json) => feed + JSON.stringify(params ?? {});
 export class Backend {
   private feeds = new Map<string, FeedHandler>();
   private actions = new Map<string, ActionHandler>();
+  private help = new Map<string, string>();
   private running = new Map<string, Promise<void | (() => void | Promise<void>)>>();
 
   /** Declare a feed. */
@@ -122,6 +123,12 @@ export class Backend {
   /** Declare an action. Return its result (any JSON), or throw an ActionError. */
   action(name: string, handler: ActionHandler): this {
     this.actions.set(name, handler);
+    return this;
+  }
+
+  /** Say what action `name` does and what arguments it takes; an agent reads it (`wheel plugin describe`) before calling it. */
+  describe(name: string, text: string): this {
+    this.help.set(name, text);
     return this;
   }
 
@@ -152,7 +159,7 @@ export class Backend {
     });
     connection.onRequest("initialize", (params: { plugin_id?: string }) => {
       peer.log("info", `initialized for ${params?.plugin_id ?? "?"}`);
-      return { feeds: [...this.feeds.keys()], actions: [...this.actions.keys()] };
+      return { feeds: [...this.feeds.keys()], actions: [...this.actions.keys()], help: Object.fromEntries(this.help) };
     });
     connection.onNotification("feed/subscribe", (r: { feed: string; params?: Json }) => {
       const handler = this.feeds.get(r.feed);
