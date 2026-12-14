@@ -39,7 +39,7 @@ impl Phone {
                 body = body.child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_SECONDARY)).child(self.remotes[server].name().to_owned()));
             }
             for row in &rows {
-                body = body.child(self.agent_tile(server, row, cx));
+                body = body.child(self.agent_tile(server, row, false, cx));
             }
         }
         (String::new(), false, Detent::Medium, body.into_any_element())
@@ -50,7 +50,8 @@ impl Phone {
         self.remotes.iter().enumerate().flat_map(|(i, r)| agent_list::rows(&r.layout.spaces).into_iter().filter(|a| a.attachable).map(move |a| (i, a.agent))).collect()
     }
 
-    fn agent_tile(&self, server: usize, row: &AgentRow, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// One agent's tile; `shows_state` puts its state, and a backgrounded tag, where the space would be.
+    pub(crate) fn agent_tile(&self, server: usize, row: &AgentRow, shows_state: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let remote = &self.remotes[server];
         let needs_you = row.needs_you();
         let waiting: Option<PermInfo> = needs_you.then(|| remote.perms.iter().find(|p| p.agent == row.agent).cloned()).flatten();
@@ -66,7 +67,12 @@ impl Phone {
             .children(logo)
             .child(div().flex_1().min_w_0().truncate().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(title))
             .when(row.working(), |d| d.child(div().flex_none().size(px(16.)).child(wheel_views::status::drawn_arc(racks::TEXT_SECONDARY))))
-            .child(
+            .when(shows_state && row.backgrounded, |d| {
+                d.child(div().flex_none().px(px(5.)).py(px(1.)).rounded(px(4.)).border_1().border_color(rgb(racks::LINE_HAIRLINE)).text_size(px(11.)).text_color(rgb(racks::TEXT_SECONDARY)).child("backgrounded"))
+            })
+            .child(if shows_state {
+                div().flex_none().text_size(px(12.)).text_color(rgb(if needs_you { racks::NEEDS_YOU } else { racks::TEXT_SECONDARY })).child(row.rank_title())
+            } else {
                 div()
                     .flex_none()
                     .flex()
@@ -75,8 +81,8 @@ impl Phone {
                     .text_size(px(12.))
                     .text_color(rgb(racks::TEXT_SECONDARY))
                     .child(self.symbol("folder", 11., racks::TEXT_SECONDARY))
-                    .child(row.space_name.clone()),
-            );
+                    .child(row.space_name.clone())
+            });
         let open = self.opener(server, row, cx);
         let mut tile = div()
             .id(gpui::ElementId::Name(format!("agent-tile-{}", row.pane).into()))

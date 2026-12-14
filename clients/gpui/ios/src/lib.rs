@@ -10,7 +10,9 @@ mod agents_sheet;
 mod app;
 mod demo;
 mod home;
+mod native;
 mod pair;
+mod pane_menu;
 mod plugin;
 mod sheet;
 mod space;
@@ -31,6 +33,9 @@ use std::time::Duration;
 /// `WHEEL_IOS_SHEET=tasks` opens the tasks sheet over the first agent page the app shows, and
 /// `WHEEL_IOS_SHEET=tool` the sheet of its last tool call; `settings` and `usage` open the sheets
 /// behind its model pill and context ring; `agents` opens home's agents sheet.
+/// `WHEEL_IOS_MENU=info,panes` runs those ⋯ items (`pane_menu::run_item` ids: `info`, `panes`,
+/// `split-right`, `close`, `kind-terminal`, …) on the first page the app shows; one that ends a shell
+/// or an agent shows its confirmation.
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }

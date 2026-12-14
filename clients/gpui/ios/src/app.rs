@@ -39,6 +39,10 @@ pub struct Remote {
     pub offer: Option<wheel_proto::Offer>,
     /// The requests waiting on a person, oldest first (`perms::follow`).
     pub perms: Vec<wheel_proto::PermInfo>,
+    /// The agents it can start, and whether it found each one's program.
+    pub agents: Vec<wheel_proto::AgentInfo>,
+    /// Each pane's info as it last listed it, by pane id; a fresh ask drops the old.
+    pub pane_info: HashMap<String, Vec<wheel_proto::InfoField>>,
     /// Where this server's term streams report (`terminal.rs`).
     pub term_events: wheel_gpui_core::term_stream::Events,
     /// Kept so its socket lives as long as the app.
@@ -122,6 +126,13 @@ pub struct Phone {
     pub sheet: Option<crate::sheet::Sheet>,
     /// The sheet a launch opens over the first agent page it shows (`WHEEL_IOS_SHEET=tasks` or `tool`), a check's hook.
     pub start_sheet: Option<String>,
+    /// The panes list shows in place of the shown space's pages, and its backgrounded agents.
+    pub panes_open: bool,
+    pub show_backgrounded: bool,
+    /// The requests a menu sent, whose refusal shows as an alert.
+    pub menu_reqs: std::collections::HashSet<u64>,
+    /// The menu items a launch runs on the first page it shows (`WHEEL_IOS_MENU`), a check's hook.
+    pub start_menu: Vec<String>,
 }
 
 impl Phone {
@@ -147,6 +158,11 @@ impl Phone {
     /// Show `route`, and tell the server what the phone now shows.
     pub fn show(&mut self, route: Route, cx: &mut Context<Self>) {
         log::info!("wheel-ios: show {route:?}");
+        // The panes list belongs to the space it opened over.
+        let space_of = |r: &Route| if let Route::Space { server, space, .. } = r { Some((*server, space.clone())) } else { None };
+        if space_of(&route) != space_of(&self.route) {
+            self.panes_open = false;
+        }
         self.swipe = Default::default();
         self.route = route;
         if let Route::Space { server, space, .. } = &self.route
@@ -252,7 +268,8 @@ impl Phone {
         // A `status` lists every waiting request and also carries the layout, so this comes first.
         let perms_changed = wheel_gpui_core::perms::follow(&mut remote.perms, message);
         if let Some(fresh) = layout::parse_layout(message) {
-            if let ServerMsg::Status { host, .. } = message {
+            if let ServerMsg::Status { host, agents, .. } = message {
+                remote.agents = agents.clone();
                 remote.host_name = Some(host.name.clone()).filter(|n| !n.is_empty());
                 remote.platform = host.platform.clone();
                 remote.offer = message.offer();
@@ -291,6 +308,13 @@ impl Phone {
                         self.ask_settings(server, space);
                     }
                 }
+            }
+            ServerMsg::PaneInfo { pane, fields, .. } => {
+                remote.pane_info.insert(pane.clone(), fields.clone());
+            }
+            ServerMsg::Error { req: Some(req), message, .. } if self.menu_reqs.remove(req) => {
+                log::info!("wheel-ios: refused: {message}");
+                crate::native::alert("refused", "Not done", message, false, None, &[crate::native::AlertButton { id: "ok", title: "OK", style: 1 }]);
             }
             _ if perms_changed => {}
             _ if self.on_agent_message(server, message) => {}
@@ -336,7 +360,7 @@ impl Phone {
         let (out, mut events) = connection.subscribe();
         let index = self.remotes.len();
         let (term_events, mut term_stream) = futures::channel::mpsc::unbounded();
-        self.remotes.push(Remote { id, label, endpoint, out, up: false, down: Some("connecting".into()), layout: Layout::default(), host_name: None, platform: String::new(), offer: None, perms: vec![], term_events, _connection: connection });
+        self.remotes.push(Remote { id, label, endpoint, out, up: false, down: Some("connecting".into()), layout: Layout::default(), host_name: None, platform: String::new(), offer: None, perms: vec![], agents: vec![], pane_info: HashMap::new(), term_events, _connection: connection });
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this.update(cx, |phone: &mut Phone, cx| phone.on_event(index, event, cx)).is_err() {
@@ -393,6 +417,7 @@ pub fn key_pane(key: &str) -> &str {
 impl Render for Phone {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.controls.enter(wheel_plugin_view::scoped::SHELL);
+        crate::native::begin_frame();
         self.sync_terms(window);
         self.sync_agents();
         if self.start_typed.is_some() {
@@ -490,7 +515,21 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 next_req: 0,
                 sheet: None,
                 start_sheet: std::env::var("WHEEL_IOS_SHEET").ok().filter(|s| !s.is_empty()),
+                panes_open: false,
+                show_backgrounded: false,
+                menu_reqs: Default::default(),
+                start_menu: std::env::var("WHEEL_IOS_MENU").ok().map(|s| s.split(',').map(str::to_owned).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             };
+            // What the person picks in a UIKit menu or alert comes back here.
+            let mut picks = crate::native::start();
+            cx.spawn_in(window, async move |this, cx| {
+                while let Some(picked) = picks.next().await {
+                    if this.update_in(cx, |phone, window, cx| phone.on_picked(picked, window, cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
             for (id, label, endpoint) in found {
                 phone.add_remote(id, label, endpoint, cx);
             }

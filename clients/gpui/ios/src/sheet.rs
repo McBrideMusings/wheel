@@ -34,6 +34,8 @@ pub enum Sheet {
     Usage { key: String },
     /// Home's eye: every agent of every server.
     Agents,
+    /// What wheeld says pane `pane` of server `server` is.
+    PaneInfo { server: usize, pane: String },
 }
 
 /// How tall a sheet stands.
@@ -61,6 +63,7 @@ impl Phone {
             Sheet::Settings { key, open } => self.settings_sheet(key, open.as_deref(), cx)?,
             Sheet::Usage { key } => self.usage_sheet(key)?,
             Sheet::Agents => self.agents_sheet(cx),
+            Sheet::PaneInfo { server, pane } => self.pane_info_sheet(*server, pane, cx),
         };
         let viewport = window.viewport_size();
         let h = height(detent, viewport.height.as_f32(), window.safe_area_insets().top.as_f32());

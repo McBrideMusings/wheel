@@ -14,9 +14,10 @@ gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-fea
 gpui_ios = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", features = ["font-kit"] }
 gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false }
 anyhow = "1"
+block = "0.1"
 futures = "0.3"
 log = "0.4"
-objc = "0.2"
+objc = { version = "0.2", features = ["exception"] }
 wheel-gpui-core = { path = "../core" }
 wheel-luau = { path = "../luau" }
 wheel-plugin-view = { path = "../plugin-view" }
