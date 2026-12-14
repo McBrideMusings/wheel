@@ -521,6 +521,11 @@ pub(crate) struct Backend {
 static NEXT_BACKEND: AtomicU64 = AtomicU64::new(1);
 
 impl Backend {
+    /// What its `initialize` reply said each action does and takes, by action name.
+    pub(crate) fn help(&self) -> std::collections::BTreeMap<String, String> {
+        self.info.lock().unwrap().help.clone()
+    }
+
     fn new(plugin: String, info: BackendInfo) -> Backend {
         Backend {
             external: info.connect.is_some(),
@@ -1344,6 +1349,7 @@ fn initialized(backend: &Backend, hub: &Hub, spec: &Spec, server: ServerSocket, 
         i.state = BackendState::Running;
         i.feeds = result.feeds;
         i.actions = result.actions;
+        i.help = result.help;
         i.streams = result.streams;
         i.error = None;
     });
@@ -1890,6 +1896,7 @@ impl Backends {
             info.pid = live.pid;
             info.feeds = live.feeds;
             info.actions = live.actions;
+            info.help = live.help;
             info.streams = live.streams;
             info.log = live.log;
             info.error = live.error;
@@ -2340,10 +2347,10 @@ impl AppState {
         if ctx.agent {
             if let Some((plugin, name)) = action.split_once('.').filter(|(p, _)| *p != "wheel") {
                 if let Ok(package) = self.resolve_plugin(&ctx.cwd, plugin).await {
-                    if package.info.agent_actions.iter().any(|a| a.name == name) {
+                    if package.info.agent_actions.iter().any(|a| a == name) {
                         return Ok(true);
                     }
-                    granted_to_agents = package.info.agent_actions.iter().map(|a| format!("{plugin}.{}", a.name)).collect();
+                    granted_to_agents = package.info.agent_actions.iter().map(|a| format!("{plugin}.{a}")).collect();
                 }
             }
         }

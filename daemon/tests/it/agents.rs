@@ -4801,6 +4801,11 @@ async fn a_claude_request_carries_why_and_offers_always_allow_without_a_suggesti
     );
     assert_eq!(perm.why.blocked_path.as_deref(), Some("/work/build"));
     assert_eq!(perm.why.always_rule.as_deref(), Some("Bash(rm:*)"));
+    assert_eq!(perm.why.trigger.as_deref(), Some("hook"));
+    assert_eq!(perm.why.hook_event.as_deref(), Some("PreToolUse"));
+    assert_eq!(perm.why.hook_source.as_deref(), Some("settings"));
+    assert_eq!(perm.why.subagent.as_deref(), Some("sub-1"));
+    assert!(perm.why.edit.is_none(), "a Bash request carries no file change");
     send(
         &mut ws,
         ClientMsg::PermAnswer {

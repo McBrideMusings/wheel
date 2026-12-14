@@ -616,14 +616,31 @@ public struct PermInfo: Codable, Sendable, Equatable, Identifiable {
     public let blockedPath: String?
     /// The rule an Always allow answer adds, such as `Bash(ls:*)`.
     public let alwaysRule: String?
+    /// What made the harness ask (`hook`, `rule`, `mode`, `workingDir`, ...), and for a hook its event and source.
+    public let trigger: String?
+    public let hookEvent: String?
+    public let hookSource: String?
+    /// The subagent that asked, when it was not the pane's own agent.
+    public let subagent: String?
+    /// For a file edit or write: the file and the text it replaces and puts in.
+    public let edit: PermEdit?
 
     private enum CodingKeys: String, CodingKey {
-        case id, agent, title, options, reason
+        case id, agent, title, options, reason, trigger, subagent, edit
+        case hookEvent = "hook_event"
+        case hookSource = "hook_source"
         case toolCall = "tool_call"
         case decisionReason = "decision_reason"
         case blockedPath = "blocked_path"
         case alwaysRule = "always_rule"
     }
+}
+
+/// One file change a request asks for; `old` is empty for a new file.
+public struct PermEdit: Codable, Sendable, Equatable {
+    public let path: String
+    public let old: String
+    public let new: String
 }
 
 public struct PlanEntry: Codable, Sendable, Equatable {

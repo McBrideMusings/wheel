@@ -2506,7 +2506,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.5.1"
-source = "git+ssh://git@forgejo/pierce/gpui-component.git?branch=wheel#10226e7568683202a4a08511057bf39931902dc9"
+source = "git+ssh://git@forgejo/pierce/gpui-component.git?branch=wheel#ad1b9f0ae009a16590c319addc25925b0afb480c"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2573,7 +2573,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.5.1"
-source = "git+ssh://git@forgejo/pierce/gpui-component.git?branch=wheel#10226e7568683202a4a08511057bf39931902dc9"
+source = "git+ssh://git@forgejo/pierce/gpui-component.git?branch=wheel#ad1b9f0ae009a16590c319addc25925b0afb480c"
 dependencies = [
  "proc-macro2",
  "quote",

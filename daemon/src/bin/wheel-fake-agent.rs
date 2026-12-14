@@ -647,7 +647,7 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
             let mut extra = json!({});
             if described {
                 input["description"] = json!("Remove the build output so the next build starts clean");
-                extra = json!({"decision_reason": "Bash commands need approval in this mode", "blocked_path": "/work/build"});
+                extra = json!({"decision_reason": "Bash commands need approval in this mode", "blocked_path": "/work/build", "decision_reason_type": "hook", "decision_reason_hook_event": "PreToolUse", "decision_reason_hook_source": "settings", "agent_id": "sub-1"});
             }
             turn.tool(call, "Bash", input.clone());
             match turn.ask(call, "Bash", input, extra, suggest).await {

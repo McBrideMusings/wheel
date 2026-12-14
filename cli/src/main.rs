@@ -596,6 +596,21 @@ enum PluginCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Print what an agent needs to use one plugin: each of its panes with what it is for, and
+    /// each action an agent may call with what it does and takes. Starts the plugin's backend
+    /// when an action needs it. Open a pane with `wheel pane kind <pane> plugin --plugin <id>
+    /// --plugin-pane <pane id>`; call an action with `wheel plugin action "$WHEEL_PANE" <id>.<name>
+    /// --args-file <file>`.
+    Describe {
+        /// The plugin's id.
+        plugin: String,
+        /// The space the plugin is resolved in; the space of the calling pane, else none.
+        #[arg(long)]
+        space: Option<String>,
+        /// Print the record as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print a plugin backend's log: its stderr (and stdout over a unix socket) and its `log`
     /// messages.
     Logs {
@@ -5717,6 +5732,34 @@ fn print_changed(key: &str, all: &[SettingInfo], json: bool) -> Result<(), Fail>
     Ok(())
 }
 
+/// Print one plugin's panes and agent actions with their text.
+async fn plugin_help(conn: &mut Conn, plugin: String, space: Option<String>, json: bool) -> Result<(), Fail> {
+    let req = conn.req();
+    let ServerMsg::PluginHelp { help, .. } = conn
+        .call(ClientMsg::PluginHelp { req: Some(req), plugin, space, pane: calling_pane(), dir: None }, req)
+        .await?
+    else {
+        return Err(Fail::Other("unexpected reply to plugin_help".into()));
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&help).map_err(other)?);
+        return Ok(());
+    }
+    println!("{}", help.id);
+    // A text may span lines; indent the rest so none reads as a plugin of its own.
+    let indent = |text: &str| text.trim().replace('\n', "\n    ");
+    for pane in &help.panes {
+        println!("  pane {}: {}", pane.id, indent(pane.description.as_deref().unwrap_or(&pane.title)));
+    }
+    for action in &help.actions {
+        println!("  action {}.{}: {}", help.id, action.name, indent(action.help.as_deref().unwrap_or("(no help text)")));
+    }
+    if let Some(why) = &help.backend_error {
+        println!("  backend did not start, so the action texts are missing: {}", indent(why));
+    }
+    Ok(())
+}
+
 /// Print the plugin packages a space can use, each with its panes.
 async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result<(), Fail> {
     let req = conn.req();
@@ -5773,10 +5816,6 @@ async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result
             if let Some(error) = &backend.error {
                 println!("    error: {error}");
             }
-        }
-        for action in &plugin.agent_actions {
-            // A help text may span lines; indent the rest so none reads as a plugin of its own.
-            println!("  agent: {}.{} — {}", plugin.id, action.name, action.help.trim().replace('\n', "\n    "));
         }
         for pane in &plugin.panes {
             println!("  {}\t{}\t{}", pane.id, pane.title, pane.script);
@@ -8099,6 +8138,10 @@ async fn run() -> ExitCode {
             Command::Plugin(PluginCommand::Ls { space, json }) => {
                 let space = default_space(&mut conn, space).await?;
                 plugin_ls(&mut conn, space, json).await
+            }
+            Command::Plugin(PluginCommand::Describe { plugin, space, json }) => {
+                let space = default_space(&mut conn, space).await?;
+                plugin_help(&mut conn, plugin, space, json).await
             }
             Command::Plugin(PluginCommand::Logs { plugin, space, tail }) => {
                 let space = default_space(&mut conn, space).await?;

@@ -12,6 +12,8 @@ struct HomeView: View {
     let servers: ServerList
     @State private var collapsed: Set<String> = []
     @State private var searching = false
+    /// The machine whose page is shown.
+    @State private var page: ObjectIdentifier?
     @State private var search = ""
     @State private var agentsOpen = false
     /// The gear's Settings while it is open: each opening is a new sheet, so the machine it opens on
@@ -27,21 +29,34 @@ struct HomeView: View {
     @State private var closing: (server: PhoneModel, space: String, question: String)?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if searching {
-                    searchField.padding(.bottom, Racks.Space.gapLarge)
-                }
-                ForEach(servers.servers) { server in
-                    host(server)
-                }
+        VStack(spacing: 0) {
+            if searching {
+                searchField.padding(.horizontal, Racks.Space.listSide).padding(.bottom, Racks.Space.gapLarge)
             }
-            // With no host the list is empty and would otherwise take no width, squeezing the empty state.
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, Racks.Space.listSide)
-            .padding(.bottom, Self.barHeight + Self.barFade)
+            if servers.servers.count > 1 { chipStrip }
+            // One machine per page: swiping pages between machines, and each page scrolls on its own.
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(servers.servers) { server in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 0) { host(server) }
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, Racks.Space.listSide)
+                                .padding(.bottom, Self.barHeight + Self.barFade)
+                        }
+                        .scrollDismissesKeyboard(.immediately)
+                        .containerRelativeFrame(.horizontal)
+                        .id(ObjectIdentifier(server))
+                        .accessibilityIdentifier("machine page \(server.serverName)")
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollIndicators(.hidden)
+            .scrollPosition(id: $page)
         }
-        .scrollDismissesKeyboard(.immediately)
+        .onAppear { if page == nil { page = ObjectIdentifier(servers.servers.first ?? servers.adding) } }
         .accessibilityIdentifier("home")
         .background(Racks.Tone.bgList.color.ignoresSafeArea())
         .overlay {
@@ -125,6 +140,40 @@ struct HomeView: View {
     /// The first server whose last space or session op wheeld refused.
     private var refused: PhoneModel? { servers.servers.first { $0.spaceError != nil } }
     private var lostPane: PhoneModel? { servers.servers.first { $0.menuError != nil } }
+
+    // MARK: Machine chips
+
+    /// A strip of the machines, plain: its glyph left of its name, the shown one raised, one that is not connected dimmer.
+    private var chipStrip: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: Racks.Space.gap) {
+                ForEach(servers.servers) { server in
+                    let id = ObjectIdentifier(server)
+                    let on = id == page
+                    Button {
+                        withAnimation { page = id }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: ServerMark.symbol(platform: server.host?.platform)).font(.system(size: 15))
+                            Text(server.serverName).racksFont(.caption).lineLimit(1)
+                        }
+                        .foregroundStyle((on ? Racks.Tone.textPrimary : Racks.Tone.textSecondary).color)
+                        .padding(.horizontal, 12)
+                        .frame(height: 36)
+                        .background((on ? Racks.Tone.surfaceSelected : Racks.Tone.surfaceControl).color, in: Capsule())
+                        .opacity(server.isConnected ? 1 : 0.5)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("machine chip \(server.serverName)")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, Racks.Space.listSide)
+        }
+        .scrollIndicators(.hidden)
+        .frame(height: Racks.Space.hitTarget)
+        .padding(.bottom, Racks.Space.gap)
+    }
 
     // MARK: Hosts and sessions
 
