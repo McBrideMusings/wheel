@@ -4,7 +4,6 @@
 //! beside the chat as a click on a link to it does. A web image stays a link to its page. `/state`
 //! lists every image a reply drew under `chat_images`, by agent.
 use super::*;
-use crate::chat_links::Target;
 
 pub use wheel_plugin_view::images::*;
 
@@ -117,38 +116,14 @@ impl Client {
             column = match part {
                 Part::Text(words) => column.child(self.history_pieces(&words, |piece| texts.inline("user", &self.linked_text(agent, piece), crate::racks::TEXT_PRIMARY), cx)
                     .unwrap_or_else(|| texts.inline("user", &self.linked_text(agent, &words), crate::racks::TEXT_PRIMARY))),
-                Part::Picture(path) => column.child(image_el(&path, "", texts, cx)),
+                Part::Picture(path) => column.child(image_el(&path, "", texts)),
             };
         }
         column
     }
 }
 
-/// The element a reply's image draws: the picture, a click on it opening the file beside the
-/// chat, or a line saying why there is none. A web image is its alt text linked to its page.
-pub(super) fn image_el(src: &str, alt: &str, texts: &mut Texts, cx: &mut Context<Client>) -> gpui::Div {
-    let Some(path) = file_of(src) else {
-        let text = if alt.is_empty() { src.to_owned() } else { alt.to_owned() };
-        let runs = vec![crate::markdown::Run { range: 0..text.len(), mark: Mark { link: Some(src.to_owned()), ..Mark::default() } }];
-        return div().child(texts.styled("reply", &text, &runs, crate::racks::TEXT_PRIMARY, None, false));
-    };
-    match texts.images.shown(&texts.agent, texts.row, &texts.dir, &path) {
-        Load::Loaded { path: full, image, width, height, .. } => {
-            let (w, h) = fitted(width, height);
-            let (agent, address) = (texts.agent.clone(), Target::File { path: full, line: None }.address());
-            div().child(div().id(gpui::ElementId::Name(format!("chat-image-{}-{}-{src}", texts.agent, texts.row).into())).cursor_pointer()
-                .when(!alt.is_empty(), |d| d.tooltip(crate::tooltip::tip(alt)))
-                .child(gpui::img(source(image)).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.open_link(&agent, &address, super::links::held(&e.modifiers), cx);
-                    cx.notify();
-                })))
-        }
-        Load::Failed { error, .. } => div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("\u{1F5BC} {error}")),
-        Load::Waiting => div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(if alt.is_empty() { "Loading image\u{2026}".to_owned() } else { format!("Loading {alt}\u{2026}") }),
-    }
-}
+pub(super) use wheel_views::chat::image_el;
 
 #[cfg(test)]
 mod tests {

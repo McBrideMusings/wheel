@@ -8582,6 +8582,9 @@ name = "wheel-views"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "serde_json",
+ "wheel-chat",
+ "wheel-diagrams",
  "wheel-gpui-core",
  "wheel-plugin-view",
 ]

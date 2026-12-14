@@ -4,6 +4,7 @@
 // objc 0.2's msg_send! checks a `cargo-clippy` feature this crate does not declare.
 #![allow(unexpected_cfgs)]
 
+mod agent;
 mod app;
 mod demo;
 mod home;

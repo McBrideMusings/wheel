@@ -110,7 +110,7 @@ impl Phone {
     }
 
     /// The shown page and its neighbours' panes, with their server and space.
-    fn near_leaves(&self) -> Option<(usize, String, Vec<wheel_gpui_core::layout::Leaf>)> {
+    pub(crate) fn near_leaves(&self) -> Option<(usize, String, Vec<wheel_gpui_core::layout::Leaf>)> {
         let crate::app::Route::Space { server, space, page } = &self.route else { return None };
         let pages = Phone::pages(self.remotes.get(*server)?.space(space)?);
         let from = page.saturating_sub(1);
@@ -128,7 +128,7 @@ impl Phone {
     }
 
     /// Room under the key bar: the keyboard while it is up, else the pane pill's zone.
-    fn term_bottom(&self, window: &Window) -> f32 {
+    pub(crate) fn term_bottom(&self, window: &Window) -> f32 {
         let bottom = window.safe_area_insets().bottom.as_f32();
         if crate::space::keyboard_up(window) { bottom } else { bottom + crate::space::PILL_ZONE }
     }

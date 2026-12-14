@@ -98,7 +98,8 @@ fn tool_part(content: &ToolContent) -> wheel_chat::ToolPart {
     }
 }
 
-fn now_secs() -> f64 {
+/// Seconds since the Unix epoch, as a transcript's clock reads them.
+pub fn now_secs() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64())
 }
 

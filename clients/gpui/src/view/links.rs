@@ -371,6 +371,17 @@ impl Client {
         reveal.into_iter().chain([("link-card-open", "Open", 64., false)]).collect()
     }
     /// Do what a click on `address` in `agent`'s chat does with `keys` held.
+    /// What a press on a transcript picture calls: `open_link` on this client.
+    pub(super) fn link_opener(cx: &mut Context<Self>) -> wheel_views::chat::OpenLink {
+        let weak = cx.entity().downgrade();
+        std::rc::Rc::new(move |agent, address, keys, _, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.open_link(agent, address, keys, cx);
+                cx.notify();
+            });
+        })
+    }
+
     pub(super) fn open_link(&mut self, agent: &str, address: &str, keys: Held, cx: &mut Context<Self>) {
         let Some(target) = Target::from_address(address) else {
             self.log_local(format!("link from {agent}: {address} is no link"));

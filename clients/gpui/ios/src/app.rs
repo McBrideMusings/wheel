@@ -92,6 +92,13 @@ pub struct Phone {
     pub opening: Option<(usize, u64)>,
     /// The terms the shown page and its neighbours draw, by `terminal::term_key`.
     pub terms: HashMap<String, crate::terminal::PhoneTerm>,
+    /// The agents the shown page and its neighbours draw, by `plugin_key(server, agent)`.
+    pub chats: HashMap<String, crate::agent::PhoneChat>,
+    /// The transcripts' texts as painted, their code highlights, diagrams and charts.
+    pub drawn: Rc<Scoped<wheel_views::chat::Drawn>>,
+    pub highlights: wheel_views::chat::Highlights,
+    pub diagrams: wheel_views::diagrams::Diagrams,
+    pub charts: wheel_views::charts::Charts,
     /// Each shown space's terminal look from its `terminal.*` settings, by `plugin_key(server, space)`.
     pub term_looks: HashMap<String, wheel_gpui_core::terminal::Look>,
     /// The keyboard's focus while a terminal page holds it.
@@ -209,6 +216,8 @@ impl Phone {
                 remote.up = true;
                 remote.down = None;
                 log::info!("wheel-ios: {} is up", remote.label);
+                // A new connection attaches each agent again.
+                self.chats.retain(|_, c| c.server != server);
                 self.report_view();
                 self.plugins_up(server);
             }
@@ -271,6 +280,7 @@ impl Phone {
                     }
                 }
             }
+            _ if self.on_agent_message(server, message) => {}
             _ => self.on_plugin_message(server, message),
         }
     }
@@ -371,6 +381,7 @@ impl Render for Phone {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.controls.enter(wheel_plugin_view::scoped::SHELL);
         self.sync_terms(window);
+        self.sync_agents();
         if self.start_typed.is_some() {
             self.type_when_attached(window, cx);
         }
@@ -448,6 +459,11 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 swipe: Default::default(),
                 opening: None,
                 terms: HashMap::new(),
+                chats: HashMap::new(),
+                drawn: Rc::default(),
+                highlights: Default::default(),
+                diagrams: Default::default(),
+                charts: Default::default(),
                 term_looks: HashMap::new(),
                 term_focus: cx.focus_handle(),
                 ctrl_armed: false,

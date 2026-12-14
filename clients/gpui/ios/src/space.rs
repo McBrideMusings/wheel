@@ -3,7 +3,7 @@
 //! (a tile per page) floats along the bottom. Drawn as `apple/iOS/Sources/SpaceCarousel.swift` and
 //! `PanePill.swift` draw them.
 use crate::app::{Phone, Route, plugin_key};
-use gpui::{Context, FontWeight, InteractiveElement as _, ParentElement as _, ScrollDelta, ScrollWheelEvent, StatefulInteractiveElement as _, Styled as _, TouchPhase, Window, div, px, rgb};
+use gpui::{Context, FontWeight, prelude::FluentBuilder as _, InteractiveElement as _, ParentElement as _, ScrollDelta, ScrollWheelEvent, StatefulInteractiveElement as _, Styled as _, TouchPhase, Window, div, px, rgb};
 use wheel_gpui_core::{header, layout::Leaf, racks};
 use wheel_plugin_view::DrawActions as _;
 use wheel_proto::PaneStatus;
@@ -95,6 +95,9 @@ impl Phone {
         if leaf.kind == "terminal" {
             return self.term_page(server, leaf.term.as_deref(), shown, window, cx);
         }
+        if leaf.kind == "agent" {
+            return self.agent_page(server, leaf.agent.as_deref(), h - self.term_bottom(window), cx);
+        }
         if leaf.kind == "plugin" {
             let key = plugin_key(server, &leaf.id);
             let page = self.plugin_element(&key, w, h, window, cx);
@@ -143,13 +146,22 @@ impl Phone {
         let back = control(div().id("page back").flex_none().w(px(HEADER_CONTROL)).h(px(HEADER_CONTROL)).rounded_full().flex().items_center().justify_center())
             .child(self.symbol("chevron.left", 17., racks::TEXT_PRIMARY))
             .on_click(cx.listener(|this, _, _, cx| this.show(Route::Home, cx)));
-        let mut title = control(div().id("page title").flex_1().min_w_0().overflow_hidden().h(px(HEADER_CONTROL)).rounded_full().px(px(12.)).flex().flex_row().items_center().gap(px(GAP_SMALL)));
-        if let Some(leaf) = shown {
+        // An agent's page names the agent over its space and harness, centred, as AgentHeader.swift does.
+        let agent = shown.filter(|l| l.kind == "agent");
+        let mut title = control(div().id("page title").flex_1().min_w_0().overflow_hidden().h(px(HEADER_CONTROL)).rounded_full().px(px(12.)).flex().flex_row().items_center().gap(px(GAP_SMALL)))
+            .when(agent.is_some(), |d| d.justify_center());
+        if let Some(leaf) = shown.filter(|_| agent.is_none()) {
             title = title.child(self.tile_source().div(header::tile(leaf), 24., 6., 10., cx));
         }
-        let name = shown.map(pane_name).unwrap_or_else(|| space_name.to_owned());
-        let subtitle = if up { space_name.to_owned() } else { format!("{space_name} · Reconnecting…") };
-        title = title.child(div().flex_1().flex().flex_col().min_w_0()
+        let (name, place) = match agent {
+            Some(leaf) => (
+                wheel_gpui_core::settings::agent_title(leaf.agent.as_deref().unwrap_or("agent")),
+                [Some(space_name), leaf.harness.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · "),
+            ),
+            None => (shown.map(pane_name).unwrap_or_else(|| space_name.to_owned()), space_name.to_owned()),
+        };
+        let subtitle = if up { place } else { format!("{place} · Reconnecting…") };
+        title = title.child(div().flex_1().flex().flex_col().min_w_0().when(agent.is_some(), |d| d.items_center())
             .child(div().text_size(px(racks::size::HEADER_TITLE)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).truncate().child(name))
             .child(div().text_size(px(racks::size::HEADER_SUBTITLE)).text_color(rgb(racks::TEXT_SECONDARY)).truncate().child(subtitle)));
         div().absolute().top_0().left_0().right_0().pt(px(top + GAP)).pb(px(GAP)).px(px(HEADER_SIDE)).bg(rgb(bg))
