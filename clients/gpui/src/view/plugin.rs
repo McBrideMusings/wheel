@@ -459,6 +459,8 @@ impl Client {
                                 if let Some(host) = self.plugins.get_mut(pane) {
                                     host.pane.feed_update(&feed, &params, Some(&value), None, false);
                                 }
+                                // Every reader here holds this value now, so a change from it is told to all of them.
+                                self.serve_servers();
                                 continue;
                             }
                             if feed == REMOTE {

@@ -1371,6 +1371,8 @@ impl Client {
             let _ = self.out.send(crate::daemon::frame(&ClientMsg::View { req: None, window: self.window_id.clone(), session: None, space: None, pane: None }));
         }
         self.out.leave();
+        // What its plugin panes read on the app's other servers ends with it.
+        crate::directory::relay_release_all(&self.window_id, self.server());
         // The microphone closes with the window that shows it.
         self.close_voice();
         self.drop_dictation();

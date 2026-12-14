@@ -102,6 +102,7 @@ final class ServerList {
     func remove(_ model: PhoneModel) {
         Log.info("forget server \(model.serverName)")
         model.unpair()
+        model.remoteRelay.cut("\(model.serverName) was taken off this iPhone's servers")
         servers.removeAll { $0 === model }
         if shown === model { show(servers.first) }
         serversChanged()

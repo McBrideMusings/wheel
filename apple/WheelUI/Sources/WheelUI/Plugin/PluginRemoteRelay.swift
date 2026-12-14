@@ -82,6 +82,14 @@ public final class PluginRemoteRelay {
         for asker in lost.values { asker.link?.remoteResult(.failure(RemoteError(message: "lost the connection to \(name())"))) }
     }
 
+    /// The server left the phone's list: every pane reading it hears `message`, and nothing is read here any more.
+    public func cut(_ message: String) {
+        let gone = reads
+        reads = []
+        connected = false
+        for read in gone { read.link?.remoteFailed(asked: read.asked, message: message) }
+    }
+
     private func ask(_ read: Read) {
         let req = nextReq()
         read.req = req
@@ -105,9 +113,12 @@ public final class PluginRemoteRelay {
                 asker.link?.remoteResult(.failure(RemoteError(message: message)))
                 return true
             }
-            guard let read = reads.first(where: { $0.req == req }) else { return false }
-            read.req = nil
-            read.link?.remoteFailed(asked: read.asked, message: message)
+            // The server keeps one forward per feed, whose errors carry the latest reader's req: every reader of that
+            // feed hears it. A failed feed is not held, so the pane's next read asks again.
+            guard let hit = reads.first(where: { $0.req == req }) else { return false }
+            let failed = reads.filter { $0.address == hit.address && $0.feed == hit.feed && $0.params == hit.params }
+            reads.removeAll { r in failed.contains { $0 === r } }
+            for read in failed { read.link?.remoteFailed(asked: read.asked, message: message) }
             return true
         default:
             return false

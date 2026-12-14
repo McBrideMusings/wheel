@@ -149,8 +149,8 @@ public final class PluginPaneLink {
 
     /// The plugin address of this pane's own package and entry, which another server checks.
     private var address: String? {
-        guard case let .string(plugin)? = plugin.context["plugin"], case let .string(entry)? = plugin.context["plugin_pane"] else { return nil }
-        return "plugin:\(plugin)/\(entry)"
+        guard case let .string(package)? = plugin.context["plugin"], case let .string(entry)? = plugin.context["plugin_pane"] else { return nil }
+        return "plugin:\(package)/\(entry)"
     }
 
     private func serveServers(_ params: JSONValue) {

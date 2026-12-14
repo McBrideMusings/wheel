@@ -180,9 +180,14 @@ fn sync(cx: &mut App) {
         Err(e) => return log(format!("server list not read, servers unchanged: {e:#}")),
     };
     let wanted = |key: &str| key == crate::daemon::LOCAL || list.iter().any(|s| s.enabled && s.id == key);
+    let mut cut: Vec<(String, Reader, serde_json::Value)> = vec![];
     let gone: Vec<String> = ENTRIES.with(|e| {
         let mut entries = e.borrow_mut();
         let gone = entries.iter().filter(|e| !wanted(&e.group.key)).map(|e| e.group.key.clone()).collect();
+        // The panes reading a server that leaves the list hear that it left.
+        for entry in entries.iter().filter(|e| !wanted(&e.group.key)) {
+            cut.extend(entry.relays.iter().map(|r| (entry.group.key.clone(), r.reader.clone(), r.asked.clone())));
+        }
         entries.retain(|e| wanted(&e.group.key));
         for entry in entries.iter_mut() {
             if let Some(server) = list.iter().find(|s| s.id == entry.group.key) {
@@ -195,6 +200,12 @@ fn sync(cx: &mut App) {
         let why = if list.iter().any(|s| &s.id == key) { "this server was turned off in the app" } else { "this server was removed from the app" };
         log(format!("server {key}: {why}; dropped"));
         crate::close_connection(key, why);
+    }
+    for (key, reader, asked) in cut {
+        hand(cx, &key, reader, Handed::FeedFailed { asked, message: format!("{key} was taken off this app's servers") });
+    }
+    if !gone.is_empty() {
+        serve_servers(cx);
     }
     // A server listed already keeps its connection, so its Keychain credential is not read again.
     let listed = |id: &str| ENTRIES.with(|e| e.borrow().iter().any(|e| e.group.key == id));
@@ -463,13 +474,29 @@ pub fn relay_release(server: &str, reader: &Reader, asked: &serde_json::Value) {
     ENTRIES.with(|e| {
         let mut entries = e.borrow_mut();
         let Some(entry) = entries.iter_mut().find(|e| e.group.key == server) else { return };
-        let Some(at) = entry.relays.iter().position(|r| &r.reader == reader && wheel_luau::same_params(&r.asked, asked)) else { return };
-        let gone = entry.relays.remove(at);
-        let shared = entry.relays.iter().any(|r| r.address == gone.address && r.feed == gone.feed && wheel_luau::same_params(&r.params, &gone.params));
-        if !shared && entry.group.up {
-            send(entry, &ClientMsg::FeedUnsubscribe { req: None, pane: gone.address, feed: gone.feed, params: gone.params });
+        drop_relays(entry, |r| &r.reader == reader && wheel_luau::same_params(&r.asked, asked));
+    });
+}
+
+/// The client of `home` in window `window` is gone: every server stops sending what it read.
+pub fn relay_release_all(window: &str, home: &str) {
+    ENTRIES.with(|e| {
+        for entry in e.borrow_mut().iter_mut() {
+            drop_relays(entry, |r| r.reader.window == window && r.reader.home == home);
         }
     });
+}
+
+/// Remove the relays `gone` picks, and stop wheeld's forward of each feed no relay left reads.
+fn drop_relays(entry: &mut Entry, gone: impl Fn(&Relay) -> bool) {
+    let (dropped, kept): (Vec<Relay>, Vec<Relay>) = std::mem::take(&mut entry.relays).into_iter().partition(|r| gone(r));
+    entry.relays = kept;
+    for d in &dropped {
+        let shared = entry.relays.iter().any(|r| r.address == d.address && r.feed == d.feed && wheel_luau::same_params(&r.params, &d.params));
+        if !shared && entry.group.up {
+            send(entry, &ClientMsg::FeedUnsubscribe { req: None, pane: d.address.clone(), feed: d.feed.clone(), params: d.params.clone() });
+        }
+    }
 }
 
 /// Invoke `action` with `args` on server `server` for `reader`, as plugin address `address`.
@@ -538,9 +565,14 @@ fn relay_message(entry: &mut Entry, message: &ServerMsg, handed: &mut Vec<(Reade
                 let (_, reader) = entry.relay_actions.remove(at);
                 handed.push((reader, Handed::Action(Err(message.clone()))));
             }
-            if let Some(r) = entry.relays.iter_mut().find(|r| r.req == Some(*req)) {
-                r.req = None;
-                handed.push((r.reader.clone(), Handed::FeedFailed { asked: r.asked.clone(), message: message.clone() }));
+            // wheeld keeps one forward per feed, whose errors carry the latest reader's req: every
+            // reader of that feed hears it. A failed feed is not held, so the pane's next read asks again.
+            if let Some(hit) = entry.relays.iter().find(|r| r.req == Some(*req)).map(|r| (r.address.clone(), r.feed.clone(), r.params.clone())) {
+                let failed: Vec<Relay> = std::mem::take(&mut entry.relays).into_iter().filter_map(|r| {
+                    let same = r.address == hit.0 && r.feed == hit.1 && wheel_luau::same_params(&r.params, &hit.2);
+                    if same { handed.push((r.reader.clone(), Handed::FeedFailed { asked: r.asked.clone(), message: message.clone() })); None } else { Some(r) }
+                }).collect();
+                entry.relays = failed;
             }
         }
         _ => {}
@@ -554,7 +586,7 @@ fn hand(cx: &mut App, server: &str, reader: Reader, what: Handed) {
     let Some(client) = client else {
         ENTRIES.with(|e| {
             if let Some(entry) = e.borrow_mut().iter_mut().find(|e| e.group.key == server) {
-                entry.relays.retain(|r| r.reader != reader);
+                drop_relays(entry, |r| r.reader == reader);
             }
         });
         return;
