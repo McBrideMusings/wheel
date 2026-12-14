@@ -22,12 +22,20 @@ struct PhoneApp: App {
                     // Its own identity per host: a typed address never carries over to another's screen.
                     AddHostView(model: model, servers: servers)
                         .id(ObjectIdentifier(model))
-                } else if let model = servers.shown, !servers.home {
-                    // A server's own pages: pane ids repeat between servers, so no page state carries over.
-                    SpaceCarousel(model: model, servers: servers)
-                        .id(ObjectIdentifier(model))
                 } else {
-                    HomeView(model: servers.shown ?? servers.adding, servers: servers)
+                    // Home stays in the window under a space, so its scroll position and folded sessions are there when back returns.
+                    let open = servers.shown.flatMap { servers.home ? nil : $0 }
+                    ZStack {
+                        HomeView(model: servers.shown ?? servers.adding, servers: servers)
+                            .accessibilityHidden(open != nil)
+                            .allowsHitTesting(open == nil)
+                        if let model = open {
+                            // A server's own pages: pane ids repeat between servers, so no page state carries over.
+                            SpaceCarousel(model: model, servers: servers)
+                                .id(ObjectIdentifier(model))
+                                .background(Racks.Tone.bgPane.color.ignoresSafeArea())
+                        }
+                    }
                 }
             }
             // Voice mode's turns and its audio's own stops reach the shown server's session wherever the pane is.
