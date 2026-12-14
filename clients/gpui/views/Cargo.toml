@@ -7,6 +7,7 @@ edition = "2024"
 
 [dependencies]
 gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false }
+gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false }
 wheel-gpui-core = { path = "../core" }
 wheel-plugin-view = { path = "../plugin-view" }
 wheel-chat = { path = "../../../chat" }

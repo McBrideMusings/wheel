@@ -3,13 +3,14 @@
 //! `wheel_views::chat_lines` for tool, thought and work lines). As
 //! `apple/iOS/Sources/AgentPane.swift` draws its `TranscriptView`.
 use crate::app::{Phone, plugin_key};
-use gpui::{Context, FollowMode, IntoElement as _, ListAlignment, ListState, ParentElement as _, Styled as _, div, list, prelude::FluentBuilder as _, px, rgb};
+use gpui::{AppContext as _, Context, Entity, InteractiveElement as _, FollowMode, IntoElement as _, ListAlignment, ListState, ParentElement as _, Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rgb};
+use gpui_component::input::{InputEvent, InputState};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
 };
 use wheel_gpui_core::{
-    conversations,
+    composer, conversations,
     markdown::{self, Block, Text},
     racks, running,
     transcript::{Kind, Transcript},
@@ -23,6 +24,8 @@ use wheel_views::{
 
 /// The transcript's sides, as the SwiftUI page draws them.
 const CHAT_SIDE: f32 = 14.;
+/// The gap between the transcript and the composer.
+const COMPOSER_ABOVE: f32 = 8.;
 /// How far past the visible rows the list lays out, so a scroll finds them ready.
 const OVERDRAW: f32 = 600.;
 
@@ -40,6 +43,11 @@ pub struct PhoneChat {
     parsed: HashMap<usize, (String, Rc<Vec<Block>>)>,
     /// The last reply of each finished turn, which carries copy and fork under it.
     reply_ends: Vec<usize>,
+    /// The composer's draft, made the first time the page draws, and the placeholder it shows.
+    draft: Option<Entity<InputState>>,
+    placeholder: String,
+    /// The server's refusal of the last message, or why it did not go, beside the draft.
+    error: Option<String>,
 }
 
 impl Phone {
@@ -58,7 +66,7 @@ impl Phone {
                 list.set_follow_mode(FollowMode::Tail);
                 self.remotes[server].send(&ClientMsg::AgentAttach { req: None, agent: agent.clone() });
                 log::info!("wheel-ios: attach agent {agent}");
-                self.chats.insert(key, PhoneChat { server, agent, transcript: Transcript::default(), lines: Lines::default(), list, count: 0, open: HashSet::new(), parsed: HashMap::new(), reply_ends: vec![] });
+                self.chats.insert(key, PhoneChat { server, agent, transcript: Transcript::default(), lines: Lines::default(), list, count: 0, open: HashSet::new(), parsed: HashMap::new(), reply_ends: vec![], draft: None, placeholder: String::new(), error: None });
             }
         }
         let gone: Vec<String> = self.chats.keys().filter(|k| !near.contains(*k)).cloned().collect();
@@ -105,17 +113,142 @@ impl Phone {
         took
     }
 
-    /// The page of agent `agent` of `server`.
-    pub(crate) fn agent_page(&mut self, server: usize, agent: Option<&str>, h: f32, cx: &mut Context<Self>) -> gpui::Div {
+    /// The page of agent `agent` of `server`, `h` tall: the transcript over the composer.
+    pub(crate) fn agent_page(&mut self, server: usize, agent: Option<&str>, h: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let key = agent.map(|a| plugin_key(server, a));
-        let Some(chat) = key.as_ref().and_then(|k| self.chats.get(k)) else {
+        let Some(key) = key.filter(|k| self.chats.contains_key(k)) else {
             return div().size_full().flex().items_center().justify_center().text_color(rgb(racks::TEXT_SECONDARY)).child("Attaching…");
         };
-        if chat.count == 0 {
-            return div().size_full().flex().items_center().justify_center().text_color(rgb(racks::TEXT_TERTIARY)).child("Give this agent a task.");
+        let composer = self.composer(&key, window, cx);
+        let column_h = (h - composer.0 - COMPOSER_ABOVE).max(1.);
+        let chat = &self.chats[&key];
+        let column = div().flex_none().w_full().h(px(column_h));
+        let column = if chat.count == 0 {
+            column.flex().items_center().justify_center().text_color(rgb(racks::TEXT_TERTIARY)).child("Give this agent a task.")
+        } else {
+            let (state, key) = (chat.list.clone(), key.clone());
+            column.child(list(state, cx.processor(move |this, ix, _, cx| this.agent_row(&key, ix, cx).into_any_element())).size_full())
+        };
+        div()
+            .w_full()
+            .h(px(h))
+            .px(px(CHAT_SIDE))
+            .flex()
+            .flex_col()
+            .text_size(px(wheel_views::chat::METRICS.size as f32))
+            .text_color(rgb(racks::TEXT_PRIMARY))
+            .child(column)
+            .child(composer.1.mt(px(COMPOSER_ABOVE)))
+    }
+
+    /// Chat `key`'s composer and its height: the draft, and the round button that sends it or
+    /// stops the running turn.
+    fn composer(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> (f32, gpui::Div) {
+        let (title, busy) = {
+            let chat = &self.chats[key];
+            (wheel_gpui_core::settings::agent_title(&chat.agent), chat.transcript.busy())
+        };
+        let placeholder = composer::placeholder("", &title, busy, None);
+        let input = match self.chats[key].draft.clone() {
+            Some(input) => input,
+            None => {
+                let input = cx.new(|cx| InputState::new(window, cx).multi_line(true).placeholder(placeholder.clone()));
+                // Return puts a new line in the draft, as the SwiftUI composer does; the round button sends it.
+                cx.subscribe_in(&input, window, |_, _, _: &InputEvent, _, cx| cx.notify()).detach();
+                // A launch's typed text goes into the first agent page it opens.
+                let (server, agent) = (self.chats[key].server, self.chats[key].agent.clone());
+                let shown = self.shown_pane().is_some_and(|(s, l)| s == server && l.agent.as_deref() == Some(agent.as_str()));
+                if let Some(text) = self.start_typed.take_if(|_| shown) {
+                    input.update(cx, |state, cx| state.focus(window, cx));
+                    // A self-test launch (`WHEEL_IOS_SEND`) then sends the draft as the round button does, as it cannot press.
+                    let send = std::env::var_os("WHEEL_IOS_SEND").is_some();
+                    let k = key.to_owned();
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(crate::FOCUS_SETTLE).await;
+                        let typed = crate::type_into_first_responder(&text);
+                        log::info!("wheel-ios self-test: typed {text:?} into the composer, sent={typed}");
+                        if send {
+                            let _ = this.update_in(cx, |this, window, cx| this.send_draft(&k, window, cx));
+                        }
+                    })
+                    .detach();
+                }
+                let chat = self.chats.get_mut(key).expect("chat drawn");
+                chat.draft = Some(input.clone());
+                chat.placeholder = placeholder.clone();
+                input
+            }
+        };
+        let chat = self.chats.get_mut(key).expect("chat drawn");
+        if chat.placeholder != placeholder {
+            input.update(cx, |state, cx| state.set_placeholder(placeholder.clone(), window, cx));
+            chat.placeholder = placeholder;
         }
-        let (state, key) = (chat.list.clone(), key.unwrap_or_default());
-        div().w_full().h(px(h)).px(px(CHAT_SIDE)).text_size(px(wheel_views::chat::METRICS.size as f32)).text_color(rgb(racks::TEXT_PRIMARY)).child(list(state, cx.processor(move |this, ix, _, cx| this.agent_row(&key, ix, cx).into_any_element())).size_full())
+        let draft = input.read(cx).value().to_string();
+        let width = f32::from(window.viewport_size().width) - 2. * CHAT_SIDE;
+        let fit = wheel_views::composer::composer_fit(window, &draft, chat.error.as_deref(), width);
+        let state = composer::right_button(busy, !draft.trim().is_empty(), false);
+        let (symbol, color) = wheel_views::composer::round_symbol(state);
+        let icon = wheel_plugin_view::symbols::symbol(&self.symbols, crate::symbols::symbol, symbol, 11., color);
+        let (weak, k) = (cx.entity().downgrade(), key.to_owned());
+        let press: Press = Rc::new(move |window, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                match state {
+                    composer::RightButton::Stop => this.stop_turn(&k),
+                    composer::RightButton::Send => this.send_draft(&k, window, cx),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        });
+        let parts = wheel_views::composer::ComposerBox {
+            id: key.to_owned(),
+            fit,
+            input: Some(input),
+            error: chat.error.clone(),
+            muted: false,
+            plus: None,
+            config: vec![],
+            hint: None,
+            ring: None,
+            mic: None,
+            round: Some(wheel_views::composer::round_button(key, state, icon, press).into_any_element()),
+            draft_mark: None,
+            box_mark: None,
+        };
+        (fit.height, wheel_views::composer::composer_box(parts))
+    }
+
+    /// Send chat `key`'s draft and empty it; with the server out of reach the draft stays and the
+    /// composer says why.
+    fn send_draft(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.get(key) else { return };
+        let Some(input) = chat.draft.clone() else { return };
+        let text = input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let (server, agent) = (chat.server, chat.agent.clone());
+        if !self.remotes.get(server).is_some_and(|r| r.up) {
+            self.chats.get_mut(key).expect("chat").error = Some("Not connected to the server; your message is still in the box.".into());
+            return;
+        }
+        let req = self.req();
+        self.remotes[server].send(&ClientMsg::AgentSend { req: Some(req), agent: agent.clone(), text: text.clone() });
+        log::info!("wheel-ios: send to {agent}, {} chars", text.chars().count());
+        let chat = self.chats.get_mut(key).expect("chat");
+        chat.error = None;
+        chat.list.set_follow_mode(FollowMode::Tail);
+        input.update(cx, |state, cx| state.set_value("", window, cx));
+    }
+
+    /// Stop chat `key`'s running turn.
+    fn stop_turn(&mut self, key: &str) {
+        let Some(chat) = self.chats.get(key) else { return };
+        log::info!("wheel-ios: stop {}", chat.agent);
+        if let Some(remote) = self.remotes.get(chat.server) {
+            remote.send(&ClientMsg::AgentCancel { req: None, agent: chat.agent.clone() });
+        }
     }
 
     /// Row `ix` of the chat `key`, as the Mac's `row_of` lays it out: on its own, as the first row

@@ -20,8 +20,9 @@ use std::time::Duration;
 /// space `WHEEL_IOS_SPACE` names, or the space holding pane `WHEEL_IOS_PANE`. `WHEEL_IOS_PAIR`
 /// pairs with the wheeld whose code (`wheel remote pair`) it is and keeps it; `WHEEL_IOS_URL`
 /// (`ws://host:port/ws`) with `WHEEL_IOS_TOKEN` adds a local listener for this launch.
-/// `WHEEL_IOS_TYPE=<text>` types `<text>` through UIKit into the first terminal page the app opens,
-/// or with `WHEEL_IOS_SCREEN=text_input` into the text input lab's field.
+/// `WHEEL_IOS_TYPE=<text>` types `<text>` through UIKit into the first terminal page or agent
+/// composer the app opens, or with `WHEEL_IOS_SCREEN=text_input` into the text input lab's field.
+/// `WHEEL_IOS_SEND` then sends the typed draft from the agent composer, as its round button does.
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
@@ -47,7 +48,8 @@ pub extern "C" fn wheel_ios_start() {
 /// Types `text` the way the software keyboard does: `insertText:` on the first responder, reached
 /// through UIKit's responder chain (`sendAction:to:nil` passes the sender as the argument). A
 /// newline is the Return key, which UIKit delivers to a text field's delegate as
-/// `textFieldShouldReturn:`, never as inserted text.
+/// `textFieldShouldReturn:`, never as inserted text, and to a text view (a multi-line input) as an
+/// inserted newline.
 fn type_into_first_responder(text: &str) -> bool {
     use objc::runtime::{BOOL, NO, Object};
     use objc::{class, msg_send, sel, sel_impl};
@@ -62,7 +64,13 @@ fn type_into_first_responder(text: &str) -> bool {
                 let delegate: *mut Object =
                     if field.is_null() { field } else { msg_send![field, delegate] };
                 sent &= !delegate.is_null();
-                if !delegate.is_null() {
+                let view: BOOL = if field.is_null() { NO } else { msg_send![field, isKindOfClass: class!(UITextView)] };
+                if view != NO {
+                    let string: *mut Object = msg_send![class!(NSString), stringWithUTF8String: c"\n".as_ptr()];
+                    let nil: *mut Object = std::ptr::null_mut();
+                    let ok: BOOL = msg_send![app, sendAction: sel!(insertText:) to: nil from: string forEvent: nil];
+                    sent &= ok != NO;
+                } else if !delegate.is_null() {
                     let _: BOOL = msg_send![delegate, textFieldShouldReturn: field];
                 }
             }

@@ -80,7 +80,8 @@ pub struct Phone {
     pub remotes: Vec<Remote>,
     pub route: Route,
     pub start: Start,
-    /// Text a launch types into the first terminal page it opens (`WHEEL_IOS_TYPE`), a check's hook.
+    /// Text a launch types into the first terminal page or agent composer it opens
+    /// (`WHEEL_IOS_TYPE`), a check's hook.
     pub start_typed: Option<String>,
     /// The pairing screen, while no server is kept or one is being added.
     pub pair: Option<Entity<crate::pair::PairScreen>>,

@@ -96,7 +96,7 @@ impl Phone {
             return self.term_page(server, leaf.term.as_deref(), shown, window, cx);
         }
         if leaf.kind == "agent" {
-            return self.agent_page(server, leaf.agent.as_deref(), h - self.term_bottom(window), cx);
+            return self.agent_page(server, leaf.agent.as_deref(), h - self.term_bottom(window), window, cx);
         }
         if leaf.kind == "plugin" {
             let key = plugin_key(server, &leaf.id);

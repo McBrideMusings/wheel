@@ -2837,7 +2837,7 @@ impl Client {
         let composer_h = fit.height;
         let look = self.composer_look_for(self.space_id.as_deref());
         let busy = agent.and_then(|a| self.transcripts.get(a)).is_some_and(Transcript::busy);
-        let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy);
+        let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy, Some("⌥"));
         let input = agent.map(|a| self.composer_input(a, &placeholder, window, cx));
         let t = agent.and_then(|a| self.transcripts.get(a));
         let column = agent.and_then(|a| self.columns.get(a).map(|c| (a.to_owned(), c.state.clone(), c.font))).map(|(a, state, font)| {
@@ -3549,8 +3549,8 @@ fn file_url_path(path: &str) -> String {
 }
 
 /// The composer's height while its draft fits on one line; a longer draft grows it
-/// (`composer::composer_fit`).
-const COMPOSER: f32 = 84.;
+/// (`wheel_views::composer::composer_fit`).
+const COMPOSER: f32 = wheel_views::composer::COMPOSER_MIN;
 /// The status line under the composer: the footer's items at the left, the config controls at
 /// the right.
 const FOOTER: f32 = 22.;
@@ -3658,28 +3658,21 @@ fn agent_pane(pane: &str, agent: Option<&str>, t: Option<&Transcript>, column: O
             .children(attach.hint)
             .children(attach.snippets)
             .children(attach.chips)
-            .child(div().relative().flex_none().h(px(composer.fit.height)).mt(px(COMPOSER_ABOVE)).px(px(composer::COMPOSER_SIDE)).pt(px(composer::COMPOSER_TOP)).pb(px(composer::COMPOSER_BOTTOM))
-                .rounded(px(composer::COMPOSER_RADIUS)).bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
-                .text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
-                .flex().flex_col().gap(px(composer::BUTTON_ROW_GAP))
-                // The draft on the first row (design §8.1), as wide as `composer_fit` wrapped it, so the box is as tall as its lines.
-                .child(div().flex_none().flex().gap_2().px(px(composer::DRAFT_SIDE))
-                    .child(div().id(gpui::ElementId::Name(format!("composer-text-{pane}").into())).relative().flex_none().w(px(composer.fit.text_w)).h(px(composer.fit.lines_h))
-                        .children(composer.input.map(|input| Input::new(&input).appearance(false).p_0().text_size(gpui::rems(composer::COMPOSER_TEXT_REMS)).h(px(composer.fit.lines_h))))
-                        .children(agent.map(|a| recorded(a, "draft", controls))))
-                    .children(composer.error.map(|e| div().flex_none().w(px(composer.fit.error_w)).text_xs().text_color(rgb(if composer.muted { crate::racks::TEXT_SECONDARY } else { crate::racks::STOPPED })).child(e.to_owned()))))
-                // The buttons under it (HANDOFF.md §4.6): the + and the model and mode chips at the start, then the
-                // keys, the ring, the microphone and the round button at the end.
-                .child(div().flex_none().h(px(composer::ROW_BUTTON)).flex().items_center().gap(px(composer::ROW_GAP))
-                    .children(attach.plus)
-                    .children(composer.config)
-                    .child(div().flex_1())
-                    .child(div().flex_none().mr(px(4.)).text_size(px(11.5)).text_color(rgb(crate::racks::TEXT_TERTIARY)).child(composer::KEYS_HINT))
-                    .children(composer.ring)
-                    .children(composer.mic)
-                    // While a request waits the round button hides and its slot stays, so the ring and the mic keep their place.
-                    .child(composer.stop.unwrap_or_else(|| div().id("round-slot").flex_none().size(px(composer::ROW_BUTTON)))))
-                .children(agent.map(|a| recorded(a, "composer", controls)))), cx)))
+            .child(wheel_views::composer::composer_box(wheel_views::composer::ComposerBox {
+                id: pane.to_owned(),
+                fit: composer.fit,
+                input: composer.input,
+                error: composer.error.map(str::to_owned),
+                muted: composer.muted,
+                plus: attach.plus.map(IntoElement::into_any_element),
+                config: composer.config.into_iter().map(IntoElement::into_any_element).collect(),
+                hint: Some(composer::KEYS_HINT),
+                ring: composer.ring.map(IntoElement::into_any_element),
+                mic: composer.mic.map(IntoElement::into_any_element),
+                round: composer.stop.map(IntoElement::into_any_element),
+                draft_mark: agent.map(|a| recorded(a, "draft", controls).into_any_element()),
+                box_mark: agent.map(|a| recorded(a, "composer", controls).into_any_element()),
+            }).mt(px(COMPOSER_ABOVE))), cx)))
         .child(footer_row(pane, agent.unwrap_or(""), t, footer, controls))
 }
 
