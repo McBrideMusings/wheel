@@ -149,6 +149,8 @@ pub struct Phone {
     pub address_fields: HashMap<String, crate::web::AddressField>,
     /// Typed text wheeld is reading, by request: the browser's key and the text.
     pub browser_reqs: HashMap<u64, (String, String)>,
+    /// The server each `render_pane` / `inspect_pane` this phone is answering came from, by its id.
+    pub render_asks: HashMap<u64, usize>,
 }
 
 impl Phone {
@@ -281,6 +283,8 @@ impl Phone {
                 self.chats.retain(|_, c| c.server != server);
                 self.report_view();
                 self.plugins_up(server);
+                // `wheel pane shot|eval|dom --on phone` reach this phone's pages.
+                self.remotes[server].send(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Phone });
             }
             Event::Down(reason) => {
                 log::info!("wheel-ios: {} is down: {reason}", remote.label);
@@ -297,6 +301,15 @@ impl Phone {
             Event::DrawAlone { .. } => {}
         }
         cx.notify();
+    }
+
+    /// Wait for the page's answer to render or inspect `id` from `server`, or refuse it now: the phone shows no page there.
+    fn answer_asked(&mut self, server: usize, id: u64, asked: bool) {
+        if asked {
+            self.render_asks.insert(id, server);
+        } else {
+            self.remotes[server].send(&ClientMsg::RenderRefused { id, message: "not shown".into() });
+        }
     }
 
     fn on_message(&mut self, server: usize, message: &ServerMsg) {
@@ -358,6 +371,15 @@ impl Phone {
             ServerMsg::Plugins { req, plugins } if self.picker_reqs.contains_key(req) => self.on_listing(*req, Some(plugins.clone()), None, None),
             ServerMsg::Artifacts { req, artifacts, .. } if self.picker_reqs.contains_key(req) => self.on_listing(*req, None, Some(artifacts.clone()), None),
             ServerMsg::Error { req: Some(req), message, .. } if self.picker_reqs.contains_key(req) => self.on_listing(*req, None, None, Some(message.clone())),
+            // `wheel pane shot|eval|dom|record --on phone`: a browser or web pane's page this phone keeps.
+            ServerMsg::RenderPane { id, pane, full } => {
+                let asked = !self.render_asks.contains_key(id) && crate::web::render(*id, &plugin_key(server, pane), *full);
+                self.answer_asked(server, *id, asked);
+            }
+            ServerMsg::InspectPane { id, pane, action, arg } => {
+                let asked = !self.render_asks.contains_key(id) && crate::web::inspect(*id, &plugin_key(server, pane), action, arg.as_deref());
+                self.answer_asked(server, *id, asked);
+            }
             ServerMsg::Opened { req, url, .. } if self.browser_reqs.contains_key(req) => {
                 self.browser_reply(*req, Some(url), None);
             }
@@ -591,6 +613,7 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 browsers: HashMap::new(),
                 address_fields: HashMap::new(),
                 browser_reqs: HashMap::new(),
+                render_asks: HashMap::new(),
                 start_menu: std::env::var("WHEEL_IOS_MENU").ok().map(|s| s.split(',').map(str::to_owned).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             };
             // What the person picks in a UIKit menu or alert comes back here.

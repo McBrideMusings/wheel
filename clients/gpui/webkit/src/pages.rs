@@ -438,7 +438,8 @@ impl Pages {
         let _ = self.frames.unbounded_send(Frame::Answer(answer));
     }
 
-    fn view(&self, pane: &str) -> Option<Retained<WKWebView>> {
+    /// The web view showing `pane`'s page, when it has one.
+    pub fn view(&self, pane: &str) -> Option<Retained<WKWebView>> {
         self.pages.borrow().get(pane).map(|p| p.view.clone())
     }
 

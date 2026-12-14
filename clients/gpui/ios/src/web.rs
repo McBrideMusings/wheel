@@ -104,6 +104,21 @@ fn pages() -> Option<Rc<Pages>> {
 }
 
 /// One of a browser's actions (`Pages::browser`), run now: it is called from a handler, never from render.
+/// `render_pane` `id` of the page under `key`; false when the phone has no page there.
+pub fn render(id: u64, key: &str, full: bool) -> bool {
+    let Some(pages) = pages() else { return false };
+    let Some(view) = pages.view(key) else { return false };
+    pages.render(id, &view, full);
+    true
+}
+
+/// `inspect_pane` `id` on the page under `key`, answered with a frame (refused when there is none).
+pub fn inspect(id: u64, key: &str, action: &str, arg: Option<&str>) -> bool {
+    let Some(pages) = pages() else { return false };
+    pages.inspect(id, key, action, arg);
+    true
+}
+
 pub fn browser(key: &str, action: &str, fields: serde_json::Value) {
     if let Some(pages) = pages() {
         pages.browser(key, action, &fields);
@@ -336,10 +351,18 @@ impl Phone {
                 open_outside(&url);
             }
             Frame::Answer(answer) => {
-                let id = match answer {
-                    Answer::Rendered { id, .. } | Answer::Inspected { id, .. } | Answer::Recorded { id, .. } | Answer::Refused { id, .. } => id,
+                let id = match &answer {
+                    Answer::Rendered { id, .. } | Answer::Inspected { id, .. } | Answer::Recorded { id, .. } | Answer::Refused { id, .. } => *id,
                 };
-                log::info!("wheel-ios: web answer {id} has no request to go to");
+                let Some(remote) = self.render_asks.remove(&id).and_then(|server| self.remotes.get(server)) else {
+                    return log::info!("wheel-ios: web answer {id} has no request to go to");
+                };
+                match answer {
+                    Answer::Rendered { png, .. } => remote.out.put_render(id, None, png),
+                    Answer::Recorded { mov, frames, millis, .. } => remote.out.put_render(id, Some((frames, millis)), mov),
+                    Answer::Inspected { text, .. } => remote.send(&ClientMsg::Inspected { id, text }),
+                    Answer::Refused { message, .. } => remote.send(&ClientMsg::RenderRefused { id, message }),
+                }
             }
             _ => {}
         }
