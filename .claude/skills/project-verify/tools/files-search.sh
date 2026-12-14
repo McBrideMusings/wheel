@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# § 2c-files search, Mac: ⌘F in a Files pane's editor opens the find box in the top right corner and
+# puts the keyboard in it, so typed text is the query (the editor's text stays as it was).
+# WHEEL_SHOTS=<dir> saves a snapshot.
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
+trap 'app_cleanup; cleanup' EXIT
+
+start_daemon --state-file "$SCR/spaces.json"
+D="$SCR/proj"
+mkdir -p "$D"
+printf 'fn main() {\n    println!("hello");\n    println!("hello again");\n}\n' >"$D/main.rs"
+w space new --dir "$D" >/dev/null
+P="$(w space ls | jget spaces.0.root.id)"
+w pane kind "$P" files --file "$D/main.rs" >/dev/null
+launch_app
+check "the app connects" wait_st '.connection == "connected"' 20
+F=".panes[\"$P\"].files"
+check "the editor has the keyboard" wait_st "$F.open.editor_focused" 20
+app_key cmd+f >/dev/null
+sleep 1
+app_post "/type?text=hello" >/dev/null
+sleep 1
+[ -z "${WHEEL_SHOTS:-}" ] || app_post "/window/snapshot?path=$WHEEL_SHOTS/files-search.png" >/dev/null
+check "the editor text is unchanged (the query went to the box)" wait_st "$F.open.text_head | startswith(\"fn main\")" 10
+finish
