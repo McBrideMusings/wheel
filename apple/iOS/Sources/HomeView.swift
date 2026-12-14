@@ -60,6 +60,7 @@ struct HomeView: View {
             .scrollPosition(id: $page)
         }
         .onAppear { if page == nil { page = ObjectIdentifier(servers.servers.first ?? servers.adding) } }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home")
         .background(Racks.Tone.bgList.color.ignoresSafeArea())
         .overlay {
@@ -77,15 +78,9 @@ struct HomeView: View {
         .preferredColorScheme(.dark)
         .onChange(of: shownSummary, initial: true) { _, summary in Log.info("home: shown, \(summary)") }
         .sheet(item: $requestShown) { shown in
-            NavigationStack {
-                ScrollView {
-                    PermissionCard(perm: shown.perm, count: 1, answer: { perm, choice in
-                        shown.model.answer(perm, choice)
-                        requestShown = nil
-                    })
-                    .padding(Racks.Space.listSide)
-                }
-                .background(Racks.Tone.bgPane.color.ignoresSafeArea())
+            RequestSheet(perm: shown.perm) { perm, choice in
+                shown.model.answer(perm, choice)
+                requestShown = nil
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)

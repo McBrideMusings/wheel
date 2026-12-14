@@ -50,7 +50,8 @@ final class HomeUITests: XCTestCase {
         // Search narrows every session's spaces.
         app.buttons["home search"].tap()
         let field = app.textFields["home search field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        if !field.waitForExistence(timeout: 5) { print("HIERARCHY " + app.debugDescription) }
+        XCTAssertTrue(field.exists)
         field.tap()
         field.typeText("alp")
         XCTAssertTrue(waitUntil { !rows[0].exists && !rows[2].exists && rows[1].exists }, "only alpha matches 'alp'")

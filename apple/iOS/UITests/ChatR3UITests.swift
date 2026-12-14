@@ -85,9 +85,8 @@ final class ChatR3UITests: XCTestCase {
 
         // A permission (the script made the agent ask): the card sits above the composer and never in the transcript,
         // the status line says Waiting on you, and the action button is gone.
-        let card = app.otherElements["permission card"]
-        XCTAssertTrue(card.waitForExistence(timeout: 20), "the permission card shows")
-        XCTAssertTrue(app.staticTexts["Wants to run"].exists, "the card says Wants to run")
+        let card = app.otherElements["permission strip"]
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "the permission strip shows")
         XCTAssertTrue(app.staticTexts["Waiting on you"].exists, "the status line says Waiting on you")
         XCTAssertFalse(voice.exists || send.exists || stop.exists, "no action button while a permission waits")
         XCTAssertLessThanOrEqual(card.frame.maxY, field.frame.minY, "the card is above the composer")
@@ -95,9 +94,16 @@ final class ChatR3UITests: XCTestCase {
         let pane = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "agent pane ")).firstMatch
         let transcript = pane.collectionViews.firstMatch
         XCTAssertTrue(transcript.exists, "the agent pane has its transcript")
-        XCTAssertFalse(transcript.descendants(matching: .any)["permission card"].exists, "the card is not in the transcript")
+        XCTAssertFalse(transcript.descendants(matching: .any)["permission strip"].exists, "the card is not in the transcript")
         XCTAssertGreaterThanOrEqual(card.frame.minY, transcript.frame.maxY - 1, "the card sits under the transcript")
         shot("permission-pending")
+        // A tap anywhere but Deny and Allow opens the whole request; closing it leaves the request waiting.
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
+        XCTAssertTrue(app.otherElements["request sheet"].waitForExistence(timeout: 5), "a tap on the strip opens the request")
+        shot("permission-sheet")
+        app.swipeDown(velocity: .fast)
+        XCTAssertTrue(waitGone(app.otherElements["request sheet"]), "the sheet closes")
+        XCTAssertTrue(card.exists, "the request still waits")
         card.buttons["Allow"].tap()
         XCTAssertTrue(waitGone(card), "Allow takes the card away")
         XCTAssertTrue(voice.waitForExistence(timeout: 15), "the action button returns")
