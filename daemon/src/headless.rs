@@ -37,8 +37,8 @@ const MAX_PIXELS: u64 = 40_000_000;
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 /// The families the system font (`.SystemUIFont`, SF on Apple's platforms) draws in, the closest
-/// to SF first; the first one the machine has is used.
-const SYSTEM_FONTS: &[&str] = &["SF Pro", "SF Pro Text", "Inter", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Helvetica Neue", "Arial"];
+/// to SF first (macOS names its own SF "System Font"); the first one the machine has is used.
+const SYSTEM_FONTS: &[&str] = &["System Font", "SF Pro", "SF Pro Text", "Inter", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Helvetica Neue", "Arial"];
 
 /// The machine's fonts, the system font set to the first of [`SYSTEM_FONTS`] it has. A family
 /// that is not installed would draw in whatever face is found first, with no bold.
@@ -519,7 +519,7 @@ fn unrenderable(kind: &wheel_proto::PaneKind) -> Option<&'static str> {
         PaneKind::Plugin { .. } => None,
         PaneKind::Web { .. } | PaneKind::Browser { .. } => Some("a web page is drawn by each client's own web view, which wheeld does not have"),
         PaneKind::Terminal { .. } => Some("the terminal's drawing is not yet in a crate wheeld shares with the clients"),
-        PaneKind::Agent { .. } => Some("an agent's chat draws from its transcript feed, which a headless render does not answer yet"),
+        PaneKind::Agent { .. } => Some("the agent chat's drawing is not yet in a crate wheeld shares with the clients"),
         PaneKind::Files { .. } => Some("the Files pane's drawing is not yet in a crate wheeld shares with the clients"),
         PaneKind::Mirror { .. } => Some("a mirror shows another machine's pane, which wheeld does not hold"),
         PaneKind::Empty { .. } => Some("an empty pane draws its chooser in the client"),
