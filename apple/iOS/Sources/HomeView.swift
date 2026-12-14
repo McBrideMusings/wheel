@@ -13,7 +13,10 @@ struct HomeView: View {
     @State private var collapsed: Set<String> = []
     @State private var searching = false
     @State private var search = ""
-    @State private var agentsOpen = false
+    /// Home shows each machine's agents instead of its sessions: the eye toggles it.
+    @State private var agentMode = false
+    /// The request whose sheet is open.
+    @State private var requestShown: RequestShown?
     /// The gear's Settings while it is open: each opening is a new sheet, so the machine it opens on
     /// (a check's launch variable) is the one it starts with.
     @State private var settingsShown: SettingsOpening?
@@ -33,7 +36,7 @@ struct HomeView: View {
                     searchField.padding(.bottom, Racks.Space.gapLarge)
                 }
                 ForEach(servers.servers) { server in
-                    host(server)
+                    page(server)
                 }
             }
             // With no host the list is empty and would otherwise take no width, squeezing the empty state.
@@ -58,11 +61,16 @@ struct HomeView: View {
         .overlay(alignment: .bottom) { if !servers.servers.isEmpty { bottomBar } }
         .preferredColorScheme(.dark)
         .onChange(of: shownSummary, initial: true) { _, summary in Log.info("home: shown, \(summary)") }
-        .sheet(isPresented: $agentsOpen) {
-            AgentsList(servers: servers, place: "home agents") { server in
-                agentsOpen = false
-                servers.show(server)
-                servers.leaveHome("agent tile on \(server.serverName)")
+        .sheet(item: $requestShown) { shown in
+            NavigationStack {
+                ScrollView {
+                    PermissionCard(perm: shown.perm, count: 1, answer: { perm, choice in
+                        shown.model.answer(perm, choice)
+                        requestShown = nil
+                    })
+                    .padding(Racks.Space.listSide)
+                }
+                .background(Racks.Tone.bgPane.color.ignoresSafeArea())
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -127,6 +135,26 @@ struct HomeView: View {
     private var lostPane: PhoneModel? { servers.servers.first { $0.menuError != nil } }
 
     // MARK: Hosts and sessions
+
+    /// A machine's page: its sessions and spaces, or its agents.
+    @ViewBuilder private func page(_ server: PhoneModel) -> some View {
+        if agentMode {
+            VStack(alignment: .leading, spacing: 0) {
+                MachineAgentsView(model: server, open: { row in
+                    Log.info("home agents: open \(row.agent) in \(row.space.id)/\(row.pane)")
+                    server.focus(space: row.space.id, pane: row.pane)
+                    servers.show(server)
+                    servers.leaveHome("agent row \(row.agent) on \(server.serverName)")
+                }, request: { row, perm in
+                    Log.info("home agents: request \(perm.id) of \(row.agent)")
+                    requestShown = RequestShown(model: server, perm: perm)
+                })
+            }
+            .padding(.top, 8)
+        } else {
+            host(server)
+        }
+    }
 
     private func host(_ server: PhoneModel) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -337,9 +365,9 @@ struct HomeView: View {
                 if !searching { search = "" }
                 Log.info("home: search \(searching ? "open" : "closed")")
             }
-            barButton("eye", label: "Agents", id: "home agents") {
-                Log.info("home: agents, \(waiting ? "something waits" : "nothing waits")")
-                agentsOpen = true
+            barButton("eye", label: "Agents", id: "home agents", on: agentMode) {
+                agentMode.toggle()
+                Log.info("home: \(agentMode ? "agents" : "panes"), \(waiting ? "something waits" : "nothing waits")")
             }
             .overlay(alignment: .topTrailing) {
                 Circle().fill(Racks.Tone.needsYou.color).frame(width: 10, height: 10)
@@ -368,17 +396,18 @@ struct HomeView: View {
         .allowsHitTesting(false)
     }
 
-    private func barButton(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
+    private func barButton(_ symbol: String, label: String, id: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 20, weight: .medium))
                 .foregroundStyle(Racks.Tone.textPrimary.color)
                 .frame(width: Self.barButton, height: Self.barButton)
-                .background(Racks.Tone.surfaceBar.color, in: Circle())
+                .background((on ? Racks.Tone.accent : Racks.Tone.surfaceBar).color, in: Circle())
                 .overlay { Circle().strokeBorder(Racks.Tone.lineHairline.color, lineWidth: 1) }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier(id)
     }
 
@@ -440,7 +469,7 @@ struct HomeView: View {
                 servers.open(space: space.id, of: server)
             }
         }
-        if env["WHEEL_HOME_AGENTS"] == "1" { agentsOpen = true }
+        if env["WHEEL_HOME_AGENTS"] == "1" { agentMode = true }
         if let spec = env["WHEEL_MOVE_SERVER"]?.split(separator: ",").compactMap({ Int($0) }), spec.count == 2 {
             await waitForServers()
             servers.move(fromOffsets: IndexSet(integer: spec[0]), toOffset: spec[1])
@@ -518,3 +547,10 @@ struct CapsuleField<Field: View>: View {
     }
 }
 
+
+/// A request whose sheet is open on home.
+private struct RequestShown: Identifiable {
+    let model: PhoneModel
+    let perm: PermInfo
+    var id: String { perm.id }
+}
