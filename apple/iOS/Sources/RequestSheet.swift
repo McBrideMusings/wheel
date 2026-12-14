@@ -132,6 +132,7 @@ struct PermissionStrip: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("permission strip")
         .accessibilityAction(named: "Show the request", more)
+        .onAppear { Log.info("permission strip \(perm.id): trigger=\(RequestSheet.triggerLine(perm) ?? "-") buttons=\(perm.options.map(\.name).joined(separator: ","))") }
     }
 
     private func pill(_ title: String, fill: Racks.Tone, id: String) -> some View {
