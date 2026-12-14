@@ -3,7 +3,7 @@
 //! grabber, its header a round ✕ (or ‹ inside it) with the title centred and a rule under both.
 //! A tap on the dimmed screen closes it.
 use crate::app::Phone;
-use gpui::{AnyElement, Context, prelude::FluentBuilder as _, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb, rgba};
+use gpui::{AnyElement, Context, IntoElement as _, prelude::FluentBuilder as _, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb, rgba};
 use wheel_gpui_core::racks;
 
 /// The sheet's top corners, as Racks.Radius.sheet.
@@ -38,6 +38,8 @@ pub enum Sheet {
     PaneInfo { server: usize, pane: String },
     /// The folder chooser for empty pane `pane`; `path` is the folders browsed into, last on top.
     Folder { server: usize, pane: String, path: Vec<String> },
+    /// Artifact card page `id` of server `server`: artifact `name` (`scope`) of space `space`.
+    Artifact { server: usize, id: String, name: String, scope: String, space: Option<String> },
 }
 
 /// How tall a sheet stands.
@@ -67,7 +69,10 @@ impl Phone {
             Sheet::Agents => self.agents_sheet(cx),
             Sheet::PaneInfo { server, pane } => self.pane_info_sheet(*server, pane, cx),
             Sheet::Folder { server, pane, path } => self.folder_sheet(*server, pane, path, cx),
+            Sheet::Artifact { server, id, name, .. } => (name.clone(), false, Detent::Large, crate::web::card_page(*server, id).into_any_element()),
         };
+        // A page fills the sheet below its header; it scrolls itself.
+        let scrolls = !matches!(sheet, Sheet::Artifact { .. });
         let viewport = window.viewport_size();
         let h = height(detent, viewport.height.as_f32(), window.safe_area_insets().top.as_f32());
         let close = cx.listener(|this, _, _, cx| {
@@ -140,7 +145,7 @@ impl Phone {
             .child(div().absolute().top(px(GRABBER_TOP)).left_0().right_0().flex().justify_center().child(div().w(px(GRABBER_W)).h(px(GRABBER_H)).rounded_full().bg(rgb(racks::TEXT_TERTIARY))))
             .children(header)
             .when(!titled, |d| d.pt(px(GRABBER_TOP + GRABBER_H + 8.)))
-            .child(div().id("sheet-body").flex_1().min_h_0().overflow_y_scroll().child(body));
+            .child(div().id("sheet-body").relative().flex_1().min_h_0().when(scrolls, |d| d.overflow_y_scroll()).child(body));
         Some(div().absolute().inset_0().bg(rgba(racks::SCRIM_RGBA)).on_mouse_down(MouseButton::Left, close).child(panel))
     }
 

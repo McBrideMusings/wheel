@@ -153,11 +153,18 @@ impl Phone {
         let (chat_server, chat_agent) = (self.chats[&key].server, self.chats[&key].agent.clone());
         let shown = self.shown_pane().is_some_and(|(s, l)| s == chat_server && l.agent.as_deref() == Some(chat_agent.as_str()));
         let last_tool = self.chats[&key].transcript.rows.iter().rev().find(|r| matches!(r.kind, Kind::Tool { .. })).map(|r| r.id);
+        let last_artifact = self.chats[&key].transcript.rows.iter().rev().find_map(|r| match &r.kind {
+            Kind::Card(wheel_proto::CardRef::Artifact { id, name, scope, space }) => {
+                Some(crate::sheet::Sheet::Artifact { server: chat_server, id: id.clone(), name: name.clone(), scope: scope.name().to_owned(), space: space.clone() })
+            }
+            _ => None,
+        });
         let start = match self.start_sheet.as_deref() {
             Some("tasks") if shown => Some(crate::sheet::Sheet::Tasks { key: key.clone(), detail: None }),
             Some("tool") if shown => last_tool.map(|row| crate::sheet::Sheet::Tool { key: key.clone(), row }),
             Some("settings") if shown => Some(crate::sheet::Sheet::Settings { key: key.clone(), open: None }),
             Some("usage") if shown => Some(crate::sheet::Sheet::Usage { key: key.clone() }),
+            Some("artifact") if shown => last_artifact,
             _ => None,
         };
         if let Some(sheet) = start {

@@ -39,7 +39,8 @@ const FADE_OPACITY: f32 = 0.55;
 pub enum Want {
     /// A browser reaches the loopback of wheeld's machine through `daemon`.
     Browser { home: String, daemon: Daemon },
-    Artifact { name: String, scope: String, cwd: String, daemon: Daemon },
+    /// Artifact `name`'s page `page` (a web pane's id, or the page wheeld keeps for a card).
+    Artifact { name: String, scope: String, cwd: String, daemon: Daemon, page: String },
 }
 
 impl Want {
@@ -52,6 +53,7 @@ impl Want {
                 scope: leaf.scope.clone().unwrap_or_else(|| "project".into()),
                 cwd: dirs.get(&leaf.id).cloned().unwrap_or_default(),
                 daemon: daemon.clone(),
+                page: leaf.id.clone(),
             }),
             _ => None,
         }
@@ -172,6 +174,11 @@ fn page_probe(key: String) -> impl gpui::IntoElement {
     gpui::canvas(|_, _, _| (), move |bounds, _, _, _| place(&key, bounds)).absolute().inset_0()
 }
 
+/// Where artifact card `id`'s page of `server` lies: the whole of its parent, a sheet's body.
+pub(crate) fn card_page(server: usize, id: &str) -> impl gpui::IntoElement {
+    page_probe(card_key(server, id))
+}
+
 /// An element marking what its parent draws over a page, so a touch there stays with GPUI.
 fn cover_probe() -> impl gpui::IntoElement {
     gpui::canvas(|_, _, _| (), move |bounds, _, _, _| cover(bounds)).absolute().inset_0()
@@ -211,9 +218,9 @@ pub fn apply() {
                 log::info!("wheel-ios: browser page {key} opened");
                 pages.open(key, &slot, true, home, true, Some(daemon));
             }
-            Want::Artifact { name, scope, cwd, daemon } => {
+            Want::Artifact { name, scope, cwd, daemon, page } => {
                 log::info!("wheel-ios: web page {key} opened on artifact {scope}/{name}");
-                pages.open_artifact_page(key, key_pane(key), &slot, name, scope, cwd, daemon, false);
+                pages.open_artifact_page(key, page, &slot, name, scope, cwd, daemon, false);
             }
         }
         // The page follows its slot's size.
@@ -260,6 +267,12 @@ fn container(mtm: MainThreadMarker) -> Option<Retained<UIView>> {
     Some(container)
 }
 
+/// The key of artifact card `id`'s page of `server`, shown in a sheet.
+pub fn card_key(server: usize, id: &str) -> String {
+    format!("{server}/{CARD}{id}")
+}
+const CARD: &str = "card:";
+
 fn slot(mtm: MainThreadMarker, container: &UIView, key: &str) -> Retained<UIView> {
     if let Some(slot) = STATE.with(|s| s.borrow().slots.get(key).cloned()) {
         return slot;
@@ -267,7 +280,12 @@ fn slot(mtm: MainThreadMarker, container: &UIView, key: &str) -> Retained<UIView
     let slot = UIView::initWithFrame(UIView::alloc(mtm), container.bounds());
     slot.setClipsToBounds(true);
     slot.setHidden(true);
-    container.addSubview(&slot);
+    // A card's page sits in a sheet, over what GPUI draws, so it goes on the window above the GPUI
+    // view; it takes the touches on it itself and covers only its own frame.
+    match container.superview().filter(|_| key_pane(key).starts_with(CARD)) {
+        Some(window) => window.addSubview(&slot),
+        None => container.addSubview(&slot),
+    }
     STATE.with(|s| s.borrow_mut().slots.insert(key.to_owned(), slot.clone()));
     slot
 }
@@ -317,6 +335,13 @@ impl Phone {
             for space in &remote.layout.spaces {
                 want_space(server, &space.id, Some(&kept));
             }
+        }
+        // An artifact card's page, while its sheet is open.
+        if let Some(crate::sheet::Sheet::Artifact { server, id, name, scope, space }) = &self.sheet
+            && let Some(remote) = self.remotes.get(*server)
+        {
+            let cwd = space.as_deref().and_then(|s| remote.space(s)).map(|s| s.dir().to_owned()).unwrap_or_default();
+            wanted.insert(card_key(*server, id), Want::Artifact { name: name.clone(), scope: scope.clone(), cwd, daemon: remote.endpoint.daemon(), page: id.clone() });
         }
         self.browsers.retain(|k, _| wanted.contains_key(k));
         self.address_fields.retain(|k, _| wanted.contains_key(k));

@@ -145,7 +145,7 @@ impl Client {
             }
             if !self.card_views.contains_key(&slot.id) {
                 let space = slot.space.clone().or_else(|| self.space_id.clone());
-                let cwd = self.spaces.iter().find_map(|s| s.pane_dir(&slot.id)).unwrap_or_default().to_owned();
+                let cwd = space.as_deref().and_then(|id| self.spaces.iter().find(|s| s.id == id)).map(|s| s.dir().to_owned()).unwrap_or_default();
                 self.native.open_artifact(&slot.id, &slot.name, slot.scope.name(), space.as_deref(), &cwd, &self.endpoint.daemon());
                 self.log_local(format!("card view opened: {} for artifact {} ({})", slot.id, slot.name, slot.scope.name()));
             }

@@ -37,7 +37,8 @@ use std::time::Duration;
 /// `WHEEL_IOS_SEND` then sends the typed draft from the agent composer, as its round button does.
 /// `WHEEL_IOS_SHEET=tasks` opens the tasks sheet over the first agent page the app shows, and
 /// `WHEEL_IOS_SHEET=tool` the sheet of its last tool call; `settings` and `usage` open the sheets
-/// behind its model pill and context ring; `agents` opens home's agents sheet.
+/// behind its model pill and context ring; `artifact` opens its last artifact card's page;
+/// `agents` opens home's agents sheet.
 /// `WHEEL_IOS_MENU=info,panes` runs those ⋯ items (`pane_menu::run_item` ids: `info`, `panes`,
 /// `split-right`, `close`, `kind-terminal`, …) on the first page the app shows; one that ends a shell
 /// or an agent shows its confirmation; the pill's + items (`new-terminal`, `new-agent:<name>`, …) make a

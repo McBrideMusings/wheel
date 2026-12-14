@@ -1,7 +1,10 @@
 //! Cards in an agent's transcript, as `apple/iOS/Sources/ChatCard.swift` draws them: drawn by
 //! `wheel_views::cards`, the Mac's own cards too. A pane card's Open shows the pane; an artifact
-//! card's link opens its page in a sheet with the web pages' slice.
-use crate::app::{Phone, Route};
+//! card's link opens its page in a sheet.
+use crate::{
+    app::{Phone, Route},
+    sheet::Sheet,
+};
 use gpui::{Context, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, div};
 use wheel_gpui_core::{header, racks, racks::Hands};
 use wheel_proto::CardRef;
@@ -39,12 +42,13 @@ impl Phone {
                 let tile = self.tile_source().div(header::tile(&leaf), 16., 4., 7., cx).into_any_element();
                 wheel_views::cards::pane_card(tile, format!("{} · {}", crate::space::pane_name(&leaf), space.name), open.into_any_element(), &body)
             }
-            CardRef::Artifact { id, name, scope, .. } => {
+            CardRef::Artifact { id, name, scope, space } => {
                 let icon = self.symbol("doc.richtext", 15., racks::ACCENT);
-                let page = id.clone();
-                div().child(wheel_views::cards::artifact_link(format!("card link {page}"), icon, name, scope.name()).on_click(move |_, _, _| {
-                    log::info!("wheel-ios: card: artifact page {page} opens with the web pages' slice");
-                }))
+                let sheet = Sheet::Artifact { server, id: id.clone(), name: name.clone(), scope: scope.name().to_owned(), space: space.clone() };
+                div().child(wheel_views::cards::artifact_link(format!("card link {id}"), icon, name, scope.name()).on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_sheet(sheet.clone(), cx);
+                    cx.notify();
+                })))
             }
             CardRef::Unknown => wheel_views::cards::unknown_card(),
         }
