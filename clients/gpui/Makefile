@@ -1,6 +1,6 @@
 # The GPUI client, its own workspace. The root `make deploy-client` and `make deploy-dev` install it
 # as /Applications/Wheel.app and /Applications/Wheel Dev.app (ADR-0040).
-.PHONY: build build-dev build-check fixture-binaries test test-ui check run compare glass-ios ios-sim linux-shots help
+.PHONY: build build-dev build-check fixture-binaries test test-ui check run compare glass-ios ios-sim ios-device linux-shots help
 
 help:
 	@echo "build       build the binaries and target/app/Wheel.app"
@@ -12,6 +12,7 @@ help:
 	@echo "check       hidden regression check against a fixture wheeld (no window shown)"
 	@echo "run         show the client against a fixture wheeld"
 	@echo "ios-sim     build the GPUI iPhone app (ios/) for the simulator SIM and install it (Mac only); IOS_ENV launches it"
+	@echo "ios-device  build the GPUI iPhone app for the phone DEVICE, sign it with IOS_DEVELOPMENT_TEAM and install it (Mac only)"
 	@echo "glass-ios   build the vendored GPUI iOS demo DEMO (default text_input) and launch it in the booted simulator (Mac only)"
 	@echo "compare     the client hidden on one fixture wheeld: startup, memory, CPU, frames (results in /private/tmp/claude/wheel/compare)"
 	@echo "linux-shots the gallery plugin's page drawn headless to PNGs in SHOTS (default /tmp/wheel-shots; Linux, needs a Vulkan or GL driver)"
@@ -69,6 +70,11 @@ ios-sim:
 ifneq ($(IOS_ENV),)
 	env $(foreach kv,$(IOS_ENV),SIMCTL_CHILD_$(kv)) xcrun simctl launch --terminate-running-process $(SIM) com.piercemakes.wheel.gpui
 endif
+
+# The same app for a real iPhone DEVICE (its UDID), signed by team IOS_DEVELOPMENT_TEAM (both read
+# from ~/.claude/.env when unset) and installed on it; tools/ios-device.sh launches it with IOS_ENV.
+ios-device:
+	bash tools/ios-device.sh
 
 # The vendored GPUI iOS fork's own demos (vendor/gpui-glass), built for the simulator and launched there.
 DEMO ?= text_input

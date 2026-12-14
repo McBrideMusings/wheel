@@ -16,11 +16,54 @@ use wheel_proto::{ClientMsg, ServerMsg};
 
 /// Where to reach wheeld and which pane to show.
 pub struct Target {
-    /// wheeld's WebSocket URL (`ws://host:port/ws`).
-    pub url: String,
-    pub token: String,
+    pub server: Server,
     /// The plugin pane's id in that wheeld.
     pub pane: String,
+}
+
+/// Which wheeld the screen connects to.
+pub enum Server {
+    /// wheeld's local listener (`ws://host:port/ws`) and the token in its token file.
+    Local { url: String, token: String },
+    /// The wheeld whose pairing code (`wheel remote pair`) this is: paired over its remote listener
+    /// and kept in the app's server list, so a later launch needs no code.
+    Pair(String),
+    /// The first server the app's list keeps.
+    Kept,
+}
+
+/// The name this app pairs as, which `wheel remote devices` lists.
+const DEVICE_NAME: &str = "iPhone (GPUI)";
+
+impl Server {
+    /// The endpoint to dial. Pairing blocks on the network: call it off the main thread.
+    fn endpoint(self) -> anyhow::Result<Endpoint> {
+        use anyhow::Context as _;
+        use wheel_gpui_core::servers;
+        match self {
+            Server::Local { url, token } => {
+                let dir = std::env::temp_dir().join("wheel");
+                let token_file = dir.join("token");
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(&token_file, &token)?;
+                Endpoint::new(&url, &token_file)
+            }
+            Server::Pair(code) => {
+                let server = servers::pair(&servers::default_file(), &code, DEVICE_NAME, None)?;
+                log::info!("wheel-ios: paired with {} ({})", server.label, server.id);
+                servers::endpoint(&server, None)
+            }
+            Server::Kept => {
+                let file = servers::default_file();
+                let list = servers::read(&file)?;
+                let server = list
+                    .iter()
+                    .find(|s| s.enabled)
+                    .with_context(|| format!("no server is kept in {}: launch with WHEEL_IOS_PAIR", file.display()))?;
+                servers::endpoint(server, None)
+            }
+        }
+    }
 }
 
 struct PluginScreen {
@@ -335,27 +378,20 @@ impl Render for PluginScreen {
 pub fn open(cx: &mut App, target: Target) {
     wheel_plugin_view::init(cx);
     gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
-    let dir = std::env::temp_dir().join("wheel");
-    let token_file = dir.join("token");
-    let endpoint = std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(&token_file, &target.token))
-        .map_err(anyhow::Error::from)
-        .and_then(|()| Endpoint::new(&target.url, &token_file));
-    let endpoint = match endpoint {
-        Ok(endpoint) => endpoint,
-        Err(e) => {
-            log::error!("wheel-ios: no endpoint for {}: {e:#}", target.url);
-            return;
+    let Target { server, pane } = target;
+    cx.spawn(async move |cx| {
+        match cx.background_spawn(async move { server.endpoint() }).await {
+            Ok(endpoint) => cx.update(|cx| show(cx, endpoint, pane)),
+            Err(e) => log::error!("wheel-ios: no endpoint for pane {pane}: {e:#}"),
         }
-    };
-    log::info!(
-        "wheel-ios: connecting to {} for pane {}",
-        target.url,
-        target.pane
-    );
+    })
+    .detach();
+}
+
+fn show(cx: &mut App, endpoint: Endpoint, pane: String) {
+    log::info!("wheel-ios: connecting to {} for pane {pane}", endpoint.server());
     let connection = Connection::open(endpoint);
     let (out, mut events) = connection.subscribe();
-    let pane = target.pane;
     cx.open_window(WindowOptions::default(), move |window, cx| {
         let mut plugins = PluginHosts::default();
         plugins.insert(pane.clone(), PluginHost::default());
