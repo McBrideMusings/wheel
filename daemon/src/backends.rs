@@ -2242,6 +2242,9 @@ impl AppState {
             granted => granted?,
         };
         if feed == store_feed {
+            if wheel_proto::parse_plugin_address(pane).is_some() {
+                return Err(format!("{pane} may not read {feed}: a plugin address has no pane or space on this server to keep values for"));
+            }
             return self.store_feed_subscribe(&ctx, params).await;
         }
         let cwd = ctx.cwd.clone();
@@ -2367,6 +2370,9 @@ impl AppState {
             .ok_or_else(|| format!("action {action:?} is not <plugin>.<name>"))?;
         if plugin == "wheel" {
             if crate::store_feed::ACTIONS.contains(&name) {
+                if wheel_proto::parse_plugin_address(pane).is_some() {
+                    return Err(format!("{pane} may not invoke {action}: a plugin address has no pane or space on this server to keep values for"));
+                }
                 if let Err(why) = self.action_grant(&ctx, pane, action).await {
                     return Err(crate::store_feed::refusal(Some(&ctx), &args, why));
                 }

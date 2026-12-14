@@ -8263,6 +8263,53 @@ async fn a_plugin_view_is_listed_per_space_and_runs_as_a_pane_script() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn a_plugin_address_reads_a_machine_plugins_feeds_by_its_panes_grants() {
+    let dir = std::env::temp_dir().join(format!("wheel-plugin-address-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let inst = dir.join("inst");
+    // A machine package: what a pane on another server reads through a client, with no pane here.
+    let package = inst.join("plugins/board");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("main.luau"), "-- board").unwrap();
+    std::fs::write(
+        package.join("wheel-plugin.toml"),
+        "[plugin]\nid = \"board\"\nversion = \"1\"\n\n[[pane]]\nid = \"main\"\ntitle = \"Board\"\nscript = \"main.luau\"\nreads = [\"wheel.spaces\", \"wheel.store\"]\nactions = [\"wheel.store.put\"]\n",
+    )
+    .unwrap();
+    let (url, _daemon) = start_daemon(Some(inst.join("spaces.json"))).await;
+    let mut ws = connect(&url).await;
+    let address = wheel_proto::plugin_address("board", "main");
+    let subscribe = |req, pane: &str, feed: &str| ClientMsg::FeedSubscribe { req: Some(req), pane: pane.into(), feed: feed.into(), params: serde_json::Value::Null };
+
+    // A feed the entry reads is granted; one it does not read is refused, as for a pane.
+    assert!(matches!(call(&mut ws, subscribe(70, &address, "wheel.spaces")).await, ServerMsg::FeedUpdate { value: Some(_), .. }));
+    match call(&mut ws, subscribe(71, &address, "wheel.panes")).await {
+        ServerMsg::Error { message, .. } => assert!(message.contains("may not read wheel.panes"), "{message}"),
+        other => panic!("a feed outside the entry's reads was granted: {other:?}"),
+    }
+    // An action the entry does not list is refused.
+    let act = |req, action: &str| ClientMsg::PluginAction { req: Some(req), pane: address.clone(), action: action.into(), args: serde_json::Value::Null };
+    match call(&mut ws, act(72, "board.go")).await {
+        ServerMsg::Error { message, .. } => assert!(message.contains("may not invoke board.go"), "{message}"),
+        other => panic!("an action outside the entry's actions ran: {other:?}"),
+    }
+    // The store keeps values for a pane or a space, which an address has none of here, even when its entry grants it.
+    match call(&mut ws, subscribe(73, &address, "wheel.store")).await {
+        ServerMsg::Error { message, .. } => assert!(message.contains("plugin address has no pane or space"), "{message}"),
+        other => panic!("an address read the store: {other:?}"),
+    }
+    match call(&mut ws, act(74, "wheel.store.put")).await {
+        ServerMsg::Error { message, .. } => assert!(message.contains("plugin address has no pane or space"), "{message}"),
+        other => panic!("an address wrote the store: {other:?}"),
+    }
+    // An entry or a plugin this machine does not have is refused.
+    for (req, pane) in [(75, wheel_proto::plugin_address("board", "nope")), (76, wheel_proto::plugin_address("nope", "main"))] {
+        assert!(matches!(call(&mut ws, subscribe(req, &pane, "wheel.spaces")).await, ServerMsg::Error { .. }), "{pane}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Send `msg` and read frames until the reply to `req` and an unasked `plugin_source` for `pane`
 /// have both come, in either order; returns (the reply's source, the pushed source).
 async fn reply_and_push(ws: &mut Ws, msg: ClientMsg, req: u64, pane: &str) -> (String, String) {

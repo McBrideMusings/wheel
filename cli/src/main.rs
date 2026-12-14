@@ -620,7 +620,8 @@ enum PluginCommand {
     /// Read a feed as plugin pane PANE does and print each `feed_update` as one JSON line: the
     /// whole value first, then each change. Starts the plugin's backend if it is not running.
     Feed {
-        /// A plugin pane, which names the space the feed's plugin is resolved in.
+        /// A plugin pane, which names the space the feed's plugin is resolved in; or
+        /// `plugin:<plugin>/<pane>`, which reads this machine's plugin as that `[[pane]]` entry may.
         pane: String,
         /// The feed: `<plugin>.<name>`, or `wheel.spaces`, `wheel.panes`, `wheel.agents`.
         feed: String,
@@ -636,6 +637,7 @@ enum PluginCommand {
     /// actions a plugin's `[agent] actions` grant: `wheel plugin action "$WHEEL_PANE" <plugin>.<name>`.
     Action {
         /// A plugin pane, or an agent pane; it names the space the action's plugin is resolved in.
+        /// `plugin:<plugin>/<pane>` invokes this machine's plugin as that `[[pane]]` entry may.
         pane: String,
         /// The action: `<plugin>.<name>`.
         action: String,
