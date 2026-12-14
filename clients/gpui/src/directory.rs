@@ -32,6 +32,8 @@ pub struct Group {
     pub color: Option<String>,
     /// `<os>_<arch>`, such as `darwin_arm64`.
     pub platform: String,
+    /// The `host.icon` it reported: a name from `server.icon`, empty for none.
+    pub icon: String,
     pub up: bool,
     /// The server said it is stopping and has not answered again: it is taken as restarting for
     /// [`RESTART_GRACE`], and drawn so, rather than as down.
@@ -70,9 +72,20 @@ impl Group {
         self.up = false;
         self.tabs.iter_mut().flat_map(|(_, tabs)| tabs).for_each(|t| t.status = None);
     }
-    /// The SF Symbol that marks the server: a Mac or a rack.
+    /// The SF Symbol that marks the server: the one `server.icon` names, else a Mac or a rack by platform.
     pub fn icon(&self) -> &'static str {
-        if self.platform.starts_with("linux") { "server.rack" } else { "laptopcomputer" }
+        match self.icon.as_str() {
+            "laptop" => "laptopcomputer",
+            "rack" => "server.rack",
+            "desktop" => "desktopcomputer",
+            "tower" => "pc",
+            "cloud" => "cloud",
+            "globe" => "globe",
+            "house" => "house",
+            "bolt" => "bolt",
+            _ if self.platform.starts_with("linux") => "server.rack",
+            _ => "laptopcomputer",
+        }
     }
 }
 
@@ -268,7 +281,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
         }
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
-    let group = Group { key, id: String::new(), name, color: None, platform: String::new(), up: false, restarting: false, update: None, sessions: vec![], tabs: vec![] };
+    let group = Group { key, id: String::new(), name, color: None, platform: String::new(), icon: String::new(), up: false, restarting: false, update: None, sessions: vec![], tabs: vec![] };
     ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, _pump: pump }));
     crate::refresh_windows(cx);
 }
@@ -310,6 +323,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     entry.group.id = host.id.clone();
                     entry.group.color = Some(host.color.clone()).filter(|c| !c.is_empty());
                     entry.group.platform = host.platform.clone();
+                    entry.group.icon = host.icon.clone();
                     let updates = entry.endpoint.manages() && message.offer().is_some_and(|o| o.has("server_update"));
                     entry.group.update = host.staged.as_ref().filter(|_| updates).map(|staged| *staged != host.source);
                 }

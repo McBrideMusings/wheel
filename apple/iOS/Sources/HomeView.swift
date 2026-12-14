@@ -157,7 +157,7 @@ struct HomeView: View {
                         withAnimation { page = id }
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: ServerMark.symbol(platform: server.host?.platform)).font(.system(size: 15))
+                            Image(systemName: ServerMark.symbol(host: server.host)).font(.system(size: 15))
                             Text(server.serverName).racksFont(.caption).lineLimit(1)
                         }
                         .foregroundStyle((on ? Racks.Tone.textPrimary : Racks.Tone.textSecondary).color)
@@ -203,7 +203,7 @@ struct HomeView: View {
     private func host(_ server: PhoneModel) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Racks.Space.gapLarge) {
-                Image(systemName: ServerMark.symbol(platform: server.host?.platform))
+                Image(systemName: ServerMark.symbol(host: server.host))
                     .font(.system(size: 22))
                     .foregroundStyle(Racks.Tone.textSecondary.color)
                     .frame(width: 34)

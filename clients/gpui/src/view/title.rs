@@ -1124,7 +1124,7 @@ mod tests {
     use super::*;
 
     fn group(key: &str, up: bool, sessions: &[&str]) -> crate::directory::Group {
-        crate::directory::Group { key: key.into(), id: String::new(), name: key.to_uppercase(), color: Some("blue".into()), platform: "linux_amd64".into(), up, restarting: false, update: None, sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
+        crate::directory::Group { key: key.into(), id: String::new(), name: key.to_uppercase(), icon: String::new(), color: Some("blue".into()), platform: "linux_amd64".into(), up, restarting: false, update: None, sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
     }
 
     #[test]

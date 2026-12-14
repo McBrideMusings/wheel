@@ -250,7 +250,7 @@ struct ServerMark: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: Self.symbol(platform: model.host?.platform))
+            Image(systemName: Self.symbol(host: model.host))
                 .foregroundStyle(Self.color(model.host?.color))
             if named { Text(model.serverName).lineLimit(1) }
         }
@@ -258,9 +258,20 @@ struct ServerMark: View {
         .accessibilityLabel("Server \(model.serverName)")
     }
 
-    static func symbol(platform: String?) -> String {
-        platform?.hasPrefix("linux") == true ? "server.rack" : "laptopcomputer"
+    /// The glyph `server.icon` names, else the platform's: a Mac's `laptopcomputer`, a Linux server's `server.rack`.
+    static func symbol(host: HostAccess?) -> String {
+        switch host?.icon {
+        case "laptop": "laptopcomputer"
+        case "rack": "server.rack"
+        case "desktop": "desktopcomputer"
+        case "tower": "pc"
+        case "cloud", "globe", "house", "bolt": host?.icon ?? ""
+        default: host?.platform?.hasPrefix("linux") == true ? "server.rack" : "laptopcomputer"
+        }
     }
+
+    /// The `server.icon` choices, in the order a picker lists them: the value and its glyph.
+    static let icons = ["laptop", "rack", "desktop", "tower", "cloud", "globe", "house", "bolt"]
 
     /// The system colour `server.color` names; the secondary colour for none or one this app does not know.
     static func color(_ name: String?) -> Color {

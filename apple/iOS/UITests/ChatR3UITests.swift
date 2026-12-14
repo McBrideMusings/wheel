@@ -99,10 +99,10 @@ final class ChatR3UITests: XCTestCase {
         shot("permission-pending")
         // A tap anywhere but Deny and Allow opens the whole request; closing it leaves the request waiting.
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
-        XCTAssertTrue(app.otherElements["request sheet"].waitForExistence(timeout: 5), "a tap on the strip opens the request")
+        XCTAssertTrue(app.descendants(matching: .any)["request sheet"].waitForExistence(timeout: 5), "a tap on the strip opens the request")
         shot("permission-sheet")
         app.swipeDown(velocity: .fast)
-        XCTAssertTrue(waitGone(app.otherElements["request sheet"]), "the sheet closes")
+        XCTAssertTrue(waitGone(app.descendants(matching: .any)["request sheet"]), "the sheet closes")
         XCTAssertTrue(card.exists, "the request still waits")
         card.buttons["Allow"].tap()
         XCTAssertTrue(waitGone(card), "Allow takes the card away")
