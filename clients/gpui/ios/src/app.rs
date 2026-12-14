@@ -135,6 +135,11 @@ pub struct Phone {
     pub made: HashMap<u64, (usize, crate::pane_menu::Then)>,
     /// The backgrounded pane the tray page shows in place of its list.
     pub tray_open: Option<String>,
+    /// Each empty pane's picker, by `plugin_key(server, pane)`, and the listings asked for them.
+    pub pickers: HashMap<String, crate::picker::PickerState>,
+    pub picker_reqs: HashMap<u64, (String, crate::picker::Listing)>,
+    /// The folder sheet's lists.
+    pub folders: crate::folder::Folders,
     /// The menu items a launch runs on the first page it shows (`WHEEL_IOS_MENU`), a check's hook.
     pub start_menu: Vec<String>,
 }
@@ -288,6 +293,9 @@ impl Phone {
     }
 
     fn on_message(&mut self, server: usize, message: &ServerMsg) {
+        if self.on_folders(server, message) {
+            return;
+        }
         let remote = &mut self.remotes[server];
         // A `status` lists every waiting request and also carries the layout, so this comes first.
         let perms_changed = wheel_gpui_core::perms::follow(&mut remote.perms, message);
@@ -340,6 +348,9 @@ impl Phone {
                     }
                 }
             }
+            ServerMsg::Plugins { req, plugins } if self.picker_reqs.contains_key(req) => self.on_listing(*req, Some(plugins.clone()), None, None),
+            ServerMsg::Artifacts { req, artifacts, .. } if self.picker_reqs.contains_key(req) => self.on_listing(*req, None, Some(artifacts.clone()), None),
+            ServerMsg::Error { req: Some(req), message, .. } if self.picker_reqs.contains_key(req) => self.on_listing(*req, None, None, Some(message.clone())),
             ServerMsg::PaneInfo { pane, fields, .. } => {
                 remote.pane_info.insert(pane.clone(), fields.clone());
             }
@@ -551,6 +562,9 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 menu_reqs: Default::default(),
                 made: Default::default(),
                 tray_open: None,
+                pickers: Default::default(),
+                picker_reqs: Default::default(),
+                folders: Default::default(),
                 start_menu: std::env::var("WHEEL_IOS_MENU").ok().map(|s| s.split(',').map(str::to_owned).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             };
             // What the person picks in a UIKit menu or alert comes back here.

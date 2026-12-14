@@ -36,6 +36,8 @@ pub enum Sheet {
     Agents,
     /// What wheeld says pane `pane` of server `server` is.
     PaneInfo { server: usize, pane: String },
+    /// The folder chooser for empty pane `pane`; `path` is the folders browsed into, last on top.
+    Folder { server: usize, pane: String, path: Vec<String> },
 }
 
 /// How tall a sheet stands.
@@ -64,6 +66,7 @@ impl Phone {
             Sheet::Usage { key } => self.usage_sheet(key)?,
             Sheet::Agents => self.agents_sheet(cx),
             Sheet::PaneInfo { server, pane } => self.pane_info_sheet(*server, pane, cx),
+            Sheet::Folder { server, pane, path } => self.folder_sheet(*server, pane, path, cx),
         };
         let viewport = window.viewport_size();
         let h = height(detent, viewport.height.as_f32(), window.safe_area_insets().top.as_f32());
@@ -157,8 +160,12 @@ impl Phone {
 
     /// ‹ in a sheet's inner page: back to the sheet's first page.
     fn sheet_back(&mut self) {
-        if let Some(Sheet::Tasks { detail, .. }) = &mut self.sheet {
-            *detail = None;
+        match &mut self.sheet {
+            Some(Sheet::Tasks { detail, .. }) => *detail = None,
+            Some(Sheet::Folder { path, .. }) => {
+                path.pop();
+            }
+            _ => {}
         }
     }
 

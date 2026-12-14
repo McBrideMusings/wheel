@@ -8,11 +8,14 @@ mod agent;
 mod agent_settings;
 mod agents_sheet;
 mod app;
+mod cards;
 mod demo;
 mod home;
 mod native;
 mod pair;
 mod pane_menu;
+mod picker;
+mod folder;
 mod plugin;
 mod sheet;
 mod space;
@@ -36,7 +39,8 @@ use std::time::Duration;
 /// `WHEEL_IOS_MENU=info,panes` runs those ⋯ items (`pane_menu::run_item` ids: `info`, `panes`,
 /// `split-right`, `close`, `kind-terminal`, …) on the first page the app shows; one that ends a shell
 /// or an agent shows its confirmation; the pill's + items (`new-terminal`, `new-agent:<name>`, …) make a
-/// pane beside it, and `tray` or `tray:<pane>` shows the backgrounded panes' page, that pane open in it.
+/// pane beside it, and `tray` or `tray:<pane>` shows the backgrounded panes' page, that pane open in it;
+/// on an empty pane `pick:<query>` types into its picker and `folder` or `folder:<path>` opens its folder sheet.
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }

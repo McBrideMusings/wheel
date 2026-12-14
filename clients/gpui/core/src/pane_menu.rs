@@ -135,7 +135,7 @@ pub fn new_pane_entries(agents: &[AgentInfo]) -> Vec<Entry> {
 }
 
 /// `claude` as `Claude`.
-fn capitalized(name: &str) -> String {
+pub(crate) fn capitalized(name: &str) -> String {
     let mut chars = name.chars();
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }

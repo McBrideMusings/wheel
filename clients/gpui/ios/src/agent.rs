@@ -62,7 +62,10 @@ impl Phone {
         // The agents sheet's tiles show each agent's last message, so while it is open every agent it lists is attached.
         let mut wanted: Vec<(usize, String)> = if self.sheet == Some(crate::sheet::Sheet::Agents) { self.sheet_agents() } else { vec![] };
         if let Some((server, _, leaves)) = self.near_leaves() {
-            wanted.extend(leaves.iter().filter(|l| l.kind == "agent").filter_map(|l| l.agent.clone()).map(|a| (server, a)));
+            let near_agents: Vec<String> = leaves.iter().filter(|l| l.kind == "agent").filter_map(|l| l.agent.clone()).collect();
+            // A pane card shows its agent's latest reply, so the agents the near chats' cards name are attached too.
+            let carded: Vec<String> = near_agents.iter().filter_map(|a| self.chats.get(&plugin_key(server, a))).flat_map(|c| self.carded_agents(c)).collect();
+            wanted.extend(near_agents.into_iter().chain(carded).map(|a| (server, a)));
         }
         {
             for (server, agent) in wanted {
@@ -86,6 +89,20 @@ impl Phone {
                 remote.send(&ClientMsg::AgentDetach { agent: chat.agent });
             }
         }
+    }
+
+    /// The agents of the agent panes `chat`'s cards name.
+    fn carded_agents(&self, chat: &PhoneChat) -> Vec<String> {
+        let Some(remote) = self.remotes.get(chat.server) else { return vec![] };
+        chat.transcript
+            .rows
+            .iter()
+            .filter_map(|r| match &r.kind {
+                Kind::Card(wheel_proto::CardRef::Pane { pane }) => Some(pane.as_str()),
+                _ => None,
+            })
+            .filter_map(|pane| remote.layout.spaces.iter().flat_map(|s| s.all()).find(|l| l.id == pane && l.kind == "agent").and_then(|l| l.agent.clone()))
+            .collect()
     }
 
     /// A server's agent message goes to the transcript it is about; the list lays out again the
@@ -118,6 +135,10 @@ impl Phone {
                 chat.list.splice(from..chat.count, count - from);
             }
             chat.count = count;
+        }
+        // A card that names another agent's pane wants that agent attached.
+        if took && matches!(message, ServerMsg::Agent { event: wheel_proto::StampedEvent { event: wheel_proto::AgentEvent::Card { .. }, .. }, .. } | ServerMsg::AgentAttached { .. }) {
+            self.sync_agents();
         }
         took
     }
@@ -446,8 +467,7 @@ impl Phone {
                     plan
                 }
                 Kind::Mode(m) => div().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).child(format!("Mode: {m}")),
-                // A card row draws a pane or an artifact; cards come with the pane list (slice 7).
-                Kind::Card(_) => div(),
+                Kind::Card(card) => self.card_row(chat.server, ix, card, cx),
                 Kind::Notice(x) => div().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).child(texts.inline("notice", &Text { text: x.clone(), runs: vec![] }, racks::TEXT_SECONDARY)),
                 Kind::Error(x) => div().text_color(rgb(racks::STOPPED)).child(texts.inline("error", &Text { text: x.clone(), runs: vec![] }, racks::STOPPED)),
             },

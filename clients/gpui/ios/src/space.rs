@@ -139,6 +139,11 @@ impl Phone {
         if leaf.kind == "agent" {
             return self.agent_page(server, leaf.agent.as_deref(), h - self.term_bottom(window), window, cx);
         }
+        if leaf.kind == "empty" {
+            // Above the keyboard while it is up, above the pane pill while it is down.
+            let bottom = self.term_bottom(window);
+            return div().w_full().h(px(h - bottom)).child(self.picker_page(server, leaf, shown, window, cx));
+        }
         if leaf.kind == "plugin" {
             let key = plugin_key(server, &leaf.id);
             let page = self.plugin_element(&key, w, h, window, cx);

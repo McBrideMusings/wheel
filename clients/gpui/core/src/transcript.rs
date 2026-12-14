@@ -1047,3 +1047,23 @@ mod tests {
         assert_eq!(lines.iter().map(|l| l.words.as_str()).collect::<Vec<_>>(), ["user", "Running 1 command"]);
     }
 }
+
+/// A pane card's body (`wheel agent card`): the request its agent waits on, else the last
+/// `lines` lines of the agent's latest reply, else the pane's status.
+pub fn card_body(perm_title: Option<&str>, transcript: Option<&Transcript>, status: Option<&wheel_proto::PaneStatus>, lines: usize) -> String {
+    if let Some(title) = perm_title {
+        return title.to_owned();
+    }
+    transcript.and_then(|t| latest_reply(t, lines)).or_else(|| status.map(crate::status::label)).unwrap_or_default()
+}
+
+/// The last `lines` lines of the latest reply in `t`.
+pub fn latest_reply(t: &Transcript, lines: usize) -> Option<String> {
+    let text = t.rows.iter().rev().find_map(|r| match &r.kind {
+        Kind::Reply(x) if !x.trim().is_empty() => Some(x.trim()),
+        _ => None,
+    })?;
+    // From the end, so a long reply streaming in costs only its last lines each frame.
+    let start = text.rmatch_indices('\n').nth(lines.max(1) - 1).map_or(0, |(i, _)| i + 1);
+    Some(text[start..].to_owned())
+}

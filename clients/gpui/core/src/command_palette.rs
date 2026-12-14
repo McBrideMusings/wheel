@@ -482,7 +482,7 @@ type Entry = (Item, Vec<String>);
 /// New Space mode. A path query lists the subfolders of its folder, scored by the rest; any
 /// other query scores the recent directories, roots and their subfolders. A folder the daemon
 /// could not list shows its error.
-fn new_space_rows(_spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String], listings: &HashMap<String, Listing>, query: &str) -> Vec<Row> {
+pub fn new_space_rows(_spaces: &[OpenSpace], recents: &[RecentDir], roots: &[String], listings: &HashMap<String, Listing>, query: &str) -> Vec<Row> {
     let listed_folder = |d: &DirEntry| (Item::Folder { path: d.path.clone() }, vec![d.name.clone()]);
     let mut items: Vec<Entry> = vec![];
     let mut needle = query.to_owned();

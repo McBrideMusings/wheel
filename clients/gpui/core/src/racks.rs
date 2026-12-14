@@ -222,6 +222,13 @@ impl Hands {
             Hands::Touch => crate::perms::TOUCH_BUTTON,
         }
     }
+    /// The least height of a press target: a pointer's row, a finger's (Racks.Space.hitTarget).
+    pub fn hit(self) -> f32 {
+        match self {
+            Hands::Pointer => 28.,
+            Hands::Touch => 44.,
+        }
+    }
     /// A composer's round button and the controls in its row.
     pub fn composer_button(self) -> f32 {
         match self {

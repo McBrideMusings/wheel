@@ -2472,23 +2472,12 @@ impl Client {
     /// The picker's quick buttons, in order: Terminal, every agent wheeld knows (with whether it
     /// was found), Browser. Button k answers ⌘k.
     pub fn picker_buttons(&self) -> Vec<(pane_picker::Item, bool)> {
-        let mut out = vec![(pane_picker::Item::new("terminal", pane_picker::Kind::Terminal, "Terminal", "Terminal"), true)];
-        out.extend(self.agents.iter().map(|a| {
-            let name = commands::capitalized(&a.name);
-            (pane_picker::Item::new(format!("agent:{}", a.name), pane_picker::Kind::Agent, name.clone(), name), a.found)
-        }));
-        out.push((pane_picker::Item::new("browser", pane_picker::Kind::Browser, "Browser", "Browser"), true));
-        out
+        pane_picker::buttons(&self.agents)
     }
     /// The list at rest for the folder `pane` is in: its project's plugin panes, then its artifacts, each by name.
     pub fn picker_list(&self, pane: &str) -> (Vec<pane_picker::Item>, Vec<pane_picker::Item>) {
         let space = self.picker_dir(pane);
-        let plugins = self.plugin_packages.get(&space).into_iter().flatten()
-            .flat_map(|p| p.panes.iter().map(move |pane| pane_picker::Item::new(format!("plugin:{}/{}", p.id, pane.id), pane_picker::Kind::Plugin, pane.title.clone(), pane.title.clone()))).collect();
-        let mut artifacts: Vec<&ArtifactInfo> = self.artifacts.get(&space).into_iter().flatten().collect();
-        artifacts.sort_by(|a, b| a.name.cmp(&b.name).then((a.scope != wheel_proto::ArtifactScope::Project).cmp(&(b.scope != wheel_proto::ArtifactScope::Project))));
-        let artifacts = artifacts.into_iter().map(|a| pane_picker::Item::new(format!("artifact:{}/{}", pane_picker::scope_name(a.scope), a.name), pane_picker::Kind::Artifact, a.name.clone(), a.title.clone())).collect();
-        (plugins, artifacts)
+        pane_picker::listed(self.plugin_packages.get(&space).map_or(&[][..], Vec::as_slice), self.artifacts.get(&space).map_or(&[][..], Vec::as_slice))
     }
     /// wheeld's refusal of the artifacts of the folder `pane` is in, if the last listing failed.
     pub fn picker_artifact_error(&self, pane: &str) -> Option<String> {
@@ -2552,7 +2541,7 @@ impl Client {
         }
     }
     fn picker_artifact(&self, pane: &str, id: &str) -> Option<ArtifactInfo> {
-        self.artifacts.get(&self.picker_dir(pane))?.iter().find(|a| format!("artifact:{}/{}", pane_picker::scope_name(a.scope), a.name) == id).cloned()
+        self.artifacts.get(&self.picker_dir(pane))?.iter().find(|a| pane_picker::artifact_id(a) == id).cloned()
     }
     /// Quick button `n` (⌘n, from 1) of `pane`'s picker, when it is there and its agent was found.
     fn picker_button(&mut self, pane: &str, n: usize) -> bool {

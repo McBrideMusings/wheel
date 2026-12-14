@@ -89,6 +89,20 @@ impl Phone {
         match id {
             "panes" => self.panes_open = true,
             new if new.starts_with("new-") => self.new_pane(server, pane, new),
+            // Checks' hooks on an empty pane: `folder` or `folder:<path>` opens the folder sheet (browsed
+            // into that folder), `pick:<query>` types into the picker's field.
+            folder if folder == "folder" || folder.starts_with("folder:") => {
+                self.open_folders(server, pane, window, cx);
+                if let (Some(path), Some(crate::sheet::Sheet::Folder { path: browsed, .. })) = (folder.strip_prefix("folder:"), &mut self.sheet) {
+                    browsed.push(path.to_owned());
+                }
+            }
+            pick if pick.starts_with("pick:") => {
+                let query = pick["pick:".len()..].to_owned();
+                if let Some(field) = self.pickers.get(&crate::app::plugin_key(server, pane)).and_then(|p| p.field.clone()) {
+                    field.update(cx, |state, cx| state.set_value(query, window, cx));
+                }
+            }
             // A check's hook (`WHEEL_IOS_MENU=tray` or `tray:<pane>`): the tray page, a backgrounded pane open in it.
             tray if tray == "tray" || tray.starts_with("tray:") => {
                 let Some(space) = self.remotes.get(server).and_then(|r| r.layout.spaces.iter().find(|s| s.shown().any(|l| l.id == pane))) else { return };
@@ -114,7 +128,6 @@ impl Phone {
             }
             other => self.ask(server, pane, other, None),
         }
-        let _ = window;
     }
 
     /// Send what item `id` asks of wheeld for `pane`; `text` is the browser's address.

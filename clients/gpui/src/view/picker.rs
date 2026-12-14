@@ -80,7 +80,7 @@ impl Client {
         let list: gpui::AnyElement = if typing && hits.is_empty() {
             div().flex_1().min_h(px(0.)).pt(px(40.)).flex().flex_col().items_center().gap_1()
                 .child(div().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(pane_picker::no_match(&picker.query)))
-                .child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("esc clears")).into_any_element()
+                .child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(pane_picker::ESCAPE_HINT)).into_any_element()
         } else {
             let mut list = div().id(gpui::ElementId::Name(format!("picker-list-{pane}").into())).flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().pb_1();
             if typing {
