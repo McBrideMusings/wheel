@@ -5,7 +5,7 @@
 //! chrome state, typed text and console go to the GPUI view as frames on the window's channel.
 //! Every WKWebView in a slot (an artifact page's too) is drawn here for `render_pane` and the
 //! check's snapshots; `inspect_pane` runs in a browser's page.
-use super::{main_thread, page_scheme::PageScheme};
+use super::{main_thread, page_scheme::PageScheme, popup::{self, Popup}};
 use block2::{DynBlock, RcBlock};
 use dispatch2::{DispatchObject as _, DispatchQueue, DispatchRetained, DispatchSource, DispatchTime, _dispatch_source_type_timer};
 use futures::channel::mpsc::UnboundedSender;
@@ -136,6 +136,9 @@ pub struct Pages {
     /// The GPU processes WebKit last named for these pages, and the timer that looks again.
     gpu: RefCell<BTreeSet<i32>>,
     gpu_watch: RefCell<Option<DispatchRetained<DispatchSource>>>,
+    /// The windows pages opened with `window.open`, and the id the next one gets.
+    popups: RefCell<Vec<Popup>>,
+    next_popup: Cell<u64>,
 }
 
 impl Drop for Pages {
@@ -211,11 +214,9 @@ define_class!(
 
     unsafe impl WKUIDelegate for PageDelegate {
         #[unsafe(method(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
-        fn create_web_view(&self, web: &WKWebView, _configuration: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> *mut WKWebView {
-            if let Some(p) = self.pages() {
-                p.new_window(&self.ivars().pane, web, action);
-            }
-            std::ptr::null_mut()
+        fn create_web_view(&self, web: &WKWebView, configuration: &WKWebViewConfiguration, action: &WKNavigationAction, features: &WKWindowFeatures) -> *mut WKWebView {
+            let popup = self.pages().and_then(|p| p.new_window(&self.ivars().pane, web, configuration, action, features));
+            popup.map_or(std::ptr::null_mut(), Retained::autorelease_return)
         }
     }
 
@@ -613,6 +614,8 @@ impl Pages {
             daemon: RefCell::default(),
             gpu: RefCell::default(),
             gpu_watch: RefCell::default(),
+            popups: RefCell::default(),
+            next_popup: Cell::new(1),
         });
         pages.watch_gpu();
         pages
@@ -918,6 +921,10 @@ impl Pages {
     }
 
     pub fn close_all(&self) {
+        let ids: Vec<u64> = self.popups.borrow().iter().map(|p| p.id).collect();
+        for id in ids {
+            self.close_popup(id);
+        }
         let panes: Vec<String> = self.pages.borrow().keys().cloned().collect();
         for pane in panes {
             self.close(&pane);
@@ -1259,15 +1266,18 @@ impl Pages {
     /// tabs, so in Wheel it is the pane itself. A page of an artifact's own folder stays in its
     /// pane. A file opens in a browser pane only from a page that is itself a file, so a site's
     /// script cannot steer the pane onto the disk.
-    fn new_window(&self, pane: &str, web: &WKWebView, action: &WKNavigationAction) {
+    fn new_window(&self, pane: &str, web: &WKWebView, configuration: &WKWebViewConfiguration, action: &WKNavigationAction, features: &WKWindowFeatures) -> Option<Retained<WKWebView>> {
         let request = unsafe { action.request() };
         if self.is_embedded(pane) {
             if embedded_allows(request.URL().as_deref()) {
                 unsafe { drop(web.loadRequest(&request)) };
             }
-            return;
+            return None;
         }
-        let Some(target) = request.URL() else { return };
+        if self.is_browser(pane) && unsafe { action.navigationType() } != WKNavigationType::LinkActivated {
+            return Some(self.open_popup(pane, configuration, features));
+        }
+        let Some(target) = request.URL() else { return None };
         let scheme = target.scheme().map(|s| s.to_string().to_lowercase()).unwrap_or_default();
         if self.is_artifact(pane) {
             let id = self.artifact_id(pane).unwrap_or_default();
@@ -1278,13 +1288,13 @@ impl Pages {
             } else {
                 self.log(format!("web pane {pane} refused a new window on a {scheme}: address"));
             }
-            return;
+            return None;
         }
         if target.isFileURL() {
             let from = unsafe { web.URL() };
             if !from.as_deref().is_some_and(NSURL::isFileURL) {
                 self.log(format!("browser pane {pane} refused a new window on a file from {}", from.as_deref().map_or("?".into(), absolute)));
-                return;
+                return None;
             }
             self.load(pane, &target);
             self.changed(pane);
@@ -1292,6 +1302,45 @@ impl Pages {
             self.link(pane, &target, action);
         } else {
             self.log(format!("browser pane {pane} refused a new window on a {scheme}: address"));
+        }
+        None
+    }
+
+    /// A window for a script's `window.open` in browser pane `pane`: the child view WebKit asked
+    /// for, so the page keeps its opener and a sign-in popup can answer it.
+    fn open_popup(&self, pane: &str, configuration: &WKWebViewConfiguration, features: &WKWindowFeatures) -> Retained<WKWebView> {
+        let id = self.next_popup.get();
+        self.next_popup.set(id + 1);
+        let popup = popup::open(id, self.me.clone(), configuration, features, !super::is_hidden());
+        self.log(format!("browser pane {pane} opened a popup window {id}"));
+        let view = popup.view();
+        self.popups.borrow_mut().push(popup);
+        view
+    }
+
+    /// Closes popup `id`'s window, which then drops it.
+    pub fn close_popup(&self, id: u64) {
+        let window = self.popups.borrow().iter().find(|p| p.id == id).map(Popup::window);
+        if let Some(window) = window {
+            window.close();
+        }
+    }
+
+    /// Lets go of popup `id` after its window closed.
+    pub fn drop_popup(&self, id: u64) {
+        let popup = {
+            let mut popups = self.popups.borrow_mut();
+            popups.iter().position(|p| p.id == id).map(|i| popups.remove(i))
+        };
+        if let Some(popup) = popup {
+            popup.release();
+        }
+    }
+
+    /// Titles popup `id`'s window with the page it finished loading.
+    pub fn popup_titled(&self, id: u64, title: String) {
+        if let Some(p) = self.popups.borrow().iter().find(|p| p.id == id) {
+            popup::set_title(p, &title);
         }
     }
 
