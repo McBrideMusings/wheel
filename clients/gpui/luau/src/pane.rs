@@ -300,6 +300,12 @@ impl PluginPane {
         out
     }
 
+    /// Whether a feed the pane reads has no value yet.
+    pub fn awaiting(&self) -> bool {
+        let f = self.feeds.borrow();
+        f.subscribed.keys().any(|k| !f.values.contains_key(k))
+    }
+
     /// The value held for the pane's subscription to `feed` (the first by params when it reads
     /// several), None until wheeld sends one.
     pub fn value_of(&self, feed: &str) -> Option<Json> {

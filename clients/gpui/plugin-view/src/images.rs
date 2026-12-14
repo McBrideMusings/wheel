@@ -147,6 +147,11 @@ impl ImageState {
         self.loads.borrow().values().filter(|l| !matches!(l, Load::Waiting)).count()
     }
 
+    /// Whether an image has been asked for and not loaded or failed yet.
+    pub fn waiting(&self) -> bool {
+        self.loads.borrow().values().any(|l| matches!(l, Load::Waiting))
+    }
+
     /// Whether an image was queued that wheeld has not been asked for yet.
     pub fn unasked(&self) -> bool {
         !self.asks.borrow().is_empty()
