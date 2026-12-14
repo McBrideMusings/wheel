@@ -36,11 +36,22 @@ const MAX_PIXELS: u64 = 40_000_000;
 /// After the device failed to start, how long until a render tries again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 
-/// The font text falls back to when a page names none the machine has.
-#[cfg(target_os = "macos")]
-const FALLBACK_FONT: &str = "Helvetica Neue";
-#[cfg(not(target_os = "macos"))]
-const FALLBACK_FONT: &str = "DejaVu Sans";
+/// The families the system font (`.SystemUIFont`, SF on Apple's platforms) draws in, the closest
+/// to SF first; the first one the machine has is used.
+const SYSTEM_FONTS: &[&str] = &["SF Pro", "SF Pro Text", "Inter", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Helvetica Neue", "Arial"];
+
+/// The machine's fonts, the system font set to the first of [`SYSTEM_FONTS`] it has. A family
+/// that is not installed would draw in whatever face is found first, with no bold.
+fn fonts() -> (Arc<gpui_wgpu::CosmicTextSystem>, String) {
+    use gpui::PlatformTextSystem as _;
+    let probe = gpui_wgpu::CosmicTextSystem::new(SYSTEM_FONTS[0]);
+    let installed = probe.all_font_names();
+    match SYSTEM_FONTS.iter().copied().find(|f| installed.iter().any(|i| i == f)) {
+        Some(found) if found == SYSTEM_FONTS[0] => (Arc::new(probe), found.to_owned()),
+        Some(found) => (Arc::new(gpui_wgpu::CosmicTextSystem::new(found)), found.to_owned()),
+        None => (Arc::new(probe), "none of the usual families; the first face found".to_owned()),
+    }
+}
 
 /// Which device a picture is drawn for: its default size and scale, and the part of the screen
 /// the system's bars cover.
@@ -132,10 +143,27 @@ impl Spec {
     }
 }
 
-/// What a render draws: a plugin pane's script, run with no feeds and no actions.
-pub enum Page {
-    Script { source: String, modules: std::collections::HashMap<String, String>, chunk: String },
+/// What a render draws: a plugin pane's script, with what each feed it reads answered. Its
+/// actions do not run: a headless page is never pressed.
+pub struct Page {
+    pub source: String,
+    pub modules: std::collections::HashMap<String, String>,
+    pub chunk: String,
+    pub feeds: Vec<Answered>,
 }
+
+/// A feed the page reads, with its params, and wheeld's answer: the value and whether it is
+/// stale, or why there is none.
+pub type Answered = (String, serde_json::Value, Result<(Option<serde_json::Value>, bool), String>);
+
+/// The client-local feed of device-local plugin values (ADR-0073), which no wheeld holds.
+const LOCAL_FEED: &str = "wheel.local";
+/// Rounds of feeds a page may ask for because of what an earlier feed answered.
+const FEED_ROUNDS: usize = 4;
+/// The largest picture file a page may show in a render.
+const MAX_PICTURE: u64 = 64 << 20;
+/// Rounds of drawing, each loading the pictures the one before asked for.
+const PICTURE_ROUNDS: usize = 4;
 
 /// A drawn picture.
 pub struct Drawn {
@@ -234,7 +262,7 @@ impl Headless {
 /// The render thread: makes the device on its first job, then draws every job it is sent.
 fn run(jobs: mpsc::Receiver<Job>, adapter: OffscreenAdapter) {
     // Loading the machine's fonts takes longer than drawing a page: once per thread.
-    let mut fonts: Option<Arc<gpui_wgpu::CosmicTextSystem>> = None;
+    let mut loaded: Option<(Arc<gpui_wgpu::CosmicTextSystem>, String)> = None;
     let mut kept: Option<Result<Kept, (String, Instant)>> = None;
     for job in jobs {
         if matches!(&kept, Some(Err((_, at))) if at.elapsed() >= RETRY_AFTER) {
@@ -245,8 +273,9 @@ fn run(jobs: mpsc::Receiver<Job>, adapter: OffscreenAdapter) {
             match made {
                 Ok(Ok(context)) => {
                     tracing::info!(adapter = %context.adapter_summary(), "render device ready");
-                    let fonts = fonts.get_or_insert_with(|| Arc::new(gpui_wgpu::CosmicTextSystem::new(FALLBACK_FONT))).clone();
-                    Ok(Kept { context: Arc::new(context), fonts })
+                    let (fonts, family) = loaded.get_or_insert_with(fonts).clone();
+                    tracing::info!(%family, "render system font");
+                    Ok(Kept { context: Arc::new(context), fonts, family })
                 }
                 Ok(Err(e)) => Err((format!("{e:#}"), Instant::now())),
                 Err(panic) => Err((format!("starting the device panicked: {}", panic_text(&panic)), Instant::now())),
@@ -254,7 +283,7 @@ fn run(jobs: mpsc::Receiver<Job>, adapter: OffscreenAdapter) {
         });
         let result = match state {
             Ok(state) => {
-                let drawn = catch_unwind(AssertUnwindSafe(|| draw(&state.context, &state.fonts, job.page, job.spec)));
+                let drawn = catch_unwind(AssertUnwindSafe(|| draw(&state.context, &state.fonts, &state.family, job.page, job.spec)));
                 // After a panic or a lost device the next render starts on a new device.
                 if drawn.is_err() || state.context.device_lost() {
                     kept = None;
@@ -282,6 +311,8 @@ fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
 struct Kept {
     context: Arc<WgpuContext>,
     fonts: Arc<gpui_wgpu::CosmicTextSystem>,
+    /// The family the system font draws in.
+    family: String,
 }
 
 const PANE: &str = "render";
@@ -342,21 +373,63 @@ impl Render for Pane {
     }
 }
 
+/// The pane's script run, with every feed `page` answered given to it.
 fn host(page: Page) -> Result<PluginHost<()>, String> {
     let mut host = PluginHost::default();
-    match page {
-        Page::Script { source, modules, chunk } => {
-            host.pane.load(&source, modules, &chunk);
-            if let Some(e) = host.pane.error() {
-                return Err(format!("{chunk}: {e}"));
-            }
-        }
-    }
+    run_page(&mut host.pane, &page)?;
     Ok(host)
 }
 
+/// Runs the script and gives it each answer. Only a script that does not load fails: a refused
+/// feed is drawn as a client draws it.
+fn run_page(pane: &mut wheel_luau::pane::PluginPane, page: &Page) -> Result<(), String> {
+    pane.load(&page.source, page.modules.clone(), &page.chunk);
+    if let Some(e) = pane.error() {
+        return Err(format!("{}: {e}", page.chunk));
+    }
+    for (feed, params, answer) in &page.feeds {
+        match answer {
+            Ok((value, stale)) => pane.feed_update(feed, params, value.as_ref(), None, *stale),
+            Err(why) => pane.feed_failed(feed, params, why),
+        }
+    }
+    Ok(())
+}
+
+/// The feeds `page`'s script reads, with what it has given them, that `page` does not answer yet.
+/// Runs the script, so it runs off the async threads.
+fn unanswered(page: &Page) -> Result<Vec<(String, serde_json::Value)>, String> {
+    let mut pane = wheel_luau::pane::PluginPane::default();
+    run_page(&mut pane, page)?;
+    Ok(pane
+        .feeds()
+        .into_iter()
+        .filter(|(feed, params)| !page.feeds.iter().any(|(f, p, _)| f == feed && wheel_luau::same_params(p, params)))
+        .collect())
+}
+
+/// What a page shows for the picture file `path` on this machine, read as `GET /file` would
+/// serve it to a client.
+fn picture(path: &str) -> wheel_plugin_view::Load {
+    let read = std::fs::metadata(path).map_err(|e| format!("{path}: {e}")).and_then(|meta| {
+        if meta.len() > MAX_PICTURE {
+            return Err(format!("{path}: {} bytes is over the {MAX_PICTURE} a render reads", meta.len()));
+        }
+        std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+    });
+    let reply = read.map(|body| wheel_proto::fetch::Reply {
+        status: 200,
+        path: Some(path.to_owned()),
+        mime: mime_guess::from_path(path).first().map(|m| m.essence_str().to_owned()),
+        etag: None,
+        total: None,
+        body,
+    });
+    wheel_plugin_view::images::loaded(path, reply)
+}
+
 /// Draws one page on `context`'s device. Runs on the render thread.
-fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, page: Page, spec: Spec) -> Result<Drawn, String> {
+fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, family: &str, page: Page, spec: Spec) -> Result<Drawn, String> {
     let started = Instant::now();
     let host = host(page)?;
     let scripted = started.elapsed();
@@ -369,21 +442,37 @@ fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, pa
         gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
     });
     let pane = Pane { plugins: PluginHosts::default(), controls: Rc::default(), symbols: Symbols::default(), images: ImageState::default(), spec };
+    let held: Rc<std::cell::RefCell<Option<gpui::Entity<Pane>>>> = Rc::default();
+    let hold = held.clone();
     let window = cx
         .open_window_scaled(size(px(spec.width), px(spec.height)), spec.scale, move |window, cx| {
             let mut pane = pane;
             pane.plugins.insert(PANE.to_owned(), host);
             let view = cx.new(|_| pane);
+            *hold.borrow_mut() = Some(view.clone());
             cx.new(|cx| Root::new(view, window, cx))
         })
         .map_err(|e| format!("open the window: {e:#}"))?;
+    let view = held.borrow_mut().take().ok_or("the window built no page")?;
     let opened = started.elapsed();
-    // The first frame measures (a canvas's size, a list's rows); the second draws with what it measured.
-    for _ in 0..2 {
+    for _ in 0..PICTURE_ROUNDS {
+        // The first frame measures (a canvas's size, a list's rows); the second draws with what it measured.
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, _| window.refresh()).map_err(|e| format!("draw: {e:#}"))?;
+        }
         cx.run_until_parked();
-        cx.update_window(window.into(), |_, window, _| window.refresh()).map_err(|e| format!("draw: {e:#}"))?;
+        // The pictures those frames asked for, read from disk as a client would fetch them.
+        let asked: Vec<(String, String)> = cx.update(|cx| view.read(cx).images.asks.borrow_mut().drain(..).collect());
+        if asked.is_empty() {
+            break;
+        }
+        let loads: Vec<_> = asked.into_iter().map(|key| {
+            let load = picture(&key.1);
+            (key, load)
+        }).collect();
+        cx.update(|cx| view.read(cx).images.loads.borrow_mut().extend(loads));
     }
-    cx.run_until_parked();
     let laid_out = started.elapsed();
     let image = cx.capture_screenshot(window.into()).map_err(|e| format!("capture: {e:#}"))?;
     let captured = started.elapsed();
@@ -393,7 +482,7 @@ fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, pa
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .map_err(|e| format!("encode the PNG: {e}"))?;
     tracing::debug!(scripted_ms = scripted.as_millis() as u64, opened_ms = opened.as_millis() as u64, laid_out_ms = laid_out.as_millis() as u64, captured_ms = captured.as_millis() as u64, encoded_ms = started.elapsed().as_millis() as u64, "render phases");
-    Ok(Drawn { png, width, height, renderer: context.adapter_summary(), took: started.elapsed() })
+    Ok(Drawn { png, width, height, renderer: format!("{}, system font {family}", context.adapter_summary()), took: started.elapsed() })
 }
 
 /// A finished `pane_render`: the PNG kept for `GET /file`, and how it was drawn.
@@ -464,7 +553,8 @@ impl crate::server::AppState {
             tokio::task::spawn_blocking(move || state.plugin_source(&pane)).await
         };
         let (_, _, script) = read.map_err(|e| format!("reading the pane's script failed: {e}"))??;
-        let page = Page::Script { source: script.source, modules: script.modules.into_iter().collect(), chunk: script.chunk };
+        let page = Page { source: script.source, modules: script.modules.into_iter().collect(), chunk: script.chunk, feeds: Vec::new() };
+        let page = self.answer_feeds(pane, page).await?;
         let drawn = self.headless.render(page, spec).await?;
         let dir = self.instance_dir.join(crate::server::DRAWINGS);
         let png = drawn.png;
@@ -473,6 +563,38 @@ impl crate::server::AppState {
             .map_err(|e| format!("keeping the picture failed: {e}"))??;
         tracing::info!(%pane, profile = profile.as_str(), width = drawn.width, height = drawn.height, renderer = %drawn.renderer, ms = drawn.took.as_millis() as u64, "pane render");
         Ok(Rendered { path, bytes, width: drawn.width, height: drawn.height, profile, renderer: drawn.renderer, took: drawn.took })
+    }
+
+    /// `page` with every feed its script reads answered as wheeld answers a client's
+    /// `feed_subscribe`: the value it holds now, or why not. A feed asked for because of another's
+    /// value is answered in the next round, up to [`FEED_ROUNDS`].
+    async fn answer_feeds(self: &Arc<Self>, pane: &str, mut page: Page) -> Result<Page, String> {
+        for _ in 0..FEED_ROUNDS {
+            let (back, asked) = tokio::task::spawn_blocking(move || {
+                let asked = unanswered(&page);
+                (page, asked)
+            })
+            .await
+            .map_err(|e| format!("running the pane's script failed: {e}"))?;
+            page = back;
+            let asked = asked?;
+            if asked.is_empty() {
+                break;
+            }
+            for (feed, params) in asked {
+                let answer = if feed == LOCAL_FEED {
+                    Err("device-local values live in each client, not in wheeld".to_owned())
+                } else {
+                    // The subscription ends when dropped here: a render reads each feed once.
+                    self.feed_subscribe(pane, &feed, &params).await.map(|(_, value, stale, _)| (value, stale))
+                };
+                if let Err(why) = &answer {
+                    tracing::info!(%pane, %feed, %why, "render: feed not answered");
+                }
+                page.feeds.push((feed, params, answer));
+            }
+        }
+        Ok(page)
     }
 }
 
@@ -501,10 +623,11 @@ mod tests {
     #[tokio::test]
     async fn a_page_draws_at_the_size_and_scale_asked() {
         let headless = Headless::from_env();
-        let page = || Page::Script {
+        let page = || Page {
             source: r#"return { view = function() return ui.Column{ ui.Text("Hello"), ui.Button{ child = ui.Text("Go") } } end }"#.into(),
             modules: Default::default(),
             chunk: "t.luau".into(),
+            feeds: Vec::new(),
         };
         let spec = Spec::new(Profile::Custom, Some(200.), Some(100.), Some(1.5)).unwrap();
         let drawn = match headless.render(page(), spec).await {
@@ -519,10 +642,27 @@ mod tests {
         assert_eq!((again.width, again.height), (390, 844));
     }
 
+    #[test]
+    fn a_feed_the_page_reads_is_asked_for_until_it_is_answered() {
+        let source = r#"return { view = function(_, data)
+            local v = data.feed("t.f", { n = 1 })
+            if type(v) == "table" then data.feed("t.second", { of = v.msg }) end
+            return ui.Text("x")
+        end }"#;
+        let mut page = Page { source: source.into(), modules: Default::default(), chunk: "t.luau".into(), feeds: Vec::new() };
+        let asked = unanswered(&page).unwrap();
+        assert_eq!(asked, vec![("t.f".to_owned(), serde_json::json!({"n": 1.0}))]);
+        page.feeds.push(("t.f".into(), serde_json::json!({"n": 1}), Ok((Some(serde_json::json!({"msg": "hi"})), false))));
+        // The first answer makes the page read a second feed, asked for in the next round.
+        assert_eq!(unanswered(&page).unwrap(), vec![("t.second".to_owned(), serde_json::json!({"of": "hi"}))]);
+        page.feeds.push(("t.second".into(), serde_json::json!({"of": "hi"}), Err("refused".into())));
+        assert!(unanswered(&page).unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn a_page_that_fails_to_run_is_an_error_not_a_panic() {
         let headless = Headless::from_env();
-        let page = Page::Script { source: "error('broken page')".into(), modules: Default::default(), chunk: "bad.luau".into() };
+        let page = Page { source: "error('broken page')".into(), modules: Default::default(), chunk: "bad.luau".into(), feeds: Vec::new() };
         let e = headless.render(page, Spec::new(Profile::Desktop, None, None, Some(1.)).unwrap()).await.err().unwrap();
         assert!(e.contains("broken page") || e.starts_with("no renderer:"), "{e}");
     }
