@@ -1751,6 +1751,26 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         full: bool,
     },
+    /// Draw `pane` in wheeld itself, with no client (ADR-0076), and reply `pane_rendered` naming the
+    /// PNG on wheeld's machine, read with `GET /file`. `profile` is `phone`, `tablet`, `desktop`
+    /// (the default) or `custom`; it sets the size in points, the device pixels per point and the
+    /// part of the screen the system covers, and `width`, `height` and `scale` replace any of them
+    /// (`custom` needs `width` and `height`). A pane kind wheeld cannot draw fails with
+    /// "not renderable headlessly: <why>"; a machine with no renderer fails with
+    /// "no renderer: <why>".
+    PaneRender {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+    },
     /// Run JavaScript in the page of browser pane `pane` (`action` `eval`, `arg` the script; the reply
     /// `inspected` text is the result as JSON), read its HTML (`action` `dom`, `arg` an optional CSS
     /// selector; the reply is the document's HTML, or the outer HTML of each match, one per line
@@ -3427,6 +3447,20 @@ pub enum ServerMsg {
         path: String,
         bytes: u64,
     },
+    /// `pane_render` drew `pane` as the PNG at `path` on wheeld's machine (`GET /file` reads it):
+    /// `bytes` long, `width` × `height` device pixels, by `renderer` (the adapter, as in
+    /// `llvmpipe (LLVM 21.1.0, 256 bits) Vulkan Cpu`) in `ms` milliseconds.
+    PaneRendered {
+        req: u64,
+        pane: String,
+        path: String,
+        bytes: u64,
+        width: u32,
+        height: u32,
+        profile: String,
+        renderer: String,
+        ms: u64,
+    },
     /// Sent to one connection that sent `render_offer`: draw `pane` as a PNG and answer with its
     /// bytes in `PUT /render/<id>` ([`render_target`]) or with `render_refused`, naming this `id`.
     RenderPane {
@@ -3576,6 +3610,7 @@ impl ServerMsg {
             | ServerMsg::PaneHome { req, .. }
             | ServerMsg::Console { req, .. }
             | ServerMsg::PaneShot { req, .. }
+            | ServerMsg::PaneRendered { req, .. }
             | ServerMsg::LeaseClaimed { req, .. }
             | ServerMsg::StoreValue { req, .. }
             | ServerMsg::StoreValues { req, .. }

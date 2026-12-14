@@ -57,6 +57,15 @@ similar = "3.2.0"
 tokio-tungstenite = "0.28"
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
+# Headless drawing of panes (ADR-0076): the GPUI client's platform-free drawing crates, GPUI's
+# headless app and the offscreen wgpu renderer, built with no window and no test tooling.
+wheel-plugin-view = { path = "../clients/gpui/plugin-view" }
+wheel-luau = { path = "../clients/gpui/luau" }
+wheel-gpui-core = { path = "../clients/gpui/core" }
+gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false, features = ["headless"] }
+gpui_wgpu = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", features = ["headless"] }
+gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 fsevent-sys = "4.1.0"

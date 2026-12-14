@@ -66,12 +66,15 @@ pub(crate) enum Update {
     Stale(Value),
 }
 
-/// `params` as a key: a feed read with no params and with `{}` is one feed.
+/// `params` as a key: a feed read with no params and with `{}` is one feed, and the same params
+/// in another key order are one feed (serde_json keeps insertion order in wheeld).
 pub(crate) fn canonical(params: &Value) -> String {
     if params.is_null() {
         "{}".into()
     } else {
-        params.to_string()
+        let mut sorted = params.clone();
+        sorted.sort_all_objects();
+        sorted.to_string()
     }
 }
 
@@ -2490,6 +2493,14 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_params_in_another_key_order_are_one_feed() {
+        let a = json!({"b": 1, "a": {"y": 2, "x": [{"q": 1, "p": 2}]}});
+        let b = json!({"a": {"x": [{"p": 2, "q": 1}], "y": 2}, "b": 1});
+        assert_eq!(canonical(&a), canonical(&b));
+        assert_eq!(canonical(&Value::Null), canonical(&json!({})));
+    }
 
     fn subscribe(hub: &Arc<Hub>, feed: &str) -> (Subscription, Option<Value>, bool, broadcast::Receiver<Update>) {
         hub.subscribe("src", feed, &json!({}), None)

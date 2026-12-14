@@ -367,6 +367,11 @@ mod tests {
             .openpty(portable_pty::PtySize::default())
             .unwrap();
         let fd = pair.master.as_raw_fd().unwrap();
+        let file_at = |fd| {
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            (unsafe { libc::fstat(fd, &mut st) } == 0).then_some((st.st_dev, st.st_ino))
+        };
+        let held = file_at(fd);
         // The handoff owns the fd now, as after an exec.
         std::mem::forget(pair);
         let envelope = serde_json::json!({
@@ -377,7 +382,8 @@ mod tests {
         std::fs::write(&path, envelope.to_string()).unwrap();
         assert!(read(&path).is_empty());
         assert!(!path.exists(), "read deletes the file");
-        assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1, "the held fd is closed");
+        // Another test in this process may open a file that takes the closed number at once.
+        assert_ne!(file_at(fd), held, "the held fd is closed");
         // reap_later's thread waits for it; std's wait then finds no child, or the status.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 && std::time::Instant::now() < deadline {

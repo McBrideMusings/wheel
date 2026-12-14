@@ -1419,6 +1419,29 @@ enum PaneCommand {
         #[arg(long, conflicts_with = "selector")]
         full: bool,
     },
+    /// Draw a pane in wheeld itself, with no client, write the PNG to a file and print the path
+    /// written, its size in device pixels and the renderer that drew it.
+    ///
+    /// The picture never depends on which client is attached: wheeld draws the pane with the same
+    /// drawing crates the apps use, offscreen on its machine's GPU or a software renderer.
+    /// `--profile` picks the device: `phone` (390x844 at 3x, the status bar and home indicator
+    /// left clear), `tablet` (768x1024 at 2x), `desktop` (1440x900 at 2x, the default) or `custom`
+    /// (needs `--size`); `--size` and `--scale` replace the profile's. Fails with "not renderable
+    /// headlessly: <why>" for a pane kind wheeld cannot draw, and "no renderer: <why>" on a
+    /// machine with none.
+    Render {
+        pane: String,
+        /// The PNG file to write; a relative path is taken from this shell's directory.
+        out: PathBuf,
+        /// The size in points, as `<width>x<height>`.
+        #[arg(long, value_parser = parse_size)]
+        size: Option<(f32, f32)>,
+        /// Device pixels per point, 0.5 to 4.
+        #[arg(long)]
+        scale: Option<f32>,
+        #[arg(long, value_parser = ["phone", "tablet", "desktop", "custom"])]
+        profile: Option<String>,
+    },
     /// Record a browser pane to a QuickTime movie and print the absolute path, frames written and
     /// duration.
     ///
@@ -7038,6 +7061,15 @@ async fn file(conn: &mut Conn, command: FileCommand) -> Result<(), Fail> {
     Ok(())
 }
 
+/// `640x480` as its two numbers, each above zero.
+fn parse_size(s: &str) -> Result<(f32, f32), String> {
+    let (w, h) = s.split_once('x').ok_or_else(|| format!("{s}: not <width>x<height>"))?;
+    match (w.parse::<f32>(), h.parse::<f32>()) {
+        (Ok(w), Ok(h)) if w > 0. && h > 0. => Ok((w, h)),
+        _ => Err(format!("{s}: not <width>x<height>")),
+    }
+}
+
 /// `GET /file` on the wheeld `conn` is connected to, with its token.
 async fn get_file(conn: &Conn, ask: wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, Fail> {
     let (url, trust) = &conn.address;
@@ -7711,6 +7743,30 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                 }
                 other => Err(Fail::Other(format!("unexpected reply {other:?}"))),
             }
+        }
+        PaneCommand::Render { pane, out, size, scale, profile } => {
+            let out = std::path::absolute(&out).map_err(other)?;
+            let req = conn.req();
+            let msg = ClientMsg::PaneRender {
+                req: Some(req),
+                pane,
+                width: size.map(|(w, _)| w),
+                height: size.map(|(_, h)| h),
+                scale,
+                profile,
+            };
+            // wheeld gives a render 30 s before it gives up on it.
+            let ServerMsg::PaneRendered { path, width, height, renderer, ms, .. } = conn.call_within(msg, req, Duration::from_secs(45)).await? else {
+                return Err(Fail::Other("unexpected reply to pane_render".into()));
+            };
+            // The bytes come over HTTP, so a render on another machine's wheeld lands here too.
+            let reply = get_file(conn, wheel_proto::fetch::Ask { path: path.clone(), ..Default::default() }).await?;
+            if reply.status != 200 {
+                return Err(Fail::Other(format!("reading the render {path}: {}", reply.error())));
+            }
+            std::fs::write(&out, &reply.body).map_err(other)?;
+            println!("{} {width}x{height} {renderer} {ms}ms", out.display());
+            Ok(())
         }
         PaneCommand::Record {
             pane,

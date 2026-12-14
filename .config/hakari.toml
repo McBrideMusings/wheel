@@ -37,4 +37,14 @@ workspace-members = ["wheel-proto", "wheel-diagrams", "wheel-chat", "wheel-plugi
 # unbounded_depth (through cargo_metadata), which would lift the nesting limit on JSON wheeld parses.
 [traversal-excludes]
 workspace-members = ["wheel-chat"]
-third-party = [{ name = "ghostty-vt-sys" }]
+# wheeld's headless drawing (ADR-0076) is GPUI's tree: unified in, it would make every member of
+# this workspace, the CLI included, build GPUI's dependencies with GPUI's features.
+third-party = [
+    { name = "ghostty-vt-sys" },
+    { name = "gpui", git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel" },
+    { name = "gpui_wgpu", git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel" },
+    { name = "gpui-component", git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel" },
+    { name = "wheel-plugin-view", path = "clients/gpui/plugin-view" },
+    { name = "wheel-luau", path = "clients/gpui/luau" },
+    { name = "wheel-gpui-core", path = "clients/gpui/core" },
+]

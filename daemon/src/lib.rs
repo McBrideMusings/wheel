@@ -23,6 +23,7 @@ mod dirs;
 mod files;
 mod fs_pane;
 mod guidance;
+mod headless;
 mod homes;
 pub mod host;
 pub mod identity;

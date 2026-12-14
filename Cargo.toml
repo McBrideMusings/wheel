@@ -1,7 +1,9 @@
 [workspace]
 resolver = "2"
 # chat/bindgen is its own workspace: its uniffi `cli` feature would otherwise reach workspace-hack.
-exclude = ["chat/bindgen"]
+# clients/gpui is the Mac client's workspace; wheeld path-depends on its drawing crates (ADR-0076)
+# without making them members here.
+exclude = ["chat/bindgen", "clients/gpui"]
 members = ["proto", "diagrams", "daemon", "tailnet", "cli", "commands", "sdk/rust", "chat", "workspace-hack"]
 
 [workspace.package]
@@ -26,3 +28,8 @@ debug = "line-tables-only"
 # in about a tenth of the time. Ghostty's terminal code is Zig, built by its own optimizer.
 [profile.release]
 incremental = true
+
+# GPUI's own patches, which wheeld's drawing (ADR-0076) needs as the GPUI client's workspace does.
+[patch.crates-io]
+async-task = { git = "https://github.com/smol-rs/async-task.git", rev = "b4486cd71e4e94fbda54ce6302444de14f4d190e" }
+calloop = { git = "https://github.com/zed-industries/calloop" }
