@@ -164,6 +164,7 @@ extern "C" fn apply(_: *mut std::ffi::c_void) {
     for alert in alerts {
         present(alert);
     }
+    crate::web::apply();
 }
 
 /// Start reporting picks; the app reads the receiver on its own executor.

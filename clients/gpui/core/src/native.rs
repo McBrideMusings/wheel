@@ -494,6 +494,15 @@ pub struct BrowserState {
     pub failure: Option<Failure>,
 }
 
+/// What a phone's URL bar shows at rest: the page's site, or its whole address when it names no
+/// host (`about:blank`, a file).
+pub fn site(address: &str) -> &str {
+    let Some((_, rest)) = address.split_once("://") else { return address };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    if host.is_empty() { address } else { host }
+}
+
 /// The last load that failed, shown over the page until the next one starts.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Failure {
@@ -552,6 +561,14 @@ pub enum Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_url_bar_names_the_site_or_the_whole_address() {
+        assert_eq!(site("https://example.com/a/b?c"), "example.com");
+        assert_eq!(site("http://user@host:8080/x"), "host:8080");
+        assert_eq!(site("about:blank"), "about:blank");
+        assert_eq!(site("file:///Users/me/a.html"), "file:///Users/me/a.html");
+    }
 
     #[test]
     fn events_read_from_the_hosts_json() {

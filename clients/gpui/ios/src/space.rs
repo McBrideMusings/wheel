@@ -77,26 +77,37 @@ impl Phone {
         let shown = self.page_leaf(space, page);
         let up = self.remotes[server].up;
         let header_h = header_height(safe.top.as_f32());
-        let body_h = h - header_h;
+        // A browser on screen runs from the screen's top to its foot under its own toolbar, with no
+        // header and no pane pill; the pages beside it keep the header's room as they slide past.
+        let bleed = !self.panes_open && shown.as_ref().is_some_and(|l| l.kind == "browser");
+        let top = if bleed { 0. } else { header_h };
+        let body_h = h - top;
+        let kept = if bleed { header_h } else { 0. };
         // A terminal page follows the system's light or dark appearance, as the SwiftUI app's does;
         // the rest of the app stays dark.
         let light = !matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);
         let page_bg = |leaf: Option<&Leaf>| if light && leaf.is_some_and(|l| l.kind == "terminal") { 0xFFFFFF } else { racks::BG_PANE };
         // The pages in a row, the shown one under the screen, moved by a swipe in progress.
         let offset = -(page as f32) * w + if self.swipe.live && self.swipe.dx.abs() > self.swipe.dy.abs() { self.swipe.dx } else { 0. };
-        let mut strip = div().absolute().top(px(header_h)).left(px(offset)).h(px(body_h)).w(px(w * count.max(1) as f32)).flex().flex_row();
+        let mut strip = div().absolute().top(px(top)).left(px(offset)).h(px(body_h)).w(px(w * count.max(1) as f32)).flex().flex_row();
         for (i, leaf) in pages.iter().enumerate() {
             let near = i + 1 >= page && i <= page + 1;
-            let body = if near { self.page_body(server, leaf, i == page, w, body_h, window, cx) } else { div() };
-            strip = strip.child(div().w(px(w)).h(px(body_h)).flex_none().overflow_hidden().bg(rgb(page_bg(Some(leaf)))).child(body));
+            let web = leaf.kind == "browser";
+            let pad = if web { 0. } else { kept };
+            let body = if near { self.page_body(server, leaf, i == page, w, body_h - pad, if bleed { safe.top.as_f32() } else { 0. }, window, cx) } else { div() };
+            // A page's own fill, but none under a browser or web page, which shows through.
+            let cell = div().w(px(w)).h(px(body_h)).flex_none().overflow_hidden().pt(px(pad)).child(body);
+            strip = strip.child(if is_web(leaf) { cell } else { cell.bg(rgb(page_bg(Some(leaf)))) });
         }
         if !tray.is_empty() {
             let open = if on_tray { shown.clone() } else { None };
+            let pad = if open.as_ref().is_some_and(|l| l.kind == "browser") { 0. } else { kept };
             let body = match &open {
-                Some(leaf) => self.page_body(server, leaf, true, w, body_h, window, cx),
+                Some(leaf) => self.page_body(server, leaf, true, w, body_h - pad, if bleed { safe.top.as_f32() } else { 0. }, window, cx),
                 None => self.tray_list(&tray, cx),
             };
-            strip = strip.child(div().w(px(w)).h(px(body_h)).flex_none().overflow_hidden().bg(rgb(page_bg(open.as_ref()))).child(body));
+            let cell = div().w(px(w)).h(px(body_h)).flex_none().overflow_hidden().pt(px(pad)).child(body);
+            strip = strip.child(if open.as_ref().is_some_and(is_web) { cell } else { cell.bg(rgb(page_bg(open.as_ref()))) });
         }
         let shown = shown.as_ref();
         // A launch's menu items run on the first page it shows (`WHEEL_IOS_MENU`).
@@ -120,19 +131,27 @@ impl Phone {
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(page_bg(shown)))
+            .when(!shown.is_some_and(is_web), |d| d.bg(rgb(page_bg(shown))))
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| this.swiped(e, window, cx)))
             .child(strip)
             .map(|d| match (on_tray, shown) {
+                _ if bleed => d,
                 (true, None) => d.child(self.list_header("Backgrounded panes", &space_name, safe.top.as_f32(), Back::Home, cx)),
                 (true, Some(_)) => d.child(self.page_header(server, shown, &space_name, safe.top.as_f32(), up, page_bg(shown), Back::Tray, cx)),
                 (false, _) => d.child(self.page_header(server, shown, &space_name, safe.top.as_f32(), up, page_bg(shown), Back::Home, cx)),
             })
-            .when_not(keyboard_up(window), |d| d.child(self.pane_pill(server, space_id, &pages, &tray, page, safe.bottom.as_f32(), cx)))
+            .when_not(keyboard_up(window) || bleed, |d| d.child(self.pane_pill(server, space_id, &pages, &tray, page, safe.bottom.as_f32(), cx)))
     }
 
     /// What a page draws: a plugin pane's page, or (until its slice lands) the pane's tile and kind.
-    fn page_body(&mut self, server: usize, leaf: &Leaf, shown: bool, w: f32, h: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    #[allow(clippy::too_many_arguments)] // two call sites; each is a distinct input of the page
+    fn page_body(&mut self, server: usize, leaf: &Leaf, shown: bool, w: f32, h: f32, top: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        if leaf.kind == "browser" {
+            return self.browser_page(server, leaf, shown, top, window, cx);
+        }
+        if leaf.kind == "web" {
+            return self.web_page(server, leaf);
+        }
         if leaf.kind == "terminal" {
             return self.term_page(server, leaf.term.as_deref(), shown, window, cx);
         }
@@ -366,3 +385,8 @@ trait WhenNot: Sized {
 }
 impl WhenNot for gpui::Div {}
 impl WhenNot for gpui::Stateful<gpui::Div> {}
+
+/// A pane whose page is a web view behind the GPUI view: nothing may paint over its place.
+fn is_web(leaf: &Leaf) -> bool {
+    matches!(leaf.kind.as_str(), "browser" | "web")
+}

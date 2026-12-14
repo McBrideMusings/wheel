@@ -24,6 +24,7 @@ mod symbols;
 mod tasks;
 mod terminal;
 mod tool_sheet;
+mod web;
 
 use std::time::Duration;
 

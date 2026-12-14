@@ -2,7 +2,7 @@
 //! which screen shows: home (`home.rs`), a space's pages (`space.rs`), or pairing (`pair.rs`) while
 //! no server is kept. It reports what it shows to each wheeld as the window `phone` (ADR-0022).
 use futures::StreamExt as _;
-use gpui::{App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, WindowOptions, div, rgb};
+use gpui::{App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, WindowOptions, div, prelude::FluentBuilder as _, rgb};
 use gpui_component::Root;
 use std::{collections::HashMap, rc::Rc};
 use wheel_gpui_core::{
@@ -144,6 +144,11 @@ pub struct Phone {
     pub start_menu: Vec<String>,
     /// The session overview, over the pages, while it is open.
     pub overview: Option<crate::overview::Overview>,
+    /// Each browser page's state, as its page last sent it, by `<server>/<pane>`.
+    pub browsers: HashMap<String, wheel_gpui_core::native::BrowserState>,
+    pub address_fields: HashMap<String, crate::web::AddressField>,
+    /// Typed text wheeld is reading, by request: the browser's key and the text.
+    pub browser_reqs: HashMap<u64, (String, String)>,
 }
 
 impl Phone {
@@ -353,6 +358,12 @@ impl Phone {
             ServerMsg::Plugins { req, plugins } if self.picker_reqs.contains_key(req) => self.on_listing(*req, Some(plugins.clone()), None, None),
             ServerMsg::Artifacts { req, artifacts, .. } if self.picker_reqs.contains_key(req) => self.on_listing(*req, None, Some(artifacts.clone()), None),
             ServerMsg::Error { req: Some(req), message, .. } if self.picker_reqs.contains_key(req) => self.on_listing(*req, None, None, Some(message.clone())),
+            ServerMsg::Opened { req, url, .. } if self.browser_reqs.contains_key(req) => {
+                self.browser_reply(*req, Some(url), None);
+            }
+            ServerMsg::Error { req: Some(req), message, .. } if self.browser_reqs.contains_key(req) => {
+                self.browser_reply(*req, None, Some(message));
+            }
             ServerMsg::PaneInfo { pane, fields, .. } => {
                 remote.pane_info.insert(pane.clone(), fields.clone());
             }
@@ -462,7 +473,9 @@ impl Render for Phone {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.controls.enter(wheel_plugin_view::scoped::SHELL);
         crate::native::begin_frame();
+        crate::web::begin_frame(crate::web::blocked(self));
         self.sync_terms(window);
+        self.sync_webs();
         self.sync_agents();
         if self.start_typed.is_some() {
             self.type_when_attached(window, cx);
@@ -478,7 +491,9 @@ impl Render for Phone {
         };
         let sheet = self.sheet_layer(window, cx);
         self.ask_images(cx);
-        div().relative().size_full().bg(rgb(racks::BG_LIST)).text_color(rgb(racks::TEXT_PRIMARY)).child(screen).children(sheet)
+        // A space's screen paints its own background, leaving a web page's place see-through.
+        let own_bg = self.pair.is_none() && self.overview.is_none() && matches!(self.route, Route::Space { .. });
+        div().relative().size_full().when(!own_bg, |d| d.bg(rgb(racks::BG_LIST))).text_color(rgb(racks::TEXT_PRIMARY)).child(screen).children(sheet)
     }
 }
 
@@ -490,6 +505,8 @@ pub fn open(cx: &mut App, start: Start, typed: Option<String>, pair: Option<Stri
         log::error!("wheel-ios: the terminal's fonts: {e:#}");
     }
     gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
+    // The root paints nothing, so a web page behind the see-through window shows where a screen leaves room for it.
+    gpui_component::Theme::global_mut(cx).colors.background = gpui::transparent_black();
     cx.spawn(async move |cx| {
         let found = cx.background_spawn(async move { kept_endpoints(pair, local) }).await;
         cx.update(|cx| show(cx, start, typed, found))
@@ -530,7 +547,9 @@ fn kept_endpoints(pair: Option<String>, local: Option<(String, String)>) -> Vec<
 }
 
 fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, String, Endpoint)>) {
-    cx.open_window(WindowOptions::default(), move |window, cx| {
+    // See-through where GPUI paints nothing: the browser and web pages lie behind it (`web.rs`).
+    let options = WindowOptions { window_background: gpui::WindowBackgroundAppearance::Transparent, ..Default::default() };
+    cx.open_window(options, move |window, cx| {
         let phone = cx.new(|cx: &mut Context<Phone>| {
             let mut phone = Phone {
                 remotes: vec![],
@@ -569,6 +588,9 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 picker_reqs: Default::default(),
                 folders: Default::default(),
                 overview: None,
+                browsers: HashMap::new(),
+                address_fields: HashMap::new(),
+                browser_reqs: HashMap::new(),
                 start_menu: std::env::var("WHEEL_IOS_MENU").ok().map(|s| s.split(',').map(str::to_owned).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             };
             // What the person picks in a UIKit menu or alert comes back here.
@@ -576,6 +598,16 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
             cx.spawn_in(window, async move |this, cx| {
                 while let Some(picked) = picks.next().await {
                     if this.update_in(cx, |phone, window, cx| phone.on_picked(picked, window, cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            // What the browser and web pages say: a browser's state, typed text, console lines.
+            let mut webs = crate::web::start();
+            cx.spawn_in(window, async move |this, cx| {
+                while let Some(frame) = webs.next().await {
+                    if this.update(cx, |phone, cx| phone.on_web_frame(frame, cx)).is_err() {
                         break;
                     }
                 }

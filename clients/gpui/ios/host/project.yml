@@ -43,5 +43,7 @@ targets:
           - "QuartzCore"
           - "-framework"
           - "Security"
+          - "-framework"
+          - "WebKit"
           - "-liconv"
           - "-lc++"

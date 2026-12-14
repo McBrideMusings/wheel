@@ -87,6 +87,9 @@ impl Phone {
     /// Run menu item `id` on `pane`, asking first when it ends a shell or an agent.
     pub(crate) fn run_item(&mut self, server: usize, pane: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         log::info!("wheel-ios: menu item {id} on {pane}");
+        if self.browser_item(server, pane, id, cx) {
+            return;
+        }
         let Some(leaf) = self.remotes.get(server).and_then(|r| r.layout.spaces.iter().flat_map(|s| s.all()).find(|l| l.id == pane).cloned()) else { return };
         let confirm = format!("confirm:{server}:{pane}");
         let ends = pane_menu::ends_text(&leaf);
