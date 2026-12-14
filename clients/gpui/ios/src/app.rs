@@ -35,6 +35,8 @@ pub struct Remote {
     /// `status.host`: the name it gives itself and its platform.
     pub host_name: Option<String>,
     pub platform: String,
+    /// What its last `status` said it offers.
+    pub offer: Option<wheel_proto::Offer>,
     /// Where this server's term streams report (`terminal.rs`).
     pub term_events: wheel_gpui_core::term_stream::Events,
     /// Kept so its socket lives as long as the app.
@@ -244,6 +246,7 @@ impl Phone {
             if let ServerMsg::Status { host, .. } = message {
                 remote.host_name = Some(host.name.clone()).filter(|n| !n.is_empty());
                 remote.platform = host.platform.clone();
+                remote.offer = message.offer();
             }
             // A `status` reply carries every status; a `spaces` broadcast carries none.
             let mut fresh = fresh;
@@ -323,7 +326,7 @@ impl Phone {
         let (out, mut events) = connection.subscribe();
         let index = self.remotes.len();
         let (term_events, mut term_stream) = futures::channel::mpsc::unbounded();
-        self.remotes.push(Remote { id, label, endpoint, out, up: false, down: Some("connecting".into()), layout: Layout::default(), host_name: None, platform: String::new(), term_events, _connection: connection });
+        self.remotes.push(Remote { id, label, endpoint, out, up: false, down: Some("connecting".into()), layout: Layout::default(), host_name: None, platform: String::new(), offer: None, term_events, _connection: connection });
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this.update(cx, |phone: &mut Phone, cx| phone.on_event(index, event, cx)).is_err() {

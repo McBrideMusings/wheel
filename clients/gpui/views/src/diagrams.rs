@@ -96,7 +96,7 @@ pub fn diagram_el(code: &str, texts: &mut Texts, cx: &App) -> Result<gpui::Div, 
             entry["width"] = json!(w);
             entry["height"] = json!(h);
             let picture = div().p_2().child(gpui::img(gpui::ImageSource::Render(image.clone())).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain));
-            Ok(code_frame("mermaid", code.to_owned(), format!("copy-diagram-{}-{nth}", texts.row), picture))
+            Ok(code_frame("mermaid", code.to_owned(), format!("copy-diagram-{}-{nth}", texts.row), picture, texts))
         }
         Drawing::Failed(error) => {
             entry["error"] = json!(error);

@@ -6,7 +6,7 @@
 use crate::{charts, diagrams};
 use gpui::{
     App, ClipboardItem, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, StrikethroughStyle,
-    Styled as _, StyledImage as _, StyledText, TextLayout, UnderlineStyle, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
+    Styled as _, StyledImage as _, StyledText, TextLayout, UnderlineStyle, Window, canvas, div, prelude::FluentBuilder as _, px, relative, rgb, IntoElement as _,
 };
 use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
 use wheel_gpui_core::{
@@ -14,8 +14,11 @@ use wheel_gpui_core::{
     markdown::{self, Block, Mark, Run, Text},
     racks,
 };
+pub use wheel_chat::METRICS;
+use wheel_chat::metrics::{block_gap, line_spacing};
 use wheel_plugin_view::{
     Scoped,
+    symbols::{Raster, Symbols, symbol},
     images::{ImageState, Load, file_of, fitted, source},
 };
 
@@ -28,9 +31,15 @@ pub const SELECTION: u32 = racks::SELECT_NAVY;
 pub const LINK: u32 = racks::ACCENT;
 pub const LINK_HOVER: u32 = racks::CODE_CHIP_TEXT;
 pub const FILE_CHIP: u32 = racks::CODE_CHIP_BG;
-/// The code block's ground and its header's.
-pub const CODE_BG: u32 = racks::SURFACE_CODE;
-pub const CODE_HEADER: u32 = racks::SURFACE_CONTROL;
+/// A code block's ground, its language and Copy, and its code: WheelUI's `CodeTheme.wheelMuted`
+/// in the dark.
+pub const CODE_BG: u32 = 0x232325;
+pub const CODE_DIM: u32 = 0x7a7a7e;
+pub const CODE_PLAIN: u32 = 0xd6d6d6;
+/// The rules between a table's cells (Textual's `grayTertiary` in the dark).
+pub const TABLE_RULE: u32 = 0x424242;
+/// The family inline code and code blocks are set in.
+pub const MONO: &str = "Menlo";
 
 /// A place in an agent's transcript: a row (by position), a text within it (by order drawn), and a
 /// byte offset into that text.
@@ -110,6 +119,9 @@ pub struct Texts<'a> {
     /// How many chart blocks this row has drawn so far.
     pub chart: usize,
     pub open_link: OpenLink,
+    /// SF Symbols drawn so far, and the platform's raster for them.
+    pub symbols: &'a Symbols,
+    pub raster: Raster,
 }
 impl Texts<'_> {
     /// A text with `runs` already flat; `base` is its colour where no run says otherwise. It is
@@ -128,17 +140,83 @@ impl Texts<'_> {
                 }
             }
         }
-        let styled = StyledText::new(text.to_owned()).with_highlights(highlights);
+        let code = code_ranges(runs);
+        let styled = StyledText::new(text.to_owned()).with_highlights(highlights).with_font_family_overrides(code.iter().map(|r| (r.clone(), MONO.into())).collect::<Vec<_>>());
         if let Some(kept) = &mut self.kept {
             kept.push(text.to_owned());
         }
         let entry = Drawn { agent: self.agent.clone(), row: self.row, block, kind, language: language.map(str::to_owned), highlighted, text: text.to_owned(), links: wheel_gpui_core::chat_links::links_of(runs), layout: styled.layout().clone() };
         let (drawn, scope) = (self.drawn.clone(), self.drawn.scope());
-        div().relative().child(styled).child(canvas(move |_, _, _| drawn.push(&scope, entry), |_, _, _, _| ()).absolute().size_0())
+        let (layout, words) = (styled.layout().clone(), text.to_owned());
+        div()
+            .relative()
+            .when(!code.is_empty(), |d| {
+                d.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, window, _| {
+                            let size = window.text_style().font_size.to_pixels(window.rem_size());
+                            for bounds in code_boxes(&layout, &words, &code, size) {
+                                window.paint_quad(gpui::fill(bounds, gpui::rgba(racks::TEXT_PRIMARY << 8 | 0x14)).corner_radii(px(6.)));
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+            })
+            .child(styled)
+            .child(canvas(move |_, _, _| drawn.push(&scope, entry), |_, _, _, _| ()).absolute().size_0())
     }
     pub fn inline(&mut self, kind: &'static str, text: &Text, base: u32) -> gpui::Div {
         self.styled(kind, &text.text, &text.runs, base, None, false)
     }
+}
+
+/// The byte ranges of `runs` set as inline code, sorted and merged.
+fn code_ranges(runs: &[Run]) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = vec![];
+    for r in markdown::flatten(runs).into_iter().filter(|r| r.mark.code) {
+        match out.last_mut() {
+            Some(last) if last.end == r.range.start => last.end = r.range.end,
+            _ => out.push(r.range),
+        }
+    }
+    out
+}
+
+/// The rounded boxes behind inline code (RowView.swift's `InlineCodeBoxes`): one per line each
+/// range of `text` covers in `layout`, 4 points wider on each side and as tall as the type.
+fn code_boxes(layout: &TextLayout, text: &str, ranges: &[Range<usize>], size: gpui::Pixels) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    let height = size * 1.2;
+    let lead = (layout.line_height() - height) / 2.;
+    let mut boxes = vec![];
+    for range in ranges {
+        // (top, first x, last char's x, chars) of each line the range is on.
+        let mut lines: Vec<(gpui::Pixels, gpui::Pixels, gpui::Pixels, usize)> = vec![];
+        for (ix, _) in text[range.clone()].char_indices() {
+            let Some(p) = layout.position_for_index(range.start + ix) else { continue };
+            match lines.last_mut() {
+                Some(line) if line.0 == p.y => {
+                    line.2 = p.x;
+                    line.3 += 1;
+                }
+                _ => lines.push((p.y, p.x, p.x, 1)),
+            }
+        }
+        let end = layout.position_for_index(range.end);
+        let count = lines.len();
+        for (n, (y, x0, last, chars)) in lines.into_iter().enumerate() {
+            let right = match end {
+                Some(e) if n + 1 == count && e.y == y => e.x,
+                // A line the range wraps off: one more monospaced advance past its last char.
+                _ if chars > 1 => last + (last - x0) / (chars - 1) as f32,
+                _ => last + size * 0.6,
+            };
+            boxes.push(gpui::Bounds::from_corners(gpui::point(x0 - px(4.), y + lead), gpui::point(right + px(4.), y + lead + height)));
+        }
+    }
+    boxes
 }
 
 /// GPUI highlight runs for `text`: the marks' styles, with the selection's background laid over
@@ -159,15 +237,12 @@ pub fn highlight_runs(text: &str, runs: &[Run], selected: Option<Range<usize>>, 
 }
 
 fn style_of(mark: &Mark, base: u32) -> HighlightStyle {
-    let mut style = HighlightStyle { color: Some(rgb(mark.color.unwrap_or(if mark.code { racks::CODE_CHIP_TEXT } else { base })).into()), ..HighlightStyle::default() };
+    let mut style = HighlightStyle { color: Some(rgb(mark.color.unwrap_or(base)).into()), ..HighlightStyle::default() };
     if mark.bold {
-        style.font_weight = Some(FontWeight::BOLD);
+        style.font_weight = Some(FontWeight::SEMIBOLD);
     }
     if mark.italic {
         style.font_style = Some(FontStyle::Italic);
-    }
-    if mark.code {
-        style.background_color = Some(rgb(racks::CODE_CHIP_BG).into());
     }
     if let Some(link) = &mark.link {
         style.color = Some(rgb(LINK).into());
@@ -186,9 +261,76 @@ fn style_of(mark: &Mark, base: u32) -> HighlightStyle {
     style
 }
 
+/// What a press on a reply's icon does.
+pub type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// An icon under a reply (RowView.swift's `actions`): SF Symbol `name` in the secondary colour,
+/// with tooltip `tip`, doing `press`.
+pub fn reply_action(id: String, name: &str, tip: &'static str, symbols: &Symbols, raster: Raster, press: Press) -> gpui::Stateful<gpui::Div> {
+    let glyph = symbol(symbols, raster, name, 11., racks::TEXT_SECONDARY).unwrap_or_else(|| div().child(name.to_owned()).into_any_element());
+    div()
+        .id(gpui::ElementId::Name(id.into()))
+        .relative()
+        .cursor_pointer()
+        .text_xs()
+        .text_color(rgb(racks::TEXT_SECONDARY))
+        .tooltip(wheel_plugin_view::tooltip::tip(tip))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            press(window, cx);
+            cx.stop_propagation();
+        })
+        .child(glyph)
+}
+
 /// A message the person sent: a card at the transcript's right, at most 78% of its width (D-Main).
 pub fn user_bubble(text: gpui::Div) -> gpui::Div {
     div().max_w(gpui::relative(0.78)).px(px(12.)).py(px(7.)).rounded(px(14.)).bg(rgb(racks::SURFACE_CARD)).text_color(rgb(racks::TEXT_PRIMARY)).child(text)
+}
+
+/// The space a block wants above and below it as WheelUI's `chatMarkdownStyle` sets it, in
+/// points, and whether it is lines of body text, whose line boxes already hold half the line
+/// spacing above and below. Two blocks sit the larger of their two spaces apart, as Textual does.
+struct Spacing {
+    top: f32,
+    bottom: f32,
+    text: bool,
+}
+
+fn spacing_of(block: &Block) -> Spacing {
+    let m = &METRICS;
+    let lead = line_spacing(m.size, m.line_height) as f32;
+    let body = block_gap(m.paragraph_spacing, m.size, m.line_height) as f32;
+    match block {
+        Block::Paragraph(_) | Block::List(_) | Block::Quote(_) => Spacing { top: body, bottom: 0., text: true },
+        Block::Heading { .. } => Spacing { top: m.paragraph_spacing as f32 * 1.5 + lead, bottom: m.paragraph_spacing as f32 * 0.5, text: true },
+        Block::Code { .. } => Spacing { top: m.code_block_spacing as f32, bottom: 0., text: false },
+        Block::Table { .. } => Spacing { top: 1.6 * m.size as f32, bottom: 1.6 * m.size as f32, text: false },
+        Block::Rule | Block::Image { .. } => Spacing { top: body, bottom: 0., text: false },
+    }
+}
+
+/// Points between two blocks: the larger space less the half line spacing a text's line box holds.
+fn gap_between(above: &Spacing, below: &Spacing, half: f32) -> f32 {
+    (above.bottom.max(below.top) - if above.text { half } else { 0. } - if below.text { half } else { 0. }).max(0.)
+}
+
+/// A reply's suggested replies are chips, never part of the reply.
+fn is_suggestions(block: &Block) -> bool {
+    matches!(block, Block::Code { language: Some(l), .. } if l.trim().eq_ignore_ascii_case("suggestions"))
+}
+
+/// A reply's blocks in a column, spaced and set at the line height WheelUI's `ChatRich` gives them.
+pub fn blocks_el(blocks: &[Block], texts: &mut Texts, highlights: &Highlights, cx: &mut App) -> gpui::Div {
+    let half = line_spacing(METRICS.size, METRICS.line_height) as f32 / 2.;
+    let mut col = div().flex().flex_col().line_height(relative(METRICS.line_height as f32)).text_color(rgb(racks::TEXT_PRIMARY));
+    let mut above: Option<Spacing> = None;
+    for block in blocks.iter().filter(|b| !is_suggestions(b)) {
+        let here = spacing_of(block);
+        let gap = above.as_ref().map_or(0., |a| gap_between(a, &here, half));
+        col = col.child(block_el(block, texts, highlights, cx).mt(px(gap)));
+        above = Some(here);
+    }
+    col
 }
 
 /// One block of a reply, drawn as WheelUI's `ChatRich` does.
@@ -196,17 +338,25 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
     match block {
         Block::Paragraph(t) => div().child(texts.inline("reply", t, racks::TEXT_PRIMARY)),
         Block::Heading { level, text: t } => {
-            let h = div().font_weight(FontWeight::BOLD).child(texts.inline("heading", t, racks::TEXT_PRIMARY));
-            match level {
-                1 => h.text_lg(),
-                2 => h.text_base(),
-                _ => h.text_sm(),
-            }
+            let scale = match level {
+                1 => 1.25,
+                2 => 1.125,
+                _ => 1.,
+            };
+            div().font_weight(FontWeight::SEMIBOLD).text_size(px(METRICS.size as f32 * scale)).child(texts.inline("heading", t, racks::TEXT_PRIMARY))
         }
         Block::List(items) => {
+            let size = METRICS.size as f32;
             let mut list = div().flex().flex_col();
             for item in items {
-                let line = div().flex().gap_1().pl(px(16. * item.depth as f32)).child(div().w(px(20.)).flex_none().text_color(rgb(racks::TEXT_SECONDARY)).child(item.marker.clone()));
+                // The item's text two ems in, a bullet just inside its edge (`ChatListMarker.inset`).
+                // The marker sits on the item's first line, a line box tall.
+                let marker = if item.marker == "•" {
+                    div().h(px(size * METRICS.line_height as f32)).flex().items_center().child(div().size(px(size * 0.4)).rounded_full().bg(rgb(racks::TEXT_PRIMARY)))
+                } else {
+                    div().child(item.marker.clone())
+                };
+                let line = div().flex().pl(px(2. * size * item.depth as f32)).child(div().w(px(2. * size)).flex_none().pl(px(size * 0.55)).child(marker));
                 list = list.child(match &item.block {
                     Some(b) => line.child(div().flex_1().min_w_0().child(block_el(b, texts, highlights, cx))),
                     None => line.child(div().flex_1().min_w_0().child(texts.inline("list", &item.text, racks::TEXT_PRIMARY))),
@@ -216,43 +366,39 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
         }
         Block::Code { language, code, open: false } if diagrams::is_mermaid(language.as_deref()) => match diagrams::diagram_el(code, texts, cx) {
             Ok(el) => el,
-            Err(error) => div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(code_el(language.as_deref(), code, texts, highlights))
-                .child(div().text_xs().text_color(rgb(racks::STOPPED)).child(format!("Mermaid could not draw this: {error}"))),
+            Err(error) => code_el(language.as_deref(), code, texts, highlights).child(code_error(format!("Mermaid could not draw this: {error}"))),
         },
         Block::Code { language, code, open: false } if charts::is_chart(language.as_deref()) => match charts::chart_el(code, texts) {
             Ok(el) => el,
-            Err(error) => div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(code_el(language.as_deref(), code, texts, highlights))
-                .child(div().text_xs().text_color(rgb(racks::STOPPED)).child(format!("The chart could not draw: {error}"))),
+            Err(error) => code_el(language.as_deref(), code, texts, highlights).child(code_error(format!("The chart could not draw: {error}"))),
         },
-        // A reply's suggested replies are chips, never part of the reply.
-        Block::Code { language, .. } if language.as_deref().is_some_and(|l| l.trim().eq_ignore_ascii_case("suggestions")) => div(),
+        Block::Code { .. } if is_suggestions(block) => div(),
         Block::Code { language, code, .. } => code_el(language.as_deref(), code, texts, highlights),
-        Block::Quote(t) => div().pl_2().border_l_2().border_color(rgb(racks::MENU_BORDER)).text_color(rgb(racks::TEXT_SECONDARY)).child(texts.inline("quote", t, racks::TEXT_SECONDARY)),
+        Block::Quote(t) => div()
+            .flex()
+            .gap(px(8.))
+            .child(div().w(px(2.)).flex_none().bg(gpui::rgba(racks::TEXT_SECONDARY << 8 | 0x80)))
+            .child(div().flex_1().min_w_0().text_color(rgb(racks::TEXT_SECONDARY)).child(texts.inline("quote", t, racks::TEXT_SECONDARY))),
         Block::Table { header, rows } => {
-            let cell = |texts: &mut Texts, t: &Text, bold: bool| {
-                let c = div().flex_1().min_w_0().px_1().py_0p5().border_1().border_color(rgb(racks::LINE_HAIRLINE)).child(texts.inline("table", t, racks::TEXT_PRIMARY));
-                if bold { c.font_weight(FontWeight::BOLD).bg(rgb(racks::SURFACE_CONTROL)) } else { c }
-            };
-            let mut table = div().flex().flex_col();
-            let mut head = div().flex();
-            for h in header {
-                head = head.child(cell(texts, h, true));
-            }
-            table = table.child(head);
-            for r in rows {
-                let mut line = div().flex();
-                for c in r {
-                    line = line.child(cell(texts, c, false));
+            // Textual's default table: rules between the cells only, the header row semibold.
+            let pad = px(0.588 * METRICS.size as f32);
+            let columns = header.len().max(rows.iter().map(Vec::len).max().unwrap_or(0));
+            // Columns as wide as their widest cell, as Textual sizes them.
+            let mut table = div().grid().grid_cols_max_content(columns as u16);
+            for (n, r) in std::iter::once(header).chain(rows.iter()).enumerate() {
+                for k in 0..columns {
+                    let cell = div()
+                        .min_w_0()
+                        .p(pad)
+                        .border_color(rgb(TABLE_RULE))
+                        .when(k + 1 < columns, |c| c.border_r_1())
+                        .when(n > 0, |c| c.border_t_1())
+                        .when(n == 0, |c| c.font_weight(FontWeight::SEMIBOLD));
+                    table = table.child(match r.get(k) {
+                        Some(t) => cell.child(texts.inline("table", t, racks::TEXT_PRIMARY)),
+                        None => cell,
+                    });
                 }
-                table = table.child(line);
             }
             table
         }
@@ -261,28 +407,48 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
     }
 }
 
-/// A code block's frame: its language (`label`) and a Copy that copies `copied`, over `body`.
-pub fn code_frame(label: &str, copied: String, id: String, body: gpui::Div) -> gpui::Div {
+/// Why a fence drew as its source, under the source in the block.
+fn code_error(reason: String) -> gpui::Div {
+    div().px(px(12.)).pb(px(8.)).text_size(px(meta_size())).text_color(rgb(racks::STOPPED)).child(reason)
+}
+
+/// The size times, counts and a code block's language are set in.
+fn meta_size() -> f32 {
+    (METRICS.size - METRICS.meta_step) as f32
+}
+
+/// A code block's frame as WheelUI's `CodeBlockView` draws it: its language and a copy icon that
+/// copies `copied` on a line over `body`, on the code theme's ground with rounded corners.
+pub fn code_frame(label: &str, copied: String, id: String, body: gpui::Div, texts: &Texts) -> gpui::Div {
+    let icon = symbol(texts.symbols, texts.raster, "doc.on.doc", meta_size(), CODE_DIM).unwrap_or_else(|| div().child("Copy").into_any_element());
     div()
-        .rounded_sm()
+        .rounded(px(12.))
         .bg(rgb(CODE_BG))
         .border_1()
-        .border_color(rgb(racks::LINE_HAIRLINE))
+        .border_color(gpui::rgba(0xFFFFFF1A))
         .flex()
         .flex_col()
         .overflow_hidden()
         .child(
-            div().h(px(20.)).px_2().flex().items_center().justify_between().bg(rgb(CODE_HEADER)).text_xs().text_color(rgb(racks::TEXT_SECONDARY)).child(label.to_owned()).child(
-                div().id(gpui::ElementId::Name(id.into())).px_1().rounded_sm().cursor_pointer().bg(rgb(racks::SURFACE_RAISED)).child("Copy").on_mouse_down(MouseButton::Left, move |_, _, cx: &mut App| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                    cx.stop_propagation();
-                }),
+            div().pt(px(6.)).pb(px(2.)).px(px(12.)).flex().items_center().justify_between().text_size(px(meta_size())).line_height(relative(1.2)).text_color(rgb(CODE_DIM)).child(label.to_owned()).child(
+                div()
+                    .id(gpui::ElementId::Name(id.into()))
+                    .min_w(px(16.))
+                    .flex()
+                    .justify_center()
+                    .cursor_pointer()
+                    .tooltip(wheel_plugin_view::tooltip::tip("Copy this code block"))
+                    .child(icon)
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx: &mut App| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        cx.stop_propagation();
+                    }),
             ),
         )
         .child(body)
 }
 
-/// A fenced code block: its language and Copy over the highlighted code.
+/// A fenced code block: its language and copy icon over the highlighted code.
 pub fn code_el(language: Option<&str>, code: &str, texts: &mut Texts, highlights: &Highlights) -> gpui::Div {
     let key = (language.unwrap_or_default().to_owned(), code.to_owned());
     let runs = {
@@ -294,8 +460,15 @@ pub fn code_el(language: Option<&str>, code: &str, texts: &mut Texts, highlights
     };
     let highlighted = runs.as_ref().is_some_and(|r| !r.is_empty());
     let id = format!("copy-{}-{}", texts.row, texts.next);
-    let body = texts.styled("code", code, runs.as_deref().map(Vec::as_slice).unwrap_or(&[]), racks::TEXT_PRIMARY, language, highlighted);
-    code_frame(language.unwrap_or("code"), code.to_owned(), id, div().p_2().font_family("Menlo").text_xs().child(body))
+    let body = texts.styled("code", code, runs.as_deref().map(Vec::as_slice).unwrap_or(&[]), CODE_PLAIN, language, highlighted);
+    let size = METRICS.code_size as f32;
+    code_frame(
+        language.unwrap_or_default(),
+        code.to_owned(),
+        id,
+        div().px(px(12.)).pt(px(4.)).pb(px(10.)).font_family(MONO).text_size(px(size)).line_height(relative(1.5)).child(body),
+        texts,
+    )
 }
 
 /// The element a reply's image draws: the picture, a press on it opening the file through the
@@ -328,3 +501,25 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spacing_matches_wheelui() {
+        let half = line_spacing(METRICS.size, METRICS.line_height) as f32 / 2.;
+        let p = Block::Paragraph(Text::default());
+        let code = Block::Code { language: None, code: String::new(), open: false };
+        // Two paragraphs sit `chat.paragraph_spacing` apart past their line boxes.
+        assert!((gap_between(&spacing_of(&p), &spacing_of(&p), half) - METRICS.paragraph_spacing as f32).abs() < 0.01);
+        // A code block sits `code.block.spacing` under the text's glyphs.
+        assert!((gap_between(&spacing_of(&p), &spacing_of(&code), half) - (METRICS.code_block_spacing as f32 - half)).abs() < 0.01);
+    }
+
+    #[test]
+    fn code_ranges_merge_touching_runs() {
+        let code = |r: Range<usize>, bold: bool| Run { range: r, mark: Mark { code: true, bold, ..Mark::default() } };
+        assert_eq!(code_ranges(&[code(2..4, false), code(4..6, true), code(8..9, false)]), vec![2..6, 8..9]);
+    }
+}

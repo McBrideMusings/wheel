@@ -29,7 +29,7 @@ pub fn chart_el(code: &str, texts: &mut Texts) -> Result<gpui::Div, String> {
                 legend = legend.child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(color(si, 1.))).child(s.clone()));
             }
             let body = div().flex().flex_col().child(div().p_2().h(px(HEIGHT)).w_full().child(ChartPlot { spec: spec.clone() })).child(legend);
-            Ok(code_frame("chart", code.to_owned(), format!("copy-chart-{}-{nth}", texts.row), body))
+            Ok(code_frame("chart", code.to_owned(), format!("copy-chart-{}-{nth}", texts.row), body, texts))
         }
         Err(error) => {
             entry["error"] = json!(error);

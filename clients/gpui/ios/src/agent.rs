@@ -9,18 +9,20 @@ use std::{
     rc::Rc,
 };
 use wheel_gpui_core::{
+    conversations,
     markdown::{self, Block, Text},
-    racks,
+    racks, running,
     transcript::{Kind, Transcript},
 };
 use wheel_proto::{ClientMsg, ServerMsg};
 use wheel_views::{
-    chat::{Texts, block_el, user_bubble},
+    chat::{Press, Texts, blocks_el, reply_action, user_bubble},
     chat_lines::{Draw, LineCtx, Lines, Open, relayout},
+    status::{drawn_arc, live_status},
 };
 
-/// The transcript's sides (Racks `chatSide`).
-const CHAT_SIDE: f32 = 20.;
+/// The transcript's sides, as the SwiftUI page draws them.
+const CHAT_SIDE: f32 = 14.;
 /// How far past the visible rows the list lays out, so a scroll finds them ready.
 const OVERDRAW: f32 = 600.;
 
@@ -36,6 +38,8 @@ pub struct PhoneChat {
     open: HashSet<String>,
     /// Each reply row's markdown, parsed once per text: row id to (text, blocks).
     parsed: HashMap<usize, (String, Rc<Vec<Block>>)>,
+    /// The last reply of each finished turn, which carries copy and fork under it.
+    reply_ends: Vec<usize>,
 }
 
 impl Phone {
@@ -54,7 +58,7 @@ impl Phone {
                 list.set_follow_mode(FollowMode::Tail);
                 self.remotes[server].send(&ClientMsg::AgentAttach { req: None, agent: agent.clone() });
                 log::info!("wheel-ios: attach agent {agent}");
-                self.chats.insert(key, PhoneChat { server, agent, transcript: Transcript::default(), lines: Lines::default(), list, count: 0, open: HashSet::new(), parsed: HashMap::new() });
+                self.chats.insert(key, PhoneChat { server, agent, transcript: Transcript::default(), lines: Lines::default(), list, count: 0, open: HashSet::new(), parsed: HashMap::new(), reply_ends: vec![] });
             }
         }
         let gone: Vec<String> = self.chats.keys().filter(|k| !near.contains(*k)).cloned().collect();
@@ -83,7 +87,13 @@ impl Phone {
             if changed.is_some() || replaced || chat.lines.busy != busy {
                 from = from.min(relayout(&mut chat.lines, t, layout, busy, changed, replaced));
             }
-            let count = t.rows.len();
+            let ends = t.turn_ends();
+            if let Some(moved) = ends.iter().chain(&chat.reply_ends).filter(|ix| !(ends.contains(ix) && chat.reply_ends.contains(ix))).min() {
+                from = from.min(*moved);
+            }
+            chat.reply_ends = ends;
+            // A running turn draws its status line after the last row.
+            let count = t.rows.len() + usize::from(busy);
             if replaced {
                 chat.list.reset(count);
             } else if from < chat.count.max(count) || count != chat.count {
@@ -105,7 +115,7 @@ impl Phone {
             return div().size_full().flex().items_center().justify_center().text_color(rgb(racks::TEXT_TERTIARY)).child("Give this agent a task.");
         }
         let (state, key) = (chat.list.clone(), key.unwrap_or_default());
-        div().w_full().h(px(h)).px(px(CHAT_SIDE)).text_color(rgb(racks::TEXT_PRIMARY)).child(list(state, cx.processor(move |this, ix, _, cx| this.agent_row(&key, ix, cx).into_any_element())).size_full())
+        div().w_full().h(px(h)).px(px(CHAT_SIDE)).text_size(px(wheel_views::chat::METRICS.size as f32)).text_color(rgb(racks::TEXT_PRIMARY)).child(list(state, cx.processor(move |this, ix, _, cx| this.agent_row(&key, ix, cx).into_any_element())).size_full())
     }
 
     /// Row `ix` of the chat `key`, as the Mac's `row_of` lays it out: on its own, as the first row
@@ -121,7 +131,14 @@ impl Phone {
         }
         let Some(chat) = self.chats.get(key) else { return div() };
         let t = &chat.transcript;
-        let Some(row) = t.rows.get(ix) else { return div() };
+        let Some(row) = t.rows.get(ix) else {
+            if !t.busy() {
+                return div();
+            }
+            let (_, tasks) = running::status_words(false, t.footer.as_ref().map_or(0, |f| f.tasks.len()));
+            let (phase, words, since) = running::live_line(t, false);
+            return live_status(phase, &words, since, running::turn_started(t), tasks, drawn_arc(phase.tint()).into_any_element(), div().into_any_element());
+        };
         let plan = chat.lines.draws.get(ix).cloned().unwrap_or_else(|| vec![Draw::Row]);
         if plan.is_empty() {
             return div();
@@ -149,6 +166,8 @@ impl Phone {
             charts: &self.charts,
             chart: 0,
             open_link: Rc::new(|_, address, _, _, _| log::info!("wheel-ios: link {address} (links open in a later slice)")),
+            symbols: &self.symbols,
+            raster: crate::symbols::symbol,
         };
         let own = plan.iter().find(|d| !matches!(d, Draw::Edits(_))).copied();
         let el = match own {
@@ -160,11 +179,12 @@ impl Phone {
                 Kind::Reload { text } => user_row(text, true, &mut texts),
                 Kind::Reply(_) => {
                     let blocks = chat.parsed.get(&row.id).map(|(_, b)| b.clone()).unwrap_or_default();
-                    let mut col = div().flex().flex_col().gap_1().text_color(rgb(racks::TEXT_PRIMARY));
-                    for block in blocks.iter() {
-                        col = col.child(block_el(block, &mut texts, &self.highlights, cx));
+                    let col = blocks_el(&blocks, &mut texts, &self.highlights, cx);
+                    if chat.reply_ends.binary_search(&ix).is_err() {
+                        col
+                    } else {
+                        col.child(self.reply_actions(chat, ix, cx))
                     }
-                    col
                 }
                 Kind::Thought(_) => lines.thought_el(t, ix, &mut texts),
                 Kind::Tool { .. } => lines.tool_line(t, ix, &mut texts),
@@ -196,6 +216,39 @@ impl Phone {
             None => el,
         };
         el.w_full().pb_1()
+    }
+
+    /// Copy and, when the agent's harness and server can fork, fork, under reply `ix` of `chat`.
+    fn reply_actions(&self, chat: &PhoneChat, ix: usize, cx: &mut Context<Self>) -> gpui::Div {
+        let (server, agent) = (chat.server, chat.agent.clone());
+        let weak = cx.entity().downgrade();
+        let copy: Press = Rc::new({
+            let (weak, agent) = (weak.clone(), agent.clone());
+            move |_, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    let Some(markdown) = this.chats.get(&plugin_key(server, &agent)).and_then(|c| c.transcript.message_markdown(ix)).map(str::to_owned) else { return };
+                    log::info!("wheel-ios: copied reply {ix} of {agent}, {} character(s)", markdown.chars().count());
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
+                });
+            }
+        });
+        let mut actions = div().flex().items_center().gap(px(6.)).child(reply_action(format!("copy-{agent}-{ix}"), "doc.on.doc", "Copy this reply", &self.symbols, crate::symbols::symbol, copy));
+        let harness = self.remotes.get(server).and_then(|r| r.layout.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(agent.as_str())).and_then(|l| l.harness.clone()));
+        let can = self.remotes.get(server).and_then(|r| r.offer.as_ref()).is_some_and(|o| o.has("agent_fork")) && conversations::can_fork(harness.as_deref());
+        if let Some(turns) = chat.transcript.fork_turns(ix, can) {
+            let fork: Press = Rc::new(move |_, cx| {
+                let agent = agent.clone();
+                let _ = weak.update(cx, |this, _| {
+                    log::info!("wheel-ios: fork {agent} at row {ix}, turn {turns}");
+                    let req = this.req();
+                    if let Some(remote) = this.remotes.get(server) {
+                        remote.send(&ClientMsg::AgentFork { req: Some(req), agent, turns });
+                    }
+                });
+            });
+            actions = actions.child(reply_action(format!("fork-{}-{ix}", chat.agent), "arrow.triangle.branch", "Fork the conversation through this turn into a new pane", &self.symbols, crate::symbols::symbol, fork));
+        }
+        actions
     }
 
     /// Open or close a line of chat `key`; its row `ix` is measured again.

@@ -3683,44 +3683,7 @@ fn agent_pane(pane: &str, agent: Option<&str>, t: Option<&Transcript>, column: O
         .child(footer_row(pane, agent.unwrap_or(""), t, footer, controls))
 }
 
-/// The status line's height (D-Main).
-const STATUS_LINE: f32 = 22.;
-
-/// `a` moved `by` (0 to 1) of the way to `b`, per colour channel.
-fn mix(a: u32, b: u32, by: f32) -> u32 {
-    let ch = |shift: u32| {
-        let (x, y) = (((a >> shift) & 0xff) as f32, ((b >> shift) & 0xff) as f32);
-        ((x + (y - x) * by).round() as u32) << shift
-    };
-    ch(16) | ch(8) | ch(0)
-}
-
-/// The line under the last message while a turn runs: a turning arc and the turn's current work
-/// in words, a bright band sweeping across them, in the colour of that kind of work, then how long
-/// the step has run and how many background tasks run. Every frame asks for the next one.
-fn live_status(agent: &str, phase: crate::running::Phase, words: &str, since: Option<f64>, turn: Option<f64>, tasks: Option<String>, controls: &Rc<crate::view::scoped::Scoped<Control>>) -> gpui::Div {
-    let now = settings::now_ms();
-    let tint = phase.tint();
-    let base = mix(crate::racks::TEXT_SECONDARY, tint, 0.55);
-    let secs = (now % 1_000_000) as f32 / 1000.;
-    let chars: Vec<char> = words.chars().collect();
-    let n = chars.len();
-    let mut text = div().relative().flex().flex_none();
-    for (i, c) in chars.into_iter().enumerate() {
-        let lit = crate::running::shimmer(i, n, secs);
-        text = text.child(div().text_color(rgb(mix(base, 0xffffff, lit * 0.8))).child(c.to_string()));
-    }
-    let probe = gpui::canvas(|_, _, _| (), |_, _, window, _| window.request_animation_frame()).absolute().top_0().left_0().size_full();
-    let length = |from: f64| wheel_chat::format_elapsed((now as f64 / 1000. - from).max(0.));
-    let step = since.map(length);
-    let whole = turn.map(length);
-    div().h(px(STATUS_LINE)).flex().items_center().gap(px(8.)).text_size(px(13.))
-        .child(crate::status::arc(tint))
-        .child(text.child(probe).child(recorded(agent, "status", controls)))
-        .when_some(step, |d, step| d.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(step)))
-        .when_some(whole, |d, whole| d.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(format!("· turn {whole}"))))
-        .when_some(tasks, |d, tasks| d.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("·")).child(div().text_color(rgb(crate::racks::ACCENT)).child(tasks)))
-}
+use wheel_views::status::STATUS_LINE;
 
 impl Client {
     /// Row `ix` of `agent`'s transcript, or the running line after the last row while a turn is
@@ -3746,7 +3709,7 @@ impl Client {
             let waiting = crate::perms::waiting(&self.perms, agent).is_some();
             let (_, tasks) = crate::running::status_words(waiting, t.footer.as_ref().map_or(0, |f| f.tasks.len()));
             let (phase, words, since) = crate::running::live_line(t, waiting);
-            return live_status(agent, phase, &words, since, crate::running::turn_started(t), tasks, &self.controls);
+            return wheel_views::status::live_status(phase, &words, since, crate::running::turn_started(t), tasks, crate::status::arc(phase.tint()).into_any_element(), recorded(agent, "status", &self.controls).into_any_element());
         };
         // An earlier conversation's rows key their texts and caches apart from the live ones.
         let key = past.map_or_else(|| agent.to_owned(), |id| format!("{agent}~{id}"));
@@ -3755,7 +3718,7 @@ impl Client {
         let kept = (live && !self.texts_kept(agent, ix)).then(Vec::new);
         let dir = self.agent_place(agent).map(|p| p.2).unwrap_or_default();
         let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
-        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir, open_link: Self::link_opener(cx) };
+        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir, open_link: Self::link_opener(cx), symbols: &self.symbols, raster: crate::appkit::images::symbol };
         // What the shared chat library laid this row out into: on its own, the first row of a
         // work line, and/or the last of a turn that ends with an edits card. A row folded into an
         // earlier line draws nothing.
@@ -3790,10 +3753,7 @@ impl Client {
                     }
                     entry.3.clone()
                 };
-                let mut col = div().flex().flex_col().gap_1().text_color(rgb(crate::racks::TEXT_PRIMARY));
-                for block in blocks.iter() {
-                    col = col.child(block_el(block, &mut texts, &self.highlights, cx));
-                }
+                let col = blocks_el(&blocks, &mut texts, &self.highlights, cx);
                 if !live {
                     return col.w_full().pb_1();
                 }
@@ -4115,7 +4075,7 @@ fn footer_items(order: &[String], t: &Transcript, leaf: Option<&Leaf>, agents: &
     out
 }
 
-use wheel_views::chat::{Texts, block_el, user_bubble};
+use wheel_views::chat::{Texts, blocks_el, user_bubble};
 
 #[cfg(test)]
 mod tests {
