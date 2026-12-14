@@ -10,6 +10,7 @@ gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-fea
 gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false }
 wheel-luau = { path = "../luau" }
 wheel-gpui-core = { path = "../core" }
+wheel-proto = { path = "../../../proto", features = ["fetch"] }
 serde_json = "1"
 libc = "0.2"
 # The stroke caps and joins GPUI's PathBuilder takes (the version gpui links).

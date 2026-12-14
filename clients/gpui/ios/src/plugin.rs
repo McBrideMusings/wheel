@@ -10,17 +10,60 @@ use std::rc::Rc;
 use wheel_gpui_core::daemon::{self, Connection, Endpoint, Event, Outbox};
 use wheel_luau::{pane::Effect, same_params};
 use wheel_plugin_view::{
-    Control, DrawActions as _, ImageState, PluginClient, PluginHost, PluginHosts, Scoped, Symbols,
+    Control, DrawActions as _, ImageState, images::{self, Load}, PluginClient, PluginHost, PluginHosts, Scoped, Symbols,
 };
 use wheel_proto::{ClientMsg, ServerMsg};
 
 /// Where to reach wheeld and which pane to show.
 pub struct Target {
-    /// wheeld's WebSocket URL (`ws://host:port/ws`).
-    pub url: String,
-    pub token: String,
+    pub server: Server,
     /// The plugin pane's id in that wheeld.
     pub pane: String,
+}
+
+/// Which wheeld the screen connects to.
+pub enum Server {
+    /// wheeld's local listener (`ws://host:port/ws`) and the token in its token file.
+    Local { url: String, token: String },
+    /// The wheeld whose pairing code (`wheel remote pair`) this is: paired over its remote listener
+    /// and kept in the app's server list, so a later launch needs no code.
+    Pair(String),
+    /// The first server the app's list keeps.
+    Kept,
+}
+
+/// The name this app pairs as, which `wheel remote devices` lists.
+const DEVICE_NAME: &str = "iPhone (GPUI)";
+
+impl Server {
+    /// The endpoint to dial. Pairing blocks on the network: call it off the main thread.
+    fn endpoint(self) -> anyhow::Result<Endpoint> {
+        use anyhow::Context as _;
+        use wheel_gpui_core::servers;
+        match self {
+            Server::Local { url, token } => {
+                let dir = std::env::temp_dir().join("wheel");
+                let token_file = dir.join("token");
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(&token_file, &token)?;
+                Endpoint::new(&url, &token_file)
+            }
+            Server::Pair(code) => {
+                let server = servers::pair(&servers::default_file(), &code, DEVICE_NAME, None)?;
+                log::info!("wheel-ios: paired with {} ({})", server.label, server.id);
+                servers::endpoint(&server, None)
+            }
+            Server::Kept => {
+                let file = servers::default_file();
+                let list = servers::read(&file)?;
+                let server = list
+                    .iter()
+                    .find(|s| s.enabled)
+                    .with_context(|| format!("no server is kept in {}: launch with WHEEL_IOS_PAIR", file.display()))?;
+                servers::endpoint(server, None)
+            }
+        }
+    }
 }
 
 struct PluginScreen {
@@ -28,6 +71,8 @@ struct PluginScreen {
     controls: Rc<Scoped<Control>>,
     symbols: Symbols,
     images: ImageState,
+    /// Where page images are fetched from (`GET /file` on the same wheeld).
+    endpoint: Endpoint,
     pane: String,
     out: Outbox,
     up: bool,
@@ -64,6 +109,7 @@ impl PluginScreen {
     /// for again and every feed it reads is subscribed again.
     fn link_up(&mut self) {
         self.up = true;
+        self.images.reconnected();
         self.status = format!("connected, loading {}", self.pane);
         self.request_source();
         let pane = self.pane.clone();
@@ -190,6 +236,66 @@ impl PluginScreen {
     }
 }
 
+impl PluginScreen {
+    /// Fetch from wheeld the page images the last frame found, as the Mac client does.
+    fn ask_images(&mut self, cx: &mut Context<Self>) {
+        let asks: Vec<(String, String)> = self.images.asks.borrow_mut().drain(..).collect();
+        if !self.up {
+            // Asked again once the link is up.
+            let mut loads = self.images.loads.borrow_mut();
+            for key in asks {
+                loads.remove(&key);
+            }
+            return;
+        }
+        for key in asks {
+            let unless = match self.images.loads.borrow().get(&key) {
+                Some(Load::Loaded { version, .. }) => version.clone(),
+                _ => None,
+            };
+            let ask = wheel_proto::fetch::Ask {
+                path: key.1.clone(),
+                cwd: (!key.0.is_empty()).then(|| key.0.clone()),
+                unless,
+                range: None,
+                pane: None,
+                any: false,
+            };
+            self.images.fetching.insert(key.clone());
+            let (endpoint, connection) = (self.endpoint.clone(), self.images.connection);
+            cx.spawn(async move |this, cx| {
+                let answer = cx
+                    .background_spawn(async move { endpoint.fetch(&ask) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.images.connection == connection {
+                        this.on_image(key, answer);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn on_image(&mut self, key: (String, String), answer: Result<wheel_proto::fetch::Reply, String>) {
+        self.images.fetching.remove(&key);
+        if matches!(&answer, Ok(reply) if reply.status == 304) {
+            return;
+        }
+        let load = images::loaded(&key.1, answer);
+        match &load {
+            Load::Loaded { width, height, bytes, .. } => {
+                log::info!("wheel-ios: page image {}: {width}x{height}, {bytes} bytes", key.1)
+            }
+            Load::Failed { error, .. } => log::error!("wheel-ios: page image {}: {error}", key.1),
+            Load::Waiting => {}
+        }
+        self.images.loads.borrow_mut().insert(key, load);
+        self.plugins.mark_all();
+    }
+}
+
 impl PluginClient for PluginScreen {
     type Native = ();
 
@@ -204,6 +310,9 @@ impl PluginClient for PluginScreen {
     }
     fn symbols(&self) -> &Symbols {
         &self.symbols
+    }
+    fn rasterize_symbol(name: &str, size: f64, rgba: [f64; 4]) -> Option<(Vec<u8>, f64, f64)> {
+        crate::symbols::symbol(name, size, rgba)
     }
     fn images(&self) -> &ImageState {
         &self.images
@@ -308,6 +417,7 @@ impl Render for PluginScreen {
         let h = (viewport.height - safe.top - safe.bottom).as_f32();
         let pane = self.pane.clone();
         let page = self.plugin_element(&pane, w, h, window, cx);
+        self.ask_images(cx);
         let loaded = self
             .plugins
             .get(&pane)
@@ -335,27 +445,20 @@ impl Render for PluginScreen {
 pub fn open(cx: &mut App, target: Target) {
     wheel_plugin_view::init(cx);
     gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
-    let dir = std::env::temp_dir().join("wheel");
-    let token_file = dir.join("token");
-    let endpoint = std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(&token_file, &target.token))
-        .map_err(anyhow::Error::from)
-        .and_then(|()| Endpoint::new(&target.url, &token_file));
-    let endpoint = match endpoint {
-        Ok(endpoint) => endpoint,
-        Err(e) => {
-            log::error!("wheel-ios: no endpoint for {}: {e:#}", target.url);
-            return;
+    let Target { server, pane } = target;
+    cx.spawn(async move |cx| {
+        match cx.background_spawn(async move { server.endpoint() }).await {
+            Ok(endpoint) => cx.update(|cx| show(cx, endpoint, pane)),
+            Err(e) => log::error!("wheel-ios: no endpoint for pane {pane}: {e:#}"),
         }
-    };
-    log::info!(
-        "wheel-ios: connecting to {} for pane {}",
-        target.url,
-        target.pane
-    );
-    let connection = Connection::open(endpoint);
+    })
+    .detach();
+}
+
+fn show(cx: &mut App, endpoint: Endpoint, pane: String) {
+    log::info!("wheel-ios: connecting to {} for pane {pane}", endpoint.server());
+    let connection = Connection::open(endpoint.clone());
     let (out, mut events) = connection.subscribe();
-    let pane = target.pane;
     cx.open_window(WindowOptions::default(), move |window, cx| {
         let mut plugins = PluginHosts::default();
         plugins.insert(pane.clone(), PluginHost::default());
@@ -380,6 +483,7 @@ pub fn open(cx: &mut App, target: Target) {
                 controls: Rc::default(),
                 symbols: Default::default(),
                 images: ImageState::default(),
+                endpoint,
                 pane,
                 out,
                 up: false,

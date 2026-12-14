@@ -6,13 +6,15 @@
 
 mod demo;
 mod plugin;
+mod symbols;
 
 use std::time::Duration;
 
 /// What the launch environment asks for. `WHEEL_IOS_SCREEN=text_input` opens the text input lab,
 /// and `WHEEL_IOS_TYPE=<text>` then types `<text>` into its field through UIKit.
-/// `WHEEL_IOS_SCREEN=plugin` shows plugin pane `WHEEL_IOS_PANE` of the wheeld at `WHEEL_IOS_URL`
-/// (`ws://host:port/ws`) with token `WHEEL_IOS_TOKEN`, in place of a paired server.
+/// `WHEEL_IOS_SCREEN=plugin` shows plugin pane `WHEEL_IOS_PANE` of a wheeld: the one at
+/// `WHEEL_IOS_URL` (`ws://host:port/ws`) with token `WHEEL_IOS_TOKEN`; else the one whose pairing
+/// code (`wheel remote pair`) is `WHEEL_IOS_PAIR`, paired and kept; else the first one kept.
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
@@ -26,17 +28,18 @@ pub extern "C" fn wheel_ios_start() {
     log::info!("wheel-ios: starting screen {screen}");
     gpui_ios::launch(move |cx| match screen.as_str() {
         "text_input" => demo::open(cx, typed),
-        "plugin" => match (
-            env("WHEEL_IOS_URL"),
-            env("WHEEL_IOS_TOKEN"),
-            env("WHEEL_IOS_PANE"),
-        ) {
-            (Some(url), Some(token), Some(pane)) => {
-                plugin::open(cx, plugin::Target { url, token, pane })
+        "plugin" => match env("WHEEL_IOS_PANE") {
+            Some(pane) => {
+                let server = match (env("WHEEL_IOS_URL"), env("WHEEL_IOS_TOKEN")) {
+                    (Some(url), Some(token)) => plugin::Server::Local { url, token },
+                    _ => match env("WHEEL_IOS_PAIR") {
+                        Some(code) => plugin::Server::Pair(code),
+                        None => plugin::Server::Kept,
+                    },
+                };
+                plugin::open(cx, plugin::Target { server, pane })
             }
-            _ => log::error!(
-                "wheel-ios: the plugin screen needs WHEEL_IOS_URL, WHEEL_IOS_TOKEN and WHEEL_IOS_PANE"
-            ),
+            None => log::error!("wheel-ios: the plugin screen needs WHEEL_IOS_PANE"),
         },
         other => log::error!("wheel-ios: no screen named {other}"),
     });

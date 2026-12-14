@@ -5,7 +5,6 @@
 //! lists every image a reply drew under `chat_images`, by agent.
 use super::*;
 use crate::chat_links::Target;
-use std::sync::Arc;
 
 pub use wheel_plugin_view::images::*;
 
@@ -76,25 +75,6 @@ impl Client {
         // A plugin page drawing the file lays out again.
         self.plugins.mark_all();
     }
-}
-
-/// What the image asked for as `asked` shows after `answer`.
-fn loaded(asked: &str, answer: Result<wheel_proto::fetch::Reply, String>) -> Load {
-    let failed = |path: String, error: String| Load::Failed { path, error };
-    let reply = match answer {
-        Ok(reply) => reply,
-        Err(error) => return failed(asked.to_owned(), error),
-    };
-    let path = reply.path.clone().unwrap_or_else(|| asked.to_owned());
-    if reply.status != 200 {
-        return failed(path, reply.error());
-    }
-    let read = format_of(reply.mime.as_deref()).and_then(|format| size_of(format, &reply.body).map(|size| (format, size)));
-    let Some((format, (width, height))) = read else {
-        return failed(path, "Cannot read the image".into());
-    };
-    let bytes = reply.body.len();
-    Load::Loaded { path, image: Arc::new(gpui::Image::from_bytes(format, reply.body)), width, height, bytes, version: reply.etag }
 }
 
 /// One part of a sent message: words, or an attached picture's path.
