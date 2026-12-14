@@ -28,6 +28,10 @@ pub enum Sheet {
     Tasks { key: String, detail: Option<String> },
     /// Chat `key`'s tool call at transcript row `row`.
     Tool { key: String, row: usize },
+    /// Chat `key`'s settings; `open` is the option whose choices show.
+    Settings { key: String, open: Option<String> },
+    /// Chat `key`'s model, folder and context use.
+    Usage { key: String },
 }
 
 /// How tall a sheet stands.
@@ -52,6 +56,8 @@ impl Phone {
         let (title, back, detent, body) = match &sheet {
             Sheet::Tasks { key, detail } => self.tasks_sheet(key, detail.as_deref(), cx)?,
             Sheet::Tool { key, row } => self.tool_sheet(key, *row, cx)?,
+            Sheet::Settings { key, open } => self.settings_sheet(key, open.as_deref(), cx)?,
+            Sheet::Usage { key } => self.usage_sheet(key)?,
         };
         let viewport = window.viewport_size();
         let h = height(detent, viewport.height.as_f32(), window.safe_area_insets().top.as_f32());

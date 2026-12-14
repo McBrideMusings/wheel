@@ -8,7 +8,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_component::input::{Input, InputState};
-use wheel_gpui_core::{composer::RightButton, racks};
+use wheel_gpui_core::{composer::RightButton, racks::{self, Hands}};
 
 /// The lines the composer grows to before a longer draft scrolls inside it.
 pub const COMPOSER_LINES: usize = 10;
@@ -17,7 +17,7 @@ pub const COMPOSER_TOP: f32 = 12.;
 pub const COMPOSER_BOTTOM: f32 = 8.;
 pub const COMPOSER_SIDE: f32 = 8.;
 pub const COMPOSER_RADIUS: f32 = 22.;
-/// The box at its shortest: one line of draft and the button row.
+/// The box at its shortest for a pointer: one line of draft and the button row.
 pub const COMPOSER_MIN: f32 = 84.;
 /// The draft's own side padding inside the box, so its first letter lines up with the + under it.
 pub const DRAFT_SIDE: f32 = 8.;
@@ -25,7 +25,8 @@ pub const DRAFT_SIDE: f32 = 8.;
 pub const COMPOSER_INSET: f32 = COMPOSER_TOP + COMPOSER_BOTTOM + 2.;
 /// The box's border and sides: the room across it that is neither draft nor button.
 pub const BOX_CHROME: f32 = 2. + 2. * COMPOSER_SIDE;
-/// The + at the start of the button row, and the microphone and the round button at its end, each this wide and tall.
+/// The + at the start of the button row, and the microphone and the round button at its end, each
+/// this wide and tall for a pointer (`Hands::composer_button`).
 pub const ROW_BUTTON: f32 = 32.;
 /// The gap between the button row's items.
 pub const ROW_GAP: f32 = 6.;
@@ -56,7 +57,8 @@ pub fn text_width(window: &Window, text: &str, size: f32) -> f32 {
 /// Lay out `draft` in a composer box `box_w` wide: the draft has the first row to itself and wraps
 /// at the room a refusal leaves, and the box grows a line at a time from `COMPOSER_MIN` up to
 /// `COMPOSER_LINES` lines, past which the text scrolls.
-pub fn composer_fit(window: &Window, draft: &str, error: Option<&str>, box_w: f32) -> ComposerFit {
+/// `hands` sets the button row's height.
+pub fn composer_fit(window: &Window, draft: &str, error: Option<&str>, box_w: f32, hands: Hands) -> ComposerFit {
     let error_w = error.map_or(0., |e| text_width(window, e, 12.).ceil().min(ERROR_W));
     let text_w = (box_w - BOX_CHROME - 2. * DRAFT_SIDE - if error.is_some() { error_w + ERROR_GAP } else { 0. }).max(20.);
     let mut style = window.text_style();
@@ -68,7 +70,8 @@ pub fn composer_fit(window: &Window, draft: &str, error: Option<&str>, box_w: f3
     let run = TextRun { len: draft.len(), font: style.font(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
     let lines = window.text_system().shape_text(draft.to_owned().into(), size, &[run], Some(px(wrap_w)), None).map_or(1, |shaped| shaped.iter().map(|l| l.wrap_boundaries().len() + 1).sum::<usize>());
     let lines_h = lines.clamp(1, COMPOSER_LINES) as f32 * line_h;
-    ComposerFit { error_w, lines_h, height: (lines_h + COMPOSER_INSET + BUTTON_ROW_GAP + ROW_BUTTON).max(COMPOSER_MIN) }
+    let button = hands.composer_button();
+    ComposerFit { error_w, lines_h, height: (lines_h + COMPOSER_INSET + BUTTON_ROW_GAP + button).max(COMPOSER_MIN - ROW_BUTTON + button) }
 }
 
 /// The parts of one composer box.
@@ -76,6 +79,7 @@ pub struct ComposerBox {
     /// Names the draft's element; unique in the window.
     pub id: String,
     pub fit: ComposerFit,
+    pub hands: Hands,
     pub input: Option<Entity<InputState>>,
     /// wheeld's refusal, or with `muted` a note drawn grey, beside the draft.
     pub error: Option<String>,
@@ -136,7 +140,7 @@ pub fn composer_box(b: ComposerBox) -> gpui::Div {
         .child(
             div()
                 .flex_none()
-                .h(px(ROW_BUTTON))
+                .h(px(b.hands.composer_button()))
                 .flex()
                 .items_center()
                 .gap(px(ROW_GAP))
@@ -146,7 +150,7 @@ pub fn composer_box(b: ComposerBox) -> gpui::Div {
                 .when_some(b.hint, |d, hint| d.child(div().flex_none().mr(px(4.)).text_size(px(11.5)).text_color(rgb(racks::TEXT_TERTIARY)).child(hint)))
                 .children(b.ring)
                 .children(b.mic)
-                .child(b.round.unwrap_or_else(|| div().id("round-slot").flex_none().size(px(ROW_BUTTON)).into_any_element())),
+                .child(b.round.unwrap_or_else(|| div().id("round-slot").flex_none().size(px(b.hands.composer_button())).into_any_element())),
         )
         .children(b.box_mark)
 }
@@ -164,7 +168,7 @@ pub fn round_symbol(state: RightButton) -> (&'static str, u32) {
 /// The round button at the end of the button row: Stop while the agent works, Send with a draft,
 /// voice mode with nothing typed, a dimmed Send when the server lacks voice mode. Same size and
 /// place in every state; `icon` is `round_symbol`'s symbol, `press` what a press in `state` does.
-pub fn round_button(id: &str, state: RightButton, icon: Option<AnyElement>, press: Press) -> gpui::Stateful<gpui::Div> {
+pub fn round_button(id: &str, state: RightButton, icon: Option<AnyElement>, hands: Hands, press: Press) -> gpui::Stateful<gpui::Div> {
     let (tip, fallback, bg) = match state {
         RightButton::Stop => ("Stop (⌘. or Esc)", "■", racks::SURFACE_RAISED),
         RightButton::Send => ("Send (Return)", "↑", racks::ACCENT),
@@ -176,8 +180,7 @@ pub fn round_button(id: &str, state: RightButton, icon: Option<AnyElement>, pres
         .tooltip(wheel_plugin_view::tooltip::tip(tip))
         .relative()
         .flex_none()
-        .w(px(ROW_BUTTON))
-        .h(px(ROW_BUTTON))
+        .size(px(hands.composer_button()))
         .flex()
         .items_center()
         .justify_center()
@@ -191,4 +194,30 @@ pub fn round_button(id: &str, state: RightButton, icon: Option<AnyElement>, pres
             })
         })
         .child(icon.unwrap_or_else(|| div().text_xs().child(fallback).into_any_element()))
+}
+
+/// A context ring in `bounds`: its `track`, then its `fraction` clockwise from the top in `used`,
+/// `stroke` wide. Each arc is drawn in two halves, so a full one is a circle.
+pub fn paint_ring(bounds: gpui::Bounds<gpui::Pixels>, fraction: f32, stroke: f32, track: gpui::Rgba, used: gpui::Rgba, window: &mut Window) {
+    use std::f32::consts::PI;
+    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let (cx, cy, r) = (w / 2., h / 2., (w.min(h) - stroke) / 2.);
+    let at = |a: f32| gpui::point(px(cx + r * a.cos()), px(cy + r * a.sin()));
+    let arc = |from: f32, to: f32| {
+        let mut path = gpui::PathBuilder::stroke(px(stroke));
+        path.move_to(at(from));
+        path.arc_to(gpui::point(px(r), px(r)), px(0.), false, true, at((from + to) / 2.));
+        path.arc_to(gpui::point(px(r), px(r)), px(0.), false, true, at(to));
+        path.translate(bounds.origin);
+        path.build().ok()
+    };
+    let top = -PI / 2.;
+    if let Some(path) = arc(top, top + 2. * PI) {
+        window.paint_path(path, track);
+    }
+    if fraction > 0.
+        && let Some(path) = arc(top, top + 2. * PI * fraction.min(1.))
+    {
+        window.paint_path(path, used);
+    }
 }

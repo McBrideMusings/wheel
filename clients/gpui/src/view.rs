@@ -2841,8 +2841,15 @@ impl Client {
         let input = agent.map(|a| self.composer_input(a, &placeholder, window, cx));
         let t = agent.and_then(|a| self.transcripts.get(a));
         let column = agent.and_then(|a| self.columns.get(a).map(|c| (a.to_owned(), c.state.clone(), c.font))).map(|(a, state, font)| {
+            let pane = p.leaf.id.clone();
             rem::RemScope::new(px(crate::transcript::chat_rem(font))).size_full()
-                .child(list(state, cx.processor(move |this, ix, _, cx| this.column_item(&a, ix, cx))).size_full())
+                .child(list(state, cx.processor(move |this, ix, _, cx| {
+                    // The list lays its rows out after the body returned; they record into its pane.
+                    this.enter_scope(&pane);
+                    let item = this.column_item(&a, ix, cx);
+                    this.enter_scope(scoped::SHELL);
+                    item
+                })).size_full())
         });
         let focused = self.keyboard_target().as_ref() == Some(&p.leaf.id);
         let items = footer_items(&self.footer_items_for(self.space_id.as_deref()), t.unwrap_or(&EMPTY), Some(&p.leaf), &self.agents, &self.settings.usage);
@@ -2928,9 +2935,7 @@ impl Client {
         self.controls.clear(pane);
         self.drawn.clear(pane);
         self.card_slots.clear(pane);
-        self.controls.enter(pane);
-        self.drawn.enter(pane);
-        self.card_slots.enter(pane);
+        self.enter_scope(pane);
         let body = match (page, placed) {
             (Some((w, h)), _) => self.draw_page(pane, w, h, window, cx),
             (None, Some(p)) => {
@@ -2940,11 +2945,15 @@ impl Client {
             }
             (None, None) => unreachable!(),
         };
-        self.controls.enter(scoped::SHELL);
-        self.drawn.enter(scoped::SHELL);
-        self.card_slots.enter(scoped::SHELL);
+        self.enter_scope(scoped::SHELL);
         *self.bodies.draws.entry(pane.to_owned()).or_default() += 1;
         body
+    }
+    /// What draws from now on records into `scope`: a pane's body, or the window's own frame.
+    fn enter_scope(&self, scope: &str) {
+        self.controls.enter(scope);
+        self.drawn.enter(scope);
+        self.card_slots.enter(scope);
     }
     /// Anything that notifies a client may change what an agent body shows, so every agent body
     /// draws again, and a plugin page whose own state changed; a notify that reaches only a body
@@ -3661,6 +3670,7 @@ fn agent_pane(pane: &str, agent: Option<&str>, t: Option<&Transcript>, column: O
             .child(wheel_views::composer::composer_box(wheel_views::composer::ComposerBox {
                 id: pane.to_owned(),
                 fit: composer.fit,
+                hands: crate::racks::Hands::Pointer,
                 input: composer.input,
                 error: composer.error.map(str::to_owned),
                 muted: composer.muted,
@@ -4014,34 +4024,11 @@ fn context_ring(pane: &str, agent: &str, t: Option<&Transcript>, raw: bool, figu
             }
             cx.notify();
         }))
-        .child(canvas(|_, _, _| (), move |bounds, _, window, _| paint_ring(bounds, fraction, tint, window)).flex_none().w(px(RING)).h(px(RING)))
+        .child(canvas(|_, _, _| (), move |bounds, _, window, _| wheel_views::composer::paint_ring(bounds, fraction, RING_STROKE, rgba(crate::racks::FILL_RGBA), rgb(tint), window)).flex_none().w(px(RING)).h(px(RING)))
         .when(figure, |d| d.child(div().text_color(rgb(if context.is_some() { crate::racks::TEXT_SECONDARY } else { crate::racks::TEXT_TERTIARY })).child(text)))
         .child(recorded(agent, "context", controls))
 }
 
-/// The ring's track, then its `fraction` clockwise from the top in `tint`. Each arc is drawn in
-/// two halves, so a full one is a circle.
-fn paint_ring(bounds: Bounds<Pixels>, fraction: f32, tint: u32, window: &mut Window) {
-    use std::f32::consts::PI;
-    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let (cx, cy, r) = (w / 2., h / 2., (w.min(h) - RING_STROKE) / 2.);
-    let at = |a: f32| gpui::point(px(cx + r * a.cos()), px(cy + r * a.sin()));
-    let arc = |from: f32, to: f32| {
-        let mut path = gpui::PathBuilder::stroke(px(RING_STROKE));
-        path.move_to(at(from));
-        path.arc_to(gpui::point(px(r), px(r)), px(0.), false, true, at((from + to) / 2.));
-        path.arc_to(gpui::point(px(r), px(r)), px(0.), false, true, at(to));
-        path.translate(bounds.origin);
-        path.build().ok()
-    };
-    let top = -PI / 2.;
-    if let Some(track) = arc(top, top + 2. * PI) {
-        window.paint_path(track, rgba(crate::racks::FILL_RGBA));
-    }
-    if fraction > 0. && let Some(used) = arc(top, top + 2. * PI * fraction.min(1.)) {
-        window.paint_path(used, rgb(tint));
-    }
-}
 
 /// The footer's items for a transcript as text, (item, text), in the order the setting says; an
 /// item with nothing to show is left out (`ChatView.swift`'s `footerItem`).

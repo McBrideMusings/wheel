@@ -1232,14 +1232,18 @@ async fn markdown_reply(mut run: Run, agent_pane: String, agent_name: String, cl
     }
     let rows_now = rows(cx)?.1;
     let md_row = md_row.ok_or_else(|| anyhow::anyhow!("no Markdown reply arrived: {rows_now:?}"))?;
-    window.update(cx, |c, _, _| c.reveal(&agent_name, md_row))?;
+    window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, md_row);
+        cx.notify();
+    })?;
     draw(window, None, cx)?;
     draw(window, None, cx)?;
     draw(window, Some(output.join("client-markdown.png")), cx)?;
     let drawn = window.update(cx, |c, _, _| c.drawn_texts(&agent_name))?;
     let code_blocks: Vec<&Drawn> = drawn.iter().filter(|d| d.kind == "code").collect();
     ensure!(code_blocks.len() == 1 && code_blocks[0].language.as_deref() == Some("rust") && code_blocks[0].highlighted,
-        "code blocks drawn: {:?}", code_blocks.iter().map(|d| (d.language.clone(), d.highlighted, d.text.clone())).collect::<Vec<_>>());
+        "code blocks drawn: {:?}; every text drawn for row {md_row}: {:?}", code_blocks.iter().map(|d| (d.language.clone(), d.highlighted, d.text.clone())).collect::<Vec<_>>(),
+        drawn.iter().map(|d| (d.kind, d.row, d.block, d.text.chars().take(24).collect::<String>())).collect::<Vec<_>>());
     // The reply's long paragraph and list item, and the echoed message when it is on screen, end
     // inside the pane and wrap onto more than one line.
     let pane_frame = window.update(cx, |c, _, _| c.state_json()["panes"][agent_pane.as_str()]["frame"].clone())?;
@@ -1311,7 +1315,10 @@ async fn inline_image(run: Run, agent_pane: String, agent_name: String, cli_path
         if row.is_none() {
             row = window.update(cx, |c, _, _| c.transcripts.get(&agent_name).and_then(|t| t.rows.iter().position(|r| matches!(&r.kind, Kind::Reply(t) if t.contains("a gradient")))))?;
             if let Some(r) = row {
-                window.update(cx, |c, _, _| c.reveal(&agent_name, r))?;
+                window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, r);
+        cx.notify();
+    })?;
             }
         }
         draw(window, None, cx)?;
@@ -1347,7 +1354,10 @@ async fn inline_image(run: Run, agent_pane: String, agent_name: String, cli_path
     let mut again = Value::Null;
     for _ in 0..200 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        window.update(cx, |c, _, _| c.reveal(&agent_name, row))?;
+        window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, row);
+        cx.notify();
+    })?;
         draw(window, None, cx)?;
         again = window.update(cx, |c, _, _| c.state_json()["chat_images"][agent_name.as_str()].clone())?;
         if size(&again, &source) == Some((json!(true), json!(120), json!(60))) && size(&again, &gone_src) == Some((json!(true), json!(40), json!(30))) {
@@ -1388,7 +1398,10 @@ async fn mermaid_reply(run: Run, agent_pane: String, agent_name: String, cli_pat
             if row.is_none() {
                 row = window.update(cx, |c, _, _| c.transcripts.get(agent).and_then(|t| t.rows.iter().rposition(|r| matches!(&r.kind, Kind::Reply(t) if t.contains("And a broken one")))))?;
                 if let Some(r) = row {
-                    window.update(cx, |c, _, _| c.reveal(agent, r))?;
+                    window.update(cx, |c, _, cx| {
+        c.reveal(agent, r);
+        cx.notify();
+    })?;
                 }
             }
             draw(window, None, cx)?;
@@ -1434,7 +1447,10 @@ async fn chart_reply(mut run: Run, agent_pane: String, agent_name: String, cli_p
         if row.is_none() {
             row = window.update(cx, |c, _, _| c.transcripts.get(agent).and_then(|t| t.rows.iter().rposition(|r| matches!(&r.kind, Kind::Reply(t) if t.contains("And a pie")))))?;
             if let Some(r) = row {
-                window.update(cx, |c, _, _| c.reveal(agent, r))?;
+                window.update(cx, |c, _, cx| {
+        c.reveal(agent, r);
+        cx.notify();
+    })?;
             }
         }
         draw(window, None, cx)?;
@@ -1531,7 +1547,10 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
         pump(&mut run.connection, 100, &mut run.layouts, window, cx).await?;
         row = reply_row(cx)?;
         if let Some(r) = row {
-            window.update(cx, |c, _, _| c.reveal(&agent_name, r))?;
+            window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, r);
+        cx.notify();
+    })?;
             draw(window, None, cx)?;
             let drawn = window.update(cx, |c, _, _| c.drawn_texts(&agent_name))?;
             links = drawn.iter().filter(|d| d.row == r && d.kind == "reply").flat_map(|d| d.links.iter().map(|(range, a)| (d.text[range.clone()].to_owned(), a.clone()))).collect();
@@ -1628,7 +1647,10 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
             }
         }
         set_zoom(&mut run, &agent_pane, true, cx).await?;
-        window.update(cx, |c, _, _| c.reveal(&agent_name, row))?;
+        window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, row);
+        cx.notify();
+    })?;
         draw(window, None, cx)?;
     }
     // Last: focusing the terminal pane moves the window off the zoomed agent pane.
@@ -1706,7 +1728,10 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
         let mut linked = !there;
         for _ in 0..100 {
             pump(&mut run.connection, 100, &mut run.layouts, window, cx).await?;
-            window.update(cx, |c, _, _| c.reveal(&agent_name, row))?;
+            window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, row);
+        cx.notify();
+    })?;
             draw(window, None, cx)?;
             linked = window.update(cx, |c, _, _| c.drawn_texts(&agent_name))?.iter().any(|d| d.row == row && d.links.iter().any(|(r, _)| &d.text[r.clone()] == "links-fixture.rs:2"));
             if linked == there {
@@ -1739,7 +1764,10 @@ async fn link_menu(run: &mut Run, agent_pane: &str, agent_name: &str, row: usize
     };
     // A control-click on the middle of link `label`; the menu it opened.
     async fn open_on(window: ClientWindow, native: &Native, agent: &str, row: usize, label: &str, cx: &mut AsyncApp) -> Result<Value> {
-        window.update(cx, |c, _, _| c.reveal(agent, row))?;
+        window.update(cx, |c, _, cx| {
+        c.reveal(agent, row);
+        cx.notify();
+    })?;
         draw(window, None, cx)?;
         let drawn = window.update(cx, |c, _, _| c.drawn_texts(agent))?;
         let d = drawn.iter().find(|d| d.row == row && d.links.iter().any(|(r, _)| &d.text[r.clone()] == label)).ok_or_else(|| anyhow::anyhow!("no link {label}"))?;
@@ -1838,7 +1866,10 @@ async fn link_menu(run: &mut Run, agent_pane: &str, agent_name: &str, row: usize
     // A right press on the diff turn's edit row opens the file menu for the file it changed.
     let edit_row = window.update(cx, |c, _, _| c.transcripts[agent_name].rows.iter().rposition(|r| matches!(&r.kind, Kind::Tool { content, .. } if ToolRow::diff_paths(content) == ["src/a.rs"])))?
         .ok_or_else(|| anyhow::anyhow!("no edit row for src/a.rs"))?;
-    window.update(cx, |c, _, _| c.reveal(agent_name, edit_row))?;
+    window.update(cx, |c, _, cx| {
+        c.reveal(agent_name, edit_row);
+        cx.notify();
+    })?;
     let mut b = None;
     for _ in 0..20 {
         draw(window, None, cx)?;
@@ -1923,7 +1954,10 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
         let rows = cards(cx)?;
         // The request card above the composer leaves the column little room, so the card's row is scrolled into view.
         if let Some(&(ix, _)) = rows.get(1) {
-            window.update(cx, |c, _, _| c.reveal(&agent_name, ix))?;
+            window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, ix);
+        cx.notify();
+    })?;
         }
         let allow = window.update(cx, |c, _, _| c.state_json()["panes"][agent_pane.as_str()]["perm_card"]["buttons"].as_array()
             .and_then(|b| b.iter().find(|b| b["prominent"] == true).and_then(|b| b["id"].as_str().map(str::to_owned))))?;
@@ -1971,7 +2005,10 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
     let open_row = cards(cx)?.first().map(|r| r.0).ok_or_else(|| anyhow::anyhow!("no terminal card"))?;
     let open = format!("card-open:{open_row}");
     for _ in 0..20 {
-        window.update(cx, |c, _, _| c.reveal(&agent_name, open_row))?;
+        window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, open_row);
+        cx.notify();
+    })?;
         draw(window, None, cx)?;
         if window.update(cx, |c, _, _| c.control_bounds(&agent_name, &open))?.is_some() {
             break;
@@ -2011,7 +2048,10 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
     // An artifact card is a link: no page until it is clicked.
     let link = format!("card-link:{artifact_row}");
     for _ in 0..20 {
-        window.update(cx, |c, _, _| c.reveal(&agent_name, artifact_row))?;
+        window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, artifact_row);
+        cx.notify();
+    })?;
         draw(window, None, cx)?;
         if window.update(cx, |c, _, _| c.control_bounds(&agent_name, &link))?.is_some() {
             break;
@@ -2090,7 +2130,10 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
         }
     }
     // Scrolled to the first row, the artifact card is no longer drawn and its view closes.
-    window.update(cx, |c, _, _| c.reveal(&agent_name, 0))?;
+    window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, 0);
+        cx.notify();
+    })?;
     let mut closed = false;
     for _ in 0..20 {
         draw(window, None, cx)?;
@@ -2641,7 +2684,10 @@ async fn racks_keys(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     let replies_since = |rows: &[wheel_gpui::transcript::Row], from: usize| rows.iter().skip(from).filter_map(|r| match &r.kind { Kind::Reply(x) => Some(x.clone()), _ => None }).collect::<Vec<_>>().join("\n");
     let card_now = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.perm_card_json(&agent_pane));
     let bounds = |name: &str, cx: &mut AsyncApp| window.update(cx, |c, _, _| c.control_bounds(&agent_name, name));
-    window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
+    window.update(cx, |c, _, cx| {
+        c.set_draft(&agent_name, String::new());
+        cx.notify();
+    })?;
     // Ask, then answer with `key`; the reply names the answer the fake agent got.
     let mut ask = async |key: Value, cx: &mut AsyncApp| -> Result<(String, Value)> {
         let from = rows(cx)?.1.len();
@@ -2816,7 +2862,10 @@ async fn composer_and_queue(run: Run, agent_pane: String, agent_name: String, cl
     let queued_now = |cx: &mut AsyncApp| -> Result<Vec<u64>> { Ok(serde_json::from_value(pane_now(cx)?["composer"]["queued"].clone()).unwrap_or_default()) };
     // Scrolled to the first row, the column stops following; sending takes it back to its end and
     // it follows again, so the queue lines under the new messages draw.
-    window.update(cx, |c, _, _| c.reveal(&agent_name, 0))?;
+    window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, 0);
+        cx.notify();
+    })?;
     draw(window, None, cx)?;
     let before_send = window.update(cx, |c, _, _| c.column_scroll(&agent_name))?;
     ensure!(before_send.is_some_and(|(top, _, following)| top == 0 && !following), "revealing the first row left the column at {before_send:?}");
@@ -3124,7 +3173,10 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     let dir = std::env::temp_dir().join(format!("wheel-gpui-dictation-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("no-models"))?;
     let _cleanup = SpeechCleanup(dir.clone());
-    window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
+    window.update(cx, |c, _, cx| {
+        c.set_draft(&agent_name, String::new());
+        cx.notify();
+    })?;
     draw(window, None, cx)?;
     ensure!(drawn("dictate", cx)?, "the composer drew no microphone");
 
@@ -3173,7 +3225,10 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     tick(cx, 100).await;
     let typed_under_option = dictates(cx)? - before_typed;
     ensure!(typed_under_option == 0 && state(cx)?["phase"] == "idle", "⌥ with a key typed under it started dictation: {} presses, {}", typed_under_option, state(cx)?);
-    window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
+    window.update(cx, |c, _, cx| {
+        c.set_draft(&agent_name, String::new());
+        cx.notify();
+    })?;
     let before_hold = dictates(cx)?;
     modifiers(true, cx)?;
     let mut held = Value::Null;
@@ -3215,7 +3270,10 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
         std::env::set_var("WHEEL_SPEECH_MODELS", &models);
         std::env::set_var("WHEEL_DICTATION_FILE", &clip);
     }
-    window.update(cx, |c, _, _| c.set_draft(&agent_name, "Then".into()))?;
+    window.update(cx, |c, _, cx| {
+        c.set_draft(&agent_name, "Then".into());
+        cx.notify();
+    })?;
     draw(window, None, cx)?;
     press_named(&native, window, &agent_name, "dictate", cx).await?;
     let mut recording = Value::Null;
@@ -3247,7 +3305,10 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     ensure!(heard["heard"]["owner"] == agent_name.as_str() && draft.starts_with("Then ") && draft.to_lowercase().contains("cargo test"), "dictation left the draft {draft:?}; state {heard}");
     draw(window, None, cx)?;
     draw(window, Some(output.join("dictation-done.png")), cx)?;
-    window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
+    window.update(cx, |c, _, cx| {
+        c.set_draft(&agent_name, String::new());
+        cx.notify();
+    })?;
     let report = json!({"asked": asked["phase"], "prompt": prompt, "option_hold": option_hold, "listening_note": listening, "draft": draft, "transcribed_ms": started.elapsed().as_millis() as u64});
     Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
@@ -3272,17 +3333,29 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
 
     // Empty and idle: the round button is voice mode; with a draft it is Send; while the agent
     // works, Stop; each in the same place and size.
-    window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
+    window.update(cx, |c, _, cx| {
+        c.set_draft(&agent_name, String::new());
+        cx.notify();
+    })?;
     draw(window, None, cx)?;
     ensure!(drawn("voice", cx)? && !drawn("send", cx)? && !drawn("stop", cx)? && drawn("dictate", cx)?, "an empty composer drew no voice button beside the microphone");
     let voice_at = bounds("voice", cx)?;
     draw(window, Some(output.join("composer-empty.png")), cx)?;
-    window.update(cx, |c, _, _| c.set_draft(&agent_name, "hello there".into()))?;
+    window.update(cx, |c, _, cx| {
+        c.set_draft(&agent_name, "hello there".into());
+        cx.notify();
+    })?;
     draw(window, None, cx)?;
-    ensure!(drawn("send", cx)? && !drawn("voice", cx)?, "a draft drew no Send");
+    if !(drawn("send", cx)? && !drawn("voice", cx)?) {
+        let (draft, controls) = window.update(cx, |c, _, _| (c.draft(&agent_name), c.controls_drawn(&agent_name)))?;
+        anyhow::bail!("a draft drew no Send: draft {draft:?}, controls {controls:?}");
+    }
     let send_at = bounds("send", cx)?;
     draw(window, Some(output.join("composer-text.png")), cx)?;
-    window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
+    window.update(cx, |c, _, cx| {
+        c.set_draft(&agent_name, String::new());
+        cx.notify();
+    })?;
     draw(window, None, cx)?;
     // A slow turn, sent through the CLI so the composer stays empty: the round button is Stop.
     let mut slow = std::process::Command::new(std::env::var("WHEEL_CLIENT_CLI")?)
@@ -3366,7 +3439,10 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     pump(&mut connection, 300, &mut layouts, window, cx).await?;
     let (rows_after, draft) = window.update(cx, |c, _, _| (c.transcripts.get(&other_agent).map_or(0, |t| t.rows.len()), c.draft(&other_agent)))?;
     ensure!(rows_after == rows_before && draft == "unseen draft", "Enter in the hidden composer of {other_pane} sent its draft: rows {rows_before} -> {rows_after}, draft {draft:?}");
-    window.update(cx, |c, _, _| c.set_draft(&other_agent, String::new()))?;
+    window.update(cx, |c, _, cx| {
+        c.set_draft(&other_agent, String::new());
+        cx.notify();
+    })?;
     ensure!(drawn("voice-pill", cx)? && !drawn("voice-float", cx)? && state(cx)?["session"]["place"] == "docked", "with its pane on screen the pill is not docked: {}", state(cx)?);
     // In the short pane the pill and its X stay inside the pane: the prompt gives way, not them.
     let pane_frame: Vec<f32> = serde_json::from_value(window.update(cx, |c, _, _| c.state_json()["panes"][agent_pane.as_str()]["frame"].clone())?).unwrap_or_default();
@@ -4040,7 +4116,10 @@ async fn fork_and_reply_buttons(run: Run, agent_pane: String, agent_name: String
     let fork_row = fork_row.ok_or_else(|| anyhow::anyhow!("no reply of {agent_name} draws a fork line: {fork_lines:?}"))?;
     let first_turn = window.update(cx, |c, _, _| c.transcripts[&agent_name].fork_turns(fork_row, c.can_fork(&agent_name)))?;
     ensure!(first_turn == Some(1), "the first fork line, row {fork_row}, forks through {first_turn:?} turns");
-    window.update(cx, |c, _, _| c.reveal(&agent_name, fork_row))?;
+    window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, fork_row);
+        cx.notify();
+    })?;
     let mut fork_at = None;
     for _ in 0..20 {
         draw(window, None, cx)?;
@@ -4163,7 +4242,10 @@ async fn message_menu_and_scroll(run: Run, agent_pane: String, agent_name: Strin
     let message_at = |row: usize, cx: &mut AsyncApp| -> Result<Option<(f32, f32, f32, f32)>> { Ok(window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("message:{row}")))?) };
     let menu_now = |cx: &mut AsyncApp| -> Result<Value> { Ok(window.update(cx, |c, _, _| c.state_json()["message_menu"].clone())?) };
     let open_on = |row: usize, cx: &mut AsyncApp| -> Result<(f32, f32, f32, f32)> {
-        window.update(cx, |c, _, _| c.reveal(&agent_name, row))?;
+        window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, row);
+        cx.notify();
+    })?;
         for _ in 0..20 {
             draw(window, None, cx)?;
             if let Some(b) = message_at(row, cx)? {

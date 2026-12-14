@@ -13,7 +13,8 @@ use wheel_gpui_core::{
     composer, conversations,
     perms::{self, Hands},
     markdown::{self, Block, Text},
-    racks, running,
+    racks,
+    running,
     transcript::{Kind, Transcript},
 };
 use wheel_proto::{ClientMsg, PermInfo, ServerMsg};
@@ -129,6 +130,8 @@ impl Phone {
         let start = match self.start_sheet.as_deref() {
             Some("tasks") if shown => Some(crate::sheet::Sheet::Tasks { key: key.clone(), detail: None }),
             Some("tool") if shown => last_tool.map(|row| crate::sheet::Sheet::Tool { key: key.clone(), row }),
+            Some("settings") if shown => Some(crate::sheet::Sheet::Settings { key: key.clone(), open: None }),
+            Some("usage") if shown => Some(crate::sheet::Sheet::Usage { key: key.clone() }),
             _ => None,
         };
         if let Some(sheet) = start {
@@ -212,6 +215,8 @@ impl Phone {
                 input
             }
         };
+        let pill = self.model_pill(key, Hands::Touch.composer_button(), cx);
+        let ring = self.context_ring(key, 40., cx);
         let chat = self.chats.get_mut(key).expect("chat drawn");
         if chat.placeholder != placeholder {
             input.update(cx, |state, cx| state.set_placeholder(placeholder.clone(), window, cx));
@@ -219,7 +224,7 @@ impl Phone {
         }
         let draft = input.read(cx).value().to_string();
         let width = f32::from(window.viewport_size().width) - 2. * CHAT_SIDE;
-        let fit = wheel_views::composer::composer_fit(window, &draft, chat.error.as_deref(), width);
+        let fit = wheel_views::composer::composer_fit(window, &draft, chat.error.as_deref(), width, Hands::Touch);
         let state = composer::right_button(busy, !draft.trim().is_empty(), false);
         let (symbol, color) = wheel_views::composer::round_symbol(state);
         let icon = wheel_plugin_view::symbols::symbol(&self.symbols, crate::symbols::symbol, symbol, 11., color);
@@ -237,15 +242,16 @@ impl Phone {
         let parts = wheel_views::composer::ComposerBox {
             id: key.to_owned(),
             fit,
+            hands: Hands::Touch,
             input: Some(input),
             error: chat.error.clone(),
             muted: false,
             plus: None,
-            config: vec![],
+            config: pill.into_iter().collect(),
             hint: None,
-            ring: None,
+            ring,
             mic: None,
-            round: (!asking).then(|| wheel_views::composer::round_button(key, state, icon, press).into_any_element()),
+            round: (!asking).then(|| wheel_views::composer::round_button(key, state, icon, Hands::Touch, press).into_any_element()),
             draft_mark: None,
             box_mark: None,
         };

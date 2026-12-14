@@ -229,23 +229,7 @@ pub const TOUCH_BUTTON: f32 = 44.;
 /// The space between a touch row's buttons, and between the answers its ••• opens.
 pub const TOUCH_GAP: f32 = 8.;
 
-/// What answers the card: a pointer gets every button in its row; a finger gets 44-point buttons,
-/// the refusals and a filled Allow in equal widths and the lasting allowances behind a •••, so a
-/// mis-tap on Allow never grants a rule that lasts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Hands {
-    Pointer,
-    Touch,
-}
-
-impl Hands {
-    pub fn button(self) -> f32 {
-        match self {
-            Hands::Pointer => BUTTON,
-            Hands::Touch => TOUCH_BUTTON,
-        }
-    }
-}
+pub use crate::racks::Hands;
 /// The command block's padding above and below its lines.
 pub const CODE_PAD: f32 = 8.;
 /// The space between a question's answer buttons.
@@ -291,7 +275,7 @@ pub fn height(perm: &PermInfo, tool: Option<&ToolLine>, hands: Hands, more: bool
         sections.push(kept.len() as f32 * TOUCH_BUTTON + (kept.len() - 1) as f32 * TOUCH_GAP);
     }
     if !shown.is_empty() {
-        sections.push(hands.button());
+        sections.push(hands.card_button());
     }
     2. * PADDING + sections.iter().sum::<f32>() + GAP * (sections.len() - 1) as f32 + 2. * BORDER + MARGIN
 }
@@ -300,7 +284,7 @@ pub fn height(perm: &PermInfo, tool: Option<&ToolLine>, hands: Hands, more: bool
 /// `room`, but never less than its header and buttons, which stay while the lines between them
 /// scroll.
 pub fn fitted(perm: &PermInfo, tool: Option<&ToolLine>, room: f32, hands: Hands, more: bool) -> f32 {
-    let buttons = if row(perm).is_empty() { 0. } else { GAP + hands.button() };
+    let buttons = if row(perm).is_empty() { 0. } else { GAP + hands.card_button() };
     let least = 2. * PADDING + HEADER + buttons + 2. * BORDER + MARGIN;
     height(perm, tool, hands, more).min(room.max(least))
 }

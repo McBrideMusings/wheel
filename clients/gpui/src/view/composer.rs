@@ -270,7 +270,7 @@ impl Client {
         let draft = agent.and_then(|a| self.drafts.get(a)).map(String::as_str).unwrap_or("");
         // The refusal, else dictation's note: whichever the row draws beside the text.
         let error = agent.and_then(|a| self.composer_errors.get(a).cloned().or_else(|| self.dictation_note(a)));
-        wheel_views::composer::composer_fit(window, draft, error.as_deref(), pane_w - PANE_CHROME)
+        wheel_views::composer::composer_fit(window, draft, error.as_deref(), pane_w - PANE_CHROME, crate::racks::Hands::Pointer)
     }
 
     /// A key while the focused composer's list is open: Up and Down move the highlight, Tab takes
@@ -810,7 +810,7 @@ pub(super) fn right_button(agent: &str, pane: &str, state: crate::composer::Righ
             cx.notify();
         });
     });
-    wheel_views::composer::round_button(agent, state, icon, press).child(recorded(agent, name, controls))
+    wheel_views::composer::round_button(agent, state, icon, crate::racks::Hands::Pointer, press).child(recorded(agent, name, controls))
 }
 
 pub(super) use wheel_views::composer::round_symbol as right_symbol;

@@ -204,6 +204,33 @@ pub fn points(table: &[(&str, f32)], name: &str) -> f32 {
     table.iter().find(|(n, _)| *n == name).map(|(_, v)| *v).unwrap_or_else(|| panic!("no Racks token {name}"))
 }
 
+/// What presses a control: a pointer, or a finger, whose buttons are taller (Apple's 44-point
+/// touch target for a card's answers, WheelUI's 40-point composer buttons). The permission card
+/// also puts a finger's lasting allowances behind a •••, so a mis-tap on Allow never grants a rule
+/// that lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hands {
+    Pointer,
+    Touch,
+}
+
+impl Hands {
+    /// A permission card's button.
+    pub fn card_button(self) -> f32 {
+        match self {
+            Hands::Pointer => crate::perms::BUTTON,
+            Hands::Touch => crate::perms::TOUCH_BUTTON,
+        }
+    }
+    /// A composer's round button and the controls in its row.
+    pub fn composer_button(self) -> f32 {
+        match self {
+            Hands::Pointer => 32.,
+            Hands::Touch => 40.,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

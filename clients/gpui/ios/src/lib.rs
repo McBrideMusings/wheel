@@ -5,6 +5,7 @@
 #![allow(unexpected_cfgs)]
 
 mod agent;
+mod agent_settings;
 mod app;
 mod demo;
 mod home;
@@ -27,7 +28,8 @@ use std::time::Duration;
 /// composer the app opens, or with `WHEEL_IOS_SCREEN=text_input` into the text input lab's field.
 /// `WHEEL_IOS_SEND` then sends the typed draft from the agent composer, as its round button does.
 /// `WHEEL_IOS_SHEET=tasks` opens the tasks sheet over the first agent page the app shows, and
-/// `WHEEL_IOS_SHEET=tool` the sheet of its last tool call.
+/// `WHEEL_IOS_SHEET=tool` the sheet of its last tool call; `settings` and `usage` open the sheets
+/// behind its model pill and context ring.
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }

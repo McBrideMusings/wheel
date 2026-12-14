@@ -82,7 +82,7 @@ pub fn perm_card(c: PermCard) -> gpui::Div {
         }
         let hint = perms::key_hint(option).filter(|_| c.keys);
         let hint_color: gpui::Rgba = if prominent { rgba(ON_ACCENT_HINT_RGBA) } else { rgb(TEXT_TERTIARY) };
-        b.h(px(c.hands.button()))
+        b.h(px(c.hands.card_button()))
             .when(touch, |d| d.flex_1().min_w_0().justify_center().text_size(px(16.)))
             .when(!touch, |d| d.flex_none().px(px(if bg.is_some() { 18. } else { 14. })).text_size(px(13.)))
             .rounded_full()
@@ -184,7 +184,7 @@ pub fn perm_card(c: PermCard) -> gpui::Div {
         card = card.child(col);
     }
     if !shown.is_empty() || !kept.is_empty() {
-        let mut r = div().h(px(c.hands.button())).flex_none().flex().items_center().gap(px(if touch { TOUCH_GAP } else { 8. }));
+        let mut r = div().h(px(c.hands.card_button())).flex_none().flex().items_center().gap(px(if touch { TOUCH_GAP } else { 8. }));
         for b in &shown {
             r = r.child(button(&b.option, b.prominent, false));
         }
@@ -194,7 +194,7 @@ pub fn perm_card(c: PermCard) -> gpui::Div {
                     .id(gpui::ElementId::Name(format!("perm-more-{}", perm.id).into()))
                     .tooltip(tip("More answers"))
                     .flex_none()
-                    .size(px(c.hands.button()))
+                    .size(px(c.hands.card_button()))
                     .rounded_full()
                     .bg(rgb(if c.more { SURFACE_SELECTED } else { SURFACE_RAISED }))
                     .flex()
