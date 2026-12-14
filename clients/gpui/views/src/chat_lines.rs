@@ -62,6 +62,10 @@ pub fn key_work(id: i64) -> String {
 pub fn key_tool(id: i64) -> String {
     format!("t{id}")
 }
+/// The row id in a tool call's key (`key_tool`); None for any other key.
+pub fn tool_of(key: &str) -> Option<i64> {
+    key.strip_prefix('t')?.parse().ok()
+}
 pub fn key_fold(id: i64) -> String {
     format!("k{id}")
 }
@@ -369,6 +373,12 @@ fn tail(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_key_gives_back_its_row() {
+        assert_eq!(tool_of(&key_tool(42)), Some(42));
+        assert_eq!(tool_of(&key_work(42)), None);
+    }
 
     #[test]
     fn a_thought_streaming_shows_its_newest_400_characters_cut_at_a_word() {

@@ -22,3 +22,4 @@ wheel-luau = { path = "../luau" }
 wheel-plugin-view = { path = "../plugin-view" }
 wheel-views = { path = "../views" }
 wheel-proto = { path = "../../../proto" }
+wheel-chat = { path = "../../../chat" }

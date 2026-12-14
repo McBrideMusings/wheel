@@ -118,6 +118,10 @@ pub struct Phone {
     pub tiles: Tiles,
     pub images: ImageState,
     pub next_req: u64,
+    /// The sheet over the screen, while one is open.
+    pub sheet: Option<crate::sheet::Sheet>,
+    /// The sheet a launch opens over the first agent page it shows (`WHEEL_IOS_SHEET=tasks` or `tool`), a check's hook.
+    pub start_sheet: Option<String>,
 }
 
 impl Phone {
@@ -402,8 +406,9 @@ impl Render for Phone {
                 Route::Space { server, space, page } => self.space_screen(server, &space, page, window, cx).into_any_element(),
             }
         };
+        let sheet = self.sheet_layer(window, cx);
         self.ask_images(cx);
-        div().size_full().bg(rgb(racks::BG_LIST)).text_color(rgb(racks::TEXT_PRIMARY)).child(screen)
+        div().relative().size_full().bg(rgb(racks::BG_LIST)).text_color(rgb(racks::TEXT_PRIMARY)).child(screen).children(sheet)
     }
 }
 
@@ -483,6 +488,8 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 tiles: Default::default(),
                 images: ImageState::default(),
                 next_req: 0,
+                sheet: None,
+                start_sheet: std::env::var("WHEEL_IOS_SHEET").ok().filter(|s| !s.is_empty()),
             };
             for (id, label, endpoint) in found {
                 phone.add_remote(id, label, endpoint, cx);

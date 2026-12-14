@@ -8516,6 +8516,7 @@ dependencies = [
  "gpui_ios",
  "log",
  "objc",
+ "wheel-chat",
  "wheel-gpui-core",
  "wheel-luau",
  "wheel-plugin-view",

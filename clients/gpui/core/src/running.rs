@@ -4,7 +4,7 @@
 //! `RunningMark.swift`, `apple/WheelKit/Sources/WheelKit/AgentFooter.swift`'s `RunningTask`).
 //! The tasks come from the footer (`AgentFooter::tasks`); `task_output` reads a shell's output.
 use std::collections::{HashMap, HashSet};
-use wheel_proto::{BackgroundTask, StepState, TaskKind, TaskStep};
+use wheel_proto::{BackgroundTask, StepState, TaskKind, TaskStatus, TaskStep};
 
 /// Output older than this with the task still running reads as quiet.
 pub const QUIET_AFTER_MS: u64 = 5 * 60 * 1000;
@@ -165,6 +165,26 @@ pub fn facts(task: &BackgroundTask, now: u64) -> String {
         parts.push(path.clone());
     }
     parts.join(" \u{b7} ")
+}
+
+/// How a finished task ended (`TaskEnding.swift`): `Failed · exit 1` when an exit code says
+/// more than its run time, else `Completed · 38s`; `Ended` for one with no end.
+pub fn ending(task: &BackgroundTask) -> String {
+    let Some(end) = &task.end else { return "Ended".into() };
+    let word = match end.status {
+        TaskStatus::Completed => "Completed",
+        TaskStatus::Failed => "Failed",
+        TaskStatus::Stopped => "Stopped",
+        TaskStatus::Ended => "Ended",
+    };
+    let label = match end.exit_code.filter(|_| end.status != TaskStatus::Completed) {
+        Some(code) => return format!("{word} \u{b7} exit {code}"),
+        None => word.to_owned(),
+    };
+    if end.ended_ms <= task.started_ms || task.started_ms == 0 {
+        return label;
+    }
+    format!("{label} \u{b7} {}", wheel_chat::format_elapsed((end.ended_ms - task.started_ms) as f64 / 1000.))
 }
 
 /// A workflow's agents, one line each with its state's mark: `✓` done, `●` running, `✗` failed,
@@ -380,6 +400,17 @@ mod tests {
 
     fn shell(tail: &[&str]) -> BackgroundTask {
         BackgroundTask { id: "bash-1".into(), kind: TaskKind::Shell, name: "Build".into(), started_ms: 1_000_000, tail: tail.iter().map(|s| (*s).to_owned()).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_finished_task_says_how_it_ended() {
+        let end = |status, exit_code| Some(wheel_proto::TaskEnd { status, exit_code, ended_ms: 1_038_000 });
+        let mut t = shell(&[]);
+        assert_eq!(ending(&t), "Ended");
+        t.end = end(TaskStatus::Failed, Some(1));
+        assert_eq!(ending(&t), "Failed \u{b7} exit 1");
+        t.end = end(TaskStatus::Completed, Some(0));
+        assert_eq!(ending(&t), format!("Completed \u{b7} {}", wheel_chat::format_elapsed(38.)));
     }
 
     fn agent() -> BackgroundTask {

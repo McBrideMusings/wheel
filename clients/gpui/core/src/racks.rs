@@ -14,6 +14,7 @@ pub const TONES: &[(&str, u32)] = &[
     ("surface.selected", 0x2E3138),
     ("surface.sheet", 0x14171D),
     ("surface.code", 0x151820),
+    ("surface.output", 0x0B0D12),
     ("line.hairline", 0x23262C),
     ("line.divider", 0x2E3137),
     ("line.separator", 0x181B21),
@@ -88,6 +89,7 @@ pub const SURFACE_RAISED: u32 = tone("surface.raised");
 pub const SURFACE_SELECTED: u32 = tone("surface.selected");
 pub const SURFACE_SHEET: u32 = tone("surface.sheet");
 pub const SURFACE_CODE: u32 = tone("surface.code");
+pub const SURFACE_OUTPUT: u32 = tone("surface.output");
 pub const LINE_HAIRLINE: u32 = tone("line.hairline");
 pub const LINE_DIVIDER: u32 = tone("line.divider");
 pub const LINE_SEPARATOR: u32 = tone("line.separator");

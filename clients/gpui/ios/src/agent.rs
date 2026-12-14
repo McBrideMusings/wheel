@@ -122,11 +122,25 @@ impl Phone {
         let Some(key) = key.filter(|k| self.chats.contains_key(k)) else {
             return div().size_full().flex().items_center().justify_center().text_color(rgb(racks::TEXT_SECONDARY)).child("Attaching…");
         };
+        // A launch's sheet opens over the first agent page it shows.
+        let (chat_server, chat_agent) = (self.chats[&key].server, self.chats[&key].agent.clone());
+        let shown = self.shown_pane().is_some_and(|(s, l)| s == chat_server && l.agent.as_deref() == Some(chat_agent.as_str()));
+        let last_tool = self.chats[&key].transcript.rows.iter().rev().find(|r| matches!(r.kind, Kind::Tool { .. })).map(|r| r.id);
+        let start = match self.start_sheet.as_deref() {
+            Some("tasks") if shown => Some(crate::sheet::Sheet::Tasks { key: key.clone(), detail: None }),
+            Some("tool") if shown => last_tool.map(|row| crate::sheet::Sheet::Tool { key: key.clone(), row }),
+            _ => None,
+        };
+        if let Some(sheet) = start {
+            self.start_sheet = None;
+            self.open_sheet(sheet, cx);
+        }
         let asking = self.asking(&key);
         let own = asking.as_ref().is_some_and(|(_, _, perm)| Some(perm.agent.as_str()) == agent);
         let composer = self.composer(&key, own, window, cx);
         // The card takes what it needs over the composer, leaving the transcript two lines.
-        let room = h - composer.0 - COMPOSER_ABOVE - 2. * wheel_views::chat::METRICS.size as f32 * wheel_views::chat::METRICS.line_height as f32;
+        let status_room = if asking.is_some() { crate::tasks::STATUS_LINE } else { 0. };
+        let room = h - composer.0 - COMPOSER_ABOVE - status_room - 2. * wheel_views::chat::METRICS.size as f32 * wheel_views::chat::METRICS.line_height as f32;
         let card = asking.map(|(position, count, perm)| {
             let more = self.chats[&key].more.as_deref() == Some(perm.id.as_str());
             let tool = self.chats.get(&plugin_key(server, &perm.agent)).and_then(|c| perms::tool_line(&perm, &c.transcript.rows));
@@ -134,7 +148,9 @@ impl Phone {
             (height, self.perm_card(server, &key, &perm, tool.as_ref(), position, count, height, agent, cx))
         });
         let card_h = card.as_ref().map_or(0., |c| c.0);
-        let column_h = (h - composer.0 - COMPOSER_ABOVE - card_h).max(1.);
+        let status = self.status_line(&key, card.is_some(), cx);
+        let status_h = if status.is_some() { crate::tasks::STATUS_LINE } else { 0. };
+        let column_h = (h - composer.0 - COMPOSER_ABOVE - card_h - status_h).max(1.);
         let chat = &self.chats[&key];
         let column = div().flex_none().w_full().h(px(column_h));
         let column = if chat.count == 0 {
@@ -152,6 +168,7 @@ impl Phone {
             .text_size(px(wheel_views::chat::METRICS.size as f32))
             .text_color(rgb(racks::TEXT_PRIMARY))
             .child(column)
+            .children(status)
             .children(card.map(|c| c.1))
             .child(composer.1.mt(px(COMPOSER_ABOVE)))
     }
@@ -357,7 +374,13 @@ impl Phone {
         let weak = cx.entity().downgrade();
         let toggle: wheel_views::chat_lines::Toggle = Rc::new(move |agent, what, ix, cx| {
             let _ = weak.update(cx, |this, cx| {
-                this.toggle_line(agent, what, ix);
+                // A tool call's line opens its sheet, as the SwiftUI page does; every other line opens in place.
+                match &what {
+                    Open::Flip(k) if let Some(row) = wheel_views::chat_lines::tool_of(k) => {
+                        this.open_sheet(crate::sheet::Sheet::Tool { key: agent.to_owned(), row: row as usize }, cx);
+                    }
+                    _ => this.toggle_line(agent, what, ix),
+                }
                 cx.notify();
             });
         });
