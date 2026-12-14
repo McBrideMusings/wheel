@@ -112,10 +112,9 @@ impl Phone {
     /// The shown page and its neighbours' panes, with their server and space.
     pub(crate) fn near_leaves(&self) -> Option<(usize, String, Vec<wheel_gpui_core::layout::Leaf>)> {
         let crate::app::Route::Space { server, space, page } = &self.route else { return None };
-        let pages = Phone::pages(self.remotes.get(*server)?.space(space)?);
-        let from = page.saturating_sub(1);
-        let to = (*page + 2).min(pages.len());
-        Some((*server, space.clone(), pages[from..to].to_vec()))
+        let space_now = self.remotes.get(*server)?.space(space)?;
+        let near = (page.saturating_sub(1)..*page + 2).filter_map(|i| self.page_leaf(space_now, i)).collect();
+        Some((*server, space.clone(), near))
     }
 
     /// The width and height a terminal's grid fills: the page under the header, above the key

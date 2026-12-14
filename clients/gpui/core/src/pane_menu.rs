@@ -124,6 +124,16 @@ pub fn entries(f: &Facts) -> Vec<Entry> {
     ]
 }
 
+/// The pane pill's +: a pane beside the shown one, as each agent wheeld found, a terminal, a
+/// browser or an empty pane (`new-agent:<name>`, `new-terminal`, `new-browser`, `new-empty`).
+pub fn new_pane_entries(agents: &[AgentInfo]) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = agents.iter().filter(|a| a.found).map(|a| Entry::action(&format!("new-agent:{}", a.name), &capitalized(&a.name), "sparkle")).collect();
+    entries.push(Entry::action("new-terminal", "Terminal", "apple.terminal"));
+    entries.push(Entry::action("new-browser", "Browser", "globe"));
+    entries.push(Entry::action("new-empty", "Empty", "square.dashed"));
+    entries
+}
+
 /// `claude` as `Claude`.
 fn capitalized(name: &str) -> String {
     let mut chars = name.chars();
@@ -165,5 +175,12 @@ mod tests {
         assert!(menu[1].enabled && !menu[3].children[0].enabled);
         assert_eq!(other_view(&leaf("agent", Some("pi")), &[]), None);
         assert_eq!(other_view(&leaf("agent", Some("codex")), &[]), Some(PaneView::Terminal));
+    }
+
+    #[test]
+    fn the_new_pane_menu_lists_found_agents_then_the_other_kinds() {
+        let menu = new_pane_entries(&[agent("claude", true), agent("codex", false)]);
+        assert_eq!(ids(&menu), ["new-agent:claude", "new-terminal", "new-browser", "new-empty"]);
+        assert_eq!(menu[0].title, "Claude");
     }
 }

@@ -23,6 +23,15 @@ pub fn menu_key(server: usize, pane: &str) -> String {
     format!("menu:{server}:{pane}")
 }
 
+/// What happens to a pane a menu split off, once wheeld makes it: it shows, and the pill's + also
+/// starts it as an agent or a terminal or makes it a browser.
+#[derive(Clone, Debug)]
+pub enum Then {
+    Show,
+    Start(StartKind, Option<String>),
+    Browser,
+}
+
 fn parse_key(key: &str) -> Option<(&str, usize, &str)> {
     let mut parts = key.splitn(3, ':');
     let kind = parts.next()?;
@@ -63,6 +72,7 @@ impl Phone {
         let pane = pane.to_owned();
         match kind {
             "menu" => self.run_item(server, &pane, &picked.id, window, cx),
+            "new" => self.new_pane(server, &pane, &picked.id),
             // A confirmed close or kind change, or the browser's address.
             "confirm" if picked.id != "cancel" => self.ask(server, &pane, &picked.id, picked.text.as_deref()),
             _ => {}
@@ -78,6 +88,17 @@ impl Phone {
         let ends = pane_menu::ends_text(&leaf);
         match id {
             "panes" => self.panes_open = true,
+            new if new.starts_with("new-") => self.new_pane(server, pane, new),
+            // A check's hook (`WHEEL_IOS_MENU=tray` or `tray:<pane>`): the tray page, a backgrounded pane open in it.
+            tray if tray == "tray" || tray.starts_with("tray:") => {
+                let Some(space) = self.remotes.get(server).and_then(|r| r.layout.spaces.iter().find(|s| s.shown().any(|l| l.id == pane))) else { return };
+                let (space, page) = (space.id.clone(), Phone::pages(space).len());
+                self.show(Route::Space { server, space, page }, cx);
+                self.tray_open = tray.strip_prefix("tray:").map(str::to_owned);
+                self.report_view();
+                self.sync_plugins();
+                self.sync_agents();
+            }
             "info" => {
                 let req = self.req();
                 if let Some(remote) = self.remotes.get_mut(server) {
@@ -102,8 +123,10 @@ impl Phone {
         let pane = pane.to_owned();
         let (item, arg) = id.split_once(':').map_or((id, None), |(a, b)| (a, Some(b)));
         let message = match item {
-            "split-right" => ClientMsg::PaneSplit { req: Some(req), pane, dir: Some(Dir::Right), focus: false, site: None },
-            "split-down" => ClientMsg::PaneSplit { req: Some(req), pane, dir: Some(Dir::Down), focus: false, site: None },
+            "split-right" | "split-down" => {
+                self.made.insert(req, (server, Then::Show));
+                ClientMsg::PaneSplit { req: Some(req), pane, dir: Some(if item == "split-right" { Dir::Right } else { Dir::Down }), focus: false, site: None }
+            }
             "close" => ClientMsg::PaneClose { req: Some(req), pane, force: false },
             "push-on" | "push-off" => ClientMsg::PanePush { req: Some(req), pane, on: item == "push-on" },
             "view-chat" => ClientMsg::PaneView { req: Some(req), pane, to: Some(PaneView::Agent) },
@@ -135,14 +158,56 @@ impl Phone {
         }
     }
 
+    /// A pane beside `beside` from the pill's +, shown once made and started as `id` says.
+    fn new_pane(&mut self, server: usize, beside: &str, id: &str) {
+        let then = match id.split_once(':') {
+            Some(("new-agent", agent)) => Then::Start(StartKind::Agent, Some(agent.to_owned())),
+            _ if id == "new-terminal" => Then::Start(StartKind::Terminal, None),
+            _ if id == "new-browser" => Then::Browser,
+            _ => Then::Show,
+        };
+        log::info!("wheel-ios: new pane beside {beside}: {then:?}");
+        let req = self.req();
+        if let Some(remote) = self.remotes.get(server) {
+            self.menu_reqs.insert(req);
+            self.made.insert(req, (server, then));
+            remote.send(&ClientMsg::PaneSplit { req: Some(req), pane: beside.to_owned(), dir: Some(Dir::Right), focus: false, site: None });
+        }
+    }
+
+    /// Pane `id` was made for a menu: start it as `then` says, and show it once the layout lists it.
+    pub(crate) fn made_pane(&mut self, server: usize, id: &str, then: Then) {
+        log::info!("wheel-ios: made {id}: {then:?}");
+        let req = self.req();
+        let pane = id.to_owned();
+        let message = match then {
+            Then::Show => None,
+            Then::Start(kind, agent) => Some(ClientMsg::PaneStart { req: Some(req), pane, kind, message: None, agent, model: None, permission_mode: None, sandbox: None, dir: None }),
+            Then::Browser => Some(ClientMsg::PaneSetKind { req: Some(req), pane, kind: NewPaneKind::Browser, artifact: None, scope: None, url: None, home: None, plugin: None, files: None }),
+        };
+        if let (Some(message), Some(remote)) = (message, self.remotes.get(server)) {
+            self.menu_reqs.insert(req);
+            remote.send(&message);
+        }
+        self.start = crate::app::Start { space: None, pane: Some(id.to_owned()) };
+    }
+
     /// The header's ⋯: the menu's entries go to its UIKit button, laid over this element as it paints.
     pub(crate) fn menu_button(&self, server: usize, leaf: &Leaf, size: (f32, f32)) -> gpui::Div {
-        let key = menu_key(server, &leaf.id);
-        // A sheet over the screen covers the ⋯; its button stays off so no tap reaches it.
-        let live = self.sheet.is_none();
+        let entries = self.menu_entries(server, leaf);
+        self.native_menu(&menu_key(server, &leaf.id), "Pane menu", entries, true, size)
+            .child(self.symbol("ellipsis", 15., racks::TEXT_PRIMARY))
+    }
+
+    /// An element `size` points that opens a UIKit menu of `entries` under a finger; the caller
+    /// adds what it draws. Off (`on` false, or under a sheet), a tap reaches no menu.
+    pub(crate) fn native_menu(&self, key: &str, label: &str, entries: Vec<Entry>, on: bool, size: (f32, f32)) -> gpui::Div {
+        // A sheet over the screen covers the element; its button stays off so no tap reaches it.
+        let live = on && self.sheet.is_none();
         if live {
-            native::set_menu(&key, "Pane menu", self.menu_entries(server, leaf));
+            native::set_menu(key, label, entries);
         }
+        let key = key.to_owned();
         div()
             .relative()
             .flex_none()
@@ -151,7 +216,6 @@ impl Phone {
             .flex()
             .items_center()
             .justify_center()
-            .child(self.symbol("ellipsis", 15., racks::TEXT_PRIMARY))
             .when(live, |d| {
                 d.child(
                     gpui::canvas(|_, _, _| (), move |bounds, _, _, _| {

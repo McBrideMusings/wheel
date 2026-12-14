@@ -131,6 +131,10 @@ pub struct Phone {
     pub show_backgrounded: bool,
     /// The requests a menu sent, whose refusal shows as an alert.
     pub menu_reqs: std::collections::HashSet<u64>,
+    /// Splits asked for from a menu, by request: what to do with the pane once wheeld makes it.
+    pub made: HashMap<u64, (usize, crate::pane_menu::Then)>,
+    /// The backgrounded pane the tray page shows in place of its list.
+    pub tray_open: Option<String>,
     /// The menu items a launch runs on the first page it shows (`WHEEL_IOS_MENU`), a check's hook.
     pub start_menu: Vec<String>,
 }
@@ -155,6 +159,26 @@ impl Phone {
         space.shown().cloned().collect()
     }
 
+    /// The backgrounded panes, the tray page's list.
+    pub fn tray(space: &Space) -> Vec<Leaf> {
+        space.backgrounded.iter().flat_map(wheel_gpui_core::layout::leaves_of).cloned().collect()
+    }
+
+    /// The pages a space has: one per shown pane, and the tray's last while any pane is backgrounded.
+    pub fn page_count(space: &Space) -> usize {
+        Self::pages(space).len() + usize::from(!space.backgrounded.is_empty())
+    }
+
+    /// The pane page `page` shows: a shown pane, or on the tray page the backgrounded pane open in it.
+    pub fn page_leaf(&self, space: &Space, page: usize) -> Option<Leaf> {
+        let pages = Self::pages(space);
+        match pages.get(page) {
+            Some(leaf) => Some(leaf.clone()),
+            None if page == pages.len() => Self::tray(space).into_iter().find(|l| Some(&l.id) == self.tray_open.as_ref()),
+            None => None,
+        }
+    }
+
     /// Show `route`, and tell the server what the phone now shows.
     pub fn show(&mut self, route: Route, cx: &mut Context<Self>) {
         log::info!("wheel-ios: show {route:?}");
@@ -162,6 +186,7 @@ impl Phone {
         let space_of = |r: &Route| if let Route::Space { server, space, .. } = r { Some((*server, space.clone())) } else { None };
         if space_of(&route) != space_of(&self.route) {
             self.panes_open = false;
+            self.tray_open = None;
         }
         self.swipe = Default::default();
         self.route = route;
@@ -185,11 +210,11 @@ impl Phone {
     }
 
     /// `view` to every server: the shown one names its space and pane, the others nothing.
-    fn report_view(&self) {
+    pub(crate) fn report_view(&self) {
         for (i, remote) in self.remotes.iter().enumerate() {
             let (session, space, pane) = match &self.route {
                 Route::Space { server, space, page } if *server == i => {
-                    let pane = remote.space(space).and_then(|s| Self::pages(s).get(*page).map(|l| l.id.clone()));
+                    let pane = remote.space(space).and_then(|s| self.page_leaf(s, *page)).map(|l| l.id);
                     let session = remote.layout.sessions.iter().find(|s| s.spaces.contains(space)).map(|s| s.id.clone());
                     (session, Some(space.clone()), pane)
                 }
@@ -203,7 +228,7 @@ impl Phone {
     pub fn shown_pane(&self) -> Option<(usize, Leaf)> {
         let Route::Space { server, space, page } = &self.route else { return None };
         let space = self.remotes.get(*server)?.space(space)?;
-        Some((*server, Self::pages(space).get(*page)?.clone()))
+        Some((*server, self.page_leaf(space, *page)?))
     }
 
     /// Hosts for the plugin panes the screen shows and its neighbours, and none for the rest.
@@ -212,10 +237,9 @@ impl Phone {
         if let Route::Space { server, space, page } = &self.route
             && let Some(space) = self.remotes.get(*server).and_then(|r| r.space(space))
         {
-            let pages = Self::pages(space);
-            for i in page.saturating_sub(1)..(*page + 2).min(pages.len()) {
-                if pages[i].kind == "plugin" {
-                    wanted.push((*server, pages[i].id.clone()));
+            for leaf in (page.saturating_sub(1)..*page + 2).filter_map(|i| self.page_leaf(space, i)) {
+                if leaf.kind == "plugin" {
+                    wanted.push((*server, leaf.id));
                 }
             }
         }
@@ -286,6 +310,13 @@ impl Phone {
             return;
         }
         match message {
+            ServerMsg::Created { req, id, .. } if self.made.get(req).is_some_and(|(s, _)| *s == server) => {
+                let (_, then) = self.made.remove(req).expect("checked");
+                self.menu_reqs.remove(req);
+                self.made_pane(server, id, then);
+                self.open_start(server);
+                self.sync_plugins();
+            }
             ServerMsg::Created { req, id, .. } if self.opening == Some((server, *req)) => {
                 self.opening = None;
                 self.start = Start { space: Some(id.clone()), pane: None };
@@ -344,7 +375,7 @@ impl Phone {
             match self.remotes.get(*server).and_then(|r| r.space(space)) {
                 None => self.route = Route::Home,
                 Some(s) => {
-                    let n = Self::pages(s).len();
+                    let n = Self::page_count(s);
                     if *page >= n {
                         *page = n.saturating_sub(1);
                     }
@@ -518,6 +549,8 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 panes_open: false,
                 show_backgrounded: false,
                 menu_reqs: Default::default(),
+                made: Default::default(),
+                tray_open: None,
                 start_menu: std::env::var("WHEEL_IOS_MENU").ok().map(|s| s.split(',').map(str::to_owned).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             };
             // What the person picks in a UIKit menu or alert comes back here.

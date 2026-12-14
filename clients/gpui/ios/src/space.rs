@@ -20,6 +20,10 @@ const PILL_ITEM_GAP: f32 = 2.;
 const PILL_INSET: f32 = 3.;
 const PILL_BOTTOM: f32 = 30.;
 const PILL_DOT: f32 = 6.;
+/// The round + right of the pill: its gap and its symbol's size (Racks.Pill.plusGap, plus).
+const PILL_PLUS_GAP: f32 = 8.;
+const PILL_PLUS: f32 = 14.;
+const PILL_SYMBOL: f32 = 14.;
 /// The header pill: each icon's box and the pill's ends (Racks.Chat.headerInner*, headerPill*).
 const PILL_INNER: f32 = 38.;
 const PILL_INNER_W: f32 = 40.;
@@ -67,6 +71,10 @@ impl Phone {
         let Some(space) = self.remotes.get(server).and_then(|r| r.space(space_id)) else { return div().id("space") };
         let space_name = space.name.clone();
         let pages = Phone::pages(space);
+        let tray = Phone::tray(space);
+        let count = Phone::page_count(space);
+        let on_tray = page == pages.len() && !tray.is_empty();
+        let shown = self.page_leaf(space, page);
         let up = self.remotes[server].up;
         let header_h = header_height(safe.top.as_f32());
         let body_h = h - header_h;
@@ -76,13 +84,21 @@ impl Phone {
         let page_bg = |leaf: Option<&Leaf>| if light && leaf.is_some_and(|l| l.kind == "terminal") { 0xFFFFFF } else { racks::BG_PANE };
         // The pages in a row, the shown one under the screen, moved by a swipe in progress.
         let offset = -(page as f32) * w + if self.swipe.live && self.swipe.dx.abs() > self.swipe.dy.abs() { self.swipe.dx } else { 0. };
-        let mut strip = div().absolute().top(px(header_h)).left(px(offset)).h(px(body_h)).w(px(w * pages.len().max(1) as f32)).flex().flex_row();
+        let mut strip = div().absolute().top(px(header_h)).left(px(offset)).h(px(body_h)).w(px(w * count.max(1) as f32)).flex().flex_row();
         for (i, leaf) in pages.iter().enumerate() {
             let near = i + 1 >= page && i <= page + 1;
             let body = if near { self.page_body(server, leaf, i == page, w, body_h, window, cx) } else { div() };
             strip = strip.child(div().w(px(w)).h(px(body_h)).flex_none().overflow_hidden().bg(rgb(page_bg(Some(leaf)))).child(body));
         }
-        let shown = pages.get(page);
+        if !tray.is_empty() {
+            let open = if on_tray { shown.clone() } else { None };
+            let body = match &open {
+                Some(leaf) => self.page_body(server, leaf, true, w, body_h, window, cx),
+                None => self.tray_list(&tray, cx),
+            };
+            strip = strip.child(div().w(px(w)).h(px(body_h)).flex_none().overflow_hidden().bg(rgb(page_bg(open.as_ref()))).child(body));
+        }
+        let shown = shown.as_ref();
         // A launch's menu items run on the first page it shows (`WHEEL_IOS_MENU`).
         if let Some(leaf) = shown.filter(|_| !self.start_menu.is_empty()).cloned() {
             for item in std::mem::take(&mut self.start_menu) {
@@ -97,7 +113,7 @@ impl Phone {
                 .size_full()
                 .bg(rgb(racks::BG_PANE))
                 .child(div().absolute().top(px(header_h)).left_0().right_0().bottom_0().child(list))
-                .child(self.list_header(&space_name, safe.top.as_f32(), cx));
+                .child(self.list_header("Panes", &space_name, safe.top.as_f32(), Back::List, cx));
         }
         div()
             .id("space")
@@ -107,8 +123,12 @@ impl Phone {
             .bg(rgb(page_bg(shown)))
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| this.swiped(e, window, cx)))
             .child(strip)
-            .child(self.page_header(server, shown, &space_name, safe.top.as_f32(), up, page_bg(shown), cx))
-            .when_not(keyboard_up(window), |d| d.child(self.pane_pill(server, space_id, &pages, page, safe.bottom.as_f32(), cx)))
+            .map(|d| match (on_tray, shown) {
+                (true, None) => d.child(self.list_header("Backgrounded panes", &space_name, safe.top.as_f32(), Back::Home, cx)),
+                (true, Some(_)) => d.child(self.page_header(server, shown, &space_name, safe.top.as_f32(), up, page_bg(shown), Back::Tray, cx)),
+                (false, _) => d.child(self.page_header(server, shown, &space_name, safe.top.as_f32(), up, page_bg(shown), Back::Home, cx)),
+            })
+            .when_not(keyboard_up(window), |d| d.child(self.pane_pill(server, space_id, &pages, &tray, page, safe.bottom.as_f32(), cx)))
     }
 
     /// What a page draws: a plugin pane's page, or (until its slice lands) the pane's tile and kind.
@@ -149,7 +169,7 @@ impl Phone {
                     && dx.abs() > dy.abs()
                     && dx.abs() > w * TURN_SHARE
                 {
-                    let n = self.remotes.get(server).and_then(|r| r.space(&space)).map_or(0, |s| Phone::pages(s).len());
+                    let n = self.remotes.get(server).and_then(|r| r.space(&space)).map_or(0, Phone::page_count);
                     let to = if dx < 0. { (page + 1).min(n.saturating_sub(1)) } else { page.saturating_sub(1) };
                     if to != page {
                         log::info!("wheel-ios: swipe to page {to} of {space}");
@@ -162,18 +182,38 @@ impl Phone {
         cx.notify();
     }
 
-    /// The panes list's header: Back closes the list; "Panes" over the space's name.
-    fn list_header(&self, space_name: &str, top: f32, cx: &mut Context<Self>) -> gpui::Div {
+    /// The tray page's list (`BackgroundedPage`): a row per backgrounded pane, its tile and title;
+    /// a tap opens the pane in place.
+    fn tray_list(&self, tray: &[Leaf], cx: &mut Context<Self>) -> gpui::Div {
+        let mut list = div().size_full().flex().flex_col().pt(px(4.));
+        for leaf in tray {
+            let id = leaf.id.clone();
+            list = list.child(
+                div().id(format!("tray row {}", leaf.id)).h(px(52.)).px(px(20.)).flex().flex_row().items_center().gap(px(12.))
+                    .border_b(px(0.5)).border_color(rgb(racks::LINE_SEPARATOR))
+                    .child(self.tile_source().div(header::tile(leaf), 26., 7., 11., cx))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(racks::size::ROW_TITLE)).text_color(rgb(racks::TEXT_PRIMARY)).child(pane_name(leaf)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        log::info!("wheel-ios: tray: open {id}");
+                        this.tray_open = Some(id.clone());
+                        this.report_view();
+                        this.sync_plugins();
+                        this.sync_agents();
+                        cx.notify();
+                    })),
+            );
+        }
+        list
+    }
+
+    /// A list page's header: Back over a title and the space's name.
+    fn list_header(&self, title: &str, space_name: &str, top: f32, to: Back, cx: &mut Context<Self>) -> gpui::Div {
         let control = |d: gpui::Stateful<gpui::Div>| d.bg(rgb(racks::SURFACE_CONTROL)).border(px(1.)).border_color(rgb(racks::LINE_HAIRLINE));
         let back = control(div().id("list back").flex_none().w(px(HEADER_CONTROL)).h(px(HEADER_CONTROL)).rounded_full().flex().items_center().justify_center())
             .child(self.symbol("chevron.left", 17., racks::TEXT_PRIMARY))
-            .on_click(cx.listener(|this, _, _, cx| {
-                log::info!("wheel-ios: panes list: back");
-                this.panes_open = false;
-                cx.notify();
-            }));
+            .on_click(cx.listener(move |this, _, _, cx| this.go_back(to, cx)));
         let title = control(div().id("list title").flex_1().min_w_0().h(px(HEADER_CONTROL)).rounded_full().px(px(12.)).flex().flex_col().justify_center())
-            .child(div().text_size(px(racks::size::HEADER_TITLE)).font_weight(FontWeight::SEMIBOLD).child("Panes"))
+            .child(div().text_size(px(racks::size::HEADER_TITLE)).font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
             .child(div().text_size(px(racks::size::HEADER_SUBTITLE)).text_color(rgb(racks::TEXT_SECONDARY)).truncate().child(space_name.to_owned()));
         div().absolute().top_0().left_0().right_0().pt(px(top + GAP)).pb(px(GAP)).px(px(HEADER_SIDE)).bg(rgb(racks::BG_PANE))
             .border_b(px(1.)).border_color(rgb(racks::LINE_SEPARATOR))
@@ -183,11 +223,11 @@ impl Phone {
     }
 
     #[allow(clippy::too_many_arguments)] // one call site; each is a distinct input of the header
-    fn page_header(&self, server: usize, shown: Option<&Leaf>, space_name: &str, top: f32, up: bool, bg: u32, cx: &mut Context<Self>) -> gpui::Div {
+    fn page_header(&self, server: usize, shown: Option<&Leaf>, space_name: &str, top: f32, up: bool, bg: u32, to: Back, cx: &mut Context<Self>) -> gpui::Div {
         let control = |d: gpui::Stateful<gpui::Div>| d.bg(rgb(racks::SURFACE_CONTROL)).border(px(1.)).border_color(rgb(racks::LINE_HAIRLINE));
         let back = control(div().id("page back").flex_none().w(px(HEADER_CONTROL)).h(px(HEADER_CONTROL)).rounded_full().flex().items_center().justify_center())
             .child(self.symbol("chevron.left", 17., racks::TEXT_PRIMARY))
-            .on_click(cx.listener(|this, _, _, cx| this.show(Route::Home, cx)));
+            .on_click(cx.listener(move |this, _, _, cx| this.go_back(to, cx)));
         // An agent's page names the agent over its space and harness, centred, as AgentHeader.swift does.
         let agent = shown.filter(|l| l.kind == "agent");
         // A tap on the title opens the panes list.
@@ -237,7 +277,24 @@ impl Phone {
             .child(self.menu_button(server, leaf, (PILL_INNER_W, PILL_INNER)))
     }
 
-    fn pane_pill(&self, server: usize, space: &str, pages: &[Leaf], page: usize, bottom: f32, cx: &mut Context<Self>) -> gpui::Div {
+    /// Where a header's Back goes.
+    fn go_back(&mut self, to: Back, cx: &mut Context<Self>) {
+        log::info!("wheel-ios: back to {to:?}");
+        match to {
+            Back::Home => self.show(Route::Home, cx),
+            Back::List => self.panes_open = false,
+            Back::Tray => {
+                self.tray_open = None;
+                self.report_view();
+                self.sync_plugins();
+                self.sync_agents();
+            }
+        }
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_arguments)] // one call site; each is a distinct input of the pill
+    fn pane_pill(&self, server: usize, space: &str, pages: &[Leaf], tray: &[Leaf], page: usize, bottom: f32, cx: &mut Context<Self>) -> gpui::Div {
         let mut items = div().h(px(PILL_H)).px(px(PILL_INSET)).rounded_full().bg(gpui::rgba(racks::FLOATING_CONTROL_RGBA)).border(px(1.)).border_color(rgb(racks::SURFACE_RAISED))
             .flex().flex_row().items_center().gap(px(PILL_ITEM_GAP));
         for (i, leaf) in pages.iter().enumerate() {
@@ -255,8 +312,40 @@ impl Phone {
             }
             items = items.child(item);
         }
-        div().absolute().left_0().right_0().bottom(px(bottom.max(0.) + PILL_BOTTOM - 20.)).flex().justify_center().child(items)
+        if !tray.is_empty() {
+            let (i, shown) = (pages.len(), page == pages.len());
+            let needs_you = tray.iter().any(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. })));
+            let space = space.to_owned();
+            items = items.child(
+                div().id("pill item tray").relative().w(px(PILL_ITEM_W)).h(px(PILL_ITEM_H)).rounded_full().flex().items_center().justify_center()
+                    .when(shown, |d| d.bg(rgb(racks::SURFACE_SELECTED)))
+                    .child(self.symbol("tray", PILL_SYMBOL, racks::TEXT_PRIMARY))
+                    .when(needs_you && !shown, |d| d.child(div().absolute().top(px(4.)).right(px(7.)).w(px(PILL_DOT)).h(px(PILL_DOT)).rounded_full().bg(rgb(racks::NEEDS_YOU))))
+                    .on_click(cx.listener(move |this, _, _, cx| this.show(Route::Space { server, space: space.clone(), page: i }, cx))),
+            );
+        }
+        // The + makes a pane beside the one on screen, else the first; off while wheeld does not answer.
+        let up = self.remotes.get(server).is_some_and(|r| r.up);
+        let beside = pages.get(page).or(pages.first()).map(|l| l.id.clone());
+        let agents = self.remotes.get(server).map(|r| r.agents.clone()).unwrap_or_default();
+        let plus = self
+            .native_menu(&format!("new:{server}:{}", beside.clone().unwrap_or_default()), "New pane", wheel_gpui_core::pane_menu::new_pane_entries(&agents), up && beside.is_some(), (PILL_H, PILL_H))
+            .rounded_full()
+            .bg(gpui::rgba(racks::FLOATING_CONTROL_RGBA))
+            .border(px(1.))
+            .border_color(rgb(racks::SURFACE_RAISED))
+            .when(!up, |d| d.opacity(0.4))
+            .child(self.symbol("plus", PILL_PLUS, racks::TEXT_PRIMARY));
+        div().absolute().left_0().right_0().bottom(px(bottom.max(0.) + PILL_BOTTOM - 20.)).flex().justify_center().items_center().gap(px(PILL_PLUS_GAP)).child(items).child(plus)
     }
+}
+
+/// Where a header's Back goes: home, out of the panes list, or from a backgrounded pane to the tray's list.
+#[derive(Clone, Copy, Debug)]
+pub enum Back {
+    Home,
+    List,
+    Tray,
 }
 
 trait WhenNot: Sized {

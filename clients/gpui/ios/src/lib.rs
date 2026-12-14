@@ -35,7 +35,8 @@ use std::time::Duration;
 /// behind its model pill and context ring; `agents` opens home's agents sheet.
 /// `WHEEL_IOS_MENU=info,panes` runs those ⋯ items (`pane_menu::run_item` ids: `info`, `panes`,
 /// `split-right`, `close`, `kind-terminal`, …) on the first page the app shows; one that ends a shell
-/// or an agent shows its confirmation.
+/// or an agent shows its confirmation; the pill's + items (`new-terminal`, `new-agent:<name>`, …) make a
+/// pane beside it, and `tray` or `tray:<pane>` shows the backgrounded panes' page, that pane open in it.
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
