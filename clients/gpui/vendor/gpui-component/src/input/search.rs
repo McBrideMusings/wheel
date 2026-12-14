@@ -10,7 +10,7 @@ use gpui::{
 use ropey::Rope;
 
 use crate::{
-    ActiveTheme, Disableable, IconName, Selectable, Sizable,
+    ActiveTheme, Disableable, Selectable, Sizable,
     actions::SelectUp,
     button::{Button, ButtonVariants},
     h_flex,
@@ -456,7 +456,7 @@ impl Render for SearchPanel {
                                             .xsmall()
                                             .compact()
                                             .ghost()
-                                            .icon(IconName::CaseSensitive)
+                                            .label("Aa")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.case_insensitive = !this.case_insensitive;
                                                 this.update_search_query(cx);
@@ -487,7 +487,7 @@ impl Render for SearchPanel {
                         Button::new("replace-mode")
                             .xsmall()
                             .ghost()
-                            .icon(IconName::Replace)
+                            .label("⇄")
                             .selected(self.replace_mode)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.replace_mode = !this.replace_mode;
@@ -503,7 +503,7 @@ impl Render for SearchPanel {
                         Button::new("prev")
                             .xsmall()
                             .ghost()
-                            .icon(IconName::ChevronLeft)
+                            .label("↑")
                             .disabled(!has_matches)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.prev(window, cx);
@@ -513,7 +513,7 @@ impl Render for SearchPanel {
                         Button::new("next")
                             .xsmall()
                             .ghost()
-                            .icon(IconName::ChevronRight)
+                            .label("↓")
                             .disabled(!has_matches)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.next(window, cx);
@@ -532,7 +532,7 @@ impl Render for SearchPanel {
                         Button::new("close")
                             .xsmall()
                             .ghost()
-                            .icon(IconName::Close)
+                            .label("✕")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.on_action_escape(&Escape, window, cx);
                             })),
