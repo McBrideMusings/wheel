@@ -6,6 +6,7 @@
 
 mod demo;
 mod plugin;
+mod symbols;
 
 use std::time::Duration;
 

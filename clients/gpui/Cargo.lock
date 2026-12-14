@@ -8553,6 +8553,7 @@ dependencies = [
  "usvg",
  "wheel-gpui-core",
  "wheel-luau",
+ "wheel-proto",
 ]
 
 [[package]]
