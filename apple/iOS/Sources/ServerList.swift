@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SwiftUI
 import WheelKit
+import WheelUI
 
 /// Every wheeld this phone is paired with, a `PhoneModel` and its connection each, and which one the
 /// phone shows. No wheeld knows another: the phone merges what each reports (ADR-0057).
