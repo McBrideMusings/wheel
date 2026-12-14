@@ -12,10 +12,18 @@ mkdir -p "$D"
 printf 'fn main() {\n    println!("hello");\n    println!("hello again");\n}\n' >"$D/main.rs"
 w space new --dir "$D" >/dev/null
 P="$(w space ls | jget spaces.0.root.id)"
-w pane kind "$P" files --file "$D/main.rs" >/dev/null
+w pane kind "$P" files --dir "$D" >/dev/null
 launch_app
 check "the app connects" wait_st '.connection == "connected"' 20
 F=".panes[\"$P\"].files"
+click() {
+  local f; f="$(st "$F.frames[\"$1\"] // empty | @tsv")"
+  [ -n "$f" ] || { fail "no frame for $1"; return; }
+  read -r x y fw fh <<<"$f"
+  app_post "/pane/click?x=$(echo "$x + $fw / 2" | bc -l)&y=$(echo "$y + $fh / 2" | bc -l)" >/dev/null
+}
+check "the row is drawn" wait_st "$F.frames[\"files-row:main.rs\"] != null" 20
+click files-row:main.rs
 check "the editor has the keyboard" wait_st "$F.open.editor_focused" 20
 app_key cmd+f >/dev/null
 sleep 1
