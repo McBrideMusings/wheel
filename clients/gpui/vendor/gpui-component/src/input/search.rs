@@ -5,7 +5,7 @@ use std::{ops::Range, rc::Rc};
 use gpui::{
     App, AppContext as _, Context, Empty, Entity, FocusHandle, Focusable, Half,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Render, Styled,
-    Subscription, Window, actions, canvas, div, prelude::FluentBuilder as _,
+    Subscription, Window, actions, canvas, div, prelude::FluentBuilder as _, px,
 };
 use ropey::Rope;
 
@@ -420,13 +420,18 @@ impl Render for SearchPanel {
             .on_action(cx.listener(Self::on_action_tab))
             .font_family(cx.theme().font_family.clone())
             .items_center()
-            .py_2()
-            .px_3()
-            .w_full()
+            .absolute()
+            .top_2()
+            .right_4()
+            .w(px(380.))
+            .max_w_full()
+            .py_1()
+            .px_2()
             .gap_1()
             .bg(cx.theme().popover)
-            .border_b_1()
-            .rounded(cx.theme().radius.half())
+            .border_1()
+            .rounded(cx.theme().radius)
+            .shadow_md()
             .border_color(cx.theme().border)
             .child(
                 h_flex()
