@@ -39,4 +39,9 @@ plan = json.loads(sys.argv[1])
 assert plan["links"] == {"demo": "repo/plugins/demo", "solo": "solo"}, plan
 assert plan["protect"] == ["/repo/plugins/demo/state/", "/repo/plugins/demo/*.log", "/repo/plugins/demo/**/*.log", "/solo/state/"], plan
 EOF
-echo "ok: linux-plugins stages tracked files, links by id and protects ignored state"
+if printf '[{"id": "demo", "scope": "machine", "dir": "%s", "error": "bad manifest"}]' "$T/machine/demo" |
+  python3 "$ROOT/tools/linux-plugins.py" "$T/stage/bad" x86_64-unknown-linux-gnu "$T/build.log" >/dev/null 2>"$T/bad.err"; then
+  fail "a plugin that does not load was staged"
+fi
+grep -q "demo does not load: bad manifest" "$T/bad.err" || fail "no reason given: $(cat "$T/bad.err")"
+echo "ok: linux-plugins stages tracked files, links by id, protects ignored state and refuses a broken plugin"
