@@ -36,22 +36,34 @@ const MAX_PIXELS: u64 = 40_000_000;
 /// After the device failed to start, how long until a render tries again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 
-/// The families the system font (`.SystemUIFont`, SF on Apple's platforms) draws in, the closest
-/// to SF first; the first one the machine has is used. macOS's own SF ("System Font") is left out: it is a
-/// variable font, and the text system draws only its default instance, with no bold.
-const SYSTEM_FONTS: &[&str] = &["SF Pro", "SF Pro Text", "Inter", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Helvetica Neue", "Arial"];
+/// The family the system font (`.SystemUIFont`) draws in. wheeld carries it, so every machine
+/// draws the same text whatever it has installed; static faces, because the text system draws a
+/// variable font only at its default instance.
+const SYSTEM_FONT: &str = "Inter";
 
-/// The machine's fonts, the system font set to the first of [`SYSTEM_FONTS`] it has. A family
-/// that is not installed would draw in whatever face is found first, with no bold.
-fn fonts() -> (Arc<gpui_wgpu::CosmicTextSystem>, String) {
+/// Every weight a page can name (200 to 900) and the italics, as SIL OFL faces from Inter 4.1.
+const SYSTEM_FONT_FACES: [&[u8]; 10] = [
+    include_bytes!("../../clients/gpui/vendor/inter/Inter-ExtraLight.ttf"),
+    include_bytes!("../../clients/gpui/vendor/inter/Inter-Light.ttf"),
+    include_bytes!("../../clients/gpui/vendor/inter/Inter-Regular.ttf"),
+    include_bytes!("../../clients/gpui/vendor/inter/Inter-Italic.ttf"),
+    include_bytes!("../../clients/gpui/vendor/inter/Inter-Medium.ttf"),
+    include_bytes!("../../clients/gpui/vendor/inter/Inter-SemiBold.ttf"),
+    include_bytes!("../../clients/gpui/vendor/inter/Inter-Bold.ttf"),
+    include_bytes!("../../clients/gpui/vendor/inter/Inter-BoldItalic.ttf"),
+    include_bytes!("../../clients/gpui/vendor/inter/Inter-ExtraBold.ttf"),
+    include_bytes!("../../clients/gpui/vendor/inter/Inter-Black.ttf"),
+];
+
+/// The text system: the carried system font, and the machine's own fonts for the characters it
+/// lacks (emoji, scripts Inter does not cover).
+fn fonts() -> Result<Arc<gpui_wgpu::CosmicTextSystem>, String> {
     use gpui::PlatformTextSystem as _;
-    let probe = gpui_wgpu::CosmicTextSystem::new(SYSTEM_FONTS[0]);
-    let installed = probe.all_font_names();
-    match SYSTEM_FONTS.iter().copied().find(|f| installed.iter().any(|i| i == f)) {
-        Some(found) if found == SYSTEM_FONTS[0] => (Arc::new(probe), found.to_owned()),
-        Some(found) => (Arc::new(gpui_wgpu::CosmicTextSystem::new(found)), found.to_owned()),
-        None => (Arc::new(probe), "none of the usual families; the first face found".to_owned()),
-    }
+    let fonts = gpui_wgpu::CosmicTextSystem::new(SYSTEM_FONT);
+    fonts
+        .add_fonts(SYSTEM_FONT_FACES.iter().map(|face| std::borrow::Cow::Borrowed(*face)).collect())
+        .map_err(|e| format!("loading the carried font {SYSTEM_FONT}: {e:#}"))?;
+    Ok(Arc::new(fonts))
 }
 
 /// Which device a picture is drawn for: its default size and scale, and the part of the screen
@@ -263,7 +275,7 @@ impl Headless {
 /// The render thread: makes the device on its first job, then draws every job it is sent.
 fn run(jobs: mpsc::Receiver<Job>, adapter: OffscreenAdapter) {
     // Loading the machine's fonts takes longer than drawing a page: once per thread.
-    let mut loaded: Option<(Arc<gpui_wgpu::CosmicTextSystem>, String)> = None;
+    let mut loaded: Option<Result<Arc<gpui_wgpu::CosmicTextSystem>, String>> = None;
     let mut kept: Option<Result<Kept, (String, Instant)>> = None;
     for job in jobs {
         if matches!(&kept, Some(Err((_, at))) if at.elapsed() >= RETRY_AFTER) {
@@ -274,9 +286,10 @@ fn run(jobs: mpsc::Receiver<Job>, adapter: OffscreenAdapter) {
             match made {
                 Ok(Ok(context)) => {
                     tracing::info!(adapter = %context.adapter_summary(), "render device ready");
-                    let (fonts, family) = loaded.get_or_insert_with(fonts).clone();
-                    tracing::info!(%family, "render system font");
-                    Ok(Kept { context: Arc::new(context), fonts, family })
+                    match loaded.get_or_insert_with(fonts).clone() {
+                        Ok(fonts) => Ok(Kept { context: Arc::new(context), fonts }),
+                        Err(e) => Err((e, Instant::now())),
+                    }
                 }
                 Ok(Err(e)) => Err((format!("{e:#}"), Instant::now())),
                 Err(panic) => Err((format!("starting the device panicked: {}", panic_text(&panic)), Instant::now())),
@@ -284,7 +297,7 @@ fn run(jobs: mpsc::Receiver<Job>, adapter: OffscreenAdapter) {
         });
         let result = match state {
             Ok(state) => {
-                let drawn = catch_unwind(AssertUnwindSafe(|| draw(&state.context, &state.fonts, &state.family, job.page, job.spec)));
+                let drawn = catch_unwind(AssertUnwindSafe(|| draw(&state.context, &state.fonts, job.page, job.spec)));
                 // After a panic or a lost device the next render starts on a new device.
                 if drawn.is_err() || state.context.device_lost() {
                     kept = None;
@@ -308,12 +321,10 @@ fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "no message".to_owned())
 }
 
-/// What the render thread keeps between renders: the device and the machine's fonts.
+/// What the render thread keeps between renders: the device and the fonts.
 struct Kept {
     context: Arc<WgpuContext>,
     fonts: Arc<gpui_wgpu::CosmicTextSystem>,
-    /// The family the system font draws in.
-    family: String,
 }
 
 const PANE: &str = "render";
@@ -430,7 +441,7 @@ fn picture(path: &str) -> wheel_plugin_view::Load {
 }
 
 /// Draws one page on `context`'s device. Runs on the render thread.
-fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, family: &str, page: Page, spec: Spec) -> Result<Drawn, String> {
+fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, page: Page, spec: Spec) -> Result<Drawn, String> {
     let started = Instant::now();
     let host = host(page)?;
     let scripted = started.elapsed();
@@ -483,7 +494,7 @@ fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, fa
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .map_err(|e| format!("encode the PNG: {e}"))?;
     tracing::debug!(scripted_ms = scripted.as_millis() as u64, opened_ms = opened.as_millis() as u64, laid_out_ms = laid_out.as_millis() as u64, captured_ms = captured.as_millis() as u64, encoded_ms = started.elapsed().as_millis() as u64, "render phases");
-    Ok(Drawn { png, width, height, renderer: format!("{}, system font {family}", context.adapter_summary()), took: started.elapsed() })
+    Ok(Drawn { png, width, height, renderer: format!("{}, system font {SYSTEM_FONT}", context.adapter_summary()), took: started.elapsed() })
 }
 
 /// A finished `pane_render`: the PNG kept for `GET /file`, and how it was drawn.
@@ -602,6 +613,22 @@ impl crate::server::AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_weight_a_page_names_draws_in_its_own_carried_face() {
+        use gpui::PlatformTextSystem as _;
+        let fonts = fonts().unwrap();
+        let mut faces: Vec<gpui::FontId> = [200., 300., 400., 500., 600., 700., 800., 900.]
+            .into_iter()
+            .map(|weight| fonts.font_id(&gpui::Font { weight: gpui::FontWeight(weight), ..gpui::font(SYSTEM_FONT) }).unwrap())
+            .collect();
+        let italic = fonts.font_id(&gpui::Font { style: gpui::FontStyle::Italic, ..gpui::font(SYSTEM_FONT) }).unwrap();
+        faces.push(italic);
+        let count = faces.len();
+        faces.sort_by_key(|id| id.0);
+        faces.dedup();
+        assert_eq!(faces.len(), count, "two weights fell back to one face");
+    }
 
     #[test]
     fn a_profile_fills_in_what_was_not_given() {
