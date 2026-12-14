@@ -70,6 +70,14 @@ check "a file shows an error" wait_st "$F.path_error | test(\"not a folder\")" 1
 eq "the root still did not move" "$(root)" "$START/other"
 app_key escape >/dev/null
 
+# The tree's divider is drawn; the tree button collapses the tree and brings it back.
+check "the divider is drawn" wait_st "$F.frames[\"files-divider\"] != null" 10
+click files-tree
+check "the button collapses the tree" wait_st "$F.tree_hidden == true and $F.frames[\"files-divider\"] == null" 10
+shot collapsed
+click files-tree
+check "the button brings the tree back" wait_st "$F.tree_hidden == false and $F.frames[\"files-divider\"] != null" 10
+
 # A pane opened without --browse has no path bar (wheeld's refusal is `pane_open_makes_a_files_pane_and_fs_set_root_moves_its_folder`).
 L="$(cd "$D" && w pane open "$N" down --dir .)"
 FL=".panes[\"$L\"].files"

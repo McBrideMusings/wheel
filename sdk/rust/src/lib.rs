@@ -150,6 +150,7 @@ pub fn stream_socket(name: &str) -> Option<std::path::PathBuf> {
 pub struct Backend {
     feeds: Vec<(String, FeedFn)>,
     actions: Vec<(String, ActionFn)>,
+    help: std::collections::BTreeMap<String, String>,
     streams: Vec<String>,
 }
 
@@ -176,6 +177,13 @@ impl Backend {
         Fut: Future<Output = Result<Value, ActionError>> + Send + 'static,
     {
         self.actions.push((name.to_string(), Arc::new(move |c| Box::pin(handler(c)))));
+        self
+    }
+
+    /// Say what action `name` does and what arguments it takes. An agent reads this text
+    /// (`wheel plugin describe`) before it calls the action.
+    pub fn describe(&mut self, name: &str, text: &str) -> &mut Self {
+        self.help.insert(name.to_string(), text.to_string());
         self
     }
 
@@ -214,6 +222,7 @@ impl Backend {
         let names = InitializeResult {
             feeds: self.feeds.iter().map(|(n, _)| n.clone()).collect(),
             actions: self.actions.iter().map(|(n, _)| n.clone()).collect(),
+            help: self.help.clone(),
             streams: self.streams.clone(),
         };
         let (main_loop, _) = MainLoop::new_server(|client| {

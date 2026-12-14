@@ -27,6 +27,9 @@ pub struct InitializeResult {
     pub feeds: Vec<String>,
     #[serde(default)]
     pub actions: Vec<String>,
+    /// What each action does and takes, by action name: the text an agent reads before calling it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub help: std::collections::BTreeMap<String, String>,
     /// The video streams it serves (ADR-0053), each on the unix socket `<name>.sock` in the folder
     /// `WHEEL_PLUGIN_STREAM_DIR` names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

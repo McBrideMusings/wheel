@@ -3551,6 +3551,25 @@ async fn handle(
                 }
             }
         }
+        ClientMsg::PluginHelp { req, plugin, space, pane, dir } => {
+            // The backend may have to start: the lookup runs in its own task, so the connection's
+            // other messages are not held.
+            let state = state.clone();
+            let out = out.clone();
+            tokio::spawn(async move {
+                let reply = match state.plugin_help(&plugin, space, pane, dir).await {
+                    Ok(help) => req.map(|req| ServerMsg::PluginHelp { req, help }),
+                    Err(message) => {
+                        tracing::warn!(%peer, %plugin, %message, "plugin help failed");
+                        Some(failed(req, message))
+                    }
+                };
+                if let Some(reply) = reply {
+                    let _ = out.send(reply).await;
+                }
+            });
+            None
+        }
         ClientMsg::FeedSubscribe {
             req,
             pane,
