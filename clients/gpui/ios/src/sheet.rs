@@ -3,7 +3,7 @@
 //! grabber, its header a round ✕ (or ‹ inside it) with the title centred and a rule under both.
 //! A tap on the dimmed screen closes it.
 use crate::app::Phone;
-use gpui::{AnyElement, Context, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb, rgba};
+use gpui::{AnyElement, Context, prelude::FluentBuilder as _, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb, rgba};
 use wheel_gpui_core::racks;
 
 /// The sheet's top corners, as Racks.Radius.sheet.
@@ -32,6 +32,8 @@ pub enum Sheet {
     Settings { key: String, open: Option<String> },
     /// Chat `key`'s model, folder and context use.
     Usage { key: String },
+    /// Home's eye: every agent of every server.
+    Agents,
 }
 
 /// How tall a sheet stands.
@@ -58,6 +60,7 @@ impl Phone {
             Sheet::Tool { key, row } => self.tool_sheet(key, *row, cx)?,
             Sheet::Settings { key, open } => self.settings_sheet(key, open.as_deref(), cx)?,
             Sheet::Usage { key } => self.usage_sheet(key)?,
+            Sheet::Agents => self.agents_sheet(cx),
         };
         let viewport = window.viewport_size();
         let h = height(detent, viewport.height.as_f32(), window.safe_area_insets().top.as_f32());
@@ -99,7 +102,9 @@ impl Phone {
                 }),
             )
         };
-        let header = div()
+        // A page with no title has the grabber alone above it.
+        let titled = !title.is_empty();
+        let header = titled.then(|| div()
             .relative()
             .flex_none()
             .mt(px(HEADER_TOP))
@@ -110,7 +115,7 @@ impl Phone {
             .border_b_1()
             .border_color(rgb(racks::LINE_SEPARATOR))
             .child(div().px(px(CLOSE + HEADER_SIDE)).truncate().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(div().absolute().left(px(HEADER_SIDE)).top(px((HEADER - CLOSE) / 2.)).child(lead));
+            .child(div().absolute().left(px(HEADER_SIDE)).top(px((HEADER - CLOSE) / 2.)).child(lead)));
         let panel = div()
             .id("sheet")
             .absolute()
@@ -127,7 +132,8 @@ impl Phone {
             // A tap inside the sheet stays in it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(div().absolute().top(px(GRABBER_TOP)).left_0().right_0().flex().justify_center().child(div().w(px(GRABBER_W)).h(px(GRABBER_H)).rounded_full().bg(rgb(racks::TEXT_TERTIARY))))
-            .child(header)
+            .children(header)
+            .when(!titled, |d| d.pt(px(GRABBER_TOP + GRABBER_H + 8.)))
             .child(div().id("sheet-body").flex_1().min_h_0().overflow_y_scroll().child(body));
         Some(div().absolute().inset_0().bg(rgba(racks::SCRIM_RGBA)).on_mouse_down(MouseButton::Left, close).child(panel))
     }
@@ -135,12 +141,14 @@ impl Phone {
     pub(crate) fn open_sheet(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
         log::info!("wheel-ios: sheet {sheet:?}");
         self.sheet = Some(sheet);
+        self.sync_agents();
         self.tick_while_sheet(cx);
     }
 
     pub(crate) fn close_sheet(&mut self) {
         if let Some(sheet) = self.sheet.take() {
             log::info!("wheel-ios: sheet closed {sheet:?}");
+            self.sync_agents();
         }
     }
 

@@ -55,12 +55,17 @@ pub struct PhoneChat {
 }
 
 impl Phone {
-    /// Every agent on the shown page and its neighbours is attached; an agent no longer near the
-    /// screen is detached.
+    /// Every agent on the shown page and its neighbours, and every agent the open agents sheet lists,
+    /// is attached; any other is detached.
     pub(crate) fn sync_agents(&mut self) {
         let mut near: HashSet<String> = HashSet::new();
+        // The agents sheet's tiles show each agent's last message, so while it is open every agent it lists is attached.
+        let mut wanted: Vec<(usize, String)> = if self.sheet == Some(crate::sheet::Sheet::Agents) { self.sheet_agents() } else { vec![] };
         if let Some((server, _, leaves)) = self.near_leaves() {
-            for agent in leaves.iter().filter(|l| l.kind == "agent").filter_map(|l| l.agent.clone()) {
+            wanted.extend(leaves.iter().filter(|l| l.kind == "agent").filter_map(|l| l.agent.clone()).map(|a| (server, a)));
+        }
+        {
+            for (server, agent) in wanted {
                 let key = plugin_key(server, &agent);
                 near.insert(key.clone());
                 if self.chats.contains_key(&key) || !self.remotes.get(server).is_some_and(|r| r.up) {

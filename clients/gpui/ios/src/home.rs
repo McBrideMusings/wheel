@@ -17,6 +17,11 @@ const BOTTOM_BUTTON: f32 = 56.;
 
 impl Phone {
     pub(crate) fn home(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        // A launch's agents sheet opens over home once a server has listed its spaces.
+        if self.start_sheet.as_deref() == Some("agents") && self.remotes.iter().any(|r| r.up && !r.layout.spaces.is_empty()) {
+            self.start_sheet = None;
+            self.open_sheet(crate::sheet::Sheet::Agents, cx);
+        }
         let safe = window.safe_area_insets();
         let mut list = div().id("home").flex().flex_col().size_full().overflow_y_scroll().px(px(LIST_SIDE)).pt(safe.top).pb(safe.bottom + px(BOTTOM_BUTTON + 24.));
         if self.remotes.is_empty() {
@@ -139,7 +144,10 @@ impl Phone {
             div().id(id).w(px(BOTTOM_BUTTON)).h(px(BOTTOM_BUTTON)).flex_none().rounded_full().bg(rgb(racks::SURFACE_BAR)).border(px(1.)).border_color(rgb(racks::LINE_HAIRLINE)).flex().items_center().justify_center().child(symbol)
         };
         // The dot sits over the button, outside it, so the button's border never crosses it.
-        let mut eye = div().relative().flex_none().child(round("agents", self.symbol("eye", 20., racks::TEXT_PRIMARY)));
+        let mut eye = div().relative().flex_none().child(round("agents", self.symbol("eye", 20., racks::TEXT_PRIMARY)).on_click(cx.listener(|this, _, _, cx| {
+            this.open_sheet(crate::sheet::Sheet::Agents, cx);
+            cx.notify();
+        })));
         if needs_you {
             eye = eye.child(div().absolute().right(px(4.)).top(px(4.)).w(px(10.)).h(px(10.)).rounded_full().bg(rgb(racks::NEEDS_YOU)));
         }
