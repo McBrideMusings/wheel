@@ -5083,6 +5083,9 @@ pub struct HostAccess {
     /// the id when it is empty.
     #[serde(default)]
     pub color: String,
+    /// The icon of the server's mark: the `server.icon` setting, empty for the platform's own glyph.
+    #[serde(default)]
+    pub icon: String,
     /// `<os>_<arch>` in Go's words, such as `darwin_arm64` or `linux_amd64`.
     #[serde(default)]
     pub platform: String,

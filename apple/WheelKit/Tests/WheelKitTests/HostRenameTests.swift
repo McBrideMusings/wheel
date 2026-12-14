@@ -19,4 +19,16 @@ struct HostRenameTests {
         #expect(cleared.host.name == nil)
         #expect(host.renamed(by: [], seen: first.seen).host == host)
     }
+
+    /// A changed `server.icon` takes the icon, and one cleared leaves nil, the platform's own glyph.
+    @Test func aChangedServerIconChangesTheHostsIcon() {
+        func icons(_ value: String) -> [SettingInfo] {
+            list(name: "studio-mac") + [SettingInfo(key: "server.icon", value: value, origin: .machine, default: "", help: "")]
+        }
+        let host = HostAccess(exe: "", id: "s1", name: "studio-mac", color: "teal", folders: [])
+        let first = host.renamed(by: icons(""), seen: nil)
+        let set = host.renamed(by: icons("rack"), seen: first.seen)
+        #expect(set.host.icon == "rack")
+        #expect(set.host.renamed(by: icons(""), seen: set.seen).host.icon == nil)
+    }
 }

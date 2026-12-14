@@ -482,6 +482,9 @@ pub(crate) const SERVER_NAME: &str = "server.name";
 /// The key holding the system colour of the server's mark; empty means one picked by its id.
 pub(crate) const SERVER_COLOR: &str = "server.color";
 
+/// The key holding the icon of the server's mark; empty means the platform's own glyph.
+pub(crate) const SERVER_ICON: &str = "server.icon";
+
 /// The key naming the Loki push endpoint the daemon ships its log lines to.
 pub(crate) const LOGS_PUSH_URL: &str = "logs.push_url";
 
@@ -529,7 +532,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 85] = [
+const KEYS: [Key; 86] = [
     Key {
         id: TAILNET_ENABLED,
         accepts: Accepts::Bool,
@@ -649,6 +652,12 @@ const KEYS: [Key; 85] = [
         accepts: Accepts::Choice(&crate::identity::COLOR_SETTING),
         default: "",
         help: "The macOS system colour of this server's mark in every paired client (red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray); empty picks one from the server's id. Read from this machine's file only.",
+    },
+    Key {
+        id: SERVER_ICON,
+        accepts: Accepts::Choice(&crate::identity::ICON_SETTING),
+        default: "",
+        help: "The icon of this server's mark in every paired client (laptop, rack, desktop, tower, cloud, globe, house, bolt); empty shows the glyph of the server's platform. Read from this machine's file only.",
     },
     Key {
         id: STATUS_DOTS,
