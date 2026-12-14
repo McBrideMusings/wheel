@@ -49,12 +49,14 @@ pub struct Paint {
     pub blink_on: bool,
     /// Text an input method is composing, drawn at the cursor.
     pub marked: Option<String>,
+    /// The background's corners: a screen drawn as a rounded card rounds its own fill.
+    pub corner: f32,
 }
 
 /// Paints `frame` into `bounds` and returns the cursor's cell, where an input method's window goes.
 pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Window, cx: &mut App) -> Bounds<Pixels> {
     let (cw, ch) = (px(p.cell.width as f32), px(p.cell.height as f32));
-    window.paint_quad(fill(bounds, rgb_hsla(frame.background)));
+    window.paint_quad(fill(bounds, rgb_hsla(frame.background)).corner_radii(px(p.corner)));
     let x0 = bounds.origin.x + px(PADDING_X as f32);
     let y0 = bounds.origin.y + px(PADDING_Y as f32);
     let face = |bold: bool, italic: bool| Font {

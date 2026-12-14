@@ -262,11 +262,11 @@ impl Phone {
             .flex().flex_row().items_center().gap(px(GAP_SMALL))
             .child(back)
             .child(title)
-            .children(shown.map(|leaf| self.header_pill(server, leaf)))
+            .children(shown.map(|leaf| self.header_pill(server, leaf, cx)))
     }
 
-    /// The header's right pill: the overview (with the overview slice) and the page's ⋯.
-    fn header_pill(&self, server: usize, leaf: &Leaf) -> gpui::Div {
+    /// The header's right pill: the session overview and the page's ⋯.
+    fn header_pill(&self, server: usize, leaf: &Leaf, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .flex_none()
             .h(px(HEADER_CONTROL))
@@ -278,7 +278,13 @@ impl Phone {
             .bg(rgb(racks::SURFACE_CONTROL))
             .border(px(1.))
             .border_color(rgb(racks::LINE_HAIRLINE))
-            .child(div().w(px(PILL_INNER_W)).h(px(PILL_INNER)).flex().items_center().justify_center().opacity(0.4).child(self.symbol("square.on.square", 15., racks::TEXT_PRIMARY)))
+            .child(
+                div().id("overview button").w(px(PILL_INNER_W)).h(px(PILL_INNER)).flex().items_center().justify_center().child(self.symbol("square.on.square", 15., racks::TEXT_PRIMARY)).on_click(cx.listener(|this, _, _, cx| {
+                    if let Route::Space { server, space, .. } = this.route.clone() {
+                        this.open_overview(server, &space, cx);
+                    }
+                })),
+            )
             .child(self.menu_button(server, leaf, (PILL_INNER_W, PILL_INNER)))
     }
 

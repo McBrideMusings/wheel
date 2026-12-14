@@ -380,7 +380,7 @@ impl Phone {
 
     /// Row `ix` of the chat `key`, as the Mac's `row_of` lays it out: on its own, as the first row
     /// of a work line, and with the edits card under the last line of a turn.
-    fn agent_row(&mut self, key: &str, ix: usize, cx: &mut Context<Self>) -> gpui::Div {
+    pub(crate) fn agent_row(&mut self, key: &str, ix: usize, cx: &mut Context<Self>) -> gpui::Div {
         // A reply's markdown is parsed once per text it holds.
         if let Some(chat) = self.chats.get_mut(key)
             && let Some(row) = chat.transcript.rows.get(ix)

@@ -73,6 +73,7 @@ impl Phone {
         match kind {
             "menu" => self.run_item(server, &pane, &picked.id, window, cx),
             "new" => self.new_pane(server, &pane, &picked.id),
+            "session" | "server" => self.overview_picked(kind, server, &picked.id, cx),
             // A confirmed close or kind change, or the browser's address.
             "confirm" if picked.id != "cancel" => self.ask(server, &pane, &picked.id, picked.text.as_deref()),
             _ => {}
@@ -88,6 +89,12 @@ impl Phone {
         let ends = pane_menu::ends_text(&leaf);
         match id {
             "panes" => self.panes_open = true,
+            // A check's hook: `overview` opens the session overview over the pane's space.
+            "overview" => {
+                if let Some(space) = self.remotes.get(server).and_then(|r| r.layout.spaces.iter().find(|s| s.all().any(|l| l.id == pane))).map(|s| s.id.clone()) {
+                    self.open_overview(server, &space, cx);
+                }
+            }
             new if new.starts_with("new-") => self.new_pane(server, pane, new),
             // Checks' hooks on an empty pane: `folder` or `folder:<path>` opens the folder sheet (browsed
             // into that folder), `pick:<query>` types into the picker's field.

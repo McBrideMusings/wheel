@@ -515,7 +515,7 @@ impl Client {
         let input_pane = id.clone();
         let selection_colour = selection;
         let paint = canvas(|_, _, _| (), move |bounds, (), window, cx| {
-            let look = wheel_views::terminal::Paint { family: fam.clone(), points, cell, selection: selection_colour, focused, blink_on, marked: marked.clone() };
+            let look = wheel_views::terminal::Paint { family: fam.clone(), points, cell, selection: selection_colour, focused, blink_on, marked: marked.clone(), corner: 0. };
             let cursor_bounds = wheel_views::terminal::paint(bounds, &frame, &look, window, cx);
             if focused {
                 window.handle_input(&handle, TermInput { client: weak.clone(), pane: input_pane.clone(), cursor: cursor_bounds }, cx);

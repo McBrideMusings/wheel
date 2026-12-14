@@ -55,7 +55,8 @@ impl Phone {
     /// A model for each terminal on the shown page and its neighbours, sized to the page; the
     /// grid goes to wheeld; a term no longer near the screen is detached.
     pub(crate) fn sync_terms(&mut self, window: &Window) {
-        let dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+        // The overview is dark whatever the system's appearance, as the SwiftUI app's is.
+        let dark = self.overview.is_some() || matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
         let mut near: HashSet<String> = HashSet::new();
         let mut out: Vec<(usize, wheel_proto::ClientMsg)> = vec![];
         if let Some((server, space, leaves)) = self.near_leaves() {
@@ -111,6 +112,11 @@ impl Phone {
 
     /// The shown page and its neighbours' panes, with their server and space.
     pub(crate) fn near_leaves(&self) -> Option<(usize, String, Vec<wheel_gpui_core::layout::Leaf>)> {
+        // The overview previews every pane of the space it shows, in place of the pages.
+        if let Some(o) = &self.overview {
+            let space = self.remotes.get(o.server)?.space(&o.space)?;
+            return Some((o.server, o.space.clone(), Phone::pages(space)));
+        }
         let crate::app::Route::Space { server, space, page } = &self.route else { return None };
         let space_now = self.remotes.get(*server)?.space(space)?;
         let near = (page.saturating_sub(1)..*page + 2).filter_map(|i| self.page_leaf(space_now, i)).collect();
@@ -137,13 +143,38 @@ impl Phone {
         let key = term.map(|t| term_key(server, t));
         let (w, h) = self.term_area(window);
         let focused = shown && self.term_focus.is_focused(window);
+        let dark = self.term_dark(key.as_deref(), window);
+        let screen = self.term_screen(server, key.clone(), focused, w, h, 0., window, cx);
+        let scroll_key = key.clone();
+        let screen = screen
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                window.focus(&this.term_focus, cx);
+                cx.notify();
+            }))
+            .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, _, cx| {
+                if let Some(key) = &scroll_key {
+                    this.term_scroll(key, e);
+                    cx.notify();
+                }
+            }));
+        div().w(px(w)).flex().flex_col().child(screen).child(self.key_bar(key, dark, cx))
+    }
+
+    /// Whether term `key` draws dark: as it was styled, else as the system's appearance.
+    fn term_dark(&self, key: Option<&str>, window: &Window) -> bool {
+        key.and_then(|k| self.terms.get(k)).map_or_else(|| matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark), |t| t.dark)
+    }
+
+    /// Term `key`'s screen, `w` by `h` points: its frame as the model holds it, and a word while it attaches.
+    #[allow(clippy::too_many_arguments)] // each is a distinct input of the screen
+    pub(crate) fn term_screen(&mut self, server: usize, key: Option<String>, focused: bool, w: f32, h: f32, corner: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let attached = key.as_ref().and_then(|k| self.terms.get(k)).is_some_and(|t| t.model.replayed());
         let held = key.as_ref().and_then(|k| self.terms.get(k)).map(|t| (t.look.clone(), t.dark));
         let (look, dark) = held.unwrap_or_else(|| (Look::default(), matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)));
         let frame = key.as_ref().and_then(|k| self.terms.get_mut(k)).and_then(|t| t.model.frame().ok().map(|f| (f, t.cell)));
-        let mut screen = div().id("term screen").relative().w(px(w)).h(px(h)).overflow_hidden().bg(rgb_hsla(look.palette(dark).background));
+        let mut screen = div().id("term screen").relative().w(px(w)).h(px(h)).overflow_hidden().rounded(px(corner)).bg(rgb_hsla(look.palette(dark).background));
         if let Some((frame, cell)) = frame {
-            let paint = Paint { family: family(&look), points: look.font_size as f32, cell, selection: look.palette(dark).selection, focused, blink_on: true, marked: None };
+            let paint = Paint { family: family(&look), points: look.font_size as f32, cell, selection: look.palette(dark).selection, focused, blink_on: true, marked: None, corner };
             let (handle, weak, input_key) = (self.term_focus.clone(), cx.entity().downgrade(), key.clone().unwrap_or_default());
             screen = screen.child(
                 canvas(|_, _, _| (), move |bounds, (), window, cx| {
@@ -160,19 +191,7 @@ impl Phone {
             screen = screen.child(div().absolute().inset_0().flex().items_center().justify_center()
                 .child(div().px(px(14.)).py(px(10.)).rounded(px(8.)).bg(rgb(racks::SURFACE_RAISED)).text_color(rgb(racks::TEXT_SECONDARY)).child(words)));
         }
-        let scroll_key = key.clone();
-        let screen = screen
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                window.focus(&this.term_focus, cx);
-                cx.notify();
-            }))
-            .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, _, cx| {
-                if let Some(key) = &scroll_key {
-                    this.term_scroll(key, e);
-                    cx.notify();
-                }
-            }));
-        div().w(px(w)).flex().flex_col().child(screen).child(self.key_bar(key, dark, cx))
+        screen
     }
 
     /// The launch's `WHEEL_IOS_TYPE`, once the shown terminal has its screen: the page takes the

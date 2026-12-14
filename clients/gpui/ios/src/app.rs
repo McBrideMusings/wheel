@@ -142,6 +142,8 @@ pub struct Phone {
     pub folders: crate::folder::Folders,
     /// The menu items a launch runs on the first page it shows (`WHEEL_IOS_MENU`), a check's hook.
     pub start_menu: Vec<String>,
+    /// The session overview, over the pages, while it is open.
+    pub overview: Option<crate::overview::Overview>,
 }
 
 impl Phone {
@@ -469,6 +471,7 @@ impl Render for Phone {
             pair.clone().into_any_element()
         } else {
             match self.route.clone() {
+                _ if self.overview.is_some() => self.overview_screen(window, cx).into_any_element(),
                 Route::Home => self.home(window, cx).into_any_element(),
                 Route::Space { server, space, page } => self.space_screen(server, &space, page, window, cx).into_any_element(),
             }
@@ -565,6 +568,7 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 pickers: Default::default(),
                 picker_reqs: Default::default(),
                 folders: Default::default(),
+                overview: None,
                 start_menu: std::env::var("WHEEL_IOS_MENU").ok().map(|s| s.split(',').map(str::to_owned).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             };
             // What the person picks in a UIKit menu or alert comes back here.
