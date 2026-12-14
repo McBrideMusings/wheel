@@ -1,10 +1,13 @@
 //! Home: every kept server, its sessions and each session's spaces in a rounded card, a row per
 //! space with its focused pane's tile, an orange dot while a pane needs the person and `•••` while
-//! an agent works. A row opens its space. Drawn as `apple/iOS/Sources/HomeView.swift` draws it.
-use crate::app::{Phone, Route};
+//! an agent works. A row opens its space; holding a finger on it opens its menu. Drawn as `apple/iOS/Sources/HomeView.swift` draws it.
+use crate::{
+    app::{Phone, Route},
+    native,
+};
 use gpui::{AppContext as _, Context, FontWeight, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb};
-use wheel_gpui_core::{header, layout::Space, racks};
-use wheel_proto::PaneStatus;
+use wheel_gpui_core::{header, layout::Space, pane_menu, racks};
+use wheel_proto::{ClientMsg, PaneStatus};
 
 /// Racks.Space, HANDOFF.md §3.
 const LIST_SIDE: f32 = 16.;
@@ -109,7 +112,11 @@ impl Phone {
             tile = tile.child(div().absolute().right(px(-3.)).top(px(-3.)).w(px(11.)).h(px(11.)).rounded_full().bg(rgb(racks::NEEDS_YOU)).border(px(1.5)).border_color(rgb(racks::SURFACE_CARD)));
         }
         let id = space.id.clone();
-        div().id(format!("space {}", space.id)).flex().flex_row().items_center().gap(px(GAP_LARGE)).px(px(LIST_SIDE)).min_h(px(HOME_ROW + 10.))
+        let remote = &self.remotes[server];
+        let others: Vec<(String, String)> = remote.layout.sessions.iter().filter(|s| !s.spaces.contains(&space.id)).map(|s| (s.id.clone(), s.name.clone())).collect();
+        let menu = self.context_menu(&format!("space:{server}:{}", space.id), &space.name, pane_menu::space_entries(&others, remote.up));
+        div().id(format!("space {}", space.id)).relative().flex().flex_row().items_center().gap(px(GAP_LARGE)).px(px(LIST_SIDE)).min_h(px(HOME_ROW + 10.))
+            .child(menu)
             .child(tile)
             .child(div().flex_1().text_size(px(racks::size::ROW_TITLE)).text_color(rgb(racks::TEXT_PRIMARY)).truncate().child(space.name.clone()))
             .child(div().when_some_opacity(!working, 0.).child(self.symbol("ellipsis", 15., racks::TEXT_TERTIARY)))
@@ -118,6 +125,55 @@ impl Phone {
                 log::info!("wheel-ios: home: open {id}");
                 this.show(Route::Space { server, space: id.clone(), page: 0 }, cx);
             }))
+    }
+
+    /// A pick from space `space`'s long-press menu: rename asks for the name, close asks first while
+    /// an agent works, the rest go to wheeld.
+    pub(crate) fn space_action(&mut self, server: usize, space: &str, id: &str) {
+        log::info!("wheel-ios: home: {id} on {space}");
+        let Some(s) = self.remotes.get(server).and_then(|r| r.space(space)) else { return };
+        match id {
+            "rename" => native::alert(&format!("rename-space:{server}:{space}"), "Rename space", "", false, Some(native::Field { placeholder: "Name", text: &s.name, url: false }), &[
+                native::AlertButton { id: "cancel", title: "Cancel", style: 1 },
+                native::AlertButton { id: "rename", title: "Rename", style: 0 },
+            ]),
+            "close" => match pane_menu::close_space_question(s) {
+                Some(question) => native::alert(&format!("close-space:{server}:{space}"), &question, "", true, None, &[
+                    native::AlertButton { id: "close", title: "Close Space", style: 2 },
+                    native::AlertButton { id: "cancel", title: "Cancel", style: 1 },
+                ]),
+                None => self.space_op(server, space, "close", None),
+            },
+            other => self.space_op(server, space, other, None),
+        }
+    }
+
+    /// Ask wheeld to change space `space`; a refusal shows as an alert.
+    pub(crate) fn space_op(&mut self, server: usize, space: &str, op: &str, text: Option<&str>) {
+        let req = self.req();
+        let space = space.to_owned();
+        let message = match op.split_once(':') {
+            Some(("move", session)) => ClientMsg::SessionMove { req: Some(req), space, session: session.to_owned(), index: None },
+            _ => match op {
+                "rename" => {
+                    let Some(name) = text.map(str::trim).filter(|n| !n.is_empty()) else { return };
+                    ClientMsg::SpaceRename { req: Some(req), space, name: name.to_owned() }
+                }
+                "close" => ClientMsg::SpaceClose { req: Some(req), id: space, if_empty: false },
+                // A new pane beside the space's first, shown once it is made.
+                "new-pane" => {
+                    let Some(pane) = self.remotes.get(server).and_then(|r| r.space(&space)).and_then(|s| Phone::pages(s).first().map(|l| l.id.clone())) else { return };
+                    self.made.insert(req, (server, crate::pane_menu::Then::Show));
+                    ClientMsg::PaneSplit { req: Some(req), pane, dir: Some(wheel_proto::Dir::Right), focus: false, site: None }
+                }
+                _ => return,
+            },
+        };
+        log::info!("wheel-ios: home: {op} sent");
+        self.menu_reqs.insert(req);
+        if let Some(remote) = self.remotes.get(server) {
+            remote.send(&message);
+        }
     }
 
     /// A new space in `session`, in the folder of the shown space's first pane, opened once wheeld makes it.

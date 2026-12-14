@@ -140,6 +140,30 @@ pub(crate) fn capitalized(name: &str) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+/// A space row's long-press menu on the phone: rename, a new pane, a move to another session
+/// (`move:<session>`), and close. `others` are the sessions it can move to, as (id, name); every
+/// entry is off while its server does not answer.
+pub fn space_entries(others: &[(String, String)], up: bool) -> Vec<Entry> {
+    let moves = if others.is_empty() { vec![Entry::action("", "No other session", "").enabled(false)] } else { others.iter().map(|(id, name)| Entry::action(&format!("move:{id}"), name, "")).collect() };
+    let entries = vec![
+        Entry::action("rename", "Rename", "pencil"),
+        Entry::action("new-pane", "New pane", "plus.square.on.square"),
+        Entry::submenu("move", "Move to session\u{2026}", "arrow.left.arrow.right", moves),
+        Entry::group(vec![Entry::action("close", "Close space", "xmark").destructive()]),
+    ];
+    if up { entries } else { entries.into_iter().map(|e| e.enabled(false)).collect() }
+}
+
+/// What closing `space` asks first, while any of its agents works; none when it closes at once.
+pub fn close_space_question(space: &crate::layout::Space) -> Option<String> {
+    let working = space.all().filter(|l| matches!(l.status, Some(wheel_proto::PaneStatus::Working { .. }))).count();
+    match working {
+        0 => None,
+        1 => Some(format!("Close {}? 1 agent is working. Closing ends it and every terminal in it.", space.name)),
+        n => Some(format!("Close {}? {n} agents are working. Closing ends them and every terminal in it.", space.name)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +206,28 @@ mod tests {
         let menu = new_pane_entries(&[agent("claude", true), agent("codex", false)]);
         assert_eq!(ids(&menu), ["new-agent:claude", "new-terminal", "new-browser", "new-empty"]);
         assert_eq!(menu[0].title, "Claude");
+    }
+
+    #[test]
+    fn a_space_menu_moves_only_to_other_sessions_and_is_off_while_offline() {
+        let others = vec![("e2".to_owned(), "Side".to_owned())];
+        let on = space_entries(&others, true);
+        assert_eq!(ids(&on), ["rename", "new-pane", "move", "close"]);
+        assert_eq!(on[2].children.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["move:e2"]);
+        assert!(on[3].children[0].destructive);
+        let none = space_entries(&[], true);
+        assert!(!none[2].children[0].enabled);
+        assert!(space_entries(&others, false).iter().all(|e| !e.enabled));
+    }
+
+    #[test]
+    fn closing_a_space_asks_only_while_an_agent_works() {
+        let idle = leaf("agent", None);
+        let mut space = crate::layout::Space { id: "s1".into(), name: "wheel".into(), dirs: Default::default(), root: crate::layout::Tree::Pane(idle), status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false, muted: false };
+        assert_eq!(close_space_question(&space), None);
+        let mut working = leaf("agent", None);
+        working.status = Some(wheel_proto::PaneStatus::Working { progress: None });
+        space.root = crate::layout::Tree::Pane(working);
+        assert_eq!(close_space_question(&space).as_deref(), Some("Close wheel? 1 agent is working. Closing ends it and every terminal in it."));
     }
 }

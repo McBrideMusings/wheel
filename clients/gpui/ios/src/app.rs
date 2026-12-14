@@ -581,6 +581,17 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 }
             })
             .detach();
+            // A check's hook: `WHEEL_IOS_HOLD=x,y[,item]` asks the long-press menus' delegate what a hold there opens, and picks `item`.
+            let hold = std::env::var("WHEEL_IOS_HOLD").unwrap_or_default();
+            let mut parts = hold.split(',').map(str::trim);
+            if let (Some(Ok(x)), Some(Ok(y))) = (parts.next().map(str::parse::<f64>), parts.next().map(str::parse::<f64>)) {
+                let item = parts.next().map(str::to_owned);
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_secs(6)).await;
+                    crate::native::probe_hold(x, y, item.as_deref());
+                })
+                .detach();
+            }
             for (id, label, endpoint) in found {
                 phone.add_remote(id, label, endpoint, cx);
             }

@@ -42,7 +42,8 @@ use std::time::Duration;
 /// or an agent shows its confirmation; the pill's + items (`new-terminal`, `new-agent:<name>`, …) make a
 /// pane beside it, and `tray` or `tray:<pane>` shows the backgrounded panes' page, that pane open in it;
 /// on an empty pane `pick:<query>` types into its picker and `folder` or `folder:<path>` opens its folder sheet;
-/// `overview` opens the session overview.
+/// `overview` opens the session overview. `WHEEL_IOS_HOLD=x,y[,item]` logs what a long press at that
+/// point opens and picks `item` from it (`native::probe_hold`).
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }

@@ -74,6 +74,9 @@ impl Phone {
             "menu" => self.run_item(server, &pane, &picked.id, window, cx),
             "new" => self.new_pane(server, &pane, &picked.id),
             "session" | "server" => self.overview_picked(kind, server, &picked.id, cx),
+            "space" => self.space_action(server, &pane, &picked.id),
+            "rename-space" if picked.id == "rename" => self.space_op(server, &pane, "rename", picked.text.as_deref()),
+            "close-space" if picked.id == "close" => self.space_op(server, &pane, "close", None),
             // A confirmed close or kind change, or the browser's address.
             "confirm" if picked.id != "cancel" => self.ask(server, &pane, &picked.id, picked.text.as_deref()),
             _ => {}
@@ -129,7 +132,7 @@ impl Phone {
                 self.open_sheet(Sheet::PaneInfo { server, pane: pane.to_owned() }, cx);
             }
             "close" if pane_menu::ends_something(&leaf) => native::alert(&confirm, "Close this pane?", ends, true, None, &[AlertButton { id: "close", title: "Close Pane", style: 2 }, AlertButton { id: "cancel", title: "Cancel", style: 1 }]),
-            "kind-browser" => native::alert(&confirm, "Open a page", "", false, Some("Address"), &[AlertButton { id: "kind-browser", title: "Open", style: 0 }, AlertButton { id: "cancel", title: "Cancel", style: 1 }]),
+            "kind-browser" => native::alert(&confirm, "Open a page", "", false, Some(native::Field { placeholder: "Address", text: "", url: true }), &[AlertButton { id: "kind-browser", title: "Open", style: 0 }, AlertButton { id: "cancel", title: "Cancel", style: 1 }]),
             kind if kind.starts_with("kind-") && pane_menu::ends_something(&leaf) => {
                 native::alert(&confirm, "Change this pane?", ends, true, None, &[AlertButton { id: kind, title: "Change Kind", style: 2 }, AlertButton { id: "cancel", title: "Cancel", style: 1 }]);
             }
@@ -245,6 +248,23 @@ impl Phone {
                     .inset_0(),
                 )
             })
+    }
+
+    /// What lays long-press menu `key` (`entries`) over the element it is a child of; holding a
+    /// finger there opens it, while taps and pans still reach the element.
+    pub(crate) fn context_menu(&self, key: &str, label: &str, entries: Vec<Entry>) -> impl gpui::IntoElement + use<> {
+        let live = self.sheet.is_none();
+        if live {
+            native::set_context_menu(key, label, entries);
+        }
+        let key = key.to_owned();
+        gpui::canvas(|_, _, _| (), move |bounds, _, _, _| {
+            if live {
+                native::place(&key, bounds.origin.x.as_f32(), bounds.origin.y.as_f32(), bounds.size.width.as_f32(), bounds.size.height.as_f32());
+            }
+        })
+        .absolute()
+        .inset_0()
     }
 
     /// Pane info: each field's label, value (mono, selectable) and hint, with a copy button.

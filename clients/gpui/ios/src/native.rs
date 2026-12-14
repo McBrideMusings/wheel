@@ -1,11 +1,14 @@
 //! UIKit's own menus and alerts, for the controls SwiftUI draws with them (`Menu`,
 //! `confirmationDialog`, `alert` with a text field). A menu lives on a transparent UIButton laid
 //! over the GPUI element that shows it, so a finger's tap opens the real UIMenu where the element
-//! is; an alert is a UIAlertController over the window. What the person picks comes back to the
-//! app as a `Picked` on the channel `start` returns.
+//! is; a long-press menu (`contextMenu`) is a UIContextMenuInteraction on the window that finds the
+//! element under the finger among the frames paint laid, so taps and pans still reach GPUI; an
+//! alert is a UIAlertController over the window. What the person picks comes back to the app as a
+//! `Picked` on the channel `start` returns.
 use block::ConcreteBlock;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use objc::runtime::{BOOL, NO, Object, YES};
+use objc::declare::ClassDecl;
+use objc::runtime::{BOOL, Class, NO, Object, Sel, YES};
 use objc::{class, msg_send, sel, sel_impl};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -36,6 +39,24 @@ struct Model {
     label: String,
     entries: Vec<Entry>,
     frame: Option<CGRect>,
+    /// Opened by a long press on the element (the interaction), not by a tap on a button.
+    context: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+struct CGPoint {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct UIEdgeInsets {
+    top: f64,
+    left: f64,
+    bottom: f64,
+    right: f64,
 }
 
 /// One menu's UIButton and what was last applied to it.
@@ -51,7 +72,8 @@ struct Alert {
     title: String,
     message: String,
     sheet: bool,
-    field: Option<String>,
+    /// The field's placeholder, its starting text, and whether it takes a URL.
+    field: Option<(String, String, bool)>,
     buttons: Vec<(String, String, isize)>,
 }
 
@@ -62,6 +84,8 @@ struct State {
     buttons: HashMap<String, Button>,
     alerts: Vec<Alert>,
     scheduled: bool,
+    /// The window's context-menu delegate, kept alive here as the interaction holds it weakly.
+    context_delegate: Option<*mut Object>,
 }
 
 thread_local! {
@@ -87,8 +111,11 @@ extern "C" fn apply(_: *mut std::ffi::c_void) {
     let alerts = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.scheduled = false;
-        let State { menus, buttons, .. } = &mut *s;
-        for (key, model) in menus.iter() {
+        let State { menus, buttons, context_delegate, .. } = &mut *s;
+        if context_delegate.is_none() && menus.values().any(|m| m.context) {
+            *context_delegate = install_context_menus();
+        }
+        for (key, model) in menus.iter().filter(|(_, m)| !m.context) {
             let button = buttons.entry(key.clone()).or_insert_with(|| unsafe {
                 let view: *mut Object = msg_send![class!(UIButton), buttonWithType: 0isize];
                 let _: *mut Object = msg_send![view, retain];
@@ -212,11 +239,20 @@ fn element(key: &str, e: &Entry) -> *mut Object {
     }
 }
 
-/// Give menu `key` its entries for this frame.
+/// Give menu `key` its entries for this frame: a tap on its element opens it.
 pub fn set_menu(key: &str, label: &str, entries: Vec<Entry>) {
+    describe(key, label, entries, false);
+}
+
+/// Give long-press menu `key` its entries for this frame: holding a finger on its element opens it.
+pub fn set_context_menu(key: &str, label: &str, entries: Vec<Entry>) {
+    describe(key, label, entries, true);
+}
+
+fn describe(key: &str, label: &str, entries: Vec<Entry>, context: bool) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let model = s.menus.entry(key.to_owned()).or_insert_with(|| Model { label: label.to_owned(), entries: vec![], frame: None });
+        let model = s.menus.entry(key.to_owned()).or_insert_with(|| Model { label: label.to_owned(), entries: vec![], frame: None, context });
         if model.entries != entries {
             model.entries = entries;
             schedule(&mut s);
@@ -253,9 +289,17 @@ pub struct AlertButton<'a> {
     pub style: isize,
 }
 
+/// An alert's text field: its placeholder, the text it starts with, and whether it takes a URL
+/// (the URL keyboard) or words (capitalized as a sentence).
+pub struct Field<'a> {
+    pub placeholder: &'a str,
+    pub text: &'a str,
+    pub url: bool,
+}
+
 /// A UIAlertController over the window: an action sheet, or with `field` an alert holding a text
-/// field with that placeholder. A press reports `key`, the button's id and the field's text.
-pub fn alert(key: &str, title: &str, message: &str, sheet: bool, field: Option<&str>, buttons: &[AlertButton]) {
+/// field. A press reports `key`, the button's id and the field's text.
+pub fn alert(key: &str, title: &str, message: &str, sheet: bool, field: Option<Field>, buttons: &[AlertButton]) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.alerts.push(Alert {
@@ -263,7 +307,7 @@ pub fn alert(key: &str, title: &str, message: &str, sheet: bool, field: Option<&
             title: title.to_owned(),
             message: message.to_owned(),
             sheet,
-            field: field.map(str::to_owned),
+            field: field.map(|f| (f.placeholder.to_owned(), f.text.to_owned(), f.url)),
             buttons: buttons.iter().map(|b| (b.id.to_owned(), b.title.to_owned(), b.style)).collect(),
         });
         schedule(&mut s);
@@ -274,13 +318,19 @@ fn present(alert: Alert) {
     let Alert { key, title, message, sheet, field, buttons } = alert;
     unsafe {
         let controller: *mut Object = msg_send![class!(UIAlertController), alertControllerWithTitle: ns_string(&title) message: if message.is_empty() { std::ptr::null_mut() } else { ns_string(&message) } preferredStyle: if sheet { 0isize } else { 1isize }];
-        if let Some(placeholder) = field {
+        if let Some((placeholder, text, url)) = field {
             let configure = ConcreteBlock::new(move |text_field: *mut Object| {
                 let _: () = msg_send![text_field, setPlaceholder: ns_string(&placeholder)];
-                // No capitals, no corrections, the URL keyboard.
-                let _: () = msg_send![text_field, setAutocapitalizationType: 0isize];
-                let _: () = msg_send![text_field, setAutocorrectionType: 1isize];
-                let _: () = msg_send![text_field, setKeyboardType: 3isize];
+                let _: () = msg_send![text_field, setText: ns_string(&text)];
+                let _: () = msg_send![text_field, setClearButtonMode: 1isize];
+                if url {
+                    // No capitals, no corrections, the URL keyboard.
+                    let _: () = msg_send![text_field, setAutocapitalizationType: 0isize];
+                    let _: () = msg_send![text_field, setAutocorrectionType: 1isize];
+                    let _: () = msg_send![text_field, setKeyboardType: 3isize];
+                } else {
+                    let _: () = msg_send![text_field, setAutocapitalizationType: 2isize];
+                }
             })
             .copy();
             let _: () = msg_send![controller, addTextFieldWithConfigurationHandler: &*configure];
@@ -323,6 +373,130 @@ fn present(alert: Alert) {
         }
         let none: *mut Object = std::ptr::null_mut();
         let _: () = msg_send![presenter, presentViewController: controller animated: YES completion: none];
+    }
+}
+
+/// The long-press menus' interaction on the window, and its delegate.
+fn install_context_menus() -> Option<*mut Object> {
+    let window = key_window();
+    if window.is_null() {
+        return None;
+    }
+    unsafe {
+        let delegate: *mut Object = msg_send![context_delegate_class(), new];
+        let interaction: *mut Object = msg_send![class!(UIContextMenuInteraction), alloc];
+        let interaction: *mut Object = msg_send![interaction, initWithDelegate: delegate];
+        let _: () = msg_send![window, addInteraction: interaction];
+        Some(delegate)
+    }
+}
+
+fn context_delegate_class() -> &'static Class {
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| {
+        let mut decl = ClassDecl::new("WheelContextMenuDelegate", class!(NSObject)).expect("the class is registered once");
+        unsafe {
+            decl.add_method(sel!(contextMenuInteraction:configurationForMenuAtLocation:), configuration_at as extern "C" fn(&Object, Sel, *mut Object, CGPoint) -> *mut Object);
+            decl.add_method(sel!(contextMenuInteraction:previewForHighlightingMenuWithConfiguration:), preview_for as extern "C" fn(&Object, Sel, *mut Object, *mut Object) -> *mut Object);
+            decl.add_method(sel!(contextMenuInteraction:previewForDismissingMenuWithConfiguration:), preview_for as extern "C" fn(&Object, Sel, *mut Object, *mut Object) -> *mut Object);
+        }
+        decl.register();
+    });
+    Class::get("WheelContextMenuDelegate").expect("registered above")
+}
+
+/// What a hold at (`x`, `y`) opens, asked of the delegate as UIKit asks it, logged, and `item`
+/// picked from it; a check's hook.
+pub fn probe_hold(x: f64, y: f64, item: Option<&str>) {
+    let Some(delegate) = STATE.with(|s| s.borrow().context_delegate) else {
+        log::info!("wheel-ios: hold probe: no long-press menu installed");
+        return;
+    };
+    unsafe {
+        let none: *mut Object = std::ptr::null_mut();
+        let configuration: *mut Object = msg_send![delegate, contextMenuInteraction: none configurationForMenuAtLocation: CGPoint { x, y }];
+        if configuration.is_null() {
+            log::info!("wheel-ios: hold probe at {x},{y}: no menu");
+            return;
+        }
+        let preview: *mut Object = msg_send![delegate, contextMenuInteraction: none previewForHighlightingMenuWithConfiguration: configuration];
+        let view: *mut Object = if preview.is_null() { none } else { msg_send![preview, view] };
+        let snapshot = !view.is_null() && { let class: *const Class = msg_send![view, class]; (*class).name() != "UIView" };
+        log::info!("wheel-ios: hold probe at {x},{y}: a menu, preview {}, snapshot {snapshot}", !preview.is_null());
+    }
+    if let (Some(item), Some((key, _))) = (item, context_at(CGPoint { x, y })) {
+        send(Picked { key, id: item.to_owned(), text: None });
+    }
+}
+
+/// The long-press menu whose element paint laid under `at`.
+fn context_at(at: CGPoint) -> Option<(String, Vec<Entry>)> {
+    STATE.with(|s| {
+        let s = s.try_borrow().ok()?;
+        s.menus
+            .iter()
+            .filter(|(_, m)| m.context)
+            .find(|(_, m)| m.frame.is_some_and(|f| at.x >= f.x && at.x < f.x + f.w && at.y >= f.y && at.y < f.y + f.h))
+            .map(|(key, m)| (key.clone(), m.entries.clone()))
+    })
+}
+
+fn context_frame(key: &str) -> Option<CGRect> {
+    STATE.with(|s| s.try_borrow().ok()?.menus.get(key).and_then(|m| m.frame))
+}
+
+extern "C" fn configuration_at(_: &Object, _: Sel, _interaction: *mut Object, at: CGPoint) -> *mut Object {
+    let Some((key, entries)) = context_at(at) else { return std::ptr::null_mut() };
+    log::info!("wheel-ios: long press opens {key}");
+    let provider_key = key.clone();
+    let provider = ConcreteBlock::new(move |_suggested: *mut Object| -> *mut Object { menu(&provider_key, "", std::ptr::null_mut(), &entries, 0) }).copy();
+    unsafe {
+        let none: *mut Object = std::ptr::null_mut();
+        msg_send![class!(UIContextMenuConfiguration), configurationWithIdentifier: ns_string(&key) previewProvider: none actionProvider: &*provider]
+    }
+}
+
+/// The element the menu is for, lifted out of the window as a rounded snapshot.
+extern "C" fn preview_for(_: &Object, _: Sel, _interaction: *mut Object, configuration: *mut Object) -> *mut Object {
+    unsafe {
+        let identifier: *mut Object = msg_send![configuration, identifier];
+        if identifier.is_null() {
+            return std::ptr::null_mut();
+        }
+        let utf8: *const std::os::raw::c_char = msg_send![identifier, UTF8String];
+        let key = std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned();
+        let window = key_window();
+        let Some(frame) = context_frame(&key).filter(|_| !window.is_null()) else { return std::ptr::null_mut() };
+        let zero = UIEdgeInsets { top: 0., left: 0., bottom: 0., right: 0. };
+        let mut view: *mut Object = msg_send![window, resizableSnapshotViewFromRect: frame afterScreenUpdates: NO withCapInsets: zero];
+        if view.is_null() {
+            let blank: *mut Object = msg_send![class!(UIView), alloc];
+            view = msg_send![blank, initWithFrame: frame];
+            let _: *mut Object = msg_send![view, autorelease];
+        }
+        let _: () = msg_send![view, setFrame: CGRect { x: 0., y: 0., w: frame.w, h: frame.h }];
+        let parameters: *mut Object = msg_send![class!(UIPreviewParameters), new];
+        let _: *mut Object = msg_send![parameters, autorelease];
+        let path: *mut Object = msg_send![class!(UIBezierPath), bezierPathWithRoundedRect: CGRect { x: 0., y: 0., w: frame.w, h: frame.h } cornerRadius: 12f64];
+        let _: () = msg_send![parameters, setVisiblePath: path];
+        let target: *mut Object = msg_send![class!(UIPreviewTarget), alloc];
+        let target: *mut Object = msg_send![target, initWithContainer: window center: CGPoint { x: frame.x + frame.w / 2., y: frame.y + frame.h / 2. }];
+        let _: *mut Object = msg_send![target, autorelease];
+        let preview: *mut Object = msg_send![class!(UITargetedPreview), alloc];
+        let preview: *mut Object = msg_send![preview, initWithView: view parameters: parameters target: target];
+        msg_send![preview, autorelease]
+    }
+}
+
+unsafe impl objc::Encode for CGPoint {
+    fn encode() -> objc::Encoding {
+        unsafe { objc::Encoding::from_str("{CGPoint=dd}") }
+    }
+}
+
+unsafe impl objc::Encode for UIEdgeInsets {
+    fn encode() -> objc::Encoding {
+        unsafe { objc::Encoding::from_str("{UIEdgeInsets=dddd}") }
     }
 }
 
