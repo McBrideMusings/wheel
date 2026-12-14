@@ -26,6 +26,8 @@ check "the row is drawn" wait_st "$F.frames[\"files-row:main.rs\"] != null" 20
 click files-row:main.rs
 check "the editor has the keyboard" wait_st "$F.open.editor_focused" 20
 app_key cmd+f >/dev/null
+# The hidden window draws on demand: a snapshot is the frame that places the box.
+app_post "/window/snapshot?path=$SCR/first.png" >/dev/null
 sleep 1
 app_post "/type?text=hello" >/dev/null
 sleep 1
