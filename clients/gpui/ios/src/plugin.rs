@@ -32,6 +32,29 @@ pub enum Server {
     Kept,
 }
 
+/// The file holding the plugin pane last shown, beside the app's server list.
+fn pane_file() -> std::path::PathBuf {
+    wheel_gpui_core::servers::default_file().with_file_name("plugin-pane")
+}
+
+/// The plugin pane last shown, if any.
+pub fn kept_pane() -> Option<String> {
+    let pane = std::fs::read_to_string(pane_file()).ok()?;
+    Some(pane.trim().to_owned()).filter(|p| !p.is_empty())
+}
+
+/// Keep `pane` as the one a launch with no variables shows.
+pub fn keep_pane(pane: &str) {
+    let file = pane_file();
+    let kept = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&file, pane));
+    if let Err(e) = kept {
+        log::error!("wheel-ios: keeping pane {pane} in {}: {e}", file.display());
+    }
+}
+
 /// The name this app pairs as, which `wheel remote devices` lists.
 const DEVICE_NAME: &str = "iPhone (GPUI)";
 

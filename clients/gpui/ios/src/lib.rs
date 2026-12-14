@@ -15,6 +15,8 @@ use std::time::Duration;
 /// `WHEEL_IOS_SCREEN=plugin` shows plugin pane `WHEEL_IOS_PANE` of a wheeld: the one at
 /// `WHEEL_IOS_URL` (`ws://host:port/ws`) with token `WHEEL_IOS_TOKEN`; else the one whose pairing
 /// code (`wheel remote pair`) is `WHEEL_IOS_PAIR`, paired and kept; else the first one kept.
+/// The pane is kept too, so a launch from the home screen, which sets no variables, shows it again;
+/// with none kept it opens the text input lab.
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
@@ -23,13 +25,17 @@ fn env(name: &str) -> Option<String> {
 #[unsafe(no_mangle)]
 pub extern "C" fn wheel_ios_start() {
     gpui_ios::init_logging("com.piercemakes.wheel.gpui");
-    let screen = env("WHEEL_IOS_SCREEN").unwrap_or_else(|| "text_input".into());
+    let kept = plugin::kept_pane();
+    let screen = env("WHEEL_IOS_SCREEN").unwrap_or_else(|| {
+        if kept.is_some() { "plugin" } else { "text_input" }.into()
+    });
     let typed = env("WHEEL_IOS_TYPE");
     log::info!("wheel-ios: starting screen {screen}");
     gpui_ios::launch(move |cx| match screen.as_str() {
         "text_input" => demo::open(cx, typed),
-        "plugin" => match env("WHEEL_IOS_PANE") {
+        "plugin" => match env("WHEEL_IOS_PANE").or(kept) {
             Some(pane) => {
+                plugin::keep_pane(&pane);
                 let server = match (env("WHEEL_IOS_URL"), env("WHEEL_IOS_TOKEN")) {
                     (Some(url), Some(token)) => plugin::Server::Local { url, token },
                     _ => match env("WHEEL_IOS_PAIR") {
