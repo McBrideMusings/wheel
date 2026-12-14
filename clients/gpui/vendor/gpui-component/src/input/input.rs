@@ -196,7 +196,6 @@ impl Input {
         v_flex()
             .size_full()
             .relative()
-            .children(state.search_panel.clone())
             .child(div().flex_1().child(input_state.clone()).map(|this| {
                 if let Some(last_layout) = state.last_layout.as_ref() {
                     let left = if last_layout.line_number_width.is_zero() {
@@ -230,6 +229,7 @@ impl Input {
                     this
                 }
             }))
+            .children(state.search_panel.clone())
     }
 }
 

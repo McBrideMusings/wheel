@@ -260,7 +260,8 @@ impl SearchPanel {
         self.open = true;
         // The box draws on the next frame; a focus set before that frame finds no element to hold it.
         let handle = self.search_input.read(cx).focus_handle.clone();
-        window.on_next_frame(move |window, cx| handle.focus(window, cx));
+        window.on_next_frame(move |window, cx| { handle.focus(window, cx); dbg_log(format!("focused {}", handle.is_focused(window))); });
+        dbg_log("show".into());
         cx.notify();
 
         self.search_input.update(cx, |this, cx| {
@@ -643,3 +644,5 @@ mod tests {
         assert_eq!(matcher.current_match_ix, 2);
     }
 }
+
+fn dbg_log(m: String) { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/search-debug.log") { let _ = writeln!(f, "{m}"); } }
