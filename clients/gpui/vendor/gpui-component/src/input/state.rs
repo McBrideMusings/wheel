@@ -534,6 +534,11 @@ impl InputState {
         self
     }
 
+    /// The find box is open and holds the keyboard, so the owner of this editor must not take it back.
+    pub fn search_holds_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.search_panel.as_ref().is_some_and(|p| p.read(cx).holds_keyboard(window, cx))
+    }
+
     /// Set this input is searchable, default is false (Default true for Code Editor).
     pub fn searchable(mut self, searchable: bool) -> Self {
         debug_assert!(self.mode.is_multi_line());

@@ -270,6 +270,11 @@ impl SearchPanel {
         });
     }
 
+    /// The find box is open and its query or replacement field holds the keyboard.
+    pub(super) fn holds_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.open && (self.search_input.read(cx).focus_handle.is_focused(window) || self.replace_input.read(cx).focus_handle.is_focused(window))
+    }
+
     fn update_search_query(&mut self, cx: &mut Context<Self>) {
         let query = self.search_input.read(cx).value();
         let visible_range_offset = self
