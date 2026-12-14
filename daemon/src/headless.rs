@@ -37,8 +37,9 @@ const MAX_PIXELS: u64 = 40_000_000;
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 /// The families the system font (`.SystemUIFont`, SF on Apple's platforms) draws in, the closest
-/// to SF first (macOS names its own SF "System Font"); the first one the machine has is used.
-const SYSTEM_FONTS: &[&str] = &["System Font", "SF Pro", "SF Pro Text", "Inter", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Helvetica Neue", "Arial"];
+/// to SF first; the first one the machine has is used. macOS's own SF ("System Font") is left out: it is a
+/// variable font, and the text system draws only its default instance, with no bold.
+const SYSTEM_FONTS: &[&str] = &["SF Pro", "SF Pro Text", "Inter", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Helvetica Neue", "Arial"];
 
 /// The machine's fonts, the system font set to the first of [`SYSTEM_FONTS`] it has. A family
 /// that is not installed would draw in whatever face is found first, with no bold.
