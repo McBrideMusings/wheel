@@ -615,12 +615,8 @@ impl Client {
         let menu = self.title_menu.filter(|m| *m != TitleMenu::Switcher)?;
         let chips = self.header_chips();
         let anchor = match menu {
-            // The list opens under More, the arrow, or the sidebar's views button.
-            TitleMenu::Mode => chips.iter().find(|c| c.hit == Hit::Mode).or_else(|| chips.iter().find(|c| c.hit == Hit::ModeArrow)).map(|c| c.rect)
-                .or_else(|| self.sidebar_shown().then(|| {
-                    let top = crate::sidebar::top(self.sidebar_rect(), self.win.fullscreen);
-                    if top.collapsed { top.more } else { top.eye }
-                }))?,
+            // The list opens under More or the arrow.
+            TitleMenu::Mode => chips.iter().find(|c| c.hit == Hit::Mode).or_else(|| chips.iter().find(|c| c.hit == Hit::ModeArrow)).map(|c| c.rect)?,
             _ => chips.into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Title => Hit::Title, TitleMenu::Switcher | TitleMenu::Mode => Hit::Host })?.rect,
         };
         let width = MENU_W;

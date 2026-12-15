@@ -253,7 +253,6 @@ impl Client {
     pub fn run_sidebar_more(&mut self, id: &str) {
         self.sidebar_more = false;
         self.press_title(&match id {
-            "views" => header::Hit::Mode,
             "palette" => header::Hit::Palette,
             _ => header::Hit::NewSpace,
         });
@@ -269,7 +268,6 @@ impl Client {
             .bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(CARD_BORDER)).flex().flex_col().text_sm();
         for (id, title) in sidebar::MORE_ITEMS {
             let icon = match id {
-                "views" => self.symbol(header::VIEWS_ICON, 13., crate::racks::TEXT_SECONDARY).map(|s| s.into_any_element()),
                 "palette" => Some(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("⌘").into_any_element()),
                 _ => self.symbol("plus", 13., crate::racks::TEXT_SECONDARY).map(|s| s.into_any_element()),
             };
@@ -298,8 +296,7 @@ impl Client {
         }
         self.sidebar_warm = true;
         for (name, size, colour) in [("sidebar.left", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_SECONDARY), ("laptopcomputer", 14., crate::racks::TEXT_TERTIARY),
-            ("server.rack", 14., crate::racks::TEXT_SECONDARY), ("server.rack", 14., crate::racks::TEXT_TERTIARY), ("plus.rectangle.on.rectangle", 14., crate::racks::TEXT_SECONDARY), ("plus.circle", 13., crate::racks::TEXT_SECONDARY),
-            (header::VIEWS_ICON, 13., crate::racks::TEXT_PRIMARY)] {
+            ("server.rack", 14., crate::racks::TEXT_SECONDARY), ("server.rack", 14., crate::racks::TEXT_TERTIARY), ("plus.rectangle.on.rectangle", 14., crate::racks::TEXT_SECONDARY), ("plus.circle", 13., crate::racks::TEXT_SECONDARY)] {
             drop(self.symbol(name, size, colour));
         }
     }
@@ -1482,7 +1479,7 @@ impl Client {
         let foot = sidebar::foot(r, self.win.sidebar_filter.is_some());
         json!({
             "open": self.win.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
-            "top": {"toggle": rect(top.toggle), "eye": rect(top.eye), "palette": rect(top.palette), "new": rect(top.new)},
+            "top": {"toggle": rect(top.toggle), "palette": rect(top.palette), "new": rect(top.new)},
             "foot": {"filter": rect(foot.filter), "new_session": rect(foot.new_session), "add_host": foot.add_host.map(rect), "settings": foot.settings.map(rect)},
             "filter": self.win.sidebar_filter.as_ref().map(|f| json!({"query": f.query, "typing": f.typing})),
             "collapsed_top": top.collapsed, "more_open": self.sidebar_more, "width": self.win.sidebar_width,
@@ -1569,12 +1566,8 @@ impl Client {
         let at = |rect: Rect, id: &'static str, tip: &'static str| div().id(id).tooltip(crate::tooltip::tip(tip)).absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h))
             .flex().items_center().justify_center().rounded(px(rect.w / 2.));
 
-        // The top row: the toggle after the traffic lights, then the views button, ⌘ and + that left the title row.
+        // The top row: the toggle after the traffic lights, then ⌘ and + that left the title row.
         let top = sidebar::top(r, self.win.fullscreen);
-        // The sidebar shows in Spaces mode only: its views button opens the list of every view,
-        // with a dot while any view's badge shows.
-        let badge = header::Badge::any(self.view_buttons().iter().map(|b| &b.badge));
-        let dot = super::title::tint(badge.tint.as_deref()).unwrap_or(racks::NEEDS_YOU);
         bar = bar.child(at(top.toggle, "sidebar-toggle", "Hide the sidebar").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .children(self.symbol("sidebar.left", 14., racks::TEXT_SECONDARY))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -1582,7 +1575,6 @@ impl Client {
                 this.press_title(&header::Hit::Sidebar);
                 cx.notify();
             })));
-        let views_dot = |d: gpui::Stateful<gpui::Div>| d.when(badge.shows(), |d| d.child(div().absolute().top(px(3.)).right(px(3.)).w(px(8.)).h(px(8.)).rounded_full().bg(rgb(dot))));
         // A square button that runs `press`.
         let button = |rect: Rect, id: &'static str, tip: &'static str, press: fn(&mut Self), cx: &mut Context<Self>| at(rect, id, tip).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -1591,9 +1583,8 @@ impl Client {
                 cx.notify();
             }));
         if top.collapsed {
-            bar = bar.child(views_dot(button(top.more, "sidebar-more", "More", Self::toggle_sidebar_more, cx)).children(self.symbol("ellipsis", 14., racks::TEXT_PRIMARY)));
+            bar = bar.child(button(top.more, "sidebar-more", "More", Self::toggle_sidebar_more, cx).children(self.symbol("ellipsis", 14., racks::TEXT_PRIMARY)));
         } else {
-            bar = bar.child(views_dot(button(top.eye, "sidebar-views", "Views", |c| c.press_title(&header::Hit::Mode), cx)).children(self.symbol(header::VIEWS_ICON, 13., racks::TEXT_PRIMARY)));
             bar = bar.child(button(top.palette, "sidebar-palette", "Command palette", |c| c.press_title(&header::Hit::Palette), cx)
                 .child(div().text_size(px(15.)).line_height(px(15.)).text_color(rgb(racks::TEXT_CODE)).child("⌘")));
             bar = bar.child(button(top.new, "sidebar-new", "New space", |c| c.press_title(&header::Hit::NewSpace), cx).children(self.symbol("plus", 13., racks::TEXT_PRIMARY)));

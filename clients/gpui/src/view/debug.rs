@@ -577,7 +577,7 @@ impl Client {
                 self.scroll_sidebar(to - self.win.sidebar_scroll);
                 None
             }
-            // A press on one of the sidebar's own controls: `id` is toggle, views, palette, new, settings, add-host,
+            // A press on one of the sidebar's own controls: `id` is toggle, palette, new, settings, add-host,
             // new-session, fold, new-tab or fold-session; `host=&space=` presses another host's tab instead.
             "/sidebarpress" => {
                 if !self.sidebar_shown() {
@@ -592,7 +592,6 @@ impl Client {
                 } else {
                     match q("id").as_deref() {
                         Some("toggle") => self.press_title(&header::Hit::Sidebar),
-                        Some("views") => self.press_title(&header::Hit::Mode),
                         Some("palette") => self.press_title(&header::Hit::Palette),
                         Some("new") => self.press_title(&header::Hit::NewSpace),
                         Some("settings") => self.press_title(&header::Hit::Settings),

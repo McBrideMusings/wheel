@@ -19,7 +19,7 @@ pub const ROW_H: f32 = crate::racks::desktop::SIDEBAR_ROW;
 pub const ROW_GAP: f32 = 2.0;
 /// The sidebar's side padding.
 pub const PAD: f32 = 10.0;
-/// The top row's height: the traffic lights, the toggle, the eye, the ⌘ and the +.
+/// The top row's height: the traffic lights, the toggle, the ⌘ and the +.
 pub const TOP_H: f32 = crate::header::HEIGHT;
 /// The bottom row's height: the filter, New Session, Add Remote Host and Settings.
 pub const FOOT_H: f32 = TOP_H;
@@ -141,14 +141,13 @@ pub fn in_list(r: Rect, sidebar: Rect) -> bool {
 }
 
 /// The top row's controls in a sidebar at `sidebar`: the toggle after the traffic lights, then
-/// the eye, ⌘ and + at the right edge.
+/// ⌘ and + at the right edge.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Top {
     pub toggle: Rect,
-    pub eye: Rect,
     pub palette: Rect,
     pub new: Rect,
-    /// The ••• that stands for the three when they would reach the toggle.
+    /// The ••• that stands for the two when they would reach the toggle.
     pub more: Rect,
     pub collapsed: bool,
 }
@@ -176,7 +175,7 @@ pub fn foot(sidebar: Rect, filtering: bool) -> Foot {
 }
 
 /// The ••• menu a narrow sidebar's top row opens: its ids and titles, top to bottom.
-pub const MORE_ITEMS: [(&str, &str); 3] = [("views", "Views"), ("palette", "Command Palette"), ("new", "New Space")];
+pub const MORE_ITEMS: [(&str, &str); 2] = [("palette", "Command Palette"), ("new", "New Space")];
 
 pub const MORE_MENU_W: f32 = 170.0;
 
@@ -236,13 +235,12 @@ pub fn top(sidebar: Rect, fullscreen: bool) -> Top {
     let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
     let right = sidebar.x + sidebar.w - PAD;
     let toggle = at(sidebar.x + crate::header::toggle_x(fullscreen));
-    let eye = at(right - 3.0 * BUTTON - 8.0);
+    let palette = at(right - 2.0 * BUTTON - 4.0);
     Top {
-        collapsed: eye.x < toggle.x + toggle.w + 8.0,
+        collapsed: palette.x < toggle.x + toggle.w + 8.0,
         toggle,
-        eye,
         new: at(right - BUTTON),
-        palette: at(right - 2.0 * BUTTON - 4.0),
+        palette,
         more: at(right - BUTTON),
     }
 }
@@ -819,16 +817,16 @@ mod tests {
     }
 
     #[test]
-    fn the_top_row_holds_the_toggle_and_three_buttons_inside_48pt() {
+    fn the_top_row_holds_the_toggle_and_two_buttons_inside_48pt() {
         let t = top(bar(), false);
-        assert!(t.toggle.x >= crate::header::LIGHTS_W && t.toggle.x + t.toggle.w < t.eye.x);
+        assert!(t.toggle.x >= crate::header::LIGHTS_W && t.toggle.x + t.toggle.w < t.palette.x);
         let full = top(bar(), true);
         assert_eq!(full.toggle.x, crate::header::MARGIN, "in full screen the toggle sits at the left edge");
         let narrow = top(Rect { x: 0., y: 0., w: MIN_WIDTH, h: 600. }, false);
-        assert!(!t.collapsed && narrow.collapsed, "the narrowest sidebar folds the three into one button");
+        assert!(!t.collapsed && narrow.collapsed, "the narrowest sidebar folds the two into one button");
         assert!(narrow.toggle.x + narrow.toggle.w < narrow.more.x, "the narrowest sidebar keeps its buttons apart");
-        assert!(!top(Rect { x: 0., y: 0., w: 226., h: 600. }, false).collapsed);
-        assert!(top(Rect { x: 0., y: 0., w: 225., h: 600. }, false).collapsed);
+        assert!(!top(Rect { x: 0., y: 0., w: 194., h: 600. }, false).collapsed);
+        assert!(top(Rect { x: 0., y: 0., w: 193., h: 600. }, false).collapsed);
         let list = list_rect(bar());
         for width in [MIN_WIDTH, WIDTH] {
             let at = Rect { w: width, ..bar() };
