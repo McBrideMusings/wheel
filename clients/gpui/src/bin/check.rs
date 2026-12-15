@@ -6508,23 +6508,34 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     let (_, clip_focused, _) = run_pumped(&["pane", "eval", &browser_pane, clip_setup], &mut connection, &mut layouts, window, cx).await?;
     let pasteboard = wheel_gpui::appkit::clipboard::text;
     wheel_gpui::appkit::clipboard::set_text("");
+    // Each key the page leaves unhandled sends its command on past GPUI's view, where WebKit learns it
+    // was unhandled and hands the key to the Edit menu.
+    let passed_on = || native.status()["commands_passed_on"].as_u64().unwrap_or(0);
+    let passed_before = passed_on();
     let copy_claim = native.call(json!({"op":"post_key","text":"c","code":8,"command":true}))["claimed_by"].clone();
+    tick(cx, 200).await;
+    let passed_after_copy = passed_on();
     let copy_path = native.call(json!({"op":"menu_key","key":"c"}));
     tick(cx, 200).await;
     let after_copy = pasteboard();
     run_pumped(&["pane", "eval", &browser_pane, "document.getElementById('arrows').setSelectionRange(6, 11)"], &mut connection, &mut layouts, window, cx).await?;
     let cut_claim = native.call(json!({"op":"post_key","text":"x","code":7,"command":true}))["claimed_by"].clone();
+    tick(cx, 200).await;
+    let passed_after_cut = passed_on();
     let cut_path = native.call(json!({"op":"menu_key","key":"x"}));
     tick(cx, 200).await;
     let after_cut = pasteboard();
     let (_, value_after_cut, _) = run_pumped(&["pane", "eval", &browser_pane, "document.getElementById('arrows').value"], &mut connection, &mut layouts, window, cx).await?;
     run_pumped(&["pane", "eval", &browser_pane, "document.getElementById('arrows').setSelectionRange(6, 6)"], &mut connection, &mut layouts, window, cx).await?;
     let paste_claim = native.call(json!({"op":"post_key","text":"v","code":9,"command":true}))["claimed_by"].clone();
+    tick(cx, 200).await;
+    let passed_after_paste = passed_on();
     let paste_path = native.call(json!({"op":"menu_key","key":"v"}));
     tick(cx, 200).await;
     let (_, value_after_paste, _) = run_pumped(&["pane", "eval", &browser_pane, "document.getElementById('arrows').value"], &mut connection, &mut layouts, window, cx).await?;
     let (_, clip_events, _) = run_pumped(&["pane", "eval", &browser_pane, "clipEvents.join(' ')"], &mut connection, &mut layouts, window, cx).await?;
-    let clipboard_report = json!({"pasteboard": wheel_gpui::appkit::clipboard::name(), "claimed_by": [copy_claim, cut_claim, paste_claim], "menu": [copy_path, cut_path, paste_path], "focused": clip_focused, "after_copy": after_copy, "after_cut": after_cut, "value_after_cut": value_after_cut, "value_after_paste": value_after_paste, "events": clip_events});
+    let clipboard_report = json!({"pasteboard": wheel_gpui::appkit::clipboard::name(), "claimed_by": [copy_claim, cut_claim, paste_claim], "menu": [copy_path, cut_path, paste_path], "focused": clip_focused, "after_copy": after_copy, "after_cut": after_cut, "value_after_cut": value_after_cut, "value_after_paste": value_after_paste, "events": clip_events,
+        "commands_passed_on": [passed_before, passed_after_copy, passed_after_cut, passed_after_paste], "last_command_passed_on": native.status()["last_command_passed_on"]});
     eprintln!("keys report: arrows {arrows_report} clipboard {clipboard_report}");
     ensure!(arrow_value == "\"abc\"", "arrow keys typed into the textarea: value {arrow_value}, events {arrow_events}");
     ensure!(arrow_events == "\"keydown:ArrowLeft keyup:ArrowLeft keydown:ArrowRight keyup:ArrowRight keydown:ArrowUp keyup:ArrowUp keydown:ArrowDown keyup:ArrowDown\"", "arrow keys reached the page as: {arrow_events}");
@@ -6532,6 +6543,8 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     // WebKit takes ⌘C, ⌘X and ⌘V as key equivalents (and hands each to the menu when the page
     // leaves it); GPUI's view answering them instead means the menu never hears of them.
     ensure!([&copy_claim, &cut_claim, &paste_claim].iter().all(|c| **c == json!("WKWebView")), "⌘C, ⌘X and ⌘V were claimed by {copy_claim}, {cut_claim}, {paste_claim}, not the web view");
+    ensure!(passed_before < passed_after_copy && passed_after_copy < passed_after_cut && passed_after_cut < passed_after_paste,
+        "⌘C, ⌘X and ⌘V left unhandled by the page did not each send a command past the client's view, so WebKit never hands them to the Edit menu: {clipboard_report}");
     let sent: Vec<(Value, Value, Value)> =[&copy_path, &cut_path, &paste_path].iter().map(|m| (m["item"].clone(), m["sent"].clone(), m["target"].clone())).collect();
     ensure!(sent == [("Copy", "WKWebView"), ("Cut", "WKWebView"), ("Paste", "WKWebView")].map(|(i, t)| (json!(i), json!(true), json!(t))), "the Edit menu's ⌘C, ⌘X and ⌘V: {sent:?}");
     ensure!(clipboard_report["pasteboard"].as_str().is_some_and(|n| n.starts_with("com.piercemakes.wheel.hidden.")), "the check copied to {}, not its private pasteboard", clipboard_report["pasteboard"]);
