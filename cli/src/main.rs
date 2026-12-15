@@ -7884,6 +7884,9 @@ async fn statusline(url: &str, token_file: Option<PathBuf>, pane: Option<String>
 }
 
 fn main() -> ExitCode {
+    // Rust ignores SIGPIPE, so `wheel ... | head` makes `println!` panic; the default action ends
+    // the process quietly, as every other command-line tool does.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     // A command for another server must never take this machine's pane, space or wheeld as its
     // default: ids belong to the server that made them. Cleared before clap reads the environment
     // and before any other thread starts.

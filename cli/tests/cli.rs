@@ -1492,3 +1492,13 @@ async fn pane_info_reports_the_weekly_limit_of_the_panes_login() {
         );
     }
 }
+
+/// `wheel --skill | head` closes its stdout early: the CLI ends quietly on SIGPIPE, never with a panic.
+#[test]
+fn a_closed_stdout_pipe_ends_the_cli_without_a_panic() {
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wheel")).arg("--skill").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"), "{}", String::from_utf8_lossy(&out.stderr));
+}
