@@ -31,18 +31,28 @@ const COMPOSER_ABOVE: f32 = 8.;
 /// How far past the visible rows the list lays out, so a scroll finds them ready.
 const OVERDRAW: f32 = 600.;
 
+/// A reply row's markdown: its text, the blocks parsed from it, the links generation and
+/// streaming state they were last linked at, and the linked blocks.
+pub(crate) struct Parsed {
+    text: String,
+    blocks: Rc<Vec<Block>>,
+    at: Option<(u64, bool)>,
+    linked: Rc<Vec<Block>>,
+}
+
 /// One attached agent of one server: its transcript and what the list draws of it.
 pub struct PhoneChat {
     pub server: usize,
     pub agent: String,
     pub transcript: Transcript,
     lines: Lines,
-    list: ListState,
+    pub(crate) list: ListState,
     count: usize,
     /// The lines the person opened (`chat_lines::key_*`).
     open: HashSet<String>,
-    /// Each reply row's markdown, parsed once per text: row id to (text, blocks).
-    parsed: HashMap<usize, (String, Rc<Vec<Block>>)>,
+    /// Each reply row's markdown, parsed once per text and linked once per links generation:
+    /// row id to (text, its blocks, what they were linked at, the linked blocks).
+    parsed: HashMap<usize, Parsed>,
     /// The last reply of each finished turn, which carries copy and fork under it.
     reply_ends: Vec<usize>,
     /// The composer's draft, made the first time the page draws, and the placeholder it shows.
@@ -388,13 +398,26 @@ impl Phone {
     /// Row `ix` of the chat `key`, as the Mac's `row_of` lays it out: on its own, as the first row
     /// of a work line, and with the edits card under the last line of a turn.
     pub(crate) fn agent_row(&mut self, key: &str, ix: usize, cx: &mut Context<Self>) -> gpui::Div {
-        // A reply's markdown is parsed once per text it holds.
+        // A reply's markdown is parsed once per text it holds, and linked again when what its
+        // links show moved; while the turn runs its last reply may end in half a path.
         if let Some(chat) = self.chats.get_mut(key)
             && let Some(row) = chat.transcript.rows.get(ix)
             && let Kind::Reply(x) = &row.kind
-            && chat.parsed.get(&row.id).is_none_or(|(old, _)| old != x)
         {
-            chat.parsed.insert(row.id, (x.clone(), Rc::new(markdown::parse(x))));
+            let streaming = chat.transcript.busy() && ix + 1 == chat.transcript.rows.len();
+            let at = (self.links.generation, streaming);
+            let id = row.id;
+            if chat.parsed.get(&id).is_none_or(|p| p.text != *x) {
+                chat.parsed.insert(id, Parsed { text: x.clone(), blocks: Rc::new(markdown::parse(x)), at: None, linked: Rc::default() });
+            }
+            let parsed = &chat.parsed[&id];
+            if parsed.at != Some(at) {
+                let blocks = parsed.blocks.clone();
+                let linked = Rc::new(self.linked_blocks(key, &blocks, streaming));
+                if let Some(p) = self.chats.get_mut(key).and_then(|c| c.parsed.get_mut(&id)) {
+                    (p.at, p.linked) = (Some(at), linked);
+                }
+            }
         }
         let Some(chat) = self.chats.get(key) else { return div() };
         let t = &chat.transcript;
@@ -423,7 +446,7 @@ impl Phone {
                 cx.notify();
             });
         });
-        let lines = LineCtx { agent: key, lines: Some(&chat.lines), open: Some(&chat.open), toggle, linked: Box::new(|text| Text { text: text.to_owned(), runs: vec![] }) };
+        let lines = LineCtx { agent: key, lines: Some(&chat.lines), open: Some(&chat.open), toggle, linked: Box::new(|text| self.linked_text(key, text)) };
         let mut texts = Texts {
             agent: key.to_owned(),
             row: ix,
@@ -438,7 +461,7 @@ impl Phone {
             diagram: 0,
             charts: &self.charts,
             chart: 0,
-            open_link: Rc::new(|_, address, _, _, _| log::info!("wheel-ios: link {address} (links open in a later slice)")),
+            open_link: Self::link_opener(cx),
             symbols: &self.symbols,
             raster: crate::symbols::symbol,
         };
@@ -451,7 +474,7 @@ impl Phone {
                 // Drawn as a queued message is.
                 Kind::Reload { text } => user_row(text, true, &mut texts),
                 Kind::Reply(_) => {
-                    let blocks = chat.parsed.get(&row.id).map(|(_, b)| b.clone()).unwrap_or_default();
+                    let blocks = chat.parsed.get(&row.id).map(|p| p.linked.clone()).unwrap_or_default();
                     let col = blocks_el(&blocks, &mut texts, &self.highlights, cx);
                     if chat.reply_ends.binary_search(&ix).is_err() {
                         col

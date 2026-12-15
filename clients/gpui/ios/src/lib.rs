@@ -18,6 +18,7 @@ mod pane_menu;
 mod picker;
 mod folder;
 mod files;
+mod links;
 mod plugin;
 mod sheet;
 mod space;

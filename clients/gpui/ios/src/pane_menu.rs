@@ -134,6 +134,14 @@ impl Phone {
                 let (how, path) = open.split_once(':').expect("checked");
                 self.files_tap(&crate::app::plugin_key(server, pane), path, how == "expand", cx);
             }
+            // A check's hook on an agent pane: `link:<address>` is a tap on that link in its chat.
+            link if link.starts_with("link:") => {
+                let place = leaf.agent.as_deref().and_then(|agent| self.chat_place(&crate::app::plugin_key(server, agent)));
+                match place {
+                    Some(place) => self.open_link(&place, &link["link:".len()..], cx),
+                    None => log::info!("wheel-ios: {pane} holds no chat"),
+                }
+            }
             pick if pick.starts_with("pick:") => {
                 let query = pick["pick:".len()..].to_owned();
                 if let Some(field) = self.pickers.get(&crate::app::plugin_key(server, pane)).and_then(|p| p.field.clone()) {

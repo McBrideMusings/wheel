@@ -5,7 +5,7 @@
 //! (a web pane's or a browser pane's) follow the same rule (`open_page_link`).
 use super::*;
 use super::open_file::{FileAt, How};
-use crate::chat_links::{self, Held, Knowledge, Probe, Settings, Target};
+use crate::chat_links::{self, Held, Knowledge, Probe, Settings, Target, in_dir};
 use serde_json::{Value, json};
 use std::cell::Cell;
 
@@ -16,17 +16,11 @@ pub struct LinkState {
     pub settings: HashMap<Option<String>, Settings>,
     /// Each (space, key) value `settings` was made from, so the same value again changes nothing.
     setting_values: HashMap<(Option<String>, String), String>,
-    /// Each (directory, path) asked about, and the answer.
-    probes: RefCell<HashMap<(String, String), Probe>>,
-    /// Files a frame found that wheeld has not been asked about yet.
-    asks: RefCell<Vec<(String, String)>>,
-    reqs: HashMap<u64, (String, String)>,
+    /// What wheeld said of each file the chats name.
+    probes: chat_links::Probes,
     /// Each agent's attach count and the finished tool calls already taken from it
     /// (`Transcript::tools_done`), by call id.
     tools_seen: HashMap<String, (u64, HashSet<String>)>,
-    /// Files found that wheeld does not watch (it has no `file_watch`, or could not watch the
-    /// folder): each sweep asks about them again.
-    unwatched: HashSet<(String, String)>,
     /// Directories where a tool call finished since the last sweep (`SWEEP`).
     dirty: HashSet<String>,
     /// When the last sweep asked again about files answered before.
@@ -86,25 +80,10 @@ pub(super) fn held(m: &gpui::Modifiers) -> Held {
 }
 
 impl LinkState {
-    fn note_watch(&mut self, key: &(String, String), found: bool, watched: bool) {
-        match found && !watched {
-            true => self.unwatched.insert(key.clone()),
-            false => self.unwatched.remove(key),
-        };
-    }
-    /// What a sweep asks about again: the found files nothing watches, and the missing files of
-    /// the directories in `dirty`.
-    fn due(&self, dirty: &HashSet<String>) -> Vec<(String, String)> {
-        let probes = self.probes.borrow();
-        let missing = probes.iter().filter(|((d, _), p)| matches!(p, Probe::Missing) && dirty.contains(d)).map(|(k, _)| k);
-        missing.chain(&self.unwatched).cloned().collect()
-    }
     /// A new connection: wheeld watches nothing for it and answers nothing asked on the last, so
     /// every answered file is asked about again.
     pub(super) fn reconnected(&mut self) {
-        self.reqs.clear();
-        let known: Vec<(String, String)> = self.probes.borrow().keys().cloned().collect();
-        self.asks.borrow_mut().extend(known);
+        self.probes.reconnected();
     }
     pub fn generation(&self) -> u64 {
         self.generation.get()
@@ -123,7 +102,7 @@ impl LinkState {
     }
     /// Files asked about whose answers have not come.
     pub fn waiting(&self) -> usize {
-        self.reqs.len()
+        self.probes.waiting()
     }
 }
 
@@ -163,18 +142,7 @@ impl Client {
         let place = self.agent_place(agent);
         let settings = self.link_settings(place.as_ref().map(|p| p.0.as_str()));
         let dir = place.map(|p| p.2).unwrap_or_default();
-        let file = |path: &str| {
-            let key = (dir.clone(), path.to_owned());
-            if let Some(p) = self.links.probes.borrow().get(&key) {
-                return p.clone();
-            }
-            if !ask {
-                return Probe::Unknown;
-            }
-            self.links.probes.borrow_mut().insert(key.clone(), Probe::Unknown);
-            self.links.asks.borrow_mut().push(key);
-            Probe::Unknown
-        };
+        let file = |path: &str| self.links.probes.file(&dir, path, ask);
         let pane = |id: &str| self.pane_chip(id);
         make(&settings, &Knowledge { file: &file, pane: &pane })
     }
@@ -252,51 +220,40 @@ impl Client {
             self.links.swept = Some(now);
             self.links.sweeps += 1;
             let dirty = std::mem::take(&mut self.links.dirty);
-            again.extend(self.links.due(&dirty));
+            again.extend(self.links.probes.due(&dirty));
         }
-        let waiting: HashSet<(String, String)> = self.links.reqs.values().cloned().collect();
-        let answered = |k: &(String, String)| self.links.probes.borrow().get(k).is_some_and(|p| *p != Probe::Unknown);
-        let again: Vec<(String, String)> = again.into_iter().filter(|k| answered(k) && !waiting.contains(k)).collect();
-        self.links.asks.borrow_mut().extend(again);
-        let asks: Vec<(String, String)> = self.links.asks.borrow_mut().drain(..).collect();
-        if asks.is_empty() || self.link != Link::Up {
-            // Unasked, they are asked again once the link is up; a file answered before keeps its answer.
-            self.links.probes.borrow_mut().retain(|key, p| *p != Probe::Unknown || !asks.contains(key));
-            return;
-        }
+        self.links.probes.again(again);
+        let (up, watching) = (self.link == Link::Up, self.server_has("file_watch"));
+        let mut next = self.next_req;
+        let asks = self.links.probes.asks(up, watching, || {
+            next += 1;
+            next - 1
+        });
+        self.next_req = next;
         self.links.asked += asks.len() as u64;
-        let watching = self.server_has("file_watch");
-        for (dir, path) in asks {
-            let req = self.req();
-            self.links.reqs.insert(req, (dir.clone(), path.clone()));
-            let cwd = (!dir.is_empty()).then_some(dir);
-            self.send(&match watching {
-                true => ClientMsg::FileWatch { req: Some(req), path, cwd },
-                false => ClientMsg::FilePeek { req: Some(req), path, cwd, line: None, context: Some(0) },
-            });
+        for ask in &asks {
+            self.send(ask);
         }
     }
     /// wheeld's word that a file it watches changed.
     pub(super) fn on_file_changed(&mut self, dir: &str, path: &str, resolved: &str, found: bool) {
-        let key = (dir.to_owned(), path.to_owned());
-        if self.links.probes.borrow().contains_key(&key) {
-            self.answer_probe(key, resolved, found);
-        }
+        let answer = self.links.probes.changed(dir, path, resolved, found);
+        self.answer_probe(answer, resolved, found);
     }
-    fn answer_probe(&mut self, key: (String, String), resolved: &str, found: bool) {
-        self.log_local(format!("link file {} in {}: {}", key.1, key.0, if found { resolved } else { "missing" }));
-        let answer = if found { Probe::Found(resolved.to_owned()) } else { Probe::Missing };
-        // The same answer again (a re-ask after a row) changes nothing a link shows.
-        if self.links.probes.borrow_mut().insert(key.clone(), answer.clone()).as_ref() != Some(&answer) {
-            self.links.moved_in(&key.0);
+    /// A file's answer: its directory's links are made again when what it shows changed (the
+    /// same answer again, a re-ask after a row, changes nothing).
+    fn answer_probe(&mut self, answer: Option<(chat_links::FileKey, bool)>, resolved: &str, found: bool) -> bool {
+        let Some(((dir, path), moved)) = answer else { return false };
+        self.log_local(format!("link file {path} in {dir}: {}", if found { resolved } else { "missing" }));
+        if moved {
+            self.links.moved_in(&dir);
         }
+        true
     }
     /// wheeld's answer about a file. Returns whether the answer was one of these.
     pub(super) fn on_file_probe(&mut self, req: u64, resolved: &str, found: bool, watched: bool) -> bool {
-        let Some(key) = self.links.reqs.remove(&req) else { return false };
-        self.links.note_watch(&key, found, watched);
-        self.answer_probe(key, resolved, found);
-        true
+        let answer = self.links.probes.answered(req, resolved, found, watched);
+        self.answer_probe(answer, resolved, found)
     }
     /// The link address under `point` in `agent`'s transcript, from the last frame's texts.
     pub(super) fn link_at(&self, agent: &str, point: Point<Pixels>) -> Option<String> {
@@ -512,13 +469,6 @@ impl Client {
 }
 
 /// `path` made absolute from `dir` when it is relative.
-fn in_dir(dir: Option<&str>, path: String) -> String {
-    match dir {
-        Some(dir) if !path.starts_with('/') && !path.starts_with('~') => format!("{}/{path}", dir.trim_end_matches('/')),
-        _ => path,
-    }
-}
-
 /// The height of the card over a link to `address`: its address line, and a file's buttons.
 pub(super) fn card_height(address: &str) -> f32 {
     let file = matches!(Target::from_address(address), Some(Target::File { .. }));
@@ -553,26 +503,5 @@ mod tests {
         let b = links.generation_in("/b");
         links.moved();
         assert_ne!(links.generation_in("/b"), b, "a window-wide change moves every directory");
-    }
-}
-
-#[cfg(test)]
-mod sweep_tests {
-    use super::*;
-
-    #[test]
-    fn a_sweep_asks_again_about_unwatched_found_files_and_dirty_missing_ones() {
-        let mut links = LinkState::default();
-        let key = |p: &str| ("/p".to_owned(), p.to_owned());
-        for (path, answer) in [("watched", Probe::Found("/p/watched".into())), ("unwatched", Probe::Found("/p/unwatched".into())), ("gone", Probe::Missing)] {
-            links.note_watch(&key(path), answer != Probe::Missing, path == "watched");
-            links.probes.borrow_mut().insert(key(path), answer);
-        }
-        assert_eq!(links.due(&HashSet::new()), [key("unwatched")]);
-        let mut due = links.due(&HashSet::from(["/p".to_owned()]));
-        due.sort();
-        assert_eq!(due, [key("gone"), key("unwatched")]);
-        links.note_watch(&key("unwatched"), false, false);
-        assert!(links.due(&HashSet::new()).is_empty());
     }
 }

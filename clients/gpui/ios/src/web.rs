@@ -291,7 +291,7 @@ fn slot(mtm: MainThreadMarker, container: &UIView, key: &str) -> Retained<UIView
 }
 
 /// Hand `url` to whatever on the phone opens it (Safari for a web page).
-fn open_outside(url: &str) {
+pub(crate) fn open_outside(url: &str) {
     let (Some(mtm), Some(target)) = (MainThreadMarker::new(), NSURL::URLWithString(&NSString::from_str(url))) else { return };
     // SAFETY: no completion handler, and the options dictionary is empty.
     unsafe { UIApplication::sharedApplication(mtm).openURL_options_completionHandler(&target, &NSDictionary::new(), None) };

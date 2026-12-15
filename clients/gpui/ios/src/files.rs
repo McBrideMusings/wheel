@@ -45,10 +45,10 @@ pub struct PhoneFiles {
 }
 
 pub struct FilesPage {
-    server: usize,
+    pub(crate) server: usize,
     pane: String,
-    folder: Folder,
-    doc: Option<Doc>,
+    pub(crate) folder: Folder,
+    pub(crate) doc: Option<Doc>,
     editor: Option<Entity<InputState>>,
     diff_view: Option<Entity<InputState>>,
     /// The tree shows over the open file.
@@ -756,7 +756,7 @@ impl Phone {
             diagram: 0,
             charts: &self.charts,
             chart: 0,
-            open_link: Rc::new(|_, address, _, _, _| log::info!("wheel-ios: link {address} (links open in a later slice)")),
+            open_link: Self::link_opener(cx),
             symbols: &self.symbols,
             raster: crate::symbols::symbol,
         };

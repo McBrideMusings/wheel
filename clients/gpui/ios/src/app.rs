@@ -153,6 +153,8 @@ pub struct Phone {
     pub render_asks: HashMap<u64, usize>,
     /// Each Files pane's page, by `<server>/<pane>`.
     pub files: crate::files::PhoneFiles,
+    /// What the chats' links read and the files they asked wheeld about.
+    pub links: crate::links::PhoneLinks,
 }
 
 impl Phone {
@@ -286,6 +288,7 @@ impl Phone {
                 self.report_view();
                 self.plugins_up(server);
                 self.files_up(server);
+                self.links_up(server);
                 // `wheel pane shot|eval|dom --on phone` reach this phone's pages.
                 self.remotes[server].send(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Phone });
             }
@@ -316,7 +319,7 @@ impl Phone {
     }
 
     fn on_message(&mut self, server: usize, message: &ServerMsg) {
-        if self.on_folders(server, message) || self.on_files_message(server, message) {
+        if self.on_folders(server, message) || self.on_files_message(server, message) || self.on_links_message(server, message) {
             return;
         }
         let remote = &mut self.remotes[server];
@@ -361,6 +364,7 @@ impl Phone {
                 // A space's terminals draw from its `terminal.*` settings.
                 if let Some(space) = space {
                     self.term_looks.insert(plugin_key(server, space), wheel_gpui_core::terminal::Look::from_settings(settings));
+                    self.link_settings_in(server, space, settings);
                 }
                 // A broadcast may change every other space's resolved list: ask for each again.
                 if req.is_none() {
@@ -504,6 +508,7 @@ impl Render for Phone {
         self.sync_webs();
         self.sync_agents();
         self.tick_files(cx);
+        self.tick_links();
         if self.start_typed.is_some() {
             self.type_when_attached(window, cx);
         }
@@ -621,6 +626,7 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 browser_reqs: HashMap::new(),
                 render_asks: HashMap::new(),
                 files: Default::default(),
+                links: Default::default(),
                 start_menu: std::env::var("WHEEL_IOS_MENU").ok().map(|s| s.split(',').map(str::to_owned).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             };
             // What the person picks in a UIKit menu or alert comes back here.
