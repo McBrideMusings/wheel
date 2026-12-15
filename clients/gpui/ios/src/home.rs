@@ -5,17 +5,11 @@ use crate::{
     app::{Phone, Route},
     native,
 };
-use gpui::{AppContext as _, Context, FontWeight, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb};
-use wheel_gpui_core::{header, layout::Space, pane_menu, racks};
+use gpui::{AppContext as _, Context, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb};
+use wheel_gpui_core::{layout::Space, pane_menu, racks};
 use wheel_proto::{ClientMsg, PaneStatus};
 
-/// Racks.Space, HANDOFF.md §3.
-const LIST_SIDE: f32 = 16.;
-const GAP_LARGE: f32 = 12.;
-const HOME_ROW: f32 = 52.;
-const TILE: f32 = 34.;
-const HIT: f32 = 44.;
-const ROW_CARD_RADIUS: f32 = 26.;
+use wheel_views::home::{self, GAP_LARGE, HIT, LIST_SIDE};
 const BOTTOM_BUTTON: f32 = 56.;
 
 impl Phone {
@@ -40,22 +34,17 @@ impl Phone {
         let remote = &self.remotes[server];
         let up = remote.up;
         let mut col = div().flex().flex_col().when_some_opacity(!up, 0.5);
-        let mut head = div().flex().flex_row().items_center().gap(px(GAP_LARGE)).min_h(px(HIT)).pt(px(20.))
-            .child(div().w(px(34.)).flex().justify_center().child(self.symbol(remote.icon(), 22., racks::TEXT_SECONDARY)))
-            .child(div().text_size(px(racks::size::HOST_NAME)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).truncate().child(remote.name().to_owned()));
-        if !up {
-            let words = match remote.down.as_deref() {
-                Some("connecting") | None => "Connecting…".to_owned(),
-                Some(reason) if reason.contains("older") || reason.contains("newer") => reason.to_owned(),
-                Some(_) => "Unreachable".to_owned(),
-            };
-            head = head.child(div().text_size(px(racks::size::CAPTION)).text_color(rgb(racks::TEXT_TERTIARY)).truncate().child(words));
-        }
+        let down = (!up).then(|| match remote.down.as_deref() {
+            Some("connecting") | None => "Connecting…".to_owned(),
+            Some(reason) if reason.contains("older") || reason.contains("newer") => reason.to_owned(),
+            Some(_) => "Unreachable".to_owned(),
+        });
         let entries = vec![
             wheel_gpui_core::pane_menu::Entry::action("new-session", "New Session", "plus").enabled(up),
             wheel_gpui_core::pane_menu::Entry::action("add-host", "Add Remote Host…", "plus"),
         ];
-        head = head.child(div().flex_1()).child(self.native_menu(&format!("host:{server}:-"), "Host", entries, true, (HIT, HIT)).child(self.symbol("ellipsis", 17., racks::TEXT_SECONDARY)));
+        let menu = self.native_menu(&format!("host:{server}:-"), "Host", entries, true, (HIT, HIT)).child(self.symbol("ellipsis", 17., racks::TEXT_SECONDARY));
+        let head = home::host_head(self.symbol(remote.icon(), 22., racks::TEXT_SECONDARY), remote.name(), down.as_deref(), menu.into_any_element());
         col = col.child(head);
         for session in &remote.layout.sessions {
             let key = format!("{}/{}", remote.id, session.id);
@@ -63,12 +52,10 @@ impl Phone {
             let spaces: Vec<&Space> = session.spaces.iter().filter_map(|id| remote.space(id)).filter(|s| self.matches_search(&s.name, cx)).collect();
             let fold_key = key.clone();
             let session_id = session.id.clone();
-            let header = div().flex().flex_row().items_center().pl(px(LIST_SIDE)).pt(px(GAP_LARGE))
-                .child(div().flex_1().text_size(px(racks::size::SECTION_HEADER)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_SECONDARY)).truncate().child(session.name.clone()))
-                .child(div().id(format!("new space {key}")).w(px(HIT)).h(px(HIT)).flex().items_center().justify_center()
+            let new_space = div().id(format!("new space {key}")).w(px(HIT)).h(px(HIT)).flex().items_center().justify_center()
                     .child(self.symbol("plus.circle", 19., racks::TEXT_SECONDARY))
-                    .on_click(cx.listener(move |this, _, _, cx| this.new_space(server, &session_id, cx))))
-                .child(div().id(format!("fold {key}")).w(px(HIT)).h(px(HIT)).flex().items_center().justify_center()
+                    .on_click(cx.listener(move |this, _, _, cx| this.new_space(server, &session_id, cx)));
+            let fold = div().id(format!("fold {key}")).w(px(HIT)).h(px(HIT)).flex().items_center().justify_center()
                     .child(self.symbol(if folded { "chevron.right" } else { "chevron.down" }, 15., racks::TEXT_SECONDARY))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.folded.remove(&fold_key) {
@@ -76,21 +63,13 @@ impl Phone {
                         }
                         log::info!("wheel-ios: home: {fold_key} {}", if this.folded.contains(&fold_key) { "collapsed" } else { "expanded" });
                         cx.notify();
-                    })));
+                    }));
+            let header = home::session_head(&session.name, vec![new_space.into_any_element(), fold.into_any_element()]);
             col = col.child(header);
             if folded {
                 continue;
             }
-            let mut card = div().flex().flex_col().py(px(4.)).bg(rgb(racks::SURFACE_CARD)).rounded(px(ROW_CARD_RADIUS));
-            if spaces.is_empty() {
-                card = card.child(div().min_h(px(HOME_ROW)).flex().items_center().justify_center().text_size(px(racks::size::CAPTION)).text_color(rgb(racks::TEXT_TERTIARY)).child("No spaces"));
-            }
-            for (i, space) in spaces.into_iter().enumerate() {
-                if i > 0 {
-                    card = card.child(div().h(px(1.)).ml(px(LIST_SIDE + TILE + GAP_LARGE)).mr(px(LIST_SIDE)).bg(rgb(racks::LINE_DIVIDER)));
-                }
-                card = card.child(self.space_row(server, space, cx));
-            }
+            let card = home::space_card(spaces.into_iter().map(|space| self.space_row(server, space, cx).into_any_element()).collect());
             col = col.child(card);
         }
         if up && remote.layout.sessions.is_empty() {
@@ -100,31 +79,12 @@ impl Phone {
     }
 
     fn space_row(&self, server: usize, space: &Space, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let statuses: Vec<&PaneStatus> = space.all().filter_map(|l| l.status.as_ref()).collect();
-        let needs_you = statuses.iter().any(|s| matches!(s, PaneStatus::NeedsYou { .. }));
-        let working = statuses.iter().any(|s| matches!(s, PaneStatus::Working { .. }));
-        let panes = Phone::pages(space);
-        let front = panes.first().map(header::tile).unwrap_or_else(|| header::kind_tile("empty", None));
-        let mut tile = div().relative().w(px(TILE)).h(px(TILE)).flex_none();
-        if panes.len() > 1 {
-            tile = tile.child(div().absolute().left(px(0.)).top(px(-5.)).w(px(TILE - 6.)).h(px(TILE)).rounded(px(9.)).bg(gpui::rgba((racks::TEXT_TERTIARY << 8) | 0x8C)));
-        }
-        // The pane's mark, 12 pt in from each edge of a raised square, as PaneTile.image(size: tile - 12).
-        tile = tile.child(div().absolute().left_0().top_0().w(px(TILE)).h(px(TILE)).rounded(px(9.)).bg(rgb(racks::SURFACE_RAISED)).flex().items_center().justify_center()
-            .child(self.tile_source().div(front, TILE - 12., 5., 11., cx)));
-        if needs_you {
-            tile = tile.child(div().absolute().right(px(-3.)).top(px(-3.)).w(px(11.)).h(px(11.)).rounded_full().bg(rgb(racks::NEEDS_YOU)).border(px(1.5)).border_color(rgb(racks::SURFACE_CARD)));
-        }
         let id = space.id.clone();
         let remote = &self.remotes[server];
         let others: Vec<(String, String)> = remote.layout.sessions.iter().filter(|s| !s.spaces.contains(&space.id)).map(|s| (s.id.clone(), s.name.clone())).collect();
         let menu = self.context_menu(&format!("space:{server}:{}", space.id), &space.name, pane_menu::space_entries(&others, remote.up));
-        div().id(format!("space {}", space.id)).relative().flex().flex_row().items_center().gap(px(GAP_LARGE)).px(px(LIST_SIDE)).min_h(px(HOME_ROW + 10.))
-            .child(menu)
-            .child(tile)
-            .child(div().flex_1().text_size(px(racks::size::ROW_TITLE)).text_color(rgb(racks::TEXT_PRIMARY)).truncate().child(space.name.clone()))
-            .child(div().when_some_opacity(!working, 0.).child(self.symbol("ellipsis", 15., racks::TEXT_TERTIARY)))
-            .child(self.symbol("chevron.right", 15., racks::TEXT_TERTIARY))
+        home::space_row(div().child(menu), space, &Phone::pages(space), &self.tile_source(), &|name, size, color| self.symbol(name, size, color), cx)
+            .id(format!("space {}", space.id))
             .on_click(cx.listener(move |this, _, _, cx| {
                 log::info!("wheel-ios: home: open {id}");
                 this.show(Route::Space { server, space: id.clone(), page: 0 }, cx);

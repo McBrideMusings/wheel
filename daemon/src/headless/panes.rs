@@ -13,7 +13,7 @@ use wheel_gpui_core::{
     terminal::{self as vt, Look, TermModel},
     transcript::{Row, Transcript},
 };
-use wheel_plugin_view::Scoped;
+use wheel_plugin_view::{DrawActions as _, Scoped};
 use wheel_proto::CardRef;
 use wheel_views::{
     chat::{Drawn, Highlights, Texts, blocks_el},
@@ -50,12 +50,77 @@ pub struct FilesShot {
     pub error: Option<String>,
 }
 
+/// Home for this wheeld: its name, and its spaces and sessions as its `spaces` broadcast lists them.
+pub struct HomeShot {
+    pub name: String,
+    pub spaces: wheel_proto::ServerMsg,
+}
+
 /// What a render draws in its pane.
 pub(super) enum Body {
-    Page,
+    Home(Box<HomeBody>),
+    /// A plugin page, by its key in the pane's plugin hosts.
+    Page(String),
+    /// Why a pane of a space is not drawn, in its place.
+    Note(String),
+    /// A space's grid: each pane in its place, in points from the grid's corner.
+    Space(Vec<(wheel_gpui_core::layout::Rect, Body)>),
     Term(TermBody),
     Chat(Box<ChatBody>),
     Files(wheel_gpui_core::files::Folder),
+}
+
+/// A space's grid: the spaces broadcast its tree is read from, and what each of its panes draws,
+/// or why it is not drawn.
+pub struct SpaceShot {
+    pub space: String,
+    pub spaces: wheel_proto::ServerMsg,
+    pub panes: Vec<(String, Result<super::Subject, String>)>,
+}
+
+/// The space's panes placed in a grid `w` by `h` points as the Mac's grid places them, each made
+/// into its body by `body`.
+pub(super) fn space_body(shot: SpaceShot, w: f32, h: f32, mut body: impl FnMut(super::Subject) -> Result<Body, String>) -> Result<Body, String> {
+    use wheel_gpui_core::layout::{Rect, place, parse_layout};
+    let layout = parse_layout(&shot.spaces).ok_or("a space render needs the spaces broadcast")?;
+    let space = layout.spaces.iter().find(|s| s.id == shot.space).ok_or_else(|| format!("no space {}", shot.space))?;
+    let (mut placed, mut dividers) = (Vec::new(), Vec::new());
+    place(&space.root, Rect { x: 0., y: 0., w, h }, &Default::default(), &mut placed, &mut dividers);
+    let mut subjects = shot.panes;
+    let panes = placed
+        .into_iter()
+        .map(|p| {
+            let subject = subjects.iter().position(|(id, _)| *id == p.leaf.id).map(|i| subjects.swap_remove(i).1);
+            let drawn = match subject {
+                Some(Ok(subject)) => body(subject).unwrap_or_else(Body::Note),
+                Some(Err(why)) => Body::Note(why),
+                None => Body::Note(format!("{} was not gathered", p.leaf.id)),
+            };
+            (p.rect, drawn)
+        })
+        .collect();
+    Ok(Body::Space(panes))
+}
+
+/// Home's server name and the layout a client reads from the same broadcast.
+pub(super) struct HomeBody {
+    name: String,
+    layout: wheel_gpui_core::layout::Layout,
+    tiles: wheel_views::tile::Tiles,
+}
+
+pub(super) fn home_body(shot: HomeShot) -> Result<Body, String> {
+    let layout = wheel_gpui_core::layout::parse_layout(&shot.spaces).ok_or("home needs the spaces broadcast")?;
+    Ok(Body::Home(Box::new(HomeBody { name: shot.name, layout, tiles: Default::default() })))
+}
+
+/// Every chat's composer draft in `body`, made in the window that draws it.
+pub(super) fn make_inputs(body: &mut Body, window: &mut Window, cx: &mut gpui::App) {
+    match body {
+        Body::Chat(chat) => chat.make_input(window, cx),
+        Body::Space(panes) => panes.iter_mut().for_each(|(_, pane)| make_inputs(pane, window, cx)),
+        _ => {}
+    }
 }
 
 /// The folder a Files pane shows, its root listed as a client's first `fs_list` lists it.
@@ -154,7 +219,7 @@ impl ChatBody {
     }
 
     /// The composer's draft, empty, showing what a client's shows for this agent.
-    pub(super) fn make_input(&mut self, window: &mut Window, cx: &mut gpui::App) {
+    fn make_input(&mut self, window: &mut Window, cx: &mut gpui::App) {
         let title = wheel_gpui_core::settings::agent_title(&self.agent);
         let placeholder = wheel_gpui_core::composer::placeholder("", &title, self.transcript.busy(), None);
         self.input = Some(cx.new(|cx| InputState::new(window, cx).multi_line(true).placeholder(placeholder)));
@@ -162,14 +227,53 @@ impl ChatBody {
 }
 
 impl Pane {
-    /// What the pane draws `w` by `h` points, when wheeld holds its state.
-    pub(super) fn body_element(&mut self, w: f32, h: f32, window: &mut Window, cx: &mut Context<Pane>) -> Option<gpui::AnyElement> {
-        match &mut self.body {
-            Body::Page => None,
-            Body::Term(term) => Some(term.element(w, h, window)),
+    /// What the render draws `w` by `h` points.
+    pub(super) fn body_element(&mut self, w: f32, h: f32, window: &mut Window, cx: &mut Context<Pane>) -> gpui::AnyElement {
+        // Out of `self` while it draws, so a plugin page inside can borrow the pane.
+        let mut body = std::mem::replace(&mut self.body, Body::Note(String::new()));
+        let el = self.element(&mut body, 0, w, h, window, cx);
+        self.body = body;
+        el
+    }
+
+    /// `body` drawn `w` by `h` points; `slot` finds a chat's body again when its list asks for a
+    /// row (0 the render's own body, `i + 1` a space's `i`th pane).
+    fn element(&mut self, body: &mut Body, slot: usize, w: f32, h: f32, window: &mut Window, cx: &mut Context<Pane>) -> gpui::AnyElement {
+        match body {
+            Body::Page(key) => div().w(px(w)).h(px(h)).children(self.plugin_element(key, w, h, window, cx)).into_any_element(),
+            Body::Note(why) => div().w(px(w)).h(px(h)).p(px(16.)).flex().items_center().justify_center().text_size(px(racks::size::CAPTION)).text_color(gpui::rgb(racks::TEXT_TERTIARY)).child(why.clone()).into_any_element(),
+            Body::Space(panes) => {
+                let mut grid = div().relative().w(px(w)).h(px(h)).bg(gpui::rgb(racks::WINDOW_BG));
+                for (i, (rect, pane)) in panes.iter_mut().enumerate() {
+                    let el = self.element(pane, i + 1, rect.w, rect.h, window, cx);
+                    grid = grid.child(div().absolute().left(px(rect.x)).top(px(rect.y)).w(px(rect.w)).h(px(rect.h)).overflow_hidden().rounded(px(8.)).bg(gpui::rgb(racks::BG_PANE)).child(el));
+                }
+                grid.into_any_element()
+            }
+            Body::Term(term) => term.element(w, h, window),
+            Body::Home(home) => {
+                use wheel_views::home as rows_of;
+                let symbol = |_: &str, size: f32, _: u32| div().w(px(size)).into_any_element();
+                let tiles = wheel_views::tile::TileSource { symbols: &self.symbols, tiles: &home.tiles, raster: no_symbols, backing: self.spec.scale };
+                let mut list = div().flex().flex_col().w(px(w)).h(px(h)).overflow_hidden().px(px(rows_of::LIST_SIDE))
+                    .child(rows_of::host_head(symbol("server.rack", 22., 0), &home.name, None, div().into_any_element()));
+                for session in &home.layout.sessions {
+                    list = list.child(rows_of::session_head(&session.name, vec![]));
+                    let spaces = session.spaces.iter().filter_map(|id| home.layout.spaces.iter().find(|s| &s.id == id));
+                    let cards = spaces.map(|space| {
+                        let pages: Vec<_> = space.shown().cloned().collect();
+                        rows_of::space_row(div(), space, &pages, &tiles, &symbol, cx).into_any_element()
+                    });
+                    list = list.child(rows_of::space_card(cards.collect()));
+                }
+                if home.layout.sessions.is_empty() {
+                    list = list.child(div().py(px(10.)).text_size(px(racks::size::CAPTION)).text_color(gpui::rgb(racks::TEXT_TERTIARY)).child("No sessions"));
+                }
+                list.into_any_element()
+            }
             Body::Files(folder) => {
                 let tree = wheel_views::files::tree("files tree", folder, |row| wheel_views::files::tree_row(&row, false, &|_, size, _| div().w(px(size)).into_any_element()).into_any_element());
-                Some(div().w(px(w)).h(px(h)).bg(gpui::rgb(racks::BG_PANE)).flex().flex_col().overflow_hidden().child(tree).into_any_element())
+                div().w(px(w)).h(px(h)).bg(gpui::rgb(racks::BG_PANE)).flex().flex_col().overflow_hidden().child(tree).into_any_element()
             }
             Body::Chat(chat) => {
                 let width = w - 2. * rows::CHAT_SIDE;
@@ -191,15 +295,24 @@ impl Pane {
                     box_mark: None,
                 });
                 let column_h = h - fit.height - rows::COMPOSER_ABOVE;
-                let listed = (chat.count > 0).then(|| list(chat.list.clone(), cx.processor(|this: &mut Pane, ix, _, cx| this.chat_row(ix, cx).into_any_element())).size_full().into_any_element());
-                Some(rows::page(h, rows::column(column_h, listed), None, None, composer).into_any_element())
+                let listed = (chat.count > 0).then(|| list(chat.list.clone(), cx.processor(move |this: &mut Pane, ix, _, cx| this.chat_row(slot, ix, cx).into_any_element())).size_full().into_any_element());
+                rows::page(h, rows::column(column_h, listed), None, None, composer).into_any_element()
             }
         }
     }
 
-    /// Row `ix` of the chat's transcript, or the running line after the last.
-    fn chat_row(&mut self, ix: usize, cx: &mut Context<Pane>) -> gpui::Div {
-        let Body::Chat(chat) = &self.body else { return div() };
+    /// The body `slot` names (see [`Pane::element`]).
+    fn body_at(&self, slot: usize) -> Option<&Body> {
+        match (&self.body, slot) {
+            (body, 0) => Some(body),
+            (Body::Space(panes), i) => panes.get(i - 1).map(|(_, body)| body),
+            _ => None,
+        }
+    }
+
+    /// Row `ix` of the transcript of the chat in `slot`, or the running line after the last.
+    fn chat_row(&mut self, slot: usize, ix: usize, cx: &mut Context<Pane>) -> gpui::Div {
+        let Some(Body::Chat(chat)) = self.body_at(slot) else { return div() };
         let t = &chat.transcript;
         if ix >= t.rows.len() {
             return if t.busy() { rows::running_line(t, false, |tint| wheel_views::status::drawn_arc(tint).into_any_element(), div().into_any_element()) } else { div() };

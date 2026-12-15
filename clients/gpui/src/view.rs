@@ -4055,7 +4055,7 @@ fn footer_items(order: &[String], t: &Transcript, leaf: Option<&Leaf>, agents: &
     out
 }
 
-use wheel_views::chat::{Texts, blocks_el, user_bubble};
+use wheel_views::chat::{Texts, blocks_el};
 
 #[cfg(test)]
 mod tests {

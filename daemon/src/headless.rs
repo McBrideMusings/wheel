@@ -16,7 +16,7 @@
 
 mod panes;
 
-pub use panes::{ChatShot, FilesShot, TermShot};
+pub use panes::{ChatShot, FilesShot, HomeShot, SpaceShot, TermShot};
 use panes::{Body, ChatBody, TermBody};
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -28,7 +28,7 @@ use gpui::{AppContext as _, Context, HeadlessAppContext, IntoElement, ParentElem
 use gpui_component::Root;
 use gpui_wgpu::{OffscreenAdapter, WgpuContext, WgpuHeadlessRenderer};
 use tokio::sync::oneshot;
-use wheel_plugin_view::{Control, DrawActions as _, ImageState, PluginClient, PluginHost, PluginHosts, Scoped, Symbols};
+use wheel_plugin_view::{Control, ImageState, PluginClient, PluginHost, PluginHosts, Scoped, Symbols};
 
 /// How long one render may take before its thread is abandoned.
 const RENDER_TIMEOUT: Duration = Duration::from_secs(30);
@@ -167,6 +167,8 @@ pub enum Subject {
     Terminal(TermShot),
     Agent(ChatShot),
     Files(FilesShot),
+    Home(HomeShot),
+    Space(SpaceShot),
 }
 
 /// A plugin pane's script, with what each feed it reads answered. Its
@@ -342,6 +344,11 @@ struct Kept {
 
 const PANE: &str = "render";
 
+/// The address `pane_render` takes for home, the screen of spaces, in place of a pane id.
+pub const HOME: &str = "home";
+/// The address prefix `pane_render` takes for a space's grid: `space:<space id>`.
+pub const SPACE: &str = "space:";
+
 /// A client with no wheeld connection and no platform: it holds one page and draws it.
 struct Pane {
     plugins: PluginHosts<()>,
@@ -395,10 +402,7 @@ impl Render for Pane {
             .bg(rgb(wheel_gpui_core::racks::BG_PANE))
             .pt(px(top))
             .pb(px(bottom))
-            .child(match self.body_element(w, h.max(1.), window, cx) {
-                Some(body) => body,
-                None => div().children(self.plugin_element(PANE, w, h.max(0.), window, cx)).into_any_element(),
-            })
+            .child(self.body_element(w, h.max(1.), window, cx))
     }
 }
 
@@ -457,15 +461,27 @@ fn picture(path: &str) -> wheel_plugin_view::Load {
     wheel_plugin_view::images::loaded(path, reply)
 }
 
+/// What `subject` draws `w` by `h` points; each plugin page's script, run, goes in `hosts`.
+fn body_of(subject: Subject, spec: &Spec, w: f32, h: f32, hosts: &mut Vec<(String, PluginHost<()>)>) -> Result<Body, String> {
+    Ok(match subject {
+        Subject::Page(page) => {
+            let key = format!("{PANE}{}", hosts.len());
+            hosts.push((key.clone(), host(page)?));
+            Body::Page(key)
+        }
+        Subject::Terminal(shot) => Body::Term(TermBody::new(shot, spec.profile)?),
+        Subject::Agent(shot) => Body::Chat(Box::new(ChatBody::new(shot, spec.profile))),
+        Subject::Files(shot) => panes::files_body(shot),
+        Subject::Home(shot) => panes::home_body(shot)?,
+        Subject::Space(shot) => panes::space_body(shot, w, h.max(1.), |subject| body_of(subject, spec, w, h, hosts))?,
+    })
+}
+
 /// Draws one subject on `context`'s device. Runs on the render thread.
 fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, subject: Subject, spec: Spec) -> Result<Drawn, String> {
     let started = Instant::now();
-    let (host, body) = match subject {
-        Subject::Page(page) => (Some(host(page)?), Body::Page),
-        Subject::Terminal(shot) => (None, Body::Term(TermBody::new(shot, spec.profile)?)),
-        Subject::Agent(shot) => (None, Body::Chat(Box::new(ChatBody::new(shot, spec.profile)))),
-        Subject::Files(shot) => (None, panes::files_body(shot)),
-    };
+    let mut hosts = Vec::new();
+    let body = body_of(subject, &spec, spec.width, spec.height - spec.profile.insets().0 - spec.profile.insets().1, &mut hosts)?;
     let scripted = started.elapsed();
     let device = context.clone();
     let mut cx = HeadlessAppContext::with_platform(fonts.clone(), Arc::new(()), move || {
@@ -481,12 +497,10 @@ fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, su
     let window = cx
         .open_window_scaled(size(px(spec.width), px(spec.height)), spec.scale, move |window, cx| {
             let mut pane = pane;
-            if let Some(host) = host {
-                pane.plugins.insert(PANE.to_owned(), host);
+            for (key, host) in hosts {
+                pane.plugins.insert(key, host);
             }
-            if let Body::Chat(chat) = &mut pane.body {
-                chat.make_input(window, cx);
-            }
+            panes::make_inputs(&mut pane.body, window, cx);
             let view = cx.new(|_| pane);
             *hold.borrow_mut() = Some(view.clone());
             cx.new(|cx| Root::new(view, window, cx))
@@ -579,7 +593,10 @@ impl crate::server::AppState {
     ) -> Result<Rendered, String> {
         let profile = Profile::parse(profile)?;
         let spec = Spec::new(profile, width, height, scale)?;
-        let subject = self.render_subject(pane).await?;
+        let subject = match pane.strip_prefix(SPACE) {
+            Some(space) => self.space_subject(space).await?,
+            None => self.render_subject(pane).await?,
+        };
         let drawn = self.headless.render(subject, spec).await?;
         let dir = self.instance_dir.join(crate::server::DRAWINGS);
         let png = drawn.png;
@@ -588,6 +605,29 @@ impl crate::server::AppState {
             .map_err(|e| format!("keeping the picture failed: {e}"))??;
         tracing::info!(%pane, profile = profile.as_str(), width = drawn.width, height = drawn.height, renderer = %drawn.renderer, ms = drawn.took.as_millis() as u64, "pane render");
         Ok(Rendered { path, bytes, width: drawn.width, height: drawn.height, profile, renderer: drawn.renderer, took: drawn.took })
+    }
+
+    /// Space `space`'s grid: what each pane in it draws, or why not.
+    async fn space_subject(self: &Arc<Self>, space: &str) -> Result<Subject, String> {
+        let crate::spaces::Spaces { spaces, sessions } = self.listing();
+        let held = spaces.iter().find(|s| s.id == space).ok_or_else(|| format!("no space {space}"))?;
+        fn walk(node: &wheel_proto::Node, out: &mut Vec<String>) {
+            match node {
+                wheel_proto::Node::Pane { id, .. } => out.push(id.clone()),
+                wheel_proto::Node::Split { a, b, .. } => {
+                    walk(a, out);
+                    walk(b, out);
+                }
+            }
+        }
+        let mut ids = Vec::new();
+        walk(&held.root, &mut ids);
+        let mut panes = Vec::new();
+        for id in ids {
+            let subject = self.render_subject(&id).await;
+            panes.push((id, subject));
+        }
+        Ok(Subject::Space(SpaceShot { space: space.to_owned(), spaces: wheel_proto::ServerMsg::Spaces { spaces, sessions }, panes }))
     }
 
     /// What `pane` draws, gathered as wheeld hands it to a client: a plugin page with its feeds
@@ -599,7 +639,10 @@ impl crate::server::AppState {
             Agent,
             Files { root: String, free: bool },
         }
-        let of = if wheel_proto::parse_view_address(pane).is_some() {
+        let of = if pane == HOME {
+            let crate::spaces::Spaces { spaces, sessions } = self.listing();
+            return Ok(Subject::Home(HomeShot { name: self.instance_name(), spaces: wheel_proto::ServerMsg::Spaces { spaces, sessions } }));
+        } else if wheel_proto::parse_view_address(pane).is_some() {
             Of::Page
         } else {
             let spaces = self.spaces.lock().unwrap();
