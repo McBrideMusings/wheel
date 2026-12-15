@@ -31,10 +31,11 @@ expect_exit 0 "the pane runs the plugin" w pane kind "$P" plugin --plugin menu -
 launch_app
 wait_st --arg p "$P" 'tostring | contains("said nothing")' 20
 MENU="$(app_post "/plugin?pane=$P&action=menu&component=root/%3Dt")"
-check "the menu opens with the page's items" "$(echo "$MENU" | jq -r '.menu | tostring | contains("Say hello") and contains("Show in Finder")')" true
+check "the menu opens with the page's items" jq -en --argjson r "$MENU" '$r.menu | tostring | contains("Say hello") and contains("Show in Finder")'
 app_post "/plugin?pane=$P&action=menu_pick&value=0" >/dev/null
-check "a picked message item reaches the script" "$(wait_st 'tostring | contains("said hello")' && echo true)" true
+said_hello() { app_post "/plugin?pane=$P&action=state" | grep -q 'said hello'; }
+check "a picked message item reaches the script" poll 10 said_hello
 app_post "/plugin?pane=$P&action=menu&component=root/%3Dt" >/dev/null
 app_post "/plugin?pane=$P&action=menu_pick&value=1" >/dev/null
-check "a picked reveal item asks for Finder" "$(wait_st 'tostring | contains("plugin reveal")' && echo true)" true
+check "a picked reveal item asks for Finder" wait_st 'tostring | contains("plugin reveal")'
 finish
