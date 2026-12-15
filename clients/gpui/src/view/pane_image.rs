@@ -18,6 +18,14 @@ const OWN: u64 = 1 << 63;
 const RECORDING_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 const RECORDING_FRAME: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// The colour of a filming pane's Record button: red breathing between bright and dim, one breath a second.
+pub(super) fn recording_pulse() -> u32 {
+    let breath = ((now_ms() % 1000) as f32 / 1000. * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+    let mix = |bright: u32, dim: u32| (dim as f32 + (bright as f32 - dim as f32) * breath).round() as u32;
+    let (r, g, b) = (mix(0xFF, 0x80), mix(0x69, 0x38), mix(0x61, 0x34));
+    r << 16 | g << 8 | b
+}
+
 /// Keep a movie under the temp folder, named for the pane and the minute it ended, and return its path.
 fn write_movie(pane: &str, mov: &[u8]) -> Result<std::path::PathBuf, String> {
     let dir = std::env::temp_dir().join("wheel-recordings");
@@ -367,6 +375,10 @@ impl Client {
             };
             self.post(toast);
             self.pane_images.until = Some(now_ms() + NOTICE_MS);
+        }
+        // The Record button pulses while any pane films, so the window draws again every 120 ms.
+        if !self.pane_images.recordings.is_empty() {
+            self.redraw_in(120, cx);
         }
         if let Some(until) = self.pane_images.until {
             let now = now_ms();

@@ -591,7 +591,7 @@ impl Client {
     pub(super) fn header_buttons(&self, pane: &str, level: u8, cx: &mut Context<Self>) -> gpui::Div {
         let mut row = div().flex().items_center().gap(px(BUTTON_GAP)).flex_none();
         for button in self.header_buttons_at(pane, level) {
-            let colour = if button.on { crate::racks::ACCENT } else if !button.enabled { crate::racks::LINE_DIVIDER } else { crate::racks::PANE_CHROME_ICON };
+            let colour = if button.id == "record" && button.on { super::pane_image::recording_pulse() } else if button.on { crate::racks::ACCENT } else if !button.enabled { crate::racks::LINE_DIVIDER } else { crate::racks::PANE_CHROME_ICON };
             let icon = self.symbol(button.symbol, GLYPH, colour).unwrap_or_else(|| div().text_xs().child(button.symbol).into_any_element());
             let (pane, id, enabled) = (pane.to_owned(), button.id, button.enabled);
             row = row.child(div().id(gpui::ElementId::Name(format!("hdr-{id}-{pane}").into())).w(px(BUTTON)).h(px(BUTTON)).rounded_sm().flex().items_center().justify_center().cursor_pointer()

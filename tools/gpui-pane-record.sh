@@ -56,6 +56,7 @@ BUTTONS=$(state | python3 -c 'import json,sys; s=json.load(sys.stdin); print(jso
 dbg "/panemenu?action=run&pane=$PANE&item=record" > /dev/null
 sleep 1
 for i in 1 2 3 4 5 6; do dbg "/term/type?pane=$PANE&text=echo+frame+$i%0A" > /dev/null; sleep 0.7; done
+dbg "/window/snapshot?path=$T/recording.png" > /dev/null
 state | grep -q "stop.circle" && pass "1 the header offers Stop while recording" || echo "note: state lists no stop.circle ($BUTTONS)"
 dbg "/panemenu?action=run&pane=$PANE&item=record" > /dev/null
 for _ in $(seq 1 50); do state | grep -q "Recorded $PANE" && break; sleep 0.3; done
