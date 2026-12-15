@@ -648,10 +648,11 @@ enum PluginCommand {
         count: Option<usize>,
     },
     /// Invoke an action as plugin pane PANE does and print the backend's result as one JSON
-    /// line. Starts the plugin's backend if it is not running. An agent pane may invoke the
-    /// actions a plugin's `[agent] actions` grant: `wheel plugin action "$WHEEL_PANE" <plugin>.<name>`.
+    /// line. Starts the plugin's backend if it is not running. An agent pane, or a terminal pane
+    /// an agent runs in, may invoke the actions a plugin's `[agent] actions` grant:
+    /// `wheel plugin action "$WHEEL_PANE" <plugin>.<name>`.
     Action {
-        /// A plugin pane, or an agent pane; it names the space the action's plugin is resolved in.
+        /// A plugin pane, an agent pane, or a terminal pane an agent runs in; it names the space the action's plugin is resolved in.
         /// `plugin:<plugin>/<pane>` invokes this machine's plugin as that `[[pane]]` entry may.
         pane: String,
         /// The action: `<plugin>.<name>`.
@@ -7884,6 +7885,9 @@ async fn statusline(url: &str, token_file: Option<PathBuf>, pane: Option<String>
 }
 
 fn main() -> ExitCode {
+    // Rust ignores SIGPIPE, so `wheel ... | head` makes `println!` panic; the default action ends
+    // the process quietly, as every other command-line tool does.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     // A command for another server must never take this machine's pane, space or wheeld as its
     // default: ids belong to the server that made them. Cleared before clap reads the environment
     // and before any other thread starts.

@@ -2170,6 +2170,9 @@ pub(crate) struct PaneCtx {
     agent: bool,
     /// Whether `pane` is a view's address, whose grants are its `[[view]]`'s.
     view: bool,
+    /// Whether `pane` is a terminal an agent runs in, which has no `[[pane]]` entry and holds
+    /// only the `[agent] actions` grant.
+    terminal: bool,
 }
 
 /// `items` joined by commas, or `none`.
@@ -2217,6 +2220,28 @@ impl AppState {
             plugin_pane: host.entry,
             agent: host.kind == HostKind::Agent,
             view: host.kind == HostKind::View,
+            terminal: false,
+        })
+    }
+
+    /// The caller of a plugin action: what [`Self::plugin_pane_ctx`] finds, or a terminal pane an
+    /// agent runs in (ADR-0045).
+    fn action_ctx(&self, pane: &str) -> Result<PaneCtx, String> {
+        let not_a_host = match self.plugin_pane_ctx(pane) {
+            Ok(ctx) => return Ok(ctx),
+            Err(e) => e,
+        };
+        let spaces = self.spaces.lock().unwrap();
+        let (space, cwd) = crate::plugins::terminal_agent_caller(&spaces, pane).unwrap_or(Err(not_a_host))?;
+        Ok(PaneCtx {
+            space,
+            cwd,
+            plugin: String::new(),
+            shown: pane.to_string(),
+            plugin_pane: String::new(),
+            agent: true,
+            view: false,
+            terminal: true,
         })
     }
 
@@ -2386,8 +2411,8 @@ impl AppState {
     /// space) lists the action's name under `[agent] actions` (ADR-0045). Returns whether the
     /// agent grant is the one that allowed it.
     async fn action_grant(&self, ctx: &PaneCtx, pane: &str, action: &str) -> Result<bool, String> {
-        let entry = self.pane_entry(ctx).await?;
-        if entry.actions.iter().any(|a| crate::plugins::glob_match(a, action)) {
+        let own = if ctx.terminal { Vec::new() } else { self.pane_entry(ctx).await?.actions };
+        if own.iter().any(|a| crate::plugins::glob_match(a, action)) {
             return Ok(false);
         }
         let mut granted_to_agents = Vec::new();
@@ -2401,12 +2426,11 @@ impl AppState {
                 }
             }
         }
-        let mut err = format!(
-            "pane {pane} ({}.{}) may not invoke {action}; its actions: {}",
-            ctx.plugin,
-            ctx.plugin_pane,
-            list_or_none(&entry.actions)
-        );
+        let mut err = if ctx.terminal {
+            format!("pane {pane} (a terminal running an agent) may not invoke {action}")
+        } else {
+            format!("pane {pane} ({}.{}) may not invoke {action}; its actions: {}", ctx.plugin, ctx.plugin_pane, list_or_none(&own))
+        };
         if ctx.agent {
             err.push_str(&format!("; actions granted to agents: {}", list_or_none(&granted_to_agents)));
         }
@@ -2417,7 +2441,7 @@ impl AppState {
     /// the pane's `actions` match it and the plugin's backend named `<name>` in `initialize`;
     /// starts the backend if it is not running and returns what its `action/invoke` answered.
     pub(crate) async fn plugin_action(&self, pane: &str, action: &str, args: Value) -> Result<Value, String> {
-        let ctx = self.plugin_pane_ctx(pane)?;
+        let ctx = self.action_ctx(pane)?;
         let (plugin, name) = action
             .split_once('.')
             .filter(|(p, n)| !p.is_empty() && !n.is_empty())
@@ -2451,7 +2475,7 @@ impl AppState {
         let backend = self.backends.ensure(self, &source, &ctx.cwd).await?;
         // The backend may have taken seconds to start: the grant is checked again right before
         // the call.
-        let ctx = self.plugin_pane_ctx(pane)?;
+        let ctx = self.action_ctx(pane)?;
         let as_agent = self.action_grant(&ctx, pane, action).await?;
         let actions = backend.info.lock().unwrap().actions.clone();
         if !actions.iter().any(|a| a == name) {

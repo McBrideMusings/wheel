@@ -4672,6 +4672,34 @@ fn saved_terminals(dir: &std::path::Path, panes: serde_json::Value) -> PathBuf {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_holds_the_agent_grant_only_while_an_agent_runs_in_it() {
+    let base = std::env::temp_dir().join(format!("wheel-term-grant-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (work, claude) = (base.join("work"), base.join("claude-home"));
+    let project: String = work.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    std::fs::create_dir_all(claude.join("projects").join(&project)).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(claude.join("projects").join(&project).join(format!("{AGENT}.jsonl")), "{}").unwrap();
+    let post = ClientMsg::PluginAction { req: Some(1), pane: "p1".into(), action: "nosuch.post".into(), args: serde_json::Value::Null };
+    for (agent, refused) in [
+        (Some(serde_json::json!({"name": "claude", "conversation": AGENT, "home": claude.to_string_lossy()})), "pane p1 (a terminal running an agent) may not invoke nosuch.post; actions granted to agents: none"),
+        (None, "p1 is a terminal pane with no agent running in it, so it may invoke no plugin action"),
+    ] {
+        let mut root = serde_json::json!({"node": "pane", "id": "p1", "kind": "terminal", "term": "t1", "cwd": work.to_string_lossy()});
+        if let Some(agent) = agent {
+            root["agent"] = agent;
+        }
+        let (url, _daemon) = start_daemon(Some(saved_terminals(&base, root))).await;
+        let mut ws = connect(&url).await;
+        match call(&mut ws, post.clone()).await {
+            ServerMsg::Error { message, .. } => assert_eq!(message, refused),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_terminal_restores_into_its_last_directory_and_resumes_its_agent() {
     let base = std::env::temp_dir().join(format!("wheel-resume-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);

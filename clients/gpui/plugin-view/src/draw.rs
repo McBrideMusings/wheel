@@ -165,8 +165,10 @@ impl<'a, C: PluginClient> Draw<'a, C> {
 
 /// A box naming `n`'s component, where a platform has no view for it, `height` tall.
 pub fn placeholder(n: &ViewNode, outer: Env, height: f32) -> gpui::AnyElement {
-    greedy(div(), outer).h(px(height)).flex().items_center().justify_center().rounded_md().border_1().border_color(rgba(0xffffff40))
-        .text_color(rgba(SECONDARY)).child(n.component.clone()).into_any_element()
+    // The name is a small caption in the corner: a page often lays a control card over an embed (a
+    // ZStack), and a centred name would draw through the card's content.
+    greedy(div(), outer).h(px(height)).flex().items_end().justify_end().p_1().rounded_md().border_1().border_color(rgba(0xffffff40))
+        .text_color(rgba(SECONDARY)).text_xs().child(n.component.clone()).into_any_element()
 }
 
 pub fn el_id(pane: &str, id: &str, tag: &str) -> gpui::ElementId {

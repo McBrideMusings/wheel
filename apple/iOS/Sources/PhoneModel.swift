@@ -1271,9 +1271,7 @@ final class PhoneModel {
                 guard let self, let link else { return }
                 self.logPlugin(link)
             }
-            link.servers = { [weak self] in ServerList.shared.serversValue(here: self) }
-            link.relay = { key in ServerList.shared.servers.first { $0.serverId == key }?.remoteRelay }
-            link.reveal = { server, pane in ServerList.shared.reveal(server: server, pane: pane) }
+            reachOtherServers(link)
             pluginPanes[pane] = link
             Log.info("plugin pane \(pane): \(want.plugin)/\(want.pane) in \(want.space.id)")
             if connection == .connected { link.start() }
@@ -1282,6 +1280,13 @@ final class PhoneModel {
 
     /// The page of one plugin view, made the first time it is shown and kept while wheeld lists the view: its script runs
     /// as a pane script does, with the view's `address` where a pane id would go.
+    /// What a plugin pane or view reaches beyond this server: the phone's servers, their relays, and showing a pane.
+    private func reachOtherServers(_ link: PluginPaneLink) {
+        link.servers = { [weak self] in ServerList.shared.serversValue(here: self) }
+        link.relay = { key in ServerList.shared.servers.first { $0.serverId == key }?.remoteRelay }
+        link.reveal = { server, pane in ServerList.shared.reveal(server: server, pane: pane) }
+    }
+
     func viewLink(for view: ViewInfo, space: String) -> PluginPaneLink? {
         if let link = viewLinks[view.address] { return link }
         guard let client else { return nil }
@@ -1291,6 +1296,7 @@ final class PhoneModel {
             "plugin": .string(view.plugin), "plugin_pane": .string(view.id),
         ]
         let link = PluginPaneLink(pane: view.address, context: context, server: serverId ?? "", local: pluginLocalStore, send: { client.send($0) }, nextReq: { client.req() })
+        reachOtherServers(link)
         viewLinks[view.address] = link
         if connection == .connected { link.start() }
         return link
