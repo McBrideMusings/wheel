@@ -434,7 +434,7 @@ public final class ViewTree {
         }
         // Show in Finder is the Mac's: here it does nothing.
         if case let .object(action)? = Self.lookup(node.props, keyPath), action["reveal"] != nil { return false }
-        if !keyPath.isEmpty { raise(node, keyPath) }
+        if Self.lookup(node.props, keyPath) != nil { raise(node, keyPath) }
         return false
     }
 

@@ -808,19 +808,13 @@ impl<C: PluginClient> Draw<'_, C> {
                 Some(count) => self.tap(n, i, count, tap_counts(n), format!("modifiers.{i}.onTapGesture.action"), false, wrap(), el, cx),
                 None => return Err(el),
             },
-            // The page's own right-click menu (a control-click too). The innermost view with one wins.
+            // The page's own right-click menu (GPUI's Mac window sends a control-click as a right click). The innermost view with one wins.
             "contextMenu" if arg.is_array() => {
                 let (pane, id) = (self.pane.to_owned(), n.id.clone());
-                let (pane_left, id_left) = (pane.clone(), id.clone());
                 wrap().relative().id(el_id(self.pane, &n.id, &format!("menu{i}"))).child(el)
                     .child(recorded(self.pane, &format!("{}#menu{i}", n.id), self.controls))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                         if this.plugin_context_menu(&pane, &id, i, cx) {
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                        if e.modifiers.control && this.plugin_context_menu(&pane_left, &id_left, i, cx) {
                             cx.stop_propagation();
                         }
                     }))
