@@ -880,7 +880,7 @@ mod relay_tests {
     fn server_b() -> std::sync::mpsc::Receiver<String> {
         clear();
         let (out, sent) = Outbox::detached();
-        let group = Group { key: "b".into(), id: "b".into(), name: "mac".into(), color: None, platform: String::new(), up: true, restarting: false, update: None, sessions: vec![], tabs: vec![] };
+        let group = Group { key: "b".into(), id: "b".into(), name: "mac".into(), color: None, platform: String::new(), icon: String::new(), up: true, restarting: false, update: None, sessions: vec![], tabs: vec![] };
         let endpoint = Endpoint::remote("wss://b/ws", "b", "t", "");
         ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
         sent
