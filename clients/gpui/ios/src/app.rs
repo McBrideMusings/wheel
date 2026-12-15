@@ -151,6 +151,8 @@ pub struct Phone {
     pub browser_reqs: HashMap<u64, (String, String)>,
     /// The server each `render_pane` / `inspect_pane` this phone is answering came from, by its id.
     pub render_asks: HashMap<u64, usize>,
+    /// Each Files pane's page, by `<server>/<pane>`.
+    pub files: crate::files::PhoneFiles,
 }
 
 impl Phone {
@@ -283,6 +285,7 @@ impl Phone {
                 self.chats.retain(|_, c| c.server != server);
                 self.report_view();
                 self.plugins_up(server);
+                self.files_up(server);
                 // `wheel pane shot|eval|dom --on phone` reach this phone's pages.
                 self.remotes[server].send(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Phone });
             }
@@ -313,7 +316,7 @@ impl Phone {
     }
 
     fn on_message(&mut self, server: usize, message: &ServerMsg) {
-        if self.on_folders(server, message) {
+        if self.on_folders(server, message) || self.on_files_message(server, message) {
             return;
         }
         let remote = &mut self.remotes[server];
@@ -499,6 +502,7 @@ impl Render for Phone {
         self.sync_terms(window);
         self.sync_webs();
         self.sync_agents();
+        self.tick_files(cx);
         if self.start_typed.is_some() {
             self.type_when_attached(window, cx);
         }
@@ -529,6 +533,7 @@ pub fn open(cx: &mut App, start: Start, typed: Option<String>, pair: Option<Stri
     gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
     // The root paints nothing, so a web page behind the see-through window shows where a screen leaves room for it.
     gpui_component::Theme::global_mut(cx).colors.background = gpui::transparent_black();
+    gpui_component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(wheel_views::editor::highlight_theme());
     cx.spawn(async move |cx| {
         let found = cx.background_spawn(async move { kept_endpoints(pair, local) }).await;
         cx.update(|cx| show(cx, start, typed, found))
@@ -614,6 +619,7 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 address_fields: HashMap::new(),
                 browser_reqs: HashMap::new(),
                 render_asks: HashMap::new(),
+                files: Default::default(),
                 start_menu: std::env::var("WHEEL_IOS_MENU").ok().map(|s| s.split(',').map(str::to_owned).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             };
             // What the person picks in a UIKit menu or alert comes back here.

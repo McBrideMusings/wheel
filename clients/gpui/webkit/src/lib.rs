@@ -16,6 +16,20 @@ pub fn main_thread() -> MainThreadMarker {
     MainThreadMarker::new().expect("WebKit is called from the main thread")
 }
 
+/// `ms` since the Unix epoch as Finder writes a date: medium date, short time, in the device's locale.
+pub fn date(ms: u64) -> String {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::NSString;
+    let (Some(dates), Some(formatter)) = (AnyClass::get(c"NSDate"), AnyClass::get(c"NSDateFormatter")) else { return String::new() };
+    // SAFETY: NSDate's and NSDateFormatter's class methods; styles 2 (medium) and 1 (short).
+    unsafe {
+        let date: Retained<AnyObject> = objc2::msg_send![dates, dateWithTimeIntervalSince1970: ms as f64 / 1000.];
+        let text: Retained<NSString> = objc2::msg_send![formatter, localizedStringFromDate: &*date, dateStyle: 2usize, timeStyle: 1usize];
+        text.to_string()
+    }
+}
+
 /// What a recording made: the movie's bytes, its frame count and its length.
 pub struct Film {
     pub mov: Vec<u8>,

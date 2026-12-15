@@ -17,6 +17,7 @@ mod pair;
 mod pane_menu;
 mod picker;
 mod folder;
+mod files;
 mod plugin;
 mod sheet;
 mod space;

@@ -26,7 +26,6 @@ mod diagrams;
 mod earlier;
 mod fields;
 mod files;
-pub use files::highlight_theme as files_highlight_theme;
 pub mod float;
 mod images;
 mod links;

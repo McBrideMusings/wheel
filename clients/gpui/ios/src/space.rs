@@ -152,6 +152,9 @@ impl Phone {
         if leaf.kind == "web" {
             return self.web_page(server, leaf);
         }
+        if leaf.kind == "files" {
+            return self.files_page(server, leaf, h, window, cx);
+        }
         if leaf.kind == "terminal" {
             return self.term_page(server, leaf.term.as_deref(), shown, window, cx);
         }

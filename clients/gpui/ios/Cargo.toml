@@ -12,7 +12,7 @@ crate-type = ["staticlib", "rlib"]
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false, features = ["font-kit"] }
 gpui_ios = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", features = ["font-kit"] }
-gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false }
+gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false, features = ["tree-sitter-languages"] }
 anyhow = "1"
 block = "0.1"
 futures = "0.3"

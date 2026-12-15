@@ -77,6 +77,7 @@ impl Phone {
             "space" => self.space_action(server, &pane, &picked.id),
             "rename-space" if picked.id == "rename" => self.space_op(server, &pane, "rename", picked.text.as_deref()),
             "close-space" if picked.id == "close" => self.space_op(server, &pane, "close", None),
+            "files" => self.files_picked(server, &pane, &picked.id, window, cx),
             // A confirmed close or kind change, or the browser's address.
             "confirm" if picked.id != "cancel" => self.ask(server, &pane, &picked.id, picked.text.as_deref()),
             _ => {}
@@ -109,6 +110,11 @@ impl Phone {
                 if let (Some(path), Some(crate::sheet::Sheet::Folder { path: browsed, .. })) = (folder.strip_prefix("folder:"), &mut self.sheet) {
                     browsed.push(path.to_owned());
                 }
+            }
+            // A check's hook on a Files pane: `open:<path>` opens a file, `expand:<path>` a folder.
+            open if open.starts_with("open:") || open.starts_with("expand:") => {
+                let (how, path) = open.split_once(':').expect("checked");
+                self.files_tap(&crate::app::plugin_key(server, pane), path, how == "expand", cx);
             }
             pick if pick.starts_with("pick:") => {
                 let query = pick["pick:".len()..].to_owned();

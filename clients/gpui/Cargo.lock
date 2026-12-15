@@ -8511,6 +8511,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "similar",
  "syntect",
  "tungstenite",
  "unicode-segmentation",

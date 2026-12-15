@@ -12,6 +12,7 @@ pub mod daemon;
 pub mod debug;
 pub mod dictation;
 pub mod earlier;
+pub mod files;
 pub mod focus;
 pub mod stream_pads;
 pub mod footer;

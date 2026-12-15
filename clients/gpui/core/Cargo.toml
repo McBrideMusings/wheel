@@ -25,6 +25,7 @@ wheel-chat = { path = "../../../chat" }
 rustls = { version = "0.23", default-features = false }
 regex = "1"
 url = "2"
+similar = "2"
 unicode-segmentation = "1.13"
 sha2 = "0.10"
 pulldown-cmark = { version = "0.13", default-features = false }
