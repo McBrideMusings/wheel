@@ -148,7 +148,7 @@ pub(crate) struct Manifest {
     pub panes: Vec<PluginPaneInfo>,
     pub views: Vec<PluginViewInfo>,
     pub backend: Option<BackendInfo>,
-    /// `[agent] actions`: the actions, by their own names, any agent pane may invoke.
+    /// `[agent] actions`: the actions, by their own names, any agent may invoke (an agent pane, or a terminal pane an agent runs in).
     pub agent_actions: Vec<String>,
 }
 
@@ -583,6 +583,26 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
         plugin,
         entry,
         kind: if matches!(kind, PaneKind::Agent { .. }) { HostKind::Agent } else { HostKind::Pane },
+    })
+}
+
+/// Whether `kind` is a terminal pane an agent runs in now, as wheeld's sampler saw it: `None`
+/// for a pane that is no terminal.
+pub(crate) fn terminal_runs_agent(kind: &PaneKind) -> Option<bool> {
+    match kind {
+        PaneKind::Terminal { agent, .. } => Some(agent.is_some()),
+        _ => None,
+    }
+}
+
+/// The space id and directory of terminal pane `pane` while an agent runs in it, which may invoke
+/// the actions a package's `[agent] actions` grant as an agent pane does (ADR-0045). `None` when
+/// `pane` is no terminal; an error when it is one with no agent running.
+pub(crate) fn terminal_agent_caller(spaces: &Spaces, pane: &str) -> Option<Result<(String, String), String>> {
+    let (space, kind, dir) = crate::spaces::shown_in(spaces, pane)?;
+    Some(match terminal_runs_agent(kind)? {
+        true => Ok((space.id.clone(), dir)),
+        false => Err(format!("{pane} is a terminal pane with no agent running in it, so it may invoke no plugin action")),
     })
 }
 
@@ -1632,6 +1652,15 @@ actions = ["go"]
         let plugin = kind(r#"{"kind":"plugin","plugin":"demo","pane":"main"}"#);
         assert_eq!(shown_plugin(&plugin), Some(("demo".to_string(), "main".to_string())));
         assert_eq!(shown_plugin(&kind(r#"{"kind":"terminal","term":"t1"}"#)), None);
+    }
+
+    #[test]
+    fn a_terminal_counts_as_an_agent_only_while_one_runs_in_it() {
+        let kind = |json: &str| serde_json::from_str::<PaneKind>(json).unwrap();
+        let running = kind(r#"{"kind":"terminal","term":"t1","agent":{"name":"claude-code","conversation":"c1"}}"#);
+        assert_eq!(terminal_runs_agent(&running), Some(true));
+        assert_eq!(terminal_runs_agent(&kind(r#"{"kind":"terminal","term":"t1"}"#)), Some(false));
+        assert_eq!(terminal_runs_agent(&kind(r#"{"kind":"agent","agent":"claude-1","harness":"claude"}"#)), None);
     }
 
     #[test]

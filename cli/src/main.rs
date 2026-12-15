@@ -648,10 +648,11 @@ enum PluginCommand {
         count: Option<usize>,
     },
     /// Invoke an action as plugin pane PANE does and print the backend's result as one JSON
-    /// line. Starts the plugin's backend if it is not running. An agent pane may invoke the
-    /// actions a plugin's `[agent] actions` grant: `wheel plugin action "$WHEEL_PANE" <plugin>.<name>`.
+    /// line. Starts the plugin's backend if it is not running. An agent pane, or a terminal pane
+    /// an agent runs in, may invoke the actions a plugin's `[agent] actions` grant:
+    /// `wheel plugin action "$WHEEL_PANE" <plugin>.<name>`.
     Action {
-        /// A plugin pane, or an agent pane; it names the space the action's plugin is resolved in.
+        /// A plugin pane, an agent pane, or a terminal pane an agent runs in; it names the space the action's plugin is resolved in.
         /// `plugin:<plugin>/<pane>` invokes this machine's plugin as that `[[pane]]` entry may.
         pane: String,
         /// The action: `<plugin>.<name>`.

@@ -303,8 +303,8 @@ pub struct PluginInfo {
     /// The manifest's `[backend]` and the state of its process; None for a package without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<BackendInfo>,
-    /// The manifest's `[agent] actions`: the actions, by their own names, any agent pane may
-    /// invoke with `plugin_action` (ADR-0045).
+    /// The manifest's `[agent] actions`: the actions, by their own names, any agent (an agent pane, or a
+    /// terminal pane an agent runs in) may invoke with `plugin_action` (ADR-0045).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agent_actions: Vec<String>,
     /// Why the manifest could not be read; the package then lists no panes.
@@ -402,7 +402,7 @@ pub struct PluginPaneInfo {
     pub description: Option<String>,
 }
 
-/// An action an agent pane may invoke and what its backend says it does and takes.
+/// An action an agent may invoke and what its backend says it does and takes.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentActionHelp {
     pub name: String,
