@@ -17,15 +17,9 @@ use objc2_core_video::{
     kCVPixelBufferWidthKey, kCVPixelFormatType_32BGRA,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSPoint, NSString, NSURL};
-use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
+use objc2_web_kit::WKSnapshotConfiguration;
+use wheel_webkit::{Film, WKWebView};
 use std::{cell::RefCell, path::PathBuf, ptr::NonNull, rc::Rc, time::Instant};
-
-/// What a recording made: the movie's bytes, its frame count and its length.
-pub struct Film {
-    pub mov: Vec<u8>,
-    pub frames: u64,
-    pub millis: u64,
-}
 
 type Done = Box<dyn FnOnce(Result<Film, String>)>;
 
@@ -68,7 +62,7 @@ fn dictionary(pairs: &[(&NSString, &AnyObject)]) -> Retained<NSDictionary<NSStri
 fn frame(view: &WKWebView, done: impl FnOnce(Result<Retained<CGImage>, String>) + 'static) {
     let configuration = unsafe { WKSnapshotConfiguration::new(super::main_thread()) };
     unsafe { configuration.setSnapshotWidth(Some(&NSNumber::new_f64(view.bounds().size.width))) };
-    super::web::snapshot_now(view, Some(&configuration), move |r| {
+    wheel_webkit::snapshot_now(view, Some(&configuration), move |r| {
         done(r.and_then(|image: Retained<NSImage>| {
             let mut rect = objc2_foundation::NSRect::new(NSPoint::ZERO, image.size());
             unsafe { image.CGImageForProposedRect_context_hints(&mut rect, None, None) }.ok_or_else(|| "the snapshot has no bitmap".to_owned())

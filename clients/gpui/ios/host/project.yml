@@ -23,6 +23,7 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_NSCameraUsageDescription: "The camera reads a host's pairing code."
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -43,5 +44,9 @@ targets:
           - "QuartzCore"
           - "-framework"
           - "Security"
+          - "-framework"
+          - "WebKit"
+          - "-framework"
+          - "AVFoundation"
           - "-liconv"
           - "-lc++"

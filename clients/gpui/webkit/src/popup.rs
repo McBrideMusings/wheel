@@ -1,7 +1,7 @@
 //! A browser page's `window.open` popup: a small window holding the child web view WebKit asked
 //! for, so the page keeps `window.opener` and a sign-in popup (Google, Apple, Microsoft) can hand
 //! its result back. The window closes when the page calls `window.close()` or the person closes it.
-use super::{main_thread, web::Pages};
+use crate::{main_thread, pages::Pages};
 use block2::DynBlock;
 use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send,

@@ -467,14 +467,18 @@ impl Look {
 
 /// The composer's placeholder (HANDOFF.md §4.6): the space's `chat.composer.placeholder` when it
 /// sets one, else "Queue for after this turn…" while the agent is `busy`, else "Reply to
-/// <session> or hold ⌥ to talk".
-pub fn placeholder(set: &str, session: &str, busy: bool) -> String {
+/// <session> or hold ⌥ to talk", naming the `key` held to talk where there is one (the phone
+/// holds the round button).
+pub fn placeholder(set: &str, session: &str, busy: bool, key: Option<&str>) -> String {
     if !set.is_empty() {
         set.to_owned()
     } else if busy {
         "Queue for after this turn…".to_owned()
     } else {
-        format!("Reply to {session} or hold ⌥ to talk")
+        match key {
+            Some(key) => format!("Reply to {session} or hold {key} to talk"),
+            None => format!("Reply to {session} or hold to talk"),
+        }
     }
 }
 
@@ -615,9 +619,10 @@ mod tests {
 
     #[test]
     fn the_placeholder_names_the_session_until_a_turn_runs() {
-        assert_eq!(placeholder("", "ios-redesign", false), "Reply to ios-redesign or hold ⌥ to talk");
-        assert_eq!(placeholder("", "ios-redesign", true), "Queue for after this turn…");
-        assert_eq!(placeholder("Ask away", "ios-redesign", true), "Ask away", "the space's setting wins");
+        assert_eq!(placeholder("", "ios-redesign", false, Some("⌥")), "Reply to ios-redesign or hold ⌥ to talk");
+        assert_eq!(placeholder("", "ios-redesign", false, None), "Reply to ios-redesign or hold to talk");
+        assert_eq!(placeholder("", "ios-redesign", true, Some("⌥")), "Queue for after this turn…");
+        assert_eq!(placeholder("Ask away", "ios-redesign", true, None), "Ask away", "the space's setting wins");
     }
 
     #[test]

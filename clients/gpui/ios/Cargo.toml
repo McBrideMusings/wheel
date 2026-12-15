@@ -12,12 +12,20 @@ crate-type = ["staticlib", "rlib"]
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false, features = ["font-kit"] }
 gpui_ios = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", features = ["font-kit"] }
-gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false }
+gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false, features = ["tree-sitter-languages"] }
 anyhow = "1"
+block = "0.1"
 futures = "0.3"
 log = "0.4"
-objc = "0.2"
+objc = { version = "0.2", features = ["exception"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL", "NSDictionary", "NSArray", "NSGeometry"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "UIView", "UIResponder", "UIApplication", "UIColor"] }
+serde_json = "1"
 wheel-gpui-core = { path = "../core" }
 wheel-luau = { path = "../luau" }
 wheel-plugin-view = { path = "../plugin-view" }
+wheel-views = { path = "../views" }
+wheel-webkit = { path = "../webkit" }
 wheel-proto = { path = "../../../proto" }
+wheel-chat = { path = "../../../chat" }

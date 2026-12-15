@@ -236,6 +236,22 @@ pub fn control_text(option: &ConfigOption) -> String {
     }
 }
 
+/// The label of the choice the option in `category` has now.
+pub fn current_of(category: &str, options: &[ConfigOption]) -> Option<String> {
+    let option = options.iter().find(|o| o.category.as_deref() == Some(category))?;
+    match &option.kind {
+        wheel_proto::ConfigKind::Select { current, choices } => Some(choices.iter().find(|c| &c.value == current).map_or_else(|| current.clone(), |c| c.name.clone())),
+        _ => None,
+    }
+}
+
+/// The phone's model pill (`ModelMenu.swift`): the model's name up to any parenthesis ("Sonnet 5.5
+/// (1M context)" is "Sonnet 5.5"), and the effort it runs at.
+pub fn model_pill(options: &[ConfigOption]) -> (Option<String>, Option<String>) {
+    let name = current_of("model", options).map(|n| n.split(" (").next().unwrap_or(&n).to_owned());
+    (name, current_of("thought_level", options))
+}
+
 /// A control's tooltip (`ChatView.swift`'s `ConfigControl`): the option's name and description,
 /// or why it cannot be set.
 pub fn control_help(option: &ConfigOption) -> String {
@@ -430,6 +446,16 @@ mod tests {
     fn the_items_setting_lists_each_once_in_order() {
         assert_eq!(items("branch, context,branch,,"), vec!["branch", "context"]);
         assert!(items("").is_empty());
+    }
+
+    #[test]
+    fn the_model_pill_reads_the_model_short_and_its_effort() {
+        let select = |category: &str, name: &str| ConfigOption {
+            id: category.into(), name: category.into(), description: None, category: Some(category.into()), next_turn: false,
+            kind: ConfigKind::Select { current: "x".into(), choices: vec![ConfigChoice { value: "x".into(), name: name.into(), description: None }] },
+        };
+        assert_eq!(model_pill(&[select("model", "Sonnet 5.5 (1M context)"), select("thought_level", "High")]), (Some("Sonnet 5.5".into()), Some("High".into())));
+        assert_eq!(model_pill(&[]), (None, None));
     }
 
     #[test]

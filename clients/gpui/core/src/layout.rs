@@ -138,6 +138,11 @@ impl Space {
     pub fn pane_dir(&self, pane: &str) -> Option<&str> {
         self.dirs.get(pane).map(String::as_str)
     }
+    /// The space's folder as the person sees it: its first pane's directory (the top left, first
+    /// in reading order), empty when that pane holds none.
+    pub fn dir(&self) -> &str {
+        leaves_of(&self.root).first().and_then(|l| self.pane_dir(&l.id)).unwrap_or_default()
+    }
     /// Every pane the space holds: the grid's, the popped trees' and the tray's.
     pub fn all(&self) -> impl Iterator<Item = &Leaf> {
         std::iter::once(&self.root).chain(&self.popped).chain(&self.backgrounded).flat_map(leaves_of)

@@ -5,14 +5,11 @@
 //! link: a click opens the artifact's page under it, in a native web view the pane host opens under
 //! the card's page id, which wheeld serves as it serves a web pane, and a second click closes it.
 use super::*;
-use crate::perms;
 use crate::tooltip::tip;
 use wheel_proto::{AgentEvent, ArtifactScope, CardRef};
 
 /// The height of an artifact card's page in the column, in points.
 pub const PAGE_H: f32 = 240.;
-/// The most lines of an agent's latest reply a pane card shows.
-const REPLY_LINES: usize = 1;
 
 /// Where an artifact card's page slot was painted, and the clip the list painted it inside.
 #[derive(Clone, Debug, PartialEq)]
@@ -64,48 +61,33 @@ impl Client {
 
     /// The row for `card` in `agent`'s transcript, row `ix`.
     pub(super) fn card_row(&self, agent: &str, ix: usize, card: &CardRef, cx: &mut Context<Self>) -> gpui::Div {
-        let frame = div().flex().flex_col().gap_1().p_2().rounded_md().border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).bg(rgb(crate::racks::SURFACE_CONTROL));
-        let head = |text: String| div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(text);
         match card {
             CardRef::Pane { pane } => {
                 let found = self.spaces.iter().find_map(|s| s.all().find(|l| &l.id == pane).map(|l| (s, l)));
                 let Some((space, leaf)) = found else {
-                    return frame.child(head(format!("pane {pane}"))).child(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("This pane is closed."));
-                };
-                let mut line = div().flex().items_center().gap_2().text_color(rgb(crate::racks::TEXT_PRIMARY));
-                if let Some(status) = &leaf.status {
-                    line = line.children(status::dot(status, &self.status_dots, gpui::ElementId::Name(format!("card-dot-{agent}-{ix}").into())));
-                }
-                let kind = match (leaf.kind.as_str(), leaf.harness.as_deref()) {
-                    ("agent", Some(harness)) => harness.to_owned(),
-                    (kind, _) => kind.to_owned(),
+                    return wheel_views::cards::closed_card(pane);
                 };
                 let target = pane.clone();
-                let open = small_button(format!("card-open-{agent}-{ix}"), "Open", cx.listener(move |this, _, _, cx| {
-                    this.press(format!("card open {target}"));
-                    this.show_pane(&target);
-                    cx.stop_propagation();
-                    cx.notify();
-                }))
-                .tooltip(tip("Show this pane"))
-                .child(recorded(agent, &format!("card-open:{ix}"), &self.controls));
-                line = line.child(div().flex_1().min_w_0().child(format!("{kind} · {}", self.pane_label(leaf))))
-                    .child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(format!("{} · {pane}", space.name)))
-                    .child(open);
-                let mut el = frame.child(line);
-                if let Some(text) = leaf.agent.as_ref().and_then(|a| self.transcripts.get(a)).and_then(latest_reply) {
-                    el = el.child(div().text_xs().text_color(rgb(crate::racks::TEXT_CODE)).truncate().child(text));
-                } else if let Some(status) = &leaf.status {
-                    el = el.child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(status::label(status)));
-                }
-                el
+                let open = wheel_views::cards::open_button(format!("card-open-{agent}-{ix}"), crate::racks::Hands::Pointer)
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        this.press(format!("card open {target}"));
+                        this.show_pane(&target);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .tooltip(tip("Show this pane"))
+                    .child(recorded(agent, &format!("card-open:{ix}"), &self.controls));
+                let pane_agent = leaf.agent.as_deref().filter(|_| leaf.kind == "agent");
+                let perm = pane_agent.and_then(|a| self.perms.iter().find(|p| p.agent == a)).map(|p| p.title.as_str());
+                let body = wheel_gpui_core::transcript::card_body(perm, pane_agent.and_then(|a| self.transcripts.get(a)), leaf.status.as_ref(), wheel_views::cards::REPLY_LINES);
+                let tile = self.pane_tile(header::tile(leaf), 16., 4., 7., cx).into_any_element();
+                wheel_views::cards::pane_card(tile, format!("{} · {}", self.pane_label(leaf), space.name), open.into_any_element(), &body)
             }
             CardRef::Artifact { id, name, scope, space } => {
                 let open = self.card_open.contains(id);
                 let target = id.clone();
-                let link = div().id(gpui::ElementId::Name(format!("card-link-{agent}-{ix}").into())).relative().flex().items_center().gap_2().cursor_pointer()
-                    .child(div().text_color(rgb(crate::racks::ACCENT)).hover(|s| s.underline()).child(format!("{} {name}", if open { "▾" } else { "▸" })))
-                    .child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(format!("artifact · {}", scope.name())))
+                let icon = self.symbol(if open { "doc.richtext.fill" } else { "doc.richtext" }, 13., crate::racks::ACCENT).unwrap_or_else(|| div().into_any_element());
+                let link = wheel_views::cards::artifact_link(format!("card-link-{agent}-{ix}"), icon, name, scope.name())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         this.press(format!("card link {target}"));
                         if !this.card_open.remove(&target) {
@@ -117,7 +99,7 @@ impl Client {
                     .tooltip(tip(if open { "Close the page" } else { "Open the page here" }))
                     .child(recorded(agent, &format!("card-link:{ix}"), &self.controls));
                 if !open {
-                    return div().px_2().py_1().child(link);
+                    return div().child(link);
                 }
                 let slot = CardSlot { id: id.clone(), name: name.clone(), scope: *scope, space: space.clone(), bounds: Bounds::default(), clip: Bounds::default() };
                 let (slots, last, drew_in) = (self.card_slots.clone(), self.card_last.clone(), self.card_slots.scope());
@@ -134,9 +116,9 @@ impl Client {
                     },
                     |_, _, _, _| (),
                 ).w_full().h(px(PAGE_H));
-                frame.child(link).child(page)
+                div().flex().flex_col().gap_1().child(link).child(page)
             }
-            CardRef::Unknown => frame.child(head("card".into())).child(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("A card this version of Wheel does not draw.")),
+            CardRef::Unknown => wheel_views::cards::unknown_card(),
         }
     }
 
@@ -163,8 +145,8 @@ impl Client {
             }
             if !self.card_views.contains_key(&slot.id) {
                 let space = slot.space.clone().or_else(|| self.space_id.clone());
-                let cwd = self.spaces.iter().find_map(|s| s.pane_dir(&slot.id)).unwrap_or_default().to_owned();
-                self.native.open_artifact(&slot.id, &slot.name, slot.scope.name(), space.as_deref(), &cwd, &self.endpoint.ws);
+                let cwd = space.as_deref().and_then(|id| self.spaces.iter().find(|s| s.id == id)).map(|s| s.dir().to_owned()).unwrap_or_default();
+                self.native.open_artifact(&slot.id, &slot.name, slot.scope.name(), space.as_deref(), &cwd, &self.endpoint.daemon());
                 self.log_local(format!("card view opened: {} for artifact {} ({})", slot.id, slot.name, slot.scope.name()));
             }
             let b = rect_of(slot.bounds);
@@ -197,25 +179,6 @@ impl Client {
         views.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
         serde_json::json!(views)
     }
-}
-
-/// The last lines of the latest reply in `t`, at most [`REPLY_LINES`] of them.
-fn latest_reply(t: &Transcript) -> Option<String> {
-    let text = t.rows.iter().rev().find_map(|r| match &r.kind {
-        Kind::Reply(x) if !x.trim().is_empty() => Some(x.trim()),
-        _ => None,
-    })?;
-    // From the end, so a long reply streaming in costs only its last lines each frame.
-    let start = text.rmatch_indices('\n').nth(REPLY_LINES - 1).map_or(0, |(i, _)| i + 1);
-    Some(text[start..].to_owned())
-}
-
-/// A card's button, the request card's size and colours.
-fn small_button(id: String, label: &str, click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> gpui::Stateful<gpui::Div> {
-    div().id(gpui::ElementId::Name(id.into())).relative().flex_none().rounded_sm().cursor_pointer().px_2().h(px(perms::BUTTON)).flex().items_center().text_xs()
-        .bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(crate::racks::TEXT_PRIMARY))
-        .on_mouse_down(MouseButton::Left, click)
-        .child(label.to_owned())
 }
 
 fn rect_of(b: Bounds<Pixels>) -> Rect {

@@ -44,17 +44,6 @@ pub fn file_type(extension: &str) -> Option<FileType> {
     Some(FileType { name, previews, streams })
 }
 
-/// `ms` since the Unix epoch as Finder writes a date: medium date, short time, in this Mac's locale.
-pub fn date(ms: u64) -> String {
-    let (Some(dates), Some(formatter)) = (AnyClass::get(c"NSDate"), AnyClass::get(c"NSDateFormatter")) else { return String::new() };
-    // SAFETY: NSDate's and NSDateFormatter's class methods; styles 2 (medium) and 1 (short).
-    unsafe {
-        let date: Retained<AnyObject> = msg_send![dates, dateWithTimeIntervalSince1970: ms as f64 / 1000.];
-        let text: Retained<NSString> = msg_send![formatter, localizedStringFromDate: &*date, dateStyle: 2usize, timeStyle: 1usize];
-        text.to_string()
-    }
-}
-
 /// A Quick Look view of the file at `path`, sized `frame`.
 pub fn view(path: &str, frame: NSRect, mtm: MainThreadMarker) -> Option<Retained<NSView>> {
     let class = AnyClass::get(c"QLPreviewView")?;

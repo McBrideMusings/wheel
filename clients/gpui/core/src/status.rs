@@ -25,7 +25,7 @@ pub fn rank(status: &PaneStatus) -> &'static str {
 }
 
 /// The rank's place in `RANKS`: 0 is the most urgent.
-fn order(status: &PaneStatus) -> usize {
+pub fn order(status: &PaneStatus) -> usize {
     RANKS.iter().position(|r| *r == rank(status)).unwrap_or(RANKS.len())
 }
 

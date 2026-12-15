@@ -463,6 +463,116 @@ pub enum Probe {
     Found(String),
 }
 
+/// A file a chat names: the directory its relative path starts from, and the path as written.
+pub type FileKey = (String, String);
+
+/// What wheeld said about each file the chats name, and what is still to ask: the one record the
+/// Mac and the phone keep, so a bare path links once wheeld finds it.
+#[derive(Default)]
+pub struct Probes {
+    known: std::cell::RefCell<std::collections::HashMap<FileKey, Probe>>,
+    /// Files a frame found that wheeld has not been asked about yet.
+    asks: std::cell::RefCell<Vec<FileKey>>,
+    reqs: std::collections::HashMap<u64, FileKey>,
+    /// Files found that wheeld does not watch (it has no `file_watch`, or could not watch the
+    /// folder): each sweep asks about them again.
+    unwatched: std::collections::HashSet<FileKey>,
+}
+
+impl Probes {
+    /// What is known of `path` in `dir`; with `ask`, a file not asked about yet is queued.
+    pub fn file(&self, dir: &str, path: &str, ask: bool) -> Probe {
+        let key = (dir.to_owned(), path.to_owned());
+        if let Some(p) = self.known.borrow().get(&key) {
+            return p.clone();
+        }
+        if ask {
+            self.known.borrow_mut().insert(key.clone(), Probe::Unknown);
+            self.asks.borrow_mut().push(key);
+        }
+        Probe::Unknown
+    }
+    /// Ask again about these files, the ones already answered and not waiting on an answer.
+    pub fn again(&self, keys: impl IntoIterator<Item = FileKey>) {
+        let waiting: std::collections::HashSet<&FileKey> = self.reqs.values().collect();
+        let known = self.known.borrow();
+        let again: Vec<FileKey> = keys.into_iter().filter(|k| known.get(k).is_some_and(|p| *p != Probe::Unknown) && !waiting.contains(k)).collect();
+        self.asks.borrow_mut().extend(again);
+    }
+    /// What a sweep asks about again: the found files nothing watches, and the missing files of
+    /// the directories in `dirty`.
+    pub fn due(&self, dirty: &std::collections::HashSet<String>) -> Vec<FileKey> {
+        let known = self.known.borrow();
+        let missing = known.iter().filter(|((d, _), p)| matches!(p, Probe::Missing) && dirty.contains(d)).map(|(k, _)| k);
+        missing.chain(&self.unwatched).cloned().collect()
+    }
+    /// A new connection: wheeld watches nothing for it and answers nothing asked on the last, so
+    /// every known file is asked about again.
+    pub fn reconnected(&mut self) {
+        self.reqs.clear();
+        let known: Vec<FileKey> = self.known.borrow().keys().cloned().collect();
+        self.asks.borrow_mut().extend(known);
+    }
+    /// The messages that ask wheeld about the queued files, each with a request id from `req`;
+    /// `watching` when wheeld has `file_watch`. Unsent while the link is down, a file not answered
+    /// before is forgotten, to be found again by the next frame that draws it.
+    pub fn asks(&mut self, up: bool, watching: bool, mut req: impl FnMut() -> u64) -> Vec<wheel_proto::ClientMsg> {
+        let asks: Vec<FileKey> = self.asks.borrow_mut().drain(..).collect();
+        if !up {
+            self.known.borrow_mut().retain(|key, p| *p != Probe::Unknown || !asks.contains(key));
+            return vec![];
+        }
+        asks.into_iter()
+            .map(|(dir, path)| {
+                let req = req();
+                self.reqs.insert(req, (dir.clone(), path.clone()));
+                let cwd = (!dir.is_empty()).then_some(dir);
+                match watching {
+                    true => wheel_proto::ClientMsg::FileWatch { req: Some(req), path, cwd },
+                    false => wheel_proto::ClientMsg::FilePeek { req: Some(req), path, cwd, line: None, context: Some(0) },
+                }
+            })
+            .collect()
+    }
+    /// Files asked about whose answers have not come.
+    pub fn waiting(&self) -> usize {
+        self.reqs.len()
+    }
+    /// wheeld's answer to request `req` (`FilePeek`): the file and whether what it shows changed.
+    /// None when `req` was not one of these.
+    pub fn answered(&mut self, req: u64, resolved: &str, found: bool, watched: bool) -> Option<(FileKey, bool)> {
+        let key = self.reqs.remove(&req)?;
+        match found && !watched {
+            true => self.unwatched.insert(key.clone()),
+            false => self.unwatched.remove(&key),
+        };
+        let moved = self.set(&key, resolved, found);
+        Some((key, moved))
+    }
+    /// wheeld's word that a watched file changed (`FileChanged`): the file and whether what it
+    /// shows changed. None when no chat names it.
+    pub fn changed(&mut self, dir: &str, path: &str, resolved: &str, found: bool) -> Option<(FileKey, bool)> {
+        let key = (dir.to_owned(), path.to_owned());
+        if !self.known.borrow().contains_key(&key) {
+            return None;
+        }
+        let moved = self.set(&key, resolved, found);
+        Some((key, moved))
+    }
+    fn set(&self, key: &FileKey, resolved: &str, found: bool) -> bool {
+        let answer = if found { Probe::Found(resolved.to_owned()) } else { Probe::Missing };
+        self.known.borrow_mut().insert(key.clone(), answer.clone()).as_ref() != Some(&answer)
+    }
+}
+
+/// `path` as `dir` reads it: a relative path joined to the directory, an absolute or `~` path as it is.
+pub fn in_dir(dir: Option<&str>, path: String) -> String {
+    match dir {
+        Some(dir) if !dir.is_empty() && !path.starts_with('/') && !path.starts_with('~') => format!("{}/{path}", dir.trim_end_matches('/')),
+        _ => path,
+    }
+}
+
 /// What a client knows about the things a reply names.
 pub struct Knowledge<'a> {
     pub file: &'a dyn Fn(&str) -> Probe,
@@ -729,5 +839,41 @@ mod tests {
         let found = scan("see #42 and bead-x1", &s);
         assert_eq!(found[0].target, Target::Web("https://x.y/issues/42".into()));
         assert_eq!(found[1].target, Target::Run("bd show bead-x1".into()));
+    }
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn a_sweep_asks_again_about_unwatched_found_files_and_dirty_missing_ones() {
+        let mut probes = Probes::default();
+        let key = |p: &str| ("/p".to_owned(), p.to_owned());
+        for path in ["watched", "unwatched", "gone"] {
+            assert_eq!(probes.file("/p", path, true), Probe::Unknown);
+        }
+        let mut n = 0;
+        assert_eq!(probes.asks(true, true, || { n += 1; n }).len(), 3);
+        assert_eq!(probes.waiting(), 3);
+        probes.answered(1, "/p/watched", true, true);
+        probes.answered(2, "/p/unwatched", true, false);
+        assert_eq!(probes.answered(3, "", false, false), Some((key("gone"), true)));
+        assert_eq!(probes.file("/p", "watched", true), Probe::Found("/p/watched".into()));
+        assert_eq!(probes.due(&HashSet::new()), [key("unwatched")]);
+        let mut due = probes.due(&HashSet::from(["/p".to_owned()]));
+        due.sort();
+        assert_eq!(due, [key("gone"), key("unwatched")]);
+        assert_eq!(probes.changed("/p", "unwatched", "/p/unwatched", true), Some((key("unwatched"), false)));
+    }
+
+    #[test]
+    fn a_file_queued_while_the_link_is_down_is_forgotten() {
+        let mut probes = Probes::default();
+        probes.file("", "a.rs", true);
+        assert!(probes.asks(false, true, || 1).is_empty());
+        probes.file("", "a.rs", true);
+        assert_eq!(probes.asks(true, false, || 7).len(), 1);
     }
 }

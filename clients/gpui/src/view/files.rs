@@ -12,14 +12,8 @@ use std::time::Instant;
 use std::cell::Cell;
 use wheel_gpui_core::native::Embedded;
 use wheel_proto::{FsEntry, FsKind};
+use wheel_gpui_core::files::{diff, download_target, extension, join, parent, size_text, Doc, Folder, Shows};
 
-/// A text file larger than this opens read-only, showing this much of it.
-pub(super) const TEXT_MOST: u64 = 10 * 1024 * 1024;
-/// A NUL byte in this much of the start of a file makes it binary.
-const BINARY_PEEK: usize = 8 * 1024;
-/// What the chat draws as a picture.
-const IMAGES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
-const MARKDOWN: &[&str] = &["md", "markdown", "mdx"];
 /// The tree column's width, at most, and its share of a narrow pane.
 const TREE_MOST: f32 = 240.;
 const TREE_SHARE: f32 = 0.35;
@@ -70,30 +64,16 @@ impl FilesState {
         self.then = None;
         for pane in self.panes.values_mut() {
             pane.watched = None;
-            if let Some(open) = pane.open.as_mut().filter(|o| o.reading || o.saving) {
-                open.reading = false;
-                open.saving = false;
-                open.asked_again = true;
+            if let Some(open) = pane.open.as_mut() {
+                open.doc.reconnected();
             }
         }
     }
 }
 
+/// A Files pane: the shared folder model, and the tree and open file this Mac draws.
 pub struct FilesPane {
-    root: String,
-    /// The pane may change its folder: it shows the path bar.
-    free: bool,
-    /// A one-file pane's file, relative to `root`.
-    file: Option<String>,
-    /// The connection `fs_watch` and the first listing were sent on.
-    watched: Option<u64>,
-    /// Each listed folder's entries, by its path relative to `root` (`""` for `root`).
-    listings: HashMap<String, Vec<FsEntry>>,
-    /// Why a folder could not be listed.
-    errors: HashMap<String, String>,
-    /// Why wheeld refused the folder the path bar asked for.
-    path_error: Option<String>,
-    expanded: BTreeSet<String>,
+    folder: Folder,
     tree: Option<gpui::Entity<TreeState>>,
     /// The tree's items need building again from `listings` and `expanded`.
     tree_stale: bool,
@@ -104,79 +84,30 @@ pub struct FilesPane {
     tree_hidden: bool,
 }
 
-/// What the viewer shows of the open file.
-#[derive(Clone, Debug, PartialEq)]
-enum Shows {
-    Loading,
-    Text,
-    Markdown,
-    Image,
-    /// Read as bytes that are not text: Quick Look or the card is picked on the next frame.
-    Binary,
-    QuickLook,
-    /// The name, size, type and date card, for a file Quick Look cannot show.
-    Card,
-    Failed(String),
-}
-
-impl Shows {
-    fn name(&self) -> &'static str {
-        match self {
-            Shows::Loading => "loading",
-            Shows::Text => "text",
-            Shows::Markdown => "markdown",
-            Shows::Image => "image",
-            Shows::Binary => "binary",
-            Shows::QuickLook => "quicklook",
-            Shows::Card => "card",
-            Shows::Failed(_) => "failed",
-        }
+impl std::ops::Deref for FilesPane {
+    type Target = Folder;
+    fn deref(&self) -> &Folder {
+        &self.folder
     }
 }
 
-/// The version on disk that arrived while the editor held unsaved edits.
-struct Theirs {
-    text: String,
-    etag: Option<String>,
-    /// The file's whole length, which `text` stops short of past the cap.
-    total: u64,
+impl std::ops::DerefMut for FilesPane {
+    fn deref_mut(&mut self) -> &mut Folder {
+        &mut self.folder
+    }
 }
 
+/// The open file: the shared read and save model, and what this Mac holds to show it.
 struct OpenFile {
-    /// Relative to the pane's folder.
-    path: String,
-    size: u64,
-    shows: Shows,
-    language: String,
+    doc: Doc,
     editor: Option<gpui::Entity<InputState>>,
-    /// Text for the editor, set on the next frame (an input changes only with the window).
-    pending: Option<String>,
-    /// The text last read or saved, and its version.
-    saved: String,
-    etag: Option<String>,
-    dirty: bool,
-    read_only: bool,
-    /// A line over the viewer: a cut-short file, a failed save.
-    note: Option<String>,
-    conflict: Option<Theirs>,
-    /// The diff of the editor's text against theirs, shown in place of the editor; its text is
-    /// None until made, and again after either side changes.
-    diff: Option<(Option<String>, Option<gpui::Entity<InputState>>)>,
+    /// The editor the diff shows in, made the first time it is asked for.
+    diff_view: Option<gpui::Entity<InputState>>,
     /// The Markdown last drawn and its blocks, parsed again only when the text changes.
     drawn_md: RefCell<Option<(String, Rc<Vec<Block>>)>>,
-    /// A Markdown file shows its source in the editor instead of drawn.
-    source: bool,
-    saving: bool,
-    /// A file asked for while this one had unsaved edits, opened when they are discarded.
-    asked: Option<String>,
-    /// A read or a save is on its way, so a change event asks again after it.
-    reading: bool,
-    asked_again: bool,
-    /// When the open was asked, and how long the read and the first frame with the text took.
-    started: Instant,
     /// What the editor held at the last frame, and whether it had the keyboard, for `/state`.
     seen: Option<(usize, String, bool)>,
-    read_ms: Option<u128>,
+    /// How long the first frame with the text took.
     shown_ms: Option<u128>,
     /// The file's type as this Mac names it, for a file shown in Quick Look or on the card.
     type_name: Option<String>,
@@ -192,6 +123,19 @@ struct OpenFile {
     downloaded: Option<Result<String, String>>,
 }
 
+impl std::ops::Deref for OpenFile {
+    type Target = Doc;
+    fn deref(&self) -> &Doc {
+        &self.doc
+    }
+}
+
+impl std::ops::DerefMut for OpenFile {
+    fn deref_mut(&mut self) -> &mut Doc {
+        &mut self.doc
+    }
+}
+
 /// What to do once a file is on this Mac.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Then {
@@ -201,30 +145,12 @@ enum Then {
 
 impl OpenFile {
     fn new(path: &str, size: u64) -> Self {
-        let extension = extension(path);
         OpenFile {
-            path: path.to_owned(),
-            size,
-            shows: Shows::Loading,
-            language: if extension.is_empty() { "text".into() } else { extension },
+            doc: Doc::new(path, size),
             editor: None,
-            pending: None,
-            saved: String::new(),
-            etag: None,
-            dirty: false,
-            read_only: false,
-            note: None,
-            conflict: None,
-            diff: None,
+            diff_view: None,
             drawn_md: RefCell::default(),
-            source: false,
-            saving: false,
-            asked: None,
-            reading: true,
-            asked_again: false,
-            started: Instant::now(),
             seen: None,
-            read_ms: None,
             shown_ms: None,
             type_name: None,
             local: None,
@@ -234,184 +160,6 @@ impl OpenFile {
             downloaded: None,
         }
     }
-    /// Hold `total`, the file's length: a file longer than the cap was read only in part, so it is
-    /// read-only and a save never cuts it to what was read.
-    fn cap(&mut self, total: u64) {
-        let was = std::mem::replace(&mut self.read_only, total > TEXT_MOST);
-        self.size = total;
-        if self.read_only {
-            self.note = Some(format!("Read-only: showing the first {} MB of {:.1} MB", TEXT_MOST / (1024 * 1024), total as f64 / (1024. * 1024.)));
-        } else if was {
-            self.note = None;
-        }
-    }
-    /// Whether the editor is what the viewer shows now.
-    fn editing(&self) -> bool {
-        self.diff.is_none() && (self.shows == Shows::Text || (self.shows == Shows::Markdown && self.source))
-    }
-}
-
-fn extension(path: &str) -> String {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
-}
-
-/// What one read of a remote copy asks for at most, so a large file never sits whole in memory.
-const COPY_CHUNK: u64 = 8 * 1024 * 1024;
-
-/// Copy the file `asked` names to `target` through `fetch`, `COPY_CHUNK` bytes a read, into a
-/// part file of its own renamed into place at the end, so two copies of one file never write
-/// the same part. Returns the version read; a version that changes between reads fails the
-/// copy, so the copy never mixes two versions. When `target` already holds version `held` and
-/// the file is still at it, nothing is read or written. The copy goes into place only while
-/// `untouched` says `target` is as it was when the copy began.
-pub(super) fn copy_in_ranges(fetch: &dyn Fn(&wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String>, asked: wheel_proto::fetch::Ask, held: Option<&str>, target: &str, untouched: &dyn Fn() -> bool) -> Result<Option<String>, String> {
-    use std::io::Write as _;
-    static PARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let part = format!("{target}.{}.part", PARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    if let Some(dir) = std::path::Path::new(target).parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let copied = (|| {
-        let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-        let (mut at, mut version) = (0u64, None);
-        loop {
-            let unless = if at == 0 { held.filter(|_| std::path::Path::new(target).exists()).map(str::to_owned) } else { None };
-            let ask = wheel_proto::fetch::Ask { range: Some((at, at + COPY_CHUNK - 1)), unless, ..asked.clone() };
-            let reply = match fetch(&ask)? {
-                // An empty file has no first byte to range over: it is read whole.
-                reply if reply.status == 416 && at == 0 => fetch(&wheel_proto::fetch::Ask { range: None, ..ask })?,
-                reply => reply,
-            };
-            if reply.status == 304 {
-                drop(out);
-                let _ = std::fs::remove_file(&part);
-                return Ok(held.map(str::to_owned));
-            }
-            if !matches!(reply.status, 200 | 206) {
-                return Err(format!("{} ({})", reply.error(), reply.status));
-            }
-            if at > 0 && reply.etag != version {
-                return Err("the file changed while it was copied".into());
-            }
-            version = reply.etag.clone();
-            let whole = reply.total.unwrap_or(reply.body.len() as u64);
-            out.write_all(&reply.body).map_err(|e| e.to_string())?;
-            at += reply.body.len() as u64;
-            if reply.status == 200 || reply.body.is_empty() || at >= whole {
-                break;
-            }
-        }
-        drop(out);
-        if !untouched() {
-            return Err("the copy on this Mac was saved while the new one was read".into());
-        }
-        std::fs::rename(&part, target).map_err(|e| e.to_string())?;
-        Ok(version)
-    })();
-    if copied.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    copied
-}
-
-/// A size as Finder writes it: bytes under 1 KB, then KB, MB and GB to one decimal (1000 to a step).
-fn size_text(bytes: u64) -> String {
-    let b = bytes as f64;
-    match bytes {
-        0..1_000 => format!("{bytes} bytes"),
-        1_000..1_000_000 => format!("{:.1} KB", b / 1e3),
-        1_000_000..1_000_000_000 => format!("{:.1} MB", b / 1e6),
-        _ => format!("{:.1} GB", b / 1e9),
-    }
-}
-
-/// A path in `dir` for a file named `name` that is not there yet: `name`, else `stem 2.ext`, `stem 3.ext`…
-fn download_target(dir: &str, name: &str) -> Result<String, String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
-        _ => (name, String::new()),
-    };
-    (1..1000).map(|n| if n == 1 { format!("{dir}/{name}") } else { format!("{dir}/{stem} {n}{ext}") })
-        .find(|p| !std::path::Path::new(p).exists())
-        .ok_or_else(|| format!("{dir} holds {name} and 999 copies"))
-}
-
-fn join(dir: &str, name: &str) -> String {
-    if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") }
-}
-
-fn parent(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(dir, _)| dir)
-}
-
-/// What a read of `bytes` shows, for a file named `path`: binary when a NUL sits in its first 8 KB.
-fn classify(path: &str, bytes: &[u8]) -> Shows {
-    let extension = extension(path);
-    if IMAGES.contains(&extension.as_str()) {
-        return Shows::Image;
-    }
-    if bytes[..bytes.len().min(BINARY_PEEK)].contains(&0) {
-        return Shows::Binary;
-    }
-    if MARKDOWN.contains(&extension.as_str()) { Shows::Markdown } else { Shows::Text }
-}
-
-/// What a read of `path` shows, and its text when it is text: a file whose bytes are not UTF-8
-/// shows as binary, so a save never rewrites them. `cut` says the read stopped at the cap.
-fn read_as(path: &str, bytes: &[u8], cut: bool) -> (Shows, Option<String>) {
-    match classify(path, bytes) {
-        shows @ (Shows::Text | Shows::Markdown) => match decode(bytes, cut) {
-            Some(text) => (shows, Some(text)),
-            None => (Shows::Binary, None),
-        },
-        shows => (shows, None),
-    }
-}
-
-/// `bytes` as text, or None when they are not UTF-8. With `cut`, the read stopped at the cap and
-/// may end inside a character, which is dropped.
-fn decode(bytes: &[u8], cut: bool) -> Option<String> {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => Some(text.to_owned()),
-        Err(e) if cut && e.error_len().is_none() => Some(String::from_utf8_lossy(&bytes[..e.valid_up_to()]).into_owned()),
-        Err(_) => None,
-    }
-}
-
-/// The editor's syntax colours: the base16-ocean dark palette the chat's code blocks draw with
-/// (`markdown::highlight`), so a file and the same code in a reply match.
-pub fn highlight_theme() -> gpui_component::highlighter::HighlightTheme {
-    let (red, orange, yellow, green, cyan, blue, purple, brown, comment, fg) =
-        ("#bf616a", "#d08770", "#ebcb8b", "#a3be8c", "#96b5b4", "#8fa1b3", "#b48ead", "#ab7967", "#65737e", "#c0c5ce");
-    let c = |color: &str| serde_json::json!({"color": color});
-    let style = serde_json::json!({
-        "editor.foreground": fg,
-        "editor.background": format!("#{:06x}", crate::racks::PANE_BG),
-        "editor.active_line.background": format!("#{:06x}", crate::racks::SURFACE_RAISED),
-        "editor.line_number": comment,
-        "editor.active_line_number": fg,
-        "syntax": {
-            "attribute": c(yellow), "boolean": c(orange), "comment": c(comment), "comment.doc": c(comment), "constant": c(orange),
-            "constructor": c(yellow), "embedded": c(brown), "function": c(blue), "keyword": c(purple), "label": c(red),
-            "link_text": c(blue), "link_uri": c(cyan), "number": c(orange), "operator": c(fg), "property": c(red),
-            "punctuation": c(fg), "punctuation.bracket": c(fg), "punctuation.delimiter": c(fg), "punctuation.special": c(cyan),
-            "string": c(green), "string.escape": c(cyan), "string.regex": c(cyan), "string.special": c(cyan), "string.special.symbol": c(cyan),
-            "tag": c(red), "text.literal": c(green), "title": c(blue), "type": c(yellow), "variable": c(fg), "variable.special": c(red),
-            "emphasis": c(fg), "emphasis.strong": c(fg),
-        },
-    });
-    gpui_component::highlighter::HighlightTheme {
-        name: "base16-ocean.dark".into(),
-        appearance: gpui_component::ThemeMode::Dark,
-        style: serde_json::from_value(style).expect("the Files pane's highlight theme parses"),
-    }
-}
-
-/// The unified diff of `mine` against `theirs`, theirs first.
-fn diff(theirs: &str, mine: &str) -> String {
-    similar::TextDiff::from_lines(theirs, mine).unified_diff().context_radius(3).header("on disk", "yours").to_string()
 }
 
 /// Whether the editor takes `k` rather than the window: every key but the app's own ⌘ chords.
@@ -451,7 +199,7 @@ impl Client {
             let same = self.files.panes.get(&id).is_some_and(|p| p.root == root && p.file == file && p.free == free);
             if !same {
                 self.log(format!("files {id}: shows {root}{}", file.as_deref().map(|f| format!(" file {f}")).unwrap_or_default()));
-                self.files.panes.insert(id.clone(), FilesPane { root, free, file: file.clone(), watched: None, listings: HashMap::new(), errors: HashMap::new(), path_error: None, expanded: BTreeSet::new(), tree: None, tree_stale: true, open: None, tree_w: None, tree_hidden: false });
+                self.files.panes.insert(id.clone(), FilesPane { folder: Folder::new(root, free, file.clone()), tree: None, tree_stale: true, open: None, tree_w: None, tree_hidden: false });
             }
             if !up || self.files.panes.get(&id).is_some_and(|p| p.watched == Some(connection)) {
                 continue;
@@ -496,7 +244,7 @@ impl Client {
                 open.shows = if kind.as_ref().is_some_and(|k| k.previews) { Shows::QuickLook } else { Shows::Card };
                 open.type_name = kind.map(|k| k.name);
                 let dir = parent(&open.path).to_owned();
-                if open.shows == Shows::Card && !p.listings.contains_key(&dir) {
+                if open.shows == Shows::Card && !p.folder.listings.contains_key(&dir) {
                     list.push((id.clone(), dir));
                 }
             }
@@ -649,32 +397,16 @@ impl Client {
                     return false;
                 }
                 let Some(p) = self.files.panes.get_mut(pane) else { return true };
-                match error {
-                    Some(error) => {
-                        p.errors.insert(path.clone(), error.clone());
-                        p.listings.remove(path);
-                    }
-                    None => {
-                        p.errors.remove(path);
-                        p.listings.insert(path.clone(), entries.clone());
-                    }
-                }
+                p.listed(path, entries, error.as_deref());
                 p.tree_stale = true;
                 self.log(format!("files {pane}: listed {:?}: {} entries{}", path, entries.len(), error.as_deref().map(|e| format!(", {e}")).unwrap_or_default()));
                 true
             }
             ServerMsg::FsChanged { pane, paths } => {
                 let Some(p) = self.files.panes.get_mut(pane) else { return true };
-                let mut relist: BTreeSet<String> = BTreeSet::new();
-                for path in paths {
-                    for dir in [parent(path), path.as_str()] {
-                        if p.listings.contains_key(dir) {
-                            relist.insert(dir.to_owned());
-                        }
-                    }
-                }
+                let relist = p.touched(paths);
                 // The open file is read again on the next frame (`tick_files`), or after a read or save on its way.
-                if let Some(open) = p.open.as_mut().filter(|o| paths.iter().any(|c| c == &o.path || c.is_empty())) {
+                if let Some(open) = p.open.as_mut().filter(|o| o.changed_by(paths)) {
                     open.asked_again = true;
                 }
                 self.log(format!("files {pane}: changed {paths:?}"));
@@ -765,12 +497,8 @@ impl Client {
             return;
         }
         let Some(p) = self.files.panes.get_mut(pane) else { return };
-        let open = !p.expanded.remove(path);
-        if open {
-            p.expanded.insert(path.to_owned());
-        }
+        let (open, unlisted) = p.toggle(path);
         p.tree_stale = true;
-        let unlisted = open && !p.listings.contains_key(path);
         self.log(format!("files {pane}: {} {path}", if open { "expand" } else { "collapse" }));
         if unlisted {
             self.files_list(pane, path);
@@ -783,37 +511,27 @@ impl Client {
         if p.open.as_ref().is_some_and(|o| o.path == path) {
             return;
         }
-        // Unsaved edits are never thrown away by a click: the person saves or discards them first.
-        if let Some(open) = p.open.as_mut().filter(|o| o.dirty) {
-            open.asked = Some(path.to_owned());
-            open.note = Some(format!("{} has unsaved edits. Save them, or discard them to open {}.", open.path, path.rsplit('/').next().unwrap_or(path)));
-            let line = format!("files {pane}: open {path} held: {} has unsaved edits", open.path);
-            self.log(line);
+        if let Some(line) = p.open.as_mut().and_then(|o| o.hold_for(path)) {
+            self.log(format!("files {pane}: {line}"));
             return;
         }
-        let size = p.listings.get(parent(path)).and_then(|l| l.iter().find(|e| join(parent(path), &e.name) == path)).map_or(0, |e| e.size);
-        p.open = Some(OpenFile::new(path, size));
+        let open = OpenFile::new(path, p.size_of(path));
+        let ask = open.first_read(pane);
+        p.open = Some(open);
         self.log(format!("files {pane}: open {path}"));
-        // Read no further than the cap: the reply's total says whether the file is longer.
-        self.files_get(pane, path, None, Some((0, TEXT_MOST - 1)), cx, |this, pane, path, answer, _| this.on_files_read(pane, path, answer));
+        self.files_get(pane, ask, cx, |this, pane, path, answer, _| this.on_files_read(pane, path, answer));
     }
 
     /// Read the open file again after a change on disk, unless it is still the version held.
     fn files_reread(&mut self, pane: &str, cx: &mut Context<Self>) {
         let Some(open) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()) else { return };
-        if open.reading || open.saving {
-            open.asked_again = true;
-            return;
-        }
-        open.reading = true;
-        let (path, unless) = (open.path.clone(), open.etag.clone());
-        self.files_get(pane, &path, unless, Some((0, TEXT_MOST - 1)), cx, |this, pane, path, answer, cx| this.on_files_reread(pane, path, answer, cx));
+        let Some(ask) = open.reread(pane) else { return };
+        self.files_get(pane, ask, cx, |this, pane, path, answer, cx| this.on_files_reread(pane, path, answer, cx));
     }
 
-    fn files_get(&mut self, pane: &str, path: &str, unless: Option<String>, range: Option<(u64, u64)>, cx: &mut Context<Self>,
+    fn files_get(&mut self, pane: &str, ask: wheel_proto::fetch::Ask, cx: &mut Context<Self>,
         then: fn(&mut Self, &str, &str, Result<wheel_proto::fetch::Reply, String>, &mut Context<Self>)) {
-        let ask = wheel_proto::fetch::Ask { path: path.to_owned(), pane: Some(pane.to_owned()), unless, range, ..Default::default() };
-        let (endpoint, connection, pane, path) = (self.endpoint.clone(), self.files.connection, pane.to_owned(), path.to_owned());
+        let (endpoint, connection, pane, path) = (self.endpoint.clone(), self.files.connection, pane.to_owned(), ask.path.clone());
         let (done, answer) = futures::channel::oneshot::channel();
         std::thread::spawn(move || {
             // An empty file has no first byte to range over: it is read whole.
@@ -838,133 +556,27 @@ impl Client {
 
     /// A read finished: a change that arrived during it asks again now.
     fn files_after_read(&mut self, pane: &str, cx: &mut Context<Self>) {
-        let Some(open) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()) else { return };
-        if !open.reading && !open.saving && std::mem::take(&mut open.asked_again) {
+        if self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()).is_some_and(|o| o.due()) {
             self.files_reread(pane, cx);
         }
     }
 
     fn on_files_read(&mut self, pane: &str, path: &str, answer: Result<wheel_proto::fetch::Reply, String>) {
         let Some(open) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()).filter(|o| o.path == path) else { return };
-        open.reading = false;
-        open.read_ms = Some(open.started.elapsed().as_millis());
-        let reply = match answer {
-            Ok(reply) if matches!(reply.status, 200 | 206) => reply,
-            Ok(reply) => {
-                open.shows = Shows::Failed(format!("{} ({})", reply.error(), reply.status));
-                let line = format!("files {pane}: read {path} failed: {} {}", reply.status, reply.error());
-                self.log(line);
-                return;
-            }
-            Err(error) => {
-                open.shows = Shows::Failed(error.clone());
-                self.log(format!("files {pane}: read {path} failed: {error}"));
-                return;
-            }
-        };
-        let total = reply.total.unwrap_or(reply.body.len() as u64);
-        open.size = total;
-        open.etag = reply.etag.clone();
-        let (shows, text) = read_as(path, &reply.body, total > reply.body.len() as u64);
-        open.shows = shows;
-        if let Some(text) = text {
-            open.cap(total);
-            open.saved = text.clone();
-            open.pending = Some(text);
-        }
-        let (shows, read_ms, read_only) = (open.shows.name(), open.read_ms.unwrap_or_default(), open.read_only);
-        self.log(format!("files {pane}: read {path}: {} bytes of {total}, {shows}, {read_ms} ms{}", reply.body.len(), if read_only { ", read-only" } else { "" }));
+        let line = open.read(answer);
+        self.log(format!("files {pane}: {line}"));
     }
 
     fn on_files_reread(&mut self, pane: &str, path: &str, answer: Result<wheel_proto::fetch::Reply, String>, cx: &mut Context<Self>) {
         let Some(open) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()).filter(|o| o.path == path) else { return };
-        open.reading = false;
-        let reply = match answer {
-            Ok(reply) if reply.status == 304 => return,
-            Ok(reply) if matches!(reply.status, 200 | 206) => reply,
-            // Deleted or moved away: the edits stay, and Save writes the file again.
-            Ok(reply) if reply.status == 404 => {
-                open.etag = None;
-                open.conflict = None;
-                open.note = Some(format!("{path} is no longer on disk. Save writes it again."));
-                self.log(format!("files {pane}: {path} gone from disk"));
-                return;
-            }
-            Ok(reply) => {
-                open.note = Some(format!("The file on disk could not be read: {} ({})", reply.error(), reply.status));
-                let line = format!("files {pane}: reread {path} failed: {} {}", reply.status, reply.error());
-                self.log(line);
-                return;
-            }
-            Err(error) => {
-                self.log(format!("files {pane}: reread {path} failed: {error}"));
-                return;
-            }
-        };
-        let total = reply.total.unwrap_or(reply.body.len() as u64);
-        let (shows, text) = read_as(path, &reply.body, total > reply.body.len() as u64);
-        let editing = matches!(open.shows, Shows::Text | Shows::Markdown);
-        let Some(text) = text else {
-            // Unsaved edits are never saved over a version that is not text: its version stays
-            // unread, so Save is refused (412) and this note says why.
-            if editing && open.dirty {
-                open.note = Some(format!("{path} on disk is no longer text. Saving would overwrite it, so it is not saved."));
-                self.log(format!("files {pane}: {path} changed on disk to non-text under unsaved edits"));
-                return;
-            }
-            open.etag = reply.etag.clone();
-            open.size = total;
-            // A file already in Quick Look or on the card stays there: its new version shows in place.
-            if !matches!(open.shows, Shows::QuickLook | Shows::Card) {
-                open.shows = shows;
-            }
-            open.saved = String::new();
+        let editor = open.editor.clone();
+        let reread = open.doc.reread_answer(answer, |text| editor.as_ref().map(|e| *e.read(cx).text() == text));
+        if reread.drop_editor {
             open.editor = None;
-            open.dirty = false;
-            let line = format!("files {pane}: {path} changed on disk: now {}", open.shows.name());
-            self.log(line);
-            return;
-        };
-        // A file that was not shown as text (binary, failed, loading) is now: it loads whole.
-        if !editing {
-            open.etag = reply.etag.clone();
-            open.shows = shows;
-            open.note = None;
-            open.cap(total);
-            open.saved = text.clone();
-            open.pending = Some(text);
-            let line = format!("files {pane}: {path} changed on disk: now {}", open.shows.name());
-            self.log(line);
-            return;
         }
-        // Our own save coming back, or a write of the same text: nothing to show.
-        if text == open.saved {
-            open.etag = reply.etag.clone();
-            open.cap(total);
-            return;
+        if let Some(line) = reread.line {
+            self.log(format!("files {pane}: {line}"));
         }
-        // The disk holds what the editor holds: a save whose answer a dropped connection lost.
-        if open.dirty && open.editor.as_ref().is_some_and(|e| *e.read(cx).text() == text) {
-            open.etag = reply.etag.clone();
-            open.cap(total);
-            open.saved = text;
-            open.dirty = false;
-            self.log(format!("files {pane}: {path} on disk matches the editor: saved"));
-            return;
-        }
-        if open.dirty {
-            open.conflict = Some(Theirs { text, etag: reply.etag.clone(), total });
-            if let Some(diff) = open.diff.as_mut() {
-                diff.0 = None;
-            }
-            self.log(format!("files {pane}: {path} changed on disk under unsaved edits: conflict"));
-            return;
-        }
-        open.etag = reply.etag.clone();
-        open.cap(total);
-        open.saved = text.clone();
-        open.pending = Some(text);
-        self.log(format!("files {pane}: {path} changed on disk: reloaded"));
     }
 
     /// Save the open file: the editor's whole text, guarded by the version read.
@@ -973,14 +585,14 @@ impl Client {
             self.log(format!("files {pane}: save: no file open"));
             return false;
         };
-        let Some(editor) = open.editor.clone().filter(|_| !open.read_only && !open.saving && matches!(open.shows, Shows::Text | Shows::Markdown)) else {
-            let line = format!("files {pane}: save {} not sent: editor {}, read-only {}, saving {}, shows {}", open.path, open.editor.is_some(), open.read_only, open.saving, open.shows.name());
-            self.log(line);
-            return false;
+        let text = open.editor.as_ref().map(|e| e.read(cx).value().to_string()).unwrap_or_default();
+        let write = match open.doc.save(pane, open.editor.is_some(), &text) {
+            Ok(write) => write,
+            Err(line) => {
+                self.log(format!("files {pane}: {line}"));
+                return false;
+            }
         };
-        let text = editor.read(cx).value().to_string();
-        open.saving = true;
-        let write = wheel_proto::fetch::Put { target: wheel_proto::fetch::pane_target(pane, &open.path), if_match: open.etag.clone(), body: text.clone().into_bytes() };
         let (endpoint, connection, pane, path) = (self.endpoint.clone(), self.files.connection, pane.to_owned(), open.path.clone());
         let started = Instant::now();
         let (done, answer) = futures::channel::oneshot::channel();
@@ -1055,84 +667,35 @@ impl Client {
 
     fn on_files_saved(&mut self, pane: &str, path: &str, text: String, answer: Result<wheel_proto::fetch::Reply, String>, started: Instant, cx: &mut Context<Self>) {
         let Some(open) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()).filter(|o| o.path == path) else { return };
-        open.saving = false;
-        let ms = started.elapsed().as_millis();
-        match answer {
-            Ok(reply) if matches!(reply.status, 200 | 201) => {
-                open.etag = reply.etag.clone();
-                open.saved = text;
-                open.conflict = None;
-                open.note = None;
-                open.dirty = open.editor.as_ref().is_some_and(|e| e.read(cx).value().as_ref() != open.saved);
-                let line = format!("files {pane}: saved {path}: {} bytes, {} in {ms} ms", open.saved.len(), reply.status);
-                self.log(line);
-            }
-            // The file moved on since it was read: show theirs beside ours.
-            Ok(reply) if reply.status == 412 => {
-                open.etag = None;
-                open.saved = String::new();
-                self.log(format!("files {pane}: save {path} refused: {} (412)", reply.error()));
-                self.files_reread(pane, cx);
-            }
-            Ok(reply) => {
-                open.note = Some(format!("Not saved: {} ({})", reply.error(), reply.status));
-                let line = format!("files {pane}: save {path} failed: {} {}", reply.status, reply.error());
-                self.log(line);
-            }
-            Err(error) => {
-                open.note = Some(format!("Not saved: {error}"));
-                self.log(format!("files {pane}: save {path} failed: {error}"));
-            }
+        let editor = open.editor.clone();
+        let (line, reread) = open.doc.saved(answer, text, |text| editor.as_ref().map(|e| e.read(cx).value().as_ref() == text), started.elapsed().as_millis());
+        self.log(format!("files {pane}: {line}"));
+        if reread {
+            self.files_reread(pane, cx);
         }
     }
 
     /// The person's answer to a file that changed on disk under unsaved edits.
     pub(super) fn files_resolve(&mut self, pane: &str, answer: &str) {
         let Some(open) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()) else { return };
-        let Some(theirs) = open.conflict.as_ref() else { return };
-        match answer {
-            // The next save writes over theirs.
-            "mine" => {
-                open.etag = theirs.etag.clone();
-                open.saved = theirs.text.clone();
-                open.conflict = None;
-                open.diff = None;
-            }
-            "theirs" => {
-                let theirs = open.conflict.take().expect("checked above");
-                open.cap(theirs.total);
-                open.etag = theirs.etag;
-                open.saved = theirs.text.clone();
-                open.pending = Some(theirs.text);
-                open.dirty = false;
-                open.diff = None;
-            }
-            "diff" => {
-                open.diff = match open.diff {
-                    Some(_) => None,
-                    None => Some((None, None)),
-                };
-            }
-            _ => return,
+        if open.resolve(answer) {
+            self.log(format!("files {pane}: conflict answered {answer}"));
         }
-        self.log(format!("files {pane}: conflict answered {answer}"));
     }
 
     /// Drop the open file's unsaved edits and open the file asked for meanwhile.
     pub(super) fn files_discard(&mut self, pane: &str, cx: &mut Context<Self>) {
         let Some(p) = self.files.panes.get_mut(pane) else { return };
         let Some(asked) = p.open.as_mut().and_then(|o| o.asked.take()) else { return };
-        let path = p.open.take().map(|o| o.path).unwrap_or_default();
+        let path = p.open.take().map(|o| o.doc.path).unwrap_or_default();
         self.log(format!("files {pane}: discarded edits to {path}"));
         self.files_open(pane, &asked, cx);
     }
 
     /// The Markdown file's drawn view or its source.
     pub(super) fn files_toggle_source(&mut self, pane: &str) {
-        if let Some(open) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()).filter(|o| o.shows == Shows::Markdown) {
-            open.source = !open.source;
-            let line = format!("files {pane}: markdown {}", if open.source { "source" } else { "drawn" });
-            self.log(line);
+        if let Some(line) = self.files.panes.get_mut(pane).and_then(|p| p.open.as_mut()).and_then(|o| o.toggle_source()) {
+            self.log(format!("files {pane}: {line}"));
         }
     }
 
@@ -1157,7 +720,7 @@ impl Client {
                             && open.editor.as_ref() == Some(input)
                         {
                             if let Some(diff) = open.diff.as_mut() {
-                                diff.0 = None;
+                                *diff = None;
                             }
                             let dirty = *input.read(cx).text() != open.saved;
                             if dirty != open.dirty {
@@ -1182,10 +745,10 @@ impl Client {
             let focused = open.seen.as_ref().is_some_and(|s| s.2);
             open.seen = Some((rope.len(), head, focused));
             // The diff, made when asked and each time theirs or ours changes.
-            if let (Some((shown, diff_editor)), Some(theirs)) = (open.diff.as_mut(), open.conflict.as_ref()) {
+            if let (Some(shown), Some(theirs)) = (open.doc.diff.as_mut(), open.doc.conflict.as_ref()) {
                 if shown.is_none() {
                     let text = diff(&theirs.text, &editor.read(cx).value());
-                    let view = diff_editor.get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx).code_editor("diff").line_number(false)));
+                    let view = open.diff_view.get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx).code_editor("diff").line_number(false)));
                     view.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
                     *shown = Some(text);
                 }
@@ -1407,8 +970,9 @@ impl Client {
                 .children(open.asked.is_some().then(|| self.files_button(pane, "files-discard", "Discard Changes", true, cx, |this, pane, cx| this.files_discard(pane, cx)))));
         }
         let body = div().flex_1().min_h(px(0.)).w_full().overflow_hidden();
-        let body = match (&open.shows, &open.diff) {
-            (_, Some((_, Some(view)))) => body.child(Input::new(view).appearance(false).disabled(true).h_full().font_family("Menlo").text_size(px(12.))),
+        let diff_view = open.diff.as_ref().and_then(|d| d.as_ref()).and(open.diff_view.as_ref());
+        let body = match (&open.shows, diff_view) {
+            (_, Some(view)) => body.child(Input::new(view).appearance(false).disabled(true).h_full().font_family("Menlo").text_size(px(12.))),
             (Shows::Loading, _) => body.p_3().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("Loading…"),
             (Shows::Failed(error), _) => body.p_3().text_color(rgb(crate::racks::STOPPED)).child(error.clone()),
             (Shows::Binary, _) => body,
@@ -1452,7 +1016,7 @@ impl Client {
             .child(row("Size", size_text(open.size)))
             .child(row("Type", open.type_name.clone().unwrap_or_else(|| "Binary file".into())));
         if let Some(ms) = modified {
-            card = card.child(row("Modified", crate::appkit::quick_look::date(ms)));
+            card = card.child(row("Modified", wheel_webkit::date(ms)));
         }
         card = card.child(div().pt_2().flex().gap_2()
             .child(self.files_button(pane, "files-card-open", "Open", !open.copying, cx, |this, pane, cx| this.files_open_in_app(pane, cx)))
@@ -1467,12 +1031,8 @@ impl Client {
     /// `blocks` drawn as a chat reply's are, with relative pictures read against the file's folder.
     fn files_blocks(&self, pane: &str, p: &FilesPane, blocks: &[Block], cx: &mut Context<Self>) -> gpui::Div {
         let dir = p.open.as_ref().map(|o| join(&p.root, parent(&o.path))).unwrap_or_else(|| p.root.clone());
-        let mut texts = Texts { agent: format!("files:{pane}"), row: 0, next: 0, selection: None, hover: None, drawn: &self.drawn, kept: None, images: &self.images, dir, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0 };
-        let mut col = div().flex().flex_col().gap_1().text_color(rgb(crate::racks::TEXT_PRIMARY));
-        for block in blocks {
-            col = col.child(block_el(block, &mut texts, &self.highlights, cx));
-        }
-        col
+        let mut texts = Texts { agent: format!("files:{pane}"), row: 0, next: 0, selection: None, hover: None, drawn: &self.drawn, kept: None, images: &self.images, dir, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, open_link: Self::link_opener(cx), symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        blocks_el(blocks, &mut texts, &self.highlights, cx)
     }
 
     fn files_button(&self, pane: &str, id: &'static str, label: &str, enabled: bool, cx: &mut Context<Self>, act: fn(&mut Self, &str, &mut Context<Self>)) -> gpui::Stateful<gpui::Div> {
@@ -1533,7 +1093,7 @@ impl Client {
             "open": p.open.as_ref().map(|o| serde_json::json!({
                 "path": o.path, "shows": o.shows.name(), "error": match &o.shows { Shows::Failed(e) => Some(e.clone()), _ => None },
                 "language": o.language, "size": o.size, "etag": o.etag, "dirty": o.dirty, "read_only": o.read_only, "note": o.note,
-                "conflict": o.conflict.is_some(), "diff": o.diff.as_ref().and_then(|(text, _)| text.clone()), "source": o.source, "saving": o.saving,
+                "conflict": o.conflict.is_some(), "diff": o.diff.clone().flatten(), "source": o.source, "saving": o.saving,
                 "text_len": o.seen.as_ref().map(|s| s.0), "text_head": o.seen.as_ref().map(|s| s.1.clone()), "editor_focused": o.seen.as_ref().is_some_and(|s| s.2),
                 "read_ms": o.read_ms, "shown_ms": o.shown_ms, "type": o.type_name, "local": o.local.as_ref().map(|l| l.0.clone()),
                 "downloaded": o.downloaded.as_ref().map(|d| match d { Ok(path) => serde_json::json!({"path": path}), Err(e) => serde_json::json!({"error": e}) }),
@@ -1698,17 +1258,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_nul_in_the_first_8_kb_makes_a_file_binary_and_extensions_pick_the_rest() {
-        assert_eq!(classify("a.rs", b"fn main() {}"), Shows::Text);
-        assert_eq!(classify("notes.MD", b"# hi"), Shows::Markdown);
-        assert_eq!(classify("x.png", b"\x89PNG\0"), Shows::Image);
-        assert_eq!(classify("blob", b"ab\0cd"), Shows::Binary);
-        let mut late = vec![b'a'; BINARY_PEEK];
-        late.push(0);
-        assert_eq!(classify("late.txt", &late), Shows::Text);
-    }
-
-    #[test]
     fn the_editor_keeps_typing_and_editing_chords_and_the_window_keeps_its_own() {
         let k = |s: &str| gpui::Keystroke::parse(s).unwrap();
         for key in ["a", "shift-a", "enter", "tab", "escape", "up", "alt-left", "ctrl-a", "cmd-z", "cmd-shift-z", "cmd-f", "cmd-a"] {
@@ -1717,98 +1266,5 @@ mod tests {
         for key in ["cmd-t", "cmd-w", "cmd-k", "cmd-1"] {
             assert!(!editor_takes(&k(key)), "{key}");
         }
-    }
-
-    #[test]
-    fn text_must_be_utf8_except_a_character_the_cap_cut_in_two() {
-        assert_eq!(decode("héllo".as_bytes(), false).as_deref(), Some("héllo"));
-        assert_eq!(decode(b"caf\xe9", false), None);
-        let cut = &"aé".as_bytes()[..2];
-        assert_eq!(decode(cut, true).as_deref(), Some("a"));
-        assert_eq!(decode(cut, false), None);
-    }
-
-    #[test]
-    fn only_utf8_text_is_text() {
-        assert_eq!(read_as("a.txt", b"caf\xe9", false), (Shows::Binary, None));
-        assert_eq!(read_as("a.txt", b"cafe", false), (Shows::Text, Some("cafe".into())));
-        assert_eq!(read_as("a.md", b"# x", false).0, Shows::Markdown);
-        assert_eq!(read_as("a.png", b"\x89PNG", false), (Shows::Image, None));
-    }
-
-    #[test]
-    fn a_file_past_the_cap_is_read_only_and_one_back_under_it_is_editable() {
-        let mut open = OpenFile::new("a.log", 0);
-        open.cap(TEXT_MOST + 1);
-        assert!(open.read_only && open.note.as_deref().is_some_and(|n| n.starts_with("Read-only")));
-        open.cap(TEXT_MOST);
-        assert!(!open.read_only && open.note.is_none());
-        open.note = Some("Not saved: refused (500)".into());
-        open.cap(10);
-        assert_eq!(open.note.as_deref(), Some("Not saved: refused (500)"), "a note that is not the cap's stays");
-    }
-
-    #[test]
-    fn sizes_read_as_finder_writes_them_and_downloads_never_overwrite() {
-        assert_eq!(size_text(999), "999 bytes");
-        assert_eq!(size_text(1_500), "1.5 KB");
-        assert_eq!(size_text(12_300_000), "12.3 MB");
-        let dir = std::env::temp_dir().join(format!("wheel-download-test-{}", std::process::id()));
-        let dir = dir.to_string_lossy().into_owned();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(download_target(&dir, "a.pdf").unwrap(), format!("{dir}/a.pdf"));
-        std::fs::write(format!("{dir}/a.pdf"), "x").unwrap();
-        assert_eq!(download_target(&dir, "a.pdf").unwrap(), format!("{dir}/a 2.pdf"));
-        assert_eq!(download_target(&dir, "blob").unwrap(), format!("{dir}/blob"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_remote_copy_reads_in_ranges_and_refuses_a_file_that_changes_under_it() {
-        let dir = std::env::temp_dir().join(format!("wheel-copy-test-{}", std::process::id()));
-        let target = dir.join("a/b.bin").to_string_lossy().into_owned();
-        let data: Vec<u8> = (0..(COPY_CHUNK * 2 + 10)).map(|i| (i % 251) as u8).collect();
-        let reads = std::cell::Cell::new(0);
-        let serve = |tag: &'static str| {
-            let (data, reads) = (&data, &reads);
-            move |ask: &wheel_proto::fetch::Ask| {
-                reads.set(reads.get() + 1);
-                let (a, b) = ask.range.unwrap();
-                let end = (b + 1).min(data.len() as u64);
-                let tag = if tag == "moves" && a > 0 { "\"v2\"" } else { "\"v1\"" };
-                Ok(wheel_proto::fetch::Reply { status: 206, path: None, mime: None, etag: Some(tag.into()), total: Some(data.len() as u64), body: data[a as usize..end as usize].to_vec() })
-            }
-        };
-        let ask = wheel_proto::fetch::Ask { path: "b.bin".into(), pane: Some("p1".into()), ..Default::default() };
-        assert_eq!(copy_in_ranges(&serve("still"), ask.clone(), None, &target, &|| true), Ok(Some("\"v1\"".into())));
-        assert_eq!(reads.get(), 3, "three reads of at most 8 MB");
-        assert_eq!(std::fs::read(&target).unwrap(), data);
-        // A copy still at the host's version is not read again.
-        let unchanged = |ask: &wheel_proto::fetch::Ask| {
-            reads.set(reads.get() + 1);
-            assert_eq!(ask.unless.as_deref(), Some("\"v1\""));
-            Ok(wheel_proto::fetch::Reply { status: 304, path: None, mime: None, etag: Some("\"v1\"".into()), total: None, body: vec![] })
-        };
-        assert_eq!(copy_in_ranges(&unchanged, ask.clone(), Some("\"v1\""), &target, &|| true), Ok(Some("\"v1\"".into())));
-        assert_eq!((reads.get(), std::fs::read(&target).unwrap() == data), (4, true));
-        // A save to the copy while the new one is read keeps the save.
-        std::fs::write(&target, "saved meanwhile").unwrap();
-        assert!(copy_in_ranges(&serve("still"), ask.clone(), None, &target, &|| false).is_err());
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "saved meanwhile");
-        assert!(copy_in_ranges(&serve("moves"), ask, None, &target, &|| true).is_err());
-        let parts: Vec<_> = std::fs::read_dir(dir.join("a")).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().ends_with(".part")).collect();
-        assert!(parts.is_empty(), "a failed copy leaves no part file: {parts:?}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_highlight_theme_parses() {
-        assert!(highlight_theme().style.syntax.keyword.is_some());
-    }
-
-    #[test]
-    fn the_diff_shows_theirs_against_yours() {
-        let text = diff("one\ntwo\n", "one\nTWO\n");
-        assert!(text.contains("-two") && text.contains("+TWO"), "{text}");
     }
 }

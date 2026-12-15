@@ -6,6 +6,7 @@
 use super::*;
 use super::settings::{BOX, DIM, LINE, PANEL, TEXT, now_ms};
 use crate::tooltip::tip;
+use wheel_views::chat::{Press, reply_action};
 use crate::conversations::{self as conv, Listing, Popover, PAGE, RECENT, RECENT_CARDS};
 use wheel_proto::ConversationInfo;
 use serde_json::Value;
@@ -146,31 +147,25 @@ impl Client {
     }
     /// The copy button on reply `ix`, with RowView.swift's glyph and tooltip.
     pub(super) fn copy_button(&self, agent: &str, ix: usize, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let a = agent.to_owned();
-        let glyph = title::symbol(&self.symbols, "doc.on.doc", 11., crate::racks::TEXT_SECONDARY).unwrap_or_else(|| "copy".into_any_element());
-        div().id(gpui::ElementId::Name(format!("copy-{agent}-{ix}").into())).relative().cursor_pointer().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
-            .tooltip(tip("Copy this reply"))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+        let (a, weak) = (agent.to_owned(), cx.entity().downgrade());
+        let press: Press = Rc::new(move |_, cx| {
+            let _ = weak.update(cx, |this, cx| {
                 this.copy_reply(&a, ix, cx);
-                cx.stop_propagation();
                 cx.notify();
-            }))
-            .child(glyph)
-            .child(recorded(agent, &format!("copy:{ix}"), &self.controls))
+            });
+        });
+        reply_action(format!("copy-{agent}-{ix}"), "doc.on.doc", "Copy this reply", &self.symbols, crate::appkit::images::symbol, press).child(recorded(agent, &format!("copy:{ix}"), &self.controls))
     }
     /// The branch button under or over reply `ix`, with RowView.swift's tooltip.
     pub(super) fn fork_button(&self, agent: &str, ix: usize, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let a = agent.to_owned();
-        let glyph = title::symbol(&self.symbols, "arrow.triangle.branch", 11., crate::racks::TEXT_SECONDARY).unwrap_or_else(|| "fork".into_any_element());
-        div().id(gpui::ElementId::Name(format!("fork-{agent}-{ix}").into())).relative().cursor_pointer().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
-            .tooltip(tip("Fork the conversation through this turn into a new pane"))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+        let (a, weak) = (agent.to_owned(), cx.entity().downgrade());
+        let press: Press = Rc::new(move |_, cx| {
+            let _ = weak.update(cx, |this, cx| {
                 this.fork(&a, ix);
-                cx.stop_propagation();
                 cx.notify();
-            }))
-            .child(glyph)
-            .child(recorded(agent, &format!("fork:{ix}"), &self.controls))
+            });
+        });
+        reply_action(format!("fork-{agent}-{ix}"), "arrow.triangle.branch", "Fork the conversation through this turn into a new pane", &self.symbols, crate::appkit::images::symbol, press).child(recorded(agent, &format!("fork:{ix}"), &self.controls))
     }
     /// Why the rows cannot be picked now, or None.
     pub(super) fn conversation_block(&self, agent: &str) -> Option<&'static str> {

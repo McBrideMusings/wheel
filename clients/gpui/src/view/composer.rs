@@ -49,72 +49,20 @@ pub(super) fn snippet_row(agent: &str, pane: &str, snippets: &[composer::Snippet
     Some(row)
 }
 
-/// The lines the composer grows to before a longer draft scrolls inside it.
-const COMPOSER_LINES: usize = 10;
-/// The Racks composer (HANDOFF.md §4.6, D-Main's desktop sizes): its padding above the draft and
-/// below the button row, its sides, its corner radius and its 1 px border.
-pub(super) const COMPOSER_TOP: f32 = 12.;
-pub(super) const COMPOSER_BOTTOM: f32 = 8.;
-pub(super) const COMPOSER_SIDE: f32 = 8.;
-pub(super) const COMPOSER_RADIUS: f32 = 22.;
-/// The draft's own side padding inside the box, so its first letter lines up with the + under it.
-pub(super) const DRAFT_SIDE: f32 = 8.;
-/// The composer box around its lines: the padding above and below, and the 1 px border.
-const COMPOSER_INSET: f32 = COMPOSER_TOP + COMPOSER_BOTTOM + 2.;
-/// The + at the start of the button row, and the microphone and the round button at its end, each this wide and tall.
-pub(super) const ROW_BUTTON: f32 = 32.;
-/// The gap between the button row's items.
-pub(super) const ROW_GAP: f32 = 6.;
+pub(super) use wheel_views::composer::{ComposerFit, ROW_BUTTON, ROW_GAP};
 /// The keys the button row names before the microphone (HANDOFF.md §7.3), and the room it keeps.
 pub(super) const KEYS_HINT: &str = "⏎ send · ⌘. stop";
 const KEYS_HINT_W: f32 = 92.;
-/// The room across the composer box that is neither draft nor button: the pane's 1 px border and
-/// `p_2`, the box's border and its sides.
-const COMPOSER_CHROME: f32 = 2. + 16. + 2. + 2. * COMPOSER_SIDE;
+/// The pane's 1 px border and `p_2` around the composer box.
+const PANE_CHROME: f32 = 2. + 16.;
+/// The room across the composer that is neither draft nor button: the pane's chrome and the box's.
+const COMPOSER_CHROME: f32 = PANE_CHROME + wheel_views::composer::BOX_CHROME;
 /// The button row's room that its extras cannot take: the chrome, then the +, the keys, the
 /// microphone and the round button, each with its gap.
 pub(super) const BUTTON_ROW_CHROME: f32 = COMPOSER_CHROME + 3. * (ROW_BUTTON + ROW_GAP) + KEYS_HINT_W + ROW_GAP;
 /// The prompt above the composer that names the model before dictation downloads it: five lines
 /// of `text_xs` and its padding, so the source and the folder show in a split pane.
 pub(super) const DICTATION_PROMPT: f32 = 84.;
-/// The gap between the draft's last line and the button row under it.
-pub(super) const BUTTON_ROW_GAP: f32 = 10.;
-/// The draft's text size: D-Main's 14.5 pt, over the 16 pt rem.
-pub(super) const COMPOSER_TEXT_REMS: f32 = 14.5 / 16.;
-/// The widest a refusal under the composer's text gets, and the gap before it.
-const ERROR_W: f32 = 260.;
-const ERROR_GAP: f32 = 8.;
-
-/// How the composer of an agent pane is laid out for its draft: the text's width (it wraps there),
-/// the refusal's width beside it, the visible lines' height, and the box's height, the button row
-/// under the lines included.
-#[derive(Clone, Copy)]
-pub(super) struct ComposerFit {
-    pub text_w: f32,
-    pub error_w: f32,
-    pub lines_h: f32,
-    pub height: f32,
-}
-
-/// Lay out `draft` in a composer `pane_w` wide: the draft has the box's first row to itself (design
-/// §8.1) and wraps at the room a refusal leaves, and the box grows a line at a time from its
-/// one-line `COMPOSER` height up to `COMPOSER_LINES`, past which the text scrolls.
-pub(super) fn composer_fit(window: &Window, draft: &str, error: Option<&str>, pane_w: f32) -> ComposerFit {
-    let error_w = error.map_or(0., |e| (title::text_width(window, e, 12.).ceil()).min(ERROR_W));
-    let text_w = (pane_w - COMPOSER_CHROME - 2. * DRAFT_SIDE - if error.is_some() { error_w + ERROR_GAP } else { 0. }).max(20.);
-    // At the size the text div sets (`text_sm`), not the window's default.
-    let mut style = window.text_style();
-    style.font_size = gpui::rems(COMPOSER_TEXT_REMS).into();
-    let size = style.font_size.to_pixels(window.rem_size());
-    let line_h = f32::from(style.line_height_in_pixels(window.rem_size()));
-    // The input breaks its lines this far inside its own width.
-    let wrap_w = text_w - f32::from(gpui_component::input::RIGHT_MARGIN);
-    let run = gpui::TextRun { len: draft.len(), font: style.font(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
-    let lines = window.text_system().shape_text(draft.to_owned().into(), size, &[run], Some(px(wrap_w)), None)
-        .map_or(1, |shaped| shaped.iter().map(|l| l.wrap_boundaries().len() + 1).sum::<usize>());
-    let lines_h = lines.clamp(1, COMPOSER_LINES) as f32 * line_h;
-    ComposerFit { text_w, error_w, lines_h, height: (lines_h + COMPOSER_INSET + BUTTON_ROW_GAP + ROW_BUTTON).max(super::COMPOSER) }
-}
 
 /// One row of the command list, and how many rows it shows at most before the rest wait for
 /// the arrows (`SkillList`'s 150 pt).
@@ -324,7 +272,7 @@ impl Client {
         let draft = agent.and_then(|a| self.drafts.get(a)).map(String::as_str).unwrap_or("");
         // The refusal, else dictation's note: whichever the row draws beside the text.
         let error = agent.and_then(|a| self.composer_errors.get(a).cloned().or_else(|| self.dictation_note(a)));
-        composer_fit(window, draft, error.as_deref(), pane_w)
+        wheel_views::composer::composer_fit(window, draft, error.as_deref(), pane_w - PANE_CHROME, crate::racks::Hands::Pointer)
     }
 
     /// A key while the focused composer's list is open: Up and Down move the highlight, Tab takes
@@ -844,22 +792,17 @@ pub(super) fn dictation_prompt(agent: &str, d: &crate::dictation::Dictation, mod
 
 /// The round button at the end of the composer row (wheel-eg4e.19.31): Stop while the agent
 /// works (as Esc and Control-C do), Send with a draft or files, voice mode with nothing typed, a
-/// dimmed Send when wheeld lacks voice mode's ops. Same size and place in every state. `icon` is
-/// the SF Symbol drawn for the state. Recorded as `stop`, `send` or `voice`.
+/// dimmed Send when wheeld lacks voice mode's ops. Recorded as `stop`, `send` or `voice`.
 pub(super) fn right_button(agent: &str, pane: &str, state: crate::composer::RightButton, icon: Option<gpui::AnyElement>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     use crate::composer::RightButton::*;
-    let (name, tip, fallback, bg) = match state {
-        Stop => ("stop", "Stop (⌘. or Esc)", "■", crate::racks::SURFACE_RAISED),
-        Send => ("send", "Send (Return)", "↑", crate::racks::ACCENT),
-        Voice => ("voice", "Voice mode: talk to the agent and hear it", "◉", crate::racks::SURFACE_RAISED),
-        Idle => ("send", "Type a message to send", "↑", crate::racks::SURFACE_RAISED),
+    let name = match state {
+        Stop => "stop",
+        Voice => "voice",
+        Send | Idle => "send",
     };
-    let (a, p) = (agent.to_owned(), pane.to_owned());
-    div().id(gpui::ElementId::Name(format!("right-{agent}").into())).tooltip(crate::tooltip::tip(tip))
-        .relative().flex_none().w(px(ROW_BUTTON)).h(px(ROW_BUTTON)).flex().items_center().justify_center().rounded_full().bg(rgb(bg))
-        .when(state == Idle, |d| d.opacity(0.5))
-        .when(state != Idle, |d| d.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
+    let (a, p, weak) = (agent.to_owned(), pane.to_owned(), cx.entity().downgrade());
+    let press: wheel_views::chat::Press = Rc::new(move |_, cx| {
+        let _ = weak.update(cx, |this, cx| {
             match state {
                 Stop => this.stop_turn(&a),
                 Send => this.send_draft(&a, false),
@@ -867,21 +810,12 @@ pub(super) fn right_button(agent: &str, pane: &str, state: crate::composer::Righ
                 Idle => {}
             }
             cx.notify();
-        })))
-        .child(icon.unwrap_or_else(|| div().text_xs().child(fallback).into_any_element()))
-        .child(recorded(agent, name, controls))
+        });
+    });
+    wheel_views::composer::round_button(agent, state, icon, crate::racks::Hands::Pointer, press).child(recorded(agent, name, controls))
 }
 
-/// The SF Symbol and its colour for the round button in `state`.
-pub(super) fn right_symbol(state: crate::composer::RightButton) -> (&'static str, u32) {
-    use crate::composer::RightButton::*;
-    match state {
-        Stop => ("stop.fill", crate::racks::TEXT_PRIMARY),
-        Voice => ("waveform", crate::racks::TEXT_PRIMARY),
-        Idle => ("arrow.up", crate::racks::TEXT_PRIMARY),
-        Send => ("arrow.up", crate::racks::ON_ACCENT),
-    }
-}
+pub(super) use wheel_views::composer::round_symbol as right_symbol;
 
 /// The chips above the composer's text (`AttachmentChips`): a thumbnail for an image or the
 /// `doc` symbol `doc` draws, the name, its size, Folder or why it failed (red), and × to take it out.

@@ -1,0 +1,29 @@
+# The WKWebView host the Mac app's panes and the iPhone app's pages share (src/pages.rs), with the
+# AppKit and UIKit pieces behind src/platform.
+[package]
+name = "wheel-webkit"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "wheel_webkit"
+
+[dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+futures = "0.3"
+serde_json = "1"
+wheel-gpui-core = { path = "../core" }
+wheel-proto = { path = "../../../proto", features = ["fetch"] }
+url = "2"
+dispatch2 = "0.3.1"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSBundle", "NSError", "NSAttributedString", "NSDictionary", "NSGeometry", "NSObjCRuntime", "NSData", "NSArray", "NSValue", "NSURL", "NSProcessInfo", "NSKeyValueCoding", "NSNotification", "NSOperation", "NSJSONSerialization", "NSURLRequest", "NSURLResponse", "NSKeyValueObserving", "NSEnumerator", "NSURLSession", "NSUUID", "NSStream", "NSHTTPCookieStorage", "NSHTTPCookie", "NSDate", "NSNull", "block2"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKPreferences", "WKUserContentController", "WKUserScript", "WKScriptMessage", "WKScriptMessageHandler", "WKNavigationDelegate", "WKUIDelegate", "WKNavigationAction", "WKNavigationResponse", "WKNavigation", "WKSnapshotConfiguration", "WKFrameInfo", "WKContentWorld", "WKWindowFeatures", "WKURLSchemeHandler", "WKURLSchemeTask", "WKWebsiteDataStore", "WKHTTPCookieStore"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSResponder", "NSView", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSEvent", "NSWindow", "NSColor", "NSWorkspace", "NSGraphics", "NSGraphicsContext", "NSEvent", "NSText"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["objc2-app-kit"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "UIView", "UIResponder", "UIImage", "UIColor", "UIScrollView", "UIApplication", "UIGraphicsImageRenderer", "UIGraphicsRenderer"] }

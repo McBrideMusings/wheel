@@ -53,7 +53,6 @@ const TITLE_MIN: f32 = 64.0;
 pub const BROWSER_MORE: u8 = u8::MAX - 1;
 
 /// The agents whose conversation a pane shows either in a terminal or as a chat.
-const SWITCHABLE_AGENTS: [&str; 2] = ["claude", "codex"];
 
 /// The menu item and button title for switching to `view`.
 fn switch_title(view: PaneView) -> &'static str {
@@ -198,12 +197,7 @@ impl Client {
     /// running Claude Code or Codex whose program wheeld found, the agent's own terminal for an
     /// agent pane running one; none otherwise.
     pub fn other_view(&self, leaf: &Leaf) -> Option<PaneView> {
-        let switchable = |harness: &Option<String>| harness.as_deref().filter(|h| SWITCHABLE_AGENTS.contains(h)).map(str::to_owned);
-        match leaf.kind.as_str() {
-            "terminal" => switchable(&leaf.harness).filter(|h| self.agents.iter().any(|a| a.found && &a.name == h)).map(|_| PaneView::Agent),
-            "agent" => switchable(&leaf.harness).map(|_| PaneView::Terminal),
-            _ => None,
-        }
+        crate::pane_menu::other_view(leaf, &self.agents)
     }
     /// The icon-only button floating at the top right of a pane body that has another view; none
     /// when Settings hides it. It switches as `switch_view` does.

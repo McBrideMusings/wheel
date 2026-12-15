@@ -379,7 +379,7 @@ impl Client {
         let before = stamp(&local);
         let (endpoint, ask, target) = (self.endpoint.clone(), held.ask(), local.clone());
         let (done, answer) = futures::channel::oneshot::channel();
-        std::thread::spawn(move || done.send(super::files::copy_in_ranges(&|ask| endpoint.fetch(ask), ask, had.as_deref(), &target, &|| stamp(&target) == before)));
+        std::thread::spawn(move || done.send(wheel_gpui_core::files::copy_in_ranges(&|ask| endpoint.fetch(ask), ask, had.as_deref(), &target, &|| stamp(&target) == before)));
         cx.spawn(async move |this, cx| {
             let Ok(answer) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {

@@ -1,0 +1,214 @@
+//! The request card an agent page draws above its composer (HANDOFF.md §4.5): what is asked, why,
+//! the request, and its buttons. The model and its measures are `wheel_gpui_core::perms`.
+use crate::chat::Press;
+use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px, rgb, rgba};
+use std::rc::Rc;
+use wheel_gpui_core::perms::{self, ANSWER_GAP, ANSWER_PAD, GAP, HEADER, Hands, LINE, Look, MARGIN, PADDING, TOUCH_GAP, ToolLine};
+use wheel_gpui_core::racks::*;
+use wheel_plugin_view::tooltip::tip;
+use wheel_proto::{PermInfo, PermOption};
+
+const CARD_RADIUS: f32 = 24.;
+/// The command block's corner radius and side padding.
+const CODE_RADIUS: f32 = 12.;
+const CODE_SIDE: f32 = 12.;
+/// The mono size of the command block.
+const CODE_TEXT: f32 = 13.;
+const DOT: f32 = 8.;
+
+/// Sends option `choice` for request `id`.
+pub type Answer = Rc<dyn Fn(&str, &str, &mut Window, &mut App)>;
+
+/// One card's request and how it is drawn.
+pub struct PermCard<'a> {
+    pub perm: &'a PermInfo,
+    /// The asking agent's tool line (`perms::tool_line`).
+    pub tool: Option<&'a ToolLine>,
+    /// Which of how many requests this is.
+    pub position: usize,
+    pub count: usize,
+    /// The page's composer has the keyboard: Deny and Allow show their keys.
+    pub keys: bool,
+    /// The asking agent's name when it is not the page's own.
+    pub foreign: Option<&'a str>,
+    /// The card's height, its margin included (`perms::fitted`).
+    pub height: f32,
+    pub hands: Hands,
+    /// A touch row's ••• is open, its lasting allowances shown above the row; `toggle_more` opens and shuts it.
+    pub more: bool,
+    pub toggle_more: Option<Press>,
+    /// The ••• button's `ellipsis` symbol.
+    pub more_icon: Option<AnyElement>,
+    pub answer: Answer,
+    /// A client's test hook riding on each part: `perm-card`, `perm-tool` and `perm:<option id>`.
+    pub mark: &'a dyn Fn(&str) -> Option<AnyElement>,
+}
+
+/// One line of the card, exactly `LINE` tall, cut with `…` when it is too wide.
+fn line(text: &str, color: u32) -> gpui::Div {
+    div().h(px(LINE)).line_height(px(LINE)).truncate().text_color(rgb(color)).child(text.to_owned())
+}
+
+/// The card, `c.height` tall: an orange dot and "Wants to run" (a question: "Asks"), with how many
+/// more wait and, at the right, the asking agent's tool action; why; the request (a permission's in
+/// a mono command block with the tool's content, a question's in plain lines and its answers),
+/// scrolling when the page is too short for them; then the buttons (`perms::split_row`).
+pub fn perm_card(c: PermCard) -> gpui::Div {
+    let perm = c.perm;
+    let touch = c.hands == Hands::Touch;
+    let button = |option: &PermOption, prominent: bool, tall: bool| {
+        let (id, choice, answer) = (perm.id.clone(), option.id.clone(), c.answer.clone());
+        let help = perms::help(option, perm, c.keys);
+        let refusal = option.kind.starts_with("reject");
+        let (bg, fg) = if prominent { (Some(ACCENT), ON_ACCENT) } else if refusal || tall || touch { (Some(SURFACE_RAISED), TEXT_PRIMARY) } else { (None, TEXT_SECONDARY) };
+        let mut b = div()
+            .id(gpui::ElementId::Name(format!("perm-{}-{}", perm.id, option.id).into()))
+            .relative()
+            .cursor_pointer()
+            .text_color(rgb(fg))
+            .when_some(bg, |d, bg| d.bg(rgb(bg)))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                answer(&id, &choice, window, cx);
+            })
+            .tooltip(tip(&help))
+            .children((c.mark)(&format!("perm:{}", option.id)));
+        if tall {
+            b = b.w_full().rounded(px(10.)).px(px(12.)).py(px(ANSWER_PAD)).flex().flex_col().child(line(&option.name, TEXT_PRIMARY));
+            if let Some(description) = &option.description {
+                b = b.child(line(description, TEXT_SECONDARY).text_size(px(12.)));
+            }
+            return b;
+        }
+        let hint = perms::key_hint(option).filter(|_| c.keys);
+        let hint_color: gpui::Rgba = if prominent { rgba(ON_ACCENT_HINT_RGBA) } else { rgb(TEXT_TERTIARY) };
+        b.h(px(c.hands.card_button()))
+            .when(touch, |d| d.flex_1().min_w_0().justify_center().text_size(px(16.)))
+            .when(!touch, |d| d.flex_none().px(px(if bg.is_some() { 18. } else { 14. })).text_size(px(13.)))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .font_weight(if prominent { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+            .child(option.name.clone())
+            .children(hint.map(|h| div().text_size(px(11.)).font_weight(FontWeight::NORMAL).text_color(hint_color).child(h)))
+    };
+    let question = perms::is_question(perm);
+    let mut header = div()
+        .h(px(HEADER))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(div().w(px(DOT)).h(px(DOT)).flex_none().rounded_full().bg(rgb(NEEDS_YOU)))
+        .child(div().flex_none().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(NEEDS_YOU)).child(if question { "Asks" } else { "Wants to run" }));
+    if let Some(who) = c.foreign {
+        header = header.child(line(&format!("· {who}"), TEXT_SECONDARY).min_w_0());
+    }
+    header = header.child(div().flex_1());
+    if c.count > 1 {
+        header = header.child(div().flex_none().text_size(px(13.)).text_color(rgb(TEXT_TERTIARY)).child(format!("+{} more", c.count - 1)));
+    }
+    if let Some(tool) = c.tool {
+        header = header.child(div().relative().flex_none().text_size(px(12.)).text_color(rgb(TEXT_TERTIARY)).child(tool.action).children((c.mark)("perm-tool")));
+    }
+    // Never shrunk by the page's column: the transcript above gives up the room instead.
+    let mut card = div()
+        .relative()
+        .flex_none()
+        .h(px(c.height - MARGIN))
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .gap(px(GAP))
+        .p(px(PADDING))
+        .mt(px(MARGIN))
+        .rounded(px(CARD_RADIUS))
+        .bg(rgb(SURFACE_CARD))
+        .border_1()
+        .border_color(rgb(PERMISSION_BORDER))
+        .text_size(px(13.))
+        .text_color(rgb(TEXT_PRIMARY))
+        .children((c.mark)("perm-card"))
+        .child(header);
+    let mut middle = div().id(gpui::ElementId::Name(format!("perm-lines-{}", perm.id).into())).flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().gap(px(GAP));
+    let why = perms::why_lines(perm);
+    if !why.is_empty() {
+        let mut col = div().flex().flex_col().flex_none();
+        for (i, text) in why.iter().enumerate() {
+            col = col.child(line(text, if i == 0 && perm.why.reason.is_some() { TEXT_PRIMARY } else { TEXT_SECONDARY }));
+        }
+        middle = middle.child(col);
+    }
+    if question {
+        let mut title = div().flex().flex_col().flex_none();
+        for text in perms::title_lines(perm) {
+            title = title.child(line(&text, TEXT_PRIMARY));
+        }
+        let mut col = div().flex().flex_col().flex_none().gap(px(ANSWER_GAP));
+        for option in perms::answers(perm) {
+            col = col.child(button(option, false, true));
+        }
+        middle = middle.child(title).child(col);
+    } else {
+        let mut block = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .h(px(perms::request_height(perm, c.tool)))
+            .py(px(perms::CODE_PAD))
+            .px(px(CODE_SIDE))
+            .rounded(px(CODE_RADIUS))
+            .bg(rgb(BG_PANE))
+            .font_family("Menlo")
+            .text_size(px(CODE_TEXT));
+        for text in perms::title_lines(perm) {
+            block = block.child(line(&text, TEXT_CODE));
+        }
+        for l in c.tool.map(|t| t.content.as_slice()).unwrap_or_default() {
+            block = block.child(match l.look {
+                Look::Plain => line(&l.text, TEXT_SECONDARY),
+                Look::Added => line(&l.text, TEXT_CODE).bg(rgba((DONE << 8) | 0x24)),
+                Look::Removed => line(&l.text, TEXT_CODE).bg(rgba((STOPPED << 8) | 0x24)),
+            });
+        }
+        middle = middle.child(block);
+    }
+    card = card.child(middle);
+    let (shown, kept) = perms::split_row(perm, c.hands);
+    if c.more && !kept.is_empty() {
+        let mut col = div().flex_none().flex().flex_col().gap(px(TOUCH_GAP));
+        for b in &kept {
+            col = col.child(div().flex().child(button(&b.option, false, false)));
+        }
+        card = card.child(col);
+    }
+    if !shown.is_empty() || !kept.is_empty() {
+        let mut r = div().h(px(c.hands.card_button())).flex_none().flex().items_center().gap(px(if touch { TOUCH_GAP } else { 8. }));
+        for b in &shown {
+            r = r.child(button(&b.option, b.prominent, false));
+        }
+        if let Some(toggle) = c.toggle_more.filter(|_| !kept.is_empty()) {
+            r = r.child(
+                div()
+                    .id(gpui::ElementId::Name(format!("perm-more-{}", perm.id).into()))
+                    .tooltip(tip("More answers"))
+                    .flex_none()
+                    .size(px(c.hands.card_button()))
+                    .rounded_full()
+                    .bg(rgb(if c.more { SURFACE_SELECTED } else { SURFACE_RAISED }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(c.more_icon.unwrap_or_else(|| div().child("•••").into_any_element()))
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
+                        toggle(window, cx);
+                    }),
+            );
+        }
+        card = card.child(r);
+    }
+    card
+}

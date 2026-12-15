@@ -6,9 +6,8 @@
 use super::*;
 use super::settings::{SELECTED, BOX, DIM, LINE, PANEL, TEXT, button, click};
 use crate::racks;
-use crate::tab_icons;
 use crate::strip::{self, Item};
-use gpui::{Image, ImageSource, TextRun, img, relative};
+use gpui::{Image, TextRun, relative};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use wheel_proto::{TitleSide, UsageAccount, UsageAgent, UsageMeterLevel};
@@ -106,25 +105,9 @@ pub fn symbol_image(cache: &Symbols, name: &str, size: f32, color: u32) -> Optio
     wheel_plugin_view::symbols::symbol_image(cache, crate::appkit::images::symbol, name, size, color)
 }
 
-/// Program marks drawn as images, by glyph id and size in tenths of a point.
-pub type Tiles = RefCell<HashMap<(&'static str, u32), Option<Arc<gpui::RenderImage>>>>;
-
-/// The share of a tile's side its program's mark takes, as Rex insets its glyphs.
-const MARK_SHARE: f32 = 0.62;
+pub use wheel_views::tile::{TileArt, Tiles, tile_div};
 /// Pixels per point a mark is drawn at: a Mac display draws at most 2.
 const BACKING: f32 = 2.;
-
-/// A program's mark as SVG `size` points square: its shapes in a 24-unit box, each in its own
-/// colour or the tile's foreground.
-fn mark_svg(glyph: &tab_icons::Glyph, shapes: &[tab_icons::Shape], size: f32) -> String {
-    let mut svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="{size}" height="{size}">"#);
-    for s in shapes {
-        let rule = if s.even_odd { r#" fill-rule="evenodd""# } else { "" };
-        svg.push_str(&format!(r##"<path fill="#{:06X}"{rule} d="{}"/>"##, s.color.unwrap_or(glyph.fg), s.d));
-    }
-    svg.push_str("</svg>");
-    svg
-}
 
 /// The Server stopped notice's words (ServerStoppedNotice).
 pub const SERVER_STOPPED_TITLE: &str = "Wheel Server is stopped";
@@ -410,24 +393,7 @@ impl Client {
 
     /// What a tile draws, made once and cloneable: the mark's image on the tile's colour, or its lettermark.
     pub(super) fn tile_art(&self, tile: header::Tile, size: f32, cx: &App) -> TileArt {
-        let glyph = match tile {
-            header::Tile::Letters(mark) => return TileArt::Letters(mark),
-            header::Tile::Glyph(g) => g,
-        };
-        let side = size * MARK_SHARE;
-        let mark = match glyph.art {
-            tab_icons::Art::Symbol(name) => symbol_image(&self.symbols, name, side, glyph.fg).map(|(image, w, h)| (TileImage::Png(image), w, h)),
-            tab_icons::Art::Paths(shapes) => {
-                let mut cache = self.tiles.borrow_mut();
-                let drawn = cache.entry((glyph.id, (side * 10.) as u32)).or_insert_with(|| {
-                    cx.svg_renderer().render_single_frame(mark_svg(glyph, shapes, side).as_bytes(), BACKING)
-                        .inspect_err(|e| eprintln!("wheel-gpui: tile mark {} not drawn: {e}", glyph.id))
-                        .ok()
-                });
-                drawn.clone().map(|image| (TileImage::Render(image), side, side))
-            }
-        };
-        TileArt::Glyph { bg: glyph.bg, mark }
+        wheel_views::tile::TileSource { symbols: &self.symbols, tiles: &self.tiles, raster: crate::appkit::images::symbol, backing: BACKING }.art(tile, size, cx)
     }
 
     /// A press on chrome that stands for the window's title bar: one press moves the window, a
@@ -1164,28 +1130,3 @@ mod tests {
 
 }
 
-/// The image on a tile.
-#[derive(Clone)]
-pub enum TileImage {
-    Png(Arc<Image>),
-    Render(Arc<gpui::RenderImage>),
-}
-
-/// What a pane's tile draws, kept so a view built later can draw it again.
-#[derive(Clone)]
-pub enum TileArt {
-    Letters(&'static str),
-    Glyph { bg: u32, mark: Option<(TileImage, f32, f32)> },
-}
-
-/// A tile `size` points square with `radius` corners: its mark on the program's colour, or its lettermark `letters` points tall.
-pub fn tile_div(art: &TileArt, size: f32, radius: f32, letters: f32) -> gpui::Div {
-    let base = div().w(px(size)).h(px(size)).flex_none().rounded(px(radius)).flex().items_center().justify_center();
-    match art {
-        TileArt::Letters(mark) => base.bg(rgb(racks::SURFACE_RAISED)).text_size(px(letters)).font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(*mark),
-        TileArt::Glyph { bg, mark } => base.bg(rgb(*bg)).children(mark.as_ref().map(|(image, w, h)| match image {
-            TileImage::Png(i) => img(ImageSource::Image(i.clone())).w(px(*w)).h(px(*h)).flex_none().into_any_element(),
-            TileImage::Render(i) => img(ImageSource::Render(i.clone())).w(px(*w)).h(px(*h)).flex_none().into_any_element(),
-        })),
-    }
-}

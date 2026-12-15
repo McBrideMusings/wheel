@@ -224,47 +224,252 @@ fn blocking<T>(
     tls: Option<rustls::ClientConfig>,
     request: impl AsyncFnOnce(Box<dyn Io>, &str) -> Result<T, String>,
 ) -> Result<T, String> {
-    let (secure, rest) = match socket_url.split_once("://") {
-        Some(("ws", rest)) => (false, rest),
-        Some(("wss", rest)) => (true, rest),
-        _ => return Err("not a WebSocket address".into()),
-    };
-    let authority = rest.split(['/', '?']).next().unwrap_or_default().to_owned();
-    let with_port = match authority.rsplit_once(':') {
-        Some((_, port)) if port.parse::<u16>().is_ok() => authority.clone(),
-        _ => format!("{authority}:{}", if secure { 443 } else { 80 }),
-    };
-    let host = with_port.rsplit_once(':').map_or("", |(host, _)| host).trim_matches(['[', ']']).to_owned();
+    let at = Address::of(socket_url)?;
     // Waiting for a place is outside DEADLINE: the 60 s count from the connect.
     let _place = IN_FLIGHT.enter();
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
-    runtime.block_on(async {
+    runtime()?.block_on(async {
         tokio::time::timeout(DEADLINE, async {
-            let connect = |e: std::io::Error| format!("connect to {with_port}: {e}");
-            let tcp = tokio::net::TcpStream::connect(&with_port).await.map_err(connect)?;
-            let io: Box<dyn Io> = match tls {
-                None if secure => return Err("a wss:// address needs a TLS configuration".into()),
-                None => Box::new(tcp),
-                Some(config) => {
-                    let name = rustls::pki_types::ServerName::try_from(host).map_err(|e| e.to_string())?;
-                    let connector = tokio_rustls::TlsConnector::from(std::sync::Arc::new(config));
-                    Box::new(connector.connect(name, tcp).await.map_err(connect)?)
-                }
-            };
-            request(io, &authority).await
+            let io = at.connect(tls).await?;
+            request(io, &at.authority).await
         })
         .await
-        .map_err(|_| format!("wheeld at {with_port} did not answer in {}s", DEADLINE.as_secs()))?
+        .map_err(|_| format!("wheeld at {} did not answer in {}s", at.with_port, DEADLINE.as_secs()))?
+    })
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())
+}
+
+/// Where a wheeld's socket URL says it listens.
+struct Address {
+    secure: bool,
+    /// `host:port` as the URL names it, the `Host` header's value.
+    authority: String,
+    /// The same with the scheme's port when the URL names none.
+    with_port: String,
+    host: String,
+}
+
+impl Address {
+    fn of(socket_url: &str) -> Result<Self, String> {
+        let (secure, rest) = match socket_url.split_once("://") {
+            Some(("ws", rest)) => (false, rest),
+            Some(("wss", rest)) => (true, rest),
+            _ => return Err("not a WebSocket address".into()),
+        };
+        let authority = rest.split(['/', '?']).next().unwrap_or_default().to_owned();
+        let with_port = match authority.rsplit_once(':') {
+            Some((_, port)) if port.parse::<u16>().is_ok() => authority.clone(),
+            _ => format!("{authority}:{}", if secure { 443 } else { 80 }),
+        };
+        let host = with_port.rsplit_once(':').map_or("", |(host, _)| host).trim_matches(['[', ']']).to_owned();
+        Ok(Address { secure, authority, with_port, host })
+    }
+
+    /// A stream to it: plain TCP, or TLS as `tls` trusts.
+    async fn connect(&self, tls: Option<rustls::ClientConfig>) -> Result<Box<dyn Io>, String> {
+        let connect = |e: std::io::Error| format!("connect to {}: {e}", self.with_port);
+        let tcp = tokio::net::TcpStream::connect(&self.with_port).await.map_err(connect)?;
+        Ok(match tls {
+            None if self.secure => return Err("a wss:// address needs a TLS configuration".into()),
+            None => Box::new(tcp),
+            Some(config) => {
+                let name = rustls::pki_types::ServerName::try_from(self.host.clone()).map_err(|e| e.to_string())?;
+                let connector = tokio_rustls::TlsConnector::from(std::sync::Arc::new(config));
+                Box::new(connector.connect(name, tcp).await.map_err(connect)?)
+            }
+        })
+    }
+}
+
+/// One request a web page made of wheeld, sent as it is: `target` is the path and query.
+#[derive(Clone, Debug, Default)]
+pub struct PageRequest {
+    pub method: String,
+    pub target: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// What comes back for a [`PageRequest`]: its head once, then its body as it arrives, unframed.
+#[derive(Debug, PartialEq)]
+pub enum Streamed {
+    Head { status: u16, headers: Vec<(String, String)> },
+    Chunk(Vec<u8>),
+}
+
+/// Ends every [`send_blocking`] its [`Stopped`] is handed to, the one running and any after it,
+/// when it is dropped or `stop` is called.
+pub struct Stop(std::sync::Arc<Flag>);
+
+#[derive(Default)]
+struct Flag {
+    set: std::sync::atomic::AtomicBool,
+    woken: tokio::sync::Notify,
+}
+
+impl Stop {
+    pub fn stop(&mut self) {
+        self.0.set.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.0.woken.notify_waiters();
+    }
+}
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// What a [`send_blocking`] waits on to end early; one request's hops (a preflight, each redirect) share it.
+#[derive(Clone)]
+pub struct Stopped(std::sync::Arc<Flag>);
+
+impl Stopped {
+    pub fn is_stopped(&self) -> bool {
+        self.0.set.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn fired(&self) {
+        loop {
+            // Made before the check, so a `stop` between the two still wakes it.
+            let woken = self.0.woken.notified();
+            if self.is_stopped() {
+                return;
+            }
+            woken.await;
+        }
+    }
+}
+
+/// A pair: drop or stop the first to end the requests holding the second.
+pub fn stop_pair() -> (Stop, Stopped) {
+    let flag = std::sync::Arc::new(Flag::default());
+    (Stop(flag.clone()), Stopped(flag))
+}
+
+/// Send `send` to the wheeld whose socket is at `socket_url` (secured by `tls`), with `token`,
+/// handing `on` the reply's head and then each piece of its body. Blocks until the body ends,
+/// the request fails or `stopped` fires; the connect and the head must come within [`DEADLINE`],
+/// the body may take as long as it runs (a page's event stream never ends).
+pub fn send_blocking(
+    socket_url: &str,
+    tls: Option<rustls::ClientConfig>,
+    token: &str,
+    send: PageRequest,
+    stopped: &Stopped,
+    mut on: impl FnMut(Streamed),
+) -> Result<(), String> {
+    let at = Address::of(socket_url)?;
+    let method = hyper::Method::from_bytes(send.method.as_bytes()).map_err(|e| e.to_string())?;
+    let mut request = hyper::Request::builder().method(method.clone()).uri(&send.target).header("host", &at.authority).header("authorization", format!("Bearer {token}"));
+    for (name, value) in &send.headers {
+        request = request.header(name, value);
+    }
+    if !send.body.is_empty() {
+        request = request.header("content-length", send.body.len());
+    }
+    let request = request.body(http_body_util::Full::new(hyper::body::Bytes::from(send.body))).map_err(|e| e.to_string())?;
+    let failed = |e: hyper::Error| format!("{method} {}: {e}", at.authority);
+    runtime()?.block_on(async {
+        let head = async {
+            let io = at.connect(tls).await?;
+            let (mut sender, connection) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io)).await.map_err(failed)?;
+            tokio::spawn(connection);
+            sender.send_request(request).await.map_err(failed)
+        };
+        let reply = tokio::select! {
+            _ = stopped.fired() => return Ok(()),
+            reply = tokio::time::timeout(DEADLINE, head) => reply.map_err(|_| format!("wheeld at {} did not answer in {}s", at.with_port, DEADLINE.as_secs()))??,
+        };
+        let headers = reply.headers().iter().filter_map(|(k, v)| Some((k.as_str().to_owned(), v.to_str().ok()?.to_owned()))).collect();
+        on(Streamed::Head { status: reply.status().as_u16(), headers });
+        let mut body = reply.into_body();
+        loop {
+            let frame = tokio::select! {
+                _ = stopped.fired() => return Ok(()),
+                frame = body.frame() => frame,
+            };
+            match frame {
+                None => return Ok(()),
+                Some(Err(e)) => return Err(failed(e)),
+                Some(Ok(frame)) => {
+                    if let Ok(data) = frame.into_data() {
+                        on(Streamed::Chunk(data.to_vec()));
+                    }
+                }
+            }
+        }
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Gate;
+    use super::{Gate, PageRequest, Streamed, send_blocking, stop_pair};
+    use std::io::{Read, Write};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A server that answers one request with `reply` and hands back what it was sent.
+    fn serve_once(reply: &'static [u8]) -> (String, std::thread::JoinHandle<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut got = vec![0u8; 4096];
+            let n = stream.read(&mut got).unwrap();
+            stream.write_all(reply).unwrap();
+            String::from_utf8_lossy(&got[..n]).into_owned()
+        });
+        (url, handle)
+    }
+
+    #[test]
+    fn a_page_request_sends_its_method_headers_and_token_and_streams_the_unframed_body() {
+        let (url, server) = serve_once(b"HTTP/1.1 201 Created\r\ncontent-type: text/plain\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n there\r\n0\r\n\r\n");
+        let (_stop, stopped) = stop_pair();
+        let mut got = vec![];
+        let send = PageRequest { method: "POST".into(), target: "/artifacts/p1/save?x=1".into(), headers: vec![("x-page".into(), "yes".into())], body: b"{}".to_vec() };
+        send_blocking(&url, None, "tok", send, &stopped, |s| got.push(s)).unwrap();
+        let sent = server.join().unwrap();
+        assert!(sent.starts_with("POST /artifacts/p1/save?x=1 HTTP/1.1\r\n"), "{sent}");
+        assert!(sent.contains("authorization: Bearer tok") && sent.contains("x-page: yes") && sent.ends_with("{}"), "{sent}");
+        let Streamed::Head { status, headers } = &got[0] else { panic!("{got:?}") };
+        assert_eq!(*status, 201);
+        assert!(headers.contains(&("content-type".into(), "text/plain".into())));
+        let body: Vec<u8> = got[1..].iter().flat_map(|s| match s { Streamed::Chunk(c) => c.clone(), _ => vec![] }).collect();
+        assert_eq!(body, b"hello there");
+    }
+
+    #[test]
+    fn stopping_ends_a_body_that_never_ends() {
+        let (url, _server) = serve_once(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n6\r\ndata:\n\r\n");
+        let (stop, stopped) = stop_pair();
+        let stop = std::sync::Mutex::new(Some(stop));
+        let mut chunks = 0;
+        send_blocking(&url, None, "tok", PageRequest { method: "GET".into(), target: "/e".into(), ..Default::default() }, &stopped, |s| {
+            if matches!(s, Streamed::Chunk(_)) {
+                chunks += 1;
+                // The first event arrived: the page goes away.
+                drop(stop.lock().unwrap().take());
+            }
+        })
+        .unwrap();
+        assert_eq!(chunks, 1);
+    }
+
+    #[test]
+    fn a_stopped_request_sends_no_later_hop() {
+        // A listener that never answers: a hop sent to it would wait out the deadline.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        let (mut stop, stopped) = stop_pair();
+        stop.stop();
+        let started = std::time::Instant::now();
+        let mut got = 0;
+        send_blocking(&url, None, "tok", PageRequest { method: "GET".into(), target: "/next".into(), ..Default::default() }, &stopped, |_| got += 1).unwrap();
+        assert!(stopped.is_stopped() && got == 0 && started.elapsed() < std::time::Duration::from_secs(5));
+    }
 
     #[test]
     fn gate_never_holds_more_than_its_cap() {

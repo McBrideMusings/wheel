@@ -7,16 +7,13 @@ pub mod images;
 pub mod keys;
 pub mod live_resize;
 pub mod motion;
-pub mod page_scheme;
 pub mod pane_host;
 pub mod panels;
-pub mod popup;
 pub mod quick_look;
 pub mod reopen;
 pub mod status_item;
 pub mod video;
 pub mod video_stream;
-pub mod web;
 pub mod window;
 pub mod workspace;
 
@@ -84,14 +81,5 @@ pub fn main_menu() -> serde_json::Value {
     serde_json::Value::Array(menus)
 }
 
-static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Test mode, from `--hidden` or `WHEEL_HIDDEN=1`: no window this app makes is ever shown or key.
-pub fn set_hidden(hidden: bool) {
-    HIDDEN.store(hidden, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Whether the app runs in test mode (`set_hidden`).
-pub fn is_hidden() -> bool {
-    HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
-}
+/// Test mode (`--hidden`, `WHEEL_HIDDEN=1`) is the web host's, since its popup windows obey it.
+pub use wheel_webkit::{is_hidden, set_hidden};

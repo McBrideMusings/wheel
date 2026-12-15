@@ -123,6 +123,10 @@ impl Endpoint {
     pub fn pin(&self) -> Option<&str> {
         self.remote.as_ref().map(|r| r.fingerprint.as_str()).filter(|f| !f.is_empty())
     }
+    /// This wheeld as a page or a file is read from it.
+    pub fn daemon(&self) -> crate::native::Daemon {
+        crate::native::Daemon { ws: self.ws.clone(), token: self.token.clone(), pin: self.pin().map(str::to_owned) }
+    }
     /// The address without the token, for a log line.
     pub fn url(&self) -> &str {
         &self.url
@@ -185,6 +189,12 @@ fn tls(pin: Option<&str>, secure: bool) -> Result<Option<rustls::ClientConfig>> 
 pub fn fetch(ws: &str, pin: Option<&str>, token: &str, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
     let config = tls(pin, ws.starts_with("wss://")).map_err(|e| e.to_string())?;
     wheel_proto::fetch::get_blocking(ws, config, token, ask)
+}
+
+/// A web page's request on the wheeld whose `/ws` URL is `ws`, secured as its socket is.
+pub fn send(ws: &str, pin: Option<&str>, token: &str, request: wheel_proto::fetch::PageRequest, stopped: &wheel_proto::fetch::Stopped, on: impl FnMut(wheel_proto::fetch::Streamed)) -> Result<(), String> {
+    let config = tls(pin, ws.starts_with("wss://")).map_err(|e| e.to_string())?;
+    wheel_proto::fetch::send_blocking(ws, config, token, request, stopped, on)
 }
 
 /// The socket, connected and blocking (the connection thread makes it non-blocking and sleeps in

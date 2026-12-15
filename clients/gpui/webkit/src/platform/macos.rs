@@ -1,0 +1,325 @@
+//! The AppKit half of the web host: synthetic mouse and key events, PNG encoding through NSImage,
+//! the system opener, the transparent page background and the GPU-process watchdog.
+use crate::pages::{Pages, drive, evaluate_text, literal};
+use crate::main_thread;
+use block2::RcBlock;
+use dispatch2::{DispatchObject as _, DispatchQueue, DispatchRetained, DispatchSource, DispatchTime, _dispatch_source_type_timer};
+use objc2::{MainThreadOnly, msg_send, rc::Retained, runtime::NSObjectProtocol, sel};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSEvent, NSEventModifierFlags, NSEventType, NSWorkspace};
+use objc2_foundation::{NSDictionary, NSNumber, NSPoint, NSProcessInfo, NSRect, NSString, NSURL};
+pub use objc2_web_kit::WKWebView;
+use objc2_web_kit::{WKNavigationAction, WKWebViewConfiguration};
+use serde_json::{Value, json};
+use std::{cell::RefCell, collections::BTreeSet, rc::Weak};
+use wheel_gpui_core::chat_links::Held;
+
+pub type Slot = objc2_app_kit::NSView;
+pub type Image = objc2_app_kit::NSImage;
+
+thread_local! {
+    /// GPU processes WebKit gave up on that this app stopped, so every window's pages reload once.
+    static ABANDONED: RefCell<BTreeSet<i32>> = RefCell::default();
+}
+
+/// The pid of `view`'s web content process (`gpu` false) or GPU process (`gpu` true), from
+/// WKWebView's private `_webProcessIdentifier` and `_gpuProcessIdentifier`; 0 when it has none
+/// or this WebKit lacks the getter.
+pub fn process_id(view: &WKWebView, gpu: bool) -> i32 {
+    let selector = if gpu { sel!(_gpuProcessIdentifier) } else { sel!(_webProcessIdentifier) };
+    if !view.respondsToSelector(selector) {
+        return 0;
+    }
+    // SAFETY: both are `- (pid_t)` getters with no arguments, checked present above.
+    unsafe { if gpu { msg_send![view, _gpuProcessIdentifier] } else { msg_send![view, _webProcessIdentifier] } }
+}
+
+/// A pane's WKWebView. WebKit counts a page in a window other windows cover as hidden: its
+/// `requestAnimationFrame` stops and a snapshot draws no WebGL or canvas animation. A pane the
+/// grid shows is shown, so the private `_setWindowOcclusionDetectionEnabled:` is turned off; it is
+/// read when the view joins a window, so it is set before the view goes in its slot.
+pub fn pane_view(configuration: &WKWebViewConfiguration) -> Retained<WKWebView> {
+    let view = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(main_thread()), NSRect::ZERO, configuration) };
+    if view.respondsToSelector(sel!(_setWindowOcclusionDetectionEnabled:)) {
+        // SAFETY: a `- (void)_setWindowOcclusionDetectionEnabled:(BOOL)` setter, checked present above.
+        let _: () = unsafe { msg_send![&*view, _setWindowOcclusionDetectionEnabled: false] };
+    }
+    view
+}
+
+/// Whether `pid` is a running WebKit GPU process, so a pid reused by another program is never stopped.
+fn is_gpu_process(pid: i32) -> bool {
+    let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let n = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    n > 0 && path[..n as usize].ends_with(b"/com.apple.WebKit.GPU")
+}
+
+/// The GPU processes WebKit last named for the pages, and the timer that looks again.
+#[derive(Default)]
+pub struct GpuWatch {
+    gpu: RefCell<BTreeSet<i32>>,
+    source: RefCell<Option<DispatchRetained<DispatchSource>>>,
+}
+
+impl Drop for GpuWatch {
+    /// A resumed dispatch source runs until cancelled, whoever still holds it.
+    fn drop(&mut self) {
+        if let Some(source) = self.source.take() {
+            source.cancel();
+        }
+    }
+}
+
+impl GpuWatch {
+    /// Look at WebKit's GPU process every 5 s. WebKit tells the app nothing when it gives up on an
+    /// unresponsive GPU process, and when its own signal to stop it is refused the process runs on
+    /// while every page that drew through it stays blank (wheel-awdd).
+    pub fn start(&self, pages: Weak<Pages>) {
+        let tick = RcBlock::new(move || {
+            if let Some(pages) = pages.upgrade() {
+                pages.check_gpu();
+            }
+        });
+        // SAFETY: a timer source on the main queue, where `Pages` lives; dispatch copies the block.
+        let source = unsafe { DispatchSource::new(&raw const _dispatch_source_type_timer as *mut _, 0, 0, Some(DispatchQueue::main())) };
+        const SECOND: u64 = 1_000_000_000;
+        source.set_timer(DispatchTime::NOW, 5 * SECOND, SECOND);
+        unsafe { source.set_event_handler_with_block(RcBlock::as_ptr(&tick)) };
+        source.resume();
+        *self.source.borrow_mut() = Some(source);
+    }
+
+    /// A GPU process the pages drew through that none names any more and that still runs was
+    /// given up on by WebKit: stop it. The pid of one that was given up on, for the pages to load again.
+    /// One that crashed needs nothing; WebKit reconnects its pages.
+    pub fn check(&self, views: &[Retained<WKWebView>]) -> Option<i32> {
+        let now: BTreeSet<i32> = views.iter().map(|v| process_id(v, true)).filter(|&pid| pid > 0).collect();
+        let was = self.gpu.replace(now.clone());
+        let mut lost = None;
+        for &pid in was.difference(&now) {
+            if is_gpu_process(pid) && unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
+                eprintln!("wheel-gpui: WebKit gave up on its GPU process {pid}, which still ran; stopped it");
+                ABANDONED.with_borrow_mut(|a| a.insert(pid));
+            }
+            if ABANDONED.with_borrow(|a| a.contains(&pid)) {
+                lost = Some(pid);
+            }
+        }
+        lost
+    }
+}
+
+/// Whether `view` or a view under it is the window's first responder.
+pub fn focused(first_responder: Option<&Slot>, view: &WKWebView) -> bool {
+    let view: &Slot = view;
+    first_responder.is_some_and(|r| std::ptr::eq(r, view) || r.isDescendantOf(view))
+}
+
+/// Hand a link nobody's page handles to whatever on this Mac opens it.
+pub fn open_url(target: &NSURL) {
+    NSWorkspace::sharedWorkspace().openURL(target);
+}
+
+/// See-through, so a page whose CSS sets no background shows what the plugin page draws under it.
+pub fn make_transparent(view: &WKWebView) {
+    let no: Retained<NSNumber> = NSNumber::new_bool(false);
+    unsafe { objc2_foundation::NSObjectNSKeyValueCoding::setValue_forKey(&**view as &objc2_foundation::NSObject, Some(&no), &NSString::from_str("drawsBackground")) };
+    unsafe { view.setUnderPageBackgroundColor(Some(&NSColor::clearColor())) };
+}
+
+
+/// `image` as a PNG, keeping its pixels (a Retina snapshot stays Retina).
+pub fn image_png(image: &Image) -> Option<Vec<u8>> {
+    let tiff = image.TIFFRepresentation()?;
+    let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
+    // SAFETY: an empty properties dictionary is what the PNG encoder accepts.
+    unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }.map(|d| d.to_vec())
+}
+
+/// `view` drawn by AppKit, as a PNG: a view showing no page, which WebKit may never snapshot.
+pub fn cached_png(view: &Slot) -> Option<Vec<u8>> {
+    let rep = view.bitmapImageRepForCachingDisplayInRect(view.bounds())?;
+    view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
+    unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }.map(|d| d.to_vec())
+}
+
+/// The keys held when `action` was asked for.
+pub fn held_of(action: &WKNavigationAction) -> Held {
+    let flags = unsafe { action.modifierFlags() };
+    Held {
+        command: flags.contains(NSEventModifierFlags::Command),
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        option: flags.contains(NSEventModifierFlags::Option),
+        control: flags.contains(NSEventModifierFlags::Control),
+    }
+}
+
+/// What `drive.js`'s `target`, `focus` and `scroll` answer: where to aim, or why not.
+fn drive_reply(reply: Result<Option<String>, String>) -> Result<Value, String> {
+    let text = reply?.ok_or("the page gave no answer")?;
+    let value: Value = serde_json::from_str(&text).map_err(|e| format!("the page's answer is not JSON: {e}"))?;
+    match value["error"].as_str() {
+        Some(code) => Err(format!("{code}: {}", value["message"].as_str().unwrap_or_default())),
+        None => Ok(value),
+    }
+}
+
+/// A browser pane's act (`click`, `type`, `set`, `key`, `scroll`). The page finds the element and
+/// says where it is; the mouse and key events go to the web view as the AppKit events a person's
+/// hardware makes, so the page sees them as trusted.
+pub fn act(action: &str, request: Value, view: Retained<WKWebView>, done: Box<dyn FnOnce(Result<String, String>)>) {
+    let id = request["id"].as_str().map(str::to_owned);
+    let reply = {
+        let (element, action) = (id.clone().unwrap_or_default(), action.to_owned());
+        move |detail: String| json!({"element": element, "action": action, "detail": detail}).to_string()
+    };
+    let text = request["text"].as_str().unwrap_or_default().to_owned();
+    match (action, id) {
+        ("click" | "type" | "set", None) => done(Err(format!("{action} needs an element"))),
+        ("click", Some(id)) => evaluate_text(&view.clone(), &drive(&format!("target({})", literal(&id))), move |r| {
+            done(drive_reply(r).and_then(|v| {
+                let (x, y) = (v["point"][0].as_f64().unwrap_or(0.), v["point"][1].as_f64().unwrap_or(0.));
+                click_at(&view, x, y)?;
+                Ok(reply(format!("clicked at {x:.0},{y:.0}")))
+            }))
+        }),
+        ("type" | "set", Some(id)) => {
+            let replace = action == "set";
+            evaluate_text(&view.clone(), &drive(&format!("focus({}, {replace})", literal(&id))), move |r| {
+                done(drive_reply(r).and_then(|v| {
+                    if v["focused"] != true {
+                        return Err(format!("{id} took no focus; it is not a field"));
+                    }
+                    if replace && text.is_empty() {
+                        press(&view, "Backspace")?;
+                    }
+                    for ch in text.chars() {
+                        type_char(&view, ch)?;
+                    }
+                    Ok(reply(format!("{} {} characters", if replace { "set" } else { "typed" }, text.chars().count())))
+                }))
+            });
+        }
+        ("key", id) => {
+            let Some(key) = request["key"].as_str().map(str::to_owned) else { return done(Err("key needs a key".into())) };
+            let send = move |view: &WKWebView| press(view, &key).map(|()| reply("pressed".into()));
+            match id {
+                Some(id) => evaluate_text(&view.clone(), &drive(&format!("focus({}, false)", literal(&id))), move |r| {
+                    done(drive_reply(r).and_then(|_| send(&view)))
+                }),
+                None => done(send(&view)),
+            }
+        }
+        (_, id) => {
+            let (dx, dy) = (request["dx"].as_f64().unwrap_or(0.), request["dy"].as_f64().unwrap_or(0.));
+            let target = id.as_deref().map_or("null".into(), literal);
+            evaluate_text(&view, &drive(&format!("scroll({target}, {dx}, {dy})")), move |r| {
+                done(drive_reply(r).map(|v| reply(format!("scrolled to {},{}", v["scrolled"][0], v["scrolled"][1]))))
+            });
+        }
+    }
+}
+
+/// A left click at viewport point `(x, y)`: move, press, release, as AppKit events to the web view.
+fn click_at(view: &WKWebView, x: f64, y: f64) -> Result<(), String> {
+    let height = view.bounds().size.height;
+    let at = view.convertPoint_toView(NSPoint::new(x, if view.isFlipped() { y } else { height - y }), None);
+    let number = view.window().map_or(0, |w| w.windowNumber());
+    for (kind, pressure) in [(NSEventType::MouseMoved, 0.), (NSEventType::LeftMouseDown, 1.), (NSEventType::LeftMouseUp, 0.)] {
+        let time = NSProcessInfo::processInfo().systemUptime();
+        let clicks = if kind == NSEventType::MouseMoved { 0 } else { 1 };
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, at, NSEventModifierFlags::empty(), time, number, None, 0, clicks, pressure)
+            .ok_or("AppKit made no mouse event")?;
+        match kind {
+            NSEventType::MouseMoved => view.mouseMoved(&event),
+            NSEventType::LeftMouseDown => view.mouseDown(&event),
+            _ => view.mouseUp(&event),
+        }
+    }
+    Ok(())
+}
+
+/// The US-layout virtual key code of `ch`, which the page reads as `keyCode`.
+fn key_code(ch: char) -> u16 {
+    const ROWS: [(&str, [u16; 10]); 3] = [
+        ("qwertyuiop", [12, 13, 14, 15, 17, 16, 32, 34, 31, 35]),
+        ("asdfghjkl", [0, 1, 2, 3, 5, 4, 38, 40, 37, 0]),
+        ("zxcvbnm", [6, 7, 8, 9, 11, 45, 46, 0, 0, 0]),
+    ];
+    let lower = ch.to_ascii_lowercase();
+    for (letters, codes) in ROWS {
+        if let Some(i) = letters.find(lower) {
+            return codes[i];
+        }
+    }
+    match lower {
+        '1' => 18, '2' => 19, '3' => 20, '4' => 21, '5' => 23, '6' => 22, '7' => 26, '8' => 28, '9' => 25, '0' => 29,
+        ' ' => 49, '-' => 27, '=' => 24, '[' => 33, ']' => 30, ';' => 41, '\'' => 39, ',' => 43, '.' => 47, '/' => 44, '`' => 50,
+        _ => 0,
+    }
+}
+
+/// One character typed into the focused element: a key down and a key up with the character.
+fn type_char(view: &WKWebView, ch: char) -> Result<(), String> {
+    let shift = if ch.is_ascii_uppercase() { NSEventModifierFlags::Shift } else { NSEventModifierFlags::empty() };
+    key_events(view, &ch.to_string(), key_code(ch), shift)
+}
+
+/// A named key, with `cmd+`, `ctrl+`, `alt+` and `shift+` in front: `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, an arrow, `Home`, `End`, `PageUp`, `PageDown`, `Space` or a single character.
+fn press(view: &WKWebView, key: &str) -> Result<(), String> {
+    let mut flags = NSEventModifierFlags::empty();
+    let mut name = key;
+    while let Some((prefix, rest)) = name.split_once('+').filter(|(_, rest)| !rest.is_empty()) {
+        flags |= match prefix.to_ascii_lowercase().as_str() {
+            "cmd" | "meta" | "command" => NSEventModifierFlags::Command,
+            "ctrl" | "control" => NSEventModifierFlags::Control,
+            "alt" | "option" => NSEventModifierFlags::Option,
+            "shift" => NSEventModifierFlags::Shift,
+            other => return Err(format!("unknown modifier {other} in {key}")),
+        };
+        name = rest;
+    }
+    let pad = NSEventModifierFlags::Function | NSEventModifierFlags::NumericPad;
+    let (characters, code, flags) = match name.to_ascii_lowercase().as_str() {
+        "enter" | "return" => ("\r".to_owned(), 36, flags),
+        "tab" => ("\t".to_owned(), 48, flags),
+        "escape" | "esc" => ("\u{1b}".to_owned(), 53, flags),
+        "backspace" => ("\u{7f}".to_owned(), 51, flags),
+        "space" => (" ".to_owned(), 49, flags),
+        "delete" => ("\u{f728}".to_owned(), 117, flags | NSEventModifierFlags::Function),
+        "up" | "arrowup" => ("\u{f700}".to_owned(), 126, flags | pad),
+        "down" | "arrowdown" => ("\u{f701}".to_owned(), 125, flags | pad),
+        "left" | "arrowleft" => ("\u{f702}".to_owned(), 123, flags | pad),
+        "right" | "arrowright" => ("\u{f703}".to_owned(), 124, flags | pad),
+        "home" => ("\u{f729}".to_owned(), 115, flags | pad),
+        "end" => ("\u{f72b}".to_owned(), 119, flags | pad),
+        "pageup" => ("\u{f72c}".to_owned(), 116, flags | pad),
+        "pagedown" => ("\u{f72d}".to_owned(), 121, flags | pad),
+        single if single.chars().count() == 1 => (name.to_owned(), key_code(name.chars().next().unwrap_or(' ')), flags),
+        other => return Err(format!("unknown key {other}")),
+    };
+    key_events(view, &characters, code, flags)
+}
+
+fn key_events(view: &WKWebView, characters: &str, code: u16, flags: NSEventModifierFlags) -> Result<(), String> {
+    let number = view.window().map_or(0, |w| w.windowNumber());
+    let text = NSString::from_str(characters);
+    for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+        let time = NSProcessInfo::processInfo().systemUptime();
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(kind, NSPoint::ZERO, flags, time, number, None, &text, &text, false, code)
+            .ok_or("AppKit made no key event")?;
+        if kind == NSEventType::KeyDown { view.keyDown(&event) } else { view.keyUp(&event) }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_webkit_gpu_process_is_one_to_stop() {
+        assert!(!is_gpu_process(std::process::id() as i32));
+        assert!(!is_gpu_process(1));
+        assert!(!is_gpu_process(0));
+    }
+}

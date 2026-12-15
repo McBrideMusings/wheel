@@ -1,5 +1,5 @@
 //! Wheel's GPUI client: a window over wheeld, drawn in Rust.
-pub use wheel_gpui_core::{applog, artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_menu, markdown, menubar, motion, native, pairing, pane_header, pane_mention, pane_picker, perms, popped, procs, racks, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, switcher, tab_icons, toasts, transcript, tray, view_pins, voice, windows};
+pub use wheel_gpui_core::{applog, artifact_page, cards, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_menu, markdown, menubar, motion, native, pairing, pane_header, pane_mention, pane_menu, pane_picker, perms, popped, procs, racks, running, server, servers, settings, sidebar, speech_models, speech_settings, spoken, strip, switcher, tab_icons, toasts, transcript, tray, view_pins, voice, windows};
 pub mod actions;
 pub mod appkit;
 pub mod browser;
@@ -100,7 +100,7 @@ pub fn init(cx: &mut App) {
     #[cfg(not(test))]
     speech::init(cx);
     wheel_plugin_view::init(cx);
-    gpui_component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(view::files_highlight_theme());
+    gpui_component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(wheel_views::editor::highlight_theme());
     // Root binds Tab to the next focus stop; the client's keys read Tab themselves.
     cx.bind_keys([KeyBinding::new("tab", NoAction, Some("Root")), KeyBinding::new("shift-tab", NoAction, Some("Root"))]);
     cx.intercept_keystrokes(composer_key).detach();

@@ -1,0 +1,16 @@
+# Screens and pieces of screens both clients draw, with no platform of their own: the Mac client
+# (wheel-gpui) and the iPhone app (wheel-ios) call them, each passing its own SF Symbol raster.
+[package]
+name = "wheel-views"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false }
+gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false }
+wheel-gpui-core = { path = "../core" }
+wheel-proto = { path = "../../../proto" }
+wheel-plugin-view = { path = "../plugin-view" }
+wheel-chat = { path = "../../../chat" }
+wheel-diagrams = { path = "../../../diagrams" }
+serde_json = "1"

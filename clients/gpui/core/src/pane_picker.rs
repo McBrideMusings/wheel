@@ -63,6 +63,33 @@ impl Item {
     }
 }
 
+/// The quick buttons, in order: Terminal, every agent wheeld knows (with whether it was found),
+/// Browser.
+pub fn buttons(agents: &[wheel_proto::AgentInfo]) -> Vec<(Item, bool)> {
+    let mut out = vec![(Item::new("terminal", Kind::Terminal, "Terminal", "Terminal"), true)];
+    out.extend(agents.iter().map(|a| {
+        let name = crate::pane_menu::capitalized(&a.name);
+        (Item::new(format!("agent:{}", a.name), Kind::Agent, name.clone(), name), a.found)
+    }));
+    out.push((Item::new("browser", Kind::Browser, "Browser", "Browser"), true));
+    out
+}
+
+/// An artifact's item id: `artifact:<scope>/<name>`.
+pub fn artifact_id(a: &wheel_proto::ArtifactInfo) -> String {
+    format!("artifact:{}/{}", scope_name(a.scope), a.name)
+}
+
+/// The list at rest for a folder: its project's plugin panes, then its artifacts by name (a
+/// project's ahead of a machine's of the same name).
+pub fn listed(plugins: &[wheel_proto::PluginInfo], artifacts: &[wheel_proto::ArtifactInfo]) -> (Vec<Item>, Vec<Item>) {
+    let plugins = plugins.iter().flat_map(|p| p.panes.iter().map(move |pane| Item::new(format!("plugin:{}/{}", p.id, pane.id), Kind::Plugin, pane.title.clone(), pane.title.clone()))).collect();
+    let mut sorted: Vec<&wheel_proto::ArtifactInfo> = artifacts.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name).then((a.scope != wheel_proto::ArtifactScope::Project).cmp(&(b.scope != wheel_proto::ArtifactScope::Project))));
+    let artifacts = sorted.into_iter().map(|a| Item::new(artifact_id(a), Kind::Artifact, a.name.clone(), a.title.clone())).collect();
+    (plugins, artifacts)
+}
+
 /// A ranked item: its score (lower first) and the character offsets of its name and title the
 /// query matched.
 #[derive(Clone, Debug, PartialEq)]
@@ -191,12 +218,14 @@ pub const COUNT_AT_REST: &str = "↩ Terminal";
 pub const HINTS: [(&str, &str); 3] = [("↑↓", "move"), ("↩", "open"), ("esc", "leave empty")];
 
 pub fn placeholder(total: usize) -> String {
-    format!("Search {total} — agents, plugins, artifacts")
+    format!("Search {total}")
 }
 /// The text at the field's right: what Return opens at rest, the count while typing.
 pub fn count(query: &str, shown: usize, total: usize) -> String {
     if query.is_empty() { COUNT_AT_REST.to_owned() } else { format!("{shown} of {total}") }
 }
+/// Under a query that matched nothing.
+pub const ESCAPE_HINT: &str = "esc clears";
 pub fn no_match(query: &str) -> String {
     format!("No match for “{query}”")
 }
@@ -279,5 +308,16 @@ mod tests {
         assert_eq!(count("bead", 10, 161), "10 of 161");
         assert_eq!(byte_ranges("é-beads", &[2, 3, 4, 5]), [3..7]);
         assert_eq!(byte_ranges("beads", &[0, 3]), [0..1, 3..4]);
+    }
+
+    #[test]
+    fn the_list_at_rest_puts_plugin_panes_then_artifacts_by_name_project_first() {
+        use wheel_proto::{ArtifactInfo, ArtifactScope};
+        let art = |name: &str, scope| serde_json::from_value::<ArtifactInfo>(serde_json::json!({"name": name, "title": name, "scope": scope, "dir": "/a", "entry": "index.html"})).unwrap();
+        let (plugins, artifacts) = listed(&[], &[art("b", ArtifactScope::Project), art("a", ArtifactScope::Machine), art("a", ArtifactScope::Project)]);
+        assert!(plugins.is_empty());
+        assert_eq!(artifacts.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["artifact:project/a", "artifact:machine/a", "artifact:project/b"]);
+        let found = buttons(&[]);
+        assert_eq!(found.iter().map(|(i, _)| i.id.as_str()).collect::<Vec<_>>(), ["terminal", "browser"]);
     }
 }
