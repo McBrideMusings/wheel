@@ -16,6 +16,7 @@ use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
 use objc2_core_image::CIImage;
 use objc2_core_media::CMTime;
+use objc2_uniform_type_identifiers::{UTType, UTTypeAudiovisualContent};
 use objc2_foundation::{NSData, NSDictionary, NSError, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSObject, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString, NSURL};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -96,10 +97,10 @@ impl Loader {
                 }
             };
             if let Some(info) = &info {
-                let kind = if reply.mime.as_deref() == Some("video/quicktime") { "com.apple.quicktime-movie" } else { "public.mpeg-4" };
+                let kind = file_type(reply.mime.as_deref(), &source.path);
                 // SAFETY: setters of the information request, before the request is finished.
                 unsafe {
-                    info.setContentType(Some(&NSString::from_str(kind)));
+                    info.setContentType(Some(&kind));
                     info.setContentLength(total as i64);
                     info.setByteRangeAccessSupported(true);
                 }
@@ -325,6 +326,18 @@ impl VideoEmbed {
     }
 }
 
+/// The type AVFoundation is told the bytes are, as the iPhone's `VideoLoader` tells it: wheeld's
+/// content type, else the file's extension, whichever names audio or video, else MPEG-4.
+fn file_type(mime: Option<&str>, path: &str) -> Retained<NSString> {
+    let extension = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("");
+    let mime = mime.map(|m| m.split(';').next().unwrap_or(m).trim());
+    // SAFETY: UTType lookups and a framework constant, safe on any thread.
+    unsafe {
+        let named = [mime.and_then(|m| UTType::typeWithMIMEType(&NSString::from_str(m))), UTType::typeWithFilenameExtension(&NSString::from_str(extension))];
+        named.into_iter().flatten().find(|t| t.conformsToType(UTTypeAudiovisualContent)).map(|t| t.identifier()).unwrap_or_else(|| NSString::from_str("public.mpeg-4"))
+    }
+}
+
 /// `frame` (a PNG) centred on black in a picture of `aspect` (width over height), scaled to fit.
 fn letterbox(frame: &[u8], aspect: f64) -> Option<Vec<u8>> {
     let frame = image::load_from_memory(frame).ok()?.to_rgba8();
@@ -372,5 +385,15 @@ mod tests {
         assert_eq!(out.get_pixel(0, 1).0, [255, 0, 0, 255]);
         assert_eq!(out.get_pixel(3, 2).0, [255, 0, 0, 255]);
         assert_eq!(out.get_pixel(3, 3).0, [0, 0, 0, 255]);
+    }
+
+    /// A sound is named as one, from wheeld's content type or else its extension, so AVFoundation opens it.
+    #[test]
+    fn a_file_is_named_by_its_content_type_or_extension() {
+        let named = |mime: Option<&str>, path: &str| file_type(mime, path).to_string();
+        assert_eq!(named(Some("audio/mpeg"), "/a/take"), "public.mp3");
+        assert_eq!(named(None, "/a/take.m4a"), "com.apple.m4a-audio");
+        assert_eq!(named(Some("text/plain"), "/a/clip.mov"), "com.apple.quicktime-movie");
+        assert_eq!(named(None, "/a/notes"), "public.mpeg-4");
     }
 }
