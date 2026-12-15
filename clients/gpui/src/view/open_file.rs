@@ -3,7 +3,8 @@
 //! card, Open in ▸ and Show in Finder. A file on this Mac's wheeld opens at its own path. One on
 //! another machine's is copied to `~/Library/Caches/Wheel/remote/<server>/<path>`, that copy opens,
 //! and each save another app makes to it goes back through `PUT /file`. Video and audio there play
-//! from a link wheeld signs, so nothing is copied first. Show in Finder is for this Mac's files.
+//! from a link wheeld signs, so nothing is copied first. A chat link and the Files pane offer Show in
+//! Finder for this Mac's files; a plugin's `reveal` action shows a remote file's copy.
 //! A hidden check app launches nothing: it records what it would have opened, and still copies
 //! and saves back, so a check can write the copy as an app would.
 use super::*;
@@ -253,17 +254,13 @@ impl Client {
             return;
         }
         record["remote"] = json!(true);
-        if how == How::Reveal {
-            record["refused"] = json!("the file is on another machine");
-            return;
-        }
         if chat_links::runs_when_opened(&absolute) {
             record["refused"] = json!("opening it would run it");
             return;
         }
         let streams = crate::appkit::quick_look::file_type(&extension(&absolute)).is_some_and(|t| t.streams);
         // macOS's players trust only the certificates it does: a pinned wheeld's video is copied.
-        if streams && self.endpoint.pin().is_none() {
+        if streams && how != How::Reveal && self.endpoint.pin().is_none() {
             record["opened"] = json!("stream");
             self.stream(held, how, cx);
         } else {

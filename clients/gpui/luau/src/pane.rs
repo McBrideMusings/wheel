@@ -36,6 +36,8 @@ pub enum Effect {
     Copy(String),
     /// The url of the picture a Button's `{copy = {image}}` puts on the pasteboard.
     CopyImage(String),
+    /// Show the file at this url in Finder.
+    Reveal(String),
 }
 
 /// What the last render cost, for a check.
@@ -446,12 +448,18 @@ impl PluginPane {
 
     /// Presses the component as its button would; false when the view has no node `id`.
     pub fn press(&mut self, id: &str) -> bool {
+        self.press_at(id, "action")
+    }
+
+    /// Does the action at `key` of node `id`'s props, as picking a `contextMenu` item does.
+    pub fn press_at(&mut self, id: &str, key: &str) -> bool {
         if self.tree.node(id).is_none() {
             return false;
         }
-        match self.tree.activate(id) {
+        match self.tree.activate(id, key) {
             Some(Raised::Copy(text)) => self.outbox.borrow_mut().push(Effect::Copy(text)),
             Some(Raised::CopyImage(url)) => self.outbox.borrow_mut().push(Effect::CopyImage(url)),
+            Some(Raised::Reveal(url)) => self.outbox.borrow_mut().push(Effect::Reveal(url)),
             Some(Raised::Message(msg)) => self.deliver(&msg),
             None => {}
         }

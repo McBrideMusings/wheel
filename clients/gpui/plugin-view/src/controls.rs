@@ -543,7 +543,9 @@ impl<C: PluginClient> Draw<'_, C> {
                     }));
                     let (pane, table) = (self.pane.to_owned(), n.id.clone());
                     r = r.on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| {
-                        this.plugin_row_menu(&pane, &table, &row_node, cx);
+                        if this.plugin_row_menu(&pane, &table, &row_node, cx) {
+                            cx.stop_propagation();
+                        }
                     }));
                 }
             }

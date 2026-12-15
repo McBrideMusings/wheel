@@ -202,6 +202,34 @@ func paneAxes(_ v: JSONValue?) -> SwiftUI.Axis.Set? {
     return set.isEmpty ? nil : set
 }
 
+/// A `contextMenu` modifier's items, as the Mac draws them (`context_entries`): `{label, action, checked?}`,
+/// `{label, menu}` or `{divider}`. `reveal` (show in Finder) is the Mac's alone, so its items are left out here.
+struct PaneContextItems: View {
+    let items: [JSONValue]
+    let base: String
+    let node: ViewNode
+    let tree: ViewTree
+    @Environment(\.chatLinks) private var links
+
+    var body: some View {
+        ForEach(Array(items.enumerated()), id: \.offset) { i, value in
+            let item = value.dictionaryValue ?? [:]
+            let label = item["label"]?.stringValue ?? ""
+            if item["divider"]?.boolValue == true {
+                Divider()
+            } else if let menu = item["menu"]?.arrayValue {
+                Menu(label) { PaneContextItems(items: menu, base: "\(base).\(i).menu", node: node, tree: tree) }
+            } else if let action = item["action"]?.dictionaryValue, action["reveal"] == nil, !label.isEmpty {
+                Button {
+                    _ = tree.activate(node, keyPath: "\(base).\(i).action", links: links)
+                } label: {
+                    if item["checked"]?.boolValue == true { Label(label, systemImage: "checkmark") } else { Text(label) }
+                }
+            }
+        }
+    }
+}
+
 /// Applies a component's `modifiers` list, in order.
 struct PaneModifiers: ViewModifier {
     let list: [JSONValue]
@@ -287,6 +315,10 @@ struct PaneModifiers: ViewModifier {
                         .onEnded { r in if has("onEnded") { tree.raise(node, "\(base).onEnded", ["rotation": .number(r.rotation.degrees)]) } })
                 default: break
                 }
+                continue
+            }
+            if name == "contextMenu", let items = arg.arrayValue {
+                view = AnyView(view.contextMenu { PaneContextItems(items: items, base: "modifiers.\(i).contextMenu", node: node, tree: tree) })
                 continue
             }
             if name == "onExitCommand", arg.dictionaryValue != nil {

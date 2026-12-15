@@ -522,6 +522,7 @@ impl Client {
                     }
                     Effect::Copy(text) => self.plugin_copied.push(Copied::Text(text)),
                     Effect::CopyImage(url) => self.plugin_copied.push(Copied::Image(url)),
+                    Effect::Reveal(url) => self.plugin_revealed.push(url),
                 }
             }
         }
@@ -603,6 +604,19 @@ impl Client {
             }
             None => {}
         }
+    }
+
+    /// A plugin's `{reveal = {url}}`: show that file in Finder, a remote one's copy.
+    pub(super) fn reveal_plugin_file(&mut self, url: &str, cx: &mut Context<Self>) {
+        let Some((server, path)) = wheel_plugin_view::draw::page_file(url) else {
+            return self.log(format!("plugin reveal {url}: not a file url"));
+        };
+        if !server.is_empty() && server != self.server() {
+            return self.log(format!("plugin reveal {url}: a file on a server this window is not on"));
+        }
+        let mut record = serde_json::json!({"file": path});
+        self.open_wheeld_file(super::open_file::FileAt::Path(path), super::open_file::How::Reveal, &mut record, cx);
+        self.log(format!("plugin reveal: {record}"));
     }
 
     /// `pane_reload` for a previewed pane: its script runs from the top with the source read again.
@@ -786,6 +800,17 @@ impl Client {
                 (Some(c), Some(v)) => self.plugin_set(pane, &c, v.clone(), cx),
                 _ => false,
             },
+            "menu" => component.is_some_and(|c| {
+                let at = self.plugins.get(pane).and_then(|h| h.pane.tree.node(&c)).and_then(|n| n.modifiers().position(|m| m.contains_key("contextMenu")));
+                at.is_some_and(|i| self.plugin_context_menu(pane, &c, i, cx))
+            }),
+            "menu_pick" => value.is_some_and(|v| {
+                let open = self.plugin_menu.open.as_ref().is_some_and(|(p, _)| p == pane);
+                if open {
+                    self.plugin_menu_chosen(&v, cx);
+                }
+                open
+            }),
             "raise" => match (component, text("key")) {
                 (Some(c), Some(k)) => self.plugin_raise(pane, &c, &k, args.get("context").unwrap_or(&Json::Null), cx),
                 _ => false,

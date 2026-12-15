@@ -611,6 +611,13 @@ local function modifiers_class(state, data)
                     return string.format("single taps: %d, double taps: %d, spatial tap at: %s", t.single, t.double, at)
                 end), "caption"),
             }, { align = "start" })),
+        mrow("contextMenu", "a list of the page's own items, opened by a right-click or control-click (a long press on the iPhone): {label, action, checked?}, {label, menu = {...}} for a submenu, {divider = true}. An action does what a Button's does: a table for update, {copy = {text}}, {copy = {image = url}}, or {reveal = {url}} to show that file in Finder (macOS; a remote file's copy). The innermost view with a menu wins",
+            mod("Right-click me", { padding = 8 }, { background = "controlBackground" }, { clipShape = { cornerRadius = 6 } }, { contextMenu = {
+                { label = "Say hello", action = act() },
+                { label = "Copy text", action = { copy = { text = "from a context menu" } } },
+                { divider = true },
+                { label = "More", menu = { { label = "Checked item", checked = true, action = act() } } },
+            } })),
         mrow("disabled", "true", put("Button", nil, { child = txt("Disabled button"), action = act(), modifiers = { { disabled = true } } })),
         mrow("tint", "a colour name", put("Button", nil, { child = txt("Confirm"), variant = "primary", action = act(), modifiers = { { tint = "green" } } })),
         mrow("help, accessibilityLabel", "a string", put("Button", nil, { child = put("Icon", nil, { name = "play.fill" }), action = act(), modifiers = { { help = "Run build" }, { accessibilityLabel = "Run build" } } })),

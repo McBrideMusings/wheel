@@ -418,8 +418,8 @@ public final class ViewTree {
     /// Does what pressing `node` does: its `action` `{copy = {text}}` goes to the pasteboard, as does the picture at
     /// `{copy = {image}}`'s url once read through wheeld with `links` (true); any other `action` table is raised (false).
     @discardableResult
-    public func activate(_ node: ViewNode, links: ChatLinkResolver? = nil) -> Bool {
-        if case let .object(action)? = node.props["action"], let copy = action["copy"]?.dictionaryValue {
+    public func activate(_ node: ViewNode, keyPath: String = "action", links: ChatLinkResolver? = nil) -> Bool {
+        if case let .object(action)? = Self.lookup(node.props, keyPath), let copy = action["copy"]?.dictionaryValue {
             if let text = copy["text"]?.stringValue {
                 copyToPasteboard(text)
                 return true
@@ -432,7 +432,9 @@ public final class ViewTree {
                 return true
             }
         }
-        if !node.action("action").isEmpty { raise(node, "action") }
+        // Show in Finder is the Mac's: here it does nothing.
+        if case let .object(action)? = Self.lookup(node.props, keyPath), action["reveal"] != nil { return false }
+        if !keyPath.isEmpty { raise(node, keyPath) }
         return false
     }
 
