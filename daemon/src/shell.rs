@@ -137,7 +137,8 @@ fn codex_hook_args(hooks_json: &str) -> String {
                 if let Some(matcher) = group.get("matcher") {
                     hashed["matcher"] = matcher.clone();
                 }
-                // serde_json sorts object keys, so this is the compact sorted form Codex hashes.
+                // The compact form with sorted keys is what Codex hashes.
+                hashed.sort_all_objects();
                 let digest = Sha256::digest(serde_json::to_string(&hashed).unwrap().as_bytes());
                 let key = format!("/<session-flags>/config.toml:{}:{g}:{h}", snake(event));
                 trusted.push(format!(

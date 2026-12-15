@@ -308,6 +308,8 @@ pub struct AppState {
     pub(crate) me: Weak<AppState>,
     /// The connections that offered to draw panes, and the draws waiting on them.
     pub(crate) renderers: crate::render::Renderers,
+    /// wheeld's own drawing of panes, with no client (ADR-0076).
+    pub(crate) headless: crate::headless::Headless,
     /// The size each connection last asked of each terminal, oldest first. A terminal has one
     /// size: the newest request's. When that connection detaches or disconnects, the terminal
     /// returns to the next newest instead of keeping a size nobody is showing.
@@ -516,6 +518,7 @@ impl AppState {
             streams: Default::default(),
             me: me.clone(),
             renderers: Default::default(),
+            headless: Default::default(),
             term_sizes: Mutex::new(HashMap::new()),
             control: Mutex::new(None),
             shell_problem: Mutex::new(None),
@@ -3241,6 +3244,24 @@ async fn handle(
             });
             None
         }
+        ClientMsg::PaneRender { req, pane, width, height, scale, profile } => {
+            // On a task of its own: a render waits on the render thread for up to its timeout.
+            let state = state.clone();
+            let out = out.clone();
+            tokio::spawn(async move {
+                let reply = match state.pane_render(&pane, profile.as_deref(), width, height, scale).await {
+                    Ok(rendered) => req.map(|req| rendered.reply(req, pane)),
+                    Err(message) => {
+                        tracing::warn!(%peer, %pane, %message, "pane render failed");
+                        Some(failed(req, message))
+                    }
+                };
+                if let Some(reply) = reply {
+                    let _ = out.send(reply).await;
+                }
+            });
+            None
+        }
         ClientMsg::SpaceEqualize { req, space } => done(req, state.space_equalize(&space)),
         ClientMsg::PaneSetDir { req, pane, dir } => done(req, state.pane_set_dir(&pane, &dir)),
         ClientMsg::SplitRatio { req, split, ratio } => done(req, state.split_ratio(&split, ratio)),
@@ -4411,13 +4432,13 @@ async fn stream_agent(
 
 /// The folder under the instance directory where `diagram` and `svg_image` leave their PNGs for
 /// the client to read with `GET /file`.
-const DRAWINGS: &str = "drawings";
+pub(crate) const DRAWINGS: &str = "drawings";
 /// How many drawings the folder keeps; the oldest go first.
 const DRAWINGS_KEPT: usize = 256;
 
 /// Keep `png` in `dir` under a name its bytes decide, and return its path; the folder keeps the
 /// newest [`DRAWINGS_KEPT`].
-fn keep_drawing(dir: &std::path::Path, png: &[u8]) -> Result<String, String> {
+pub(crate) fn keep_drawing(dir: &std::path::Path, png: &[u8]) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let hash = Sha256::digest(png);

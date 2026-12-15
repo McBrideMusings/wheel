@@ -7370,12 +7370,13 @@ async fn a_mirror_shows_its_terminal_source_takes_input_and_closes_with_it() {
         .clone();
     assert_eq!(leaf["kind"], "mirror");
     assert_eq!(leaf["source"], source.as_str());
-    let fields: Vec<&str> = leaf
+    let mut fields: Vec<&str> = leaf
         .as_object()
         .unwrap()
         .keys()
         .map(String::as_str)
         .collect();
+    fields.sort_unstable();
     assert_eq!(
         fields,
         ["cwd", "id", "kind", "node", "source"],
