@@ -1547,6 +1547,14 @@ impl AppState {
         let mut spaces = self.spaces.lock().unwrap();
         let index = spaces.index(id)?;
         let held = &spaces.spaces[index];
+        let empty_grid = matches!(&held.root, Node::Pane { kind: PaneKind::Empty { .. }, .. });
+        // An empty grid beside backgrounded panes shows them instead of closing the space.
+        if if_empty && empty_grid && !held.backgrounded.is_empty() {
+            self.tray_to_grid(&mut spaces.spaces[index]);
+            self.changed(&mut spaces);
+            return Ok(());
+        }
+        let held = &spaces.spaces[index];
         if if_empty
             && (!held.popped.is_empty()
                 || !held.backgrounded.is_empty()
@@ -1949,6 +1957,13 @@ impl AppState {
         self.close_pane(pane, true)
     }
 
+    /// Make the space's grid hold every backgrounded tree side by side, emptying the tray.
+    fn tray_to_grid(&self, space: &mut SpaceInfo) {
+        let trees = std::mem::take(&mut space.backgrounded);
+        let mut ids = std::iter::repeat_with(|| self.new_id('x'));
+        space.root = chain_nodes(trees, Axis::Horizontal, &mut ids);
+    }
+
     /// `pane_close` for a stream ending its own run pane: the space stays, with an empty pane.
     pub(crate) fn pane_close_keeping_space(&self, pane: &str) -> Result<(), String> {
         self.close_pane(pane, false)
@@ -1960,6 +1975,10 @@ impl AppState {
         let space = &mut spaces.spaces[index];
         let site = space.site_of(pane).expect("holding found the pane");
         let last = site == PaneSite::Grid && is_only_pane(space, pane);
+        // The last grid pane closing while panes are backgrounded shows them in the grid.
+        let shows_tray = site == PaneSite::Grid
+            && !space.backgrounded.is_empty()
+            && matches!(&space.root, Node::Pane { id, .. } if id == pane);
         // Kept, a space whose whole is one empty pane is already what closing it would leave.
         if !close_space && last && matches!(&space.root, Node::Pane { kind: PaneKind::Empty { .. }, .. }) {
             return Ok(());
@@ -1967,6 +1986,9 @@ impl AppState {
         let kind = space_find(space, pane).cloned().expect("holding found the pane");
         let fresh = self.new_id('p');
         take_leaf(space, pane, &mut || fresh.clone());
+        if shows_tray {
+            self.tray_to_grid(space);
+        }
         self.drop_content(pane, &kind);
         self.store_forget(vec![(wheel_proto::StoreScope::Pane, pane.to_string())]);
         tracing::info!(space = %space.id, %pane, site = site.name(), "pane closed");

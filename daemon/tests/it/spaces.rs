@@ -7912,17 +7912,17 @@ async fn a_backgrounded_pane_that_needs_the_person_still_says_so() {
 }
 
 /// A space whose grid is one empty pane but whose tray holds a pane is not empty: an `if_empty`
-/// close leaves it, and its pane running.
+/// close shows the tray's pane in the grid and leaves the space.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_if_empty_close_leaves_a_space_that_has_a_backgrounded_pane() {
-    use wheel_proto::PaneSite::Backgrounded;
+async fn an_if_empty_close_shows_a_backgrounded_pane_in_the_grid() {
+    use wheel_proto::PaneSite::{Backgrounded, Grid};
     let (url, _daemon) = start_daemon(None).await;
     let mut ws = connect(&url).await;
     let space = created(&mut ws, new_space("/tmp")).await;
     let (spaces, _) = layout(&mut ws).await;
     let only = first_pane(&spaces[0].root);
     ok(&mut ws, set_site(2, &only, Backgrounded)).await;
-    let refused = call(
+    let reply = call(
         &mut ws,
         ClientMsg::SpaceClose {
             req: Some(3),
@@ -7931,9 +7931,31 @@ async fn an_if_empty_close_leaves_a_space_that_has_a_backgrounded_pane() {
         },
     )
     .await;
-    assert!(matches!(refused, ServerMsg::Error { .. }), "{refused:?}");
+    assert!(!matches!(reply, ServerMsg::Error { .. }), "{reply:?}");
     let (spaces, _) = layout(&mut ws).await;
-    assert_eq!(spaces[0].site_of(&only), Some(Backgrounded));
+    assert_eq!(spaces.len(), 1, "the space stays");
+    assert_eq!(spaces[0].site_of(&only), Some(Grid));
+    assert!(spaces[0].backgrounded.is_empty());
+}
+
+/// Closing the last grid pane while panes are backgrounded shows them in the grid, not a new empty pane.
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_the_last_grid_pane_shows_the_backgrounded_panes() {
+    use wheel_proto::PaneSite::{Backgrounded, Grid};
+    let (url, _daemon) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space("/tmp")).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let only = first_pane(&spaces[0].root);
+    ok(&mut ws, set_site(2, &only, Backgrounded)).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let grid = first_pane(&spaces[0].root);
+    assert_ne!(grid, only);
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(3), pane: grid, force: false }).await;
+    let (spaces, _) = layout(&mut ws).await;
+    assert_eq!(spaces.len(), 1);
+    assert_eq!(spaces[0].site_of(&only), Some(Grid));
+    assert!(spaces[0].backgrounded.is_empty());
 }
 
 /// `pane_open` and `pane_run` take a site: the new pane is made popped out or in the tray, not
