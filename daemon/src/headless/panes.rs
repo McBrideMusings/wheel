@@ -7,6 +7,7 @@ use std::rc::Rc;
 use gpui::{AppContext as _, Context, Entity, IntoElement as _, ListAlignment, ListState, ParentElement as _, Styled as _, Window, div, list, px};
 use gpui_component::input::InputState;
 use wheel_gpui_core::{
+    files::{Doc, Folder, Shows},
     markdown::{self, Text},
     perms::Hands,
     racks,
@@ -18,7 +19,8 @@ use wheel_proto::CardRef;
 use wheel_views::{
     chat::{Drawn, Highlights, Texts, blocks_el},
     chat_lines::{Draw, LineCtx, Lines, relayout},
-    composer as boxes, terminal,
+    composer as boxes,
+    files as viewer, terminal,
     transcript::{self as rows, RowParts},
 };
 
@@ -42,12 +44,20 @@ pub struct ChatShot {
     pub messages: Vec<wheel_proto::ServerMsg>,
 }
 
-/// A Files pane's folder and its root's listing, as `fs_list` answers a client.
+/// A Files pane's folder and its root's listing, as `fs_list` answers a client, and the file a
+/// one-file pane shows, read as `GET /file` serves it.
 pub struct FilesShot {
     pub root: String,
     pub free: bool,
     pub entries: Vec<wheel_proto::FsEntry>,
     pub error: Option<String>,
+    pub file: Option<FileShot>,
+}
+
+/// A one-file pane's file: its path in the pane's folder and the first read of it.
+pub struct FileShot {
+    pub path: String,
+    pub read: Result<wheel_proto::fetch::Reply, String>,
 }
 
 /// Home for this wheeld: its name, and its spaces and sessions as its `spaces` broadcast lists them.
@@ -67,7 +77,49 @@ pub(super) enum Body {
     Space(Vec<(wheel_gpui_core::layout::Rect, Body)>),
     Term(TermBody),
     Chat(Box<ChatBody>),
-    Files(wheel_gpui_core::files::Folder),
+    Files(Box<FilesBody>),
+}
+
+/// What a reply's or a file's Markdown draws with: its laid-out text, diagrams, charts and code.
+#[derive(Default)]
+struct Blocks {
+    drawn: Rc<Scoped<Drawn>>,
+    diagrams: wheel_views::diagrams::Diagrams,
+    charts: wheel_views::charts::Charts,
+    highlights: Highlights,
+}
+
+impl Blocks {
+    /// The text state block `row` of `owner` draws with; `dir` is where its relative pictures start.
+    fn texts<'a>(&'a self, owner: String, row: usize, dir: String, pane: &'a Pane) -> Texts<'a> {
+        Texts {
+            agent: owner,
+            row,
+            next: 0,
+            selection: None,
+            hover: None,
+            drawn: &self.drawn,
+            kept: None,
+            images: &pane.images,
+            dir,
+            diagrams: &self.diagrams,
+            diagram: 0,
+            charts: &self.charts,
+            chart: 0,
+            open_link: Rc::new(|_, _, _, _, _| {}),
+            symbols: &pane.symbols,
+            raster: no_symbols,
+        }
+    }
+}
+
+/// A Files pane: its folder's tree, or the file a one-file pane shows in the shared viewer.
+pub(super) struct FilesBody {
+    folder: Folder,
+    doc: Option<Doc>,
+    editor: Option<Entity<InputState>>,
+    markdown: Vec<markdown::Block>,
+    blocks: Blocks,
 }
 
 /// A space's grid: the spaces broadcast its tree is read from, and what each of its panes draws,
@@ -118,16 +170,50 @@ pub(super) fn home_body(shot: HomeShot) -> Result<Body, String> {
 pub(super) fn make_inputs(body: &mut Body, window: &mut Window, cx: &mut gpui::App) {
     match body {
         Body::Chat(chat) => chat.make_input(window, cx),
+        Body::Files(files) => files.make_editor(window, cx),
         Body::Space(panes) => panes.iter_mut().for_each(|(_, pane)| make_inputs(pane, window, cx)),
         _ => {}
     }
 }
 
-/// The folder a Files pane shows, its root listed as a client's first `fs_list` lists it.
+/// The folder a Files pane shows, its root listed as a client's first `fs_list` lists it, and a
+/// one-file pane's file read into the clients' own `Doc`.
 pub(super) fn files_body(shot: FilesShot) -> Body {
-    let mut folder = wheel_gpui_core::files::Folder::new(shot.root, shot.free, None);
+    let mut folder = Folder::new(shot.root, shot.free, shot.file.as_ref().map(|f| f.path.clone()));
     folder.listed("", &shot.entries, shot.error.as_deref());
-    Body::Files(folder)
+    let doc = shot.file.map(|file| {
+        let mut doc = Doc::new(&file.path, 0);
+        doc.read(file.read);
+        // wheeld has no Quick Look: a file that is not text or a picture shows its card.
+        if matches!(doc.shows, Shows::Binary | Shows::QuickLook) {
+            doc.shows = Shows::Card;
+        }
+        doc
+    });
+    let markdown = match &doc {
+        Some(doc) if doc.shows == Shows::Markdown => markdown::parse(&doc.saved),
+        _ => Vec::new(),
+    };
+    Body::Files(Box::new(FilesBody { folder, doc, editor: None, markdown, blocks: Blocks::default() }))
+}
+
+impl FilesBody {
+    /// A text file's editor, holding the text read.
+    fn make_editor(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        let Some(doc) = self.doc.as_mut().filter(|d| d.shows == Shows::Text) else { return };
+        let (language, text) = (doc.language.clone(), doc.pending.take().unwrap_or_default());
+        self.editor = Some(cx.new(|cx| {
+            let mut state = viewer::code_state(language, window, cx);
+            state.set_value(text, window, cx);
+            state
+        }));
+    }
+}
+
+/// When a file last changed, in this machine's time zone, as the iPhone's card writes it.
+fn date(ms: u64) -> String {
+    let Ok(at) = jiff::Timestamp::from_millisecond(ms as i64) else { return String::new() };
+    at.to_zoned(jiff::tz::TimeZone::system()).strftime("%b %-d, %Y at %-I:%M %p").to_string()
 }
 
 /// The term redrawn on a model of the clients' own, at the grid the picture's size holds.
@@ -182,10 +268,7 @@ pub(super) struct ChatBody {
     lines: Lines,
     list: ListState,
     count: usize,
-    drawn: Rc<Scoped<Drawn>>,
-    diagrams: wheel_views::diagrams::Diagrams,
-    charts: wheel_views::charts::Charts,
-    highlights: Highlights,
+    blocks: Blocks,
     open: HashSet<String>,
     input: Option<Entity<InputState>>,
     hands: Hands,
@@ -208,10 +291,7 @@ impl ChatBody {
             lines,
             list: ListState::new(count, ListAlignment::Bottom, px(OVERDRAW)),
             count,
-            drawn: Rc::default(),
-            diagrams: Default::default(),
-            charts: Default::default(),
-            highlights: Default::default(),
+            blocks: Blocks::default(),
             open: HashSet::new(),
             input: None,
             hands: if touch(profile) { Hands::Touch } else { Hands::Pointer },
@@ -271,9 +351,13 @@ impl Pane {
                 }
                 list.into_any_element()
             }
-            Body::Files(folder) => {
-                let tree = wheel_views::files::tree("files tree", folder, |row| wheel_views::files::tree_row(&row, false, &|_, size, _| div().w(px(size)).into_any_element()).into_any_element());
-                div().w(px(w)).h(px(h)).bg(gpui::rgb(racks::BG_PANE)).flex().flex_col().overflow_hidden().child(tree).into_any_element()
+            Body::Files(files) => {
+                let blank = |_: &str, size: f32, _: u32| div().w(px(size)).h(px(size)).into_any_element();
+                let inside = match &files.doc {
+                    None => viewer::tree("files tree", &files.folder, |row| viewer::tree_row(&row, false, &blank).into_any_element()).into_any_element(),
+                    Some(doc) => self.file_viewer(files, doc, &blank, cx).into_any_element(),
+                };
+                div().w(px(w)).h(px(h)).bg(gpui::rgb(racks::BG_PANE)).flex().flex_col().overflow_hidden().child(inside).into_any_element()
             }
             Body::Chat(chat) => {
                 let width = w - 2. * rows::CHAT_SIDE;
@@ -301,6 +385,40 @@ impl Pane {
         }
     }
 
+    /// A one-file pane's file in the shared viewer, as a client shows it right after reading it.
+    fn file_viewer(&self, files: &FilesBody, doc: &Doc, symbol: viewer::Symbol, cx: &mut Context<Pane>) -> gpui::Div {
+        let name = wheel_gpui_core::files::name_of(&doc.path);
+        let button = |id: &str, icon: &str, on: bool| viewer::bar_button(format!("files {id}"), symbol(icon, viewer::BAR_ICON, racks::TEXT_PRIMARY), on).into_any_element();
+        let mut trailing = vec![];
+        if doc.shows == Shows::Markdown {
+            trailing.push(button("source", "doc.plaintext", true));
+        }
+        if matches!(doc.shows, Shows::Text | Shows::Markdown) {
+            trailing.push(if doc.read_only { viewer::read_only_tag().into_any_element() } else { button("save", "square.and.arrow.down", false) });
+        }
+        let bar = viewer::viewer_bar(None, name, false, trailing);
+        let owner = format!("files:{}", doc.path);
+        let body = match &doc.shows {
+            Shows::Loading => viewer::note_line("Loading…").into_any_element(),
+            Shows::Failed(error) => viewer::failed(error).into_any_element(),
+            Shows::Markdown => {
+                let mut texts = files.blocks.texts(owner, 0, viewer::doc_dir(&files.folder, &doc.path), self);
+                viewer::markdown_page(blocks_el(&files.markdown, &mut texts, &files.blocks.highlights, cx)).into_any_element()
+            }
+            Shows::Text => match &files.editor {
+                Some(editor) => viewer::code(editor, doc.read_only).into_any_element(),
+                None => viewer::note_line("Loading…").into_any_element(),
+            },
+            Shows::Image => {
+                let mut texts = files.blocks.texts(owner, 0, String::new(), self);
+                let block = viewer::image_block(&files.folder, &doc.path);
+                viewer::image_page(blocks_el(&[block], &mut texts, &files.blocks.highlights, cx)).into_any_element()
+            }
+            Shows::Binary | Shows::QuickLook | Shows::Card => viewer::file_card(doc, &files.folder, symbol, &date).into_any_element(),
+        };
+        viewer::viewer(bar, None, doc.note.clone(), body)
+    }
+
     /// The body `slot` names (see [`Pane::element`]).
     fn body_at(&self, slot: usize) -> Option<&Body> {
         match (&self.body, slot) {
@@ -322,24 +440,7 @@ impl Pane {
             return div();
         }
         let lines = LineCtx { agent: &chat.agent, lines: Some(&chat.lines), open: Some(&chat.open), toggle: Rc::new(|_, _, _, _| {}), linked: Box::new(plain) };
-        let mut texts = Texts {
-            agent: chat.agent.clone(),
-            row: ix,
-            next: 0,
-            selection: None,
-            hover: None,
-            drawn: &chat.drawn,
-            kept: None,
-            images: &self.images,
-            dir: String::new(),
-            diagrams: &chat.diagrams,
-            diagram: 0,
-            charts: &chat.charts,
-            chart: 0,
-            open_link: Rc::new(|_, _, _, _, _| {}),
-            symbols: &self.symbols,
-            raster: no_symbols,
-        };
+        let mut texts = chat.blocks.texts(chat.agent.clone(), ix, String::new(), self);
         let mut parts = ShotRow { chat };
         let el = rows::row_body(t, ix, rows::own_draw(&plan), &lines, &mut texts, &mut parts, cx);
         rows::finish_row(el, ix, &plan, &lines)
@@ -367,7 +468,7 @@ impl<'c> RowParts<Context<'c, Pane>> for ShotRow<'_> {
 
     fn reply(&mut self, _: usize, row: &Row, texts: &mut Texts, cx: &mut Context<'c, Pane>) -> gpui::Div {
         let wheel_gpui_core::transcript::Kind::Reply(text) = &row.kind else { return div() };
-        blocks_el(&markdown::parse(text), texts, &self.chat.highlights, cx)
+        blocks_el(&markdown::parse(text), texts, &self.chat.blocks.highlights, cx)
     }
 
     fn card(&mut self, ix: usize, card: &CardRef, _: &mut Context<'c, Pane>) -> gpui::Div {

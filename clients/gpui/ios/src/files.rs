@@ -16,11 +16,7 @@ use wheel_proto::{ClientMsg, ServerMsg};
 use wheel_views::chat::{blocks_el, Texts};
 
 // The tree's margins and rows, shared with every drawing of the tree; the path bar's own below.
-use wheel_views::files::{ROW, ROW_SIDE, SIDE};
-const HIT: f32 = 44.;
-/// The viewer's top line: back, the file's name, the Markdown toggle and Save.
-const BAR: f32 = 44.;
-const BAR_ICON: f32 = 18.;
+use wheel_views::files::{self as viewer, BAR_ICON, HIT, ROW, ROW_SIDE, SIDE};
 
 /// Every Files pane the phone's servers hold, and the requests waiting on wheeld.
 #[derive(Default)]
@@ -448,7 +444,7 @@ impl Phone {
             Some(editor) => editor.clone(),
             None => {
                 let language = doc.language.clone();
-                let editor = cx.new(|cx| InputState::new(window, cx).code_editor(language).line_number(true).soft_wrap(false));
+                let editor = cx.new(|cx| viewer::code_state(language, window, cx));
                 let k = key.to_owned();
                 cx.subscribe_in(&editor, window, move |this: &mut Self, input, event: &InputEvent, _, cx| {
                     if let InputEvent::Change = event
@@ -607,34 +603,31 @@ impl Phone {
         let text_shown = matches!(doc.shows, Shows::Text | Shows::Markdown);
         let button = |id: &str, symbol: &str, on: bool, run: fn(&mut Self, &str, &mut Context<Self>)| {
             let k = key.to_owned();
-            div().id(SharedString::from(format!("files {id}"))).w(px(HIT)).h(px(BAR)).flex().items_center().justify_center()
-                .child(self.symbol(symbol, BAR_ICON, racks::TEXT_PRIMARY))
-                .when(!on, |d| d.opacity(0.3))
+            viewer::bar_button(format!("files {id}"), self.symbol(symbol, BAR_ICON, racks::TEXT_PRIMARY), on)
                 .when(on, |d| d.on_click(cx.listener(move |this, _, _, cx| {
                     run(this, &k, cx);
                     cx.notify();
                 })))
+                .into_any_element()
         };
-        let mut bar = div().h(px(BAR)).px(px(4.)).flex().flex_row().items_center().gap(px(4.));
-        if page.folder.file.is_none() {
-            bar = bar.child(button("back", "chevron.left", true, |this, k, _| this.files_back(k)));
-        }
-        bar = bar.child(div().flex_1().min_w_0().pl(px(8.)).truncate().text_size(px(17.)).font_weight(gpui::FontWeight::SEMIBOLD).child(format!("{name}{}", if doc.dirty { " •" } else { "" })));
+        let back = page.folder.file.is_none().then(|| button("back", "chevron.left", true, |this, k, _| this.files_back(k)));
+        let mut trailing = vec![];
         if doc.shows == Shows::Markdown {
-            bar = bar.child(button("source", if doc.source { "doc.richtext" } else { "doc.plaintext" }, true, |this, k, _| {
+            trailing.push(button("source", if doc.source { "doc.richtext" } else { "doc.plaintext" }, true, |this, k, _| {
                 if let Some(line) = this.files.pages.get_mut(k).and_then(|p| p.doc.as_mut()).and_then(|d| d.toggle_source()) {
                     log::info!("wheel-ios: files {k}: {line}");
                 }
             }));
         }
         if text_shown && doc.read_only {
-            bar = bar.child(div().pr(px(12.)).text_size(px(racks::size::CAPTION)).text_color(rgb(racks::TEXT_SECONDARY)).child("Read-only: first 10 MB"));
+            trailing.push(viewer::read_only_tag().into_any_element());
         } else if text_shown {
-            bar = bar.child(button("save", "square.and.arrow.down", doc.dirty && !doc.saving, |this, k, cx| {
+            trailing.push(button("save", "square.and.arrow.down", doc.dirty && !doc.saving, |this, k, cx| {
                 this.files_save(k, cx);
             }));
         }
-        let mut col = div().size_full().flex().flex_col().child(bar);
+        let bar = viewer::viewer_bar(back, &name, doc.dirty, trailing);
+        let mut conflict = None;
         if doc.conflict.is_some() {
             let answer = |id: &str, label: &'static str, run: fn(&mut Self, &str, &mut Context<Self>)| {
                 let k = key.to_owned();
@@ -645,7 +638,7 @@ impl Phone {
                         cx.notify();
                     }))
             };
-            col = col.child(
+            conflict = Some(
                 div().id("files conflict").px(px(16.)).py(px(6.)).bg(gpui::rgba(0xFFD60A33)).flex().flex_col().gap(px(6.))
                     .child(div().text_size(px(15.)).child("The file changed on disk under your edits."))
                     .child(div().flex().flex_row().gap(px(8.))
@@ -654,39 +647,38 @@ impl Phone {
                             resolve_with(this, k, "mine");
                             this.files_save(k, cx);
                         }))
-                        .child(answer("theirs", "Take Theirs", |this, k, _| resolve_with(this, k, "theirs")))),
+                        .child(answer("theirs", "Take Theirs", |this, k, _| resolve_with(this, k, "theirs"))))
+                    .into_any_element(),
             );
         }
-        if let Some(note) = doc.note.clone() {
-            col = col.child(div().px(px(16.)).py(px(4.)).text_size(px(racks::size::CAPTION)).text_color(rgb(racks::TEXT_SECONDARY)).child(note));
-        }
+        let note = doc.note.clone();
         let body = self.viewer_body(key, cx);
-        col.child(div().flex_1().min_h_0().w_full().overflow_hidden().child(body))
+        viewer::viewer(bar, conflict, note, body)
     }
 
     fn viewer_body(&mut self, key: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let page = &self.files.pages[key];
         let doc = page.doc.as_ref().expect("the viewer shows an open file");
         let shown_diff = doc.diff.as_ref().and_then(|d| d.as_ref()).and(page.diff_view.as_ref());
-        let code = |view: &Entity<InputState>| Input::new(view).appearance(false).disabled(true).h_full().font_family("Menlo").text_size(px(13.)).into_any_element();
+        let code = |view: &Entity<InputState>| viewer::code(view, true).into_any_element();
         match (&doc.shows, shown_diff) {
             (_, Some(view)) => code(view),
             (Shows::Loading, _) => note_line("Loading…").into_any_element(),
-            (Shows::Failed(error), _) => div().p(px(16.)).text_color(rgb(racks::TEXT_SECONDARY)).child(error.clone()).into_any_element(),
+            (Shows::Failed(error), _) => viewer::failed(error).into_any_element(),
             (Shows::Markdown, _) if !doc.source => {
                 let text = page.editor.as_ref().map(|e| e.read(cx).value().to_string()).unwrap_or_else(|| doc.saved.clone());
-                let dir = files::join(&page.folder.root, files::parent(&doc.path));
+                let dir = viewer::doc_dir(&page.folder, &doc.path);
                 self.markdown_el(key, &text, dir, cx)
             }
             (Shows::Text | Shows::Markdown, _) => match &page.editor {
-                Some(editor) => Input::new(editor).appearance(false).disabled(doc.read_only).h_full().font_family("Menlo").text_size(px(13.)).into_any_element(),
+                Some(editor) => viewer::code(editor, doc.read_only).into_any_element(),
                 None => note_line("Loading…").into_any_element(),
             },
             (Shows::Image, _) => {
-                let block = Block::Image { src: files::join(&page.folder.root, &doc.path), alt: files::name_of(&doc.path).to_owned() };
-                div().id("files image").size_full().overflow_scroll().p(px(8.)).child(self.blocks(key, &[block], String::new(), cx)).into_any_element()
+                let block = viewer::image_block(&page.folder, &doc.path);
+                viewer::image_page(self.blocks(key, &[block], String::new(), cx)).into_any_element()
             }
-            (Shows::Binary | Shows::QuickLook | Shows::Card, _) => self.file_card(doc, &page.folder).into_any_element(),
+            (Shows::Binary | Shows::QuickLook | Shows::Card, _) => viewer::file_card(doc, &page.folder, &|name, size, color| self.symbol(name, size, color), &|ms| wheel_webkit::date(ms)).into_any_element(),
         }
     }
 
@@ -700,7 +692,7 @@ impl Phone {
                 blocks
             }
         };
-        div().id("files markdown").size_full().overflow_y_scroll().px(px(20.)).py(px(12.)).child(self.blocks(key, &blocks, dir, cx)).into_any_element()
+        viewer::markdown_page(self.blocks(key, &blocks, dir, cx)).into_any_element()
     }
 
     /// Markdown blocks drawn as a reply draws them.
@@ -724,22 +716,6 @@ impl Phone {
             raster: crate::symbols::symbol,
         };
         blocks_el(blocks, &mut texts, &self.highlights, cx)
-    }
-
-    /// A file that is not text and not a picture: its name, size and kind.
-    fn file_card(&self, doc: &Doc, folder: &Folder) -> gpui::Div {
-        let name = files::name_of(&doc.path).to_owned();
-        let extension = files::extension(&doc.path);
-        let kind = if extension.is_empty() { "File".to_owned() } else { format!("{} file", extension.to_uppercase()) };
-        let at = folder.listings.get(files::parent(&doc.path)).and_then(|l| l.iter().find(|e| e.name == name)).and_then(|e| e.modified);
-        let row = |label: &str, value: String| div().flex().flex_row().gap(px(12.)).child(div().w(px(80.)).text_color(rgb(racks::TEXT_TERTIARY)).child(label.to_owned())).child(div().flex_1().min_w_0().child(value));
-        div().p(px(20.)).flex().flex_col().items_center().gap(px(12.)).text_size(px(15.))
-            .child(self.symbol("doc", 48., racks::TEXT_SECONDARY))
-            .child(div().text_size(px(17.)).font_weight(gpui::FontWeight::SEMIBOLD).text_center().child(name))
-            .child(div().w_full().flex().flex_col().gap(px(6.))
-                .child(row("Size", files::size_text(doc.size)))
-                .child(row("Kind", kind))
-                .children(at.map(|ms| row("Modified", wheel_webkit::date(ms)))))
     }
 }
 

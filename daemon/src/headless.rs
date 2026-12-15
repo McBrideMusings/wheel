@@ -16,7 +16,7 @@
 
 mod panes;
 
-pub use panes::{ChatShot, FilesShot, HomeShot, SpaceShot, TermShot};
+pub use panes::{ChatShot, FileShot, FilesShot, HomeShot, SpaceShot, TermShot};
 use panes::{Body, ChatBody, TermBody};
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -441,6 +441,18 @@ fn unanswered(page: &Page) -> Result<Vec<(String, serde_json::Value)>, String> {
         .collect())
 }
 
+/// The first read of `path` in the Files folder `root`, as `GET /file?pane=…` answers a client's:
+/// held to the folder, and no further than the editor's 10 MB.
+fn read_file(root: &str, path: &str) -> Result<wheel_proto::fetch::Reply, String> {
+    use std::io::Read as _;
+    let file = crate::fs_pane::inside(std::path::Path::new(root), path, true).map_err(|crate::fs_pane::Refused(_, why)| why)?;
+    let opened = std::fs::File::open(&file).map_err(|e| format!("{path}: {e}"))?;
+    let total = opened.metadata().map_err(|e| format!("{path}: {e}"))?.len();
+    let mut body = Vec::new();
+    opened.take(wheel_gpui_core::files::TEXT_MOST).read_to_end(&mut body).map_err(|e| format!("{path}: {e}"))?;
+    Ok(wheel_proto::fetch::Reply { status: 200, path: Some(file.to_string_lossy().into_owned()), mime: None, etag: None, total: Some(total), body })
+}
+
 /// What a page shows for the picture file `path` on this machine, read as `GET /file` would
 /// serve it to a client.
 fn picture(path: &str) -> wheel_plugin_view::Load {
@@ -572,7 +584,6 @@ fn unrenderable(kind: &wheel_proto::PaneKind) -> Option<&'static str> {
         PaneKind::Plugin { .. } => None,
         PaneKind::Web { .. } | PaneKind::Browser { .. } => Some("a web page is drawn by each client's own web view, which wheeld does not have"),
         PaneKind::Terminal { .. } | PaneKind::Agent { .. } => None,
-        PaneKind::Files { file: Some(_), .. } => Some("a one-file Files pane's viewer is not yet in a crate wheeld shares with the clients"),
         PaneKind::Files { .. } => None,
         PaneKind::Mirror { .. } => Some("a mirror shows another machine's pane, which wheeld does not hold"),
         PaneKind::Empty { .. } => Some("an empty pane draws its chooser in the client"),
@@ -637,7 +648,7 @@ impl crate::server::AppState {
             Page,
             Terminal { term: String, space: String },
             Agent,
-            Files { root: String, free: bool },
+            Files { root: String, free: bool, file: Option<String> },
         }
         let of = if pane == HOME {
             let crate::spaces::Spaces { spaces, sessions } = self.listing();
@@ -653,7 +664,7 @@ impl crate::server::AppState {
             match kind {
                 wheel_proto::PaneKind::Terminal { term, .. } => Of::Terminal { term: term.clone(), space: space.id.clone() },
                 wheel_proto::PaneKind::Agent { .. } => Of::Agent,
-                wheel_proto::PaneKind::Files { root, free, .. } => Of::Files { root: root.clone(), free: *free },
+                wheel_proto::PaneKind::Files { root, free, file, .. } => Of::Files { root: root.clone(), free: *free, file: file.clone() },
                 _ => Of::Page,
             }
         };
@@ -676,16 +687,24 @@ impl crate::server::AppState {
                 let look = wheel_gpui_core::terminal::Look::from_settings(&settings);
                 Ok(Subject::Terminal(TermShot { replay: attachment.replay, cols: info.cols, rows: info.rows, look }))
             }
-            Of::Files { root, free } => {
-                let listed = {
+            Of::Files { root, free, file } => {
+                let gathered = {
                     let root = root.clone();
-                    tokio::task::spawn_blocking(move || crate::fs_pane::list(std::path::Path::new(&root), "")).await
+                    tokio::task::spawn_blocking(move || {
+                        let listed = crate::fs_pane::list(std::path::Path::new(&root), "");
+                        // The pane names its file by its full path; the viewer by its path in the folder.
+                        let file = file.map(|f| f.strip_prefix(&format!("{root}/")).map(str::to_owned).unwrap_or(f));
+                        let file = file.map(|path| FileShot { read: read_file(&root, &path), path });
+                        (listed, file)
+                    })
+                    .await
                 };
-                let (entries, error) = match listed.map_err(|e| format!("listing the folder failed: {e}"))? {
+                let (listed, file) = gathered.map_err(|e| format!("reading the folder failed: {e}"))?;
+                let (entries, error) = match listed {
                     Ok(entries) => (entries, None),
                     Err(e) => (Vec::new(), Some(e)),
                 };
-                Ok(Subject::Files(FilesShot { root, free, entries, error }))
+                Ok(Subject::Files(FilesShot { root, free, entries, error, file }))
             }
             Of::Agent => {
                 let agent = self.resolve_agent(pane)?.agent;
@@ -801,8 +820,15 @@ mod tests {
         let spec = || Spec::new(Profile::Custom, Some(320.), Some(240.), Some(1.)).unwrap();
         let term = Subject::Terminal(TermShot { replay: b"\x1b[1;32mhello\x1b[0m \xe6\x97\xa5\xe6\x9c\xac\r\n$ ".to_vec(), cols: 80, rows: 24, look: Default::default() });
         let chat = Subject::Agent(ChatShot { agent: "w1".into(), messages: Vec::new() });
-        let files = Subject::Files(FilesShot { root: "/nowhere".into(), free: false, entries: Vec::new(), error: Some("no such folder".into()) });
-        for (name, subject) in [("terminal", term), ("agent", chat), ("files", files)] {
+        let files = Subject::Files(FilesShot { root: "/nowhere".into(), free: false, entries: Vec::new(), error: Some("no such folder".into()), file: None });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.md"), "# Title\n\nSome *text* and `code`.\n").unwrap();
+        std::fs::write(dir.path().join("a.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(dir.path().join("a.bin"), [0u8, 1, 2, 3]).unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        let one = |path: &str| Subject::Files(FilesShot { root: root.clone(), free: false, entries: Vec::new(), error: None, file: Some(FileShot { path: path.into(), read: read_file(&root, path) }) });
+        let subjects = [("terminal", term), ("agent", chat), ("files", files), ("markdown", one("a.md")), ("text", one("a.rs")), ("card", one("a.bin")), ("missing", one("gone.txt"))];
+        for (name, subject) in subjects {
             let drawn = match headless.render(subject, spec()).await {
                 Ok(drawn) => drawn,
                 Err(e) if e.starts_with("no renderer:") => return eprintln!("skipped: {e}"),
@@ -814,11 +840,22 @@ mod tests {
     }
 
     #[test]
+    fn a_one_file_pane_reads_only_inside_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("in")).unwrap();
+        std::fs::write(dir.path().join("in/a.txt"), "hi").unwrap();
+        std::fs::write(dir.path().join("out.txt"), "secret").unwrap();
+        let root = dir.path().join("in").to_string_lossy().into_owned();
+        assert_eq!(read_file(&root, "a.txt").unwrap().body, b"hi");
+        assert!(read_file(&root, "../out.txt").is_err());
+    }
+
+    #[test]
     fn a_kind_no_shared_crate_draws_says_why() {
         use wheel_proto::PaneKind;
         let extra = || Default::default();
         assert!(unrenderable(&PaneKind::Browser { url: "https://example.com".into(), extra: extra() }).unwrap().contains("web view"));
-        assert!(unrenderable(&PaneKind::Files { root: "/".into(), file: Some("/a".into()), free: false, extra: extra() }).is_some());
+        assert!(unrenderable(&PaneKind::Files { root: "/".into(), file: Some("/a".into()), free: false, extra: extra() }).is_none());
         assert!(unrenderable(&PaneKind::Files { root: "/".into(), file: None, free: false, extra: extra() }).is_none());
     }
 

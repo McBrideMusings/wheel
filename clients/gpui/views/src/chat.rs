@@ -38,8 +38,12 @@ pub const CODE_DIM: u32 = 0x7a7a7e;
 pub const CODE_PLAIN: u32 = 0xd6d6d6;
 /// The rules between a table's cells (Textual's `grayTertiary` in the dark).
 pub const TABLE_RULE: u32 = 0x424242;
-/// The family inline code and code blocks are set in.
+/// The family inline code and code blocks are set in: Apple's Menlo, and off Apple (wheeld's
+/// renders) the monospaced face wheeld carries in its place.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub const MONO: &str = "Menlo";
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub const MONO: &str = crate::terminal::FONT;
 
 /// A place in an agent's transcript: a row (by position), a text within it (by order drawn), and a
 /// byte offset into that text.
