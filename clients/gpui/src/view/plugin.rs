@@ -15,6 +15,13 @@ pub type PluginHosts = wheel_plugin_view::PluginHosts<super::plugin_embeds::Nati
 pub type PluginHost = wheel_plugin_view::PluginHost<super::plugin_embeds::NativeEmbeds>;
 pub use wheel_plugin_view::host::{Entry, Pick, ScrollTo, fits_shows, takes_focus};
 
+/// What a previewed pane's Button copied, waiting for the frame that puts it on the pasteboard.
+pub(super) enum Copied {
+    Text(String),
+    /// The url of a picture, read through wheeld's image loader.
+    Image(String),
+}
+
 /// The servers this app is connected to, which the client serves itself (docs/plugin-runtime.md, Other servers).
 pub const SERVERS_FEED: &str = "wheel.servers";
 /// The feed and the action that reach this pane's plugin on another of those servers.
@@ -513,7 +520,8 @@ impl Client {
                             self.plugins.get_mut(pane).unwrap().pane.action_failed(&name, "no connection to wheeld");
                         }
                     }
-                    Effect::Copy(text) => self.plugin_copied.push(text),
+                    Effect::Copy(text) => self.plugin_copied.push(Copied::Text(text)),
+                    Effect::CopyImage(url) => self.plugin_copied.push(Copied::Image(url)),
                 }
             }
         }
@@ -572,12 +580,28 @@ impl Client {
         true
     }
 
-    /// Puts what previewed panes' Buttons copied on the pasteboard, the last copy winning.
+    /// Puts what previewed panes' Buttons copied on the pasteboard, the last copy winning. A picture
+    /// goes once wheeld has sent its bytes: until then it stays the last copy, asked again each frame.
     pub(super) fn flush_plugin_copies(&mut self, cx: &mut App) {
         let last = self.plugin_copied.pop();
         self.plugin_copied.clear();
-        if let Some(text) = last {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        match last {
+            Some(Copied::Text(text)) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+            Some(Copied::Image(url)) => {
+                let Some((server, path)) = wheel_plugin_view::draw::page_file(&url) else {
+                    self.log(format!("plugin copy image {url}: not a file url"));
+                    return;
+                };
+                match self.images.page_on(&server, &path) {
+                    super::images::Load::Loaded { image, bytes, .. } => {
+                        self.log(format!("plugin copy image {path}: {bytes} bytes"));
+                        cx.write_to_clipboard(gpui::ClipboardItem { entries: vec![gpui::ClipboardEntry::Image((*image).clone())] });
+                    }
+                    super::images::Load::Failed { error, .. } => self.log(format!("plugin copy image {path}: {error}")),
+                    super::images::Load::Waiting => self.plugin_copied.push(Copied::Image(url)),
+                }
+            }
+            None => {}
         }
     }
 

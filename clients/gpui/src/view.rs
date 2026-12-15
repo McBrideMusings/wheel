@@ -480,7 +480,7 @@ pub struct Client {
     /// shows and where it was last put (`plugin_embeds.rs`).
     embed_slots: HashMap<String, (wheel_gpui_core::native::Embedded, Option<Placement>)>,
     /// Text a previewed pane's Button copied, put on the pasteboard by the next draw or press.
-    plugin_copied: Vec<String>,
+    plugin_copied: Vec<plugin::Copied>,
     /// The `wheel.servers` value its readers here were last given.
     servers_served: Option<serde_json::Value>,
     /// The context menus and pop-up menus previewed plugin panes open, and what each item does.

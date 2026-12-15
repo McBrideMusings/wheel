@@ -431,7 +431,7 @@ pub trait HostActions: PluginClient {
     /// Presses node `id` of previewed pane `pane` as its button would.
     fn plugin_press(&mut self, pane: &str, id: &str, cx: &mut App) -> bool {
         let Some(host) = self.plugins_mut().get_mut(pane) else { return false };
-        let copies = host.pane.tree.node(id).is_some_and(|n| n.props.get("action").and_then(|a| a.get("copy")).and_then(|c| c.get("text")).is_some_and(Json::is_string));
+        let copies = host.pane.tree.node(id).is_some_and(|n| n.props.get("action").and_then(|a| a.get("copy")).is_some_and(|c| ["text", "image"].iter().any(|k| c.get(*k).is_some_and(Json::is_string))));
         let ok = host.pane.press(id);
         if ok && copies {
             host.copied.insert(id.to_owned(), std::time::Instant::now());

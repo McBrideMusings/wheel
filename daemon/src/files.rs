@@ -311,8 +311,8 @@ fn changes(files: &Watched, paths: &HashSet<PathBuf>) -> Vec<ServerMsg> {
     out
 }
 
-/// The extensions `GET /file` serves: the pictures and videos a client draws.
-const MEDIA: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg", "mp4", "m4v", "mov"];
+/// The extensions `GET /file` serves: the pictures a client draws and the videos and sounds its `Video` plays.
+const MEDIA: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg", "mp4", "m4v", "mov", "m4a", "mp3", "aac", "wav"];
 
 /// `path` as a file on this machine, a relative one read against `cwd`: the file with its
 /// symlinks followed, or why it is not served.
@@ -337,13 +337,13 @@ pub(crate) fn media(path: &str, cwd: Option<&str>) -> Result<PathBuf, (StatusCod
     let real = any_file(path, cwd)?;
     let extension = real.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     if !extension.is_some_and(|e| MEDIA.contains(&e.as_str())) {
-        return Err((StatusCode::UNSUPPORTED_MEDIA_TYPE, "not an image or video file".into()));
+        return Err((StatusCode::UNSUPPORTED_MEDIA_TYPE, "not an image, video or sound file".into()));
     }
     Ok(real)
 }
 
 /// The file a `GET`, `PUT` or `POST /file/link` query names: a Files pane's (`pane=`), any file
-/// (`any=1`, which a client opens in another app), else a picture or video (`path=`, `cwd=`).
+/// (`any=1`, which a client opens in another app), else a picture, video or sound (`path=`, `cwd=`).
 fn named(state: &AppState, query: &HashMap<String, String>, must_exist: bool) -> Result<PathBuf, (StatusCode, String)> {
     if query.contains_key("pane") {
         return crate::fs_pane::asked(state, query, must_exist).map_err(|r| (r.0, r.1));
@@ -394,7 +394,7 @@ fn signed(id: &str) -> Option<PathBuf> {
 const PUT_MOST: usize = 64 * 1024 * 1024;
 
 /// `GET /file?pane=…&path=…`: any file under a Files pane's folder; `PUT` the same writes one
-/// (`crate::fs_pane`). `GET /file?path=…&cwd=…`: an image or video file's bytes, with the token of
+/// (`crate::fs_pane`). `GET /file?path=…&cwd=…`: an image, video or sound file's bytes, with the token of
 /// the socket as a bearer token; with `any=1`, any file, and `PUT /file?path=…` writes one back
 /// (a copy opened in another app, ADR-0068). Ranges and `If-None-Match` work as for any file.
 /// `POST /file/link?…` signs a link to the file the same query names, `/file/link/<id>/<name>`,
@@ -553,14 +553,16 @@ mod tests {
     }
 
     #[test]
-    fn media_names_pictures_and_videos_and_nothing_else() {
+    fn media_names_pictures_videos_and_sounds_and_nothing_else() {
         let dir = crate::test_support::scratch();
         std::fs::write(dir.join("a.PNG"), "x").unwrap();
         std::fs::write(dir.join("b.mp4"), "x").unwrap();
+        std::fs::write(dir.join("c.m4a"), "x").unwrap();
         std::fs::write(dir.join("notes.txt"), "hi").unwrap();
         let cwd = dir.to_string_lossy().into_owned();
         assert!(media("a.PNG", Some(&cwd)).is_ok_and(|p| p.ends_with("a.PNG")));
         assert!(media("b.mp4", Some(&cwd)).is_ok());
+        assert!(media("c.m4a", Some(&cwd)).is_ok(), "a sound a Video plays");
         let status = |path: &str, cwd: Option<&str>| media(path, cwd).unwrap_err().0;
         assert_eq!(status("notes.txt", Some(&cwd)), StatusCode::UNSUPPORTED_MEDIA_TYPE);
         assert_eq!(status("none.png", Some(&cwd)), StatusCode::NOT_FOUND);

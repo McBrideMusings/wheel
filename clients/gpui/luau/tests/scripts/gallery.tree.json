@@ -2154,7 +2154,272 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "SF Symbol names"
+                                    "text" : "Lucide names: every client draws Wheel's icon set, Lucide, from SVG, the same on the Mac, the phone and Linux"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Icon",
+                                        "name" : "git-branch"
+                                      },
+                                      {
+                                        "component" : "Icon",
+                                        "name" : "terminal"
+                                      },
+                                      {
+                                        "component" : "Icon",
+                                        "name" : "folder-git-2"
+                                      },
+                                      {
+                                        "component" : "Icon",
+                                        "name" : "bot"
+                                      },
+                                      {
+                                        "component" : "Icon",
+                                        "name" : "sparkles"
+                                      },
+                                      {
+                                        "component" : "Icon",
+                                        "name" : "layers"
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "Icon"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "Image(systemName:)"
+                                  }
+                                ],
+                                "component" : "Row",
+                                "justify" : "start"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "Lucide names: every client draws Wheel's icon set, Lucide, from SVG, the same on the Mac, the phone and Linux"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Icon",
+                                    "name" : "git-branch"
+                                  },
+                                  {
+                                    "component" : "Icon",
+                                    "name" : "terminal"
+                                  },
+                                  {
+                                    "component" : "Icon",
+                                    "name" : "folder-git-2"
+                                  },
+                                  {
+                                    "component" : "Icon",
+                                    "name" : "bot"
+                                  },
+                                  {
+                                    "component" : "Icon",
+                                    "name" : "sparkles"
+                                  },
+                                  {
+                                    "component" : "Icon",
+                                    "name" : "layers"
+                                  }
+                                ],
+                                "component" : "Row",
+                                "justify" : "start"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "SF Symbol names draw as their Lucide match; a .fill name whose icon is one closed shape draws filled"
                                   }
                                 ],
                                 "component" : "Column",
@@ -2239,31 +2504,6 @@
                             "align" : "start",
                             "children" : [
                               {
-                                "align" : "start",
-                                "children" : [
-                                  {
-                                    "component" : "Text",
-                                    "modifiers" : [
-                                      {
-                                        "fontWeight" : "semibold"
-                                      }
-                                    ],
-                                    "text" : "Icon"
-                                  },
-                                  {
-                                    "component" : "Text",
-                                    "modifiers" : [
-                                      {
-                                        "foregroundStyle" : "secondary"
-                                      }
-                                    ],
-                                    "text" : "Image(systemName:)"
-                                  }
-                                ],
-                                "component" : "Row",
-                                "justify" : "start"
-                              },
-                              {
                                 "component" : "Text",
                                 "modifiers" : [
                                   {
@@ -2278,7 +2518,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "SF Symbol names"
+                                "text" : "SF Symbol names draw as their Lucide match; a .fill name whose icon is one closed shape draws filled"
                               },
                               {
                                 "children" : [
@@ -2419,7 +2659,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "material names"
+                                    "text" : "material names draw as their Lucide match too"
                                   }
                                 ],
                                 "component" : "Column",
@@ -2518,7 +2758,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "material names"
+                                "text" : "material names draw as their Lucide match too"
                               },
                               {
                                 "children" : [
@@ -2659,7 +2899,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "laptopcomputer draws as Wheel's outline on the Mac, beside server.rack"
+                                    "text" : "laptopcomputer and server.rack draw as Lucide's laptop and server"
                                   }
                                 ],
                                 "component" : "Column",
@@ -2742,7 +2982,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "laptopcomputer draws as Wheel's outline on the Mac, beside server.rack"
+                                "text" : "laptopcomputer and server.rack draw as Lucide's laptop and server"
                               },
                               {
                                 "children" : [
@@ -2753,6 +2993,214 @@
                                   {
                                     "component" : "Icon",
                                     "name" : "server.rack"
+                                  }
+                                ],
+                                "component" : "Row",
+                                "justify" : "start"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "an SF Symbol with no Lucide match draws as the platform's symbol: on the Mac and the phone; nothing on Linux"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Icon",
+                                        "name" : "figure.walk"
+                                      },
+                                      {
+                                        "component" : "Icon",
+                                        "name" : "tortoise"
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "an SF Symbol with no Lucide match draws as the platform's symbol: on the Mac and the phone; nothing on Linux"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Icon",
+                                    "name" : "figure.walk"
+                                  },
+                                  {
+                                    "component" : "Icon",
+                                    "name" : "tortoise"
                                   }
                                 ],
                                 "component" : "Row",
@@ -3600,6 +4048,310 @@
                                 "component" : "Video",
                                 "height" : 180,
                                 "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/demo.mp4"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "controls false draws the picture alone; playing plays or pauses it when it differs from what the player last did, and seek moves it to that second when its value changes; playbackAction is raised with time, duration (seconds) and playing when it is ready, about 4 times a second while it plays, and when it starts, stops or jumps. Here the page's own bar sits below it: a play button, a Slider that seeks and the time"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "align" : "stretch",
+                                    "children" : [
+                                      {
+                                        "component" : "Video",
+                                        "controls" : false,
+                                        "height" : 180,
+                                        "key" : "driven",
+                                        "playbackAction" : {
+                                          "type" : "video_playback"
+                                        },
+                                        "playing" : false,
+                                        "seek" : 0,
+                                        "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/demo.mp4"
+                                      },
+                                      {
+                                        "align" : "center",
+                                        "children" : [
+                                          {
+                                            "action" : {
+                                              "type" : "video_toggle"
+                                            },
+                                            "child" : {
+                                              "component" : "Icon",
+                                              "name" : "play.fill"
+                                            },
+                                            "component" : "Button",
+                                            "key" : "play"
+                                          },
+                                          {
+                                            "component" : "Slider",
+                                            "key" : "scrub",
+                                            "max" : 0.01,
+                                            "min" : 0,
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "maxWidth" : "infinity"
+                                                }
+                                              }
+                                            ],
+                                            "on_change" : {
+                                              "type" : "video_seek"
+                                            },
+                                            "value" : 0
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "modifiers" : [
+                                              {
+                                                "monospacedDigit" : true
+                                              }
+                                            ],
+                                            "text" : "0:00 \/ 0:00"
+                                          }
+                                        ],
+                                        "component" : "Row"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "spacing" : 6
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "controls false draws the picture alone; playing plays or pauses it when it differs from what the player last did, and seek moves it to that second when its value changes; playbackAction is raised with time, duration (seconds) and playing when it is ready, about 4 times a second while it plays, and when it starts, stops or jumps. Here the page's own bar sits below it: a play button, a Slider that seeks and the time"
+                              },
+                              {
+                                "align" : "stretch",
+                                "children" : [
+                                  {
+                                    "component" : "Video",
+                                    "controls" : false,
+                                    "height" : 180,
+                                    "key" : "driven",
+                                    "playbackAction" : {
+                                      "type" : "video_playback"
+                                    },
+                                    "playing" : false,
+                                    "seek" : 0,
+                                    "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/demo.mp4"
+                                  },
+                                  {
+                                    "align" : "center",
+                                    "children" : [
+                                      {
+                                        "action" : {
+                                          "type" : "video_toggle"
+                                        },
+                                        "child" : {
+                                          "component" : "Icon",
+                                          "name" : "play.fill"
+                                        },
+                                        "component" : "Button",
+                                        "key" : "play"
+                                      },
+                                      {
+                                        "component" : "Slider",
+                                        "key" : "scrub",
+                                        "max" : 0.01,
+                                        "min" : 0,
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "maxWidth" : "infinity"
+                                            }
+                                          }
+                                        ],
+                                        "on_change" : {
+                                          "type" : "video_seek"
+                                        },
+                                        "value" : 0
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "monospacedDigit" : true
+                                          }
+                                        ],
+                                        "text" : "0:00 \/ 0:00"
+                                      }
+                                    ],
+                                    "component" : "Row"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "spacing" : 6
                               }
                             ],
                             "component" : "Column",
@@ -4674,6 +5426,212 @@
                                 "child" : {
                                   "component" : "Text",
                                   "text" : "Copy ids"
+                                },
+                                "component" : "Button",
+                                "variant" : "borderless"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "action copy {image}: puts the picture at the url on the pasteboard, read through wheeld as an Image's is; the same tick"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "action" : {
+                                      "copy" : {
+                                        "image" : "file:\/\/\/System\/Library\/CoreServices\/Dock.app\/Contents\/Resources\/url@2x.png"
+                                      }
+                                    },
+                                    "child" : {
+                                      "component" : "Text",
+                                      "text" : "Copy picture"
+                                    },
+                                    "component" : "Button",
+                                    "variant" : "borderless"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "action copy {image}: puts the picture at the url on the pasteboard, read through wheeld as an Image's is; the same tick"
+                              },
+                              {
+                                "action" : {
+                                  "copy" : {
+                                    "image" : "file:\/\/\/System\/Library\/CoreServices\/Dock.app\/Contents\/Resources\/url@2x.png"
+                                  }
+                                },
+                                "child" : {
+                                  "component" : "Text",
+                                  "text" : "Copy picture"
                                 },
                                 "component" : "Button",
                                 "variant" : "borderless"
@@ -30378,6 +31336,210 @@
                                   }
                                 ],
                                 "text" : "width 120"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "resizable"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "true: an Image takes the size it is offered, larger than its own pixels too; here a 256 px picture in a frame of width 320 and height 280 fills it, stretched, from its top"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Image",
+                                    "key" : "stretch",
+                                    "modifiers" : [
+                                      {
+                                        "resizable" : true
+                                      },
+                                      {
+                                        "frame" : {
+                                          "alignment" : "center",
+                                          "height" : 280,
+                                          "width" : 320
+                                        }
+                                      },
+                                      {
+                                        "overlay" : {
+                                          "stroke" : "separator"
+                                        }
+                                      }
+                                    ],
+                                    "url" : "file:\/\/\/System\/Library\/CoreServices\/Dock.app\/Contents\/Resources\/url@2x.png"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "resizable"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "true: an Image takes the size it is offered, larger than its own pixels too; here a 256 px picture in a frame of width 320 and height 280 fills it, stretched, from its top"
+                              },
+                              {
+                                "component" : "Image",
+                                "key" : "stretch",
+                                "modifiers" : [
+                                  {
+                                    "resizable" : true
+                                  },
+                                  {
+                                    "frame" : {
+                                      "alignment" : "center",
+                                      "height" : 280,
+                                      "width" : 320
+                                    }
+                                  },
+                                  {
+                                    "overlay" : {
+                                      "stroke" : "separator"
+                                    }
+                                  }
+                                ],
+                                "url" : "file:\/\/\/System\/Library\/CoreServices\/Dock.app\/Contents\/Resources\/url@2x.png"
                               }
                             ],
                             "component" : "Column",
