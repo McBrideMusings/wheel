@@ -3164,8 +3164,9 @@ async fn handle(
                         return;
                     }
                 };
-                if action == "record" {
-                    let reply = match record_request(&state, &pane, arg, path.clone(), side).await {
+                if action == "record" || action == "record-composite" {
+                    let composite = action == "record-composite";
+                    let reply = match record_request(&state, &pane, arg, path.clone(), side, composite).await {
                         Ok((recorded_path, rec)) => req.map(|req| ServerMsg::PaneRecorded {
                             req,
                             pane,
@@ -3984,13 +3985,14 @@ async fn record_request(
     arg: Option<String>,
     path: Option<String>,
     side: crate::render::Side,
+    composite: bool,
 ) -> Result<(String, crate::render::Recording), String> {
     let path = path.ok_or("record needs a path")?;
     let seconds = arg
         .as_deref()
         .and_then(|a| a.trim().parse::<u64>().ok())
         .ok_or("record needs a whole number of seconds")?;
-    let recording = state.pane_record(pane, seconds, &path, side).await?;
+    let recording = state.pane_record(pane, seconds, &path, side, composite).await?;
     Ok((path, recording))
 }
 

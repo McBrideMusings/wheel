@@ -6581,6 +6581,10 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     let (ok, record_out, record_err) = run_pumped(&["pane", "record", &browser_pane, &movie_path.to_string_lossy(), "--seconds", "1"], &mut connection, &mut layouts, window, cx).await?;
     let movie_bytes = std::fs::metadata(&movie_path).map(|m| m.len()).unwrap_or(0);
     ensure!(ok && movie_bytes > 1000, "pane record: ok={ok} {movie_bytes} bytes {record_out}{record_err}");
+    let unseen = unseen_page(&browser_pane, &pages, &output, &state_of, &mut connection, &mut layouts, window, cx).await?;
+    let (ok, back_out, back_err) = run_pumped(&["pane", "page", &browser_pane, &one.to_string_lossy()], &mut connection, &mut layouts, window, cx).await?;
+    ensure!(ok, "pane page one after the moving page: {back_out}{back_err}");
+    wait_for_page(&one_url, &state_of, &mut connection, &mut layouts, window, cx).await?;
     // The address field: a click starts editing the page's path; the path is replaced with page
     // two's and Return sends it to wheeld, which answers `opened`; the view goes there and
     // reports the page, so the layout follows.
@@ -6673,9 +6677,97 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     let browser_rect = window.update(cx, |c, _, _| c.scene().0.into_iter().find(|p| p.leaf.id == browser_pane).map(|p| [p.rect.x, p.rect.y, p.rect.w, p.rect.h]))?;
     let browser_report = json!({"arrows": arrows_report, "clipboard": clipboard_report, "pane": browser_pane, "rect": browser_rect, "page_printed": page_out, "state_on_one": on_one, "title_shown": title_shown, "console": console_out,
         "eval": {"sum": eval_out, "title": eval_title, "throw_error": eval_throw_err}, "dom_h1": dom_out, "dom_bytes": dom_all.len(),
-        "shot_bytes": shot_bytes.len(), "shot_h1_bytes": element_bytes.len(), "shot_none_error": none_err, "record": {"bytes": movie_bytes, "printed": record_out},
+        "shot_bytes": shot_bytes.len(), "shot_h1_bytes": element_bytes.len(), "shot_none_error": none_err, "record": {"bytes": movie_bytes, "printed": record_out}, "unseen": unseen,
         "typed": {"draft": typed_draft, "moved_to_two": on_two, "back_to_one": back_on_one}, "failure": failure, "cleared": cleared, "logs": browser_logs});
     Ok((Run { connection, layouts, window, native, markers, output }, browser_report))
+}
+
+/// Pump until the browser pane is on `url` and done loading.
+async fn wait_for_page(url: &str, state_of: &dyn Fn(&mut AsyncApp) -> Result<Option<wheel_gpui::native::BrowserState>>, connection: &mut Connection, layouts: &mut usize, window: ClientWindow, cx: &mut AsyncApp) -> Result<()> {
+    for _ in 0..100 {
+        pump(connection, 100, layouts, window, cx).await?;
+        if state_of(cx)?.is_some_and(|s| s.url == url && !s.loading) {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("the browser pane never reached {url}: {:?}", state_of(cx)?)
+}
+
+/// The left edge, in pixels, of the moving page's orange box on the row `y` of a picture; None when no pixel is orange.
+fn orange_left(png: &std::path::Path, y: u32) -> Result<Option<u32>> {
+    let image = image::open(png)?.to_rgba8();
+    let y = y.min(image.height().saturating_sub(1));
+    Ok((0..image.width()).find(|&x| {
+        let [r, g, b, _] = image.get_pixel(x, y).0;
+        r > 220 && (100..=160).contains(&g) && b < 60
+    }))
+}
+
+/// A page no window shows, pictured as a visible page (`capture.rs`): the check's window is never
+/// shown, so the moving page counts hidden and runs no animation frame until a shot or a recording
+/// holds it. Two shots 400 ms apart catch the sliding box in two places, the page ran animation
+/// frames and saw itself visible while pictured and hidden again after, the picture is the page's
+/// width at the pixel density it saw, the compositor's picture holds the box, a composite recording
+/// writes frames, and a recording of a page that draws one colour fails instead of writing it.
+#[allow(clippy::too_many_arguments)]
+async fn unseen_page(
+    pane: &str,
+    pages: &std::path::Path,
+    output: &std::path::Path,
+    state_of: &dyn Fn(&mut AsyncApp) -> Result<Option<wheel_gpui::native::BrowserState>>,
+    connection: &mut Connection,
+    layouts: &mut usize,
+    window: ClientWindow,
+    cx: &mut AsyncApp,
+) -> Result<Value> {
+    let (moving, still) = (pages.join("moving.html"), pages.join("still.html"));
+    let (ok, out, err) = run_pumped(&["pane", "page", pane, &moving.to_string_lossy()], connection, layouts, window, cx).await?;
+    ensure!(ok, "pane page on the moving page: {out}{err}");
+    wait_for_page(&format!("file://{}", moving.display()), state_of, connection, layouts, window, cx).await?;
+    let (_, before, _) = run_pumped(&["pane", "eval", pane, "document.visibilityState"], connection, layouts, window, cx).await?;
+    ensure!(before == "\"hidden\"", "the check's window is never shown, yet the page reads {before}");
+    let (_, frames_before, _) = run_pumped(&["pane", "eval", pane, "seen.frames"], connection, layouts, window, cx).await?;
+    let (first, second) = (output.join("unseen-a.png"), output.join("unseen-b.png"));
+    let (ok, out, err) = run_pumped(&["pane", "shot", pane, &first.to_string_lossy()], connection, layouts, window, cx).await?;
+    ensure!(ok, "the first shot of the unseen page: {out}{err}");
+    tick(cx, 400).await;
+    let (ok, out, err) = run_pumped(&["pane", "shot", pane, &second.to_string_lossy()], connection, layouts, window, cx).await?;
+    ensure!(ok, "the second shot of the unseen page: {out}{err}");
+    let (_, seen, _) = run_pumped(&["pane", "eval", pane, "JSON.stringify(seen)"], connection, layouts, window, cx).await?;
+    let seen: Value = serde_json::from_str(&serde_json::from_str::<String>(&seen)?)?;
+    let (_, after, _) = run_pumped(&["pane", "eval", pane, "document.visibilityState"], connection, layouts, window, cx).await?;
+    let (_, width, _) = run_pumped(&["pane", "eval", pane, "innerWidth"], connection, layouts, window, cx).await?;
+    let frames_before: u64 = frames_before.parse()?;
+    let frames = seen["frames"].as_u64().unwrap_or(0);
+    let states: Vec<String> = seen["states"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    let visible = states.iter().find(|s| s.starts_with("visible ")).cloned();
+    ensure!(visible.is_some(), "the page never saw itself visible while pictured: {states:?}");
+    ensure!(frames > frames_before + 5, "the page ran {} animation frames across two shots", frames - frames_before);
+    ensure!(after == "\"hidden\"", "the page reads {after} once the shots are done");
+    let scale: f64 = visible.as_deref().and_then(|s| s.split(' ').nth(1)).and_then(|s| s.parse().ok()).unwrap_or(0.);
+    let width: f64 = width.parse()?;
+    let shot_width = image::image_dimensions(&first)?.0;
+    ensure!((f64::from(shot_width) - width * scale).abs() <= 1., "the shot is {shot_width} px wide for a page {width} pt wide at {scale} px a point");
+    let row = (50. * scale) as u32;
+    let (a, b) = (orange_left(&first, row)?, orange_left(&second, row)?);
+    ensure!(a.is_some() && b.is_some() && a != b, "the box did not move between the two shots: at {a:?} then {b:?}");
+    let composite = output.join("unseen-composite.png");
+    let (ok, out, err) = run_pumped(&["pane", "shot", pane, &composite.to_string_lossy(), "--composite"], connection, layouts, window, cx).await?;
+    ensure!(ok, "the composite shot: {out}{err}");
+    let composite_left = orange_left(&composite, row)?;
+    ensure!(composite_left.is_some(), "the compositor's picture has no box on row {row}");
+    let movie = output.join("unseen-composite.mov");
+    let (ok, filmed, err) = run_pumped(&["pane", "record", pane, &movie.to_string_lossy(), "--seconds", "1", "--composite"], connection, layouts, window, cx).await?;
+    let composite_frames: u64 = filmed.split(' ').nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+    ensure!(ok && composite_frames >= 20, "the composite recording: {filmed}{err}");
+    let (ok, out, err) = run_pumped(&["pane", "page", pane, &still.to_string_lossy()], connection, layouts, window, cx).await?;
+    ensure!(ok, "pane page on the still page: {out}{err}");
+    wait_for_page(&format!("file://{}", still.display()), state_of, connection, layouts, window, cx).await?;
+    let blank = output.join("unseen-still.mov");
+    let (ok, out, blank_err) = run_pumped(&["pane", "record", pane, &blank.to_string_lossy(), "--seconds", "1"], connection, layouts, window, cx).await?;
+    ensure!(!ok && blank_err.contains("one solid colour") && !blank.exists(), "a recording of one colour should fail and write nothing: ok={ok} {out} {blank_err}");
+    Ok(json!({"before": before, "after": after, "states": states, "frames": frames - frames_before, "box": [a, b], "composite_box": composite_left,
+        "shot_width": shot_width, "page_width": width, "scale": scale, "composite_recording": filmed, "still_recording": blank_err}))
 }
 
 /// The fixture's plugin panes, the component gallery (every component, option and modifier the client

@@ -264,7 +264,7 @@ impl AppState {
     /// Run `op` with `arg` on browser pane `pane`, or on plugin pane `pane` for `observe`, `click`,
     /// `type`, `set` and `scroll`, through a client that shows it. `eval` and `dom`
     /// return the page's text, `observe` the numbered controls as JSON, and `click`, `type`, `set`, `key` and `scroll` (`arg` a JSON request) what they did; `open` sends that client's browser to the page `arg` and returns no text; `shot` writes the PNG of the first element `arg` matches to `path`
-    /// and returns no text.
+    /// and returns no text; `composite` writes the PNG of the page's layers as the compositor draws them to `path`.
     pub async fn pane_inspect(
         &self,
         pane: &str,
@@ -294,6 +294,14 @@ impl AppState {
                 Some(target)
             }
             ("shot", None) => return Err("shot needs a path".into()),
+            ("composite", Some(path)) => {
+                let target = PathBuf::from(&path);
+                if !target.is_absolute() {
+                    return Err(format!("{path} is not an absolute path"));
+                }
+                Some(target)
+            }
+            ("composite", None) => return Err("composite needs a path".into()),
             (other, _) => return Err(format!("unknown inspect op {other}")),
         };
         if op == "eval" && arg.as_deref().is_none_or(str::is_empty) {
@@ -332,13 +340,15 @@ impl AppState {
     }
 
     /// Film browser pane `pane` for `seconds` through a client that shows it and write the movie
-    /// to `path`, which must be absolute.
+    /// to `path`, which must be absolute: from the page's own snapshots, or with `composite` from
+    /// its layers as the compositor draws them.
     pub async fn pane_record(
         &self,
         pane: &str,
         seconds: u64,
         path: &str,
         side: Side,
+        composite: bool,
     ) -> Result<Recording, String> {
         self.browser_pane(pane)?;
         let target = PathBuf::from(path);
@@ -350,7 +360,7 @@ impl AppState {
                 "record takes 1 to {MAX_RECORD_SECONDS} seconds, not {seconds}"
             ));
         }
-        tracing::info!(pane, seconds, path, "pane record requested");
+        tracing::info!(pane, seconds, path, composite, "pane record requested");
         let asked = AtomicU64::new(0);
         let mov = self
             .ask_clients(
@@ -364,7 +374,7 @@ impl AppState {
                     ServerMsg::InspectPane {
                         id,
                         pane: pane.to_string(),
-                        action: "record".into(),
+                        action: if composite { "record-composite" } else { "record" }.into(),
                         arg: Some(seconds.to_string()),
                     }
                 },
