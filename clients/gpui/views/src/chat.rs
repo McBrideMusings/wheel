@@ -265,15 +265,21 @@ fn style_of(mark: &Mark, base: u32) -> HighlightStyle {
 pub type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// An icon under a reply (RowView.swift's `actions`): SF Symbol `name` in the secondary colour,
-/// with tooltip `tip`, doing `press`.
+/// with tooltip `tip`, doing `press`; a 26 pt square that fills on hover.
 pub fn reply_action(id: String, name: &str, tip: &'static str, symbols: &Symbols, raster: Raster, press: Press) -> gpui::Stateful<gpui::Div> {
-    let glyph = symbol(symbols, raster, name, 11., racks::TEXT_SECONDARY).unwrap_or_else(|| div().child(name.to_owned()).into_any_element());
+    let glyph = symbol(symbols, raster, name, 15., racks::TEXT_SECONDARY).unwrap_or_else(|| div().child(name.to_owned()).into_any_element());
     div()
         .id(gpui::ElementId::Name(id.into()))
         .relative()
         .cursor_pointer()
+        .size(px(26.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
         .text_xs()
         .text_color(rgb(racks::TEXT_SECONDARY))
+        .hover(|s| s.bg(gpui::rgba(racks::HOVER_RGBA)).text_color(rgb(racks::TEXT_PRIMARY)))
         .tooltip(wheel_plugin_view::tooltip::tip(tip))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             press(window, cx);
