@@ -2409,9 +2409,6 @@ impl AppState {
                 })
                 .ok_or_else(|| format!("no agent pane holds agent {agent}"))?
         };
-        if Harness::parse(&harness) == Some(Harness::Pi) {
-            return Err("Pi cannot fork a conversation at a turn".into());
-        }
         if turns == 0 {
             return Err("a fork holds at least one turn".into());
         }

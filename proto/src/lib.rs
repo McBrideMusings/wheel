@@ -47,7 +47,7 @@ pub const DEFAULT_INSTANCE: &str = "wheel";
 /// The protocol this build speaks, which `status` reports as `protocol` (1 when absent): a label
 /// for logs and reports. No client decides anything from it; what a client may send is the
 /// server's `ops`, and whether it can connect is `compat` (ADR-0050).
-pub const PROTOCOL_VERSION: u32 = 57;
+pub const PROTOCOL_VERSION: u32 = 58;
 
 /// The largest file `PUT /uploads/<pane>/<name>` takes (protocol 3): 100 MB.
 pub const UPLOAD_MAX_BYTES: u64 = 100 << 20;
@@ -2425,9 +2425,20 @@ pub enum ClientMsg {
     /// what the agent did after it) into a new agent pane split right of the agent's own, run by
     /// the agent's own harness, model and permissions. The agent's own conversation is untouched.
     /// Replies `started` with the new pane and agent once the fork's agent is ready or still
-    /// starting. Refused for Pi, which cannot fork at a turn, and for an agent with no
+    /// starting. Refused for an agent with no
     /// conversation yet. Needs a server at `PROTOCOL_VERSION` 28.
     AgentFork {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        agent: String,
+        turns: u32,
+    },
+    /// Rewind the agent to the end of its first `turns` turns: the agent moves into a copy of its
+    /// conversation cut there, and the conversation it leaves stays in the harness's store, so
+    /// Conversations can reopen it. Replies `conversation` with the copy's id. Refused while a
+    /// turn is running or a message is queued, and for an agent with no conversation yet.
+    /// `PROTOCOL_VERSION` 58.
+    AgentRewind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         agent: String,

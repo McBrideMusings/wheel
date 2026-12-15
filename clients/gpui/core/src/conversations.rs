@@ -9,10 +9,10 @@ use crate::strip::{clock, local_time};
 use std::collections::HashMap;
 use wheel_proto::ConversationInfo;
 
-/// Whether a harness can fork a conversation at a turn (`AgentPanes.canFork`): Claude Code and
-/// Codex can, Pi cannot.
+/// Whether a harness can fork a conversation at a turn (`AgentPanes.canFork`): Claude Code,
+/// Codex and Pi can.
 pub fn can_fork(harness: Option<&str>) -> bool {
-    matches!(harness, Some("claude" | "codex"))
+    matches!(harness, Some("claude" | "codex" | "pi"))
 }
 
 /// One page of the popover (`ConversationPaging.popover`).
@@ -379,6 +379,19 @@ pub fn updated(info: &ConversationInfo) -> Option<i64> {
     crate::strip::parse_rfc3339(info.updated_at.as_deref()?)
 }
 
+/// When a message was sent, as its hover line says it: how long ago (`age`) within a day, else the
+/// day and clock (`Dec 4, 3:26 PM`, with the year once it is not this one).
+pub fn sent(at: f64, now: f64) -> String {
+    let (at, now) = (at as i64, now as i64);
+    if now - at < 86_400 {
+        return age(Some(at), now).unwrap_or_default();
+    }
+    let (l, today) = (local_time(at), local_time(now));
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let year = if l.year == today.year { String::new() } else { format!(" {}", l.year) };
+    format!("{} {}{year}, {}", MONTHS[l.month], l.mday, clock(&l))
+}
+
 /// The conversations whose name or last reply hold every word of `query`, ignoring case.
 pub fn matches<'a>(list: &'a [ConversationInfo], query: &str) -> Vec<&'a ConversationInfo> {
     let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_owned).collect();
@@ -532,6 +545,11 @@ mod tests {
         assert_eq!(age(Some(now - 8 * 86_400), now).as_deref(), Some("1 wk. ago"));
         assert_eq!(age(Some(now + 7_300), now).as_deref(), Some("just now"));
         assert_eq!(age(None, now), None);
+        assert_eq!(sent(now as f64 - 20., now as f64), "just now");
+        assert_eq!(sent(now as f64 - 7_300., now as f64), "2 hr. ago");
+        let day = sent(now as f64 - 3. * 86_400., now as f64);
+        assert!(day.contains(", ") && day.ends_with('M') && !day.contains("ago"), "{day}");
+        assert!(sent(now as f64 - 800. * 86_400., now as f64).contains(" 20"), "a past year names the year");
     }
 
     #[test]

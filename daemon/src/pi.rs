@@ -67,10 +67,8 @@ pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
     let mut args: Vec<String> = vec!["--mode".into(), "rpc".into()];
     match &launch.conversation {
         Conversation::New(id) => args.extend(["--session-id".into(), id.clone()]),
-        Conversation::Fork { .. } => {
-            return Err("pi cannot fork a conversation at a turn".into());
-        }
-        Conversation::Resume(id) => {
+        // A fork opens its source, then `Pending::ForkMessages` has pi fork or clone it once up.
+        Conversation::Resume(id) | Conversation::Fork { from: id, .. } => {
             // pi files an agent under its working directory with links resolved.
             let cwd = std::fs::canonicalize(&launch.cwd)
                 .unwrap_or_else(|_| launch.cwd.clone())
@@ -177,6 +175,14 @@ enum Pending {
     ResumeStats {
         history: History,
     },
+    /// `get_fork_messages` of the conversation a fork copies: its first `turns` turns are kept.
+    ForkMessages {
+        turns: usize,
+    },
+    /// `fork` or `clone`, which moved pi into the copy.
+    Forked,
+    /// `get_state` of the copy, for its id; its messages are read next.
+    ForkState,
     Prompt,
     /// `steer` for the message of `turn`.
     Steer {
@@ -529,12 +535,48 @@ impl Driver {
                             .collect();
                     }
                 }
+                if let Conversation::Fork { turns, .. } = self.launch.conversation {
+                    return self
+                        .request(Pending::ForkMessages { turns }, json!({"type": "get_fork_messages"}))
+                        .await;
+                }
                 if matches!(self.launch.conversation, Conversation::Resume(_)) {
                     return self
                         .request(Pending::Messages, json!({"type": "get_messages"}))
                         .await;
                 }
                 self.start_mode(None).await
+            }
+            Pending::ForkMessages { turns } => {
+                if let Some(e) = error {
+                    return Err(e);
+                }
+                let prompts = data["messages"].as_array().map_or(&[][..], Vec::as_slice);
+                if prompts.len() < turns {
+                    return Err(format!("conversation has {} turn(s); a fork needs {turns}", prompts.len()));
+                }
+                // Forking at a prompt drops it and what follows; the whole conversation is a clone.
+                let command = match prompts.get(turns) {
+                    Some(next) => json!({"type": "fork", "entryId": next["entryId"]}),
+                    None => json!({"type": "clone"}),
+                };
+                self.request(Pending::Forked, command).await
+            }
+            Pending::Forked => {
+                if let Some(e) = error {
+                    return Err(e);
+                }
+                if data["cancelled"] == true {
+                    return Err("pi cancelled the fork".into());
+                }
+                self.request(Pending::ForkState, json!({"type": "get_state"})).await
+            }
+            Pending::ForkState => {
+                if let Some(e) = error {
+                    return Err(e);
+                }
+                self.conversation = data["sessionId"].as_str().map(String::from);
+                self.request(Pending::Messages, json!({"type": "get_messages"})).await
             }
             Pending::StartMode { history } => {
                 if let Some(e) = error {

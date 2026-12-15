@@ -1738,12 +1738,20 @@ enum AgentCommand {
     },
     /// Fork an agent's conversation through its first `turns` turns into a new agent pane split
     /// right of the agent's own, and print the new pane and agent. A turn is one prompt and what
-    /// the agent did after it. The agent's own conversation is untouched. Claude Code and Codex
-    /// fork; Pi fails.
+    /// the agent did after it. The agent's own conversation is untouched.
     Fork {
         /// An agent pane's id or its agent name.
         agent: String,
         /// How many turns, counted from the start of the conversation, the fork keeps.
+        turns: u32,
+    },
+    /// Rewind an agent to the end of its first `turns` turns: it moves into a copy of its
+    /// conversation cut there, the conversation it leaves stays in the harness's store, and the
+    /// copy's id is printed. Fails while a turn runs or a message is queued.
+    Rewind {
+        /// An agent pane's id or its agent name.
+        agent: String,
+        /// How many turns, counted from the start of the conversation, the agent keeps.
         turns: u32,
     },
     /// Print how full an agent's context window is: tokens used out of the window and the percent,
@@ -4418,25 +4426,14 @@ async fn agent_history(conn: &mut Conn, agent: String, id: String) -> Result<(),
     Ok(())
 }
 
-/// Put an agent in a fresh conversation, or back in the past one `load` names, and print the
-/// agent's id for it.
+/// Move an agent into another conversation (`msg` builds the request from its `req`) and print
+/// the agent's id for it.
 async fn agent_switch(
     conn: &mut Conn,
-    agent: String,
-    load: Option<String>,
+    msg: impl FnOnce(u64) -> ClientMsg,
 ) -> Result<(), Fail> {
     let req = conn.req();
-    let msg = match load {
-        Some(id) => ClientMsg::AgentConversationResume {
-            req: Some(req),
-            agent,
-            id,
-        },
-        None => ClientMsg::AgentConversationNew {
-            req: Some(req),
-            agent,
-        },
-    };
+    let msg = msg(req);
     // A real agent takes up to a minute to load a conversation and replay it.
     let reply = conn.call_within(msg, req, Duration::from_secs(120)).await?;
     let ServerMsg::Conversation { id, .. } = reply else {
@@ -8068,10 +8065,13 @@ async fn run() -> ExitCode {
                 agent_history(&mut conn, agent, id).await
             }
             Command::Agent(AgentCommand::New { agent }) => {
-                agent_switch(&mut conn, agent, None).await
+                agent_switch(&mut conn, |req| ClientMsg::AgentConversationNew { req: Some(req), agent }).await
             }
             Command::Agent(AgentCommand::Resume { agent, id }) => {
-                agent_switch(&mut conn, agent, Some(id)).await
+                agent_switch(&mut conn, |req| ClientMsg::AgentConversationResume { req: Some(req), agent, id }).await
+            }
+            Command::Agent(AgentCommand::Rewind { agent, turns }) => {
+                agent_switch(&mut conn, |req| ClientMsg::AgentRewind { req: Some(req), agent, turns }).await
             }
             Command::Agent(AgentCommand::Fork { agent, turns }) => {
                 let req = conn.req();

@@ -3740,9 +3740,10 @@ impl Client {
         let own = plan.iter().find(|d| !matches!(d, chat_lines::Draw::Edits(_))).copied();
         let item = match own { Some(chat_lines::Draw::Item(k)) => Some(k), _ => None };
         let el = if own.is_none() { div() } else if let Some(k) = item { self.line_ctx(agent, cx).work_el(t, ix, k, &mut texts) } else { match &row.kind {
-            Kind::User { text, queued } => div().flex().flex_col().items_end().pb_1()
+            Kind::User { text, queued } => div().flex().flex_col().items_end().pb_1().group(format!("sent-{key}-{ix}"))
                 .when(*queued, |d| d.child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued")))
                 .child(user_bubble(self.user_content(agent, text, &mut texts, cx)))
+                .children(row.started.filter(|_| !*queued).map(|at| sent_line(at, format!("sent-{key}-{ix}"))))
                 .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, *queued, false, queue, &self.controls, cx))),
             // Drawn as a queued message is, with the same line under it less Edit.
             Kind::Reload { text } => div().flex().flex_col().items_end().pb_1()
@@ -3765,21 +3766,23 @@ impl Client {
                 if !live {
                     return col.w_full().pb_1();
                 }
-                // Copy and, when the turn can fork, fork (RowView.swift's `actions`): on a
-                // line of their own under the last reply of a finished turn, over the top right
-                // corner of an earlier one while the pointer is on it, so the parts of a turn stay close.
+                // Only the last reply of a finished turn has buttons (copy, and fork when the turn can): on a
+                // line of their own under it that keeps its height, drawn while the pointer is on the reply.
+                // A reply in the middle of a turn has none; its right-click menu still copies it.
                 let line = self.columns.get(agent).is_some_and(|c| c.reply_ends.binary_search(&ix).is_ok());
+                if !line {
+                    return col.w_full().pb_1();
+                }
+                let group: gpui::SharedString = format!("reply-{agent}-{ix}").into();
                 let mut actions = div().flex().items_center().gap(px(6.)).child(self.copy_button(agent, ix, cx));
                 if t.fork_turns(ix, self.can_fork(agent)).is_some() {
                     actions = actions.child(self.fork_button(agent, ix, cx));
                 }
-                if line {
-                    col.child(actions)
-                } else {
-                    let group: gpui::SharedString = format!("reply-{agent}-{ix}").into();
-                    col.relative().group(group.clone())
-                        .child(actions.absolute().top(px(-2.)).right_0().invisible().group_hover(group, |s| s.visible()))
+                if t.rewind_turns(ix, self.can_fork(agent) && self.server_has("agent_rewind")).is_some() {
+                    actions = actions.child(self.rewind_button(agent, ix, cx));
                 }
+                let actions = actions.children(row.started.map(|at| div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(crate::conversations::sent(at, crate::transcript::now_secs()))));
+                col.group(group.clone()).child(actions.invisible().group_hover(group, |s| s.visible()))
             }
             Kind::Thought(_) => self.line_ctx(agent, cx).thought_el(t, ix, &mut texts),
             Kind::Tool { .. } => self.line_ctx(agent, cx).tool_line(t, ix, &mut texts),
@@ -3822,6 +3825,14 @@ impl Client {
         };
         el.w_full().pb_1()
     }
+}
+
+/// When a message was sent, under it and shown while the pointer is on the row `group`; it keeps its
+/// height hidden so the rows below do not move.
+fn sent_line(at: f64, group: String) -> gpui::Div {
+    div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).pt_0p5().invisible()
+        .group_hover(gpui::SharedString::from(group), |s| s.visible())
+        .child(crate::conversations::sent(at, crate::transcript::now_secs()))
 }
 
 /// What an agent's status line draws: the footer items that fit and whether "…" follows them,
