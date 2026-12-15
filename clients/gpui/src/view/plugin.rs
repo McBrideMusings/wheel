@@ -832,6 +832,7 @@ impl Client {
         cx.notify();
         let mut reply = self.plugin_state(pane);
         reply["ok"] = ok.into();
+        reply["menu"] = serde_json::json!(self.plugin_menu.open.as_ref().filter(|(p, _)| p == pane).map(|_| &self.plugin_menu.built));
         reply
     }
 
