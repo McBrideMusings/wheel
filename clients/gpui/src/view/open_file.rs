@@ -256,6 +256,10 @@ impl Client {
         record["remote"] = json!(true);
         if chat_links::runs_when_opened(&absolute) {
             record["refused"] = json!("opening it would run it");
+            // Finder was asked for and nothing will show, so the person is told.
+            if how == How::Reveal {
+                self.open_failed(&absolute, "macOS runs this kind of file when it is opened, so it is not copied to this Mac");
+            }
             return;
         }
         let streams = crate::appkit::quick_look::file_type(&extension(&absolute)).is_some_and(|t| t.streams);
