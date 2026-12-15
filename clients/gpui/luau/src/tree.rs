@@ -142,6 +142,8 @@ pub enum Raised {
     Message(Json),
     /// Text to put on the pasteboard.
     Copy(String),
+    /// The url of a picture to put on the pasteboard.
+    CopyImage(String),
 }
 
 #[derive(Default)]
@@ -539,14 +541,19 @@ impl ViewTree {
         Some(Json::Object(msg))
     }
 
-    /// What pressing node `id` does: its `action` `{copy = {text}}` goes to the pasteboard; any
-    /// other `action` table goes to the script.
+    /// What pressing node `id` does: its `action` `{copy = {text}}` goes to the pasteboard, as does
+    /// the picture at `{copy = {image}}`'s url; any other `action` table goes to the script.
     pub fn activate(&self, id: &str) -> Option<Raised> {
         let node = self.nodes.get(id)?;
         if let Some(Json::Object(action)) = node.props.get("action")
-            && let Some(text) = action.get("copy").and_then(|c| c.get("text")).and_then(Json::as_str)
+            && let Some(copy) = action.get("copy")
         {
-            return Some(Raised::Copy(text.to_owned()));
+            if let Some(text) = copy.get("text").and_then(Json::as_str) {
+                return Some(Raised::Copy(text.to_owned()));
+            }
+            if let Some(url) = copy.get("image").and_then(Json::as_str) {
+                return Some(Raised::CopyImage(url.to_owned()));
+            }
         }
         if node.action("action").is_empty() {
             return None;

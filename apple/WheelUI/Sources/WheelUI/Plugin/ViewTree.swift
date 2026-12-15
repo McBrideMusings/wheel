@@ -415,13 +415,22 @@ public final class ViewTree {
         return true
     }
 
-    /// Does what pressing `node` does: its `action` `{copy = {text}}` goes to the pasteboard (true); any other `action` table is
-    /// raised (false).
+    /// Does what pressing `node` does: its `action` `{copy = {text}}` goes to the pasteboard, as does the picture at
+    /// `{copy = {image}}`'s url once read through wheeld with `links` (true); any other `action` table is raised (false).
     @discardableResult
-    public func activate(_ node: ViewNode) -> Bool {
-        if case let .object(action)? = node.props["action"], let text = action["copy"]?.dictionaryValue?["text"]?.stringValue {
-            copyToPasteboard(text)
-            return true
+    public func activate(_ node: ViewNode, links: ChatLinkResolver? = nil) -> Bool {
+        if case let .object(action)? = node.props["action"], let copy = action["copy"]?.dictionaryValue {
+            if let text = copy["text"]?.stringValue {
+                copyToPasteboard(text)
+                return true
+            }
+            if let url = copy["image"]?.stringValue {
+                Task { @MainActor in
+                    let got = await PaneImage.load(url, links: links)
+                    if let image = got.image { copyImageToPasteboard(image) } else { UILog.info("viewtree copy image \(url): \(got.failure ?? "no picture")") }
+                }
+                return true
+            }
         }
         if !node.action("action").isEmpty { raise(node, "action") }
         return false

@@ -1698,6 +1698,12 @@ impl gpui::Element for Proportioned {
         } else {
             style.min_size = gpui::size(px(0.).into(), px(0.).into());
         }
+        // A stretch takes all the space it is offered, past its natural size too: a box sizes it from its natural size
+        // first, which left a picture smaller than its frame at its own height.
+        if self.mode == ContentMode::Stretch {
+            style.flex_grow = 1.;
+            style.align_self = Some(gpui::AlignSelf::Stretch);
+        }
         let layout = window.request_measured_layout(style, move |known, space, _, _| {
             // A min-content or max-content offer proposes nothing on that axis: the size follows from the other, as a
             // picture's does. The zero minimum above is what lets a flex box shrink it.
@@ -1894,6 +1900,32 @@ mod tests {
         assert_eq!(seen.get("node").map(|s| s.1), Some(64.), "{seen:?}");
         let (w, h) = seen["tall"];
         assert!((h - 160.).abs() < 0.5 && (w - 160. * 486. / 1018.).abs() < 0.5, "{seen:?}");
+    }
+
+    /// A resizable picture smaller than its frame fills the frame, as SwiftUI's `.resizable().frame(width:height:)` does: a
+    /// 100x50 one in a 300x150 frame draws 300x150 from the frame's top, not 50 tall and centred.
+    #[gpui::test]
+    fn a_resizable_image_smaller_than_its_frame_fills_it(cx: &mut gpui::TestAppContext) {
+        type Seen = Rc<RefCell<Option<gpui::Bounds<Pixels>>>>;
+        struct Page(Seen);
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let seen = self.0.clone();
+                let probe = gpui::canvas(move |b, _, _| { *seen.borrow_mut() = Some(b); }, |_, _, _, _| {}).absolute().top_0().left_0().size_full();
+                let image = Proportioned { id: "small".into(), key: None, child: Some(div().size_full().relative().child(probe).into_any_element()),
+                    natural: Natural::Known((100., 50.)), ratio: None, mode: ContentMode::Stretch, naturals: Rc::default() };
+                const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
+                let framed = frame(serde_json::json!({"width": 300, "height": 150, "alignment": "center"}).as_object().unwrap(), image.into_any_element(), ENV, false, false, false);
+                div().size_full().flex().flex_col().items_start().child(framed)
+            }
+        }
+        let seen: Seen = Rc::default();
+        let (_, cx) = cx.add_window_view(|_, _| Page(seen.clone()));
+        for _ in 0..3 {
+            cx.update(|window, cx| window.draw(cx).clear());
+        }
+        let b = seen.borrow().expect("the picture drew");
+        assert_eq!((f32::from(b.size.width), f32::from(b.size.height), f32::from(b.origin.y)), (300., 150., 0.), "{b:?}");
     }
 
     #[test]

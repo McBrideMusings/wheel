@@ -34,6 +34,8 @@ pub enum Effect {
     Action { name: String, args: Json },
     /// Text a Button's `{copy = {text}}` puts on the pasteboard.
     Copy(String),
+    /// The url of the picture a Button's `{copy = {image}}` puts on the pasteboard.
+    CopyImage(String),
 }
 
 /// What the last render cost, for a check.
@@ -449,6 +451,7 @@ impl PluginPane {
         }
         match self.tree.activate(id) {
             Some(Raised::Copy(text)) => self.outbox.borrow_mut().push(Effect::Copy(text)),
+            Some(Raised::CopyImage(url)) => self.outbox.borrow_mut().push(Effect::CopyImage(url)),
             Some(Raised::Message(msg)) => self.deliver(&msg),
             None => {}
         }

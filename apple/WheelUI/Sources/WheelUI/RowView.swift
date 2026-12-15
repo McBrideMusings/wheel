@@ -715,6 +715,15 @@ struct MessageMenuItems: View {
 #endif
 
 /// Puts `text` on the system pasteboard.
+func copyImageToPasteboard(_ image: PlatformImage) {
+    #if canImport(AppKit)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.writeObjects([image])
+    #else
+    UIPasteboard.general.image = image
+    #endif
+}
+
 func copyToPasteboard(_ text: String) {
     #if canImport(AppKit)
     NSPasteboard.general.clearContents()

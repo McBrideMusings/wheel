@@ -234,6 +234,26 @@ fn data_under_an_action_key_and_a_copy_stay_as_written() {
 }
 
 #[test]
+fn a_button_copies_text_or_the_picture_at_a_url() {
+    let pane = pane_with(
+        r#"
+    return {
+        view = function()
+            return ui.Column{
+                ui.Button{ key = "t", child = ui.Text("Copy"), action = { copy = { text = "wheel-1" } } },
+                ui.Button{ key = "i", child = ui.Text("Copy image"), action = { copy = { image = "file:///tmp/a.png" } } },
+            }
+        end,
+    }
+    "#,
+        "data.luau",
+    );
+    let id = |key: &str| pane.tree.all().find(|n| n.id.ends_with(&format!("/={key}"))).map(|n| n.id.clone()).unwrap();
+    assert!(matches!(pane.tree.activate(&id("t")), Some(wheel_luau::tree::Raised::Copy(t)) if t == "wheel-1"));
+    assert!(matches!(pane.tree.activate(&id("i")), Some(wheel_luau::tree::Raised::CopyImage(u)) if u == "file:///tmp/a.png"));
+}
+
+#[test]
 fn a_syntax_error_keeps_the_last_view_and_fixing_clears_the_error() {
     let mut pane = pane_with(SAMPLE, "sample/main.luau");
     pane.load(&format!("{SAMPLE}\nlocal = ="), HashMap::new(), "sample/main.luau");

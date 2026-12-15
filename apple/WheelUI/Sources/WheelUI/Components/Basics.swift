@@ -375,17 +375,18 @@ struct PanePresentedModals: View {
 }
 
 // MARK: Button — `child`, `variant` (default, primary, borderless), `action` {event: {name, context}} calls the page's tool;
-// `action` {copy: {text}} puts the text on the pasteboard in the client and calls no tool (a button holding both copies
+// `action` {copy: {text}} puts the text on the pasteboard in the client and calls no tool, and {copy: {image}} the picture at that url (a button holding both copies
 // only). After a copy a tick is drawn over the label for 1.5 s; the label keeps its width, so nothing beside it moves.
 struct PaneButton: View {
     let node: ViewNode
     let tree: ViewTree
+    @Environment(\.chatLinks) private var links
     /// How many copies this button made; each one restarts the tick.
     @State private var copies = 0
     @State private var copied = false
     var body: some View {
         let button = Button {
-            if tree.activate(node) { copies += 1 }
+            if tree.activate(node, links: links) { copies += 1 }
         } label: {
             if let c = node.parts.first {
                 PaneNodeView(node: c, tree: tree)

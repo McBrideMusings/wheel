@@ -162,7 +162,7 @@ fn a_hover_and_a_drag_redraw_their_modifier_rows() {
     same(&modifier_of(&tree, "fades 2 s", "opacity").unwrap(), json!(0.3));
     same(&modifier_of(&tree, "drag me", "offset").unwrap(), json!({ "x": 0, "y": 0 }));
     rt.send(&json!({ "type": "hovered", "hovering": true })).unwrap();
-    rt.send(&json!({ "type": "moved", "x": 12, "y": -3 })).unwrap();
+    rt.send(&json!({ "type": "drag_changed", "translation": { "width": 12, "height": -3 }, "velocity": { "width": 0, "height": 0 } })).unwrap();
     let tree = rt.flush(None).unwrap().expect("the hover and the drag wrote");
     same(&modifier_of(&tree, "pointer on me", "opacity").unwrap(), json!(1));
     same(&modifier_of(&tree, "pointer on me", "animation").unwrap()["delay"], json!(0));
