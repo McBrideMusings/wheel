@@ -313,6 +313,7 @@ fn new_client(
         }
         setup(&mut client);
         client.publish();
+        directory::register_client(client.window_id(), client.server(), cx.weak_entity());
         client
     })
 }

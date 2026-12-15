@@ -480,6 +480,8 @@ pub struct Client {
     embed_slots: HashMap<String, (wheel_gpui_core::native::Embedded, Option<Placement>)>,
     /// Text a previewed pane's Button copied, put on the pasteboard by the next draw or press.
     plugin_copied: Vec<String>,
+    /// The `wheel.servers` value its readers here were last given.
+    servers_served: Option<serde_json::Value>,
     /// The context menus and pop-up menus previewed plugin panes open, and what each item does.
     plugin_menu: plugin::Menus,
     /// The colour panel and share picker previewed panes' ColorPickers and ShareLinks open.
@@ -713,7 +715,7 @@ impl Client {
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
-            browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
+            browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
@@ -1315,6 +1317,8 @@ impl Client {
             let _ = self.out.send(crate::daemon::frame(&ClientMsg::View { req: None, window: self.window_id.clone(), session: None, space: None, pane: None }));
         }
         self.out.leave();
+        // What its plugin panes read on the app's other servers ends with it.
+        crate::directory::relay_release_all(&self.window_id, self.server());
         // The microphone closes with the window that shows it.
         self.close_voice();
         self.drop_dictation();
@@ -2745,6 +2749,15 @@ impl Client {
             }
             cx.notify();
         }
+        if self.files.tree_drag.is_some() {
+            // A release GPUI never saw ends the drag where it is.
+            if e.pressed_button.is_none() {
+                self.end_files_divider();
+            } else {
+                self.move_files_divider(x);
+            }
+            cx.notify();
+        }
         if self.tray_drag.is_some() {
             if e.pressed_button.is_none() {
                 self.tray_release(x, y);
@@ -2780,6 +2793,7 @@ impl Client {
     pub(super) fn window_mouse_up(&mut self, e: &MouseUpEvent, cx: &mut Context<Self>) {
         self.end_drag();
         self.end_sidebar_edge();
+        self.end_files_divider();
         self.end_card_drag();
         self.surface_release();
         self.tray_release(f32::from(e.position.x), f32::from(e.position.y));
@@ -3427,12 +3441,12 @@ impl Render for Client {
         root = root.children(self.preview_card()).children(self.pane_menu_overlay(cx)).children(self.message_menu_overlay(cx)).children(self.link_menu_overlay(cx)).children(self.title_overlays(cx)).children(self.space_menu_overlay(cx)).children(self.sidebar_more_menu(cx)).children(self.space_drop_outline()).children(self.drag_chip()).children(self.space_drag_capture(cx));
         // While a card, a divider or a pane is dragged, a layer over the whole window takes the
         // pointer: a card's backdrop occludes the root, whose listeners hear only a pointer over nothing else.
-        if self.card_drag.is_some() || self.drag.is_some() || self.sidebar_resizing || self.pane_drag.is_some() || self.tray_drag.is_some() || self.surface_holds_pointer() {
+        if self.card_drag.is_some() || self.drag.is_some() || self.sidebar_resizing || self.files.tree_drag.is_some() || self.pane_drag.is_some() || self.tray_drag.is_some() || self.surface_holds_pointer() {
             let resize = self.card_drag.as_ref().is_some_and(|d| d.resize);
             let layer = div().absolute().left_0().top_0().size_full().occlude()
                 .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.window_mouse_move(e, cx)))
                 .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.window_mouse_up(e, cx)));
-            root = root.child(if resize { layer.cursor_crosshair() } else if self.sidebar_resizing { layer.cursor_col_resize() } else { layer });
+            root = root.child(if resize { layer.cursor_crosshair() } else if self.sidebar_resizing || self.files.tree_drag.is_some() { layer.cursor_col_resize() } else { layer });
         }
         let (w, h) = self.win.viewport;
         if space_held && let Some(space) = self.space_id.clone() {

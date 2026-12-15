@@ -24,6 +24,16 @@ public final class PluginPaneLink {
     /// Where `wheel.local` values live: this device, keyed by `server`, the plugin and the pane.
     private let local: PluginLocalStore
     private let server: String
+    /// The servers this phone is connected to, in its order, as `wheel.servers` lists them: `{server, name, up, here}`.
+    public var servers: () -> JSONValue = { .array([]) }
+    /// The relay of the server with that key, which reads that server for this pane; nil for one the phone does not hold.
+    public var relay: (String) -> PluginRemoteRelay? = { _ in nil }
+    /// The `wheel.servers` value its readers were last given.
+    private var serversServed: JSONValue?
+    /// The servers this client is connected to, which it serves itself (docs/plugin-runtime.md, Other servers).
+    public static let serversFeed = "wheel.servers"
+    /// The feed and the action that reach this pane's plugin on another of those servers.
+    public static let remote = "wheel.remote"
 
     /// `context` is what the script's `view` gets beside its feeds: `pane`, `space`, `cwd`, `plugin` and `plugin_pane`.
     public init(pane: String, context: [String: JSONValue], server: String = "", local: PluginLocalStore = PluginLocalStore(url: nil),
@@ -38,8 +48,14 @@ public final class PluginPaneLink {
             guard let self else { return }
             // The device's own values need no connection.
             for (feed, params) in subscribe where feed == PluginLocalStore.feed { self.serveLocal(params) }
-            let subscribe = subscribe.filter { $0.0 != PluginLocalStore.feed }
-            let unsubscribe = unsubscribe.filter { $0.0 != PluginLocalStore.feed }
+            for (feed, params) in subscribe where feed == Self.serversFeed { self.serveServers(params) }
+            for (feed, params) in subscribe where feed == Self.remote { self.remoteSubscribe(params) }
+            for (feed, params) in unsubscribe where feed == Self.remote {
+                if let server = params.dictionaryValue?["server"]?.stringValue { self.relay(server)?.release(link: self, asked: params) }
+            }
+            let mine: Set<String> = [PluginLocalStore.feed, Self.serversFeed, Self.remote]
+            let subscribe = subscribe.filter { !mine.contains($0.0) }
+            let unsubscribe = unsubscribe.filter { !mine.contains($0.0) }
             // Offline, the pane keeps its feeds' last values; `start` subscribes what it reads by then.
             guard self.live else { return }
             for (feed, params) in unsubscribe {
@@ -53,6 +69,10 @@ public final class PluginPaneLink {
             guard let self else { return }
             if action == PluginLocalStore.put || action == PluginLocalStore.delete {
                 self.runLocal(action, args)
+                return
+            }
+            if action == Self.remote {
+                self.remoteAction(args)
                 return
             }
             guard self.live else {
@@ -73,7 +93,8 @@ public final class PluginPaneLink {
         let req = nextReq()
         pending[req] = .source
         send(.pluginSource(req: req, pane: pane))
-        for (feed, params) in plugin.feeds where feed != PluginLocalStore.feed { subscribe(feed, params) }
+        let mine: Set<String> = [PluginLocalStore.feed, Self.serversFeed, Self.remote]
+        for (feed, params) in plugin.feeds where !mine.contains(feed) { subscribe(feed, params) }
     }
 
     /// The connection to wheeld dropped: every request waiting on it is lost. The pane keeps its last view and says so
@@ -124,6 +145,82 @@ public final class PluginPaneLink {
         }
         for (feed, params) in plugin.feeds where feed == PluginLocalStore.feed && params.dictionaryValue?["key"] == .string(key) { serveLocal(params) }
         Task { @MainActor [weak self] in self?.plugin.actionResult(action: action, result: result.foundation) }
+    }
+
+    /// The plugin address of this pane's own package and entry, which another server checks.
+    private var address: String? {
+        guard case let .string(package)? = plugin.context["plugin"], case let .string(entry)? = plugin.context["plugin_pane"] else { return nil }
+        return "plugin:\(package)/\(entry)"
+    }
+
+    private func serveServers(_ params: JSONValue) {
+        let value = servers()
+        serversServed = value
+        Task { @MainActor [weak self] in
+            self?.plugin.feedUpdate(feed: Self.serversFeed, params: params.foundation, value: value.foundation, patch: nil)
+        }
+    }
+
+    /// The phone's server list changed: each reader of `wheel.servers` gets it, when it differs from the last.
+    public func serversChanged() {
+        let readers = plugin.feeds.filter { $0.0 == Self.serversFeed }
+        guard !readers.isEmpty, servers() != serversServed else { return }
+        for (_, params) in readers { serveServers(params) }
+    }
+
+    /// `wheel.remote {server, feed, params}`: that server's relay reads `feed` there for this pane.
+    private func remoteSubscribe(_ asked: JSONValue) {
+        let d = asked.dictionaryValue ?? [:]
+        let server = d["server"]?.stringValue ?? "", feed = d["feed"]?.stringValue ?? ""
+        let refusal: String?
+        if server.isEmpty || feed.isEmpty {
+            refusal = "\(Self.remote) needs params {server, feed, params}"
+        } else if server == self.server {
+            refusal = "\(server) is this pane's own server: read \(feed) directly"
+        } else if let relay = relay(server), let address {
+            relay.subscribe(link: self, address: address, feed: feed, params: d["params"] ?? .null, asked: asked)
+            refusal = nil
+        } else {
+            refusal = "this iPhone is not connected to a server \(server)"
+        }
+        guard let refusal else { return }
+        Task { @MainActor [weak self] in self?.plugin.feedFailed(feed: Self.remote, params: asked.foundation, message: refusal) }
+    }
+
+    /// `wheel.remote {server, action, args}`: that server's relay invokes `action` there for this pane.
+    private func remoteAction(_ args: JSONValue) {
+        let d = args.dictionaryValue ?? [:]
+        let server = d["server"]?.stringValue ?? "", action = d["action"]?.stringValue ?? ""
+        let refusal: String?
+        if server.isEmpty || action.isEmpty {
+            refusal = "\(Self.remote) needs args {server, action, args}"
+        } else if server == self.server {
+            refusal = "\(server) is this pane's own server: invoke \(action) directly"
+        } else if let relay = relay(server), let address {
+            refusal = relay.action(link: self, address: address, action: action, args: d["args"] ?? .null)
+        } else {
+            refusal = "this iPhone is not connected to a server \(server)"
+        }
+        if let refusal { plugin.actionFailedLater(action: Self.remote, message: refusal) }
+    }
+
+    /// A value or change of a feed this pane reads on another server.
+    func remoteFeed(asked: JSONValue, value: JSONValue?, patch: JSONValue?, stale: Bool) {
+        guard plugin.feeds.contains(where: { $0.0 == Self.remote && $0.1 == asked }) else { return }
+        plugin.feedUpdate(feed: Self.remote, params: asked.foundation, value: value?.foundation, patch: patch?.foundation, stale: stale)
+    }
+
+    /// The other server refused a feed this pane reads there.
+    func remoteFailed(asked: JSONValue, message: String) {
+        plugin.feedFailed(feed: Self.remote, params: asked.foundation, message: message)
+    }
+
+    /// The answer to an action this pane invoked on another server.
+    func remoteResult(_ result: Result<JSONValue, RemoteError>) {
+        switch result {
+        case let .success(value): plugin.actionResult(action: Self.remote, result: value.foundation)
+        case let .failure(error): plugin.actionFailed(action: Self.remote, message: error.message)
+        }
     }
 
     private func subscribe(_ feed: String, _ params: JSONValue) {

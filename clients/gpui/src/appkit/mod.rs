@@ -80,3 +80,6 @@ pub fn main_menu() -> serde_json::Value {
     }).collect::<Vec<_>>();
     serde_json::Value::Array(menus)
 }
+
+/// Test mode (`--hidden`, `WHEEL_HIDDEN=1`) is the web host's, since its popup windows obey it.
+pub use wheel_webkit::{is_hidden, set_hidden};

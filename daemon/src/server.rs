@@ -1322,6 +1322,7 @@ impl AppState {
             .ok()
             .filter(|c| !c.is_empty())
             .unwrap_or_else(|| crate::identity::default_color(&self.server_id).to_string());
+        host.icon = self.setting(crate::settings::SERVER_ICON, None).unwrap_or_default();
         host.platform = crate::identity::platform();
         host.pid = std::process::id();
         host.terms_carried = self.terms_carried.load(Ordering::SeqCst);
@@ -3550,6 +3551,25 @@ async fn handle(
                     Some(failed(req, message))
                 }
             }
+        }
+        ClientMsg::PluginHelp { req, plugin, space, pane, dir } => {
+            // The backend may have to start: the lookup runs in its own task, so the connection's
+            // other messages are not held.
+            let state = state.clone();
+            let out = out.clone();
+            tokio::spawn(async move {
+                let reply = match state.plugin_help(&plugin, space, pane, dir).await {
+                    Ok(help) => req.map(|req| ServerMsg::PluginHelp { req, help }),
+                    Err(message) => {
+                        tracing::warn!(%peer, %plugin, %message, "plugin help failed");
+                        Some(failed(req, message))
+                    }
+                };
+                if let Some(reply) = reply {
+                    let _ = out.send(reply).await;
+                }
+            });
+            None
         }
         ClientMsg::FeedSubscribe {
             req,

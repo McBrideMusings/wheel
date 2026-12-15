@@ -7,9 +7,23 @@ mod cookie_jar;
 mod page_scheme;
 mod pages;
 mod platform;
+#[cfg(target_os = "macos")]
+mod popup;
 
 pub use pages::{Pages, shot_page, snapshot_image, snapshot_now};
 pub use platform::{Image, Slot, WKWebView, cached_png, image_png};
+
+static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Test mode, from `--hidden` or `WHEEL_HIDDEN=1`: no window this app makes is ever shown or key.
+pub fn set_hidden(hidden: bool) {
+    HIDDEN.store(hidden, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the app runs in test mode (`set_hidden`).
+pub fn is_hidden() -> bool {
+    HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The main thread's marker. Every caller runs on the app's main thread, where WebKit lives.
 pub fn main_thread() -> MainThreadMarker {

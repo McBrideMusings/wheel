@@ -16,8 +16,9 @@ against it; it holds no design itself.
 3. **A new screen, a new flow or a rearranged layout** runs `redesign` on it, with
    `tools/shots.sh` screenshots of the current app as the style anchor. A comp takes its look
    from `DESIGN.md` (`~/.claude/skills/spike/COMP.md`).
-4. **Build with what the platform and the design system give.** The apps use system materials,
-   controls, type and SF Symbols (`## Direction`): no custom palette, no raw colour. A chat size,
+4. **Build with the design language.** The clients draw Slate (`## Direction`): a view names a role,
+   size or radius from `wheel_gpui_core::design` and an icon by its Lucide name, never a raw colour
+   or an SF Symbol name; a screen still on the Racks tokens names those until it moves. A chat size,
    spacing or style is a `chat.*` setting named in `## Chat`, never a literal in a view. An
    artifact page links `.wheel/wheel.css` (source `daemon/src/wheel.css`) and defines no colours.
 5. **Render every state**: `tools/shots.sh <surface>` (surfaces `window` and `chat`; the script

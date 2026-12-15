@@ -20,6 +20,8 @@ struct AgentPane: View {
     var overview: (() -> Void)?
     @State private var keyboardUp = false
     @State private var tasksOpen = false
+    /// The request whose sheet is open.
+    @State private var requestShown: PermInfo?
     /// The transcript row of the tool call whose sheet is open.
     @State private var toolRow: ToolRowID?
     @AppStorage(ComposerButtons.dictation) private var showsDictation = true
@@ -64,7 +66,11 @@ struct AgentPane: View {
                 Notice(text: notice) { model.dismissNotice(chat) }
                     .padding([.horizontal, .top], 10)
             }
-            if let perm = asking.first {
+            if let perm = asking.first, !perm.isQuestion {
+                PermissionStrip(perm: perm, harness: harness, answer: model.answer) { requestShown = perm }
+                    .padding(.horizontal, Racks.Space.bottomSide)
+                    .padding(.top, Racks.Space.gap)
+            } else if let perm = asking.first {
                 PermissionCard(perm: perm, count: asking.count, answer: model.answer,
                                asker: perm.agent == chat.name ? nil : "\(perm.agent) \(perm.isQuestion ? "asks" : "wants to run")")
                     .padding(.horizontal, Racks.Space.bottomSide)
@@ -113,6 +119,14 @@ struct AgentPane: View {
         .background(Racks.Tone.bgPane.color)
         // The Racks style is dark only (HANDOFF.md §1); the chat's system colours follow it.
         .environment(\.colorScheme, .dark)
+        .sheet(item: $requestShown) { perm in
+            RequestSheet(perm: perm) { perm, choice in
+                model.answer(perm, choice)
+                requestShown = nil
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
         .sheet(isPresented: $tasksOpen) {
             TasksSheet(model: model, chat: chat) { tasksOpen = false }
         }

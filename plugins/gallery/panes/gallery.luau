@@ -202,9 +202,11 @@ local function content_class(data, state)
     return klass("Content", "Static text and images. Apple's guidelines call read-only text a label: SwiftUI Text, AppKit NSTextField.", {
         { "Text", "Text", text_opts },
         { "Icon", "Image(systemName:)", {
-            { "SF Symbol names", icons({ "play.fill", "stop.fill", "xmark", "checkmark.circle.fill", "xmark.circle.fill", "gearshape" }) },
-            { "material names", icons({ "check", "close", "add", "delete", "edit", "home" }) },
-            { "laptopcomputer draws as Wheel's outline on the Mac, beside server.rack", icons({ "laptopcomputer", "server.rack" }) },
+            { "Lucide names: every client draws Wheel's icon set, Lucide, from SVG, the same on the Mac, the phone and Linux", icons({ "git-branch", "terminal", "folder-git-2", "bot", "sparkles", "layers" }) },
+            { "SF Symbol names draw as their Lucide match; a .fill name whose icon is one closed shape draws filled", icons({ "play.fill", "stop.fill", "xmark", "checkmark.circle.fill", "xmark.circle.fill", "gearshape" }) },
+            { "material names draw as their Lucide match too", icons({ "check", "close", "add", "delete", "edit", "home" }) },
+            { "laptopcomputer and server.rack draw as Lucide's laptop and server", icons({ "laptopcomputer", "server.rack" }) },
+            { "an SF Symbol with no Lucide match draws as the platform's symbol: on the Mac and the phone; nothing on Linux", icons({ "figure.walk", "tortoise" }) },
         } },
         { "Image, Video, AudioPlayer", "Image, VideoPlayer", {
             { "each needs a URL", secondary("Image takes url and draws at its own pixel size, as SwiftUI's Image does; with resizable it takes the size it is offered, which scaledToFit, scaledToFill or aspectRatio shape (see Modifiers). VideoPlayer takes url and is as large as the frame it is given. A frame modifier sizes each and clipShape rounds it; the client sets neither.") },

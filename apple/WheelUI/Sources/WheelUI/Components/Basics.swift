@@ -128,6 +128,10 @@ struct PaneImage: View {
             do { data = try await URLSession.shared.data(from: url).0 } catch { failure = error.localizedDescription }
         } else {
             let path = url?.scheme == "file" ? url!.path : raw
+            // `file://<server>/<path>` is a file on another server the app is connected to.
+            let server = url?.scheme == "file" ? url?.host(percentEncoded: false).flatMap { $0.isEmpty ? nil : $0 } : nil
+            let links = server.map { ChatLinkResolver.ofServer($0) } ?? links
+            if server != nil, links == nil { failure = "Not connected to the server that holds \(path)" }
             if let links {
                 let got = await links.fetchImage(path: path, agent: "")
                 data = got.data

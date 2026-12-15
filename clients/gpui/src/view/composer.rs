@@ -254,6 +254,8 @@ impl Client {
     /// Put the keyboard where `wanted_input` says, else on the root.
     pub(super) fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.wanted_input() {
+            // The editor's find box takes the keyboard from the editor and keeps it until it closes.
+            Some(input) if input.read(cx).search_holds_keyboard(window, cx) => {}
             Some(input) => {
                 let handle = input.read(cx).focus_handle(cx);
                 if !handle.is_focused(window) {

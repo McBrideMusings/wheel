@@ -12,6 +12,8 @@ use crate::{
     page_scheme::PageScheme,
     platform::{self, GpuWatch, Image, Slot, WKWebView},
 };
+#[cfg(target_os = "macos")]
+use crate::popup::{self, Popup};
 use block2::{DynBlock, RcBlock};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::{
@@ -144,6 +146,11 @@ pub struct Pages {
     gpu: GpuWatch,
     /// What `inspect` runs for "record"; None where nothing records a page (the phone).
     recorder: Option<Recorder>,
+    /// The windows pages opened with `window.open`, and the id the next one gets.
+    #[cfg(target_os = "macos")]
+    popups: RefCell<Vec<Popup>>,
+    #[cfg(target_os = "macos")]
+    next_popup: Cell<u64>,
 }
 
 pub struct DelegateIvars {
@@ -211,11 +218,9 @@ define_class!(
 
     unsafe impl WKUIDelegate for PageDelegate {
         #[unsafe(method(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
-        fn create_web_view(&self, web: &WKWebView, _configuration: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> *mut WKWebView {
-            if let Some(p) = self.pages() {
-                p.new_window(&self.ivars().pane, web, action);
-            }
-            std::ptr::null_mut()
+        fn create_web_view(&self, web: &WKWebView, configuration: &WKWebViewConfiguration, action: &WKNavigationAction, features: &WKWindowFeatures) -> *mut WKWebView {
+            let popup = self.pages().and_then(|p| p.new_window(&self.ivars().pane, web, configuration, action, features));
+            popup.map_or(std::ptr::null_mut(), Retained::autorelease_return)
         }
     }
 
@@ -417,6 +422,10 @@ impl Pages {
             waiting: RefCell::default(),
             gpu: GpuWatch::default(),
             recorder,
+            #[cfg(target_os = "macos")]
+            popups: RefCell::default(),
+            #[cfg(target_os = "macos")]
+            next_popup: Cell::new(1),
         });
         pages.gpu.start(pages.me.clone());
         pages
@@ -700,6 +709,12 @@ impl Pages {
     }
 
     pub fn close_all(&self) {
+        #[cfg(target_os = "macos")]
+        let ids: Vec<u64> = self.popups.borrow().iter().map(|p| p.id).collect();
+        #[cfg(target_os = "macos")]
+        for id in ids {
+            self.close_popup(id);
+        }
         let panes: Vec<String> = self.pages.borrow().keys().cloned().collect();
         for pane in panes {
             self.close(&pane);
@@ -1056,15 +1071,22 @@ impl Pages {
     /// tabs, so in Wheel it is the pane itself. A page of an artifact's own folder stays in its
     /// pane. A file opens in a browser pane only from a page that is itself a file, so a site's
     /// script cannot steer the pane onto the disk.
-    fn new_window(&self, pane: &str, web: &WKWebView, action: &WKNavigationAction) {
+    fn new_window(&self, pane: &str, web: &WKWebView, configuration: &WKWebViewConfiguration, action: &WKNavigationAction, features: &WKWindowFeatures) -> Option<Retained<WKWebView>> {
         let request = unsafe { action.request() };
         if self.is_embedded(pane) {
             if embedded_allows(request.URL().as_deref()) {
                 unsafe { drop(web.loadRequest(&request)) };
             }
-            return;
+            return None;
         }
-        let Some(target) = request.URL() else { return };
+        // A script's window on the Mac is a popup window; the phone has none and treats it as a link.
+        #[cfg(target_os = "macos")]
+        if self.is_browser(pane) && unsafe { action.navigationType() } != WKNavigationType::LinkActivated {
+            return Some(self.open_popup(pane, configuration, features));
+        }
+        #[cfg(target_os = "ios")]
+        let _ = (configuration, features);
+        let Some(target) = request.URL() else { return None };
         let scheme = target.scheme().map(|s| s.to_string().to_lowercase()).unwrap_or_default();
         if self.is_artifact(pane) {
             let id = self.artifact_id(pane).unwrap_or_default();
@@ -1075,13 +1097,13 @@ impl Pages {
             } else {
                 self.log(format!("web pane {pane} refused a new window on a {scheme}: address"));
             }
-            return;
+            return None;
         }
         if target.isFileURL() {
             let from = unsafe { web.URL() };
             if !from.as_deref().is_some_and(NSURL::isFileURL) {
                 self.log(format!("browser pane {pane} refused a new window on a file from {}", from.as_deref().map_or("?".into(), absolute)));
-                return;
+                return None;
             }
             self.load(pane, &target);
             self.changed(pane);
@@ -1089,6 +1111,49 @@ impl Pages {
             self.link(pane, &target, action);
         } else {
             self.log(format!("browser pane {pane} refused a new window on a {scheme}: address"));
+        }
+        None
+    }
+
+    #[cfg(target_os = "macos")]
+    /// A window for a script's `window.open` in browser pane `pane`: the child view WebKit asked
+    /// for, so the page keeps its opener and a sign-in popup can answer it.
+    fn open_popup(&self, pane: &str, configuration: &WKWebViewConfiguration, features: &WKWindowFeatures) -> Retained<WKWebView> {
+        let id = self.next_popup.get();
+        self.next_popup.set(id + 1);
+        let popup = popup::open(id, self.me.clone(), configuration, features, !crate::is_hidden());
+        self.log(format!("browser pane {pane} opened a popup window {id}"));
+        let view = popup.view();
+        self.popups.borrow_mut().push(popup);
+        view
+    }
+
+    #[cfg(target_os = "macos")]
+    /// Closes popup `id`'s window, which then drops it.
+    pub fn close_popup(&self, id: u64) {
+        let window = self.popups.borrow().iter().find(|p| p.id == id).map(Popup::window);
+        if let Some(window) = window {
+            window.close();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    /// Lets go of popup `id` after its window closed.
+    pub fn drop_popup(&self, id: u64) {
+        let popup = {
+            let mut popups = self.popups.borrow_mut();
+            popups.iter().position(|p| p.id == id).map(|i| popups.remove(i))
+        };
+        if let Some(popup) = popup {
+            popup.release();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    /// Titles popup `id`'s window with the page it finished loading.
+    pub fn popup_titled(&self, id: u64, title: String) {
+        if let Some(p) = self.popups.borrow().iter().find(|p| p.id == id) {
+            popup::set_title(p, &title);
         }
     }
 

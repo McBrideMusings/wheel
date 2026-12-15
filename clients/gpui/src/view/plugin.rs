@@ -15,6 +15,11 @@ pub type PluginHosts = wheel_plugin_view::PluginHosts<super::plugin_embeds::Nati
 pub type PluginHost = wheel_plugin_view::PluginHost<super::plugin_embeds::NativeEmbeds>;
 pub use wheel_plugin_view::host::{Entry, Pick, ScrollTo, fits_shows, takes_focus};
 
+/// The servers this app is connected to, which the client serves itself (docs/plugin-runtime.md, Other servers).
+pub const SERVERS_FEED: &str = "wheel.servers";
+/// The feed and the action that reach this pane's plugin on another of those servers.
+pub const REMOTE: &str = "wheel.remote";
+
 /// The page reaches the Mac client through these: its hosts and caches, the keyboard, and the
 /// AppKit pieces (SF Symbols, native embeds, menus, the colour panel, the share sheet).
 impl wheel_plugin_view::PluginClient for Client {
@@ -251,7 +256,13 @@ impl Client {
     /// pane's script and its view's badge share one forward, which wheeld keys by pane, feed and
     /// params, so whichever lets go first leaves it to the other.
     pub(super) fn release_feed(&self, pane: &str, feed: String, params: Json) {
-        if feed == local_store::FEED {
+        if feed == local_store::FEED || feed == SERVERS_FEED {
+            return;
+        }
+        if feed == REMOTE {
+            if let Some(server) = params.get("server").and_then(Json::as_str) {
+                crate::directory::relay_release(server, &self.reader(pane), &params);
+            }
             return;
         }
         let script_reads = self.plugins.get(pane).is_some_and(|h| h.pane.feeds().iter().any(|(f, p)| *f == feed && same_params(p, &params)));
@@ -320,6 +331,110 @@ impl Client {
         }
     }
 
+    /// Who pane `pane` is to the directory, which reads other servers for it.
+    fn reader(&self, pane: &str) -> crate::directory::Reader {
+        crate::directory::Reader { window: self.window_id.clone(), home: self.server().to_owned(), pane: pane.to_owned() }
+    }
+
+    /// The plugin address of pane `pane`'s own package and entry, which another server checks.
+    fn plugin_address(&self, pane: &str) -> Option<String> {
+        let (plugin, entry) = self.plugins.get(pane)?.runs.0.split_once('/')?;
+        Some(wheel_proto::plugin_address(plugin, entry))
+    }
+
+    /// `wheel.remote {server, feed, params}`: the directory reads `feed` on that server for the pane.
+    fn remote_subscribe(&mut self, pane: &str, asked: Json) {
+        let server = asked.get("server").and_then(Json::as_str).unwrap_or_default().to_owned();
+        let feed = asked.get("feed").and_then(Json::as_str).unwrap_or_default().to_owned();
+        let params = asked.get("params").cloned().unwrap_or(Json::Null);
+        let started = if server.is_empty() || feed.is_empty() {
+            Err(format!("{REMOTE} needs params {{server, feed, params}}"))
+        } else if server == self.server() {
+            Err(format!("{server} is this pane's own server: read {feed} directly"))
+        } else {
+            match self.plugin_address(pane) {
+                Some(address) => crate::directory::relay_subscribe(&server, self.reader(pane), address, feed, params, asked.clone()),
+                None => Err("this pane runs no plugin".to_owned()),
+            }
+        };
+        if let Err(message) = started {
+            self.log(format!("plugin {pane}: {REMOTE} {asked} refused: {message}"));
+            if let Some(host) = self.plugins.get_mut(pane) {
+                host.pane.feed_failed(REMOTE, &asked, &message);
+            }
+        }
+    }
+
+    /// `wheel.remote {server, action, args}`: the directory invokes `action` on that server for the pane.
+    fn remote_action(&mut self, pane: &str, args: &Json) {
+        let server = args.get("server").and_then(Json::as_str).unwrap_or_default();
+        let action = args.get("action").and_then(Json::as_str).unwrap_or_default();
+        let sent = if server.is_empty() || action.is_empty() {
+            Err(format!("{REMOTE} needs args {{server, action, args}}"))
+        } else if server == self.server() {
+            Err(format!("{server} is this pane's own server: invoke {action} directly"))
+        } else {
+            match self.plugin_address(pane) {
+                Some(address) => crate::directory::relay_action(server, self.reader(pane), address, action.to_owned(), args.get("args").cloned().unwrap_or(Json::Null)),
+                None => Err("this pane runs no plugin".to_owned()),
+            }
+        };
+        if let Err(message) = sent {
+            self.log(format!("plugin {pane}: {REMOTE} action {action} on {server} refused: {message}"));
+            if let Some(host) = self.plugins.get_mut(pane) {
+                host.pane.action_failed(REMOTE, &message);
+            }
+        }
+    }
+
+    /// A value or change of a feed the pane reads on another server.
+    pub fn on_remote_feed(&mut self, pane: &str, asked: &Json, value: Option<&Json>, patch: Option<&Json>, stale: bool) {
+        let Some(host) = self.plugins.get_mut(pane).filter(|h| h.pane.feeds().iter().any(|(f, p)| f == REMOTE && same_params(p, asked))) else { return };
+        host.pane.feed_update(REMOTE, asked, value, patch, stale);
+        self.drain_plugin(pane);
+    }
+
+    /// The other server refused a feed the pane reads there.
+    pub fn on_remote_feed_failed(&mut self, pane: &str, asked: &Json, message: &str) {
+        self.log(format!("plugin {pane}: {REMOTE} {asked} failed: {message}"));
+        let Some(host) = self.plugins.get_mut(pane) else { return };
+        host.pane.feed_failed(REMOTE, asked, message);
+        self.drain_plugin(pane);
+    }
+
+    /// The answer to an action the pane invoked on another server.
+    pub fn on_remote_action(&mut self, pane: &str, result: Result<Json, String>) {
+        let Some(host) = self.plugins.get_mut(pane) else { return };
+        match result {
+            Ok(result) => host.pane.action_result(REMOTE, result),
+            Err(message) => host.pane.action_failed(REMOTE, &message),
+        }
+        self.drain_plugin(pane);
+    }
+
+    /// Give each pane here that reads `wheel.servers` the app's list, when it changed since the
+    /// last time; whether it did.
+    pub fn serve_servers(&mut self) -> bool {
+        let readers: Vec<(String, Json)> = self.plugins.iter()
+            .flat_map(|(pane, h)| h.pane.feeds().into_iter().filter(|(f, _)| f == SERVERS_FEED).map(move |(_, p)| (pane.clone(), p)))
+            .collect();
+        if readers.is_empty() {
+            return false;
+        }
+        let value = crate::directory::servers_value(self.server());
+        if self.servers_served.as_ref() == Some(&value) {
+            return false;
+        }
+        self.servers_served = Some(value.clone());
+        for (pane, params) in readers {
+            if let Some(host) = self.plugins.get_mut(&pane) {
+                host.pane.feed_update(SERVERS_FEED, &params, Some(&value), None, false);
+            }
+            self.drain_plugin(&pane);
+        }
+        true
+    }
+
     /// Sends what pane `pane`'s script asked for since the last call: its feed changes, its actions
     /// and the text its buttons copy.
     pub(super) fn drain_plugin(&mut self, pane: &str) {
@@ -339,6 +454,19 @@ impl Client {
                                 self.serve_local_feed(pane, &feed, &params);
                                 continue;
                             }
+                            if feed == SERVERS_FEED {
+                                let value = crate::directory::servers_value(self.server());
+                                if let Some(host) = self.plugins.get_mut(pane) {
+                                    host.pane.feed_update(&feed, &params, Some(&value), None, false);
+                                }
+                                // Every reader here holds this value now, so a change from it is told to all of them.
+                                self.serve_servers();
+                                continue;
+                            }
+                            if feed == REMOTE {
+                                self.remote_subscribe(pane, params);
+                                continue;
+                            }
                             // With no connection nothing is sent: the reconnect subscribes every feed the pane holds.
                             if self.link != Link::Up {
                                 continue;
@@ -351,6 +479,7 @@ impl Client {
                     Effect::Action { name, args } if name == local_store::PUT || name == local_store::DELETE => {
                         self.run_local_action(pane, &name, &args);
                     }
+                    Effect::Action { name, args } if name == REMOTE => self.remote_action(pane, &args),
                     Effect::Action { name, args } => {
                         if self.link == Link::Up {
                             let req = self.req();
@@ -446,7 +575,7 @@ impl Client {
         for pane in panes {
             self.request_plugin_source(&pane);
             let feeds = self.plugins[&pane].pane.feeds();
-            for (feed, params) in feeds.into_iter().filter(|(f, _)| f != local_store::FEED) {
+            for (feed, params) in feeds.into_iter().filter(|(f, _)| f != local_store::FEED && f != SERVERS_FEED && f != REMOTE) {
                 let req = self.req();
                 self.plugins.get_mut(&pane).unwrap().feed_reqs.insert(req, (feed.clone(), params.clone()));
                 self.send(&ClientMsg::FeedSubscribe { req: Some(req), pane: pane.clone(), feed, params });

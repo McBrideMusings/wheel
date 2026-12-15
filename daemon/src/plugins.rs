@@ -15,7 +15,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use wheel_proto::{
-    AgentActionInfo, BackendInfo, BackendState, BackendTransport, PluginInfo, PluginPaneInfo, PluginScope, PluginViewInfo,
+    AgentActionHelp, BackendInfo, BackendState, BackendTransport, PluginHelp, PluginInfo, PluginPaneInfo, PluginScope, PluginViewInfo,
     ServerMsg, ViewInfo,
 };
 
@@ -126,9 +126,6 @@ struct RawManifest {
 struct RawAgent {
     #[serde(default)]
     actions: Vec<String>,
-    /// One text per granted action: when to use it and the shape of its arguments.
-    #[serde(default)]
-    help: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -150,8 +147,8 @@ pub(crate) struct Manifest {
     pub panes: Vec<PluginPaneInfo>,
     pub views: Vec<PluginViewInfo>,
     pub backend: Option<BackendInfo>,
-    /// `[agent] actions` with their `[agent.help]`: the actions, by their own names, any agent pane may invoke.
-    pub agent_actions: Vec<AgentActionInfo>,
+    /// `[agent] actions`: the actions, by their own names, any agent pane may invoke.
+    pub agent_actions: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -169,6 +166,7 @@ struct RawPane {
     reads: Vec<String>,
     #[serde(default)]
     actions: Vec<String>,
+    description: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -326,6 +324,7 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
             script: pane.script,
             reads: pane.reads,
             actions: pane.actions,
+            description: pane.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty()),
         });
     }
     let views = parse_views(raw.view)?;
@@ -342,27 +341,14 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
         }
         (None, false) => None,
     };
-    let (agent_names, mut agent_help) = raw.agent.map(|a| (a.actions, a.help)).unwrap_or_default();
-    if let Some(bad) = agent_names.iter().find(|a| a.is_empty() || a.contains('.')) {
+    let agent_actions = raw.agent.map(|a| a.actions).unwrap_or_default();
+    if let Some(bad) = agent_actions.iter().find(|a| a.is_empty() || a.contains('.')) {
         return Err(format!(
             "{MANIFEST}: [agent] action {bad:?} is not one action name (no plugin prefix, no dot)"
         ));
     }
-    if !agent_names.is_empty() && backend.is_none() {
+    if !agent_actions.is_empty() && backend.is_none() {
         return Err(format!("{MANIFEST}: [agent] actions need a [backend] or a [commands] table"));
-    }
-    let mut agent_actions: Vec<AgentActionInfo> = Vec::new();
-    for name in agent_names {
-        if agent_actions.iter().any(|a| a.name == name) {
-            return Err(format!("{MANIFEST}: [agent] action {name:?} is listed twice"));
-        }
-        match agent_help.remove(&name).filter(|h| !h.trim().is_empty()) {
-            Some(help) => agent_actions.push(AgentActionInfo { name, help }),
-            None => return Err(format!("{MANIFEST}: [agent] action {name:?} has no text under [agent.help]")),
-        }
-    }
-    if let Some(stray) = agent_help.keys().next() {
-        return Err(format!("{MANIFEST}: [agent.help] {stray:?} is not in [agent] actions"));
     }
     Ok(Manifest {
         id: raw.plugin.id,
@@ -531,16 +517,19 @@ pub(crate) fn find_entry(package: &Package, view: bool, id: &str) -> Result<Plug
         script: v.script.clone(),
         reads: v.reads.clone(),
         actions: v.actions.clone(),
+        description: None,
     })
 }
 
-/// What runs a plugin script: a plugin pane, an agent pane (the agent view), or a view of a space
-/// named by its address ([`wheel_proto::view_address`]).
+/// What runs a plugin script: a plugin pane, an agent pane (the agent view), a view of a space
+/// named by its address ([`wheel_proto::view_address`]), or a pane on another server reading this
+/// machine's plugin through a client ([`wheel_proto::plugin_address`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostKind {
     Pane,
     Agent,
     View,
+    Remote,
 }
 
 /// A script host resolved: its space, the space's directory, and the plugin and entry it shows.
@@ -553,9 +542,19 @@ pub(crate) struct Host {
     pub kind: HostKind,
 }
 
-/// The host `pane` names: a pane id, or a view's address. A view's plugin and view are checked
-/// against the manifest when its entry is read.
+/// The host `pane` names: a pane id, a view's address or a plugin address. A view's or a plugin
+/// address's plugin and entry are checked against the manifest when its entry is read. A plugin
+/// address has no space: its plugin resolves among this machine's packages, from the home folder.
 pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
+    if let Some((plugin, entry)) = wheel_proto::parse_plugin_address(pane) {
+        return Ok(Host {
+            space: String::new(),
+            cwd: std::env::var("HOME").unwrap_or_else(|_| "/".into()),
+            plugin: plugin.to_string(),
+            entry: entry.to_string(),
+            kind: HostKind::Remote,
+        });
+    }
     if let Some((space, plugin, view)) = wheel_proto::parse_view_address(pane) {
         let found = spaces.spaces.iter().find(|s| s.id == space).ok_or_else(|| format!("no space {space}"))?;
         return Ok(Host {
@@ -889,19 +888,64 @@ impl AppState {
             .map_or_else(|| PathBuf::from("plugins"), |p| p.join("plugins"))
     }
 
-    /// Every package a space can use, and every `[[external_backend]]` it can read. A package
-    /// whose id an external backend has reports that backend in place of its own `[backend]`; an
-    /// external backend with no package of its id is listed by itself, with its `wheel.toml` as
-    /// its folder and no panes.
-    pub fn plugin_ls(&self, space: Option<&str>, pane: Option<&str>, dir: Option<&str>) -> Result<Vec<PluginInfo>, String> {
-        let cwd = match (dir, space, pane) {
+    /// The project folder a plugin lookup is for: `dir`, else `pane`'s project, else `space`'s.
+    fn plugin_lookup_dir(&self, space: Option<&str>, pane: Option<&str>, dir: Option<&str>) -> Result<Option<String>, String> {
+        Ok(match (dir, space, pane) {
             (Some(dir), _, _) => Some(crate::spaces::project_root(&crate::dirs::expand_home(dir))),
             (None, None, Some(pane)) => Some(self.pane_project(pane)?),
             (None, space, _) => match self.settings_space(space)? {
                 Some((id, cwd)) => Some(self.project_of(&id, pane, cwd)?),
                 None => None,
             },
-        };
+        })
+    }
+
+    /// What an agent needs to use plugin `plugin`: its panes with their descriptions, and each
+    /// action its `[agent] actions` grant with the help its backend sent in `initialize`. A package
+    /// that grants actions has its backend started when it is not running, as `plugin_action`
+    /// starts it.
+    pub async fn plugin_help(
+        &self,
+        plugin: &str,
+        space: Option<String>,
+        pane: Option<String>,
+        dir: Option<String>,
+    ) -> Result<PluginHelp, String> {
+        let state = self.me.upgrade().ok_or("wheeld is stopping")?;
+        let id = plugin.to_string();
+        let (cwd, info) = tokio::task::spawn_blocking(move || {
+            let cwd = state.plugin_lookup_dir(space.as_deref(), pane.as_deref(), dir.as_deref())?;
+            let packages = discover(cwd.as_deref(), &state.machine_plugins());
+            resolve(&packages, &id).map(|p| (cwd, p.info.clone()))
+        })
+        .await
+        .map_err(|e| format!("plugin lookup failed: {e}"))??;
+        let mut said = BTreeMap::new();
+        let mut backend_error = None;
+        if !info.agent_actions.is_empty() {
+            let started = async {
+                let source = self.backend_source(cwd.as_deref(), plugin).await?;
+                self.backends.ensure(self, &source, cwd.as_deref().unwrap_or("")).await
+            };
+            match started.await {
+                Ok(backend) => said = backend.help(),
+                Err(why) => backend_error = Some(why),
+            }
+        }
+        let actions = info
+            .agent_actions
+            .iter()
+            .map(|name| AgentActionHelp { name: name.clone(), help: said.get(name).cloned() })
+            .collect();
+        Ok(PluginHelp { id: info.id, panes: info.panes, actions, backend_error })
+    }
+
+    /// Every package a space can use, and every `[[external_backend]]` it can read. A package
+    /// whose id an external backend has reports that backend in place of its own `[backend]`; an
+    /// external backend with no package of its id is listed by itself, with its `wheel.toml` as
+    /// its folder and no panes.
+    pub fn plugin_ls(&self, space: Option<&str>, pane: Option<&str>, dir: Option<&str>) -> Result<Vec<PluginInfo>, String> {
+        let cwd = self.plugin_lookup_dir(space, pane, dir)?;
         let externals = crate::external_backends::resolve(&self.machine_file, cwd.as_deref());
         let mut out: Vec<PluginInfo> = discover(cwd.as_deref(), &self.machine_plugins())
             .into_iter()
@@ -1367,22 +1411,13 @@ actions = ["go"]
     #[test]
     fn agent_actions_are_read_and_checked() {
         let base = "[plugin]\nid=\"x\"\nversion=\"1\"\n[backend]\ncommand=\"b\"\n";
-        let m = parse_manifest(&format!("{base}[agent]\nactions=[\"post\"]\n[agent.help]\npost=\"Post a note. Args: {{text}}\"\n")).unwrap();
-        assert_eq!(m.agent_actions, vec![AgentActionInfo { name: "post".into(), help: "Post a note. Args: {text}".into() }]);
+        let m = parse_manifest(&format!("{base}[agent]\nactions=[\"post\"]\n")).unwrap();
+        assert_eq!(m.agent_actions, vec!["post".to_string()]);
         assert!(parse_manifest(base).unwrap().agent_actions.is_empty());
-        let help = "[agent.help]\npost=\"p\"\n";
-        let dotted = parse_manifest(&format!("{base}[agent]\nactions=[\"x.post\"]\n{help}")).unwrap_err();
+        let dotted = parse_manifest(&format!("{base}[agent]\nactions=[\"x.post\"]\n")).unwrap_err();
         assert!(dotted.contains("not one action name"), "{dotted}");
-        assert!(parse_manifest(&format!("{base}[agent]\nactoins=[\"post\"]\n{help}")).is_err(), "unknown key");
-        let unhelped = parse_manifest(&format!("{base}[agent]\nactions=[\"post\"]\n")).unwrap_err();
-        assert!(unhelped.contains("no text under [agent.help]"), "{unhelped}");
-        let blank = parse_manifest(&format!("{base}[agent]\nactions=[\"post\"]\n[agent.help]\npost=\" \"\n")).unwrap_err();
-        assert!(blank.contains("no text under [agent.help]"), "{blank}");
-        let twice = parse_manifest(&format!("{base}[agent]\nactions=[\"post\",\"post\"]\n{help}")).unwrap_err();
-        assert!(twice.contains("listed twice"), "{twice}");
-        let stray = parse_manifest(&format!("{base}[agent]\nactions=[\"post\"]\n[agent.help]\npost=\"p\"\npsot=\"q\"\n")).unwrap_err();
-        assert!(stray.contains("not in [agent] actions"), "{stray}");
-        let no_backend = parse_manifest("[plugin]\nid=\"x\"\nversion=\"1\"\n[agent]\nactions=[\"post\"]\n[agent.help]\npost=\"p\"\n").unwrap_err();
+        assert!(parse_manifest(&format!("{base}[agent]\nactoins=[\"post\"]\n")).is_err(), "unknown key");
+        let no_backend = parse_manifest("[plugin]\nid=\"x\"\nversion=\"1\"\n[agent]\nactions=[\"post\"]\n").unwrap_err();
         assert!(no_backend.contains("need a [backend]"), "{no_backend}");
     }
 
@@ -1396,6 +1431,16 @@ actions = ["go"]
         }
         let ok = "[plugin]\nid=\"x\"\nversion=\"1\"\n[[pane]]\nid=\"p\"\ntitle=\"P\"\nscript=\"ui/main.luau\"\n";
         assert!(parse_manifest(ok).is_ok());
+    }
+
+    #[test]
+    fn a_pane_description_is_read_and_a_blank_one_is_none() {
+        let head = "[plugin]\nid=\"x\"\nversion=\"1\"\n";
+        let pane = |extra: &str| format!("{head}[[pane]]\nid=\"p\"\ntitle=\"P\"\nscript=\"p.luau\"\n{extra}");
+        let m = parse_manifest(&pane("description=\" Shows a picture. \"\n")).unwrap();
+        assert_eq!(m.panes[0].description.as_deref(), Some("Shows a picture."));
+        assert_eq!(parse_manifest(&pane("description=\" \"\n")).unwrap().panes[0].description, None);
+        assert_eq!(parse_manifest(&pane("")).unwrap().panes[0].description, None);
     }
 
     #[test]

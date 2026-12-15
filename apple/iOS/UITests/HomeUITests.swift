@@ -50,7 +50,8 @@ final class HomeUITests: XCTestCase {
         // Search narrows every session's spaces.
         app.buttons["home search"].tap()
         let field = app.textFields["home search field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        if !field.waitForExistence(timeout: 5) { print("HIERARCHY " + app.debugDescription) }
+        XCTAssertTrue(field.exists)
         field.tap()
         field.typeText("alp")
         XCTAssertTrue(waitUntil { !rows[0].exists && !rows[2].exists && rows[1].exists }, "only alpha matches 'alp'")
@@ -61,22 +62,56 @@ final class HomeUITests: XCTestCase {
         // A row opens the space: one header on the page, nothing above it; back returns home.
         rows[1].tap()
         XCTAssertTrue(waitUntil { self.app.pageTitle.label.contains("alpha") }, "the page names alpha, has '\(app.pageTitle.label)'")
-        XCTAssertFalse(app.buttons["home agents"].exists, "home gave way to the space")
+        XCTAssertFalse(app.buttons["home agents"].isHittable, "home gave way to the space")
         XCTAssertLessThan(app.pageBack.frame.minY, 80, "the page's own header is the top row")
         shot("space")
         sync("opened")
         app.pageBack.tap()
-        XCTAssertTrue(eye.waitForExistence(timeout: 5), "back goes home")
+        XCTAssertTrue(waitUntil { eye.isHittable }, "back goes home")
 
-        // The eye lists the agents; Allow answers one from its tile.
+        // The eye switches home to the machine's agents; a needs-you row's request button opens the request, where Allow answers it.
         eye.tap()
-        let allow = app.buttons["tile allow"].firstMatch
-        XCTAssertTrue(allow.waitForExistence(timeout: 10), "the agents sheet shows a waiting request")
-        let chess = any("agents list").staticTexts.matching(NSPredicate(format: "label CONTAINS 'chess'")).firstMatch
-        XCTAssertTrue(chess.waitForExistence(timeout: 5), "the eye lists chess's agent, in a session the phone is not showing")
+        let request = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'request '")).firstMatch
+        XCTAssertTrue(request.waitForExistence(timeout: 10), "the agent view shows a needs-you row's request button")
+        XCTAssertTrue(app.staticTexts["Needs you"].exists, "the agents are grouped, Needs you first")
+        let chess = app.staticTexts.matching(NSPredicate(format: "label == 'chess'")).firstMatch
+        XCTAssertTrue(chess.waitForExistence(timeout: 5), "the agent view lists chess's agent, in a session the phone is not showing")
         shot("agents")
+        request.tap()
+        let allow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "the request opens with its answers")
+        shot("request")
         allow.tap()
         sync("allowed")
+    }
+
+    /// Home keeps its place when a space opens and back returns (wheel-j91c1.1): scrolled until the first rows are off screen,
+    /// a row's tap and the page's back, then the same row sits where it was. Script: `ios-home-scroll.sh`.
+    func testHomeKeepsScroll() throws {
+        let pair = try XCTUnwrap(env["WHEEL_PAIR_JSON"], "WHEEL_PAIR_JSON")
+        app = .paired(pair)
+        app.launch()
+        allowNotifications()
+
+        let first = app.buttons["space sp01"]
+        XCTAssertTrue(first.waitForExistence(timeout: 40), "home lists sp01 once paired")
+        let list = any("home")
+        for _ in 0..<4 where first.isHittable { list.swipeUp() }
+        XCTAssertFalse(first.isHittable, "scrolled until sp01 is off screen")
+        let target = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'space sp' AND identifier != 'space sp01'")).allElementsBoundByIndex.first { $0.isHittable }
+        let row = try XCTUnwrap(target, "a row is on screen after scrolling")
+        let id = row.identifier
+        let before = row.frame.minY
+        shot("scroll-before")
+        row.tap()
+        XCTAssertTrue(waitUntil { self.app.pageBack.exists }, "the space opened under its own header")
+        app.pageBack.tap()
+        let back = app.buttons[id]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "back goes home and lists \(id)")
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(back.frame.minY, before, accuracy: 4, "\(id) is where it was")
+        XCTAssertFalse(first.isHittable, "sp01 is still off screen")
+        shot("scroll-after")
     }
 
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }

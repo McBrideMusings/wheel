@@ -31,6 +31,7 @@ fn main() -> Result<()> {
             other => bail!("unknown argument {other}; usage: wheel-gpui [--url URL] [--token-file PATH] [--space ID] [--hidden]"),
         }
     }
+    wheel_gpui::appkit::set_hidden(hidden);
     // The bundled wheeld only when neither `--url` nor `WHEEL_URL` names another daemon: a window
     // over another daemon never registers or restarts this bundle's launch agent.
     let service = (url.is_none() && std::env::var_os("WHEEL_URL").is_none()).then(wheel_gpui::server::Service::bundled).flatten();
