@@ -131,6 +131,7 @@ struct RawAgent {
 #[derive(serde::Deserialize)]
 struct RawBackend {
     command: String,
+    connect: Option<String>,
     transport: Option<String>,
     restart: Option<String>,
     #[serde(default)]
@@ -266,8 +267,17 @@ fn parse_backend(raw: RawBackend) -> Result<BackendInfo, String> {
             ))
         }
     };
+    let attach = match raw.connect.as_deref().map(str::trim) {
+        None => None,
+        Some(connect) => {
+            crate::external_backends::parse_unix_connect(connect)
+                .map_err(|why| format!("{MANIFEST}: [backend] {why}"))?;
+            Some(connect.to_string())
+        }
+    };
     Ok(BackendInfo {
         command: raw.command,
+        attach,
         transport,
         restart,
         watch: raw.watch,
@@ -1358,6 +1368,26 @@ actions = ["go"]
         .unwrap();
         assert!(m.panes[0].reads.is_empty() && m.panes[0].actions.is_empty());
         assert!(m.backend.is_none());
+    }
+
+    #[test]
+    fn a_backend_connect_is_one_absolute_unix_socket_or_refused_with_why() {
+        let manifest = |c: &str| {
+            format!("[plugin]\nid=\"x\"\nversion=\"1\"\n[backend]\ncommand=\"run\"\nconnect=\"{c}\"\n")
+        };
+        let ok = parse_manifest(&manifest("unix:///run/x.sock")).unwrap().backend.unwrap();
+        assert_eq!(ok.attach.as_deref(), Some("unix:///run/x.sock"));
+        for (bad, why) in [
+            ("unix://rel.sock", "absolute path"),
+            ("ws://h:1/", "not a unix socket"),
+            ("http://h/", "neither"),
+            ("", "no connect"),
+        ] {
+            let err = parse_manifest(&manifest(bad)).unwrap_err();
+            assert!(err.contains("[backend]") && err.contains(why), "{bad}: {err}");
+        }
+        let none = parse_manifest("[plugin]\nid=\"x\"\nversion=\"1\"\n[backend]\ncommand=\"run\"\n");
+        assert_eq!(none.unwrap().backend.unwrap().attach, None);
     }
 
     #[test]
