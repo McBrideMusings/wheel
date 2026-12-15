@@ -1,5 +1,8 @@
 import WheelKit
 import SwiftUI
+#if os(iOS)
+import GameController
+#endif
 
 // A component's optional `modifiers` property is a list of SwiftUI modifiers applied in order, each named as SwiftUI names it
 // and taking SwiftUI's own arguments:
@@ -117,17 +120,6 @@ private func length(_ v: JSONValue?) -> CGFloat? {
     return v?.numberValue.map { CGFloat($0) }
 }
 
-private func alignment(_ name: String?) -> Alignment {
-    switch name {
-    case "leading": return .leading
-    case "trailing": return .trailing
-    case "top": return .top
-    case "bottom": return .bottom
-    case "center": return .center
-    default: return .leading
-    }
-}
-
 /// The animation an `animation` modifier names: a curve (easeInOut when absent) over `duration` seconds (SwiftUI's 0.35 when
 /// absent), started `delay` seconds after the change; nil for a curve SwiftUI does not name.
 func paneAnimation(_ arg: JSONValue) -> Animation? {
@@ -174,7 +166,7 @@ struct PaneRelativeFrame {
         self.count = count
         self.span = min(span ?? 1, count ?? 1)
         self.spacing = spacing
-        self.alignment = WheelUI.alignment(d["alignment"]?.stringValue ?? "center")
+        self.alignment = paneAlignment(d["alignment"]?.stringValue ?? "center")
     }
 }
 
@@ -362,8 +354,8 @@ struct PaneModifiers: ViewModifier {
             if let d = arg.dictionaryValue {
                 return AnyView(v.frame(minWidth: length(d["minWidth"]), idealWidth: length(d["idealWidth"]), maxWidth: length(d["maxWidth"]),
                                        minHeight: length(d["minHeight"]), idealHeight: length(d["idealHeight"]), maxHeight: length(d["maxHeight"]),
-                                       alignment: alignment(d["alignment"]?.stringValue))
-                    .frame(width: length(d["width"]), height: length(d["height"]), alignment: alignment(d["alignment"]?.stringValue)))
+                                       alignment: paneAlignment(d["alignment"]?.stringValue))
+                    .frame(width: length(d["width"]), height: length(d["height"]), alignment: paneAlignment(d["alignment"]?.stringValue)))
             }
         case "containerRelativeFrame":
             if let r = PaneRelativeFrame(arg) {
@@ -378,11 +370,16 @@ struct PaneModifiers: ViewModifier {
                 return AnyView(v.overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(c)))
             }
         case "clipShape":
-            if let r = arg.dictionaryValue?["cornerRadius"]?.numberValue { return AnyView(v.clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))) }
+            // SwiftUI clips drawing only: the same shape bounds touches, so a clipped-off part takes none.
+            if let r = arg.dictionaryValue?["cornerRadius"]?.numberValue {
+                let shape = RoundedRectangle(cornerRadius: r, style: .continuous)
+                return AnyView(v.clipShape(shape).contentShape(shape))
+            }
             let corners = ["topLeadingRadius", "bottomLeadingRadius", "bottomTrailingRadius", "topTrailingRadius"].map { arg.dictionaryValue?[$0]?.numberValue }
             if corners.contains(where: { $0 != nil }) {
                 let r = corners.map { $0 ?? 0 }
-                return AnyView(v.clipShape(UnevenRoundedRectangle(topLeadingRadius: r[0], bottomLeadingRadius: r[1], bottomTrailingRadius: r[2], topTrailingRadius: r[3], style: .continuous)))
+                let shape = UnevenRoundedRectangle(topLeadingRadius: r[0], bottomLeadingRadius: r[1], bottomTrailingRadius: r[2], topTrailingRadius: r[3], style: .continuous)
+                return AnyView(v.clipShape(shape).contentShape(shape))
             }
         case "disabled": if arg.boolValue == true { return AnyView(v.disabled(true)) } else { return v }
         case "opacity": if let n = arg.numberValue { return AnyView(v.opacity(n)) }
@@ -701,6 +698,16 @@ struct PaneFocus: ViewModifier {
     let list: [JSONValue]
     @FocusState private var isFocused: Bool
 
+    /// Keys come from a hardware keyboard only, and an iPhone view that takes focus without one raises the on-screen
+    /// keyboard over a long-press menu.
+    private var hasHardwareKeyboard: Bool {
+        #if os(iOS)
+        GCKeyboard.coalesced != nil
+        #else
+        true
+        #endif
+    }
+
     private var focusable: Bool {
         list.contains { $0.dictionaryValue?["focusable"]?.boolValue == true }
     }
@@ -716,7 +723,7 @@ struct PaneFocus: ViewModifier {
 
     func body(content: Content) -> some View {
         let (value, keyPath) = binding
-        let on = focusable
+        let on = focusable && hasHardwareKeyboard
         Group {
             if on { content.focusable() } else { content }
         }
