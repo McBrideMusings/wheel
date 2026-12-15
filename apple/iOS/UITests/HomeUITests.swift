@@ -50,7 +50,8 @@ final class HomeUITests: XCTestCase {
         // Search narrows every session's spaces.
         app.buttons["home search"].tap()
         let field = app.textFields["home search field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        if !field.waitForExistence(timeout: 5) { print("HIERARCHY " + app.debugDescription) }
+        XCTAssertTrue(field.exists)
         field.tap()
         field.typeText("alp")
         XCTAssertTrue(waitUntil { !rows[0].exists && !rows[2].exists && rows[1].exists }, "only alpha matches 'alp'")
@@ -61,20 +62,25 @@ final class HomeUITests: XCTestCase {
         // A row opens the space: one header on the page, nothing above it; back returns home.
         rows[1].tap()
         XCTAssertTrue(waitUntil { self.app.pageTitle.label.contains("alpha") }, "the page names alpha, has '\(app.pageTitle.label)'")
-        XCTAssertFalse(app.buttons["home agents"].exists, "home gave way to the space")
+        XCTAssertFalse(app.buttons["home agents"].isHittable, "home gave way to the space")
         XCTAssertLessThan(app.pageBack.frame.minY, 80, "the page's own header is the top row")
         shot("space")
         sync("opened")
         app.pageBack.tap()
-        XCTAssertTrue(eye.waitForExistence(timeout: 5), "back goes home")
+        XCTAssertTrue(waitUntil { eye.isHittable }, "back goes home")
 
-        // The eye lists the agents; Allow answers one from its tile.
+        // The eye switches home to the machine's agents; a needs-you row's request button opens the request, where Allow answers it.
         eye.tap()
-        let allow = app.buttons["tile allow"].firstMatch
-        XCTAssertTrue(allow.waitForExistence(timeout: 10), "the agents sheet shows a waiting request")
-        let chess = any("agents list").staticTexts.matching(NSPredicate(format: "label CONTAINS 'chess'")).firstMatch
-        XCTAssertTrue(chess.waitForExistence(timeout: 5), "the eye lists chess's agent, in a session the phone is not showing")
+        let request = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'request '")).firstMatch
+        XCTAssertTrue(request.waitForExistence(timeout: 10), "the agent view shows a needs-you row's request button")
+        XCTAssertTrue(app.staticTexts["Needs you"].exists, "the agents are grouped, Needs you first")
+        let chess = app.staticTexts.matching(NSPredicate(format: "label == 'chess'")).firstMatch
+        XCTAssertTrue(chess.waitForExistence(timeout: 5), "the agent view lists chess's agent, in a session the phone is not showing")
         shot("agents")
+        request.tap()
+        let allow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "the request opens with its answers")
+        shot("request")
         allow.tap()
         sync("allowed")
     }

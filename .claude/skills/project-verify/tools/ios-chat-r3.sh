@@ -49,7 +49,7 @@ if step stopped; then
 fi
 if step allowed; then
   eq "no request waits" "$(w perm list | jq length)" 0
-  check "phone.log has the card's request" plog "permission card "
+  check "phone.log has the strip's request" plog "permission strip "
   ack allowed
 fi
 if step done; then

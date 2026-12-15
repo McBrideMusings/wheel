@@ -1009,6 +1009,17 @@ public enum TitleSide: String, Sendable, Equatable, Decodable {
 /// One title-row button after the machine's and the project's `[[title.button]]` entries are merged
 /// by id (ADR-0037). `hidden` removes the built-in button of that id; `icon`, `tip`, `tint`, `badge`
 /// and `enabled` are what the entry set, over which its `state` command's last output.
+/// One plugin `[[view]]` a space offers (ADR-0064): a full-window page run as a pane script. `address` stands in for a
+/// pane id in `plugin_source`, `feed_subscribe` and `plugin_action`.
+public struct ViewInfo: Sendable, Equatable, Decodable, Identifiable {
+    public let plugin: String
+    public let id: String
+    public let title: String
+    public let icon: String
+    public let badge: String?
+    public let address: String
+}
+
 public struct TitleButtonInfo: Sendable, Equatable, Decodable, Identifiable {
     public let id: String
     public let side: TitleSide
@@ -1142,16 +1153,19 @@ public struct HostAccess: Sendable, Equatable, Decodable {
     public var id: String?
     public var name: String?
     public var color: String?
+    /// The icon of the host's mark (`laptop`, `rack`, ...); nil for the platform's own glyph.
+    public var icon: String?
     public var platform: String?
     public var folders: [FolderAccess]
 
     public init(exe: String, source: String? = nil, id: String? = nil, name: String? = nil, color: String? = nil,
-                platform: String? = nil, folders: [FolderAccess]) {
+                icon: String? = nil, platform: String? = nil, folders: [FolderAccess]) {
         self.exe = exe
         self.source = source
         self.id = id
         self.name = name
         self.color = color
+        self.icon = icon
         self.platform = platform
         self.folders = folders
     }
@@ -1162,12 +1176,16 @@ public struct HostAccess: Sendable, Equatable, Decodable {
     public func renamed(by list: [SettingInfo], seen: [String: String]?) -> (host: HostAccess, seen: [String: String]) {
         var now = seen ?? [:]
         var host = self
-        for key in ["server.name", "server.color"] {
+        for key in ["server.name", "server.color", "server.icon"] {
             guard let value = list.first(where: { $0.key == key })?.value else { continue }
             now[key] = value
             guard let before = seen?[key], before != value else { continue }
             let taken: String? = value.isEmpty ? nil : value
-            if key == "server.name" { host.name = taken } else { host.color = taken }
+            switch key {
+            case "server.name": host.name = taken
+            case "server.color": host.color = taken
+            default: host.icon = taken
+            }
         }
         return (host, now)
     }
@@ -1373,7 +1391,7 @@ public struct RecentDir: Decodable, Sendable, Equatable {
 public enum ServerMsg: Sendable {
     case status(req: UInt64?, version: String, logPath: String, uptimeSecs: UInt64, terms: [TermInfo], perms: [PermInfo],
                 spaces: [SpaceInfo], agents: [AgentInfo], shellIntegration: String?, loginPath: LoginPath?,
-                logs: LogShipping?, host: HostAccess?, offer: ServerOffer, sessions: [SessionInfo])
+                logs: LogShipping?, host: HostAccess?, offer: ServerOffer, sessions: [SessionInfo], views: [String: [ViewInfo]])
     case termOpened(req: UInt64?, id: String, pid: UInt32?)
     case agentQueued(req: UInt64, agent: String, turn: UInt64)
     /// `agent_send` to a terminal pane's agent was pasted into its composer and submitted.
@@ -1509,6 +1527,8 @@ public enum ServerMsg: Sendable {
     case titleButtons(req: UInt64, space: String, buttons: [TitleButtonInfo])
     /// A space's title-row buttons changed: its files did, or a state command printed something new.
     case titleButtonsChanged(space: String, buttons: [TitleButtonInfo])
+    /// The plugin views `space` offers changed (ADR-0064).
+    case viewsChanged(space: String, views: [ViewInfo])
     /// The fixed brief and the guidance files, the one for every agent first, in reply to `guidanceLs`.
     case guidance(req: UInt64, brief: String, given: String, files: [GuidanceFile])
     /// The path `guidancePath` made.
@@ -1553,7 +1573,7 @@ public enum ServerMsg: Sendable {
 
 extension ServerMsg: Decodable {
     private enum K: String, CodingKey {
-        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins
+        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins, views
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -1574,7 +1594,8 @@ extension ServerMsg: Decodable {
                                               protocolVersion: try c.decodeIfPresent(UInt32.self, forKey: .`protocol`) ?? 1,
                                               ops: Set(try c.decodeIfPresent([String].self, forKey: .ops) ?? []),
                                               quietOps: Set(try c.decodeIfPresent([String].self, forKey: .quiet_ops) ?? [])),
-                           sessions: try c.decodeIfPresent([SessionInfo].self, forKey: .sessions) ?? [])
+                           sessions: try c.decodeIfPresent([SessionInfo].self, forKey: .sessions) ?? [],
+                           views: try c.decodeIfPresent([String: [ViewInfo]].self, forKey: .views) ?? [:])
         case "term_opened": self = .termOpened(req: req, id: try c.decode(String.self, forKey: .id), pid: try c.decodeIfPresent(UInt32.self, forKey: .pid))
         case "agent_queued":
             self = .agentQueued(req: try c.decode(UInt64.self, forKey: .req), agent: try c.decode(String.self, forKey: .agent),
@@ -1642,6 +1663,7 @@ extension ServerMsg: Decodable {
                                         events: try c.decodeIfPresent([StampedEvent].self, forKey: .events) ?? [])
         case "usage": self = .usage(req: try c.decode(UInt64.self, forKey: .req), board: try c.decode(UsageBoard.self, forKey: .board))
         case "title_buttons": self = .titleButtons(req: try c.decode(UInt64.self, forKey: .req), space: try c.decode(String.self, forKey: .space), buttons: try c.decode([TitleButtonInfo].self, forKey: .buttons))
+        case "views_changed": self = .viewsChanged(space: try c.decode(String.self, forKey: .space), views: try c.decode([ViewInfo].self, forKey: .views))
         case "title_buttons_changed": self = .titleButtonsChanged(space: try c.decode(String.self, forKey: .space), buttons: try c.decode([TitleButtonInfo].self, forKey: .buttons))
         case "usage_changed": self = .usageChanged(board: try c.decode(UsageBoard.self, forKey: .board))
         case "task_output": self = .taskOutput(req: try c.decode(UInt64.self, forKey: .req), text: try c.decode(String.self, forKey: .text), truncated: try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false)

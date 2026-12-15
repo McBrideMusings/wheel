@@ -35,10 +35,10 @@ impl<N> std::ops::Deref for PluginHosts<N> {
 
 
 impl<N> PluginHost<N> {
-    /// The script has its source and ran, and every feed it subscribed to has answered: what it
-    /// draws now is what it shows, until its data changes.
+    /// The script has its source and ran, and every feed it reads has a value, relayed ones too:
+    /// what it draws now is what it shows, until its data changes.
     pub fn settled(&self) -> bool {
-        self.source_req.is_none() && self.feed_reqs.is_empty() && (self.pane.running() || self.pane.error().is_some())
+        self.source_req.is_none() && self.feed_reqs.is_empty() && !self.pane.awaiting() && (self.pane.running() || self.pane.error().is_some())
     }
 }
 

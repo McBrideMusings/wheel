@@ -76,8 +76,10 @@ fn a_feed_read_subscribes_and_shows_value_then_patch() {
     assert_eq!(pane.error(), None);
     assert_eq!(calls.sub, ["x.y"]);
     assert_eq!(first(&pane).as_deref(), Some("a nil"));
+    assert!(pane.awaiting());
     pane.feed_update("x.y", &json!({}), Some(&json!({"n": 1})), None, false);
     assert_eq!(first(&pane).as_deref(), Some("a 1"));
+    assert!(!pane.awaiting());
     pane.feed_update("x.y", &json!({}), None, Some(&json!([{"op": "replace", "path": "/n", "value": 7}])), false);
     assert_eq!(first(&pane).as_deref(), Some("a 7"));
     assert_eq!(pane.error(), None);
