@@ -586,7 +586,7 @@ impl<C: PluginClient> Draw<'_, C> {
         let mut l = if horizontal { l.overflow_x_scroll() } else { l.overflow_y_scroll() };
         // A scrolling row proposes no width, as SwiftUI's horizontal ScrollView: each part keeps its own and the row scrolls.
         for k in self.kids(parts) {
-            l = l.child(div().flex_none().child(self.node(k, Env { in_row: horizontal, ..inner }, cx)));
+            l = l.child(div().flex().flex_none().child(self.node(k, Env { in_row: horizontal, ..inner }, cx)));
         }
         // The next draw scrolls only when `scrollTo` changes, and keeps what the person scrolled.
         self.host.scrolled.borrow_mut().insert(n.id.clone(), (handle, target));

@@ -362,8 +362,11 @@ local function layout_class()
             { "horizontal, wider than the pane: each part keeps its own width and the List scrolls sideways", put("List", (function()
                 local cells = {}
                 for i = 1, 12 do
-                    cells[i] = col({ txt("cell " .. i), txt("a card 160 pt wide whose text wraps onto a second line", "caption") },
-                        { key = "cell" .. i, align = "start", spacing = 2, modifiers = { { padding = 6 }, { frame = { width = 160, alignment = "topLeading" } }, { background = "controlBackground" } } })
+                    -- A thumbnail strip's cell: a borderless Button around an outlined ZStack around a framed card.
+                    local card = col({ txt("cell " .. i), txt("a card 160 pt wide whose text wraps onto a second line", "caption") },
+                        { align = "start", spacing = 2, modifiers = { { padding = 6 }, { frame = { width = 160, alignment = "topLeading" } } } })
+                    cells[i] = put("Button", nil, { key = "cell" .. i, variant = "borderless", action = { type = "noop" },
+                        child = put("ZStack", { card }, { modifiers = { { overlay = { stroke = "separator", cornerRadius = 8, lineWidth = 1 } } } }) })
                 end
                 return cells
             end)(), { direction = "horizontal", spacing = 6 }) },
