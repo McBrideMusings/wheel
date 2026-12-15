@@ -292,14 +292,14 @@ public final class DaemonClient {
                                 self.unanswered[id] = nil
                                 self.askedAt[id] = nil
                             }
-                            if case let .status(req, _, _, _, _, _, _, _, _, _, _, _, offer, _) = msg {
+                            if case let .status(req, _, _, _, _, _, _, _, _, _, _, _, offer, _, _) = msg {
                                 if let mismatch = offer.mismatch {
                                     self.fail(gen, mismatch)
                                     return
                                 }
                                 if self.connection == .connected || req == probe { self.offer = offer }
                             }
-                            if self.connection != .connected, case let .status(req, _, _, _, _, _, _, _, _, _, _, _, _, _) = msg, req == probe {
+                            if self.connection != .connected, case let .status(req, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = msg, req == probe {
                                 self.connection = .connected
                                 self.refusals = 0
                                 self.log?("connected to \(self.endpoint.url.absoluteString)")

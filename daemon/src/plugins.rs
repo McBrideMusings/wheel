@@ -531,13 +531,15 @@ pub(crate) fn find_entry(package: &Package, view: bool, id: &str) -> Result<Plug
     })
 }
 
-/// What runs a plugin script: a plugin pane, an agent pane (the agent view), or a view of a space
-/// named by its address ([`wheel_proto::view_address`]).
+/// What runs a plugin script: a plugin pane, an agent pane (the agent view), a view of a space
+/// named by its address ([`wheel_proto::view_address`]), or a pane on another server reading this
+/// machine's plugin through a client ([`wheel_proto::plugin_address`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostKind {
     Pane,
     Agent,
     View,
+    Remote,
 }
 
 /// A script host resolved: its space, the space's directory, and the plugin and entry it shows.
@@ -550,9 +552,19 @@ pub(crate) struct Host {
     pub kind: HostKind,
 }
 
-/// The host `pane` names: a pane id, or a view's address. A view's plugin and view are checked
-/// against the manifest when its entry is read.
+/// The host `pane` names: a pane id, a view's address or a plugin address. A view's or a plugin
+/// address's plugin and entry are checked against the manifest when its entry is read. A plugin
+/// address has no space: its plugin resolves among this machine's packages, from the home folder.
 pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
+    if let Some((plugin, entry)) = wheel_proto::parse_plugin_address(pane) {
+        return Ok(Host {
+            space: String::new(),
+            cwd: std::env::var("HOME").unwrap_or_else(|_| "/".into()),
+            plugin: plugin.to_string(),
+            entry: entry.to_string(),
+            kind: HostKind::Remote,
+        });
+    }
     if let Some((space, plugin, view)) = wheel_proto::parse_view_address(pane) {
         let found = spaces.spaces.iter().find(|s| s.id == space).ok_or_else(|| format!("no space {space}"))?;
         return Ok(Host {

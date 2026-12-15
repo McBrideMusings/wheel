@@ -64,6 +64,9 @@ final class PhoneModel {
     @ObservationIgnored var onLayout: (() -> Void)?
     /// The sessions wheeld holds, in order, each naming its spaces (ADR-0021).
     private(set) var sessions: [SessionInfo] = []
+    /// Each space's plugin views by space id (ADR-0064), and the running page of each view by its address.
+    private(set) var views: [String: [ViewInfo]] = [:]
+    private(set) var viewLinks: [String: PluginPaneLink] = [:]
     /// The session and space this phone shows. The daemon keeps no view (ADR-0022): switching here
     /// draws from the layout already held, moves no other client, and the phone reports it with `view`.
     private(set) var view = SessionView()
@@ -165,6 +168,11 @@ final class PhoneModel {
     private(set) var browsers: [String: PhoneBrowser] = [:]
     /// The script, state and feeds of each plugin pane in the layout (ADR-0041), kept across swipes and layout changes.
     private(set) var pluginPanes: [String: PluginPaneLink] = [:]
+    /// What plugin panes on this phone's other servers read of this one (docs/plugin-runtime.md, Other servers).
+    @ObservationIgnored private(set) lazy var remoteRelay = PluginRemoteRelay(
+        name: { [weak self] in self?.serverName ?? "the server" },
+        send: { [weak self] in self?.client?.send($0) },
+        nextReq: { [weak self] in self?.client?.req() ?? 0 })
     /// Each Files pane in the layout: its listings and open file (ADR-0068).
     private(set) var filesPanes: [String: FilesPaneModel] = [:]
     /// What `phone.log` last said about each plugin pane, so a line is written only when it changes.
@@ -652,7 +660,12 @@ final class PhoneModel {
                     earlier = [:]
                 }
             }
-            if wasConnected, state != .connected { for link in pluginPanes.values { link.dropped() } }
+            if wasConnected, state != .connected {
+                for link in pluginPanes.values { link.dropped() }
+                for link in viewLinks.values { link.dropped() }
+                remoteRelay.dropped()
+            }
+            if wasConnected != (state == .connected) { ServerList.shared.serversChanged() }
             if state != .connected {
                 links.forget()
                 forgetListingRequests()
@@ -738,6 +751,7 @@ final class PhoneModel {
                 UserDefaults.standard.set(last, forKey: Self.hostKey(saved))
             }
             Log.info("server \(host.name ?? "unnamed") id \(host.id ?? "none") colour \(host.color ?? "none") platform \(host.platform ?? "none")")
+            ServerList.shared.serversChanged()
         }
     }
 
@@ -774,11 +788,13 @@ final class PhoneModel {
 
     private func handle(_ msg: ServerMsg) {
         if links.received(msg) { return }
+        if remoteRelay.handle(msg) { return }
         if pluginPanes.values.contains(where: { $0.handle(msg) }) { return }
+        if viewLinks.values.contains(where: { $0.handle(msg) }) { return }
         if artifactEmbeds?.handle(msg) == true { return }
         if pageFeed.handle(msg) { return }
         switch msg {
-        case let .status(_, _, _, _, _, perms, spaces, agents, _, _, _, host, offer, sessions):
+        case let .status(_, _, _, _, _, perms, spaces, agents, _, _, _, host, offer, sessions, views):
             if let host { named(host) }
             var offer = offer
             #if DEBUG
@@ -797,7 +813,9 @@ final class PhoneModel {
             // An unsolicited status means this connection missed daemon-wide events.
             self.perms = perms
             let known = Array(chats.values)
-            let heldPlugins = Array(pluginPanes.values)
+            let heldPlugins = Array(pluginPanes.values) + Array(viewLinks.values)
+            self.views = views
+            syncViewLinks()
             let heldFiles = Array(filesPanes.values)
             reportedView = nil
             // This connection's reqs start over, and the offer may now hold `plugin_ls`.
@@ -807,7 +825,9 @@ final class PhoneModel {
             consoleReqs = [:]
             flushConsole(resend: true)
             // A new connection holds no feeds: each plugin pane kept from the last one asks for its script and feeds again.
-            for link in heldPlugins where pluginPanes[link.pane] === link { link.start() }
+            for link in heldPlugins where pluginPanes[link.pane] === link || viewLinks[link.pane] === link { link.start() }
+            // And what panes on the phone's other servers read of this one.
+            remoteRelay.connectedAgain()
             // And each Files pane watches its folder and lists what it shows again.
             for files in heldFiles where filesPanes[files.pane] === files { files.connected() }
             artifactEmbeds?.connected()
@@ -837,6 +857,9 @@ final class PhoneModel {
         case let .spaceFocused(space, pane):
             Log.info("show requested: space \(space) pane \(pane ?? "-")")
             if let pane { focus(space: space, pane: pane) } else { select(space: space) }
+        case let .viewsChanged(space, list):
+            views[space] = list
+            syncViewLinks()
         case let .statusChanged(space, pane, status, spaceStatus):
             spaces = spaces.map { $0.id == space ? $0.applying(pane: pane, status: status, spaceStatus: spaceStatus) : $0 }
             Log.info("status \(space)/\(pane ?? "-"): pane=\(status.map(\.label) ?? "none") space=\(spaceStatus.map(\.label) ?? "none")")
@@ -1248,9 +1271,36 @@ final class PhoneModel {
                 guard let self, let link else { return }
                 self.logPlugin(link)
             }
+            link.servers = { [weak self] in ServerList.shared.serversValue(here: self) }
+            link.relay = { key in ServerList.shared.servers.first { $0.serverId == key }?.remoteRelay }
             pluginPanes[pane] = link
             Log.info("plugin pane \(pane): \(want.plugin)/\(want.pane) in \(want.space.id)")
             if connection == .connected { link.start() }
+        }
+    }
+
+    /// The page of one plugin view, made the first time it is shown and kept while wheeld lists the view: its script runs
+    /// as a pane script does, with the view's `address` where a pane id would go.
+    func viewLink(for view: ViewInfo, space: String) -> PluginPaneLink? {
+        if let link = viewLinks[view.address] { return link }
+        guard let client else { return nil }
+        let context: [String: JSONValue] = [
+            "pane": .string(view.address), "space": .string(space),
+            "cwd": spaces.first { $0.id == space }.flatMap { $0.dir.isEmpty ? nil : .string($0.dir) } ?? .null,
+            "plugin": .string(view.plugin), "plugin_pane": .string(view.id),
+        ]
+        let link = PluginPaneLink(pane: view.address, context: context, server: serverId ?? "", local: pluginLocalStore, send: { client.send($0) }, nextReq: { client.req() })
+        viewLinks[view.address] = link
+        if connection == .connected { link.start() }
+        return link
+    }
+
+    /// Closes the page of every view wheeld no longer lists.
+    private func syncViewLinks() {
+        let listed = Set(views.values.flatMap { $0.map(\.address) })
+        for (address, link) in viewLinks where !listed.contains(address) {
+            link.close()
+            viewLinks[address] = nil
         }
     }
 

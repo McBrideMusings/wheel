@@ -15,7 +15,10 @@ struct HomeView: View {
     /// The machine whose page is shown.
     @State private var page: ObjectIdentifier?
     @State private var search = ""
-    @State private var agentsOpen = false
+    /// Home shows each machine's agents instead of its sessions: the eye toggles it.
+    @State private var agentMode = false
+    /// The request whose sheet is open.
+    @State private var requestShown: RequestShown?
     /// The gear's Settings while it is open: each opening is a new sheet, so the machine it opens on
     /// (a check's launch variable) is the one it starts with.
     @State private var settingsShown: SettingsOpening?
@@ -39,7 +42,7 @@ struct HomeView: View {
                 HStack(spacing: 0) {
                     ForEach(servers.servers) { server in
                         ScrollView {
-                            VStack(alignment: .leading, spacing: 0) { host(server) }
+                            VStack(alignment: .leading, spacing: 0) { page(server) }
                                 .frame(maxWidth: .infinity)
                                 .padding(.horizontal, Racks.Space.listSide)
                                 .padding(.bottom, Self.barHeight + Self.barFade)
@@ -57,6 +60,7 @@ struct HomeView: View {
             .scrollPosition(id: $page)
         }
         .onAppear { if page == nil { page = ObjectIdentifier(servers.servers.first ?? servers.adding) } }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home")
         .background(Racks.Tone.bgList.color.ignoresSafeArea())
         .overlay {
@@ -73,11 +77,10 @@ struct HomeView: View {
         .overlay(alignment: .bottom) { if !servers.servers.isEmpty { bottomBar } }
         .preferredColorScheme(.dark)
         .onChange(of: shownSummary, initial: true) { _, summary in Log.info("home: shown, \(summary)") }
-        .sheet(isPresented: $agentsOpen) {
-            AgentsList(servers: servers, place: "home agents") { server in
-                agentsOpen = false
-                servers.show(server)
-                servers.leaveHome("agent tile on \(server.serverName)")
+        .sheet(item: $requestShown) { shown in
+            RequestSheet(perm: shown.perm) { perm, choice in
+                shown.model.answer(perm, choice)
+                requestShown = nil
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -154,7 +157,7 @@ struct HomeView: View {
                         withAnimation { page = id }
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: ServerMark.symbol(platform: server.host?.platform)).font(.system(size: 15))
+                            Image(systemName: ServerMark.symbol(host: server.host)).font(.system(size: 15))
                             Text(server.serverName).racksFont(.caption).lineLimit(1)
                         }
                         .foregroundStyle((on ? Racks.Tone.textPrimary : Racks.Tone.textSecondary).color)
@@ -177,10 +180,30 @@ struct HomeView: View {
 
     // MARK: Hosts and sessions
 
+    /// A machine's page: its sessions and spaces, or its agents.
+    @ViewBuilder private func page(_ server: PhoneModel) -> some View {
+        if agentMode {
+            VStack(alignment: .leading, spacing: 0) {
+                MachineAgentsView(model: server, open: { row in
+                    Log.info("home agents: open \(row.agent) in \(row.space.id)/\(row.pane)")
+                    server.focus(space: row.space.id, pane: row.pane)
+                    servers.show(server)
+                    servers.leaveHome("agent row \(row.agent) on \(server.serverName)")
+                }, request: { row, perm in
+                    Log.info("home agents: request \(perm.id) of \(row.agent)")
+                    requestShown = RequestShown(model: server, perm: perm)
+                })
+            }
+            .padding(.top, 8)
+        } else {
+            host(server)
+        }
+    }
+
     private func host(_ server: PhoneModel) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Racks.Space.gapLarge) {
-                Image(systemName: ServerMark.symbol(platform: server.host?.platform))
+                Image(systemName: ServerMark.symbol(host: server.host))
                     .font(.system(size: 22))
                     .foregroundStyle(Racks.Tone.textSecondary.color)
                     .frame(width: 34)
@@ -386,9 +409,9 @@ struct HomeView: View {
                 if !searching { search = "" }
                 Log.info("home: search \(searching ? "open" : "closed")")
             }
-            barButton("eye", label: "Agents", id: "home agents") {
-                Log.info("home: agents, \(waiting ? "something waits" : "nothing waits")")
-                agentsOpen = true
+            barButton("eye", label: "Agents", id: "home agents", on: agentMode) {
+                agentMode.toggle()
+                Log.info("home: \(agentMode ? "agents" : "panes"), \(waiting ? "something waits" : "nothing waits")")
             }
             .overlay(alignment: .topTrailing) {
                 Circle().fill(Racks.Tone.needsYou.color).frame(width: 10, height: 10)
@@ -417,17 +440,18 @@ struct HomeView: View {
         .allowsHitTesting(false)
     }
 
-    private func barButton(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
+    private func barButton(_ symbol: String, label: String, id: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 20, weight: .medium))
                 .foregroundStyle(Racks.Tone.textPrimary.color)
                 .frame(width: Self.barButton, height: Self.barButton)
-                .background(Racks.Tone.surfaceBar.color, in: Circle())
+                .background((on ? Racks.Tone.accent : Racks.Tone.surfaceBar).color, in: Circle())
                 .overlay { Circle().strokeBorder(Racks.Tone.lineHairline.color, lineWidth: 1) }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier(id)
     }
 
@@ -489,7 +513,7 @@ struct HomeView: View {
                 servers.open(space: space.id, of: server)
             }
         }
-        if env["WHEEL_HOME_AGENTS"] == "1" { agentsOpen = true }
+        if env["WHEEL_HOME_AGENTS"] == "1" { agentMode = true }
         if let spec = env["WHEEL_MOVE_SERVER"]?.split(separator: ",").compactMap({ Int($0) }), spec.count == 2 {
             await waitForServers()
             servers.move(fromOffsets: IndexSet(integer: spec[0]), toOffset: spec[1])
@@ -567,3 +591,10 @@ struct CapsuleField<Field: View>: View {
     }
 }
 
+
+/// A request whose sheet is open on home.
+private struct RequestShown: Identifiable {
+    let model: PhoneModel
+    let perm: PermInfo
+    var id: String { perm.id }
+}

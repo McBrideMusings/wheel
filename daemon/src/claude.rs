@@ -1027,6 +1027,11 @@ impl Driver {
             decision_reason: text(&request["decision_reason"]),
             blocked_path: text(&request["blocked_path"]),
             always_rule: rule_names(&updates).filter(|_| always),
+            trigger: text(&request["decision_reason_type"]),
+            hook_event: text(&request["decision_reason_hook_event"]),
+            hook_source: text(&request["decision_reason_hook_source"]),
+            subagent: text(&request["agent_id"]),
+            edit: perm_edit(tool, &input),
         };
         self.permissions.insert(id.clone(), (input.clone(), updates));
         self.emit(DriverEvent::Permission {
@@ -1330,6 +1335,17 @@ fn input_str<'a>(input: &'a Value, key: &str) -> &'a str {
 }
 
 /// A tool call's title and its kind, from the tool's name and input.
+/// The file change an Edit or Write request asks for: Edit's `old_string` and `new_string`, Write's `content`.
+fn perm_edit(tool: &str, input: &Value) -> Option<wheel_proto::PermEdit> {
+    let path = input["file_path"].as_str()?.to_string();
+    let part = |key: &str| input[key].as_str().unwrap_or_default().to_string();
+    match tool {
+        "Edit" => Some(wheel_proto::PermEdit { path, old: part("old_string"), new: part("new_string") }),
+        "Write" => Some(wheel_proto::PermEdit { path, old: String::new(), new: part("content") }),
+        _ => None,
+    }
+}
+
 fn tool_title(tool: &str, input: &Value) -> (String, &'static str) {
     let path = || {
         let path = input_str(input, "file_path");

@@ -47,7 +47,7 @@ pub const DEFAULT_INSTANCE: &str = "wheel";
 /// The protocol this build speaks, which `status` reports as `protocol` (1 when absent): a label
 /// for logs and reports. No client decides anything from it; what a client may send is the
 /// server's `ops`, and whether it can connect is `compat` (ADR-0050).
-pub const PROTOCOL_VERSION: u32 = 56;
+pub const PROTOCOL_VERSION: u32 = 57;
 
 /// The largest file `PUT /uploads/<pane>/<name>` takes (protocol 3): 100 MB.
 pub const UPLOAD_MAX_BYTES: u64 = 100 << 20;
@@ -2090,6 +2090,10 @@ pub enum ClientMsg {
     /// `feed_subscribe`, `feed_unsubscribe`, `plugin_action`, `plugin_stream` and `plugin_embed`,
     /// checked against the view's own `reads` and `actions`; a view's embedded pages end when its
     /// space stops listing it.
+    /// In `feed_subscribe`, `feed_unsubscribe` and `plugin_action`, `pane` may also be a plugin
+    /// address ([`plugin_address`]): a pane on another server whose client reads this server's
+    /// machine plugin for it, checked against that `[[pane]]` entry's `reads` and `actions`.
+    /// `PROTOCOL_VERSION` 57.
     /// `PROTOCOL_VERSION` 35.
     PluginSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4162,6 +4166,30 @@ pub struct PermWhy {
     /// The rule an `allow_always` answer adds (`Bash(ls:*)`), shown before it is pressed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub always_rule: Option<String>,
+    /// What made the harness ask, as it named it: Claude Code's `decision_reason_type` (`hook`,
+    /// `rule`, `mode`, `workingDir`, `safetyCheck`, `classifier`, ...). Unset when it said nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
+    /// For a `hook` trigger: the hook event (`PreToolUse`) and where its settings came from
+    /// (`settings`, a plugin): Claude Code's `decision_reason_hook_event` and `_source`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_event: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_source: Option<String>,
+    /// The subagent that asked, when it was not the pane's own agent: Claude Code's `agent_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<String>,
+    /// For a file edit or write: the file and the text it replaces and puts in, so a client draws a diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<PermEdit>,
+}
+
+/// One file change a request asks for: `old` is empty for a new file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PermEdit {
+    pub path: String,
+    pub old: String,
+    pub new: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -5088,6 +5116,9 @@ pub struct HostAccess {
     /// the id when it is empty.
     #[serde(default)]
     pub color: String,
+    /// The icon of the server's mark: the `server.icon` setting, empty for the platform's own glyph.
+    #[serde(default)]
+    pub icon: String,
     /// `<os>_<arch>` in Go's words, such as `darwin_arm64` or `linux_amd64`.
     #[serde(default)]
     pub platform: String,
@@ -5238,6 +5269,20 @@ pub fn parse_view_address(address: &str) -> Option<(&str, &str, &str)> {
     let (space, plugin, view) = (parts.next()?, parts.next()?, parts.next()?);
     (parts.next().is_none() && !space.is_empty() && !plugin.is_empty() && !view.is_empty())
         .then_some((space, plugin, view))
+}
+
+/// What a pane script running on another server uses in place of a pane id to read a feed or
+/// invoke an action of this server's machine plugin `plugin` through a client connected to both:
+/// `plugin:<plugin>/<pane>`, `pane` being the `[[pane]]` entry whose `reads` and `actions` this
+/// server checks.
+pub fn plugin_address(plugin: &str, pane: &str) -> String {
+    format!("plugin:{plugin}/{pane}")
+}
+
+/// The plugin and `[[pane]]` entry an address from [`plugin_address`] names; None for anything else.
+pub fn parse_plugin_address(address: &str) -> Option<(&str, &str)> {
+    let (plugin, pane) = address.strip_prefix("plugin:")?.split_once('/')?;
+    (!plugin.is_empty() && !pane.is_empty() && !pane.contains('/')).then_some((plugin, pane))
 }
 
 /// One line of a merged stream. `arrived` is when wheeld read it and `occurred` the time the line
@@ -6014,6 +6059,16 @@ mod tests {
         assert_eq!(super::parse_view_address(&address), Some(("s1", "board", "main")));
         for other in ["p12", "view:s1/board", "view:s1/board/main/x", "view:/board/main", "view:s1//main", "views:s1/b/m"] {
             assert_eq!(super::parse_view_address(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_plugin_address_names_its_plugin_and_pane_and_nothing_else_parses() {
+        let address = super::plugin_address("feed", "feed");
+        assert_eq!(address, "plugin:feed/feed");
+        assert_eq!(super::parse_plugin_address(&address), Some(("feed", "feed")));
+        for other in ["p12", "plugin:feed", "plugin:/feed", "plugin:feed/", "plugin:feed/a/b", "view:s1/feed/feed"] {
+            assert_eq!(super::parse_plugin_address(other), None, "{other}");
         }
     }
 

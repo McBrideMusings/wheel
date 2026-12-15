@@ -45,42 +45,6 @@ extension PhoneModel {
     }
 }
 
-/// Home's eye: every agent on every paired server as one flat column of full-width tiles, most in need first within a
-/// server, under the server's name when more than one is paired. A tile carries no status dot and nothing an agent
-/// declares through the person's own skills: only its pane's status, its conversation's title, its chat and its request.
-struct AgentsList: View {
-    let servers: ServerList
-    /// Where the list shows, for phone.log.
-    let place: String
-    /// Closes the sheet once a tile has focused its pane on `server`, and shows that server.
-    let done: (_ server: PhoneModel) -> Void
-
-    var body: some View {
-        let lists = servers.servers.map { (server: $0, rows: $0.agentRows(scope: .all)) }
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if lists.allSatisfy({ $0.rows.isEmpty }) {
-                    Text("No agents")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity).padding(.vertical, 24)
-                        .accessibilityIdentifier("no agents")
-                }
-                ForEach(lists.filter { !$0.rows.isEmpty }, id: \.server.id) { list in
-                    if servers.servers.count > 1 {
-                        Text(list.server.serverName).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                    }
-                    AgentTiles(model: list.server, rows: list.rows, place: place) { done(list.server) }
-                }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-        }
-        .accessibilityIdentifier("agents list")
-        .onAppear {
-            Log.info("\(place): \(lists.map { "\($0.server.serverName)[\($0.rows.map { "\($0.agent) in \($0.space.name)=\($0.rank.title)" }.joined(separator: ", "))]" }.joined(separator: " "))")
-        }
-    }
-}
-
 /// The agents' tiles in the order given. `showsState` puts each one's state, and a backgrounded tag, where the space
 /// would be: the panes list lists one space's agents.
 struct AgentTiles: View {

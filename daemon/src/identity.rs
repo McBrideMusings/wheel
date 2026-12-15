@@ -13,6 +13,10 @@ pub(crate) const COLOR_SETTING: [&str; 14] = [
     "pink", "brown", "gray",
 ];
 
+/// What `server.icon` takes: nothing (the platform's own glyph), or one of the icons every client draws.
+pub(crate) const ICON_SETTING: [&str; 9] =
+    ["", "laptop", "rack", "desktop", "tower", "cloud", "globe", "house", "bolt"];
+
 /// The macOS system colours a server's mark may take.
 const COLORS: &[&str] = COLOR_SETTING.split_first().unwrap().1;
 

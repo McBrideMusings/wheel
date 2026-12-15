@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SwiftUI
 import WheelKit
+import WheelUI
 
 /// Every wheeld this phone is paired with, a `PhoneModel` and its connection each, and which one the
 /// phone shows. No wheeld knows another: the phone merges what each reports (ADR-0057).
@@ -32,6 +33,7 @@ final class ServerList {
     var several: Bool { servers.count > 1 }
 
     func start() {
+        ChatLinkResolver.ofServer = { key in ServerList.shared.servers.first { $0.serverId == key }?.links }
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
         if let marks = env["WHEEL_LOG_MARKS"] { Log.writeMarks(marks) }
@@ -76,6 +78,22 @@ final class ServerList {
         #endif
     }
 
+    /// The servers as a plugin pane's `wheel.servers` lists them, in this list's order: `{server, name, up, here}`,
+    /// `here` true for the server of the pane that reads it.
+    func serversValue(here: PhoneModel?) -> JSONValue {
+        .array(servers.compactMap { model in
+            guard let id = model.serverId else { return nil }
+            return .object(["server": .string(id), "name": .string(model.serverName), "up": .bool(model.isConnected), "here": .bool(model === here)])
+        })
+    }
+
+    /// A server came, went, connected, dropped or was renamed: every plugin pane reading `wheel.servers` hears it.
+    func serversChanged() {
+        for model in servers {
+            for link in model.pluginPanes.values { link.serversChanged() }
+        }
+    }
+
     /// Add Remote Host closed: a code still being tried stops.
     func cancelAdding() {
         if adding.isTrying { adding.unpair() }
@@ -85,13 +103,16 @@ final class ServerList {
     func remove(_ model: PhoneModel) {
         Log.info("forget server \(model.serverName)")
         model.unpair()
+        model.remoteRelay.cut("\(model.serverName) was taken off this iPhone's servers")
         servers.removeAll { $0 === model }
         if shown === model { show(servers.first) }
+        serversChanged()
     }
 
     /// The gear's machine list dragged servers to a new place: home lists them so, and the Keychain keeps it.
     func move(fromOffsets source: IndexSet, toOffset destination: Int) {
         servers.move(fromOffsets: source, toOffset: destination)
+        serversChanged()
         let status = PairingStore.order(servers.compactMap(\.saved))
         Log.info("servers reordered: \(servers.map(\.serverName).joined(separator: ", ")) (keychain \(status))")
     }
@@ -250,7 +271,7 @@ struct ServerMark: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: Self.symbol(platform: model.host?.platform))
+            Image(systemName: Self.symbol(host: model.host))
                 .foregroundStyle(Self.color(model.host?.color))
             if named { Text(model.serverName).lineLimit(1) }
         }
@@ -258,9 +279,20 @@ struct ServerMark: View {
         .accessibilityLabel("Server \(model.serverName)")
     }
 
-    static func symbol(platform: String?) -> String {
-        platform?.hasPrefix("linux") == true ? "server.rack" : "laptopcomputer"
+    /// The glyph `server.icon` names, else the platform's: a Mac's `laptopcomputer`, a Linux server's `server.rack`.
+    static func symbol(host: HostAccess?) -> String {
+        switch host?.icon {
+        case "laptop": "laptopcomputer"
+        case "rack": "server.rack"
+        case "desktop": "desktopcomputer"
+        case "tower": "pc"
+        case "cloud", "globe", "house", "bolt": host?.icon ?? ""
+        default: host?.platform?.hasPrefix("linux") == true ? "server.rack" : "laptopcomputer"
+        }
     }
+
+    /// The `server.icon` choices, in the order a picker lists them: the value and its glyph.
+    static let icons = ["laptop", "rack", "desktop", "tower", "cloud", "globe", "house", "bolt"]
 
     /// The system colour `server.color` names; the secondary colour for none or one this app does not know.
     static func color(_ name: String?) -> Color {

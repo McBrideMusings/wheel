@@ -1322,6 +1322,7 @@ impl AppState {
             .ok()
             .filter(|c| !c.is_empty())
             .unwrap_or_else(|| crate::identity::default_color(&self.server_id).to_string());
+        host.icon = self.setting(crate::settings::SERVER_ICON, None).unwrap_or_default();
         host.platform = crate::identity::platform();
         host.pid = std::process::id();
         host.terms_carried = self.terms_carried.load(Ordering::SeqCst);
