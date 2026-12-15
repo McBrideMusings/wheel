@@ -359,6 +359,14 @@ local function layout_class()
             { "vertical, with a frame height here: that tall, scrolling itself; with no frame a vertical List fills the pane under the rest of the page, which then stays put (a Luau agent view keeps its composer under its transcript this way)",
                 put("List", { txt("alpha"), txt("beta"), txt("gamma") }, { direction = "vertical", modifiers = { { frame = { height = 80 } } } }) },
             { "horizontal", put("List", { txt("alpha"), txt("beta"), txt("gamma") }, { direction = "horizontal" }) },
+            { "horizontal, wider than the pane: each part keeps its own width and the List scrolls sideways", put("List", (function()
+                local cells = {}
+                for i = 1, 12 do
+                    cells[i] = col({ txt("cell " .. i), txt("a card 160 pt wide whose text wraps onto a second line", "caption") },
+                        { key = "cell" .. i, align = "start", spacing = 2, modifiers = { { padding = 6 }, { frame = { width = 160, alignment = "topLeading" } }, { background = "controlBackground" } } })
+                end
+                return cells
+            end)(), { direction = "horizontal", spacing = 6 }) },
             { "in a Column with a frame height: the List takes the height the Column's other children leave and scrolls, so the footer stays at the bottom",
                 put("Column", { txt("header"), put("List", { txt("row 1"), txt("row 2"), txt("row 3"), txt("row 4"), txt("row 5"), txt("row 6"), txt("row 7"), txt("row 8") }, { spacing = 4, modifiers = { { frame = { maxWidth = "infinity" } } } }), txt("footer", "caption") },
                     { spacing = 4, modifiers = { { frame = { height = 120 } } } }) },

@@ -584,8 +584,9 @@ impl<C: PluginClient> Draw<'_, C> {
         let l = if horizontal { greedy(l.flex_row().items_center(), outer) } else { tall(greedy(l.flex_col().items_start(), outer), outer) };
         let l = l.id(el_id(self.pane, &n.id, "list")).track_scroll(&handle);
         let mut l = if horizontal { l.overflow_x_scroll() } else { l.overflow_y_scroll() };
+        // A scrolling row proposes no width, as SwiftUI's horizontal ScrollView: each part keeps its own and the row scrolls.
         for k in self.kids(parts) {
-            l = l.child(self.node(k, Env { in_row: horizontal, ..inner }, cx));
+            l = l.child(div().flex_none().child(self.node(k, Env { in_row: horizontal, ..inner }, cx)));
         }
         // The next draw scrolls only when `scrollTo` changes, and keeps what the person scrolled.
         self.host.scrolled.borrow_mut().insert(n.id.clone(), (handle, target));
@@ -905,7 +906,13 @@ impl<C: PluginClient> Draw<'_, C> {
                 wrap().id(el_id(self.pane, &n.id, &format!("ptr{i}"))).cursor(style).child(el).into_any_element()
             }
             // What SwiftUI applies to text inside that this slice draws as it is; none marks.
-            "monospacedDigit" | "truncationMode" | "multilineTextAlignment" | "textCase" | "textSelection" | "tracking" | "layoutPriority" | "animation" => el,
+            "multilineTextAlignment" => match arg.as_str() {
+                Some("leading") => wrap().text_left().child(el).into_any_element(),
+                Some("center") => wrap().text_center().child(el).into_any_element(),
+                Some("trailing") => wrap().text_right().child(el).into_any_element(),
+                _ => return Err(el),
+            },
+            "monospacedDigit" | "truncationMode" | "textCase" | "textSelection" | "tracking" | "layoutPriority" | "animation" => el,
             _ => return Err(el),
         })
     }
