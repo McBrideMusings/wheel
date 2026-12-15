@@ -5,7 +5,7 @@ use crate::{
     app::{Phone, Route},
     native,
 };
-use gpui::{AppContext as _, Context, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb};
+use gpui::{AppContext as _, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb};
 use wheel_gpui_core::{layout::Space, pane_menu, racks};
 use wheel_proto::{ClientMsg, PaneStatus};
 

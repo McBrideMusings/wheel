@@ -3,7 +3,7 @@
 //! `wheel_views::chat_lines` for tool, thought and work lines). As
 //! `apple/iOS/Sources/AgentPane.swift` draws its `TranscriptView`.
 use crate::app::{Phone, plugin_key};
-use gpui::{AppContext as _, Context, Entity, FollowMode, IntoElement as _, ListAlignment, ListState, ParentElement as _, Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rgb};
+use gpui::{AppContext as _, Context, Entity, FollowMode, IntoElement as _, ListAlignment, ListState, ParentElement as _, Styled as _, Window, div, list, px, rgb};
 use gpui_component::input::{InputEvent, InputState};
 use std::{
     collections::{HashMap, HashSet},
@@ -403,12 +403,12 @@ impl Phone {
         }
         let Some(chat) = self.chats.get(key) else { return div() };
         let t = &chat.transcript;
-        let Some(row) = t.rows.get(ix) else {
+        if t.rows.get(ix).is_none() {
             if !t.busy() {
                 return div();
             }
             return wheel_views::transcript::running_line(t, false, |tint| drawn_arc(tint).into_any_element(), div().into_any_element());
-        };
+        }
         let plan = chat.lines.draws.get(ix).cloned().unwrap_or_else(|| vec![Draw::Row]);
         if plan.is_empty() {
             return div();
