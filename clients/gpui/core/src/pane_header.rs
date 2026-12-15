@@ -23,7 +23,7 @@ pub enum Control {
 }
 
 impl Control {
-    /// The order the header draws the bar in. By default it holds copy pane image, split right,
+    /// The order the header draws the bar in. By default it holds copy pane image, record pane, split right,
     /// split down, duplicate, maximize and close.
     pub const BAR: [Control; 10] = [Control::Info, Control::Screenshot, Control::Record, Control::Pop, Control::Background, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Zoom, Control::Close];
 

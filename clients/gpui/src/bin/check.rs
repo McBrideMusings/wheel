@@ -10027,7 +10027,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     let wide = state!();
     let header_kind = wide["panes"][grid_a.as_str()]["kind"].as_str().unwrap_or_default().to_owned();
     let wide_order = strings(&wide["panes"][grid_a.as_str()]["header_order"]);
-    ensure!(wide["panes"][grid_a.as_str()]["header_level"] == 0 && wide_order == ["screenshot", "split-right", "split-down", "duplicate", "zoom", "close"], "a wide {header_kind} header: level {} order {wide_order:?}", wide["panes"][grid_a.as_str()]["header_level"]);
+    ensure!(wide["panes"][grid_a.as_str()]["header_level"] == 0 && wide_order == ["screenshot", "record", "split-right", "split-down", "duplicate", "zoom", "close"], "a wide {header_kind} header: level {} order {wide_order:?}", wide["panes"][grid_a.as_str()]["header_level"]);
     let (code, _) = call!("POST", "/paneheader?control=zoom&placement=menu");
     ensure!(code == 200, "paneheader zoom menu got {code}");
     let (code, _) = call!("POST", "/paneheader?control=pop&placement=off");
@@ -10057,7 +10057,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     };
     let mut narrowed = vec![];
     let mut last_width = frame(&wide, &grid_a)[2];
-    // Headers about 287, 172 and 96 pt wide: all six controls, then Zoom and Close, then only Close. The share each
+    // Headers about 311, 172 and 96 pt wide: all seven controls, then Zoom and Close, then only Close. The share each
     // side-by-side split above the pane takes comes from the grid's width, which the window and the sidebar set.
     let grid_w = window.update(cx, |c, _, _| {
         let leaves = c.scene().0;
@@ -10066,7 +10066,7 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
         f64::from(x1 - x0)
     })?;
     let across = splits.iter().filter(|s| s.horizontal).count().max(1) as f64;
-    for (width, level) in [(287., 0), (172., 3), (96., 4)] {
+    for (width, level) in [(311., 0), (172., 3), (96., 4)] {
         let share = (width / grid_w).powf(1. / across).clamp(0.1, 0.9); // wheeld takes ratios from 0.1 to 0.9
         for s in &splits {
             narrow_ratio(&s.id, if s.first { share } else { 1. - share })?;
