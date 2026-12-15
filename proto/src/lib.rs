@@ -357,6 +357,11 @@ pub struct BackendInfo {
     /// (`unix:///…` or `ws://…`, never its token). None for a backend wheeld runs from `command`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect: Option<String>,
+    /// A package's `[backend] connect` (`unix:///abs/path.sock`): at each start wheeld connects
+    /// there first and runs `command` only when nothing accepts. While it holds such a
+    /// connection `connect` is set too and the process is never stopped or signalled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach: Option<String>,
     #[serde(default)]
     pub state: BackendState,
     #[serde(default, skip_serializing_if = "Option::is_none")]

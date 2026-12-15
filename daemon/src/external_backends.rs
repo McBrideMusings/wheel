@@ -100,6 +100,18 @@ fn parse_connect(connect: Option<&str>, token: Option<&str>) -> Result<Connect, 
     Err(format!("connect {connect:?} is neither unix:///path nor ws://host:port/path"))
 }
 
+/// A package's `[backend] connect`: only `unix:///abs/path.sock`, which has no token to carry.
+pub(crate) fn parse_unix_connect(connect: &str) -> Result<PathBuf, String> {
+    match parse_connect(Some(connect), None) {
+        Ok(Connect::Unix(path)) => Ok(path),
+        Ok(Connect::Ws { .. }) => Err(format!("connect {connect:?} is not a unix socket (unix:///path/to.sock)")),
+        Err(why) if why.contains("is a ws:// URL") => {
+            Err(format!("connect {connect:?} is not a unix socket (unix:///path/to.sock)"))
+        }
+        Err(why) => Err(why),
+    }
+}
+
 /// Whether `id` can name a plugin's feeds (`<id>.<name>`) and its log (`<id>.log`): one plain
 /// name, without a dot.
 fn plain_id(id: &str) -> bool {

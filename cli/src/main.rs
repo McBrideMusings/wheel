@@ -5799,6 +5799,7 @@ async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result
             };
             let pid = backend.pid.map(|p| format!(" pid {p}")).unwrap_or_default();
             match &backend.connect {
+                Some(connect) if backend.attach.is_some() => println!("  backend: {state} (attached) {connect}"),
                 Some(connect) => println!("  backend: {state} (external) {connect}"),
                 None => println!("  backend: {state}{pid} ({transport}) {}", backend.command),
             }

@@ -513,9 +513,10 @@ pub(crate) struct Backend {
     pgid: Mutex<Option<u32>>,
     /// When the start (socket connect and `initialize`) must be done by.
     deadline: Instant,
-    /// An `[[external_backend]]`: wheeld connected to it and never started it, so it is never
-    /// told `shutdown` and never signalled.
-    external: bool,
+    /// An `[[external_backend]]`, or a `[backend] connect` socket something listened on:
+    /// wheeld connected to it and never started it, so it is never told `shutdown` and never
+    /// signalled.
+    external: AtomicBool,
 }
 
 static NEXT_BACKEND: AtomicU64 = AtomicU64::new(1);
@@ -528,7 +529,7 @@ impl Backend {
 
     fn new(plugin: String, info: BackendInfo) -> Backend {
         Backend {
-            external: info.connect.is_some(),
+            external: AtomicBool::new(info.connect.is_some()),
             id: NEXT_BACKEND.fetch_add(1, Ordering::SeqCst),
             plugin,
             state: watch::channel(info.state).0,
@@ -559,7 +560,7 @@ impl Backend {
     /// within the grace. A backend with no connection yet (still starting) was never told it
     /// can shut down, so its group is killed at once. Returns how the process ended.
     async fn stop(&self, handle: &mut tokio::task::JoinHandle<Ended>) -> Ended {
-        if self.external {
+        if self.external.load(Ordering::SeqCst) {
             // Ending the task drops the connection; the backend keeps running.
             handle.abort();
             let _ = (&mut *handle).await;
@@ -1166,6 +1167,17 @@ async fn serve(backend: &Arc<Backend>, hub: &Arc<Hub>, spec: &Spec) -> Ended {
     if let Some(connect) = &spec.connect {
         return serve_external(backend, hub, spec, connect).await;
     }
+    if let Some(attach) = spec.declared.attach.as_deref() {
+        if let Ok(path) = crate::external_backends::parse_unix_connect(attach) {
+            match tokio::net::UnixStream::connect(&path).await {
+                Ok(stream) => {
+                    spec.log.message("info", &format!("attached to {attach}; `{}` is not started", spec.command));
+                    return serve_attached(backend, hub, spec, attach, stream).await;
+                }
+                Err(e) => spec.log.message("info", &format!("nothing accepts at {attach} ({e}); starting `{}`", spec.command)),
+            }
+        }
+    }
     let mut command = tokio::process::Command::new("/bin/sh");
     command
         .arg("-c")
@@ -1231,15 +1243,7 @@ async fn drive(
     pump(stderr, spec.log.clone());
     let stdout = child.stdout.take().expect("stdout is piped");
 
-    let handler = Handler {
-        hub: hub.clone(),
-        source: spec.key.clone(),
-        instance: backend.id,
-        log: spec.log.clone(),
-        plugin: spec.plugin.clone(),
-        needs: spec.declared.needs.clone(),
-        state: spec.state.clone(),
-    };
+    let handler = handler_for(backend, hub, spec);
     let (main, server) = match listener {
         None => {
             let stdin = child.stdin.take().expect("stdin is piped");
@@ -1364,15 +1368,7 @@ async fn serve_external(
     connect: &crate::external_backends::Connect,
 ) -> Ended {
     use crate::external_backends::Connect;
-    let handler = Handler {
-        hub: hub.clone(),
-        source: spec.key.clone(),
-        instance: backend.id,
-        log: spec.log.clone(),
-        plugin: spec.plugin.clone(),
-        needs: spec.declared.needs.clone(),
-        state: spec.state.clone(),
-    };
+    let handler = handler_for(backend, hub, spec);
     let deadline = tokio::time::Instant::from_std(backend.deadline);
     let address = connect.address();
     let late = || Ended::failed(format!("{address} did not accept within {} s", START_TIMEOUT.as_secs()));
@@ -1411,6 +1407,48 @@ async fn serve_external(
             }
         }
     };
+    hold_external(backend, hub, spec, main, server).await
+}
+
+/// A package backend's `connect` socket accepted: `initialize` it and keep the connection. The
+/// process behind it is the person's or another service's, so it is never stopped or signalled;
+/// when the connection ends the restart policy decides, and the next start tries the socket
+/// again before it runs `command`.
+async fn serve_attached(
+    backend: &Arc<Backend>,
+    hub: &Arc<Hub>,
+    spec: &Spec,
+    attach: &str,
+    stream: tokio::net::UnixStream,
+) -> Ended {
+    backend.external.store(true, Ordering::SeqCst);
+    backend.set(|i| i.connect = Some(attach.to_string()));
+    let (read, write) = stream.into_split();
+    let (main, server) = connect(read, write, handler_for(backend, hub, spec));
+    hold_external(backend, hub, spec, main, server).await
+}
+
+/// The handler for one connection of `backend`.
+fn handler_for(backend: &Backend, hub: &Arc<Hub>, spec: &Spec) -> Handler {
+    Handler {
+        hub: hub.clone(),
+        source: spec.key.clone(),
+        instance: backend.id,
+        log: spec.log.clone(),
+        plugin: spec.plugin.clone(),
+        needs: spec.declared.needs.clone(),
+        state: spec.state.clone(),
+    }
+}
+
+/// `initialize` a connection wheeld did not start, then keep it until either side closes it.
+async fn hold_external(
+    backend: &Arc<Backend>,
+    hub: &Arc<Hub>,
+    spec: &Spec,
+    main: tokio::task::JoinHandle<async_lsp::Result<()>>,
+    server: ServerSocket,
+) -> Ended {
     let mut main = AbortOnDrop(main);
     match initialize(backend, spec, &server).await {
         Ok(Ok(result)) => initialized(backend, hub, spec, server, result),
@@ -1900,6 +1938,7 @@ impl Backends {
             info.streams = live.streams;
             info.log = live.log;
             info.error = live.error;
+            info.connect = live.connect;
         }
     }
 
@@ -2320,6 +2359,11 @@ impl AppState {
             ));
         }
         let backend = self.backends.ensure(self, &source, &ctx.cwd).await?;
+        if backend.external.load(Ordering::SeqCst) {
+            return Err(format!(
+                "plugin {plugin} is attached to its [backend] connect socket, which serves no stream: wheeld gives a stream folder only to a backend it starts"
+            ));
+        }
         let streams = backend.info.lock().unwrap().streams.clone();
         if !streams.iter().any(|s| s == name) {
             return Err(format!("plugin {plugin} has no stream {name}; its streams: {}", list_or_none(&streams)));
