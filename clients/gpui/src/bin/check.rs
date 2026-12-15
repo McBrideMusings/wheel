@@ -5585,7 +5585,7 @@ async fn pane_drag_out_of_window(run: Run, f1: Vec<f32>, f2: Vec<f32>, id1: Stri
             }
         }
         let (moved, moved_rect) = moved_pane.ok_or_else(|| anyhow::anyhow!("window 1 never showed {away_space} with a pane"))?;
-        let label = window.update(cx, |c, _, _| c.layout_lists().1.iter().flat_map(|s| s.shown()).find(|l| l.id == moved).map(|l| c.pane_label(l)))?.unwrap_or_default();
+        let label = window.update(cx, |c, _, _| c.layout_lists().1.iter().flat_map(|s| s.shown()).find(|l| l.id == moved).map(|l| l.label()))?.unwrap_or_default();
         let shown2 = second.update(cx, |c, _, _| c.space_id().map(str::to_owned))?;
         let candidates: Vec<String> = second.update(cx, |c, _, _| spaces_of(c, &second_session))?.into_iter().filter(|s| Some(s) != shown2.as_ref()).collect();
         let held = candidates.iter().find(|s| **s == dragged).or(candidates.first()).cloned().ok_or_else(|| anyhow::anyhow!("the second session has no space window 2 does not show"))?;
@@ -11467,7 +11467,7 @@ async fn pane_rig_open(side: &Side, pumper: ClientWindow, connection: &mut Conne
         }
     }
     let (pane, rect) = found.ok_or_else(|| anyhow::anyhow!("{} never showed the pane rig's space {space} with a pane", side.id))?;
-    let label = side.h.update(cx, |c, _, _| c.layout_lists().1.iter().flat_map(|s| s.shown()).find(|l| l.id == pane).map(|l| c.pane_label(l)))?.unwrap_or_default();
+    let label = side.h.update(cx, |c, _, _| c.layout_lists().1.iter().flat_map(|s| s.shown()).find(|l| l.id == pane).map(|l| l.label()))?.unwrap_or_default();
     Ok(PaneRig { space, pane, rect, label, dir, back })
 }
 

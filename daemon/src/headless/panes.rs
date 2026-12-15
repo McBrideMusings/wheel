@@ -38,10 +38,16 @@ pub struct TermShot {
     pub look: Look,
 }
 
-/// An agent's chat as an attach hands it to a client: the messages a client's transcript takes.
+/// An agent's chat as an attach hands it to a client: the messages a client's transcript takes,
+/// the pane as the spaces broadcast lists it, its space's settings, key and value, and the agent
+/// table and usage board `status` lists, which the Mac's footer reads.
 pub struct ChatShot {
     pub agent: String,
     pub messages: Vec<wheel_proto::ServerMsg>,
+    pub leaf: Option<wheel_gpui_core::layout::Leaf>,
+    pub settings: Vec<(String, String)>,
+    pub agents: Vec<wheel_proto::AgentInfo>,
+    pub board: wheel_proto::UsageBoard,
 }
 
 /// A Files pane's folder and its root's listing, as `fs_list` answers a client, and the file a
@@ -272,10 +278,54 @@ pub(super) struct ChatBody {
     open: HashSet<String>,
     input: Option<Entity<InputState>>,
     hands: Hands,
+    /// The replies that end a finished turn, which draw Copy and Fork under them, and whether
+    /// the pane's harness forks (wheeld has `agent_fork`).
+    reply_ends: Vec<usize>,
+    can_fork: bool,
+    /// On a desktop, what the Mac's pane body reads beyond the transcript; None draws the iPhone's page.
+    desk: Option<Desk>,
+}
+
+/// What an agent pane's body on the Mac reads from its space's settings and its pane.
+struct Desk {
+    /// `chat.font.size`, which the transcript's rems scale to.
+    font: f32,
+    /// `chat.footer.items`, in order.
+    footer: Vec<String>,
+    look: wheel_gpui_core::composer::Look,
+    leaf: Option<wheel_gpui_core::layout::Leaf>,
+    agents: Vec<wheel_proto::AgentInfo>,
+    board: wheel_proto::UsageBoard,
+}
+
+impl Desk {
+    fn new(shot: &mut ChatShot) -> Desk {
+        use wheel_gpui_core::{footer, transcript};
+        let mut desk = Desk {
+            font: transcript::CHAT_FONT_SIZE,
+            footer: footer::DEFAULT_ITEMS.iter().map(|s| s.to_string()).collect(),
+            look: Default::default(),
+            leaf: shot.leaf.take(),
+            agents: std::mem::take(&mut shot.agents),
+            board: std::mem::take(&mut shot.board),
+        };
+        for (key, value) in &shot.settings {
+            match key.as_str() {
+                "chat.font.size" => desk.font = transcript::chat_font_size(value).unwrap_or(desk.font),
+                "chat.footer.items" => desk.footer = footer::items(value),
+                key => {
+                    desk.look.apply(key, value);
+                }
+            }
+        }
+        desk
+    }
 }
 
 impl ChatBody {
-    pub(super) fn new(shot: ChatShot, profile: Profile) -> ChatBody {
+    pub(super) fn new(mut shot: ChatShot, profile: Profile) -> ChatBody {
+        let can_fork = wheel_gpui_core::conversations::can_fork(shot.leaf.as_ref().and_then(|l| l.harness.as_deref()));
+        let desk = (!touch(profile)).then(|| Desk::new(&mut shot));
         let mut transcript = Transcript::default();
         for message in &shot.messages {
             transcript.on_message(message, &shot.agent);
@@ -285,6 +335,7 @@ impl ChatBody {
         relayout(&mut lines, &transcript, layout, busy, None, true);
         // A running turn draws its line after the last row.
         let count = transcript.rows.len() + usize::from(busy);
+        let reply_ends = transcript.turn_ends();
         ChatBody {
             agent: shot.agent,
             transcript,
@@ -295,13 +346,22 @@ impl ChatBody {
             open: HashSet::new(),
             input: None,
             hands: if touch(profile) { Hands::Touch } else { Hands::Pointer },
+            reply_ends,
+            can_fork,
+            desk,
         }
     }
 
     /// The composer's draft, empty, showing what a client's shows for this agent.
     fn make_input(&mut self, window: &mut Window, cx: &mut gpui::App) {
-        let title = wheel_gpui_core::settings::agent_title(&self.agent);
-        let placeholder = wheel_gpui_core::composer::placeholder("", &title, self.transcript.busy(), None);
+        let placeholder = match &self.desk {
+            // The Mac names the pane and the key that holds to talk.
+            Some(desk) => {
+                let label = desk.leaf.as_ref().map_or_else(|| self.agent.clone(), |l| l.label());
+                wheel_gpui_core::composer::placeholder(&desk.look.placeholder, &label, self.transcript.busy(), Some("⌥"))
+            }
+            None => wheel_gpui_core::composer::placeholder("", &wheel_gpui_core::settings::agent_title(&self.agent), self.transcript.busy(), None),
+        };
         self.input = Some(cx.new(|cx| InputState::new(window, cx).multi_line(true).placeholder(placeholder)));
     }
 }
@@ -359,6 +419,7 @@ impl Pane {
                 };
                 div().w(px(w)).h(px(h)).bg(gpui::rgb(racks::BG_PANE)).flex().flex_col().overflow_hidden().child(inside).into_any_element()
             }
+            Body::Chat(chat) if chat.desk.is_some() => self.desk_chat(chat, slot, w, h, window, cx).into_any_element(),
             Body::Chat(chat) => {
                 let width = w - 2. * rows::CHAT_SIDE;
                 let fit = boxes::composer_fit(window, "", None, width, chat.hands);
@@ -419,6 +480,63 @@ impl Pane {
         viewer::viewer(bar, None, doc.note.clone(), body)
     }
 
+    /// An agent pane's body as the Mac draws it, `w` by `h` points inside the pane's frame.
+    fn desk_chat(&self, chat: &ChatBody, slot: usize, w: f32, h: f32, window: &mut Window, cx: &mut Context<Pane>) -> gpui::Div {
+        use wheel_views::agent_body as body;
+        let desk = chat.desk.as_ref().expect("a desktop chat");
+        let t = &chat.transcript;
+        let pane = desk.leaf.as_ref().map_or("render", |l| l.id.as_str());
+        let busy = t.busy();
+        let fit = boxes::composer_fit(window, "", None, w - body::PANE_CHROME, Hands::Pointer);
+        let extras = body::composer_extras_for(window, Some(t), false, w);
+        let config = if extras.config { body::row_config(Some(t)).into_iter().map(|o| body::config_chip(pane, o, busy).into_any_element()).collect() } else { vec![] };
+        // wheeld offers voice mode's ops, so an idle empty draft shows voice mode's button.
+        let state = wheel_gpui_core::composer::right_button(busy, false, true);
+        let above = body::hint_line(&desk.look.hint).into_iter().map(|d| d.into_any_element()).collect();
+        let composer = body::composer(above, boxes::ComposerBox {
+            id: pane.to_owned(),
+            fit,
+            hands: Hands::Pointer,
+            input: chat.input.clone(),
+            error: None,
+            muted: false,
+            plus: Some(body::row_button(format!("plus-{pane}"), None, "+").into_any_element()),
+            config,
+            hint: Some(body::KEYS_HINT),
+            ring: Some(body::context_ring(pane, Some(t), false, extras.figure).into_any_element()),
+            mic: Some(body::row_button(format!("dictate-{pane}"), None, "mic").into_any_element()),
+            round: Some(boxes::round_button(pane, state, None, Hands::Pointer, Rc::new(|_, _| {})).into_any_element()),
+            draft_mark: None,
+            box_mark: None,
+        });
+        let items = body::footer_items(&desk.footer, t, desk.leaf.as_ref(), &desk.agents, &desk.board);
+        let (items, more) = body::fit_footer(window, items, w - 2. * body::PAD - 2.);
+        let mut shown: Vec<gpui::AnyElement> = items.iter().map(|(item, text)| body::footer_item(pane, item, text).into_any_element()).collect();
+        if more {
+            shown.push(body::footer_more(pane).into_any_element());
+        }
+        let column = (chat.count > 0).then(|| {
+            let rows = list(chat.list.clone(), cx.processor(move |this: &mut Pane, ix, _, cx| this.chat_row(slot, ix, cx).into_any_element())).size_full();
+            wheel_views::rem::RemScope::new(px(wheel_gpui_core::transcript::chat_rem(desk.font))).size_full().child(rows).into_any_element()
+        });
+        let inner = body::body(body::Body {
+            pane: pane.to_owned(),
+            height: h - 2. * body::PAD,
+            column,
+            composer_h: fit.height,
+            footer_h: body::footer_height(Some(t)),
+            under_h: 0.,
+            strip: None,
+            card: None,
+            list: None,
+            voice: None,
+            composer: Some(composer.into_any_element()),
+            footer: body::footer_line(shown).into_any_element(),
+        });
+        // The Mac's window sets the text every pane inherits (`text_sm`, the primary colour).
+        div().w(px(w)).h(px(h)).p(px(body::PAD)).bg(gpui::rgb(racks::BG_PANE)).text_color(gpui::rgb(racks::TEXT_PRIMARY)).text_sm().child(inner)
+    }
+
     /// The body `slot` names (see [`Pane::element`]).
     fn body_at(&self, slot: usize) -> Option<&Body> {
         match (&self.body, slot) {
@@ -466,9 +584,15 @@ impl<'c> RowParts<Context<'c, Pane>> for ShotRow<'_> {
         rows::user_row(div().child(texts.inline("user", &plain(text), racks::TEXT_PRIMARY)), queued)
     }
 
-    fn reply(&mut self, _: usize, row: &Row, texts: &mut Texts, cx: &mut Context<'c, Pane>) -> gpui::Div {
+    fn reply(&mut self, ix: usize, row: &Row, texts: &mut Texts, cx: &mut Context<'c, Pane>) -> gpui::Div {
         let wheel_gpui_core::transcript::Kind::Reply(text) = &row.kind else { return div() };
-        blocks_el(&markdown::parse(text), texts, &self.chat.blocks.highlights, cx)
+        let col = blocks_el(&markdown::parse(text), texts, &self.chat.blocks.highlights, cx);
+        if self.chat.reply_ends.binary_search(&ix).is_err() {
+            return col;
+        }
+        let icon = || div().size(px(11.)).into_any_element();
+        let fork = self.chat.transcript.fork_turns(ix, self.chat.can_fork).map(|_| icon());
+        col.child(rows::reply_actions(icon(), fork))
     }
 
     fn card(&mut self, ix: usize, card: &CardRef, _: &mut Context<'c, Pane>) -> gpui::Div {

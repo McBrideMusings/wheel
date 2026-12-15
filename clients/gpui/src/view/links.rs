@@ -134,7 +134,7 @@ impl Client {
     }
     /// The chip for pane `id`: `p1958 · Claude`; none when no space holds it.
     fn pane_chip(&self, id: &str) -> Option<String> {
-        self.spaces.iter().find_map(|s| s.all().find(|l| l.id == id)).map(|l| format!("{id} · {}", self.pane_label(l)))
+        self.spaces.iter().find_map(|s| s.all().find(|l| l.id == id)).map(|l| format!("{id} · {}", l.label()))
     }
     /// Run `make` with what the client knows about `agent`'s chat: its settings and the files and
     /// panes a text names. With `ask`, a file not asked about yet is queued for wheeld.
@@ -163,7 +163,7 @@ impl Client {
     /// Move the generation when what links read from the layout changed: a pane's chip, or an
     /// agent's space or directory.
     fn read_layout(&mut self) {
-        let mut read: Vec<String> = self.spaces.iter().flat_map(|s| s.all().map(|l| format!("{} · {}", l.id, self.pane_label(l)))).collect();
+        let mut read: Vec<String> = self.spaces.iter().flat_map(|s| s.all().map(|l| format!("{} · {}", l.id, l.label()))).collect();
         read.extend(self.transcripts.keys().filter_map(|agent| self.agent_place(agent).map(|(space, _, dir)| format!("{agent} {space} {dir}"))));
         read.sort();
         if read != self.links.read_from_layout {

@@ -647,7 +647,7 @@ impl crate::server::AppState {
         enum Of {
             Page,
             Terminal { term: String, space: String },
-            Agent,
+            Agent { space: String },
             Files { root: String, free: bool, file: Option<String> },
         }
         let of = if pane == HOME {
@@ -663,7 +663,7 @@ impl crate::server::AppState {
             }
             match kind {
                 wheel_proto::PaneKind::Terminal { term, .. } => Of::Terminal { term: term.clone(), space: space.id.clone() },
-                wheel_proto::PaneKind::Agent { .. } => Of::Agent,
+                wheel_proto::PaneKind::Agent { .. } => Of::Agent { space: space.id.clone() },
                 wheel_proto::PaneKind::Files { root, free, file, .. } => Of::Files { root: root.clone(), free: *free, file: file.clone() },
                 _ => Of::Page,
             }
@@ -706,15 +706,19 @@ impl crate::server::AppState {
                 };
                 Ok(Subject::Files(FilesShot { root, free, entries, error, file }))
             }
-            Of::Agent => {
+            Of::Agent { space } => {
                 let agent = self.resolve_agent(pane)?.agent;
+                let settings = self.settings_ls(Some(&space)).map(|(_, s)| s).unwrap_or_default().into_iter().map(|s| (s.key, s.value)).collect();
+                let crate::spaces::Spaces { spaces, sessions } = self.listing();
+                let leaf = wheel_gpui_core::layout::parse_layout(&wheel_proto::ServerMsg::Spaces { spaces, sessions })
+                    .and_then(|layout| layout.spaces.iter().flat_map(|s| s.all()).find(|l| l.id == pane).cloned());
                 let crate::agent::AgentAttachment { state, events, config, context, .. } = agent.attach();
                 let name = agent.name.clone();
                 let messages = vec![
                     wheel_proto::ServerMsg::AgentAttached { req: None, agent: name.clone(), state, events, config, context, now: wheel_proto::unix_ms_now() },
                     wheel_proto::ServerMsg::AgentFooter { agent: name.clone(), footer: agent.footer() },
                 ];
-                Ok(Subject::Agent(ChatShot { agent: name, messages }))
+                Ok(Subject::Agent(ChatShot { agent: name, messages, leaf, settings, agents: self.agent_table(), board: self.usage_board() }))
             }
         }
     }
@@ -819,7 +823,7 @@ mod tests {
         let headless = Headless::from_env();
         let spec = || Spec::new(Profile::Custom, Some(320.), Some(240.), Some(1.)).unwrap();
         let term = Subject::Terminal(TermShot { replay: b"\x1b[1;32mhello\x1b[0m \xe6\x97\xa5\xe6\x9c\xac\r\n$ ".to_vec(), cols: 80, rows: 24, look: Default::default() });
-        let chat = Subject::Agent(ChatShot { agent: "w1".into(), messages: Vec::new() });
+        let chat = Subject::Agent(ChatShot { agent: "w1".into(), messages: Vec::new(), leaf: None, settings: Vec::new(), agents: Vec::new(), board: Default::default() });
         let files = Subject::Files(FilesShot { root: "/nowhere".into(), free: false, entries: Vec::new(), error: Some("no such folder".into()), file: None });
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.md"), "# Title\n\nSome *text* and `code`.\n").unwrap();

@@ -154,7 +154,7 @@ impl Client {
             rows.push(heading("Show an agent"));
         }
         for (leaf, _, space_name) in agents {
-            rows.push(SurfaceRow { id: format!("show:{}", leaf.id), title: self.pane_label(&leaf), detail: space_name, checked: !self.card_hidden(&leaf), heading: false });
+            rows.push(SurfaceRow { id: format!("show:{}", leaf.id), title: leaf.label(), detail: space_name, checked: !self.card_hidden(&leaf), heading: false });
         }
         rows
     }
@@ -407,7 +407,7 @@ impl Client {
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).px_2().flex().items_center().gap_2().rounded_md().bg(rgb(CARD_BG)).border_1().shadow_lg()
             .border_color(rgb(if self.focus.current.as_ref() == Some(&id) { crate::racks::ACCENT } else { crate::racks::LINE_HAIRLINE })).overflow_hidden().text_xs()
             .child(div().w(px(9.)).h(px(9.)).flex_none().rounded_full().bg(rgb(colour)))
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(self.pane_label(&card.leaf)))
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(card.leaf.label()))
             .child(div().flex_none().text_color(rgb(DIM)).child(card.space_name.clone()))
             .child(div().flex_1().min_w(px(0.)).whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(rgb(DIM)).child(line))
             .child(self.card_header_buttons(&id, cx))
@@ -429,7 +429,7 @@ impl Client {
         div().absolute().left(px(hit.x)).top(px(hit.y)).w(px(hit.w)).h(px(hit.h)).flex().flex_col().items_center().justify_center().gap(px(3.)).cursor_pointer()
             .child(div().w(px(14.)).h(px(14.)).rounded_full().bg(rgb(colour)))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(if needs { crate::racks::NEEDS_YOU } else { TEXT })).max_w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().child(format!("{harness} · {}", card.space_name)))
-            .child(div().text_xs().text_color(rgb(DIM)).max_w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().child(self.pane_label(&card.leaf)))
+            .child(div().text_xs().text_color(rgb(DIM)).max_w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().child(card.leaf.label()))
             .child(recorded(&id, "card-dot", &self.controls))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
@@ -493,7 +493,7 @@ impl Client {
     pub fn agents_json(&self) -> serde_json::Value {
         let rect = |r: Rect| json!([r.x, r.y, r.w, r.h]);
         let cards: Vec<serde_json::Value> = self.agent_cards().iter().map(|c| json!({
-            "pane": c.leaf.id, "agent": c.leaf.agent, "harness": c.leaf.harness, "space": c.space, "label": self.pane_label(&c.leaf),
+            "pane": c.leaf.id, "agent": c.leaf.agent, "harness": c.leaf.harness, "space": c.space, "label": c.leaf.label(),
             "status": c.leaf.status.as_ref().map(status::rank), "colour": c.leaf.status.as_ref().map(|s| format!("#{:06x}", status::colour(s))),
             "world": rect(c.world), "rect": rect(c.rect), "hit": rect(self.card_hit(c)), "stored": c.stored, "summary": c.summary,
             "dot": self.surface.camera.dots(), "rank": cards::rank(c.leaf.status.as_ref()),

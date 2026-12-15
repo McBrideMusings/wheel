@@ -1073,21 +1073,6 @@ impl Client {
     pub(super) fn pane_is_over_new_space(&self) -> bool {
         matches!(pane_hover(), Some(PaneAway::NewSpace(w)) if w == self.window_id)
     }
-    /// A pane's name for the chip that follows the pointer (AppModel.paneLabel).
-    pub fn pane_label(&self, leaf: &Leaf) -> String {
-        if let Some(named) = leaf.name.as_ref().or(leaf.title.as_ref()) {
-            return named.clone();
-        }
-        let capitalized = |s: &str| { let mut c = s.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() };
-        match leaf.kind.as_str() {
-            "terminal" => "Terminal".into(),
-            "agent" => capitalized(leaf.harness.as_deref().unwrap_or("agent")),
-            "web" | "plugin" => leaf.label.clone(),
-            "browser" => "Browser".into(),
-            "empty" => crate::tray::NEW_PANE.into(),
-            _ => leaf.id.clone(),
-        }
-    }
 
     // MARK: The menu
 

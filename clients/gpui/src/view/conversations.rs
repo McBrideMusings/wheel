@@ -98,7 +98,7 @@ impl Client {
         let space = self.space_holding(&leaf.id).map(|s| s.name.clone()).unwrap_or_default();
         // The tag names the pane by id, as its header does: an agent pane's name is usually the
         // conversation's own title, which the row already shows.
-        let tip = format!("Open in {space} · {} ({}). Go to that pane", self.pane_label(leaf), leaf.id);
+        let tip = format!("Open in {space} · {} ({}). Go to that pane", leaf.label(), leaf.id);
         Some(Elsewhere { pane: leaf.id.clone(), name: leaf.id.clone(), tip })
     }
     /// Show `pane`, which holds the conversation a resume row named: its space, then the pane with
@@ -154,7 +154,7 @@ impl Client {
                 cx.notify();
             });
         });
-        reply_action(format!("copy-{agent}-{ix}"), "doc.on.doc", "Copy this reply", &self.symbols, crate::appkit::images::symbol, press).child(recorded(agent, &format!("copy:{ix}"), &self.controls))
+        reply_action(format!("copy-{agent}-{ix}"), wheel_views::transcript::COPY.0, wheel_views::transcript::COPY.1, &self.symbols, crate::appkit::images::symbol, press).child(recorded(agent, &format!("copy:{ix}"), &self.controls))
     }
     /// The branch button under or over reply `ix`, with RowView.swift's tooltip.
     pub(super) fn fork_button(&self, agent: &str, ix: usize, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -165,7 +165,7 @@ impl Client {
                 cx.notify();
             });
         });
-        reply_action(format!("fork-{agent}-{ix}"), "arrow.triangle.branch", "Fork the conversation through this turn into a new pane", &self.symbols, crate::appkit::images::symbol, press).child(recorded(agent, &format!("fork:{ix}"), &self.controls))
+        reply_action(format!("fork-{agent}-{ix}"), wheel_views::transcript::FORK.0, wheel_views::transcript::FORK.1, &self.symbols, crate::appkit::images::symbol, press).child(recorded(agent, &format!("fork:{ix}"), &self.controls))
     }
     /// Why the rows cannot be picked now, or None.
     pub(super) fn conversation_block(&self, agent: &str) -> Option<&'static str> {

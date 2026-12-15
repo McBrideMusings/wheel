@@ -21,7 +21,7 @@ use wheel_views::{
     chat::{Press, Texts, blocks_el, reply_action},
     chat_lines::{Draw, LineCtx, Lines, Open, relayout},
     status::drawn_arc,
-    transcript::{CHAT_SIDE, COMPOSER_ABOVE, RowParts, finish_row, own_draw, row_body, user_row},
+    transcript::{self, CHAT_SIDE, COMPOSER_ABOVE, RowParts, finish_row, own_draw, row_body, user_row},
 };
 
 /// How far past the visible rows the list lays out, so a scroll finds them ready.
@@ -464,10 +464,10 @@ impl Phone {
                 });
             }
         });
-        let mut actions = div().flex().items_center().gap(px(6.)).child(reply_action(format!("copy-{agent}-{ix}"), "doc.on.doc", "Copy this reply", &self.symbols, crate::symbols::symbol, copy));
+        let copy = reply_action(format!("copy-{agent}-{ix}"), transcript::COPY.0, transcript::COPY.1, &self.symbols, crate::symbols::symbol, copy).into_any_element();
         let harness = self.remotes.get(server).and_then(|r| r.layout.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(agent.as_str())).and_then(|l| l.harness.clone()));
         let can = self.remotes.get(server).and_then(|r| r.offer.as_ref()).is_some_and(|o| o.has("agent_fork")) && conversations::can_fork(harness.as_deref());
-        if let Some(turns) = chat.transcript.fork_turns(ix, can) {
+        let fork = chat.transcript.fork_turns(ix, can).map(|turns| {
             let fork: Press = Rc::new(move |_, cx| {
                 let agent = agent.clone();
                 let _ = weak.update(cx, |this, _| {
@@ -478,9 +478,9 @@ impl Phone {
                     }
                 });
             });
-            actions = actions.child(reply_action(format!("fork-{}-{ix}", chat.agent), "arrow.triangle.branch", "Fork the conversation through this turn into a new pane", &self.symbols, crate::symbols::symbol, fork));
-        }
-        actions
+            reply_action(format!("fork-{}-{ix}", chat.agent), transcript::FORK.0, transcript::FORK.1, &self.symbols, crate::symbols::symbol, fork).into_any_element()
+        });
+        transcript::reply_actions(copy, fork)
     }
 
     /// Open or close a line of chat `key`; its row `ix` is measured again.

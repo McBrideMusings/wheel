@@ -38,7 +38,7 @@ mod metrics;
 pub use menubar::{MenuBar, Popover, focused_client, menu_bar, reopen, start as start_menu_bar};
 pub use little::{MIN_SIZE as LITTLE_MIN_SIZE, SIZE as LITTLE_SIZE};
 mod pane_image;
-mod rem;
+use wheel_views::rem;
 mod pane_info;
 mod pairing_copy;
 mod panes;
@@ -2839,7 +2839,7 @@ impl Client {
         let composer_h = fit.height;
         let look = self.composer_look_for(self.space_id.as_deref());
         let busy = agent.and_then(|a| self.transcripts.get(a)).is_some_and(Transcript::busy);
-        let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy, Some("⌥"));
+        let placeholder = crate::composer::placeholder(&look.placeholder, &p.leaf.label(), busy, Some("⌥"));
         let input = agent.map(|a| self.composer_input(a, &placeholder, window, cx));
         let t = agent.and_then(|a| self.transcripts.get(a));
         let column = agent.and_then(|a| self.columns.get(a).map(|c| (a.to_owned(), c.state.clone(), c.font))).map(|(a, state, font)| {
@@ -2865,7 +2865,7 @@ impl Client {
         let body = r.h - TITLE - 2. * PAD;
         let card_h = self.card_height(agent, body, fit.height);
         let card = agent.and_then(|a| self.composer_perm(a).map(|(position, perm)| (a, position, perm))).map(|(a, position, perm)| {
-            let foreign = (perm.agent != a).then(|| self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(perm.agent.as_str())).map_or(perm.agent.clone(), |l| self.pane_label(l)));
+            let foreign = (perm.agent != a).then(|| self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(perm.agent.as_str())).map_or(perm.agent.clone(), |l| l.label()));
             perms::perm_card(perm, self.perm_tool(perm).as_ref(), position, self.perms.len(), focused, foreign.as_deref(), card_h, &self.controls, cx)
         });
         let asking = card.is_some();
@@ -2898,7 +2898,7 @@ impl Client {
         let zone = agent.and_then(|a| self.zone_lines(a, false));
         let footer = FooterRow { items, more, harness: harness.to_owned(), zone, height: footer_height(t) };
         let chips_h = if typing { self.above_composer_height(agent) } else { 0. };
-        let hint = agent.filter(|_| typing).and_then(|_| composer::hint_line(&look.hint));
+        let hint = agent.filter(|_| typing).and_then(|_| pane_body::hint_line(&look.hint));
         let snippets = agent.and_then(|a| composer::snippet_row(a, &p.leaf.id, &look.snippets, &self.controls, cx));
         let chips = agent.zip(agent.and_then(|a| self.attachments.get(a))).filter(|(_, tray)| !tray.is_empty()).map(|(a, tray)| composer::attachment_chips(a, tray, || title::symbol(&self.symbols, "doc", 14., crate::racks::TEXT_SECONDARY), &self.controls, cx));
         let plus = agent.map(|a| {
@@ -2916,7 +2916,7 @@ impl Client {
             composer::mic_button(a, &self.speech.dictation, title::symbol(&self.symbols, symbol, 15., color), &self.controls, cx)
         });
         // As tall as the row's buttons.
-        let config: Vec<_> = agent.filter(|_| extras.config).map(|a| row_config(t).into_iter().map(|o| config_control(&p.leaf.id, a, o, t.is_some_and(|t| t.busy()), menu.as_deref(), self.menu_at, &self.controls, cx).h(px(composer::ROW_BUTTON))).collect()).unwrap_or_default();
+        let config: Vec<_> = agent.filter(|_| extras.config).map(|a| row_config(t).into_iter().map(|o| config_control(&p.leaf.id, a, o, t.is_some_and(|t| t.busy()), menu.as_deref(), self.menu_at, &self.controls, cx)).collect()).unwrap_or_default();
         // The pill in the voiced pane carries the agent's config controls (its model chip).
         let (voice, config) = match (slot, agent) {
             (crate::voice::Slot::Pill, Some(a)) => (Some(self.voice_pill(a, None, config, voice_prompt_h > 0., cx)), vec![]),
@@ -3106,14 +3106,14 @@ impl Client {
                         _ if named.is_some() => format!("{} · {}", named.unwrap(), p.leaf.id),
                         ("browser", Some(state)) => format!("{} · {}", browser::title(state), p.leaf.id),
                         ("plugin", _) => format!("{} · {}", p.leaf.label, p.leaf.id),
-                        ("agent", _) if self.win.mode == "agents" => format!("{} · {}", self.pane_label(&p.leaf), self.spaces.iter().find(|s| s.site_of(&p.leaf.id).is_some()).map(|s| s.name.as_str()).unwrap_or_default()),
+                        ("agent", _) if self.win.mode == "agents" => format!("{} · {}", p.leaf.label(), self.spaces.iter().find(|s| s.site_of(&p.leaf.id).is_some()).map(|s| s.name.as_str()).unwrap_or_default()),
                         ("empty", _) => format!("{} · {}", crate::tray::NEW_PANE, p.leaf.id),
                         _ => format!("{} · {}", p.leaf.kind, p.leaf.id),
                     }).child(recorded(&p.leaf.id, "pane-title", &self.controls)).into_any_element()
                     }
                     };
                     let tile = self.pane_tile(header::tile(&p.leaf), crate::racks::desktop::PANE_TILE, 4., 6., cx);
-                    let handle = self.pane_handle(&p.leaf.id, &self.pane_label(&p.leaf), tile, title, (r.x, r.y), cx);
+                    let handle = self.pane_handle(&p.leaf.id, &p.leaf.label(), tile, title, (r.x, r.y), cx);
                     if failed { handle.flex_none().max_w(px(r.w * 0.6)) } else { handle.flex_initial() }
                 })
                 // The `[chat.header]` command's line, right of the title, giving way before the title does.
@@ -3562,18 +3562,6 @@ fn file_url_path(path: &str) -> String {
 /// The composer's height while its draft fits on one line; a longer draft grows it
 /// (`wheel_views::composer::composer_fit`).
 const COMPOSER: f32 = wheel_views::composer::COMPOSER_MIN;
-/// The status line under the composer: the footer's items at the left, the config controls at
-/// the right.
-const FOOTER: f32 = 22.;
-/// Each line a `[chat.footer]` command's zone keeps past its first (`text_xs`'s line).
-const ZONE_LINE: f32 = 16.;
-
-/// The footer's height for transcript `t`: one line, or as many as `[chat.footer] lines` keeps
-/// for its command, whatever the command printed, so the composer above it never moves.
-pub(crate) fn footer_height(t: Option<&Transcript>) -> f32 {
-    let reserve = t.and_then(|t| t.footer.as_ref()).and_then(|f| f.footer_zone.as_ref()).map_or(1, |z| z.reserve.max(1));
-    FOOTER + (reserve - 1) as f32 * ZONE_LINE
-}
 /// An agent's transcript column: the list's state, and what the list was last told about the
 /// rows (how many, and which queue lines they carry), so a change lays out only the rows it touched.
 struct Column {
@@ -3595,17 +3583,7 @@ struct Column {
 const OVERDRAW: f32 = 600.;
 
 static EMPTY: std::sync::LazyLock<Transcript> = std::sync::LazyLock::new(Transcript::default);
-/// The pane body's padding (`p_2`, above and below) and the label line above the transcript
-/// column.
-const PAD: f32 = 8.;
-/// The gap over the composer and the gap over the footer; the transcript gives up both.
-const COMPOSER_ABOVE: f32 = 8.;
-const FOOTER_ABOVE: f32 = 4.;
-const STACK_GAPS: f32 = COMPOSER_ABOVE + FOOTER_ABOVE;
-/// The room above the transcript: the pane's title line names the session, so it holds no line.
-const LABEL: f32 = 10.;
-/// The transcript's sides inside the pane's padding: D-Main's 22 pt from the pane's edge.
-const TRANSCRIPT_SIDE: f32 = 14.;
+use wheel_views::agent_body::{self as pane_body, COMPOSER_ABOVE, LABEL, PAD, STACK_GAPS, composer_extras_for, context_text, fit_footer, footer_height, footer_items, row_config, zone_line};
 
 /// What the composer draws above its box (the hint line, the snippet buttons and the chips) and
 /// the + in it.
@@ -3645,47 +3623,46 @@ struct Composer<'a> {
 #[allow(clippy::too_many_arguments)]
 fn agent_pane(pane: &str, agent: Option<&str>, t: Option<&Transcript>, column: Option<rem::RemScope>, empty: Option<gpui::Div>, height: f32, card: Option<gpui::Div>, card_h: f32, list: Option<gpui::Div>, tasks: running::TaskParts, attach: Attach, composer: Composer,
     footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
-    let col = div().id(gpui::ElementId::Name(format!("transcript-{pane}").into()))
-        .flex_none().overflow_hidden().px(px(TRANSCRIPT_SIDE)).h(px((height - LABEL - composer.fit.height - footer.height - STACK_GAPS - card_h).max(1.)));
-    let col = match (tasks.full, empty) {
-        (Some(full), _) => col.child(full),
-        (None, Some(empty)) => col.child(empty),
-        (None, None) => col.children(column),
+    let column = match (tasks.full, empty) {
+        (Some(full), _) => Some(full.into_any_element()),
+        (None, Some(empty)) => Some(empty.into_any_element()),
+        (None, None) => column.map(IntoElement::into_any_element),
     };
     let composer_is_pill = composer.voice.is_some();
-    // Only the transcript gives up room; the label, a request card, the composer and the footer
-    // keep their heights, and whatever still does not fit is clipped at the pane's edge, as
-    // Swift's AgentBody stack is.
-    // As wide as the pane, so a long line (a task's output path, the footer's) truncates
-    // instead of widening the body past the pane's edge.
-    div().relative().flex().flex_col().w_full().h(px(height.max(1.))).overflow_hidden()
-        .child(div().flex_none().h(px(LABEL)))
-        .child(col)
-        .children(tasks.strip)
-        .children(card)
-        .children(list)
-        .when_some(composer.voice, |d, pill| d.child(div().flex_none().mt(px(COMPOSER_ABOVE)).child(pill)))
-        .when(!composer.hidden && !composer_is_pill, |d| d.child(composer::drop_target(agent, attach.over, |c, a, p, cx| c.attach_paths(a, p, cx), div().flex_none().flex().flex_col()
-            .children(attach.hint)
-            .children(attach.snippets)
-            .children(attach.chips)
-            .child(wheel_views::composer::composer_box(wheel_views::composer::ComposerBox {
-                id: pane.to_owned(),
-                fit: composer.fit,
-                hands: crate::racks::Hands::Pointer,
-                input: composer.input,
-                error: composer.error.map(str::to_owned),
-                muted: composer.muted,
-                plus: attach.plus.map(IntoElement::into_any_element),
-                config: composer.config.into_iter().map(IntoElement::into_any_element).collect(),
-                hint: Some(composer::KEYS_HINT),
-                ring: composer.ring.map(IntoElement::into_any_element),
-                mic: composer.mic.map(IntoElement::into_any_element),
-                round: composer.stop.map(IntoElement::into_any_element),
-                draft_mark: agent.map(|a| recorded(a, "draft", controls).into_any_element()),
-                box_mark: agent.map(|a| recorded(a, "composer", controls).into_any_element()),
-            }).mt(px(COMPOSER_ABOVE))), cx)))
-        .child(footer_row(pane, agent.unwrap_or(""), t, footer, controls))
+    let boxed = (!composer.hidden && !composer_is_pill).then(|| {
+        let above = [attach.hint, attach.snippets, attach.chips].into_iter().flatten().map(IntoElement::into_any_element).collect();
+        let row = pane_body::composer(above, wheel_views::composer::ComposerBox {
+            id: pane.to_owned(),
+            fit: composer.fit,
+            hands: crate::racks::Hands::Pointer,
+            input: composer.input,
+            error: composer.error.map(str::to_owned),
+            muted: composer.muted,
+            plus: attach.plus.map(IntoElement::into_any_element),
+            config: composer.config.into_iter().map(IntoElement::into_any_element).collect(),
+            hint: Some(pane_body::KEYS_HINT),
+            ring: composer.ring.map(IntoElement::into_any_element),
+            mic: composer.mic.map(IntoElement::into_any_element),
+            round: composer.stop.map(IntoElement::into_any_element),
+            draft_mark: agent.map(|a| recorded(a, "draft", controls).into_any_element()),
+            box_mark: agent.map(|a| recorded(a, "composer", controls).into_any_element()),
+        });
+        composer::drop_target(agent, attach.over, |c, a, p, cx| c.attach_paths(a, p, cx), row, cx).into_any_element()
+    });
+    pane_body::body(pane_body::Body {
+        pane: pane.to_owned(),
+        height,
+        column,
+        composer_h: composer.fit.height,
+        footer_h: footer.height,
+        under_h: card_h,
+        strip: tasks.strip.map(IntoElement::into_any_element),
+        card: card.map(IntoElement::into_any_element),
+        list: list.map(IntoElement::into_any_element),
+        voice: composer.voice,
+        composer: boxed,
+        footer: footer_row(pane, agent.unwrap_or(""), t, footer, controls).into_any_element(),
+    })
 }
 
 use wheel_views::status::STATUS_LINE;
@@ -3798,10 +3775,8 @@ impl<'c> wheel_views::transcript::RowParts<Context<'c, Client>> for MacRow<'_> {
         // own under the last reply of a finished turn, over the top right corner of an earlier
         // one while the pointer is on it, so the parts of a turn stay close.
         let line = client.columns.get(agent).is_some_and(|c| c.reply_ends.binary_search(&ix).is_ok());
-        let mut actions = div().flex().items_center().gap(px(6.)).child(client.copy_button(agent, ix, cx));
-        if t.fork_turns(ix, client.can_fork(agent)).is_some() {
-            actions = actions.child(client.fork_button(agent, ix, cx));
-        }
+        let fork = t.fork_turns(ix, client.can_fork(agent)).map(|_| client.fork_button(agent, ix, cx).into_any_element());
+        let actions = wheel_views::transcript::reply_actions(client.copy_button(agent, ix, cx).into_any_element(), fork);
         if line {
             col.child(actions)
         } else {
@@ -3830,29 +3805,6 @@ struct FooterRow {
     height: f32,
 }
 
-/// The size of the footer's text (`text_xs`) and the room around its pieces.
-const FOOTER_TEXT: f32 = 12.;
-const FOOTER_GAP: f32 = 10.;
-/// The gap between the context ring and its figure.
-const METER_GAP: f32 = 6.;
-/// A control's padding, both sides together.
-const CONTROL_PAD: f32 = 24.;
-/// The model and mode chips' text size (D-Main's model pill).
-const CONTROL_TEXT: f32 = 13.;
-
-/// The footer items that fit a status line `width` wide, and whether some were hidden
-/// (`ChatView.swift`'s `PriorityRow`): items are measured whole and dropped from the end, never clipped.
-fn fit_footer(window: &Window, items: Vec<(String, String)>, width: f32) -> (Vec<(String, String)>, bool) {
-    let measure = |text: &str| title::text_width(window, text, FOOTER_TEXT).ceil();
-    // An item with no text draws nothing and takes no slot, as `PriorityRow` skips a zero-width one.
-    let mut items = items;
-    items.retain(|(_, text)| !text.is_empty());
-    let widths: Vec<f32> = items.iter().map(|(_, text)| measure(text)).collect();
-    let keep = footer::fit(&widths, FOOTER_GAP, measure("\u{2026}"), width);
-    let more = keep < items.len();
-    items.truncate(keep);
-    (items, more)
-}
 
 /// The status line under the composer (the Swift client's `ConfigRow`): the footer's items in the
 /// order `chat.footer.items` says, as many as fit with "…" for the rest, each naming itself in a
@@ -3861,56 +3813,22 @@ fn fit_footer(window: &Window, items: Vec<(String, String)>, width: f32) -> (Vec
 fn footer_row(pane: &str, agent: &str, t: Option<&Transcript>, footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>) -> gpui::Div {
     let FooterRow { items, more, harness, zone, height } = footer;
     if let Some(lines) = zone {
-        let left = div().flex_1().min_w_0().flex().flex_col().overflow_hidden().whitespace_nowrap().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
-            .children(lines.iter().map(|runs| zone_line(runs)));
         // Recorded on the reserved box, the room the composer's place depends on.
-        return div().relative().flex_none().h(px(height)).mt(px(FOOTER_ABOVE)).flex().items_start().pt(px(3.)).child(left).child(recorded(agent, "footer:zone", controls));
+        return pane_body::footer_zone(&lines, height).child(recorded(agent, "footer:zone", controls));
     }
-    let mut left = div().flex().items_center().gap(px(FOOTER_GAP)).overflow_hidden().whitespace_nowrap().flex_1().min_w_0().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY));
+    let mut shown: Vec<gpui::AnyElement> = vec![];
     for (item, text) in &items {
         let help = footer::item_help(item, text, t.and_then(|t| t.context.as_ref()), t.and_then(|t| t.footer.as_ref()), &harness);
-        let id = gpui::ElementId::Name(format!("footer-{pane}-{item}").into());
-        left = left.child(div().id(id).when_some(help.clone(), |d, h| d.tooltip(crate::tooltip::tip(&h))).relative().flex_none().child(text.clone()).child(recorded(agent, &format!("footer:{item}"), controls)));
+        shown.push(pane_body::footer_item(pane, item, text).when_some(help, |d, h| d.tooltip(crate::tooltip::tip(&h))).child(recorded(agent, &format!("footer:{item}"), controls)).into_any_element());
     }
     if more {
-        left = left.child(div().id(gpui::ElementId::Name(format!("footer-{pane}-more").into())).tooltip(crate::tooltip::tip(footer::MORE_HELP)).flex_none().child("\u{2026}"));
+        shown.push(pane_body::footer_more(pane).tooltip(crate::tooltip::tip(footer::MORE_HELP)).into_any_element());
     }
-    div().flex_none().h(px(FOOTER)).mt(px(FOOTER_ABOVE)).flex().items_center().child(left)
+    pane_body::footer_line(shown)
 }
 
-/// One line a zone command printed, in its ANSI colours over the zone's own grey.
-pub(crate) fn zone_line(runs: &[footer::ZoneRun]) -> gpui::Div {
-    div().flex_none().h(px(ZONE_LINE)).overflow_hidden().child(styled_line(runs))
-}
 
-/// A command's printed line as text in its ANSI colours, at the size and colour around it.
-pub(crate) fn styled_line(runs: &[footer::ZoneRun]) -> StyledText {
-    let text: String = runs.iter().map(|r| r.text.as_str()).collect();
-    let mut at = 0;
-    let highlights = runs.iter().map(|r| {
-        let range = at..at + r.text.len();
-        at = range.end;
-        let colour = |c: wheel_gpui_core::terminal::RgbColor| gpui::Hsla::from(rgb(u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)));
-        let style = HighlightStyle {
-            color: r.fg.map(colour),
-            background_color: r.bg.map(colour),
-            font_weight: r.bold.then_some(FontWeight::BOLD),
-            font_style: r.italic.then_some(FontStyle::Italic),
-            underline: r.underline.then(|| gpui::UnderlineStyle { thickness: px(1.), ..Default::default() }),
-            ..HighlightStyle::default()
-        };
-        (range, style)
-    }).collect::<Vec<_>>();
-    StyledText::new(text).with_highlights(highlights)
-}
 
-/// The config options the composer row carries, in the agent's order but the one it files under
-/// `model` last, beside the ring, as the phone's `ModelMenu` picks it: the mode chip then the model.
-fn row_config(t: Option<&Transcript>) -> Vec<&wheel_proto::ConfigOption> {
-    let mut config: Vec<_> = t.map(|t| t.config.iter().collect()).unwrap_or_default();
-    config.sort_by_key(|o| o.category.as_deref() == Some("model"));
-    config
-}
 
 /// One config control: its current choice in a chip that opens the menu of its choices when
 /// `menu` names it, the row `menu_at` lit for the arrow keys and Return.
@@ -3922,9 +3840,7 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, b
     let settable = !choices.is_empty() && !locked;
     let help = if locked { footer::locked_help(option) } else { footer::control_help(option) };
     let (agent_id, option_id) = (agent.to_owned(), option.id.clone());
-    let mut control = div().id(gpui::ElementId::Name(format!("control-{pane}-{}", option.id).into())).tooltip(crate::tooltip::tip(&help)).relative().flex().flex_none().items_center().px(px(CONTROL_PAD / 2.)).rounded_full().bg(rgb(crate::racks::SURFACE_RAISED)).text_size(px(CONTROL_TEXT)).text_color(rgb(if settable { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY }))
-        .child(footer::control_text(option))
-        .child(recorded(agent, &option.id, controls));
+    let mut control = pane_body::config_chip(pane, option, busy).tooltip(crate::tooltip::tip(&help)).child(recorded(agent, &option.id, controls));
     if settable {
         control = control.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             // The pane under the control closes any menu on a press; this press is the control's.
@@ -3963,59 +3879,13 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, b
     control
 }
 
-/// The context ring's diameter and stroke, and the gap between composer-row pieces (`gap_2`).
-const RING: f32 = 14.;
-const RING_STROKE: f32 = 2.;
-const ROW_GAP: f32 = composer::ROW_GAP;
-
-/// What the context ring reads beside it: "37%", or "74K / 200K" while `raw`; "0%" before the agent reports.
-fn context_text(t: Option<&Transcript>, raw: bool) -> String {
-    t.and_then(|t| t.context.as_ref()).map(|c| if raw { footer::raw_text(c) } else { footer::short_text(c) }).unwrap_or_else(|| "0%".into())
-}
-
-/// Which of the composer row's extras show and the room they take, each with its gap.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Extras {
-    config: bool,
-    figure: bool,
-    w: f32,
-}
-
-/// The extras for a button row with `room` left beside its buttons: the ring always, its figure
-/// (`figure_w` wide) and the config controls (`config_w`, one text width each) while they fit;
-/// the figure goes first, then the controls together, so the stop button stays in the box.
-fn composer_extras(room: f32, config_w: &[f32], figure_w: f32) -> Extras {
-    let ring = RING + ROW_GAP;
-    let figure = METER_GAP + figure_w;
-    let config: f32 = config_w.iter().map(|w| w + CONTROL_PAD + ROW_GAP).sum();
-    for (config_on, figure_on) in [(true, true), (true, false), (false, false)] {
-        let w = ring + if figure_on { figure } else { 0. } + if config_on { config } else { 0. };
-        if room >= w || !config_on {
-            return Extras { config: config_on && !config_w.is_empty(), figure: figure_on, w };
-        }
-    }
-    unreachable!()
-}
-
-/// `composer_extras` for transcript `t` in a pane `pane_w` wide.
-fn composer_extras_for(window: &Window, t: Option<&Transcript>, raw: bool, pane_w: f32) -> Extras {
-    let measure = |text: &str| title::text_width(window, text, FOOTER_TEXT).ceil();
-    let config: Vec<f32> = row_config(t).into_iter().map(|o| title::text_width(window, &footer::control_text(o), CONTROL_TEXT).ceil()).collect();
-    composer_extras(pane_w - composer::BUTTON_ROW_CHROME, &config, measure(&context_text(t, raw)))
-}
-
 /// The context ring in the composer row: the share of the window in use as an arc from the top,
 /// tinted as `footer::tint` says, with the percent beside it while `figure`; a click reads the raw figures instead.
 #[allow(clippy::too_many_arguments)] // one call site; each argument is a distinct input of the ring
 fn context_ring(pane: &str, agent: &str, t: Option<&Transcript>, raw: bool, figure: bool, harness: &str, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
-    let context = t.and_then(|t| t.context);
-    let fraction = context.as_ref().map(footer::fraction).unwrap_or(0.);
-    let tint = context.as_ref().map(footer::tint).unwrap_or(crate::racks::ACCENT);
-    let text = context_text(t, raw);
-    let help = footer::item_help("context", &text, context.as_ref(), t.and_then(|t| t.footer.as_ref()), harness);
+    let help = footer::item_help("context", &context_text(t, raw), t.and_then(|t| t.context).as_ref(), t.and_then(|t| t.footer.as_ref()), harness);
     let pane_id = pane.to_owned();
-    div().id(gpui::ElementId::Name(format!("context-{pane}").into())).when_some(help, |d, h| d.tooltip(crate::tooltip::tip(&h)))
-        .relative().flex().flex_none().items_center().gap(px(METER_GAP)).h(px(composer::ROW_BUTTON)).cursor_pointer().text_xs()
+    pane_body::context_ring(pane, t, raw, figure).when_some(help, |d, h| d.tooltip(crate::tooltip::tip(&h))).cursor_pointer()
         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             this.press("context".into());
@@ -4024,53 +3894,9 @@ fn context_ring(pane: &str, agent: &str, t: Option<&Transcript>, raw: bool, figu
             }
             cx.notify();
         }))
-        .child(canvas(|_, _, _| (), move |bounds, _, window, _| wheel_views::composer::paint_ring(bounds, fraction, RING_STROKE, rgba(crate::racks::FILL_RGBA), rgb(tint), window)).flex_none().w(px(RING)).h(px(RING)))
-        .when(figure, |d| d.child(div().text_color(rgb(if context.is_some() { crate::racks::TEXT_SECONDARY } else { crate::racks::TEXT_TERTIARY })).child(text)))
         .child(recorded(agent, "context", controls))
 }
 
 
-/// The footer's items for a transcript as text, (item, text), in the order the setting says; an
-/// item with nothing to show is left out (`ChatView.swift`'s `footerItem`).
-fn footer_items(order: &[String], t: &Transcript, leaf: Option<&Leaf>, agents: &[AgentInfo], board: &wheel_proto::UsageBoard) -> Vec<(String, String)> {
-    let harness = leaf.and_then(|l| l.harness.as_deref()).unwrap_or("claude");
-    let listed = agents.iter().find(|a| a.name == harness).and_then(|a| a.home.as_deref());
-    let home = footer::shown_home(t.footer.as_ref().and_then(|f| f.home.as_deref()), harness, listed);
-    let mut out = vec![];
-    for item in order {
-        let text = match item.as_str() {
-            // `context` is the composer row's ring (`context_ring`).
-            "background" => t.footer.as_ref().and_then(footer::background_text),
-            "directory" => t.footer.as_ref().map(footer::shown_directory),
-            "branch" => t.footer.as_ref().and_then(|f| f.branch.as_ref()).map(|b| format!("\u{2387} {b}")),
-            "changes" => t.footer.as_ref().and_then(footer::changes_text),
-            "profile" => leaf.and_then(|_| footer::profile_text(board, harness, &home)),
-            "billing" => leaf.and_then(|_| footer::billing_text(board, harness, &home, &t.config)),
-            _ => None,
-        };
-        if let Some(text) = text {
-            out.push((item.clone(), text));
-        }
-    }
-    out
-}
 
 use wheel_views::chat::{Texts, blocks_el};
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_button_row_drops_the_ring_figure_then_the_config_controls_before_the_stop_button() {
-        let all = composer_extras(400., &[50., 60.], 30.);
-        assert_eq!((all.config, all.figure), (true, true));
-        assert_eq!(all.w, RING + ROW_GAP + METER_GAP + 30. + 50. + 60. + 2. * (CONTROL_PAD + ROW_GAP));
-        let tight = composer_extras(all.w - 1., &[50., 60.], 30.);
-        assert_eq!((tight.config, tight.figure), (true, false));
-        let narrow = composer_extras(60., &[50., 60.], 30.);
-        assert_eq!((narrow.config, narrow.figure, narrow.w), (false, false, RING + ROW_GAP));
-        let none = composer_extras(400., &[], 30.);
-        assert_eq!((none.config, none.figure, none.w), (false, true, RING + ROW_GAP + METER_GAP + 30.));
-    }
-}

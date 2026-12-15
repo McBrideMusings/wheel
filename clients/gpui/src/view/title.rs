@@ -7,7 +7,8 @@ use super::*;
 use super::settings::{SELECTED, BOX, DIM, LINE, PANEL, TEXT, button, click};
 use crate::racks;
 use crate::strip::{self, Item};
-use gpui::{Image, TextRun, relative};
+use gpui::{Image, relative};
+use wheel_views::agent_body::styled_line;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use wheel_proto::{TitleSide, UsageAccount, UsageAgent, UsageMeterLevel};
@@ -1050,12 +1051,7 @@ impl Client {
     }
 }
 
-/// The width of `text` at `size` in the window's font.
-pub(super) fn text_width(window: &Window, text: &str, size: f32) -> f32 {
-    let style = window.text_style();
-    let run = TextRun { len: text.len(), font: style.font(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
-    f32::from(window.text_system().layout_line(text, px(size), &[run], None).width)
-}
+pub(super) use wheel_views::composer::text_width;
 
 /// Seconds since the Unix epoch now.
 pub(super) fn now_unix() -> i64 {

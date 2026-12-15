@@ -40,6 +40,28 @@ pub struct Leaf {
     pub files: Option<(String, Option<String>, bool)>,
 }
 
+impl Leaf {
+    /// The name the pane goes by: the one a person or an agent gave it, else its program's title,
+    /// else its kind's (an agent pane by its harness).
+    pub fn label(&self) -> String {
+        if let Some(named) = self.name.as_ref().or(self.title.as_ref()) {
+            return named.clone();
+        }
+        let capitalized = |s: &str| {
+            let mut c = s.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        };
+        match self.kind.as_str() {
+            "terminal" => "Terminal".into(),
+            "agent" => capitalized(self.harness.as_deref().unwrap_or("agent")),
+            "web" | "plugin" => self.label.clone(),
+            "browser" => "Browser".into(),
+            "empty" => crate::tray::NEW_PANE.into(),
+            _ => self.id.clone(),
+        }
+    }
+}
+
 /// What a mirror pane says about its source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mirror {

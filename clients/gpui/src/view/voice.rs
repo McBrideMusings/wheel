@@ -269,7 +269,7 @@ impl Client {
         if place != voice::Place::Floating {
             return None;
         }
-        let label = self.voice.as_ref().and_then(|s| self.spaces.iter().flat_map(|sp| sp.all()).find(|l| l.id == s.pane)).map(|l| self.pane_label(l)).unwrap_or_else(|| agent.clone());
+        let label = self.voice.as_ref().and_then(|s| self.spaces.iter().flat_map(|sp| sp.all()).find(|l| l.id == s.pane)).map(|l| l.label()).unwrap_or_else(|| agent.clone());
         let width = FLOAT_W.min(w - 32.);
         Some(div().absolute().left(px((w - width) / 2.)).w(px(width)).top(px(h - crate::view::BOTTOM - FLOAT_GAP - PILL))
             .child(self.voice_pill(&agent, Some(&label), vec![], false, cx))

@@ -81,7 +81,7 @@ impl Client {
                 let perm = pane_agent.and_then(|a| self.perms.iter().find(|p| p.agent == a)).map(|p| p.title.as_str());
                 let body = wheel_gpui_core::transcript::card_body(perm, pane_agent.and_then(|a| self.transcripts.get(a)), leaf.status.as_ref(), wheel_views::cards::REPLY_LINES);
                 let tile = self.pane_tile(header::tile(leaf), 16., 4., 7., cx).into_any_element();
-                wheel_views::cards::pane_card(tile, format!("{} · {}", self.pane_label(leaf), space.name), open.into_any_element(), &body)
+                wheel_views::cards::pane_card(tile, format!("{} · {}", leaf.label(), space.name), open.into_any_element(), &body)
             }
             CardRef::Artifact { id, name, scope, space } => {
                 let open = self.card_open.contains(id);

@@ -134,3 +134,14 @@ pub fn running_line(t: &Transcript, waiting: bool, arc: impl FnOnce(u32) -> gpui
     let (phase, words, since) = running::live_line(t, waiting);
     crate::status::live_status(phase, &words, since, running::turn_started(t), tasks, arc(phase.tint()), mark)
 }
+
+/// The icons under a finished turn's last reply (RowView.swift's `actions`): Copy, and Fork where
+/// the harness and the server can fork, each SF Symbol with its tooltip.
+pub const COPY: (&str, &str) = ("doc.on.doc", "Copy this reply");
+pub const FORK: (&str, &str) = ("arrow.triangle.branch", "Fork the conversation through this turn into a new pane");
+
+/// Copy and, when the turn can fork, Fork, side by side.
+pub fn reply_actions(copy: gpui::AnyElement, fork: Option<gpui::AnyElement>) -> gpui::Div {
+    use gpui::{ParentElement as _, Styled as _};
+    gpui::div().flex().items_center().gap(gpui::px(6.)).child(copy).children(fork)
+}

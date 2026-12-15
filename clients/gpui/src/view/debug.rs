@@ -663,7 +663,7 @@ impl Client {
                     Some("start") => {
                         let Some(pane) = q("pane") else { return refuse(BAD, "pane= is required") };
                         let Some(leaf) = self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.id == pane).cloned() else { return refuse(MISSING, "no such pane") };
-                        let label = self.pane_label(&leaf);
+                        let label = leaf.label();
                         self.begin_pane_drag(&pane, &label, (0., 0.), (0., 0.), false);
                     }
                     Some("hover") => {

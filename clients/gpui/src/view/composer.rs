@@ -16,15 +16,9 @@ pub(super) fn chips_height(tray: Option<&Tray>) -> f32 {
     if tray.is_some_and(|t| !t.is_empty()) { CHIPS } else { 0. }
 }
 
-/// The hint line above the composer, while `chat.composer.hint` says anything.
-const HINT: f32 = 20.;
+use wheel_views::agent_body::HINT;
 /// The row of snippet buttons above the composer, while `chat.snippets` lists any.
 const SNIPPETS: f32 = 26.;
-
-/// The hint line above the composer; none for an empty hint, which reserves nothing.
-pub(super) fn hint_line(hint: &str) -> Option<gpui::Div> {
-    (!hint.is_empty()).then(|| div().flex_none().h(px(HINT - 4.)).mt_1().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(hint.to_owned()))
-}
 
 /// The `chat.snippets` buttons above `agent`'s composer in `pane`, one line, the ones that do not fit
 /// clipped; none for an empty list. A click inserts the snippet's text at the cursor and sends nothing.
@@ -49,17 +43,8 @@ pub(super) fn snippet_row(agent: &str, pane: &str, snippets: &[composer::Snippet
     Some(row)
 }
 
-pub(super) use wheel_views::composer::{ComposerFit, ROW_BUTTON, ROW_GAP};
-/// The keys the button row names before the microphone (HANDOFF.md §7.3), and the room it keeps.
-pub(super) const KEYS_HINT: &str = "⏎ send · ⌘. stop";
-const KEYS_HINT_W: f32 = 92.;
-/// The pane's 1 px border and `p_2` around the composer box.
-const PANE_CHROME: f32 = 2. + 16.;
-/// The room across the composer that is neither draft nor button: the pane's chrome and the box's.
-const COMPOSER_CHROME: f32 = PANE_CHROME + wheel_views::composer::BOX_CHROME;
-/// The button row's room that its extras cannot take: the chrome, then the +, the keys, the
-/// microphone and the round button, each with its gap.
-pub(super) const BUTTON_ROW_CHROME: f32 = COMPOSER_CHROME + 3. * (ROW_BUTTON + ROW_GAP) + KEYS_HINT_W + ROW_GAP;
+pub(super) use wheel_views::composer::ComposerFit;
+pub(super) use wheel_views::agent_body::PANE_CHROME;
 /// The prompt above the composer that names the model before dictation downloads it: five lines
 /// of `text_xs` and its padding, so the source and the folder show in a split pane.
 pub(super) const DICTATION_PROMPT: f32 = 84.;
@@ -694,8 +679,7 @@ pub(super) fn drop_target(agent: Option<&str>, over: bool, on_drop: fn(&mut Clie
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plus_button(agent: &str, open: bool, at: usize, items: &[PlusAction], icon: Option<gpui::AnyElement>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     let a = agent.to_owned();
-    let mut button = div().id(gpui::ElementId::Name(format!("plus-{agent}").into())).tooltip(crate::tooltip::tip("Add files and more"))
-        .relative().flex_none().w(px(ROW_BUTTON)).h(px(ROW_BUTTON)).flex().items_center().justify_center().cursor_pointer().rounded_full().bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(crate::racks::TEXT_PRIMARY))
+    let mut button = wheel_views::agent_body::row_button(format!("plus-{agent}"), icon, "+").tooltip(crate::tooltip::tip("Add files and more")).cursor_pointer()
         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             // The pane under the button closes any menu on a press; this press is the button's.
             cx.stop_propagation();
@@ -703,7 +687,6 @@ pub(super) fn plus_button(agent: &str, open: bool, at: usize, items: &[PlusActio
             this.toggle_menu(&a, PLUS_MENU);
             cx.notify();
         }))
-        .child(icon.unwrap_or_else(|| div().child("+").into_any_element()))
         .child(recorded(agent, "plus", controls));
     if open {
         // Recorded as `menu:+`, so the pane host's overlay lets it over a card's page view, as a config menu is.
@@ -738,15 +721,13 @@ pub(super) fn mic_button(agent: &str, d: &crate::dictation::Dictation, icon: Opt
     let busy = d.busy_for(agent);
     let a = agent.to_owned();
     let tip = if recording { "Stop dictating and put the text in the message" } else { "Dictate: speak, then press again" };
-    div().id(gpui::ElementId::Name(format!("dictate-{agent}").into())).tooltip(crate::tooltip::tip(tip))
-        .relative().flex_none().w(px(ROW_BUTTON)).h(px(ROW_BUTTON)).flex().items_center().justify_center().rounded_full().bg(rgb(crate::racks::SURFACE_RAISED))
+    wheel_views::agent_body::row_button(format!("dictate-{agent}"), icon, if recording { "■" } else { "mic" }).tooltip(crate::tooltip::tip(tip))
         .when(!busy, |d| d.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             this.toggle_dictation(&a);
             cx.stop_propagation();
             cx.notify();
         })))
         .when(busy, |d| d.opacity(0.4))
-        .child(icon.unwrap_or_else(|| div().text_xs().child(if recording { "■" } else { "mic" }).into_any_element()))
         .child(recorded(agent, "dictate", controls))
 }
 
