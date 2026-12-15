@@ -1140,6 +1140,7 @@ fn header_item(action: &str) -> Option<&'static str> {
         "pop-out-pane" => "pop",
         "background-pane" => "background",
         "copy-pane-image" => "screenshot",
+        "record-pane" => "record",
         "pane-info" => "info",
         "browser-back" => "browser:back",
         "browser-forward" => "browser:forward",

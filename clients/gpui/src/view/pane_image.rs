@@ -14,6 +14,18 @@ const NOTICE_MS: u64 = 3000;
 /// The bit that marks a render request as this client's own, so its answer never goes to wheeld
 /// as the answer to a `render_pane` of the same number.
 const OWN: u64 = 1 << 63;
+/// How long a recording lasts at most, and the time one frame takes at best.
+const RECORDING_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+const RECORDING_FRAME: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Keep a movie under the temp folder, named for the pane and the minute it ended, and return its path.
+fn write_movie(pane: &str, mov: &[u8]) -> Result<std::path::PathBuf, String> {
+    let dir = std::env::temp_dir().join("wheel-recordings");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("the folder for movies could not be made ({e})"))?;
+    let path = dir.join(format!("{pane}-{}.mov", now_ms() / 1000));
+    std::fs::write(&path, mov).map_err(|e| format!("the movie could not be saved ({e})"))?;
+    Ok(path)
+}
 /// A render the debug window snapshot asked for: its id and the channel its PNG comes down.
 pub type SnapshotRender = (u64, futures::channel::oneshot::Receiver<Result<Vec<u8>, String>>);
 
@@ -32,6 +44,10 @@ pub struct PaneImages {
     /// Answers waiting for a render: the pane and its PNG or the reason it was refused.
     ready: Vec<(String, Result<Vec<u8>, String>)>,
     until: Option<u64>,
+    /// Panes whose Record was pressed since the last render.
+    record_toggles: Vec<String>,
+    /// Panes being filmed: the movie, once the first frame gave its size.
+    recordings: HashMap<String, Option<crate::appkit::film::Sink>>,
     /// Renders the debug window snapshot waits on, each answered down its channel.
     snapshots: HashMap<u64, futures::channel::oneshot::Sender<Result<Vec<u8>, String>>>,
     /// Scripts the debug server's `/web/eval` waits on: the result as JSON text, or the page's error.
@@ -173,9 +189,11 @@ impl Client {
     }
     /// `pane`'s rectangle of the window's last frame as a PNG, in the frame's own pixels.
     pub(super) fn cut_pane(&self, pane: &str, window: &Window) -> Result<Vec<u8>, String> {
+        encode(self.cut_pane_image(pane, window)?)
+    }
+    fn cut_pane_image(&self, pane: &str, window: &Window) -> Result<image::RgbaImage, String> {
         let rect = self.scene().0.into_iter().find(|p| p.leaf.id == pane).map(|p| p.rect).ok_or("the pane is not shown")?;
-        let (cut, _) = self.cut_rect([rect.x, rect.y, rect.w, rect.h], window)?;
-        encode(cut)
+        Ok(self.cut_rect([rect.x, rect.y, rect.w, rect.h], window)?.0)
     }
     /// `rect` (window points) of the window's last frame, in the frame's own pixels, and how many of them a point is.
     fn cut_rect(&self, rect: [f32; 4], window: &Window) -> Result<(image::RgbaImage, f32), String> {
@@ -193,9 +211,112 @@ impl Client {
         let (cut, scale) = self.cut_rect([x, y, w, h], window)?;
         Ok((cut, [x, y, w, h].map(f64::from), scale))
     }
+    /// Whether `pane` is being filmed.
+    pub fn recording(&self, pane: &str) -> bool {
+        self.pane_images.recordings.contains_key(pane)
+    }
+    /// The header's Record: start filming `pane`, or stop and copy the movie.
+    pub fn toggle_recording(&mut self, pane: &str) {
+        self.pane_images.record_toggles.push(pane.to_owned());
+    }
+    /// Film `pane` until it is stopped: a frame about every 100 ms, from whatever draws it.
+    fn start_recording(&mut self, pane: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.log(format!("pane {pane}: recording started"));
+        self.pane_images.recordings.insert(pane.clone(), None);
+        cx.spawn_in(window, async move |this, cx| {
+            let started = std::time::Instant::now();
+            let mut failure = None;
+            while this.update(cx, |this, _| this.recording(&pane)).unwrap_or(false) {
+                if started.elapsed() >= RECORDING_LIMIT {
+                    failure = Some(format!("it stopped at the {} minute limit", RECORDING_LIMIT.as_secs() / 60));
+                    break;
+                }
+                let tick = std::time::Instant::now();
+                let Some(frame) = frame_of(&this, &pane, cx).await else { return };
+                // The channel swap runs off the main thread, which is busy drawing the window.
+                let frame = match frame {
+                    Ok(frame) => {
+                        let (width, height) = (frame.width() as usize, frame.height() as usize);
+                        let mut pixels = frame.into_raw();
+                        let pixels = cx.background_executor().spawn(async move {
+                            pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+                            pixels
+                        }).await;
+                        Ok((pixels, width, height))
+                    }
+                    Err(message) => Err(message),
+                };
+                let appended = this.update(cx, |this, _| {
+                    let Some(sink) = this.pane_images.recordings.get_mut(&pane) else { return Ok(()) };
+                    let (pixels, width, height) = frame?;
+                    if sink.is_none() {
+                        *sink = Some(crate::appkit::film::Sink::open(width, height)?);
+                    }
+                    sink.as_mut().map_or(Ok(()), |s| s.append_bgra(&pixels, width, height))
+                });
+                match appended {
+                    Ok(Ok(())) => {}
+                    Ok(Err(message)) => {
+                        failure = Some(message);
+                        break;
+                    }
+                    Err(_) => return,
+                }
+                cx.background_executor().timer(RECORDING_FRAME.saturating_sub(tick.elapsed())).await;
+            }
+            // The loop ended because the pane was stopped (its sink is already taken) or failed.
+            if let Some(message) = failure {
+                this.update(cx, |this, cx| {
+                    this.finish_recording(&pane, Some(message), cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+    /// Stop filming `pane`: write the movie, put it on the clipboard as a file and say so. `problem`
+    /// says why the recording ended on its own.
+    fn finish_recording(&mut self, pane: &str, problem: Option<String>, cx: &mut Context<Self>) {
+        let Some(sink) = self.pane_images.recordings.remove(pane) else { return };
+        let Some(sink) = sink else {
+            let message = problem.unwrap_or_else(|| "it drew no frame".into());
+            self.post(Toast::posted(NOTICE.into(), Level::Error, format!("Could not record {pane}: {message}"), None));
+            self.pane_images.until = Some(now_ms() + NOTICE_MS);
+            return;
+        };
+        let (send, receive) = futures::channel::oneshot::channel();
+        sink.finish(Box::new(move |film| { let _ = send.send(film); }));
+        let pane = pane.to_owned();
+        cx.spawn(async move |this, cx| {
+            let Ok(film) = receive.await else { return };
+            this.update(cx, |this, cx| {
+                let toast = match film.and_then(|f| write_movie(&pane, &f.mov).map(|path| (path, f.millis))) {
+                    Ok((path, millis)) => {
+                        this.log(format!("pane {pane}: recorded {millis} ms to {}", path.display()));
+                        let copied = crate::appkit::clipboard::set_file(&path);
+                        let note = problem.map(|p| format!(" ({p})")).unwrap_or_default();
+                        Toast::posted(NOTICE.into(), Level::Notice, format!("Recorded {pane} for {} s{} as {}{note}", millis / 1000, if copied { ", copied as a file" } else { "" }, path.display()), None)
+                    }
+                    Err(message) => Toast::posted(NOTICE.into(), Level::Error, format!("Could not record {pane}: {message}"), None),
+                };
+                this.post(toast);
+                this.pane_images.until = Some(now_ms() + NOTICE_MS * 2);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
     /// Each render: put what was drawn on the clipboard with its notice, and take the notice
     /// down 3 s after the last copy.
     pub fn tick_pane_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for pane in std::mem::take(&mut self.pane_images.record_toggles) {
+            if self.recording(&pane) {
+                self.finish_recording(&pane, None, cx);
+            } else {
+                self.start_recording(pane, window, cx);
+            }
+        }
         for pane in std::mem::take(&mut self.pane_images.window_shots) {
             // After this render, drawn the way the debug snapshot is: a hidden window has no display
             // link to call a next-frame callback, and render_to_image needs a current frame.
@@ -262,6 +383,12 @@ impl Client {
 /// Plugin pane `pane`'s page as a PNG, drawn now and cut from the window, each embed's native view
 /// drawn in. None when the client is gone.
 pub(super) async fn plugin_png(this: &gpui::WeakEntity<Client>, pane: &str, cx: &mut gpui::AsyncWindowContext) -> Option<Result<Vec<u8>, String>> {
+    Some(plugin_image(this, pane, cx).await?.and_then(encode))
+}
+
+/// Plugin pane `pane`'s page as a bitmap, drawn now and cut from the window, each embed's native
+/// view drawn in. None when the client is gone.
+async fn plugin_image(this: &gpui::WeakEntity<Client>, pane: &str, cx: &mut gpui::AsyncWindowContext) -> Option<Result<image::RgbaImage, String>> {
     cx.update(|window, cx| window.draw(cx).clear()).ok();
     let cut = this.update_in(cx, |this, window, _| this.cut_plugin(pane, window)).ok()?;
     Some(match cut {
@@ -269,10 +396,27 @@ pub(super) async fn plugin_png(this: &gpui::WeakEntity<Client>, pane: &str, cx: 
             let (send, receive) = futures::channel::oneshot::channel();
             this.update(cx, |this, _| this.native.embed_pictures(pane, Box::new(move |pictures| { let _ = send.send(pictures); }))).ok();
             let pictures = receive.await.unwrap_or_default();
-            encode(draw_embeds(page, at, scale, &pictures))
+            Ok(draw_embeds(page, at, scale, &pictures))
         }
         Err(message) => Err(message),
     })
+}
+
+/// One frame of `pane` as it looks now, the way Copy Pane Image draws it. None when the client is gone.
+async fn frame_of(this: &gpui::WeakEntity<Client>, pane: &str, cx: &mut gpui::AsyncWindowContext) -> Option<Result<image::RgbaImage, String>> {
+    let (plugin, native) = this.update(cx, |this, _| (this.plugins.contains_key(pane) || this.files.has(pane), this.native_on_screen(pane))).ok()?;
+    if plugin {
+        return plugin_image(this, pane, cx).await;
+    }
+    if native {
+        let png = this.update(cx, |this, _| this.render_native_owned(pane, false)).ok()?.await.unwrap_or_else(|_| Err("its view went away".into()));
+        return Some(match png {
+            Ok(png) => image::load_from_memory(&png).map(|i| i.to_rgba8()).map_err(|e| format!("a frame could not be read ({e})")),
+            Err(message) => Err(message),
+        });
+    }
+    cx.update(|window, cx| window.draw(cx).clear()).ok();
+    this.update_in(cx, |this, window, _| this.cut_pane_image(pane, window)).ok()
 }
 
 fn encode(image: image::RgbaImage) -> Result<Vec<u8>, String> {
