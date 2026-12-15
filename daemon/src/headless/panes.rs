@@ -431,11 +431,12 @@ impl Pane {
                     error: None,
                     muted: false,
                     plus: None,
-                    config: vec![],
+                    // The iPhone's row: the model pill, the usage ring and the round button.
+                    config: vec![boxes::model_pill(&chat.transcript.config, chat.hands.composer_button()).into_any_element()],
                     hint: None,
-                    ring: None,
+                    ring: Some(boxes::usage_ring(chat.transcript.context.as_ref(), 40.).into_any_element()),
                     mic: None,
-                    round: None,
+                    round: Some(boxes::round_button("render", wheel_gpui_core::composer::right_button(chat.transcript.busy(), false, false), None, chat.hands, Rc::new(|_, _| {})).into_any_element()),
                     draft_mark: None,
                     box_mark: None,
                 });

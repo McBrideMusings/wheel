@@ -6,17 +6,10 @@ use crate::{
     app::Phone,
     sheet::{Detent, Page, Sheet},
 };
-use gpui::{Context, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, canvas, div, prelude::FluentBuilder as _, px, rgb};
+use gpui::{Context, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgb};
 use wheel_gpui_core::{footer, racks};
 use wheel_proto::{ClientMsg, ConfigKind};
 
-/// The pill's sides and the gap between the model and its effort.
-const PILL_SIDE: f32 = 16.;
-const PILL_GAP: f32 = 6.;
-/// The ring, its line and the percent inside it.
-const RING: f32 = 30.;
-const RING_LINE: f32 = 2.5;
-const RING_LABEL: f32 = 10.;
 /// A settings row's height and its sides.
 const ROW: f32 = 48.;
 const SIDE: f32 = 20.;
@@ -26,25 +19,11 @@ impl Phone {
     /// agent's settings sheet.
     pub(crate) fn model_pill(&self, key: &str, height: f32, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let chat = self.chats.get(key)?;
-        let (name, effort) = footer::model_pill(&chat.transcript.config);
         let k = key.to_owned();
         Some(
-            div()
-                .id("model-pill")
+            wheel_views::composer::model_pill(&chat.transcript.config, height)
                 .tooltip(wheel_plugin_view::tooltip::tip("Model"))
-                .min_w_0()
-                .h(px(height))
-                .px(px(PILL_SIDE))
-                .flex()
-                .items_center()
-                .gap(px(PILL_GAP))
-                .rounded_full()
-                .bg(rgb(racks::SURFACE_RAISED))
-                .text_size(px(15.))
                 .cursor_pointer()
-                .child(div().flex_none().text_color(rgb(racks::TEXT_PRIMARY)).child(name.unwrap_or_else(|| "Settings".into())))
-                // The effort gives way first on a narrow row.
-                .children(effort.map(|e| div().min_w_0().truncate().text_color(rgb(racks::TEXT_SECONDARY)).child(e)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -61,33 +40,11 @@ impl Phone {
     /// past 80%), the percent inside; a tap opens the usage card.
     pub(crate) fn context_ring(&self, key: &str, width: f32, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let chat = self.chats.get(key)?;
-        let context = chat.transcript.context;
-        let fraction = context.as_ref().map_or(0., footer::fraction);
-        let hot = context.as_ref().is_some_and(|c| c.percent() > 80);
-        let label = context.as_ref().map_or_else(|| "–".to_owned(), |c| c.percent().to_string());
         let k = key.to_owned();
-        let used = if hot { racks::NEEDS_YOU } else { racks::ACCENT };
         Some(
-            div()
-                .id("context-ring")
+            wheel_views::composer::usage_ring(chat.transcript.context.as_ref(), width)
                 .tooltip(wheel_plugin_view::tooltip::tip("Usage"))
-                .flex_none()
-                .w(px(width))
-                .h(px(44.))
-                .flex()
-                .items_center()
-                .justify_center()
                 .cursor_pointer()
-                .child(
-                    div()
-                        .relative()
-                        .size(px(RING))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(canvas(|_, _, _| (), move |bounds, _, window, _| wheel_views::composer::paint_ring(bounds, fraction, RING_LINE, rgb(racks::LINE_DIVIDER), rgb(used), window)).absolute().inset_0())
-                        .child(div().text_size(px(RING_LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(label)),
-                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {

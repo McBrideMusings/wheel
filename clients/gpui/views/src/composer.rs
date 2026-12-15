@@ -221,3 +221,52 @@ pub fn paint_ring(bounds: gpui::Bounds<gpui::Pixels>, fraction: f32, stroke: f32
         window.paint_path(path, used);
     }
 }
+
+/// The iPhone's model pill (`ModelMenu.swift`): its sides and the gap between the model and its effort.
+pub const PILL_SIDE: f32 = 16.;
+pub const PILL_GAP: f32 = 6.;
+/// The iPhone's usage ring (`ContextUsage.swift`): the ring, its line and the percent inside it.
+pub const USAGE_RING: f32 = 30.;
+pub const USAGE_LINE: f32 = 2.5;
+pub const USAGE_LABEL: f32 = 10.;
+
+/// The iPhone composer row's model pill, `height` tall: the model's name and its effort in grey,
+/// from the agent's config. A press is the caller's.
+pub fn model_pill(config: &[wheel_proto::ConfigOption], height: f32) -> gpui::Stateful<gpui::Div> {
+    use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};
+    let (name, effort) = wheel_gpui_core::footer::model_pill(config);
+    div()
+        .id("model-pill")
+        .min_w_0()
+        .h(px(height))
+        .px(px(PILL_SIDE))
+        .flex()
+        .items_center()
+        .gap(px(PILL_GAP))
+        .rounded_full()
+        .bg(rgb(racks::SURFACE_RAISED))
+        .text_size(px(15.))
+        .child(div().flex_none().text_color(rgb(racks::TEXT_PRIMARY)).child(name.unwrap_or_else(|| "Settings".into())))
+        // The effort gives way first on a narrow row.
+        .children(effort.map(|e| div().min_w_0().truncate().text_color(rgb(racks::TEXT_SECONDARY)).child(e)))
+}
+
+/// The iPhone composer row's usage ring, `width` wide: the share of the context window in use, red
+/// past 80%, with the percent inside. A press is the caller's.
+pub fn usage_ring(context: Option<&wheel_proto::ContextUse>, width: f32) -> gpui::Stateful<gpui::Div> {
+    use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};
+    use wheel_gpui_core::footer;
+    let fraction = context.map_or(0., footer::fraction);
+    let used = if context.is_some_and(|c| c.percent() > 80) { racks::NEEDS_YOU } else { racks::ACCENT };
+    let label = context.map_or_else(|| "–".to_owned(), |c| c.percent().to_string());
+    div().id("context-ring").flex_none().w(px(width)).h(px(44.)).flex().items_center().justify_center().child(
+        div()
+            .relative()
+            .size(px(USAGE_RING))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(gpui::canvas(|_, _, _| (), move |bounds, _, window, _| paint_ring(bounds, fraction, USAGE_LINE, rgb(racks::LINE_DIVIDER), rgb(used), window)).absolute().inset_0())
+            .child(div().text_size(px(USAGE_LABEL)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(label)),
+    )
+}
