@@ -6,7 +6,7 @@ use wheel_proto::{ClientMsg, PaneStatus, RunningPane, ServerMsg};
 
 use super::commands::{capitalized, Confirmation, Pending};
 use super::*;
-use crate::sidebar::{self, MenuItem};
+use crate::{menu::MenuItem, sidebar};
 
 /// A step waiting on wheeld's answer about what it would stop.
 pub struct Asking {
@@ -162,7 +162,8 @@ impl Client {
                 self.send_layout(|req| ClientMsg::SpaceRead { req: Some(req), space });
             }
             ("tab", "move") => self.open_space_menu(&format!("tabmove:{target}"), at.0, at.1),
-            ("tab", "left" | "right" | "close") => self.run_space_menu(id, target, cx),
+            ("tab", "left" | "right") => self.move_space_step(target, id == "left"),
+            ("tab", "close") => self.run_space_menu(id, target, cx),
             ("tabmove", _) => self.run_space_menu(id, target, cx),
             ("session", _) => {
                 let Some((host, session)) = target.split_once(':') else { return };

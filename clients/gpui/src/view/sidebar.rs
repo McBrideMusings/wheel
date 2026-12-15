@@ -4,7 +4,8 @@
 //! row moves the pane there; a pointer held over a row opens a preview of its grid.
 use super::*;
 use super::settings::now_ms;
-use crate::sidebar::{self, DropCard, DropLayer, DropPopover, DropWindow, MenuItem, PaneAway, PaneDrag, PaneTarget, Rename, Row, SpaceDrag, SpaceDropTarget};
+use crate::menu::MenuItem;
+use crate::sidebar::{self, DropCard, DropLayer, DropPopover, DropWindow, PaneAway, PaneDrag, PaneTarget, Rename, Row, SpaceDrag, SpaceDropTarget};
 use std::path::Path;
 
 /// What a space drag is over, as every window draws it: the window it is over draws the bar and
@@ -1097,7 +1098,7 @@ impl Client {
         }
         let home = crate::windows::session_holding(&self.sessions, space);
         let sessions: Vec<(String, String)> = self.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect();
-        sidebar::menu(space, home.map(|s| s.id.as_str()), &sessions, home.map(|s| s.spaces.as_slice()).unwrap_or(&[]), self.little_showing(space).is_some())
+        sidebar::menu(home.map(|s| s.id.as_str()), &sessions, home.map(|s| s.spaces.as_slice()).unwrap_or(&[]), self.little_showing(space).is_some())
     }
     pub fn open_space_menu(&mut self, space: &str, x: f32, y: f32) {
         if self.space_menu_items(space).is_empty() {
@@ -1110,19 +1111,34 @@ impl Client {
         self.pane_menu = None;
         self.message_menu = None;
         self.link_menu = None;
+        self.menu_sub = None;
         self.space_menu = Some((space.to_owned(), x, y));
         self.sync_sidebar_overlay();
     }
     /// The menu's height as drawn: its rows, a line per section break, the padding.
     fn menu_height(&self, space: &str) -> f32 {
-        let items = self.space_menu_items(space);
-        let dividers = items.windows(2).filter(|w| w[0].section != w[1].section).count() as f32;
-        items.len() as f32 * sidebar::MENU_ROW_H + dividers * 7. + 8.
+        crate::menu::height(&self.space_menu_items(space), sidebar::MENU_ROW_H)
     }
     pub fn close_space_menu(&mut self) {
+        self.menu_sub = None;
         if self.space_menu.take().is_some() {
             self.sync_sidebar_overlay();
         }
+    }
+    /// Show the open menu's submenu `sub` (none closes it): the space menu's or the pane menu's.
+    pub(super) fn show_menu_sub(&mut self, sub: Option<String>) {
+        if self.menu_sub != sub {
+            self.menu_sub = sub;
+            self.sync_sidebar_overlay();
+        }
+    }
+    /// Move `space` one place left or right among its session's spaces (a tab menu's Move Left and Move Right).
+    pub(super) fn move_space_step(&mut self, space: &str, left: bool) {
+        let Some(home) = crate::windows::session_holding(&self.sessions, space).cloned() else { return };
+        let Some(i) = home.spaces.iter().position(|s| s == space) else { return };
+        let Some(index) = (if left { i.checked_sub(1) } else { Some(i + 1).filter(|n| *n < home.spaces.len()) }) else { return };
+        let space = space.to_owned();
+        self.send_layout(|req| ClientMsg::SessionMove { req: Some(req), space, session: home.id, index: Some(index) });
     }
     /// Run a space menu item, as the menu and the debug route do (AppModel.runSpaceMenu).
     pub fn run_space_menu(&mut self, id: &str, space: &str, cx: &mut App) {
@@ -1136,15 +1152,24 @@ impl Client {
             self.close_space_menu();
             return self.run_keyed_menu(id, kind, target, at, cx);
         }
-        self.close_space_menu();
-        let Some(info) = self.spaces.iter().find(|s| s.id == space).cloned() else { return };
+        let Some(info) = self.spaces.iter().find(|s| s.id == space).cloned() else { return self.close_space_menu() };
         // A tab menu's Move and Close are the sidebar menu's.
-        if !self.space_menu_items(space).iter().any(|i| i.id == id && i.enabled) {
+        let items = self.space_menu_items(space);
+        let Some(item) = crate::menu::find(&items, id).filter(|i| i.enabled) else {
             self.log(format!("space menu {space}: {id} not available"));
-            return;
+            return self.close_space_menu();
+        };
+        // A row that opens a submenu shows it, opening the menu under its row first when it is not open.
+        if item.opens() {
+            if self.space_menu.as_ref().is_none_or(|m| m.0 != space) {
+                let under = self.space_hit_rect(space).map(|r| (r.x + 20., r.y + r.h)).unwrap_or_default();
+                self.open_space_menu(space, under.0, under.1);
+            }
+            self.log(format!("space menu {space}: {id} ▸"));
+            return self.show_menu_sub(Some(id.to_owned()));
         }
+        self.close_space_menu();
         self.log(format!("space menu {space}: {id}"));
-        let home = crate::windows::session_holding(&self.sessions, space).cloned();
         let space_id = space.to_owned();
         match id {
             "new-session" => {
@@ -1154,12 +1179,6 @@ impl Client {
                 self.layout_reqs.insert(req);
                 self.space_for_new_session = Some((req, space_id));
                 self.send(&ClientMsg::SessionNew { req: Some(req), name, dir: None });
-            }
-            "left" | "right" => {
-                let Some(home) = home else { return };
-                let Some(i) = home.spaces.iter().position(|s| s == space) else { return };
-                let index = if id == "left" { i - 1 } else { i + 1 };
-                self.send_layout(|req| ClientMsg::SessionMove { req: Some(req), space: space_id, session: home.id, index: Some(index) });
             }
             "little" => {
                 self.open_little(space, cx);
@@ -1424,9 +1443,11 @@ impl Client {
         // GPUI draws over the native views only inside one rect: the open menu, else the lit drop
         // zone, else the preview card.
         let rect = if let Some((space, x, y)) = self.space_menu.clone() {
-            Some(Rect { x, y, w: sidebar::MENU_W, h: self.menu_height(&space) })
-        } else if let Some((pane, x, y, level)) = self.pane_menu.clone() {
-            Some(Rect { x, y, w: super::panes::MENU_W, h: self.pane_menu_height(&pane, level) })
+            let items = self.space_menu_items(&space);
+            let menu = Rect { x, y, w: sidebar::MENU_W, h: self.menu_height(&space) };
+            Some(crate::menu::bounds(&items, self.menu_sub.as_deref(), menu, sidebar::MENU_W, sidebar::MENU_ROW_H, self.win.viewport))
+        } else if self.pane_menu.is_some() {
+            self.pane_menu_bounds()
         } else if let Some(m) = self.message_menu.as_ref() {
             Some(Rect { x: m.x, y: m.y, w: super::messages::MENU_W, h: Self::message_menu_height() })
         } else if let Some(m) = self.link_menu.as_ref() {
@@ -1487,7 +1508,7 @@ impl Client {
                 "hold": self.pane_out.hold.as_ref().map(|(w, s)| json!([w, s])), "switched": PANE_APP.with(|a| a.borrow().switched.clone()).iter().map(|(w, s)| json!([w, s])).collect::<Vec<_>>()})),
             "pane_hover": pane_hover().as_ref().map(describe_away), "pane_new_space": self.pane_is_over_new_space(),
             "renaming": self.rename.as_ref().map(|r| json!({"space": r.space, "pane": r.pane, "draft": r.draft, "error": r.error})),
-            "menu": self.space_menu.as_ref().map(|(space, _, _)| json!({"space": space, "items": self.space_menu_items(space).iter().map(|i| json!({"id": i.id, "title": i.title, "enabled": i.enabled, "section": i.section, "destructive": i.destructive})).collect::<Vec<_>>()})),
+            "menu": self.space_menu.as_ref().map(|(space, _, _)| json!({"space": space, "items": super::menu::json(&self.space_menu_items(space))})),
             "preview": self.preview.as_ref().map(|space| json!({"space": space, "frame": self.preview_rect().map(|r| [r.x, r.y, r.w, r.h]),
                 "panes": self.preview_panes(space).iter().map(|(pane, kind, status, last)| json!({"pane": pane, "kind": kind, "status": status, "last": last})).collect::<Vec<_>>(),
                 "procs": self.procs.by_space.get(space).map(|p| p.len()).unwrap_or(0)})),
@@ -1900,30 +1921,14 @@ impl Client {
         };
         Some(div().absolute().left(px(at.0 + 12.)).top(px(at.1 + 12.)).px(px(10.)).py(px(4.)).rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(CARD_BORDER)).text_sm().whitespace_nowrap().child(text))
     }
-    /// The space's context menu, anchored at the press.
+    /// The space's context menu, anchored at the press, with its open submenu.
     pub fn space_menu_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let (space, x, y) = self.space_menu.clone()?;
         let items = self.space_menu_items(&space);
-        let mut list = div().absolute().left(px(x)).top(px(y)).w(px(sidebar::MENU_W)).py(px(4.)).rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(CARD_BORDER)).flex().flex_col().text_sm();
-        let mut last_section = None;
-        for item in items {
-            if last_section.is_some_and(|s| s != item.section) {
-                list = list.child(div().h(px(1.)).my(px(3.)).bg(rgb(CARD_BORDER)));
-            }
-            last_section = Some(item.section);
-            let (id, sp) = (item.id.clone(), space.clone());
-            let colour = if !item.enabled { crate::racks::TEXT_TERTIARY } else if item.destructive { RED } else { crate::racks::TEXT_PRIMARY };
-            let mut row = div().h(px(sidebar::MENU_ROW_H)).px(px(10.)).flex().items_center().text_color(rgb(colour)).child(item.title.clone());
-            if item.enabled {
-                row = row.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.run_space_menu(&id, &sp, cx);
-                    cx.notify();
-                }));
-            }
-            list = list.child(row);
-        }
-        Some(list)
+        let look = super::menu::Look { w: sidebar::MENU_W, sub_w: sidebar::MENU_W, row_h: sidebar::MENU_ROW_H };
+        let drawn = super::menu::Drawn { items: &items, x, y, look, sub: self.menu_sub.as_deref(), owner: &space, prefix: "space-menu" };
+        let run = space.clone();
+        Some(self.menu_overlay(drawn, Rc::new(move |this, id, cx| this.run_space_menu(id, &run, cx)), Rc::new(|this, sub| this.show_menu_sub(sub)), cx))
     }
     /// The hover preview: the space's grid as the panes look, each with its kind, its mark and
     /// its last line, then the processes its panes started (SpacePreviewView).

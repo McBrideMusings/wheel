@@ -129,6 +129,10 @@ pub enum Item {
     Missing { path: String, error: String },
     /// Open the folder picker from the command palette.
     OpenFolder,
+    /// Move mode: move the pane to the end of space `id`, which session `session` holds.
+    MoveTo { id: String, name: String, session: String },
+    /// Move mode: move the pane into a new space of its own.
+    MoveNewSpace,
 }
 impl Item {
     pub fn id(&self) -> String {
@@ -145,6 +149,8 @@ impl Item {
             Item::Folder { path, .. } => format!("folder:{path}"),
             Item::Missing { path, .. } => format!("missing:{path}"),
             Item::OpenFolder => format!("action:{OPEN_FOLDER_ID}"),
+            Item::MoveTo { id, .. } => format!("move:{id}"),
+            Item::MoveNewSpace => "move:new-space".into(),
         }
     }
     /// What the log and a check call the row's kind.
@@ -162,6 +168,8 @@ impl Item {
             Item::Folder { .. } => "folder",
             Item::Missing { .. } => "missing",
             Item::OpenFolder => "open_folder",
+            Item::MoveTo { .. } => "move_to",
+            Item::MoveNewSpace => "move_new_space",
         }
     }
     pub fn title(&self) -> String {
@@ -178,6 +186,8 @@ impl Item {
             Item::Folder { path, .. } => last_component(path).to_owned(),
             Item::Missing { error, .. } => error.clone(),
             Item::OpenFolder => "Open Folder…".into(),
+            Item::MoveTo { name, .. } => name.clone(),
+            Item::MoveNewSpace => "New Space".into(),
         }
     }
     /// The second line of the row: the shortcut or the path.
@@ -191,7 +201,7 @@ impl Item {
             Item::Artifact { scope, name, .. } => format!("{} · {name}", crate::pane_picker::scope_name(*scope)),
             Item::Recent { dir } => dir.clone(),
             Item::Folder { path } => path.clone(),
-            Item::Verb(_) | Item::NewSpaceMode | Item::Missing { .. } | Item::OpenFolder => String::new(),
+            Item::Verb(_) | Item::NewSpaceMode | Item::Missing { .. } | Item::OpenFolder | Item::MoveTo { .. } | Item::MoveNewSpace => String::new(),
         }
     }
 }
@@ -220,19 +230,30 @@ pub struct OpenPane {
     pub name: String,
 }
 
-/// What the palette searches: everything (`root`) or folders to make a space for (`new_space`).
+/// What the palette searches: everything (`root`), folders to make a space for (`new_space`), or
+/// the spaces a pane can move to (`move_pane`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Root,
     NewSpace,
+    MovePane,
 }
 impl Mode {
     pub fn name(self) -> &'static str {
         match self {
             Mode::Root => "root",
             Mode::NewSpace => "new_space",
+            Mode::MovePane => "move_pane",
         }
     }
+}
+
+/// A space a pane can move to, with the name of the session holding it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MoveSpace {
+    pub id: String,
+    pub name: String,
+    pub session: String,
 }
 
 /// What one `dir_list` answered for a folder: its subfolders, or why it has none.
@@ -262,20 +283,51 @@ pub struct CommandPalette {
     actions: Vec<PaletteAction>,
     roots: Vec<String>,
     listings: HashMap<String, Listing>,
+    /// Move mode's pane, as (id, name).
+    moving: Option<(String, String)>,
+    move_spaces: Vec<MoveSpace>,
 }
 
 impl CommandPalette {
     pub fn new(mode: Mode) -> Self {
-        Self { mode, verb: None, query: String::new(), selected: 0, rows: vec![], revealed: false, finder: true, spaces: vec![], panes: vec![], artifacts: vec![], recents: vec![], actions: vec![], roots: vec![], listings: HashMap::new() }
+        Self { mode, verb: None, query: String::new(), selected: 0, rows: vec![], revealed: false, finder: true, spaces: vec![], panes: vec![], artifacts: vec![], recents: vec![], actions: vec![], roots: vec![], listings: HashMap::new(), moving: None, move_spaces: vec![] }
+    }
+    /// The palette in move mode for pane `pane`, called `name`.
+    pub fn moving(pane: &str, name: &str) -> Self {
+        Self { moving: Some((pane.to_owned(), name.to_owned())), ..Self::new(Mode::MovePane) }
+    }
+    /// Move mode's pane, as (id, name).
+    pub fn moving_pane(&self) -> Option<(&str, &str)> {
+        self.moving.as_ref().filter(|_| self.mode == Mode::MovePane).map(|(id, name)| (id.as_str(), name.as_str()))
+    }
+    /// The spaces move mode offers, in their sessions' order; the query stays.
+    pub fn list_moves(&mut self, spaces: Vec<MoveSpace>) {
+        self.move_spaces = spaces;
+        self.refilter();
+    }
+    /// The session name drawn above visible row `index` in move mode: where a session's run of
+    /// spaces starts.
+    pub fn heading(&self, index: usize) -> Option<&str> {
+        let rows = self.visible_rows();
+        let Item::MoveTo { session, .. } = &rows.get(index)?.item else { return None };
+        let before = index.checked_sub(1).and_then(|i| match &rows[i].item {
+            Item::MoveTo { session, .. } => Some(session.as_str()),
+            _ => None,
+        });
+        (before != Some(session.as_str())).then_some(session.as_str())
     }
     /// Whether Esc or Backspace on an empty field steps back instead of closing.
     pub fn is_staged(&self) -> bool {
+        if self.mode == Mode::MovePane {
+            return !self.query.is_empty();
+        }
         self.mode == Mode::NewSpace || self.verb.is_some() || !self.query.is_empty() || self.revealed
     }
     /// The search field's hint.
     pub fn placeholder(&self) -> String {
         match (self.mode, self.verb) {
             (Mode::NewSpace, _) => "Folder name or path".into(),
+            (Mode::MovePane, _) => "Space or session".into(),
             (_, Some(verb)) => verb.prompt(),
             _ => "Search Wheel…".into(),
         }
@@ -288,6 +340,10 @@ impl CommandPalette {
     }
     /// Step back to the root list.
     pub fn leave_stage(&mut self) {
+        if self.mode == Mode::MovePane {
+            self.query.clear();
+            return self.refilter();
+        }
         self.verb = None;
         self.mode = Mode::Root;
         self.revealed = false;
@@ -308,7 +364,7 @@ impl CommandPalette {
         self.folder_query().is_some()
     }
     fn folder_query(&self) -> Option<&str> {
-        if self.verb.is_some() {
+        if self.verb.is_some() || self.mode == Mode::MovePane {
             return None;
         }
         if let Some((Category::Folders, text)) = Category::split(&self.query) {
@@ -416,7 +472,9 @@ impl CommandPalette {
         }
     }
     fn refilter(&mut self) {
-        self.rows = if let Some(query) = self.folder_query() {
+        self.rows = if self.mode == Mode::MovePane {
+            move_rows(&self.move_spaces, &self.query)
+        } else if let Some(query) = self.folder_query() {
             new_space_rows(&self.spaces, &self.recents, &self.roots, &self.listings, query)
         } else {
             verb_rows(self.verb, &self.spaces, &self.panes, &self.artifacts, &self.recents, &self.actions, &self.query)
@@ -534,6 +592,30 @@ pub fn new_space_rows(_spaces: &[OpenSpace], recents: &[RecentDir], roots: &[Str
         }
     }
     rows
+}
+
+/// Move mode: New Space, then every space grouped by session. With a query, the spaces it matches,
+/// the session with the best match first, then New Space when it matches, so Return takes the best space.
+pub fn move_rows(spaces: &[MoveSpace], query: &str) -> Vec<Row> {
+    let mut items: Vec<Entry> = vec![(Item::MoveNewSpace, vec!["New Space".into()])];
+    items.extend(spaces.iter().map(|s| (Item::MoveTo { id: s.id.clone(), name: s.name.clone(), session: s.session.clone() }, vec![s.name.clone(), format!("{} {}", s.session, s.name)])));
+    let ranked = rank(items, query);
+    let mut sessions: Vec<&str> = vec![];
+    for row in &ranked {
+        if let Item::MoveTo { session, .. } = &row.item
+            && !sessions.contains(&session.as_str())
+        {
+            sessions.push(session);
+        }
+    }
+    let last = if query.trim().is_empty() { 0 } else { sessions.len() + 1 };
+    let group = |row: &Row| match &row.item {
+        Item::MoveTo { session, .. } => 1 + sessions.iter().position(|s| s == session).unwrap_or(0),
+        _ => last,
+    };
+    let mut rows: Vec<(usize, Row)> = ranked.iter().map(|r| (group(r), r.clone())).collect();
+    rows.sort_by_key(|(g, _)| *g);
+    rows.into_iter().map(|(_, r)| r).collect()
 }
 
 /// The desktop's root list. A verb chosen: its targets, searched by the query. No verb and no
@@ -664,6 +746,29 @@ mod tests {
             vec![action("split-right", "Split Right", "⌘D"), action("close-pane", "Close Pane", "⌘W"), action("new-space", "New Space…", "⌘T"), action(OPEN_FOLDER_ID, "Open Folder…", "⌘O")],
         );
         p
+    }
+
+    #[test]
+    fn move_mode_lists_new_space_then_each_sessions_spaces_and_searches_them() {
+        let mut p = CommandPalette::moving("p7", "daemon render");
+        let space = |id: &str, name: &str, session: &str| MoveSpace { id: id.into(), name: name.into(), session: session.into() };
+        p.list_moves(vec![space("s1", "wheel", "projects"), space("s2", "stopshoot", "games"), space("s3", "gamma", "projects"), space("s4", "spacehop", "games")]);
+        assert_eq!(p.moving_pane(), Some(("p7", "daemon render")));
+        let ids = |p: &CommandPalette| p.visible_rows().iter().map(Row::id).collect::<Vec<_>>();
+        assert_eq!(ids(&p), ["move:new-space", "move:s1", "move:s3", "move:s2", "move:s4"]);
+        assert_eq!((p.heading(0), p.heading(1), p.heading(2), p.heading(3), p.heading(4)), (None, Some("projects"), None, Some("games"), None));
+        assert!(!p.is_staged(), "Esc on an empty field closes move mode");
+        // The best match's session comes first, and its spaces stay together.
+        p.type_text("ga");
+        assert_eq!(ids(&p), ["move:s2", "move:s4", "move:s3"]);
+        assert_eq!((p.heading(0), p.heading(2)), (Some("games"), Some("projects")));
+        // New Space matches "spa" too, but after the space, so Return moves to spacehop.
+        p.type_text("spa");
+        assert_eq!(ids(&p), ["move:s4", "move:new-space"]);
+        p.type_text("~/");
+        assert!(!p.is_browsing(), "a path is a search here, never a folder listing");
+        p.leave_stage();
+        assert_eq!((p.mode, p.query.as_str(), p.visible_rows().len()), (Mode::MovePane, "", 5));
     }
 
     #[test]

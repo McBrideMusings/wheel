@@ -821,7 +821,7 @@ impl Client {
                 }
                 match q("item") {
                     Some(item) => {
-                        if !self.space_menu_items(&space).iter().any(|i| i.id == item) {
+                        if crate::menu::find(&self.space_menu_items(&space), &item).is_none() {
                             return refuse(MISSING, "no such menu item");
                         }
                         self.run_space_menu(&item, &space, cx);
@@ -1076,7 +1076,7 @@ impl Client {
                 let mut entry = json!({
                     "space": space.id, "kind": leaf.kind, "label": leaf.label, "term": leaf.term, "url": leaf.url, "agent": leaf.agent,
                     "harness": leaf.harness, "program": leaf.program, "tile": header::tile(leaf).name(), "earlier": leaf.agent.as_deref().map(|a| self.earlier_json(a)), "status": leaf.status, "visible": placed.is_some(), "site": space.site_of(&leaf.id).map(|s| s.name()),
-                    "menu": self.header_menu(&leaf.id, self.header_level(&leaf.id)).iter().map(|i| json!({"id": i.id, "title": i.title, "enabled": i.enabled})).collect::<Vec<_>>(),
+                    "menu": super::menu::json(&self.header_menu(&leaf.id, self.header_level(&leaf.id))),
                     "header_buttons": self.header_button_frames(&leaf.id),
                     "header_order": self.header_buttons_at(&leaf.id, level).iter().map(|b| b.id).collect::<Vec<_>>(),
                     "header_level": level,
@@ -1162,7 +1162,7 @@ impl Client {
             "processes_card": self.procs.open.as_ref().map(|space| json!({"space": space, "filter": self.procs.filter, "chosen": self.procs.chosen, "rows": self.procs.rows(space).iter().map(|p| json!({"pid": p.pid, "name": p.name, "pane": p.pane, "cpu": p.cpu})).collect::<Vec<_>>()})),
             "toasts": self.toasts().iter().map(|t| json!({"id": t.id, "level": t.level.name(), "text": t.text, "actions": t.actions.iter().map(|a| a.title).collect::<Vec<_>>(), "pane": t.pane, "closable": t.closable})).collect::<Vec<_>>(),
             "toast_frames": self.toast_frames.borrow().iter().map(|r| json!([r.x, r.y, r.w, r.h])).collect::<Vec<_>>(),
-            "palette": self.command_palette.as_ref().map(|p| json!({"open": true, "mode": match p.mode { crate::command_palette::Mode::Root => "root", crate::command_palette::Mode::NewSpace => "new_space" }, "query": p.query, "rows": p.visible_rows().iter().map(|r| r.id()).collect::<Vec<_>>(), "selected": p.selected, "folder_to_open": p.folder_to_open(), "choose_in_finder": p.is_browsing() && p.finder})).unwrap_or(json!({"open": false})),
+            "palette": self.command_palette.as_ref().map(|p| json!({"open": true, "mode": p.mode.name(), "moving": p.moving_pane().map(|(pane, _)| pane), "query": p.query, "rows": p.visible_rows().iter().map(|r| r.id()).collect::<Vec<_>>(), "selected": p.selected, "folder_to_open": p.folder_to_open(), "choose_in_finder": p.is_browsing() && p.finder})).unwrap_or(json!({"open": false})),
             "settings": self.settings_json(),
             "confirmation": self.confirmation.as_ref().map(|c| json!({"title": c.title, "message": c.message, "button": c.button, "rows": c.rows.iter().map(|(pane, line)| json!({"pane": pane, "line": line})).collect::<Vec<_>>(), "save": c.save, "anchor": c.anchor.map(|(x, y)| json!([x, y]))})),
             "shortcuts": {"open": self.shortcuts_open, "groups": if self.shortcuts_open { self.shortcut_sheet().iter().map(|(name, rows)| json!({"name": name,
@@ -1208,7 +1208,7 @@ impl Client {
         out["cards"] = layers.iter().filter_map(|l| l.card.as_ref()).map(|c| json!({"panes": c.panes, "frame": [c.frame.x, c.frame.y, c.frame.w, c.frame.h], "grip": [c.grip.x, c.grip.y, c.grip.w, c.grip.h], "strip": c.strip.map(|r| [r.x, r.y, r.w, r.h])})).collect();
         out["tray"] = self.tray_json();
         out["pane_info"] = self.pane_info_json();
-        out["pane_menu"] = json!(self.pane_menu.as_ref().map(|(pane, x, y, level)| json!({"pane": pane, "at": [x, y], "level": level, "items": self.header_menu(pane, *level).iter().map(|i| i.id.clone()).collect::<Vec<_>>()})));
+        out["pane_menu"] = json!(self.pane_menu.as_ref().map(|(pane, x, y, level)| json!({"pane": pane, "at": [x, y], "level": level, "items": self.header_menu(pane, *level).iter().map(|i| i.id.clone()).collect::<Vec<_>>(), "lines": crate::menu::lines(&self.header_menu(pane, *level)), "sub": self.menu_sub, "bounds": self.pane_menu_bounds().map(|r| [r.x, r.y, r.w, r.h])})));
         out["frames"] = json!(self.frames);
         // The turning arcs the window's layers show, and those the last snapshot drew, `[x, y, w, h]` in device pixels.
         out["spinners"] = json!({"layers": gpui_macos::shown_spinners(), "snapshot": gpui_macos::imaged_spinners()});
@@ -1218,7 +1218,7 @@ impl Client {
         out["live_resize"] = json!(self.terms.hold.live_resize());
         out["card_drag"] = json!(self.card_drag.as_ref().map(|d| json!({"pane": d.pane, "resize": d.resize, "delta": [d.delta.0, d.delta.1],
             "edge": self.card_hot_edge().map(|e| crate::grid_drop::Zone::Edge(e).label())})));
-        out["space_menu"] = json!(self.space_menu.as_ref().map(|(space, x, y)| json!({"space": space, "at": [x, y]})));
+        out["space_menu"] = json!(self.space_menu.as_ref().map(|(space, x, y)| json!({"space": space, "at": [x, y], "lines": crate::menu::lines(&self.space_menu_items(space)), "sub": self.menu_sub})));
         out["edge_bar"] = json!(self.edge_bar().map(|b| [b.x, b.y, b.w, b.h]));
         out["composer_errors"] = json!(self.composer_errors);
         out["message_menu"] = self.message_menu_json();

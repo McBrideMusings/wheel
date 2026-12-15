@@ -4559,7 +4559,7 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
         press(window, &keys, cx)
     };
     // The context menu opens on a real control-click (what a right press also does) and lists
-    // what the Swift menu lists.
+    // Rename, New Pane, Move to Session ▸ (the other sessions), Little Window and the closes.
     let sb2_at = centre(row_frame(&five, &sb2).unwrap());
     native.call(json!({"op":"post_mouse","kind":"down","point":sb2_at,"control":true}));
     native.call(json!({"op":"post_mouse","kind":"up","point":sb2_at,"control":true}));
@@ -4567,9 +4567,8 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     draw(window, None, cx)?;
     let with_menu = sidebar_state(cx)?;
     let menu_ids: Vec<String> = with_menu["menu"]["items"].as_array().unwrap_or(&vec![]).iter().map(|i| i["id"].as_str().unwrap_or_default().to_owned()).collect();
-    ensure!(with_menu["menu"]["space"] == sb2 && menu_ids.contains(&"rename".to_owned()) && menu_ids.contains(&"close-others".to_owned()) && menu_ids.iter().any(|i| i.starts_with("session:")), "the control-click did not open sb2's menu: {}", with_menu["menu"]);
-    let left_disabled = with_menu["menu"]["items"].as_array().unwrap().iter().find(|i| i["id"] == "left").map(|i| i["enabled"] == false).unwrap_or(false);
-    ensure!(!left_disabled, "sb2 is second, so Move Left is enabled: {}", with_menu["menu"]);
+    let sessions_offered = with_menu["menu"]["items"].as_array().and_then(|i| i.iter().find(|i| i["id"] == "move")).and_then(|m| m["children"].as_array()).is_some_and(|c| c.iter().any(|i| i["id"].as_str().is_some_and(|id| id.starts_with("session:") || id == "new-session")));
+    ensure!(with_menu["menu"]["space"] == sb2 && menu_ids.contains(&"rename".to_owned()) && menu_ids.contains(&"close-others".to_owned()) && sessions_offered && !menu_ids.contains(&"left".to_owned()), "the control-click did not open sb2's menu: {}", with_menu["menu"]);
     // Rename…: the row becomes a field; an empty name is refused in place; Return sends the name
     // and the layout broadcast shows it.
     window.update(cx, |c, _, cx| c.run_space_menu("rename", &sb2, cx))?;
@@ -4607,8 +4606,8 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     let order_after_drag: Vec<String> = session_order(cx)?.into_iter().map(|(id, _)| id).collect();
     ensure!(order_after_drag.first() == Some(&sb5) && order_after_drag.get(1) == Some(&fixture_space) && sidebar_state(cx)?["drag"].is_null(), "the drop did not put sb5 first: {order_after_drag:?}");
     ensure!(shown(window, cx)?.1.as_deref() == Some(sb5.as_str()), "the press on sb5's row should have shown sb5 (a sidebar selects on the press)");
-    // Move Left from the menu, the keyboardless way, puts the fixture space back first.
-    window.update(cx, |c, _, cx| c.run_space_menu("left", &fixture_space, cx))?;
+    // Move Left from the tab's menu, the keyboardless way, puts the fixture space back first.
+    window.update(cx, |c, _, cx| c.run_space_menu("left", &format!("tab:{fixture_space}"), cx))?;
     pump(&mut connection, 800, &mut layouts, window, cx).await?;
     ensure!(session_order(cx)?.first().map(|(id, _)| id.clone()) == Some(fixture_space.clone()), "Move Left did not move the fixture space first: {:?}", session_order(cx)?);
     // A pane dragged by its header onto another space's row moves there: sb3's pane, shown and
@@ -4732,7 +4731,7 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
     let hidden_bar = sidebar_state(cx)?;
     ensure!(hidden_bar["open"] == false && window.update(cx, |c, _, _| c.grid_area().x)? == wheel_gpui::racks::desktop::PANE_GAP, "hiding the sidebar should leave a full-width grid, one pane gap in from the edge: {hidden_bar}");
     window.update(cx, |c, _, _| c.toggle_sidebar())?;
-    // Close Other Spaces in Window… from the fixture row's menu closes the one left of those made
+    // Close Other Spaces… from the fixture row's menu closes the one left of those made
     // here, at once: nothing runs in it.
     window.update(cx, |c, _, cx| c.run_space_menu("close-others", &fixture_space, cx))?;
     ensure!(window.update(cx, |c, _, _| c.confirmation.is_none())?, "Close Other Spaces asked about a space that runs nothing");
@@ -9353,8 +9352,7 @@ async fn pane_grid(run: Run, first_session_id: String, mut debug: wheel_gpui::de
     };
     let grid_a = grid_panes(&shown).first().cloned().ok_or_else(|| anyhow::anyhow!("the grid space has no pane"))?;
     let menu_ids: Vec<String> = shown["panes"][grid_a.as_str()]["menu"].as_array().map(|m| m.iter().filter_map(|i| i["id"].as_str().map(str::to_owned)).collect()).unwrap_or_default();
-    let here = shown["panes"][grid_a.as_str()]["menu"].as_array().and_then(|m| m.iter().find(|i| i["id"] == format!("move-space:{grid}")).cloned()).unwrap_or_default();
-    ensure!(here["enabled"] == false && here["title"].as_str().is_some_and(|t| t.ends_with("(here)")), "the pane's own space is not offered as here: {here}");
+    ensure!(menu_ids.contains(&"move".to_owned()) && !menu_ids.iter().any(|i| i.starts_with("move-space:")), "the pane menu lists spaces instead of Move to Space…: {menu_ids:?}");
     ensure!(shown["panes"][grid_a.as_str()]["header_buttons"]["split-right"]["frame"].is_array(), "the header reports no buttons: {}", shown["panes"][grid_a.as_str()]);
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_a}&item=split-right"));
     ensure!(code == 200, "split-right got {code}");
@@ -9983,7 +9981,7 @@ async fn zoom(run: Run, mut debug: wheel_gpui::debug::Server, bearer: String, gr
     Ok((Run { connection, layouts, window, native, markers, output }, debug, zoom_report))
 }
 
-/// The pane header's layout and ⋯ menu, Move Pane to New Space, and the debug report.
+/// The pane header's layout and ⋯ menu, Move to Space… into a new space, and the debug report.
 async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: String, grid: String, grid_a: String, grid_b: String, cli: String, fixture_space: String, cx: &mut AsyncApp) -> Result<(Run, wheel_gpui::debug::Server, Value, String)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
@@ -10257,10 +10255,15 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
     ensure!((f64::from(agent_png.0) - agent_frame[2] * backing).abs() <= 1.5 && (f64::from(agent_png.1) - agent_frame[3] * backing).abs() <= 1.5, "the agent pane image is {agent_png:?} px, its rectangle {agent_frame:?} pt at scale {backing}");
     header_report["agent_image"] = json!({"png": [agent_png.0, agent_png.1], "frame": agent_frame, "scale": backing});
     header_report["switch"] = json!({"from": switch_from, "shell_disabled": disabled, "agent_offer": agent_offer, "terminal_offer": terminal_offer});
-    // Move Pane to New Space: the second pane leaves for a space of its own.
+    // Move to Space… opens the palette in move mode, without the pane's own space; its first row,
+    // New Space, sends the second pane to a space of its own.
     let spaces_before = state!()["spaces"].as_array().map(Vec::len).unwrap_or(0);
-    let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_b}&item=move-new-space"));
-    ensure!(code == 200, "move-new-space got {code}");
+    let (code, _) = call!("POST", format!("/panemenu?action=run&pane={grid_b}&item=move"));
+    ensure!(code == 200, "Move to Space… got {code}");
+    let moving = until!("the palette in move mode", |s: &Value| s["palette"]["mode"] == "move_pane" && s["palette"]["moving"] == grid_b.as_str());
+    ensure!(strings(&moving["palette"]["rows"]).first().map(String::as_str) == Some("move:new-space") && !strings(&moving["palette"]["rows"]).contains(&format!("move:{grid}")), "move mode lists {}", moving["palette"]["rows"]);
+    let (code, _) = call!("POST", "/palette?action=run");
+    ensure!(code == 200, "New Space in the palette got {code}");
     let moved_out = until!("the second pane in a new space", |s: &Value| s["spaces"].as_array().is_some_and(|a| a.len() == spaces_before + 1) && !grid_panes(s).contains(&grid_b));
     let new_space = moved_out["panes"][grid_b.as_str()]["space"].as_str().unwrap_or_default().to_owned();
     ensure!(!new_space.is_empty() && new_space != grid, "the second pane is in {new_space:?}");
@@ -10288,20 +10291,20 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
         s["panes"][browser_pane.as_str()]["menu"].as_array().and_then(|m| m.iter().find(|i| i["id"] == "push")).and_then(|i| i["title"].as_str()).unwrap_or_default().to_owned()
     };
     let push_before = push_title(&state!());
-    ensure!(push_before == "Turn Notifications Off", "a pane that sends pushes offers {push_before:?}");
+    ensure!(push_before == "Mute Notifications", "a pane that sends pushes offers {push_before:?}");
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={browser_pane}&item=push"));
-    ensure!(code == 200, "Turn Notifications Off got {code}");
-    until!("Turn Notifications Off making the pane quiet", |s: &Value| push_title(s) == "Turn Notifications On");
+    ensure!(code == 200, "Mute Notifications got {code}");
+    until!("Mute Notifications making the pane quiet", |s: &Value| push_title(s) == "Unmute Notifications");
     let (code, _) = call!("POST", format!("/panemenu?action=open&pane={browser_pane}&x=420&y=120"));
     ensure!(code == 200, "the quiet pane's menu did not open: {code}");
     draw(window, Some(output.join("client-pane-menu-quiet.png")), cx)?;
     let (code, _) = call!("POST", "/panemenu?action=close");
     ensure!(code == 200, "the quiet pane's menu did not close: {code}");
     let listed = std::process::Command::new(&cli).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "status", "--json"]).output()?;
-    ensure!(String::from_utf8_lossy(&listed.stdout).replace(char::is_whitespace, "").contains("\"quiet\":true"), "wheeld's status shows no quiet pane after Turn Notifications Off");
+    ensure!(String::from_utf8_lossy(&listed.stdout).replace(char::is_whitespace, "").contains("\"quiet\":true"), "wheeld's status shows no quiet pane after Mute Notifications");
     let (code, _) = call!("POST", format!("/panemenu?action=run&pane={browser_pane}&item=push"));
-    ensure!(code == 200, "Turn Notifications On got {code}");
-    until!("Turn Notifications On letting the pane push again", |s: &Value| push_title(s) == "Turn Notifications Off");
+    ensure!(code == 200, "Unmute Notifications got {code}");
+    until!("Unmute Notifications letting the pane push again", |s: &Value| push_title(s) == "Mute Notifications");
     header_report["push"] = json!({"before": push_before, "toggled": true});
     pump(&mut connection, 500, &mut layouts, window, cx).await?;
     Ok((Run { connection, layouts, window, native, markers, output }, debug, header_report, new_space))
