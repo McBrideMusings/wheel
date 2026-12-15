@@ -1787,7 +1787,9 @@ pub enum ClientMsg {
     ///
     /// `action` `record` films the pane: `arg` is the number of seconds (1 to 60), the client takes
     /// the web view's own snapshots for that long, and the daemon writes them as a QuickTime movie
-    /// to `path` (absolute). Replies `pane_recorded`.
+    /// to `path` (absolute). Replies `pane_recorded`. `record-composite` films the page's layers as
+    /// the compositor draws them instead, and `composite` writes one such picture as a PNG to
+    /// `path` (replies `pane_shot`). The client holds the page visible while it pictures it.
     ///
     /// `action` `open` sends that client's browser to the page `arg` names (the CLI's
     /// `wheel pane page` sends it after `pane_browser_open` resolves the text); the reply

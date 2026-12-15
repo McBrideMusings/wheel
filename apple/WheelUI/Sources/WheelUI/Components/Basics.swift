@@ -385,6 +385,11 @@ struct PaneButton: View {
     @State private var copies = 0
     @State private var copied = false
     var body: some View {
+        // Show in Finder is the Mac's: the iPhone draws no button for it.
+        if node.props["action"]?.dictionaryValue?["reveal"] == nil { pressable }
+    }
+
+    @ViewBuilder private var pressable: some View {
         let button = Button {
             if tree.activate(node, links: links) { copies += 1 }
         } label: {

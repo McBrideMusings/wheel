@@ -17,6 +17,14 @@ import WheelKit
         #expect(paneColor(nil) == nil)
     }
 
+    @Test func alignmentNamesTheCornersAsWellAsTheEdges() {
+        #expect(paneAlignment("topLeading") == .topLeading)
+        #expect(paneAlignment("topTrailing") == .topTrailing)
+        #expect(paneAlignment("bottomTrailing") == .bottomTrailing)
+        #expect(paneAlignment("top") == .top)
+        #expect(paneAlignment(nil) == .leading)
+    }
+
     @Test func paddingTakesANumberPairFourOrNamedEdges() throws {
         #expect(panePadding(try value("12")) == EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
         #expect(panePadding(try value("[4, 8]")) == EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
