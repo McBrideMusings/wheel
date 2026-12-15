@@ -36658,6 +36658,266 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : "contextMenu"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "a list of the page's own items, opened by a right-click or control-click (a long press on the iPhone): {label, action, checked?}, {label, menu = {...}} for a submenu, {divider = true}. An action does what a Button's does: a table for update, {copy = {text}}, {copy = {image = url}}, or {reveal = {url}} to show that file in Finder (macOS; a remote file's copy). The innermost view with a menu wins"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "padding" : 8
+                                      },
+                                      {
+                                        "background" : "controlBackground"
+                                      },
+                                      {
+                                        "clipShape" : {
+                                          "cornerRadius" : 6
+                                        }
+                                      },
+                                      {
+                                        "contextMenu" : [
+                                          {
+                                            "action" : {
+                                              "type" : "act"
+                                            },
+                                            "label" : "Say hello"
+                                          },
+                                          {
+                                            "action" : {
+                                              "copy" : {
+                                                "text" : "from a context menu"
+                                              }
+                                            },
+                                            "label" : "Copy text"
+                                          },
+                                          {
+                                            "divider" : true
+                                          },
+                                          {
+                                            "label" : "More",
+                                            "menu" : [
+                                              {
+                                                "action" : {
+                                                  "type" : "act"
+                                                },
+                                                "checked" : true,
+                                                "label" : "Checked item"
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ],
+                                    "text" : "Right-click me"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "contextMenu"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "a list of the page's own items, opened by a right-click or control-click (a long press on the iPhone): {label, action, checked?}, {label, menu = {...}} for a submenu, {divider = true}. An action does what a Button's does: a table for update, {copy = {text}}, {copy = {image = url}}, or {reveal = {url}} to show that file in Finder (macOS; a remote file's copy). The innermost view with a menu wins"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "padding" : 8
+                                  },
+                                  {
+                                    "background" : "controlBackground"
+                                  },
+                                  {
+                                    "clipShape" : {
+                                      "cornerRadius" : 6
+                                    }
+                                  },
+                                  {
+                                    "contextMenu" : [
+                                      {
+                                        "action" : {
+                                          "type" : "act"
+                                        },
+                                        "label" : "Say hello"
+                                      },
+                                      {
+                                        "action" : {
+                                          "copy" : {
+                                            "text" : "from a context menu"
+                                          }
+                                        },
+                                        "label" : "Copy text"
+                                      },
+                                      {
+                                        "divider" : true
+                                      },
+                                      {
+                                        "label" : "More",
+                                        "menu" : [
+                                          {
+                                            "action" : {
+                                              "type" : "act"
+                                            },
+                                            "checked" : true,
+                                            "label" : "Checked item"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "text" : "Right-click me"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "disabled"
                                   }
                                 ],

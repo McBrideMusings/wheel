@@ -27,7 +27,7 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
+    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "contextMenu", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
     "gesture", "help", "highPriorityGesture", "hoverEffect", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
     "onKeyPress", "onTapGesture", "opacity",
     "overlay", "padding", "pointerStyle", "resizable", "scaledToFill", "scaledToFit", "simultaneousGesture", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
@@ -808,6 +808,18 @@ impl<C: PluginClient> Draw<'_, C> {
                 Some(count) => self.tap(n, i, count, tap_counts(n), format!("modifiers.{i}.onTapGesture.action"), false, wrap(), el, cx),
                 None => return Err(el),
             },
+            // The page's own right-click menu (GPUI's Mac window sends a control-click as a right click). The innermost view with one wins.
+            "contextMenu" if arg.is_array() => {
+                let (pane, id) = (self.pane.to_owned(), n.id.clone());
+                wrap().relative().id(el_id(self.pane, &n.id, &format!("menu{i}"))).child(el)
+                    .child(recorded(self.pane, &format!("{}#menu{i}", n.id), self.controls))
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        if this.plugin_context_menu(&pane, &id, i, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .into_any_element()
+            }
             // SwiftUI's three ways to attach a gesture. A control inside keeps its own press and drag under `gesture`,
             // as SwiftUI's child gesture wins there; the other two take the press as well.
             "gesture" | "simultaneousGesture" | "highPriorityGesture" => match gesture_of(arg) {

@@ -11,7 +11,7 @@
 #     file (B's home file for a ~/ copy; for a file B deleted, each says it is gone and keeps the edits), and Take
 #     Theirs, which replaces the copy with B's version so Download takes it again;
 #   - the chat link's menu has no Show in Finder for B's file; Open in ▸ Default app copies it and
-#     a save to the copy reaches B; Show in Finder and the card's Reveal are refused;
+#     a save to the copy reaches B; Show in Finder is not offered, and a reveal of B's file shows its copy;
 #   - Open on B's video signs a link, and the link streams the file by range with no token;
 #   - a script is never copied to be opened, since opening runs it;
 #   - a link to a file B has since deleted raises a notice that it did not open;
@@ -238,7 +238,7 @@ until_file 20 "$P/notes.txt" 'saved while Wheel was closed' && pass "a save made
 REVEAL=$(link "$REAL/notes.txt" menu reveal)
 case "$REVEAL" in *"no such item"*) pass "the menu runs no Show in Finder for B's file";; *) fail "reveal through the menu: $REVEAL";; esac
 link "$REAL/notes.txt" reveal > /dev/null
-[ "$(debug GET "/state?window=$W2" | field "d['last_link'].get('refused')")" = "the file is on another machine" ] && pass "the link card's Reveal is refused for B's file" || fail "card reveal: $(debug GET "/state?window=$W2" | field "d['last_link']")"
+[ "$(until_true 15 "any(l.find('open file: ') >= 0 and l.find('notes.txt') >= 0 and l.find('reveal') >= 0 for l in d['log'])")" = True ] && pass "a card Reveal of B's file copies it and shows the copy" || fail "card reveal: $(debug GET "/state?window=$W2" | field "d['last_link']")"
 link "$REAL/notes.txt" hover > /dev/null
 [ "$(until_true 5 "d['link_hover'] and d['link_hover']['buttons'] == ['link-card-open']")" = True ] && pass "the link card offers Open and no Reveal in Finder" || fail "the link card's buttons"
 
