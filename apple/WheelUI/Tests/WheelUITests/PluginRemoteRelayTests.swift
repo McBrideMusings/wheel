@@ -13,6 +13,8 @@ import WheelKit
         update = function(state, msg)
             if msg.type == "go" then wheel.action("wheel.remote", { server = "b", action = "p.go", args = { n = 1 } }) end
             if msg.action == "wheel.remote" then state.said = if msg.error then "failed: " .. msg.error else "done " .. tostring(msg.result.ok) end
+            if msg.type == "show" then wheel.action("wheel.show", { server = "b", pane = "p9" }) end
+            if msg.action == "wheel.show" then state.said = if msg.error then "not shown: " .. msg.error else "shown " .. msg.result.pane .. " on " .. msg.result.server end
         end,
         view = function(state, data)
             local servers = data.feed("wheel.servers")
@@ -21,6 +23,7 @@ import WheelKit
                 ui.Text("servers " .. tostring(if servers == nil then 0 else #servers)),
                 ui.Text("feed " .. tostring(if f == nil then "nil" else f.n)),
                 ui.Button{ child = ui.Text("Go"), action = { type = "go" } },
+                ui.Button{ child = ui.Text("Show"), action = { type = "show" } },
                 ui.Text(state.said or "none"),
             }
         end,
@@ -97,5 +100,24 @@ import WheelKit
         } else {
             Issue.record("the read was not asked again: \(String(describing: other.sent.last))")
         }
+    }
+
+    @Test func aPaneShowsAPaneOfAnotherServerThroughTheDevice() async throws {
+        let (home, other) = (Wire(), Wire())
+        let relay = PluginRemoteRelay(name: { "mac" }, send: { other.sent.append($0) }, nextReq: { other.req += 1; return other.req })
+        let pane = try link("p1", home: home, relay: relay)
+        var asked: [String] = []
+        pane.reveal = { server, target in asked.append("\(server)/\(target)"); return nil }
+        let before = (home.sent.count, other.sent.count)
+        #expect(pane.plugin.press(component: "root/Button1"))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(asked == ["b/p9"])
+        #expect(texts(pane).last == "shown p9 on b")
+        #expect((home.sent.count, other.sent.count) == before, "showing a pane asks neither server")
+
+        pane.reveal = { _, _ in "mac has no pane p9" }
+        #expect(pane.plugin.press(component: "root/Button1"))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(texts(pane).last == "not shown: mac has no pane p9")
     }
 }

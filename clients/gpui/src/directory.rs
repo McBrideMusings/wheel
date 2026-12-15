@@ -539,6 +539,24 @@ pub fn relay_action(server: &str, reader: Reader, address: String, action: Strin
 }
 
 /// The endpoint of server `server`, for a file a page draws from it.
+/// `wheel.show`: show pane `pane` of server `server` (its key) in window `window`, as a click on a
+/// mention of it does. Err when the app is not connected to that server or it lists no such pane.
+pub fn show_pane_of(window: &str, server: &str, pane: &str) -> Result<(), String> {
+    let id = ENTRIES.with(|e| {
+        let entries = e.borrow();
+        let entry = entries.iter().find(|e| e.group.key == server).ok_or_else(|| format!("this app is not connected to a server {server}"))?;
+        if !entry.group.up {
+            return Err(format!("{} is not connected now", entry.group.name));
+        }
+        if !entry.spaces.iter().any(|s| s.all().any(|l| l.id == pane)) {
+            return Err(format!("{} has no pane {pane}", entry.group.name));
+        }
+        Ok(entry.group.id.clone())
+    })?;
+    ask(Ask::ShowPane { window: window.to_owned(), server_id: id, pane: pane.to_owned() });
+    Ok(())
+}
+
 pub fn endpoint_of(server: &str) -> Option<Endpoint> {
     ENTRIES.with(|e| e.borrow().iter().find(|e| e.group.key == server).map(|e| e.endpoint.clone()))
 }
@@ -900,6 +918,15 @@ mod relay_tests {
         let mut handed = vec![];
         ENTRIES.with(|e| relay_message(e.borrow_mut().iter_mut().find(|e| e.group.key == "b").unwrap(), &msg, &mut handed));
         handed
+    }
+
+    #[test]
+    fn showing_a_pane_needs_a_server_the_app_holds_that_lists_it() {
+        server_b();
+        assert_eq!(show_pane_of("w1", "c", "p9"), Err("this app is not connected to a server c".to_owned()));
+        assert_eq!(show_pane_of("w1", "b", "p9"), Err("mac has no pane p9".to_owned()));
+        ENTRIES.with(|e| e.borrow_mut()[0].group.up = false);
+        assert_eq!(show_pane_of("w1", "b", "p9"), Err("mac is not connected now".to_owned()));
     }
 
     #[test]

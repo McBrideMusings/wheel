@@ -1273,6 +1273,7 @@ final class PhoneModel {
             }
             link.servers = { [weak self] in ServerList.shared.serversValue(here: self) }
             link.relay = { key in ServerList.shared.servers.first { $0.serverId == key }?.remoteRelay }
+            link.reveal = { server, pane in ServerList.shared.reveal(server: server, pane: pane) }
             pluginPanes[pane] = link
             Log.info("plugin pane \(pane): \(want.plugin)/\(want.pane) in \(want.space.id)")
             if connection == .connected { link.start() }

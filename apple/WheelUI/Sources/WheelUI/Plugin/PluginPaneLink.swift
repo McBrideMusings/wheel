@@ -28,12 +28,16 @@ public final class PluginPaneLink {
     public var servers: () -> JSONValue = { .array([]) }
     /// The relay of the server with that key, which reads that server for this pane; nil for one the phone does not hold.
     public var relay: (String) -> PluginRemoteRelay? = { _ in nil }
+    /// Show pane `pane` of the server with that key on this device; nil once asked, else why it cannot.
+    public var reveal: (_ server: String, _ pane: String) -> String? = { _, _ in "this device cannot show panes" }
     /// The `wheel.servers` value its readers were last given.
     private var serversServed: JSONValue?
     /// The servers this client is connected to, which it serves itself (docs/plugin-runtime.md, Other servers).
     public static let serversFeed = "wheel.servers"
     /// The feed and the action that reach this pane's plugin on another of those servers.
     public static let remote = "wheel.remote"
+    /// The action that shows a pane, on this server or another the device is connected to.
+    public static let showPane = "wheel.show"
 
     /// `context` is what the script's `view` gets beside its feeds: `pane`, `space`, `cwd`, `plugin` and `plugin_pane`.
     public init(pane: String, context: [String: JSONValue], server: String = "", local: PluginLocalStore = PluginLocalStore(url: nil),
@@ -73,6 +77,10 @@ public final class PluginPaneLink {
             }
             if action == Self.remote {
                 self.remoteAction(args)
+                return
+            }
+            if action == Self.showPane {
+                self.showPaneAction(args)
                 return
             }
             guard self.live else {
@@ -188,6 +196,22 @@ public final class PluginPaneLink {
     }
 
     /// `wheel.remote {server, action, args}`: that server's relay invokes `action` there for this pane.
+    /// `wheel.show {pane, server?}`: this device shows `pane` of `server` (a `wheel.servers` key; the pane's own server
+    /// when absent). The script gets `{pane, server}`, or why it could not, after its `update` returns.
+    private func showPaneAction(_ args: JSONValue) {
+        let d = args.dictionaryValue ?? [:]
+        let target = d["pane"]?.stringValue ?? ""
+        let server = d["server"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? self.server
+        let refusal = target.isEmpty ? "\(Self.showPane) needs args {pane, server?}" : reveal(server, target)
+        Task { @MainActor [weak self] in
+            if let refusal {
+                self?.plugin.actionFailed(action: Self.showPane, message: refusal)
+            } else {
+                self?.plugin.actionResult(action: Self.showPane, result: ["pane": target, "server": server])
+            }
+        }
+    }
+
     private func remoteAction(_ args: JSONValue) {
         let d = args.dictionaryValue ?? [:]
         let server = d["server"]?.stringValue ?? "", action = d["action"]?.stringValue ?? ""

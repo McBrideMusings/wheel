@@ -19,6 +19,8 @@ pub use wheel_plugin_view::host::{Entry, Pick, ScrollTo, fits_shows, takes_focus
 pub const SERVERS_FEED: &str = "wheel.servers";
 /// The feed and the action that reach this pane's plugin on another of those servers.
 pub const REMOTE: &str = "wheel.remote";
+/// The action that shows a pane, on this server or another the client is connected to.
+pub const SHOW: &str = "wheel.show";
 
 /// The page reaches the Mac client through these: its hosts and caches, the keyboard, and the
 /// AppKit pieces (SF Symbols, native embeds, menus, the colour panel, the share sheet).
@@ -365,6 +367,26 @@ impl Client {
         }
     }
 
+    /// `wheel.show {pane, server?}`: this window shows `pane` of `server` (a `wheel.servers` key; the pane's own
+    /// server when absent). The script gets `{pane, server}`, or why it could not.
+    fn show_action(&mut self, pane: &str, args: &Json) {
+        let target = args.get("pane").and_then(Json::as_str).unwrap_or_default().to_owned();
+        let server = args.get("server").and_then(Json::as_str).filter(|s| !s.is_empty()).unwrap_or(self.server()).to_owned();
+        let shown = if target.is_empty() {
+            Err(format!("{SHOW} needs args {{pane, server?}}"))
+        } else if self.solo.is_some() {
+            Err("a pane drawn alone for a shot shows nothing".to_owned())
+        } else {
+            crate::directory::show_pane_of(&self.window_id, &server, &target)
+        };
+        self.log(format!("plugin {pane}: {SHOW} {target} on {server}: {}", shown.as_ref().map_or_else(|m| m.as_str(), |()| "asked")));
+        let Some(host) = self.plugins.get_mut(pane) else { return };
+        match shown {
+            Ok(()) => host.pane.action_result(SHOW, serde_json::json!({"pane": target, "server": server})),
+            Err(message) => host.pane.action_failed(SHOW, &message),
+        }
+    }
+
     /// `wheel.remote {server, action, args}`: the directory invokes `action` on that server for the pane.
     fn remote_action(&mut self, pane: &str, args: &Json) {
         let server = args.get("server").and_then(Json::as_str).unwrap_or_default();
@@ -480,6 +502,7 @@ impl Client {
                         self.run_local_action(pane, &name, &args);
                     }
                     Effect::Action { name, args } if name == REMOTE => self.remote_action(pane, &args),
+                    Effect::Action { name, args } if name == SHOW => self.show_action(pane, &args),
                     Effect::Action { name, args } => {
                         if self.link == Link::Up {
                             let req = self.req();

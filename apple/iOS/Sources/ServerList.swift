@@ -142,6 +142,17 @@ final class ServerList {
         }
     }
 
+    /// A plugin pane's `wheel.show`: show `pane` of the server whose id is `server`. Nil once shown, else why not.
+    func reveal(server: String, pane: String) -> String? {
+        guard let model = servers.first(where: { $0.serverId == server }) else { return "this iPhone is not connected to a server \(server)" }
+        guard model.isConnected else { return "\(model.serverName) is not connected now" }
+        guard let space = model.spaces.first(where: { $0.allPanes.contains { $0.id == pane } }) else { return "\(model.serverName) has no pane \(pane)" }
+        show(model)
+        model.focus(space: space.id, pane: pane)
+        leaveHome("\(PluginPaneLink.showPane) \(pane) on \(model.serverName)")
+        return nil
+    }
+
     /// A tapped notification whose server had not said its id yet.
     @ObservationIgnored private var pendingFocus: PushTarget?
 
