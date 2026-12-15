@@ -1,8 +1,33 @@
 //! A terminal's grid painted by GPUI from the client's own model of the term (ADR-0056): the
 //! backgrounds in runs, the text in segments, the cursor in its shape, and text an input method is
 //! composing at the cursor. The Mac's terminal panes and the iPhone's terminal pages paint with it.
-use gpui::{App, BorderStyle, Bounds, Font, Hsla, Pixels, StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, font, outline, point, px, size};
+use gpui::{App, BorderStyle, InteractiveElement as _, ParentElement as _, Styled as _, canvas, div, Bounds, Font, Hsla, Pixels, StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, font, outline, point, px, size};
 use wheel_gpui_core::terminal::{self as vt, CellMetrics, Frame, Look, PADDING_X, PADDING_Y, RgbColor};
+
+/// A phone draws a look's font size at 4/3 of its points, as the SwiftUI app's terminal does
+/// (14 pt fits 33 columns across an iPhone 17's 402 pt).
+pub const PHONE_FONT_SCALE: f64 = 4. / 3.;
+
+/// What hears where the cursor drew, each time the screen paints: an input method's window goes there.
+pub type OnCursor = Box<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+
+/// A terminal's screen `w` by `h` points: its ground in the frame's background colour and, once
+/// the model has a frame, the grid painted over it as its `Paint` says; `corner` rounds the ground.
+pub fn screen(drawn: Option<(Frame, Paint)>, corner: f32, ground: Hsla, w: f32, h: f32, on_cursor: Option<OnCursor>) -> gpui::Stateful<gpui::Div> {
+    let screen = div().id("term screen").relative().w(px(w)).h(px(h)).overflow_hidden().rounded(px(corner)).bg(ground);
+    match drawn {
+        Some((frame, p)) => screen.child(
+            canvas(|_, _, _| (), move |bounds, (), window, cx| {
+                let cursor = paint(bounds, &frame, &p, window, cx);
+                if let Some(on_cursor) = &on_cursor {
+                    on_cursor(cursor, window, cx);
+                }
+            })
+            .size_full(),
+        ),
+        None => screen,
+    }
+}
 
 /// The face the terminal draws with when a space names none: Ghostty's own, bundled.
 pub const FONT: &str = "JetBrains Mono";

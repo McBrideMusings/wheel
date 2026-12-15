@@ -3712,9 +3712,7 @@ impl Client {
             }
             // HANDOFF.md §4.7: what the turn waits on, then its running background tasks.
             let waiting = crate::perms::waiting(&self.perms, agent).is_some();
-            let (_, tasks) = crate::running::status_words(waiting, t.footer.as_ref().map_or(0, |f| f.tasks.len()));
-            let (phase, words, since) = crate::running::live_line(t, waiting);
-            return wheel_views::status::live_status(phase, &words, since, crate::running::turn_started(t), tasks, crate::status::arc(phase.tint()).into_any_element(), recorded(agent, "status", &self.controls).into_any_element());
+            return wheel_views::transcript::running_line(t, waiting, |tint| crate::status::arc(tint).into_any_element(), recorded(agent, "status", &self.controls).into_any_element());
         };
         // An earlier conversation's rows key their texts and caches apart from the live ones.
         let key = past.map_or_else(|| agent.to_owned(), |id| format!("{agent}~{id}"));
@@ -3734,69 +3732,13 @@ impl Client {
             }
             return div();
         }
-        let own = plan.iter().find(|d| !matches!(d, chat_lines::Draw::Edits(_))).copied();
-        let item = match own { Some(chat_lines::Draw::Item(k)) => Some(k), _ => None };
-        let el = if own.is_none() { div() } else if let Some(k) = item { self.line_ctx(agent, cx).work_el(t, ix, k, &mut texts) } else { match &row.kind {
-            Kind::User { text, queued } => div().flex().flex_col().items_end().pb_1()
-                .when(*queued, |d| d.child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued")))
-                .child(user_bubble(self.user_content(agent, text, &mut texts, cx)))
-                .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, *queued, false, queue, &self.controls, cx))),
-            // Drawn as a queued message is, with the same line under it less Edit.
-            Kind::Reload { text } => div().flex().flex_col().items_end().pb_1()
-                .child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued"))
-                .child(user_bubble(self.user_content(agent, text, &mut texts, cx)))
-                .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, true, true, queue, &self.controls, cx))),
-            Kind::Reply(x) => {
-                let blocks = {
-                    let mut cache = self.parsed.borrow_mut();
-                    let generation = self.links.generation_in(&texts.dir);
-                    // The last row of a busy agent is still streaming.
-                    let streaming = live && t.busy() && ix + 1 == t.rows.len();
-                    let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), (u64::MAX, u64::MAX), false, Rc::new(vec![])));
-                    if entry.0 != *x || entry.1 != generation || entry.2 != streaming {
-                        *entry = (x.clone(), generation, streaming, Rc::new(self.linked_blocks(agent, &markdown::parse(x), streaming)));
-                    }
-                    entry.3.clone()
-                };
-                let col = blocks_el(&blocks, &mut texts, &self.highlights, cx);
-                if !live {
-                    return col.w_full().pb_1();
-                }
-                // Copy and, when the turn can fork, fork (RowView.swift's `actions`): on a
-                // line of their own under the last reply of a finished turn, over the top right
-                // corner of an earlier one while the pointer is on it, so the parts of a turn stay close.
-                let line = self.columns.get(agent).is_some_and(|c| c.reply_ends.binary_search(&ix).is_ok());
-                let mut actions = div().flex().items_center().gap(px(6.)).child(self.copy_button(agent, ix, cx));
-                if t.fork_turns(ix, self.can_fork(agent)).is_some() {
-                    actions = actions.child(self.fork_button(agent, ix, cx));
-                }
-                if line {
-                    col.child(actions)
-                } else {
-                    let group: gpui::SharedString = format!("reply-{agent}-{ix}").into();
-                    col.relative().group(group.clone())
-                        .child(actions.absolute().top(px(-2.)).right_0().invisible().group_hover(group, |s| s.visible()))
-                }
-            }
-            Kind::Thought(_) => self.line_ctx(agent, cx).thought_el(t, ix, &mut texts),
-            Kind::Tool { .. } => self.line_ctx(agent, cx).tool_line(t, ix, &mut texts),
-            Kind::Plan(entries) => {
-                let mut plan = div().flex().flex_col().text_color(rgb(crate::racks::TEXT_SECONDARY));
-                for e in entries {
-                    plan = plan.child(texts.inline("plan", &self.linked_text(agent, &format!("{} {}", match e.status.as_str() { "completed" => "☑", "in_progress" => "◐", _ => "☐" }, e.content)), crate::racks::TEXT_SECONDARY));
-                }
-                plan
-            }
-            Kind::Mode(m) => div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("Mode: {m}")),
-            Kind::Card(card) => self.card_row(&key, ix, card, cx),
-            Kind::Notice(x) => div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(texts.inline("notice", &self.linked_text(agent, x), crate::racks::TEXT_SECONDARY)),
-            Kind::Error(x) => div().text_color(rgb(crate::racks::STOPPED)).child(texts.inline("error", &self.linked_text(agent, x), crate::racks::STOPPED)),
-       } };
+        let own = wheel_views::transcript::own_draw(&plan);
+        let lines = self.line_ctx(agent, cx);
+        let mut parts = MacRow { client: self, agent, t, key: &key, live, queue };
+        let el = wheel_views::transcript::row_body(t, ix, own, &lines, &mut texts, &mut parts, cx);
         if let Some(kept) = texts.kept {
             self.row_texts.borrow_mut().entry(agent.to_owned()).or_default().insert(ix, kept);
         }
-        // The card of the files the turn edited, under its last line.
-        let card = plan.iter().find_map(|d| match d { chat_lines::Draw::Edits(k) => Some(*k), _ => None });
         // A message's right-click opens the message menu; its bounds are recorded for the check.
         let el = if own != Some(chat_lines::Draw::Row) {
             el
@@ -3810,14 +3752,70 @@ impl Client {
         } else {
             el
         };
-        // The gap between rows. The list lays each row out as a root with the column's width
-        // available; a flex root takes its content's width unless told, so the row is as wide as
-        // the column and its texts wrap there.
-        let el = match card {
-            Some(k) => div().flex().flex_col().child(el).child(self.line_ctx(agent, cx).edits_el(ix, k)),
-            None => el,
+        wheel_views::transcript::finish_row(el, ix, &plan, &lines)
+    }
+}
+
+/// What the Mac's transcript row adds to the shared one: a message's queue line, a reply's copy
+/// and fork, and a pane card's buttons; an earlier conversation's rows (`live` false) carry none.
+struct MacRow<'a> {
+    client: &'a Client,
+    agent: &'a str,
+    /// The transcript the row is of: the agent's live one, or an earlier conversation's.
+    t: &'a Transcript,
+    /// The agent, or for an earlier conversation the key its rows' texts and caches go under.
+    key: &'a str,
+    live: bool,
+    queue: Option<&'a composer::QueueView>,
+}
+
+impl<'c> wheel_views::transcript::RowParts<Context<'c, Client>> for MacRow<'_> {
+    fn user(&mut self, row: &crate::transcript::Row, text: &str, queued: bool, reload: bool, texts: &mut Texts, cx: &mut Context<'c, Client>) -> gpui::Div {
+        let (agent, queue) = (self.agent, self.queue);
+        wheel_views::transcript::user_row(self.client.user_content(agent, text, texts, cx), queued)
+            .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, queued, reload, queue, &self.client.controls, cx)))
+    }
+
+    fn reply(&mut self, ix: usize, row: &crate::transcript::Row, texts: &mut Texts, cx: &mut Context<'c, Client>) -> gpui::Div {
+        let (client, agent, t, live) = (self.client, self.agent, self.t, self.live);
+        let Kind::Reply(x) = &row.kind else { return div() };
+        let blocks = {
+            let mut cache = client.parsed.borrow_mut();
+            let generation = client.links.generation_in(&texts.dir);
+            // The last row of a busy agent is still streaming.
+            let streaming = live && t.busy() && ix + 1 == t.rows.len();
+            let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), (u64::MAX, u64::MAX), false, Rc::new(vec![])));
+            if entry.0 != *x || entry.1 != generation || entry.2 != streaming {
+                *entry = (x.clone(), generation, streaming, Rc::new(client.linked_blocks(agent, &markdown::parse(x), streaming)));
+            }
+            entry.3.clone()
         };
-        el.w_full().pb_1()
+        let col = blocks_el(&blocks, texts, &client.highlights, cx);
+        if !live {
+            return col;
+        }
+        // Copy and, when the turn can fork, fork (RowView.swift's `actions`): on a line of their
+        // own under the last reply of a finished turn, over the top right corner of an earlier
+        // one while the pointer is on it, so the parts of a turn stay close.
+        let line = client.columns.get(agent).is_some_and(|c| c.reply_ends.binary_search(&ix).is_ok());
+        let mut actions = div().flex().items_center().gap(px(6.)).child(client.copy_button(agent, ix, cx));
+        if t.fork_turns(ix, client.can_fork(agent)).is_some() {
+            actions = actions.child(client.fork_button(agent, ix, cx));
+        }
+        if line {
+            col.child(actions)
+        } else {
+            let group: gpui::SharedString = format!("reply-{agent}-{ix}").into();
+            col.relative().group(group.clone()).child(actions.absolute().top(px(-2.)).right_0().invisible().group_hover(group, |s| s.visible()))
+        }
+    }
+
+    fn card(&mut self, ix: usize, card: &wheel_proto::CardRef, cx: &mut Context<'c, Client>) -> gpui::Div {
+        self.client.card_row(self.key, ix, card, cx)
+    }
+
+    fn linked(&self, text: &str) -> wheel_gpui_core::markdown::Text {
+        self.client.linked_text(self.agent, text)
     }
 }
 

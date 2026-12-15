@@ -6,7 +6,7 @@
 use crate::app::Phone;
 use gpui::{
     App, Bounds, Context, InteractiveElement as _, MouseButton, ParentElement as _, Pixels, Point, ScrollDelta, ScrollWheelEvent, StatefulInteractiveElement as _, Styled as _, TextInputAutocapitalization, TextInputAutocorrection,
-    TextInputConfig, TextInputKeyboardAppearance, WindowAppearance, TextInputSpellChecking, UTF16Selection, WeakEntity, Window, canvas, div, px, rgb, rgba,
+    TextInputConfig, TextInputKeyboardAppearance, WindowAppearance, TextInputSpellChecking, UTF16Selection, WeakEntity, Window, div, px, rgb, rgba,
 };
 use std::{collections::HashSet, ops::Range};
 use wheel_gpui_core::{
@@ -14,14 +14,11 @@ use wheel_gpui_core::{
     term_stream::StreamEvent,
     terminal::{self as vt, CellMetrics, KeyInput, Look, TermModel},
 };
-use wheel_views::terminal::{Paint, cell_for, family, rgb_hsla};
+use wheel_views::terminal::{OnCursor, PHONE_FONT_SCALE, Paint, cell_for, family, rgb_hsla, screen};
 
 /// The key bar's height, with its padding (TerminalPane.swift's KeyBar).
 const KEY_BAR: f32 = 44.;
 
-/// The phone draws a look's font size at 4/3 of its points, as the SwiftUI app's terminal does
-/// (14 pt fits 33 columns across an iPhone 17's 402 pt).
-const PHONE_FONT_SCALE: f64 = 4. / 3.;
 
 /// One term the screen shows, of one server.
 pub struct PhoneTerm {
@@ -172,20 +169,12 @@ impl Phone {
         let held = key.as_ref().and_then(|k| self.terms.get(k)).map(|t| (t.look.clone(), t.dark));
         let (look, dark) = held.unwrap_or_else(|| (Look::default(), matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)));
         let frame = key.as_ref().and_then(|k| self.terms.get_mut(k)).and_then(|t| t.model.frame().ok().map(|f| (f, t.cell)));
-        let mut screen = div().id("term screen").relative().w(px(w)).h(px(h)).overflow_hidden().rounded(px(corner)).bg(rgb_hsla(look.palette(dark).background));
-        if let Some((frame, cell)) = frame {
-            let paint = Paint { family: family(&look), points: look.font_size as f32, cell, selection: look.palette(dark).selection, focused, blink_on: true, marked: None, corner };
-            let (handle, weak, input_key) = (self.term_focus.clone(), cx.entity().downgrade(), key.clone().unwrap_or_default());
-            screen = screen.child(
-                canvas(|_, _, _| (), move |bounds, (), window, cx| {
-                    let cursor = wheel_views::terminal::paint(bounds, &frame, &paint, window, cx);
-                    if focused {
-                        window.handle_input(&handle, TermInput { phone: weak.clone(), key: input_key.clone(), cursor }, cx);
-                    }
-                })
-                .size_full(),
-            );
-        }
+        let drawn = frame.map(|(frame, cell)| (frame, Paint { family: family(&look), points: look.font_size as f32, cell, selection: look.palette(dark).selection, focused, blink_on: true, marked: None, corner }));
+        let (handle, weak, input_key) = (self.term_focus.clone(), cx.entity().downgrade(), key.clone().unwrap_or_default());
+        let on_cursor: Option<OnCursor> = focused.then(|| -> OnCursor {
+            Box::new(move |cursor, window, cx| window.handle_input(&handle, TermInput { phone: weak.clone(), key: input_key.clone(), cursor }, cx))
+        });
+        let mut screen = screen(drawn, corner, rgb_hsla(look.palette(dark).background), w, h, on_cursor);
         if !attached {
             let words = if self.remotes.get(server).is_some_and(|r| r.up) { "Attaching…" } else { "Connecting…" };
             screen = screen.child(div().absolute().inset_0().flex().items_center().justify_center()

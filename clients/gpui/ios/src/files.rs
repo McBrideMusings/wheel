@@ -15,16 +15,8 @@ use wheel_proto::fetch::{Ask, Reply};
 use wheel_proto::{ClientMsg, ServerMsg};
 use wheel_views::chat::{blocks_el, Texts};
 
-/// R-Files: the tree's margins, its 40 pt rows and their insides.
-const SIDE: f32 = 8.;
-const TOP: f32 = 4.;
-const ROW_GAP: f32 = 2.;
-const ROW_SIDE: f32 = 12.;
-const ROW_RADIUS: f32 = 12.;
-const INDENT: f32 = 18.;
-const CHEVRON: f32 = 12.;
-const ICON: f32 = 16.;
-const ROW: f32 = 40.;
+// The tree's margins and rows, shared with every drawing of the tree; the path bar's own below.
+use wheel_views::files::{ROW, ROW_SIDE, SIDE};
 const HIT: f32 = 44.;
 /// The viewer's top line: back, the file's name, the Markdown toggle and Save.
 const BAR: f32 = 44.;
@@ -504,56 +496,27 @@ impl Phone {
         }
         let page = &self.files.pages[key];
         let open = page.doc.as_ref().map(|d| d.path.clone());
-        let mut list = div().id(SharedString::from(format!("files tree {key}"))).flex_1().min_h_0().overflow_y_scroll().px(px(SIDE)).pt(px(TOP)).flex().flex_col().gap(px(ROW_GAP));
-        match (page.folder.listings.get(""), page.folder.errors.get("")) {
-            (None, Some(error)) => list = list.child(note_line(error)),
-            (None, None) => list = list.child(note_line("Loading…")),
-            (Some(entries), _) if entries.is_empty() => list = list.child(note_line("Empty folder")),
-            _ => {}
-        }
-        for row in page.folder.rows() {
+        let list = wheel_views::files::tree(format!("files tree {key}"), &page.folder, |row| {
             let selected = open.as_deref() == Some(row.path.as_str());
-            list = list.child(self.tree_row(key, row, selected, cx));
-        }
+            self.tree_row(key, row, selected, cx)
+        });
         col.child(list)
     }
 
     fn tree_row(&self, key: &str, row: files::Row, selected: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let left = ROW_SIDE + row.depth as f32 * INDENT;
-        let line = div().h(px(ROW)).pl(px(left)).pr(px(ROW_SIDE)).flex().flex_row().items_center().gap(px(8.)).rounded(px(ROW_RADIUS)).when(selected, |d| d.bg(rgb(racks::SELECT_NAVY)));
-        let name = |color: u32| div().flex_1().min_w_0().truncate().text_size(px(15.)).text_color(rgb(color)).child(row.name.clone());
-        match row.kind {
-            RowKind::Note => line.child(div().w(px(CHEVRON))).child(name(racks::TEXT_TERTIARY)).into_any_element(),
-            RowKind::Folder { open } => {
-                let (k, path) = (key.to_owned(), row.path.clone());
-                line.id(SharedString::from(format!("file {}", row.path)))
-                    .child(div().w(px(CHEVRON)).flex().justify_center().child(self.symbol(if open { "chevron.down" } else { "chevron.right" }, CHEVRON * 0.85, racks::TEXT_TERTIARY)))
-                    .child(div().w(px(ICON)).flex().justify_center().child(self.symbol("folder", ICON * 0.85, racks::TEXT_SECONDARY)))
-                    .child(name(racks::TEXT_PRIMARY))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.files_tap(&k, &path, true, cx);
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            }
-            RowKind::File { .. } => {
-                let (k, path) = (key.to_owned(), row.path.clone());
-                line.id(SharedString::from(format!("file {}", row.path)))
-                    .child(div().w(px(CHEVRON)))
-                    .child(div().w(px(ICON)).flex().justify_center().child(self.symbol("doc", ICON * 0.85, racks::TEXT_TERTIARY)))
-                    .child(name(racks::TEXT_PRIMARY))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.files_tap(&k, &path, false, cx);
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            }
-            RowKind::Other => line
-                .child(div().w(px(CHEVRON)))
-                .child(div().w(px(ICON)).flex().justify_center().child(self.symbol("doc", ICON * 0.85, racks::TEXT_TERTIARY)))
-                .child(name(racks::TEXT_TERTIARY))
-                .into_any_element(),
-        }
+        let line = wheel_views::files::tree_row(&row, selected, &|name, size, color| self.symbol(name, size, color));
+        let folder = match row.kind {
+            RowKind::Folder { .. } => true,
+            RowKind::File { .. } => false,
+            RowKind::Note | RowKind::Other => return line.into_any_element(),
+        };
+        let (k, path) = (key.to_owned(), row.path.clone());
+        line.id(SharedString::from(format!("file {}", row.path)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.files_tap(&k, &path, folder, cx);
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// The folder shown, as a field to type or paste another into, and up one folder.
@@ -790,6 +753,4 @@ fn page_text_in(editor: &Option<Entity<InputState>>, cx: &Context<Phone>) -> Str
     editor.as_ref().map(|e| e.read(cx).value().to_string()).unwrap_or_default()
 }
 
-fn note_line(text: &str) -> gpui::Div {
-    div().h(px(ROW)).px(px(ROW_SIDE)).flex().items_center().text_size(px(15.)).text_color(rgb(racks::TEXT_TERTIARY)).child(text.to_owned())
-}
+use wheel_views::files::note_line;

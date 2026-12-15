@@ -14,20 +14,16 @@ use wheel_gpui_core::{
     perms::{self, Hands},
     markdown::{self, Block, Text},
     racks,
-    running,
     transcript::{Kind, Transcript},
 };
 use wheel_proto::{ClientMsg, PermInfo, ServerMsg};
 use wheel_views::{
-    chat::{Press, Texts, blocks_el, reply_action, user_bubble},
+    chat::{Press, Texts, blocks_el, reply_action},
     chat_lines::{Draw, LineCtx, Lines, Open, relayout},
-    status::{drawn_arc, live_status},
+    status::drawn_arc,
+    transcript::{CHAT_SIDE, COMPOSER_ABOVE, RowParts, finish_row, own_draw, row_body, user_row},
 };
 
-/// The transcript's sides, as the SwiftUI page draws them.
-const CHAT_SIDE: f32 = 14.;
-/// The gap between the transcript and the composer.
-const COMPOSER_ABOVE: f32 = 8.;
 /// How far past the visible rows the list lays out, so a scroll finds them ready.
 const OVERDRAW: f32 = 600.;
 
@@ -198,25 +194,11 @@ impl Phone {
         let status_h = if status.is_some() { crate::tasks::STATUS_LINE } else { 0. };
         let column_h = (h - composer.0 - COMPOSER_ABOVE - card_h - status_h).max(1.);
         let chat = &self.chats[&key];
-        let column = div().flex_none().w_full().h(px(column_h));
-        let column = if chat.count == 0 {
-            column.flex().items_center().justify_center().text_color(rgb(racks::TEXT_TERTIARY)).child("Give this agent a task.")
-        } else {
+        let rows = (chat.count > 0).then(|| {
             let (state, key) = (chat.list.clone(), key.clone());
-            column.child(list(state, cx.processor(move |this, ix, _, cx| this.agent_row(&key, ix, cx).into_any_element())).size_full())
-        };
-        div()
-            .w_full()
-            .h(px(h))
-            .px(px(CHAT_SIDE))
-            .flex()
-            .flex_col()
-            .text_size(px(wheel_views::chat::METRICS.size as f32))
-            .text_color(rgb(racks::TEXT_PRIMARY))
-            .child(column)
-            .children(status)
-            .children(card.map(|c| c.1))
-            .child(composer.1.mt(px(COMPOSER_ABOVE)))
+            list(state, cx.processor(move |this, ix, _, cx| this.agent_row(&key, ix, cx).into_any_element())).size_full().into_any_element()
+        });
+        wheel_views::transcript::page(h, wheel_views::transcript::column(column_h, rows), status.map(|s| s.into_any_element()), card.map(|c| c.1), composer.1)
     }
 
     /// Chat `key`'s composer and its height: the draft, and the round button that sends it or
@@ -425,9 +407,7 @@ impl Phone {
             if !t.busy() {
                 return div();
             }
-            let (_, tasks) = running::status_words(false, t.footer.as_ref().map_or(0, |f| f.tasks.len()));
-            let (phase, words, since) = running::live_line(t, false);
-            return live_status(phase, &words, since, running::turn_started(t), tasks, drawn_arc(phase.tint()).into_any_element(), div().into_any_element());
+            return wheel_views::transcript::running_line(t, false, |tint| drawn_arc(tint).into_any_element(), div().into_any_element());
         };
         let plan = chat.lines.draws.get(ix).cloned().unwrap_or_else(|| vec![Draw::Row]);
         if plan.is_empty() {
@@ -465,52 +445,9 @@ impl Phone {
             symbols: &self.symbols,
             raster: crate::symbols::symbol,
         };
-        let own = plan.iter().find(|d| !matches!(d, Draw::Edits(_))).copied();
-        let el = match own {
-            None => div(),
-            Some(Draw::Item(k)) => lines.work_el(t, ix, k, &mut texts),
-            Some(_) => match &row.kind {
-                Kind::User { text, queued } => user_row(text, *queued, &mut texts),
-                // Drawn as a queued message is.
-                Kind::Reload { text } => user_row(text, true, &mut texts),
-                Kind::Reply(_) => {
-                    let blocks = chat.parsed.get(&row.id).map(|p| p.linked.clone()).unwrap_or_default();
-                    let col = blocks_el(&blocks, &mut texts, &self.highlights, cx);
-                    if chat.reply_ends.binary_search(&ix).is_err() {
-                        col
-                    } else {
-                        col.child(self.reply_actions(chat, ix, cx))
-                    }
-                }
-                Kind::Thought(_) => lines.thought_el(t, ix, &mut texts),
-                Kind::Tool { .. } => lines.tool_line(t, ix, &mut texts),
-                Kind::Plan(entries) => {
-                    let mut plan = div().flex().flex_col().text_color(rgb(racks::TEXT_SECONDARY));
-                    for e in entries {
-                        let mark = match e.status.as_str() {
-                            "completed" => "☑",
-                            "in_progress" => "◐",
-                            _ => "☐",
-                        };
-                        plan = plan.child(texts.inline("plan", &Text { text: format!("{mark} {}", e.content), runs: vec![] }, racks::TEXT_SECONDARY));
-                    }
-                    plan
-                }
-                Kind::Mode(m) => div().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).child(format!("Mode: {m}")),
-                Kind::Card(card) => self.card_row(chat.server, ix, card, cx),
-                Kind::Notice(x) => div().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).child(texts.inline("notice", &Text { text: x.clone(), runs: vec![] }, racks::TEXT_SECONDARY)),
-                Kind::Error(x) => div().text_color(rgb(racks::STOPPED)).child(texts.inline("error", &Text { text: x.clone(), runs: vec![] }, racks::STOPPED)),
-            },
-        };
-        let card = plan.iter().find_map(|d| match d {
-            Draw::Edits(k) => Some(*k),
-            _ => None,
-        });
-        let el = match card {
-            Some(k) => div().flex().flex_col().child(el).child(lines.edits_el(ix, k)),
-            None => el,
-        };
-        el.w_full().pb_1()
+        let mut parts = PhoneRow { phone: self, chat, key };
+        let el = row_body(t, ix, own_draw(&plan), &lines, &mut texts, &mut parts, cx);
+        finish_row(el, ix, &plan, &lines)
     }
 
     /// Copy and, when the agent's harness and server can fork, fork, under reply `ix` of `chat`.
@@ -564,13 +501,30 @@ impl Phone {
     }
 }
 
-/// A message the person sent, at the transcript's right; a queued one says so above it.
-fn user_row(text: &str, queued: bool, texts: &mut Texts) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_end()
-        .pb_1()
-        .when(queued, |d| d.child(div().text_xs().text_color(rgb(racks::TEXT_TERTIARY)).child("queued")))
-        .child(user_bubble(div().child(texts.inline("user", &Text { text: text.to_owned(), runs: vec![] }, racks::TEXT_PRIMARY))))
+/// What a phone's transcript row adds to the shared one: a reply's copy and fork, and a pane
+/// card's open button.
+struct PhoneRow<'a> {
+    phone: &'a Phone,
+    chat: &'a PhoneChat,
+    key: &'a str,
+}
+
+impl<'c> RowParts<Context<'c, Phone>> for PhoneRow<'_> {
+    fn user(&mut self, _: &wheel_gpui_core::transcript::Row, text: &str, queued: bool, _: bool, texts: &mut Texts, _: &mut Context<'c, Phone>) -> gpui::Div {
+        user_row(div().child(texts.inline("user", &Text { text: text.to_owned(), runs: vec![] }, racks::TEXT_PRIMARY)), queued)
+    }
+
+    fn reply(&mut self, ix: usize, row: &wheel_gpui_core::transcript::Row, texts: &mut Texts, cx: &mut Context<'c, Phone>) -> gpui::Div {
+        let blocks = self.chat.parsed.get(&row.id).map(|p| p.linked.clone()).unwrap_or_default();
+        let col = blocks_el(&blocks, texts, &self.phone.highlights, cx);
+        if self.chat.reply_ends.binary_search(&ix).is_err() { col } else { col.child(self.phone.reply_actions(self.chat, ix, cx)) }
+    }
+
+    fn card(&mut self, ix: usize, card: &wheel_proto::CardRef, cx: &mut Context<'c, Phone>) -> gpui::Div {
+        self.phone.card_row(self.chat.server, ix, card, cx)
+    }
+
+    fn linked(&self, text: &str) -> Text {
+        self.phone.linked_text(self.key, text)
+    }
 }

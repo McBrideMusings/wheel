@@ -14,6 +14,11 @@
 //! wheeld starts with no renderer: the first job makes the device, so a machine with no GPU and
 //! no software driver runs wheeld as before, and each render answers "no renderer: <why>".
 
+mod panes;
+
+pub use panes::{ChatShot, FilesShot, TermShot};
+use panes::{Body, ChatBody, TermBody};
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
@@ -61,7 +66,7 @@ fn fonts() -> Result<Arc<gpui_wgpu::CosmicTextSystem>, String> {
     use gpui::PlatformTextSystem as _;
     let fonts = gpui_wgpu::CosmicTextSystem::new(SYSTEM_FONT);
     fonts
-        .add_fonts(SYSTEM_FONT_FACES.iter().map(|face| std::borrow::Cow::Borrowed(*face)).collect())
+        .add_fonts(SYSTEM_FONT_FACES.iter().map(|face| std::borrow::Cow::Borrowed(*face)).chain(wheel_views::terminal::fonts()).collect())
         .map_err(|e| format!("loading the carried font {SYSTEM_FONT}: {e:#}"))?;
     Ok(Arc::new(fonts))
 }
@@ -156,7 +161,15 @@ impl Spec {
     }
 }
 
-/// What a render draws: a plugin pane's script, with what each feed it reads answered. Its
+/// What a render draws: a plugin's page, or a pane whose state wheeld holds.
+pub enum Subject {
+    Page(Page),
+    Terminal(TermShot),
+    Agent(ChatShot),
+    Files(FilesShot),
+}
+
+/// A plugin pane's script, with what each feed it reads answered. Its
 /// actions do not run: a headless page is never pressed.
 pub struct Page {
     pub source: String,
@@ -190,7 +203,7 @@ pub struct Drawn {
 }
 
 struct Job {
-    page: Page,
+    subject: Subject,
     spec: Spec,
     reply: oneshot::Sender<Result<Drawn, String>>,
 }
@@ -227,13 +240,13 @@ impl Headless {
         Headless { worker: Mutex::default(), adapter, disabled }
     }
 
-    /// Draws `page` as `spec` asks, on the render thread, within [`RENDER_TIMEOUT`].
-    pub async fn render(&self, page: Page, spec: Spec) -> Result<Drawn, String> {
+    /// Draws `subject` as `spec` asks, on the render thread, within [`RENDER_TIMEOUT`].
+    pub async fn render(&self, subject: Subject, spec: Spec) -> Result<Drawn, String> {
         if let Some(why) = &self.disabled {
             return Err(format!("no renderer: {why}"));
         }
         let (reply, answer) = oneshot::channel();
-        self.send(Job { page, spec, reply })?;
+        self.send(Job { subject, spec, reply })?;
         match tokio::time::timeout(RENDER_TIMEOUT, answer).await {
             Ok(Ok(drawn)) => drawn,
             Ok(Err(_)) => Err("the render thread ended without answering".into()),
@@ -297,7 +310,7 @@ fn run(jobs: mpsc::Receiver<Job>, adapter: OffscreenAdapter) {
         });
         let result = match state {
             Ok(state) => {
-                let drawn = catch_unwind(AssertUnwindSafe(|| draw(&state.context, &state.fonts, job.page, job.spec)));
+                let drawn = catch_unwind(AssertUnwindSafe(|| draw(&state.context, &state.fonts, job.subject, job.spec)));
                 // After a panic or a lost device the next render starts on a new device.
                 if drawn.is_err() || state.context.device_lost() {
                     kept = None;
@@ -336,6 +349,7 @@ struct Pane {
     symbols: Symbols,
     images: ImageState,
     spec: Spec,
+    body: Body,
 }
 
 impl PluginClient for Pane {
@@ -381,7 +395,10 @@ impl Render for Pane {
             .bg(rgb(wheel_gpui_core::racks::BG_PANE))
             .pt(px(top))
             .pb(px(bottom))
-            .children(self.plugin_element(PANE, w, h.max(0.), window, cx))
+            .child(match self.body_element(w, h.max(1.), window, cx) {
+                Some(body) => body,
+                None => div().children(self.plugin_element(PANE, w, h.max(0.), window, cx)).into_any_element(),
+            })
     }
 }
 
@@ -440,10 +457,15 @@ fn picture(path: &str) -> wheel_plugin_view::Load {
     wheel_plugin_view::images::loaded(path, reply)
 }
 
-/// Draws one page on `context`'s device. Runs on the render thread.
-fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, page: Page, spec: Spec) -> Result<Drawn, String> {
+/// Draws one subject on `context`'s device. Runs on the render thread.
+fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, subject: Subject, spec: Spec) -> Result<Drawn, String> {
     let started = Instant::now();
-    let host = host(page)?;
+    let (host, body) = match subject {
+        Subject::Page(page) => (Some(host(page)?), Body::Page),
+        Subject::Terminal(shot) => (None, Body::Term(TermBody::new(shot, spec.profile)?)),
+        Subject::Agent(shot) => (None, Body::Chat(Box::new(ChatBody::new(shot, spec.profile)))),
+        Subject::Files(shot) => (None, panes::files_body(shot)),
+    };
     let scripted = started.elapsed();
     let device = context.clone();
     let mut cx = HeadlessAppContext::with_platform(fonts.clone(), Arc::new(()), move || {
@@ -453,13 +475,18 @@ fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, pa
         wheel_plugin_view::init(cx);
         gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
     });
-    let pane = Pane { plugins: PluginHosts::default(), controls: Rc::default(), symbols: Symbols::default(), images: ImageState::default(), spec };
+    let pane = Pane { plugins: PluginHosts::default(), controls: Rc::default(), symbols: Symbols::default(), images: ImageState::default(), spec, body };
     let held: Rc<std::cell::RefCell<Option<gpui::Entity<Pane>>>> = Rc::default();
     let hold = held.clone();
     let window = cx
         .open_window_scaled(size(px(spec.width), px(spec.height)), spec.scale, move |window, cx| {
             let mut pane = pane;
-            pane.plugins.insert(PANE.to_owned(), host);
+            if let Some(host) = host {
+                pane.plugins.insert(PANE.to_owned(), host);
+            }
+            if let Body::Chat(chat) = &mut pane.body {
+                chat.make_input(window, cx);
+            }
             let view = cx.new(|_| pane);
             *hold.borrow_mut() = Some(view.clone());
             cx.new(|cx| Root::new(view, window, cx))
@@ -530,9 +557,9 @@ fn unrenderable(kind: &wheel_proto::PaneKind) -> Option<&'static str> {
     match kind {
         PaneKind::Plugin { .. } => None,
         PaneKind::Web { .. } | PaneKind::Browser { .. } => Some("a web page is drawn by each client's own web view, which wheeld does not have"),
-        PaneKind::Terminal { .. } => Some("the terminal's drawing is not yet in a crate wheeld shares with the clients"),
-        PaneKind::Agent { .. } => Some("the agent chat's drawing is not yet in a crate wheeld shares with the clients"),
-        PaneKind::Files { .. } => Some("the Files pane's drawing is not yet in a crate wheeld shares with the clients"),
+        PaneKind::Terminal { .. } | PaneKind::Agent { .. } => None,
+        PaneKind::Files { file: Some(_), .. } => Some("a one-file Files pane's viewer is not yet in a crate wheeld shares with the clients"),
+        PaneKind::Files { .. } => None,
         PaneKind::Mirror { .. } => Some("a mirror shows another machine's pane, which wheeld does not hold"),
         PaneKind::Empty { .. } => Some("an empty pane draws its chooser in the client"),
         PaneKind::Unknown(_) => Some("this wheeld does not know the pane's kind"),
@@ -552,22 +579,8 @@ impl crate::server::AppState {
     ) -> Result<Rendered, String> {
         let profile = Profile::parse(profile)?;
         let spec = Spec::new(profile, width, height, scale)?;
-        if wheel_proto::parse_view_address(pane).is_none() {
-            let spaces = self.spaces.lock().unwrap();
-            let (_, kind, _) = crate::spaces::shown_in(&spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
-            if let Some(why) = unrenderable(kind) {
-                return Err(format!("not renderable headlessly: {why}"));
-            }
-        }
-        let read = {
-            let state = self.clone();
-            let pane = pane.to_owned();
-            tokio::task::spawn_blocking(move || state.plugin_source(&pane)).await
-        };
-        let (_, _, script) = read.map_err(|e| format!("reading the pane's script failed: {e}"))??;
-        let page = Page { source: script.source, modules: script.modules.into_iter().collect(), chunk: script.chunk, feeds: Vec::new() };
-        let page = self.answer_feeds(pane, page).await?;
-        let drawn = self.headless.render(page, spec).await?;
+        let subject = self.render_subject(pane).await?;
+        let drawn = self.headless.render(subject, spec).await?;
         let dir = self.instance_dir.join(crate::server::DRAWINGS);
         let png = drawn.png;
         let (path, bytes) = tokio::task::spawn_blocking(move || crate::server::keep_drawing(&dir, &png).map(|p| (p, png.len() as u64)))
@@ -575,6 +588,73 @@ impl crate::server::AppState {
             .map_err(|e| format!("keeping the picture failed: {e}"))??;
         tracing::info!(%pane, profile = profile.as_str(), width = drawn.width, height = drawn.height, renderer = %drawn.renderer, ms = drawn.took.as_millis() as u64, "pane render");
         Ok(Rendered { path, bytes, width: drawn.width, height: drawn.height, profile, renderer: drawn.renderer, took: drawn.took })
+    }
+
+    /// What `pane` draws, gathered as wheeld hands it to a client: a plugin page with its feeds
+    /// answered, a terminal's screen and its space's look, or an agent's transcript.
+    async fn render_subject(self: &Arc<Self>, pane: &str) -> Result<Subject, String> {
+        enum Of {
+            Page,
+            Terminal { term: String, space: String },
+            Agent,
+            Files { root: String, free: bool },
+        }
+        let of = if wheel_proto::parse_view_address(pane).is_some() {
+            Of::Page
+        } else {
+            let spaces = self.spaces.lock().unwrap();
+            let (space, kind, _) = crate::spaces::shown_in(&spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
+            if let Some(why) = unrenderable(kind) {
+                return Err(format!("not renderable headlessly: {why}"));
+            }
+            match kind {
+                wheel_proto::PaneKind::Terminal { term, .. } => Of::Terminal { term: term.clone(), space: space.id.clone() },
+                wheel_proto::PaneKind::Agent { .. } => Of::Agent,
+                wheel_proto::PaneKind::Files { root, free, .. } => Of::Files { root: root.clone(), free: *free },
+                _ => Of::Page,
+            }
+        };
+        match of {
+            Of::Page => {
+                let read = {
+                    let state = self.clone();
+                    let pane = pane.to_owned();
+                    tokio::task::spawn_blocking(move || state.plugin_source(&pane)).await
+                };
+                let (_, _, script) = read.map_err(|e| format!("reading the pane's script failed: {e}"))??;
+                let page = Page { source: script.source, modules: script.modules.into_iter().collect(), chunk: script.chunk, feeds: Vec::new() };
+                Ok(Subject::Page(self.answer_feeds(pane, page).await?))
+            }
+            Of::Terminal { term, space } => {
+                let held = self.term(&term).ok_or_else(|| format!("{pane}'s terminal {term} is not running"))?;
+                let info = held.info();
+                let attachment = held.attach(false).await.ok_or_else(|| format!("{pane}'s terminal {term} did not answer"))?;
+                let settings = self.settings_ls(Some(&space)).map(|(_, s)| s).unwrap_or_default();
+                let look = wheel_gpui_core::terminal::Look::from_settings(&settings);
+                Ok(Subject::Terminal(TermShot { replay: attachment.replay, cols: info.cols, rows: info.rows, look }))
+            }
+            Of::Files { root, free } => {
+                let listed = {
+                    let root = root.clone();
+                    tokio::task::spawn_blocking(move || crate::fs_pane::list(std::path::Path::new(&root), "")).await
+                };
+                let (entries, error) = match listed.map_err(|e| format!("listing the folder failed: {e}"))? {
+                    Ok(entries) => (entries, None),
+                    Err(e) => (Vec::new(), Some(e)),
+                };
+                Ok(Subject::Files(FilesShot { root, free, entries, error }))
+            }
+            Of::Agent => {
+                let agent = self.resolve_agent(pane)?.agent;
+                let crate::agent::AgentAttachment { state, events, config, context, .. } = agent.attach();
+                let name = agent.name.clone();
+                let messages = vec![
+                    wheel_proto::ServerMsg::AgentAttached { req: None, agent: name.clone(), state, events, config, context, now: wheel_proto::unix_ms_now() },
+                    wheel_proto::ServerMsg::AgentFooter { agent: name.clone(), footer: agent.footer() },
+                ];
+                Ok(Subject::Agent(ChatShot { agent: name, messages }))
+            }
+        }
     }
 
     /// `page` with every feed its script reads answered as wheeld answers a client's
@@ -658,7 +738,7 @@ mod tests {
             feeds: Vec::new(),
         };
         let spec = Spec::new(Profile::Custom, Some(200.), Some(100.), Some(1.5)).unwrap();
-        let drawn = match headless.render(page(), spec).await {
+        let drawn = match headless.render(Subject::Page(page()), spec).await {
             Ok(drawn) => drawn,
             Err(e) if e.starts_with("no renderer:") => return eprintln!("skipped: {e}"),
             Err(e) => panic!("{e}"),
@@ -666,8 +746,37 @@ mod tests {
         assert_eq!((drawn.width, drawn.height), (300, 150));
         assert!(drawn.png.starts_with(b"\x89PNG"));
         // The same thread and device draw the next one.
-        let again = headless.render(page(), Spec::new(Profile::Phone, None, None, Some(1.)).unwrap()).await.unwrap();
+        let again = headless.render(Subject::Page(page()), Spec::new(Profile::Phone, None, None, Some(1.)).unwrap()).await.unwrap();
         assert_eq!((again.width, again.height), (390, 844));
+    }
+
+    /// A terminal, an agent's chat and a Files pane each draw through the clients' drawing at the
+    /// size asked; a machine with no adapter says so and passes.
+    #[tokio::test]
+    async fn every_pane_kind_wheeld_holds_draws_at_the_size_asked() {
+        let headless = Headless::from_env();
+        let spec = || Spec::new(Profile::Custom, Some(320.), Some(240.), Some(1.)).unwrap();
+        let term = Subject::Terminal(TermShot { replay: b"\x1b[1;32mhello\x1b[0m \xe6\x97\xa5\xe6\x9c\xac\r\n$ ".to_vec(), cols: 80, rows: 24, look: Default::default() });
+        let chat = Subject::Agent(ChatShot { agent: "w1".into(), messages: Vec::new() });
+        let files = Subject::Files(FilesShot { root: "/nowhere".into(), free: false, entries: Vec::new(), error: Some("no such folder".into()) });
+        for (name, subject) in [("terminal", term), ("agent", chat), ("files", files)] {
+            let drawn = match headless.render(subject, spec()).await {
+                Ok(drawn) => drawn,
+                Err(e) if e.starts_with("no renderer:") => return eprintln!("skipped: {e}"),
+                Err(e) => panic!("{name}: {e}"),
+            };
+            assert_eq!((drawn.width, drawn.height), (320, 240), "{name}");
+            assert!(drawn.png.starts_with(b"\x89PNG"), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_kind_no_shared_crate_draws_says_why() {
+        use wheel_proto::PaneKind;
+        let extra = || Default::default();
+        assert!(unrenderable(&PaneKind::Browser { url: "https://example.com".into(), extra: extra() }).unwrap().contains("web view"));
+        assert!(unrenderable(&PaneKind::Files { root: "/".into(), file: Some("/a".into()), free: false, extra: extra() }).is_some());
+        assert!(unrenderable(&PaneKind::Files { root: "/".into(), file: None, free: false, extra: extra() }).is_none());
     }
 
     #[test]
@@ -691,7 +800,7 @@ mod tests {
     async fn a_page_that_fails_to_run_is_an_error_not_a_panic() {
         let headless = Headless::from_env();
         let page = Page { source: "error('broken page')".into(), modules: Default::default(), chunk: "bad.luau".into(), feeds: Vec::new() };
-        let e = headless.render(page, Spec::new(Profile::Desktop, None, None, Some(1.)).unwrap()).await.err().unwrap();
+        let e = headless.render(Subject::Page(page), Spec::new(Profile::Desktop, None, None, Some(1.)).unwrap()).await.err().unwrap();
         assert!(e.contains("broken page") || e.starts_with("no renderer:"), "{e}");
     }
 }
