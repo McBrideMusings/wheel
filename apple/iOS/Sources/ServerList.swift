@@ -91,6 +91,7 @@ final class ServerList {
     func serversChanged() {
         for model in servers {
             for link in model.pluginPanes.values { link.serversChanged() }
+            for link in model.viewLinks.values { link.serversChanged() }
         }
     }
 
