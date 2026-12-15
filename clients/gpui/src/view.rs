@@ -30,6 +30,7 @@ pub mod float;
 mod images;
 mod links;
 mod little;
+mod menu;
 mod menubar;
 mod link_menu;
 mod open_file;
@@ -647,6 +648,8 @@ pub struct Client {
     pub space_menu: Option<(String, f32, f32)>,
     /// The open pane menu: its pane, where it opened, and the header level it offers what was dropped at.
     pub pane_menu: Option<(String, f32, f32, u8)>,
+    /// The submenu shown beside the open space or pane menu: its row's id.
+    pub menu_sub: Option<String>,
     /// The message menu a right-click on a message opened.
     message_menu: Option<messages::MessageMenu>,
     link_menu: Option<link_menu::LinkMenu>,
@@ -723,7 +726,7 @@ impl Client {
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
+            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
             name_edit: None, pending_show: None, pending_pane: None, pump: None, term_pump: None,
         }
     }

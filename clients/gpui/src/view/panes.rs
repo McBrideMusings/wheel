@@ -3,23 +3,17 @@
 //! endPaneDrag); and wheeld's `space_focused`, which shows a space and focuses a pane
 //! (AppModel.showRequested).
 use super::*;
-use super::commands::capitalized;
 use serde_json::Value;
 use crate::grid_drop::{self, GridDrop, Zone};
 use crate::pane_header::{self, Control, Placement};
 use wheel_proto::{MoveTarget, PaneSite, PaneView};
 
-/// One entry of a pane header's menu (AppModel.HeaderMenuItem).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HeaderMenuItem {
-    pub id: String,
-    pub title: String,
-    pub enabled: bool,
-}
+use crate::menu::MenuItem;
 
-/// The width and row height the header menu draws with.
-pub const MENU_W: f32 = 300.0;
+/// The width and row height the header menu draws with, and its submenus' width.
+pub const MENU_W: f32 = 220.0;
 pub const MENU_ROW_H: f32 = 22.0;
+const SUB_W: f32 = 160.0;
 /// The browser ⋯ popover's width and the height of its icon strip.
 const MORE_W: f32 = 214.0;
 const MORE_STRIP_H: f32 = 52.0;
@@ -62,11 +56,6 @@ fn switch_title(view: PaneView) -> &'static str {
 /// The agent-view item's title: what choosing it switches the pane to.
 pub(crate) fn agent_view_title(luau: bool) -> &'static str {
     if luau { "Show Native View" } else { "Show Luau View" }
-}
-
-/// The push item's title: what choosing it does to a pane that is `quiet` now.
-fn push_title(quiet: bool) -> &'static str {
-    if quiet { "Turn Notifications On" } else { "Turn Notifications Off" }
 }
 
 /// The width `n` header buttons take.
@@ -226,106 +215,71 @@ impl Client {
 
     // MARK: The header's menu
 
-    /// What the pane menu of a header at `level` offers (PaneMenuItems over AppModel.headerMenu):
-    /// first each control the header dropped at that level or the person moved to the menu, then
-    /// the four splits, every space it can move to under its session's name, the kinds it can
-    /// change to, a new space, a new little window (none until wheel-ynjo.7.5, so disabled), and
-    /// Close. `open_pane_menu` asks at the header's own level (`header_level`), so a control the bar
-    /// is not drawing is in the menu; Split Right, Split Down and Close set to Off are left out.
-    pub fn header_menu(&self, pane: &str, level: u8) -> Vec<HeaderMenuItem> {
-        let item = |id: String, title: String, enabled: bool| HeaderMenuItem { id, title, enabled };
+    /// What the pane menu of a header at `level` offers (`pane_menu::header_menu`): each control
+    /// the header dropped at that level or the person moved to the menu joins it. `open_pane_menu`
+    /// asks at the header's own level (`header_level`), so a control the bar is not drawing is in
+    /// the menu. At `BROWSER_MORE` it is the browser row's ⋯ popover instead.
+    pub fn header_menu(&self, pane: &str, level: u8) -> Vec<MenuItem> {
         let Some(space) = self.space_holding(pane) else { return vec![] };
-        let home = Some(space.id.clone());
         let Some(leaf) = std::iter::once(&space.root).chain(&space.popped).chain(&space.backgrounded).flat_map(leaves_of).find(|l| l.id == pane).cloned() else { return vec![] };
         let kind = pane_header::kind_name(&leaf.kind);
-        let known = kind != "unknown";
         let store = self.header_layout.borrow();
         let layout: &pane_header::Layout = &store;
-        let browser_items = |prefix: &str| {
+        let item = |id: &str, title: &str, enabled: bool| MenuItem::new(id, title, 0).enabled(enabled);
+        if level == BROWSER_MORE {
             let state = self.browser_state(pane);
             let can = |f: fn(&crate::native::BrowserState) -> bool| state.is_some_and(f);
-            let reload = if state.is_some_and(|s| s.loading) { "Stop" } else { "Reload" };
-            vec![
-                item("browser:back".into(), format!("{prefix}Back"), can(|s| s.can_go_back)),
-                item("browser:forward".into(), format!("{prefix}Forward"), can(|s| s.can_go_forward)),
-                item("browser:reload".into(), format!("{prefix}{reload}"), true),
-                item("browser:home".into(), format!("{prefix}Home"), true),
-            ]
-        };
-        if level == BROWSER_MORE {
             // What a narrow row dropped (Forward, Reload or Stop, Home), then the actions that never fit on it.
-            let mut items = if self.browser_row_narrow(pane) { browser_items("").split_off(1) } else { vec![] };
-            items.push(item("browser:set-home".into(), "Set Current Page as Home".into(), self.browser_state(pane).is_some_and(|s| !s.url.is_empty())));
-            items.push(item("browser:open-external".into(), "Open in Default Browser".into(), self.browser_state(pane).is_some_and(|s| s.url.starts_with("http"))));
-            items.extend(self.bookmarks.get(pane).into_iter().flatten().enumerate().map(|(i, b)| item(format!("bookmark:{i}"), b.title.clone(), true)));
+            let mut items = vec![];
+            if self.browser_row_narrow(pane) {
+                items.push(item("browser:forward", "Forward", can(|s| s.can_go_forward)));
+                items.push(item("browser:reload", if can(|s| s.loading) { "Stop" } else { "Reload" }, true));
+                items.push(item("browser:home", "Home", true));
+            }
+            items.push(item("browser:set-home", "Set Current Page as Home", can(|s| !s.url.is_empty())));
+            items.push(item("browser:open-external", "Open in Default Browser", can(|s| s.url.starts_with("http"))));
+            items.extend(self.bookmarks.get(pane).into_iter().flatten().enumerate().map(|(i, b)| item(&format!("bookmark:{i}"), &b.title, true)));
             return items;
         }
-        let mut items = vec![];
-        for control in [Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::Duplicate, Control::Zoom] {
-            // The switch is always in the menu, whatever Settings says of the floating button.
-            if control == Control::Duplicate
-                && let Some(view) = self.other_view(&leaf)
-            {
-                items.push(item("switch-view".into(), switch_title(view).into(), true));
+        let offered = |control: Control| layout.in_menu(control, kind, level) && self.pinned_control(pane) != Some(control);
+        let mut controls = vec![];
+        for control in [Control::Pop, Control::Background] {
+            if offered(control) {
+                controls.push(if control == Control::Pop { item("pop", "Pop Out", true) } else { item("background", "Background", true) });
             }
-            if !layout.in_menu(control, kind, level) || self.pinned_control(pane) == Some(control) {
-                continue;
-            }
-            match control {
-                Control::Info => items.push(item("info".into(), "Pane Info".into(), true)),
-                Control::Screenshot => items.push(item("screenshot".into(), "Copy Pane Image".into(), true)),
-                Control::Pop => items.push(item("pop".into(), "Pop out".into(), true)),
-                Control::Background => items.push(item("background".into(), "Background".into(), true)),
-                Control::Duplicate => items.push(item("duplicate".into(), "Duplicate".into(), true)),
-                Control::Zoom => {
-                    let (enabled, zoomed) = self.zoom_button(pane);
-                    items.push(item("zoom".into(), if zoomed { "Unzoom Pane (⇧⌘↩)" } else { "Zoom Pane (⇧⌘↩)" }.into(), enabled));
-                }
-                _ => {}
-            }
+        }
+        // The switch is always in the menu, whatever Settings says of the floating button.
+        if let Some(view) = self.other_view(&leaf) {
+            controls.push(item("switch-view", switch_title(view), true));
         }
         if leaf.kind == "agent" {
-            items.push(item("agent-view".into(), agent_view_title(self.agent_views.contains(pane)).into(), true));
+            controls.push(item("agent-view", agent_view_title(self.agent_views.contains(pane)), true));
         }
-        if known {
-            for word in ["right", "left", "down", "up"] {
-                let off = match word {
-                    "right" => layout.is_off(Control::SplitRight),
-                    "down" => layout.is_off(Control::SplitDown),
-                    _ => false,
-                };
-                if !off {
-                    items.push(item(format!("split-{word}"), format!("Split {}", capitalized(word)), true));
+        for control in [Control::Screenshot, Control::Duplicate, Control::Zoom] {
+            if !offered(control) {
+                continue;
+            }
+            controls.push(match control {
+                Control::Screenshot => item("screenshot", "Copy Pane Image", true),
+                Control::Duplicate => item("duplicate", "Duplicate", true),
+                _ => {
+                    let (enabled, zoomed) = self.zoom_button(pane);
+                    item("zoom", if zoomed { "Unzoom Pane (⇧⌘↩)" } else { "Zoom Pane (⇧⌘↩)" }, enabled)
                 }
-            }
+            });
         }
-        for session in &self.sessions {
-            for id in &session.spaces {
-                let Some(space) = self.spaces.iter().find(|s| &s.id == id) else { continue };
-                let here = home.as_deref() == Some(id.as_str());
-                items.push(item(format!("move-space:{id}"), format!("Move Pane to Space ▸ {} ▸ {}{}", session.name, space.name, if here { " (here)" } else { "" }), !here));
-            }
-        }
-        if known {
-            items.push(item("kind:shell".into(), "Change Type ▸ Shell".into(), leaf.kind != "terminal" || leaf.harness.is_some()));
-            for agent in self.agents.iter().filter(|a| a.found) {
-                let current = leaf.kind == "agent" && leaf.harness.as_deref() == Some(agent.name.as_str());
-                items.push(item(format!("kind:agent:{}", agent.name), format!("Change Type ▸ {}", capitalized(&agent.name)), !current));
-            }
-            items.push(item("kind:browser".into(), "Change Type ▸ Browser".into(), leaf.kind != "browser"));
-            items.push(item("kind:empty".into(), "Change Type ▸ Empty".into(), leaf.kind != "empty"));
-        }
-        // A mirror's pushes are its source's, so only the source offers the switch.
-        if leaf.mirror.is_none() && self.server_has("pane_push") {
-            items.push(item("push".into(), push_title(leaf.quiet).into(), true));
-        }
-        items.push(item("rename".into(), "Rename Pane…".into(), self.server_has("pane_rename")));
-        items.push(item("move-new-space".into(), "Move Pane to New Space".into(), true));
-        items.push(item("move-new-little".into(), "Move Pane to New Little Window".into(), false));
-        if !layout.is_off(Control::Close) {
-            items.push(item("close".into(), "Close Pane".into(), true));
-        }
-        items
+        crate::pane_menu::header_menu(crate::pane_menu::HeaderFacts {
+            leaf: &leaf,
+            agents: &self.agents,
+            info: offered(Control::Info),
+            controls,
+            split_right: !layout.is_off(Control::SplitRight),
+            split_down: !layout.is_off(Control::SplitDown),
+            rename: self.server_has("pane_rename"),
+            // A mirror's pushes are its source's, so only the source offers the switch.
+            push: leaf.mirror.is_none() && self.server_has("pane_push"),
+            close: !layout.is_off(Control::Close),
+        })
     }
     /// Split `pane` the way the app's own Split does: the new pane takes the keyboard once created.
     pub fn split_focusing(&mut self, pane: String, dir: wheel_proto::Dir) {
@@ -395,14 +349,10 @@ impl Client {
             "kind:shell" => self.ask_set_kind(&pane, NewPaneKind::Terminal),
             "kind:browser" => self.ask_set_kind(&pane, NewPaneKind::Browser),
             "kind:empty" => self.ask_set_kind(&pane, NewPaneKind::Empty),
-            "move-new-space" => self.send_layout(|req| ClientMsg::PaneMove { req: Some(req), pane, to: MoveTarget::NewSpace { name: None, focus: false } }),
+            "move" => self.open_move_palette(&pane),
             other => {
                 if let Some(agent) = other.strip_prefix("kind:agent:") {
                     self.ask_start_agent(&pane, agent);
-                } else if let Some(space) = other.strip_prefix("move-space:") {
-                    let space = space.to_owned();
-                    self.log(format!("pane {pane}: move to the end of space {space}"));
-                    self.send_layout(|req| ClientMsg::PaneMove { req: Some(req), pane, to: MoveTarget::End { space } });
                 }
             }
         }
@@ -425,14 +375,24 @@ impl Client {
         self.duplicates.insert(req, copy);
     }
     /// Run `id` when the pane's header offers it enabled, as a button or in the menu open for it
-    /// (the one its ⋯ button would open when none is); false when it does not.
+    /// (the one its ⋯ button would open when none is), a submenu's rows included; false when it
+    /// does not. A row that opens a submenu shows it, opening the menu first when it is not open.
     pub fn choose_header_menu(&mut self, id: &str, pane: &str) -> bool {
         let level = self.pane_menu.as_ref().filter(|m| m.0 == pane).map_or_else(|| self.header_level(pane), |m| m.3);
         let button = id != "menu" && self.header_buttons_at(pane, self.header_level(pane)).iter().any(|b| b.id == id && b.enabled);
-        let offered = button || self.header_menu(pane, level).iter().any(|i| i.id == id && i.enabled);
-        if !offered {
+        let items = self.header_menu(pane, level);
+        let row = crate::menu::find(&items, id).filter(|i| i.enabled);
+        if !button && row.is_none() {
             self.log(format!("pane menu {pane}: {id} not available"));
             return false;
+        }
+        if !button && row.is_some_and(MenuItem::opens) {
+            if self.pane_menu.as_ref().is_none_or(|m| m.0 != pane) {
+                self.open_pane_menu(pane, 40., 40.);
+            }
+            self.log(format!("pane menu {pane}: {id} ▸"));
+            self.show_menu_sub(Some(id.to_owned()));
+            return true;
         }
         self.log(format!("pane menu {pane}: {id}"));
         self.run_header_menu(id, pane);
@@ -462,6 +422,7 @@ impl Client {
         self.close_space_menu();
         self.message_menu = None;
         self.link_menu = None;
+        self.menu_sub = None;
         let h = self.pane_menu_height(pane, level);
         let x = x.min(self.win.viewport.0 - MENU_W - 4.).max(0.);
         let y = y.min(self.win.viewport.1 - h - 4.).max(0.);
@@ -469,6 +430,7 @@ impl Client {
         self.sync_sidebar_overlay();
     }
     pub fn close_pane_menu(&mut self) {
+        self.menu_sub = None;
         if self.pane_menu.take().is_some() {
             self.sync_sidebar_overlay();
         }
@@ -480,7 +442,7 @@ impl Client {
             let marks = items.iter().any(|i| i.id.starts_with("bookmark:"));
             return items.iter().filter(|i| more_strip_glyph(&i.id).is_none()).count() as f32 * MORE_ROW_H + if strip { MORE_STRIP_H + 8. } else { 0. } + if marks { 32. } else { 0. } + 16.;
         }
-        items.len() as f32 * MENU_ROW_H + 8.
+        crate::menu::height(&items, MENU_ROW_H)
     }
     /// The browser ⋯ popover: an icon strip for the navigation buttons the row dropped, then rows.
     fn browser_more_popover(&self, pane: &str, x: f32, y: f32, cx: &mut Context<Self>) -> gpui::Div {
@@ -533,22 +495,23 @@ impl Client {
         if level == BROWSER_MORE {
             return Some(self.browser_more_popover(&pane, x, y, cx));
         }
-        let mut list = div().absolute().left(px(x)).top(px(y)).w(px(MENU_W)).py(px(4.)).rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).flex().flex_col().text_xs()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        for item in self.header_menu(&pane, level) {
-            let colour = if !item.enabled { crate::racks::TEXT_TERTIARY } else if item.id == "close" { crate::racks::STOPPED } else { crate::racks::TEXT_PRIMARY };
-            let mut row = div().h(px(MENU_ROW_H)).px(px(10.)).flex().items_center().whitespace_nowrap().overflow_hidden().text_color(rgb(colour)).child(item.title.clone());
-            if item.enabled {
-                let (id, pane) = (item.id.clone(), pane.clone());
-                row = row.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_SELECTED))).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.choose_header_menu(&id, &pane);
-                    cx.notify();
-                }));
-            }
-            list = list.child(row);
+        let items = self.header_menu(&pane, level);
+        let look = super::menu::Look { w: MENU_W, sub_w: SUB_W, row_h: MENU_ROW_H };
+        let drawn = super::menu::Drawn { items: &items, x, y, look, sub: self.menu_sub.as_deref(), owner: &pane, prefix: "pane-menu" };
+        let run = pane.clone();
+        Some(self.menu_overlay(drawn, std::rc::Rc::new(move |this, id, _| {
+            this.choose_header_menu(id, &run);
+        }), std::rc::Rc::new(|this, sub| this.show_menu_sub(sub)), cx))
+    }
+    /// The open pane menu with its submenu as one rect, for the pointer's hit tests.
+    pub fn pane_menu_bounds(&self) -> Option<Rect> {
+        let (pane, x, y, level) = self.pane_menu.clone()?;
+        let items = self.header_menu(&pane, level);
+        if level == BROWSER_MORE {
+            return Some(Rect { x, y, w: MORE_W, h: self.pane_menu_height(&pane, level) });
         }
-        Some(list)
+        let menu = Rect { x, y, w: MENU_W, h: crate::menu::height(&items, MENU_ROW_H) };
+        Some(crate::menu::bounds(&items, self.menu_sub.as_deref(), menu, SUB_W, MENU_ROW_H, self.win.viewport))
     }
 
     // MARK: The header's buttons

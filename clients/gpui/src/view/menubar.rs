@@ -542,27 +542,29 @@ impl MenuBar {
 
     /// What a row's menu offers (SpaceMenuItems): the window's space menu, with Close Other Spaces
     /// only while a window holds the space, since it closes that window's other spaces.
-    pub fn space_menu_items(&self, space: &str) -> Vec<crate::sidebar::MenuItem> {
+    pub fn space_menu_items(&self, space: &str) -> Vec<crate::menu::MenuItem> {
         let home = crate::windows::session_holding(&self.sessions, space);
         let sessions: Vec<(String, String)> = self.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect();
         let (little, held) = crate::windows::with(|r| (r.little_showing(self.endpoint.server(), space).is_some(), r.window_holding(self.endpoint.server(), space, &self.sessions).is_some()));
-        let mut items = crate::sidebar::menu(space, home.map(|s| s.id.as_str()), &sessions, home.map(|s| s.spaces.as_slice()).unwrap_or(&[]), little);
-        for item in items.iter_mut().filter(|i| i.id == "close-others") {
-            item.enabled &= held;
-        }
+        let mut items = crate::sidebar::menu(home.map(|s| s.id.as_str()), &sessions, home.map(|s| s.spaces.as_slice()).unwrap_or(&[]), little);
+        items.retain(|i| held || i.id != "close-others");
         items
     }
 
     /// A right-click on a row opens the space's menu at the pointer; a pick reaches `space_menu_chosen`.
     fn open_space_menu(&mut self, space: &str) {
-        let items = self.space_menu_items(space);
-        let mut listed = vec![];
-        for (i, item) in items.iter().enumerate() {
-            if i > 0 && items[i - 1].section != item.section {
-                listed.push(crate::appkit::MenuItem { id: "-", title: "", enabled: false, on: false, submenu: vec![] });
+        fn listed(items: &[crate::menu::MenuItem]) -> Vec<crate::appkit::MenuItem<'_>> {
+            let mut out = vec![];
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 && items[i - 1].section != item.section {
+                    out.push(crate::appkit::MenuItem { id: "-", title: "", enabled: false, on: false, submenu: vec![] });
+                }
+                out.push(crate::appkit::MenuItem { id: &item.id, title: &item.title, enabled: item.enabled, on: false, submenu: listed(&item.children) });
             }
-            listed.push(crate::appkit::MenuItem { id: &item.id, title: &item.title, enabled: item.enabled, on: false, submenu: vec![] });
+            out
         }
+        let items = self.space_menu_items(space);
+        let listed = listed(&items);
         self.space_menu = Some(space.to_owned());
         self.context_menu = self.dialogs.context_menu(&listed);
         self.log(format!("popover: space menu for {space}"));
@@ -573,7 +575,7 @@ impl MenuBar {
     /// front for the items that ask or edit in it.
     fn space_menu_chosen(&mut self, item: &str, cx: &mut Context<Self>) {
         let Some(space) = self.space_menu.take() else { return };
-        if !self.space_menu_items(&space).iter().any(|i| i.id == item && i.enabled) {
+        if !crate::menu::find(&self.space_menu_items(&space), item).is_some_and(|i| i.enabled && !i.opens()) {
             self.log(format!("popover: space menu {space}: {item} not available"));
             return;
         }

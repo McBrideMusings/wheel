@@ -104,8 +104,8 @@ eq "no question was asked" "$(st "$C")" null
 N="$(new_pane e.txt)"
 check "e.txt opens again" wait_st ".panes[\"$N\"].files.open.path == \"e.txt\"" 20
 M=".panes[\"$N\"].menu"
-check "the Files pane's menu offers Split Right" wait_st "[$M[] | select(.id == \"split-right\" and .enabled)] | length == 1" 10
-check "the Files pane's menu offers Change Type ▸ Browser" wait_st "[$M[] | select(.id == \"kind:browser\" and .enabled)] | length == 1" 10
+check "the Files pane's menu offers Split Right" wait_st "[$M[] | (., .children[]) | select(.id == \"split-right\" and .enabled)] | length == 1" 10
+check "the Files pane's menu offers Change Type ▸ Browser" wait_st "[$M[] | (., .children[]) | select(.id == \"kind:browser\" and .enabled)] | length == 1" 10
 dirty "$N" e.txt "replaced%20"
 app_post "/panemenu?action=run&pane=$N&item=kind:browser" >/dev/null
 check "Change Type on a pane with unsaved edits asks first" wait_st "$C.save == [\"$N\"]" 10

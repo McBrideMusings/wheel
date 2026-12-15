@@ -2,6 +2,7 @@
 //! offers for the pane on screen, as a platform-free list a client turns into its own menu. Each
 //! entry's id names what it does (`run` in the client); a refusal comes back from wheeld.
 use crate::layout::Leaf;
+use crate::menu::MenuItem;
 use wheel_proto::{AgentInfo, PaneView};
 
 /// The harnesses whose conversation shows either as a chat or in their own terminal.
@@ -134,6 +135,66 @@ pub fn new_pane_entries(agents: &[AgentInfo]) -> Vec<Entry> {
     entries
 }
 
+/// What the Mac's pane header menu is drawn for.
+pub struct HeaderFacts<'a> {
+    pub leaf: &'a Leaf,
+    pub agents: &'a [AgentInfo],
+    /// The bar does not draw Pane Info.
+    pub info: bool,
+    /// The rows that place or show the pane, in order: the view switches and each header control
+    /// the bar leaves to the menu (Pop Out, Background, Copy Pane Image, Duplicate, Zoom).
+    pub controls: Vec<MenuItem>,
+    /// Split Right and Split Down are not set to Off in Settings.
+    pub split_right: bool,
+    pub split_down: bool,
+    /// wheeld offers `pane_rename`.
+    pub rename: bool,
+    /// wheeld offers `pane_push` and the pane sends pushes of its own (it is no mirror).
+    pub push: bool,
+    /// Close is not set to Off in Settings.
+    pub close: bool,
+}
+
+/// The Mac pane header's menu: Rename and Pane Info; Split ›, then the controls that place or show
+/// the pane; Move to Space… (the palette's move mode) and Change Type › without the pane's own
+/// kind; Mute Notifications; Close Pane on its own. A row that cannot run is left out, except
+/// Rename while wheeld lacks its op. A kind this build does not know offers no split or kind.
+pub fn header_menu(f: HeaderFacts) -> Vec<MenuItem> {
+    let leaf = f.leaf;
+    let known = crate::pane_header::kind_name(&leaf.kind) != "unknown";
+    let mut items = vec![MenuItem::new("rename", "Rename Pane…", 0).enabled(f.rename)];
+    if f.info {
+        items.push(MenuItem::new("info", "Pane Info", 0));
+    }
+    if known {
+        let splits = [("right", f.split_right), ("left", true), ("down", f.split_down), ("up", true)].into_iter().filter(|(_, on)| *on);
+        items.push(MenuItem::new("split", "Split", 1).submenu(splits.map(|(dir, _)| MenuItem::new(format!("split-{dir}"), capitalized(dir), 0)).collect()));
+    }
+    items.extend(f.controls.into_iter().map(|c| MenuItem { section: 1, ..c }));
+    items.push(MenuItem::new("move", "Move to Space…", 2));
+    if known {
+        let agent = |name: &str| leaf.kind == "agent" && leaf.harness.as_deref() == Some(name);
+        let mut kinds = vec![];
+        if !(leaf.kind == "terminal" && leaf.harness.is_none()) {
+            kinds.push(MenuItem::new("kind:shell", "Shell", 0));
+        }
+        kinds.extend(f.agents.iter().filter(|a| a.found && !agent(&a.name)).map(|a| MenuItem::new(format!("kind:agent:{}", a.name), capitalized(&a.name), 0)));
+        for (kind, title) in [("browser", "Browser"), ("empty", "Empty")] {
+            if leaf.kind != kind {
+                kinds.push(MenuItem::new(format!("kind:{kind}"), title, 0));
+            }
+        }
+        items.push(MenuItem::new("kind", "Change Type", 2).submenu(kinds));
+    }
+    if f.push {
+        items.push(MenuItem::new("push", if leaf.quiet { "Unmute Notifications" } else { "Mute Notifications" }, 3));
+    }
+    if f.close {
+        items.push(MenuItem::new("close", "Close Pane", 4).destructive());
+    }
+    items
+}
+
 /// `claude` as `Claude`.
 pub(crate) fn capitalized(name: &str) -> String {
     let mut chars = name.chars();
@@ -189,6 +250,28 @@ mod tests {
         let kinds = &menu[0].children.iter().find(|e| e.id == "kind").unwrap().children;
         assert_eq!(kinds.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["kind-empty", "kind-terminal", "kind-agent:claude", "kind-browser"]);
         assert!(ends_something(&term));
+    }
+
+    #[test]
+    fn the_mac_header_menu_groups_its_rows_and_leaves_out_the_panes_own_kind() {
+        let agents = [agent("claude", true), agent("codex", true), agent("pi", false)];
+        let claude = leaf("agent", Some("claude"));
+        let facts = |leaf| HeaderFacts { leaf, agents: &agents, info: true, controls: vec![MenuItem::new("pop", "Pop Out", 0), MenuItem::new("background", "Background", 0)], split_right: true, split_down: false, rename: true, push: true, close: true };
+        let menu = header_menu(facts(&claude));
+        assert_eq!(crate::menu::lines(&menu), ["Rename Pane…", "Pane Info", "-", "Split ▸", "Pop Out", "Background", "-", "Move to Space…", "Change Type ▸", "-", "Mute Notifications", "-", "Close Pane"]);
+        let children = |id: &str| crate::menu::find(&menu, id).unwrap().children.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+        // Split Down is off in Settings; the pane's own kind (Claude) and an agent not found are left out.
+        assert_eq!(children("split"), ["split-right", "split-left", "split-up"]);
+        assert_eq!(children("kind"), ["kind:shell", "kind:agent:codex", "kind:browser", "kind:empty"]);
+        assert!(menu.last().unwrap().destructive);
+        let mut shell = leaf("terminal", None);
+        shell.quiet = true;
+        let menu = header_menu(facts(&shell));
+        assert_eq!(crate::menu::find(&menu, "kind").unwrap().children[0].id, "kind:agent:claude");
+        assert_eq!(crate::menu::find(&menu, "push").unwrap().title, "Unmute Notifications");
+        let odd = leaf("someday", None);
+        let menu = header_menu(HeaderFacts { close: false, push: false, ..facts(&odd) });
+        assert_eq!(menu.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["rename", "info", "pop", "background", "move"]);
     }
 
     #[test]

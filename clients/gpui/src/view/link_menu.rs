@@ -7,14 +7,13 @@ use crate::appkit::workspace::{self, App};
 use super::open_file::{FileAt, How};
 use crate::chat_links::Target;
 use crate::link_menu::{CopyItem, LinkItem};
+use crate::menu::MenuItem;
 use serde_json::{Value, json};
 
 const MENU_W: f32 = super::messages::MENU_W;
 const SUB_W: f32 = 200.0;
 const ROW_H: f32 = 22.0;
-const SEPARATOR_H: f32 = 7.0;
-/// The padding above the first row and the border.
-const TOP: f32 = 5.0;
+const LOOK: super::menu::Look = super::menu::Look { w: MENU_W, sub_w: SUB_W, row_h: ROW_H };
 
 /// What the menu is for: a file by its absolute path, or a page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,11 +54,19 @@ impl LinkMenu {
     fn items(&self) -> &'static [LinkItem] {
         LinkItem::all(self.web(), self.remote)
     }
-    fn height(&self) -> f32 {
-        let items = self.items();
-        items.len() as f32 * ROW_H + items.iter().filter(|i| i.separated_above()).count() as f32 * SEPARATOR_H + 8. + 2.
+    /// The rows as drawn: Copy ▸ and Open in ▸ hold their submenus, and a divider comes before Open in
+    /// and, in Open in, before the default app when editors precede it.
+    fn entries(&self) -> Vec<MenuItem> {
+        self.items().iter().map(|i| {
+            let row = MenuItem::new(i.id(), i.title(), u8::from(i.separated_above() || *i == LinkItem::Reveal));
+            let subs = self.sub_rows(*i).into_iter().map(|r| MenuItem::new(r.id(), r.title(self.web()), u8::from(r == SubRow::Default && !self.editors.is_empty()))).collect();
+            row.submenu(subs)
+        }).collect()
     }
-    /// The rows of submenu `item`, with a separator before the default app when editors precede it.
+    fn height(&self) -> f32 {
+        crate::menu::height(&self.entries(), ROW_H)
+    }
+    /// The rows of submenu `item`.
     fn sub_rows(&self, item: LinkItem) -> Vec<SubRow> {
         match item {
             LinkItem::Copy => CopyItem::ALL.into_iter().map(SubRow::Copy).collect(),
@@ -67,34 +74,10 @@ impl LinkMenu {
             _ => vec![],
         }
     }
-    fn sub_height(&self, item: LinkItem) -> f32 {
-        let rows = self.sub_rows(item);
-        let separator = if rows.len() > 1 && item == LinkItem::OpenIn { SEPARATOR_H } else { 0. };
-        rows.len() as f32 * ROW_H + separator + 8. + 2.
-    }
-    /// Where submenu `item` is drawn, beside its row and inside `viewport`.
-    fn sub_rect(&self, item: LinkItem, viewport: (f32, f32)) -> Rect {
-        let mut top = self.y + TOP;
-        for i in self.items() {
-            if i.separated_above() {
-                top += SEPARATOR_H;
-            }
-            if *i == item {
-                break;
-            }
-            top += ROW_H;
-        }
-        let h = self.sub_height(item);
-        let right = self.x + MENU_W - 4.;
-        let x = if right + SUB_W > viewport.0 - 4. { (self.x - SUB_W + 4.).max(0.) } else { right };
-        Rect { x, y: (top - TOP).min(viewport.1 - h - 4.).max(0.), w: SUB_W, h }
-    }
     /// The rect that holds the menu and its open submenu.
     pub fn bounds(&self, viewport: (f32, f32)) -> Rect {
-        let main = Rect { x: self.x, y: self.y, w: MENU_W, h: self.height() };
-        let Some(sub) = self.sub.map(|s| self.sub_rect(s, viewport)) else { return main };
-        let (x, y) = (main.x.min(sub.x), main.y.min(sub.y));
-        Rect { x, y, w: (main.x + main.w).max(sub.x + sub.w) - x, h: (main.y + main.h).max(sub.y + sub.h) - y }
+        let menu = Rect { x: self.x, y: self.y, w: MENU_W, h: self.height() };
+        crate::menu::bounds(&self.entries(), self.sub.map(LinkItem::id), menu, SUB_W, ROW_H, viewport)
     }
 }
 
@@ -167,7 +150,7 @@ impl Client {
         }
     }
     fn link_menu_lines(&self, menu: &LinkMenu) -> Vec<String> {
-        menu.items().iter().flat_map(|i| i.separated_above().then(|| "-".to_owned()).into_iter().chain([if i.submenu() { format!("{} ▸", i.title()) } else { i.title().to_owned() }])).collect()
+        crate::menu::lines(&menu.entries())
     }
     /// Show submenu `sub` (none closes it).
     fn show_link_sub(&mut self, sub: Option<LinkItem>) {
@@ -237,73 +220,21 @@ impl Client {
         self.links.menu_last = Some(record);
         true
     }
-    /// One row of the menu or a submenu: its title, a `›` when it opens a submenu, a hover that
-    /// shows its submenu (or closes another), and a press that runs it.
-    fn link_row(&self, agent: &str, id: String, title: String, opens: Option<Option<LinkItem>>, cx: &mut Context<Self>) -> impl IntoElement {
-        let run = id.clone();
-        let mut row = div().id(gpui::SharedString::from(format!("link-menu-{id}"))).relative().h(px(ROW_H)).px(px(10.)).flex().items_center().justify_between().whitespace_nowrap().overflow_hidden()
-            .text_color(rgb(crate::racks::TEXT_PRIMARY)).cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_SELECTED))).child(title)
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.run_link_action(&run, cx);
-                cx.notify();
-            }))
-            .child(recorded(agent, &format!("link-menu:{id}"), &self.controls));
-        if let Some(sub) = opens {
-            if sub.is_some() {
-                row = row.child(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("›"));
-            }
-            row = row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered {
-                    this.show_link_sub(sub);
-                    cx.notify();
-                }
-            }));
-        }
-        row
-    }
-    fn menu_list(x: f32, y: f32, w: f32) -> gpui::Div {
-        // It occludes the rows under it, so a right press on the menu never opens another.
-        div().occlude().absolute().left(px(x)).top(px(y)).w(px(w)).py(px(4.)).rounded_md().bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).flex().flex_col().text_xs()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    }
-    fn menu_separator() -> gpui::Div {
-        div().h(px(1.)).my(px(3.)).bg(rgb(crate::racks::LINE_DIVIDER))
-    }
     /// The open menu and its submenu, anchored at the press that opened it.
     pub fn link_menu_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let menu = self.link_menu.clone()?;
-        let mut list = Self::menu_list(menu.x, menu.y, MENU_W);
-        for item in menu.items() {
-            if item.separated_above() {
-                list = list.child(Self::menu_separator());
-            }
-            let opens = if item.submenu() { Some(*item) } else { None };
-            list = list.child(self.link_row(&menu.agent, item.id().to_owned(), item.title().to_owned(), Some(opens), cx));
-        }
-        let mut out = div().absolute().top_0().left_0().size_full().child(list);
-        if let Some(sub) = menu.sub {
-            let r = menu.sub_rect(sub, self.win.viewport);
-            let mut list = Self::menu_list(r.x, r.y, r.w);
-            for row in menu.sub_rows(sub) {
-                if row == SubRow::Default && sub == LinkItem::OpenIn && !menu.editors.is_empty() {
-                    list = list.child(Self::menu_separator());
-                }
-                list = list.child(self.link_row(&menu.agent, row.id(), row.title(menu.web()), None, cx));
-            }
-            out = out.child(list);
-        }
-        Some(out)
+        let items = menu.entries();
+        let drawn = super::menu::Drawn { items: &items, x: menu.x, y: menu.y, look: LOOK, sub: menu.sub.map(LinkItem::id), owner: &menu.agent, prefix: "link-menu" };
+        let subs = menu.items();
+        Some(self.menu_overlay(drawn, std::rc::Rc::new(|this, id, cx| {
+            this.run_link_action(id, cx);
+        }), std::rc::Rc::new(move |this, sub| this.show_link_sub(sub.and_then(|id| subs.iter().find(|i| i.id() == id).copied()))), cx))
     }
     /// The link menu for `/state`: what is open, its rows and submenus as drawn, and what its last
     /// item did.
     pub fn link_menu_json(&self) -> Value {
         let open = self.link_menu.as_ref().map(|m| {
-            let subs: serde_json::Map<String, Value> = m.items().iter().filter(|i| i.submenu()).map(|i| {
-                let rows = m.sub_rows(*i);
-                let lines: Vec<String> = rows.iter().flat_map(|r| (*r == SubRow::Default && *i == LinkItem::OpenIn && rows.len() > 1).then(|| "-".to_owned()).into_iter().chain([r.title(m.web())])).collect();
-                (i.id().to_owned(), json!(lines))
-            }).collect();
+            let subs: serde_json::Map<String, Value> = m.entries().iter().filter(|i| i.opens()).map(|i| (i.id.clone(), json!(crate::menu::lines(&i.children)))).collect();
             let r = m.bounds(self.win.viewport);
             json!({"agent": m.agent, "kind": if m.web() { "web" } else { "file" }, "remote": m.remote, "link": match &m.linked { Linked::File(p) | Linked::Web(p) => p }, "folder": m.folder,
                 "frame": [m.x, m.y, MENU_W, m.height()], "bounds": [r.x, r.y, r.w, r.h], "sub": m.sub.map(|s| s.id()), "items": self.link_menu_lines(m), "submenus": subs,

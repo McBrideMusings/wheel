@@ -22,6 +22,7 @@ pub mod layout;
 pub mod link_menu;
 pub mod loopback;
 pub mod markdown;
+pub mod menu;
 pub mod menubar;
 pub mod motion;
 pub mod native;

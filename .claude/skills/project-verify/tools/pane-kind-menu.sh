@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# § 4 A pane header's Change Type menu (wheel-36et): Shell, each found agent, Browser, Artifact…
-# and Empty, run through `POST /panemenu?action=run&pane=&item=`, the call the menu's buttons make, and
+# § 4 A pane header's Change Type ▸ submenu (wheel-36et): Shell, each found agent, Browser and
+# Empty, without the pane's own kind, run through `POST /panemenu?action=run&pane=&item=`, the call the menu's buttons make, and
 # read back from `.panes[p].menu` and `.panes[p].kind` in /state and `wheel space ls`.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
@@ -13,19 +13,18 @@ S="$(w space new --dir "$SCR/alpha")"
 launch_app
 wait_st '.window_info.windows.windows | length == 1 and (.window_info.windows.windows[0].spaces | length == 1)' 20
 P="$(w space ls | jq -r --arg s "$S" '[.spaces[] | select(.id == $s)][0] | [.. | objects | select(.id? and .kind?) | .id] | first')"
+kinds() { st --arg p "$P" '[.panes[$p].menu[] | select(.id == "kind") | .children[].id | select((startswith("kind:agent:") | not) or . == "kind:agent:claude")] | join(",")'; }
 kind_of() { st --arg p "$P" '.panes[$p].kind'; }
 pick() { app_post "/panemenu?action=run&pane=$P&item=$1" >/dev/null; }
 status() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $(TOKEN)" "http://127.0.0.1:$DEBUG_PORT/panemenu?action=run&pane=$P&item=$1"; }
 wait_kind() { wait_st ".panes[\"$P\"].kind == \"$1\"" "${2:-10}"; }
 
-eq "the menu lists Change Type items in order" "$(st --arg p "$P" '[.panes[$p].menu[] | select(.id | startswith("kind:")) | .id | select((startswith("kind:agent:") | not) or . == "kind:agent:claude")] | join(",")')" \
-  "kind:shell,kind:agent:claude,kind:browser,kind:artifact,kind:empty"
-eq "Empty is off on an empty pane" "$(st --arg p "$P" '.panes[$p].menu[] | select(.id=="kind:empty") | .enabled')" "false"
+eq "an empty pane's Change Type lists the other kinds in order" "$(kinds)" "kind:shell,kind:agent:claude,kind:browser"
 
 pick kind:shell
 wait_kind terminal
 eq "Shell makes the pane a terminal" "$(kind_of)" "terminal"
-eq "Shell is off on a shell" "$(st --arg p "$P" '.panes[$p].menu[] | select(.id=="kind:shell") | .enabled')" "false"
+eq "a shell's Change Type leaves Shell out" "$(kinds)" "kind:agent:claude,kind:browser,kind:empty"
 
 app_post "/term/type?pane=$P&text=sleep%20600%0D" >/dev/null
 sleep 1
@@ -48,5 +47,7 @@ pick kind:empty
 wait_kind empty
 eq "Empty makes the pane empty (a browser asks nothing)" "$(kind_of)" "empty"
 
-eq "a disabled item is refused with 409" "$(status kind:empty)" "409"
+eq "the pane's own kind is refused with 409" "$(status kind:empty)" "409"
+eq "Split ▸ opens its submenu" "$(status split)" "200"
+eq "the submenu shows" "$(st .pane_menu.sub)" "split"
 finish

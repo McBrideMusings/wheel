@@ -1,6 +1,7 @@
 //! The spaces sidebar: machine, session, tab. Pure geometry and rules: where each row is, where a dragged space or
 //! pane would land, what a space's menu offers. The view draws it and the hidden check reads it.
 use crate::layout::Rect;
+use crate::menu::MenuItem;
 
 /// The sidebar's width until the person drags its edge.
 pub const WIDTH: f32 = crate::racks::desktop::SIDEBAR_WIDTH;
@@ -606,41 +607,28 @@ pub fn pane_hint(away: &PaneAway, pane: &str, space_name: impl Fn(&str) -> Optio
     }
 }
 
-/// One entry of a space's context menu (SpaceMenuItem).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MenuItem {
-    pub id: String,
-    pub title: String,
-    pub enabled: bool,
-    /// The block of the menu it is drawn in; a divider separates two blocks.
-    pub section: u8,
-    pub destructive: bool,
-}
-
-/// What right-clicking `space` offers (AppModel.spaceMenu): one flat item per other session,
-/// then Move to New Session, Move Left and Right, Rename, New Pane, Close
-/// Other Spaces and Close Space, with Open in Little Window (Go to Little Window while `little`,
-/// one is open) after the moves. `sessions` is (id, name); `held` is the home session's spaces in order.
-pub fn menu(space: &str, home: Option<&str>, sessions: &[(String, String)], held: &[String], little: bool) -> Vec<MenuItem> {
-    let item = |id: &str, title: String, enabled: bool, section: u8, destructive: bool| MenuItem { id: id.to_owned(), title, enabled, section, destructive };
-    let index = held.iter().position(|id| id == space);
-    let mut items: Vec<MenuItem> = sessions.iter().filter(|(id, _)| Some(id.as_str()) != home)
-        .map(|(id, name)| item(&format!("session:{id}"), format!("Move to {name}"), true, 0, false)).collect();
-    items.push(item("new-session", "Move to New Session".into(), true, 0, false));
-    items.push(item("little", if little { "Go to Little Window" } else { "Open in Little Window" }.into(), true, 0, false));
-    items.push(item("left", "Move Left".into(), index.is_some_and(|i| i > 0), 1, false));
-    items.push(item("right", "Move Right".into(), index.is_some_and(|i| i + 1 < held.len()), 1, false));
-    items.push(item("rename", "Rename Space…".into(), true, 2, false));
-    items.push(item("new-pane", "New Pane".into(), true, 3, false));
-    items.push(item("close-others", "Close Other Spaces in Window…".into(), held.len() > 1, 4, true));
-    items.push(item("close", "Close Space".into(), true, 4, true));
+/// What right-clicking a space offers: Rename and New Pane; Move to Session › (every other session,
+/// then New Session) and Open in Little Window (Go to Little Window while one is open, `little`);
+/// Close Other Spaces… while its session holds others and Close Space. `sessions` is (id, name);
+/// `held` is the home session's spaces in order. The keys and a drag reorder spaces, not this menu.
+pub fn menu(home: Option<&str>, sessions: &[(String, String)], held: &[String], little: bool) -> Vec<MenuItem> {
+    let mut items = vec![
+        MenuItem::new("rename", "Rename Space…", 0),
+        MenuItem::new("new-pane", "New Pane", 0),
+        MenuItem::new("move", "Move to Session", 1).submenu(tab_move_menu(home, sessions)),
+        MenuItem::new("little", if little { "Go to Little Window" } else { "Open in Little Window" }, 1),
+    ];
+    if held.len() > 1 {
+        items.push(MenuItem::new("close-others", "Close Other Spaces…", 2).destructive());
+    }
+    items.push(MenuItem::new("close", "Close Space", 2).destructive());
     items
 }
 
 /// A title-row tab's menu. `muted`: the space sends no pushes; `unread`: a pane of it reads done
 /// and wheeld can mark it read; `can_mute`: wheeld can mute a space.
 pub fn tab_menu(space: &str, held: &[String], muted: bool, unread: bool, can_mute: bool) -> Vec<MenuItem> {
-    let item = |id: &str, title: &str, enabled: bool, section: u8, destructive: bool| MenuItem { id: id.to_owned(), title: title.to_owned(), enabled, section, destructive };
+    let item = |id: &str, title: &str, enabled: bool, section: u8, destructive: bool| MenuItem { id: id.to_owned(), title: title.to_owned(), enabled, section, destructive, children: vec![] };
     let index = held.iter().position(|id| id == space);
     vec![
         item("rename", "Rename Tab…", true, 0, false),
@@ -655,7 +643,7 @@ pub fn tab_menu(space: &str, held: &[String], muted: bool, unread: bool, can_mut
 
 /// What a tab menu's Move to Session opens in its place.
 pub fn tab_move_menu(home: Option<&str>, sessions: &[(String, String)]) -> Vec<MenuItem> {
-    let item = |id: String, title: String, section: u8| MenuItem { id, title, enabled: true, section, destructive: false };
+    let item = |id: String, title: String, section: u8| MenuItem::new(id, title, section);
     sessions.iter().filter(|(id, _)| Some(id.as_str()) != home).map(|(id, name)| item(format!("session:{id}"), name.clone(), 0))
         .chain([item("new-session".into(), "New Session".into(), 1)])
         .collect()
@@ -663,7 +651,7 @@ pub fn tab_move_menu(home: Option<&str>, sessions: &[(String, String)]) -> Vec<M
 
 /// A session's menu in the session picker: the session at `index` of `count` on a host that is `up`.
 pub fn session_menu(index: usize, count: usize, up: bool) -> Vec<MenuItem> {
-    let item = |id: &str, title: &str, enabled: bool, section: u8, destructive: bool| MenuItem { id: id.to_owned(), title: title.to_owned(), enabled: enabled && up, section, destructive };
+    let item = |id: &str, title: &str, enabled: bool, section: u8, destructive: bool| MenuItem { id: id.to_owned(), title: title.to_owned(), enabled: enabled && up, section, destructive, children: vec![] };
     vec![
         item("new-tab", "New Tab in Session…", true, 0, false),
         item("rename", "Rename Session…", true, 0, false),
@@ -681,9 +669,9 @@ pub fn host_menu(update: Option<bool>, up: bool, restarting: bool) -> Vec<MenuIt
     let mut items = vec![];
     if let Some(differs) = update {
         let title = if restarting { "Restarting…" } else if differs { "Restart to Update" } else { "Restart Server" };
-        items.push(MenuItem { id: "update".into(), title: title.into(), enabled: up && !restarting, section: 0, destructive: false });
+        items.push(MenuItem::new("update", title, 0).enabled(up && !restarting));
     }
-    items.push(MenuItem { id: "remove".into(), title: "Remove Host".into(), enabled: true, section: 1, destructive: true });
+    items.push(MenuItem::new("remove", "Remove Host", 1).destructive());
     items
 }
 
@@ -1086,19 +1074,17 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_matches_the_swift_one() {
+    fn a_space_menu_moves_to_another_session_through_one_submenu() {
         let sessions = vec![("n1".to_owned(), "Main".to_owned()), ("n2".to_owned(), "Other".to_owned())];
-        let items = menu("s1", Some("n1"), &sessions, &ids(3), false);
-        let got: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(got, ["session:n2", "new-session", "little", "left", "right", "rename", "new-pane", "close-others", "close"]);
-        assert_eq!(items[2].title, "Open in Little Window");
-        assert_eq!(menu("s1", Some("n1"), &sessions, &ids(3), true)[2].title, "Go to Little Window");
-        assert!(!items[3].enabled && items[4].enabled);
-        assert!(items[9].destructive && items[10].destructive && items[9].enabled);
-        let last = menu("s3", Some("n1"), &sessions, &ids(3), false);
-        assert!(last[3].enabled && !last[4].enabled);
-        assert!(!menu("s1", Some("n1"), &sessions, &ids(1), false)[9].enabled);
-        assert_eq!(items[0].title, "Move to Other");
+        let items = menu(Some("n1"), &sessions, &ids(3), false);
+        assert_eq!(crate::menu::lines(&items), ["Rename Space…", "New Pane", "-", "Move to Session ▸", "Open in Little Window", "-", "Close Other Spaces…", "Close Space"]);
+        // The space's own session is left out; New Session follows a divider.
+        assert_eq!(crate::menu::lines(&items[2].children), ["Other", "-", "New Session"]);
+        assert_eq!(items[2].children.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["session:n2", "new-session"]);
+        assert_eq!(menu(Some("n1"), &sessions, &ids(3), true)[3].title, "Go to Little Window");
+        assert!(items[4..].iter().all(|i| i.destructive && i.enabled));
+        // A session's only space has no others to close.
+        assert_eq!(menu(Some("n1"), &sessions, &ids(1), false).iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["rename", "new-pane", "move", "little", "close"]);
     }
 
     #[test]

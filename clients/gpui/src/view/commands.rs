@@ -3,7 +3,7 @@
 //! close asks. The palette, a key and a check all run an action through `run_action`, so an
 //! action has one procedure.
 use super::*;
-use crate::{actions::{self, Action}, command_palette::{CommandPalette, Item, Mode, OpenPane, OpenSpace, PaletteAction, Verb}, keymap::{KeyChord, Keymap}};
+use crate::{actions::{self, Action}, command_palette::{CommandPalette, Item, Mode, MoveSpace, OpenPane, OpenSpace, PaletteAction, Verb}, keymap::{KeyChord, Keymap}};
 use gpui::Keystroke;
 use wheel_proto::{Dir, StartKind};
 
@@ -550,6 +550,18 @@ impl Client {
         }
         self.sync_overlay();
     }
+    /// A pane menu's Move to Space…: the palette in move mode for `pane`, in place of any open one.
+    pub fn open_move_palette(&mut self, pane: &str) {
+        let Some(leaf) = self.leaf(pane) else { return };
+        let palette = CommandPalette::moving(pane, &palette_name(&leaf));
+        self.close_command_palette();
+        self.folder_target = None;
+        self.command_palette = Some(palette);
+        self.palette_scroll = gpui::ScrollHandle::new();
+        self.menu = None;
+        self.refresh_command_palette();
+        self.sync_overlay();
+    }
     pub fn close_command_palette(&mut self) {
         if self.command_palette.take().is_none() {
             return;
@@ -659,8 +671,13 @@ impl Client {
             .map(|a| PaletteAction { shortcut: self.keymap.symbol(&a.id), id: a.id, title: a.title })
             .collect();
         let (artifacts, recents) = (self.palette_artifacts.clone(), self.recent_dirs.clone());
+        // Move mode lists every space of every session in their order, but the one holding the pane.
+        let home = self.command_palette.as_ref().and_then(|p| p.moving_pane()).and_then(|(pane, _)| self.space_holding(pane)).map(|s| s.id.clone());
+        let moves: Vec<MoveSpace> = self.sessions.iter().flat_map(|session| session.spaces.iter().filter_map(|id| self.spaces.iter().find(|s| &s.id == id)).map(|s| MoveSpace { id: s.id.clone(), name: s.name.clone(), session: session.name.clone() }))
+            .filter(|s| home.as_deref() != Some(s.id.as_str())).collect();
         if let Some(p) = &mut self.command_palette {
             p.list(spaces, panes, artifacts, recents, actions);
+            p.list_moves(moves);
         }
     }
     /// A key typed while the palette is open. Returns false when it is closed.
@@ -745,9 +762,20 @@ impl Client {
             Item::Missing { .. } => return,
             _ => {}
         }
+        let moving = self.command_palette.as_ref().and_then(|p| p.moving_pane()).map(|(pane, _)| pane.to_owned());
         self.close_command_palette();
         self.note_action(format!("palette: run {} {}", item.kind(), item.id()));
         match item {
+            Item::MoveTo { id: space, .. } => {
+                let Some(pane) = moving else { return };
+                self.log(format!("pane {pane}: move to the end of space {space}"));
+                self.send_layout(|req| ClientMsg::PaneMove { req: Some(req), pane, to: wheel_proto::MoveTarget::End { space } });
+            }
+            Item::MoveNewSpace => {
+                let Some(pane) = moving else { return };
+                self.log(format!("pane {pane}: move to a new space"));
+                self.send_layout(|req| ClientMsg::PaneMove { req: Some(req), pane, to: wheel_proto::MoveTarget::NewSpace { name: None, focus: false } });
+            }
             Item::Action { id, .. } => self.run_action(&id, cx),
             Item::Space { id, .. } => self.show_space_anywhere(&id),
             Item::Pane { id, space, .. } => {
@@ -873,7 +901,9 @@ pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement
         .text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(div().h(px(40.)).px_3().flex().items_center().gap_2().border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
-            .child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("⌕")).child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(field)));
+            .child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("⌕"))
+            .children(palette.moving_pane().map(|(_, name)| div().flex_none().px(px(7.)).py(px(2.)).rounded_md().bg(rgb(crate::racks::SURFACE_SELECTED)).text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).whitespace_nowrap().child(format!("Move “{name}” to"))))
+            .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(field)));
     if palette.is_browsing() {
         let mut controls = div().px_3().py_2().flex().items_center().gap_2()
             .border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE));
@@ -928,6 +958,8 @@ pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement
     } else {
         let mut list = div().id("command-palette-rows").overflow_y_scroll().track_scroll(scroll).min_h_0().max_h(px(320.)).flex().flex_col().p_1();
         for (index, row) in rows.iter().enumerate() {
+            // A session's heading sits in its first row's child, so the list scrolls to a row by its index.
+            let heading = palette.heading(index).map(|session| div().h(px(24.)).flex_none().px_2().pt(px(6.)).flex().items_center().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(session.to_owned()));
             let selected = index == palette.selected;
             let detail = row.item.detail();
             let mut r = div().h(px(28.)).flex_none().px_2().rounded_md().cursor_pointer().flex().items_center().gap_2()
@@ -946,7 +978,7 @@ pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement
             if palette.is_browsing() && matches!(row.item, Item::Folder { .. }) {
                 r = r.child(div().ml_auto().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("›"));
             }
-            list = list.child(r);
+            list = list.child(div().flex_none().flex().flex_col().children(heading).child(r));
         }
         card = card.child(list);
     }
@@ -971,6 +1003,8 @@ fn icon(item: &Item) -> &'static str {
         Item::Verb(_) => "›",
         Item::Target { .. } => "✕",
         Item::Missing { .. } => "⚠",
+        Item::MoveTo { .. } => "▦",
+        Item::MoveNewSpace => "+",
     }
 }
 
