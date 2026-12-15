@@ -12,6 +12,7 @@ wheel-luau = { path = "../luau" }
 wheel-gpui-core = { path = "../core" }
 wheel-proto = { path = "../../../proto", features = ["fetch"] }
 serde_json = "1"
+futures = "0.3"
 libc = "0.2"
 # The stroke caps and joins GPUI's PathBuilder takes (the version gpui links).
 lyon = "1.0"

@@ -97,7 +97,8 @@ impl Client {
             "web" | "browser" => (!page_loaded(&self.native.status()["panes"][leaf.id.as_str()])).then(|| "its page".to_owned()),
             _ => None,
         };
-        Ok(waiting)
+        // The pictures the pane drew come from wheeld after its first frame; each answer, loaded or failed, ends the wait.
+        Ok(waiting.or_else(|| self.images.unanswered().then(|| "its pictures".to_owned())))
     }
     /// The first WebView embed that plugin pane `pane`'s page drew whose page has not loaded, as
     /// what the shot waits for; None once each has. Only a WebView that opens a page counts: one on
@@ -214,8 +215,20 @@ pub fn draw_alone(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: Str
             // Draw, size the window to the pane, and read what the pane still waits for.
             let state = any.update(cx, |_, window, cx| {
                 window.draw(cx).clear();
-                client.update(cx, |c, _| {
-                    let waiting = c.solo_waiting()?;
+                let decoded = wake.clone();
+                client.update(cx, |c, cx| {
+                    let mut waiting = c.solo_waiting()?;
+                    if waiting.is_none() {
+                        // An img draws nothing until GPUI has decoded its picture: wake when every decode has.
+                        let decodes = c.images.decoding(cx);
+                        if !decodes.is_empty() {
+                            cx.background_executor().spawn(async move {
+                                futures::future::join_all(decodes).await;
+                                let _ = decoded.unbounded_send(());
+                            }).detach();
+                            waiting = Some("its pictures' decoding".to_owned());
+                        }
+                    }
                     if let Some((w, h)) = c.solo_viewport() {
                         let now = window.viewport_size();
                         if (f32::from(now.width) - w).abs() > 0.5 || (f32::from(now.height) - h).abs() > 0.5 {

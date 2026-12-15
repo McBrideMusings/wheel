@@ -88,7 +88,7 @@ pub fn source(image: Arc<gpui::Image>) -> gpui::ImageSource {
     gpui::ImageSource::Custom(Arc::new(move |window, cx| window.use_asset::<Frames>(&image, cx)))
 }
 
-enum Frames {}
+pub enum Frames {}
 
 impl gpui::Asset for Frames {
     type Source = Arc<gpui::Image>;
@@ -155,6 +155,22 @@ impl ImageState {
     /// Whether an image was queued that wheeld has not been asked for yet.
     pub fn unasked(&self) -> bool {
         !self.asks.borrow().is_empty()
+    }
+
+    /// Whether an image was drawn that wheeld has not answered yet.
+    pub fn unanswered(&self) -> bool {
+        self.unasked() || self.loads.borrow().values().any(|l| matches!(l, Load::Waiting))
+    }
+
+    /// The decode of each loaded image GPUI has not finished, starting any not begun: an `img`
+    /// draws nothing until its image's decode is done. Each resolves when that decode does.
+    pub fn decoding(&self, cx: &mut gpui::App) -> Vec<futures::future::Shared<gpui::Task<<Frames as gpui::Asset>::Output>>> {
+        use futures::FutureExt as _;
+        let images: Vec<Arc<gpui::Image>> = self.loads.borrow().values().filter_map(|l| match l {
+            Load::Loaded { image, .. } => Some(image.clone()),
+            _ => None,
+        }).collect();
+        images.iter().map(|image| cx.fetch_asset::<Frames>(image).0).filter(|task| task.clone().now_or_never().is_none()).collect()
     }
 
     /// What a plugin page's image of the file at absolute `path` on wheeld's machine shows now;
@@ -318,6 +334,26 @@ mod tests {
         assert!(!same(&loaded(b"x"), &loaded(b"y")));
         assert!(same(&failed("No image"), &failed("No image")));
         assert!(!same(&failed("No image"), &loaded(b"x")));
+    }
+
+    #[gpui::test]
+    async fn a_picture_is_waited_for_until_answered_and_decoded(cx: &mut gpui::TestAppContext) {
+        let state = ImageState::default();
+        assert!(!state.unanswered());
+        state.page("/a.png");
+        state.page("/b.png");
+        assert!(state.unanswered(), "a picture queued for wheeld is waited for");
+        state.asks.borrow_mut().clear();
+        assert!(state.unanswered(), "a picture asked and not answered is waited for");
+        let mut png = vec![];
+        image::RgbaImage::new(2, 2).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        state.loads.borrow_mut().insert((String::new(), "/a.png".into()), loaded(&png));
+        state.loads.borrow_mut().insert((String::new(), "/b.png".into()), Load::Failed { path: "/b.png".into(), error: "No image".into() });
+        assert!(!state.unanswered(), "a loaded or failed picture is answered");
+        let decodes = cx.update(|cx| state.decoding(cx));
+        assert_eq!(decodes.len(), 1, "only the loaded picture decodes");
+        futures::future::join_all(decodes).await;
+        assert!(cx.update(|cx| state.decoding(cx)).is_empty(), "a decoded picture is not waited for");
     }
 
     #[test]
