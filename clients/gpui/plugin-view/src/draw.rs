@@ -736,7 +736,16 @@ impl<C: PluginClient> Draw<'_, C> {
             },
             "fontWeight" => wrap().font_weight(weight(arg.as_str())).child(el).into_any_element(),
             "foregroundStyle" => match color(arg) { Some(c) => wrap().text_color(rgba(c)).child(el).into_any_element(), None => return Err(el) },
-            "background" => match color(arg) { Some(c) => wrap().bg(rgba(c)).child(el).into_any_element(), None => return Err(el) },
+            "background" => match color(arg) {
+                Some(c) => {
+                    let mut d = wrap().bg(rgba(c));
+                    if let Some([tl, tr, bl, br]) = rounding_after(n.modifiers().skip(i + 1)) {
+                        d = d.rounded_tl(px(tl)).rounded_tr(px(tr)).rounded_bl(px(bl)).rounded_br(px(br));
+                    }
+                    d.child(el).into_any_element()
+                }
+                None => return Err(el),
+            },
             "tint" => match color(arg) { Some(_) => el, None => return Err(el) },
             "textFieldStyle" => match arg.as_str() { Some("automatic" | "plain" | "roundedBorder") => el, _ => return Err(el) },
             "padding" => match padding(arg) {
@@ -1420,6 +1429,14 @@ fn font_of(arg: &Json) -> Option<(f32, f32)> {
 fn corner_radii(arg: &Json) -> Option<[f32; 4]> {
     let r = ["topLeadingRadius", "topTrailingRadius", "bottomLeadingRadius", "bottomTrailingRadius"].map(|k| arg.get(k).and_then(Json::as_f64));
     r.iter().any(Option::is_some).then(|| r.map(|v| v.unwrap_or(0.) as f32))
+}
+
+/// The corners a later `clipShape` of the same bounds gives a background. GPUI clips to a rectangle only, so
+/// the background has to round itself.
+fn rounding_after<'a>(rest: impl Iterator<Item = &'a Map<String, Json>>) -> Option<[f32; 4]> {
+    rest.take_while(|m| !["padding", "frame", "containerRelativeFrame", "background"].iter().any(|k| m.contains_key(*k)))
+        .find_map(|m| m.get("clipShape"))
+        .and_then(|c| c.get("cornerRadius").and_then(Json::as_f64).map(|r| [r as f32; 4]).or_else(|| corner_radii(c)))
 }
 
 /// Where a frame puts its content along an axis.
@@ -2210,5 +2227,22 @@ impl LazyList {
             self.state.remeasure_items(0..self.ids.len());
         }
         written
+    }
+}
+
+#[cfg(test)]
+mod rounding_tests {
+    use super::*;
+
+    fn rounding(list: serde_json::Value) -> Option<[f32; 4]> {
+        rounding_after(list.as_array().unwrap().iter().map(|m| m.as_object().unwrap()))
+    }
+
+    #[test]
+    fn a_background_takes_the_corners_of_a_clip_with_the_same_bounds() {
+        assert_eq!(rounding(serde_json::json!([{"clipShape": {"cornerRadius": 16}}])), Some([16.; 4]));
+        assert_eq!(rounding(serde_json::json!([{"foregroundStyle": "black"}, {"clipShape": {"topLeadingRadius": 4}}])), Some([4., 0., 0., 0.]));
+        assert_eq!(rounding(serde_json::json!([{"padding": 8}, {"clipShape": {"cornerRadius": 16}}])), None);
+        assert_eq!(rounding(serde_json::json!([])), None);
     }
 }
