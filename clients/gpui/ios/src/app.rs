@@ -464,9 +464,10 @@ impl Phone {
     }
 
     /// Open the pairing screen (with no server kept, it is the whole app).
-    pub fn open_pairing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `adding`: opened from home beside the hosts kept, so it can be cancelled.
+    pub fn open_pairing(&mut self, adding: bool, window: &mut Window, cx: &mut Context<Self>) {
         let phone = cx.entity().downgrade();
-        self.pair = Some(cx.new(|cx| crate::pair::PairScreen::new(phone, window, cx)));
+        self.pair = Some(cx.new(|cx| crate::pair::PairScreen::new(phone, adding, window, cx)));
         cx.notify();
     }
 
@@ -657,7 +658,15 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 phone.add_remote(id, label, endpoint, cx);
             }
             if phone.remotes.is_empty() {
-                phone.open_pairing(window, cx);
+                phone.open_pairing(false, window, cx);
+            }
+            // A check's hook: Add Remote Host with `<address>` typed and submitted, and `|scan` pressing Scan.
+            if let Ok(typed) = std::env::var("WHEEL_IOS_ADD_HOST") {
+                phone.open_pairing(true, window, cx);
+                if let Some(pair) = phone.pair.clone() {
+                    let (address, scan) = typed.split_once('|').map_or((typed.as_str(), false), |(a, s)| (a, s == "scan"));
+                    pair.update(cx, |screen, cx| screen.typed(address, scan, window, cx));
+                }
             }
             phone
         });

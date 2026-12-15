@@ -68,6 +68,13 @@ impl Phone {
 
     /// What a pick in a UIKit menu or alert does.
     pub(crate) fn on_picked(&mut self, picked: Picked, window: &mut Window, cx: &mut Context<Self>) {
+        // The QR scanner read a pairing code.
+        if picked.key == "qr" {
+            if let (Some(pair), Some(code)) = (self.pair.clone(), picked.text) {
+                pair.update(cx, |screen, cx| screen.pair(code, cx));
+            }
+            return;
+        }
         let Some((kind, server, pane)) = parse_key(&picked.key) else { return };
         let pane = pane.to_owned();
         match kind {
@@ -78,6 +85,15 @@ impl Phone {
             "rename-space" if picked.id == "rename" => self.space_op(server, &pane, "rename", picked.text.as_deref()),
             "close-space" if picked.id == "close" => self.space_op(server, &pane, "close", None),
             "files" => self.files_picked(server, &pane, &picked.id, window, cx),
+            "host" => match picked.id.as_str() {
+                "add-host" => self.open_pairing(true, window, cx),
+                "new-session" => native::alert(&format!("new-session:{server}:-"), "New session", "", false, Some(native::Field { placeholder: "Name", text: "", url: false }), &[
+                    AlertButton { id: "create", title: "Create", style: 0 },
+                    AlertButton { id: "cancel", title: "Cancel", style: 1 },
+                ]),
+                _ => {}
+            },
+            "new-session" if picked.id == "create" => self.new_session(server, picked.text.as_deref()),
             // A confirmed close or kind change, or the browser's address.
             "confirm" if picked.id != "cancel" => self.ask(server, &pane, &picked.id, picked.text.as_deref()),
             _ => {}
@@ -111,6 +127,8 @@ impl Phone {
                     browsed.push(path.to_owned());
                 }
             }
+            // Checks' hooks on a Files pane's open file: `files-type:<text>` types at its end, `files-save` saves.
+            hook if hook.starts_with("files-type:") || hook == "files-save" => self.files_hook(server, pane, hook, window, cx),
             // A check's hook on a Files pane: `open:<path>` opens a file, `expand:<path>` a folder.
             open if open.starts_with("open:") || open.starts_with("expand:") => {
                 let (how, path) = open.split_once(':').expect("checked");

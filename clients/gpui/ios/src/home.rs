@@ -51,7 +51,11 @@ impl Phone {
             };
             head = head.child(div().text_size(px(racks::size::CAPTION)).text_color(rgb(racks::TEXT_TERTIARY)).truncate().child(words));
         }
-        head = head.child(div().flex_1()).child(div().id(format!("host menu {server}")).w(px(HIT)).h(px(HIT)).flex().items_center().justify_center().child(self.symbol("ellipsis", 17., racks::TEXT_SECONDARY)));
+        let entries = vec![
+            wheel_gpui_core::pane_menu::Entry::action("new-session", "New Session", "plus").enabled(up),
+            wheel_gpui_core::pane_menu::Entry::action("add-host", "Add Remote Host…", "plus"),
+        ];
+        head = head.child(div().flex_1()).child(self.native_menu(&format!("host:{server}:-"), "Host", entries, true, (HIT, HIT)).child(self.symbol("ellipsis", 17., racks::TEXT_SECONDARY)));
         col = col.child(head);
         for session in &remote.layout.sessions {
             let key = format!("{}/{}", remote.id, session.id);
@@ -149,6 +153,17 @@ impl Phone {
     }
 
     /// Ask wheeld to change space `space`; a refusal shows as an alert.
+    /// A session named `name`, its one space at wheeld's home.
+    pub(crate) fn new_session(&mut self, server: usize, name: Option<&str>) {
+        let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else { return };
+        let req = self.req();
+        log::info!("wheel-ios: home: new session sent");
+        self.menu_reqs.insert(req);
+        if let Some(remote) = self.remotes.get(server) {
+            remote.send(&ClientMsg::SessionNew { req: Some(req), name: name.to_owned(), dir: Some("~".into()) });
+        }
+    }
+
     pub(crate) fn space_op(&mut self, server: usize, space: &str, op: &str, text: Option<&str>) {
         let req = self.req();
         let space = space.to_owned();

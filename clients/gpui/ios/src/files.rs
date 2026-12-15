@@ -411,6 +411,26 @@ impl Phone {
         }
     }
 
+    /// A check's hook: `files-type:<text>` puts `text` at the end of the open file's editor, `files-save` saves it.
+    pub(crate) fn files_hook(&mut self, server: usize, pane: &str, hook: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let key = plugin_key(server, pane);
+        // Until the file is read and its editor made, the hook waits for a later frame.
+        let Some(editor) = self.files.pages.get(&key).and_then(|p| p.editor.clone()) else {
+            self.start_menu.push(hook.to_owned());
+            return;
+        };
+        if hook == "files-save" {
+            self.files_save(&key, cx);
+            return;
+        }
+        let text = format!("{}{}", editor.read(cx).value(), &hook["files-type:".len()..]);
+        editor.update(cx, |s, cx| s.set_value(text.clone(), window, cx));
+        if let Some(doc) = self.files.pages.get_mut(&key).and_then(|p| p.doc.as_mut()) {
+            doc.dirty = text != doc.saved;
+        }
+        log::info!("wheel-ios: files {key}: typed {} characters", hook.len() - "files-type:".len());
+    }
+
     /// The page a Files pane shows: its tree, or its open file's viewer.
     pub(crate) fn files_page(&mut self, server: usize, leaf: &Leaf, h: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let key = plugin_key(server, &leaf.id);

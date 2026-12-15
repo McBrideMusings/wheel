@@ -506,3 +506,152 @@ unsafe impl objc::Encode for CGRect {
         unsafe { objc::Encoding::from_str("{CGRect={CGPoint=dd}{CGSize=dd}}") }
     }
 }
+
+thread_local! {
+    /// The QR scanner on screen: its controller and its capture session.
+    static SCAN: RefCell<Option<(usize, usize)>> = const { RefCell::new(None) };
+}
+
+/// A camera sheet over the window that reports the first QR code it reads as the pick
+/// `qr`/`code` with the code as its text, or says why it cannot read one.
+pub fn scan_qr() {
+    unsafe {
+        let controller: *mut Object = msg_send![class!(UIViewController), new];
+        let view: *mut Object = msg_send![controller, view];
+        let black: *mut Object = msg_send![class!(UIColor), blackColor];
+        let _: () = msg_send![view, setBackgroundColor: black];
+        let mut session: *mut Object = std::ptr::null_mut();
+        match capture(view) {
+            Ok(made) => session = made,
+            Err(why) => say_in(view, why),
+        }
+        SCAN.with(|s| *s.borrow_mut() = Some((controller as usize, session as usize)));
+        present_over(controller);
+        if !session.is_null() {
+            // startRunning blocks until the camera runs.
+            let held = session as usize;
+            std::thread::spawn(move || {
+                let _: () = msg_send![held as *mut Object, startRunning];
+            });
+        }
+    }
+}
+
+/// A capture session reading QR codes, its preview filling `view`.
+unsafe fn capture(view: *mut Object) -> Result<*mut Object, &'static str> {
+    unsafe {
+        let video = ns_string("vide");
+        // 1 restricted, 2 denied; not yet asked (0) asks when the input is made.
+        let status: isize = msg_send![class!(AVCaptureDevice), authorizationStatusForMediaType: video];
+        if status == 1 || status == 2 {
+            return Err("Camera access is off. Paste the code instead.");
+        }
+        let device: *mut Object = msg_send![class!(AVCaptureDevice), defaultDeviceWithMediaType: video];
+        if device.is_null() {
+            return Err("No camera here. Paste the code instead.");
+        }
+        let none: *mut Object = std::ptr::null_mut();
+        let input: *mut Object = msg_send![class!(AVCaptureDeviceInput), deviceInputWithDevice: device error: none];
+        let session: *mut Object = msg_send![class!(AVCaptureSession), new];
+        let can: BOOL = if input.is_null() { NO } else { msg_send![session, canAddInput: input] };
+        if can == NO {
+            return Err("No camera here. Paste the code instead.");
+        }
+        let _: () = msg_send![session, addInput: input];
+        let output: *mut Object = msg_send![class!(AVCaptureMetadataOutput), new];
+        let can: BOOL = msg_send![session, canAddOutput: output];
+        if can == NO {
+            return Err("No camera here. Paste the code instead.");
+        }
+        let _: () = msg_send![session, addOutput: output];
+        let delegate: *mut Object = msg_send![qr_delegate_class(), new];
+        let main = &raw const _dispatch_main_q;
+        let _: () = msg_send![output, setMetadataObjectsDelegate: delegate queue: main];
+        let qr = ns_string("org.iso.QRCode");
+        let types: *mut Object = msg_send![class!(NSArray), arrayWithObject: qr];
+        let _: () = msg_send![output, setMetadataObjectTypes: types];
+        let preview: *mut Object = msg_send![class!(AVCaptureVideoPreviewLayer), layerWithSession: session];
+        let bounds: CGRect = msg_send![key_window(), bounds];
+        let _: () = msg_send![preview, setFrame: bounds];
+        let _: () = msg_send![preview, setVideoGravity: ns_string("AVLayerVideoGravityResizeAspectFill")];
+        let layer: *mut Object = msg_send![view, layer];
+        let _: () = msg_send![layer, addSublayer: preview];
+        Ok(session)
+    }
+}
+
+/// A line of white text in the middle of `view`.
+unsafe fn say_in(view: *mut Object, text: &str) {
+    log::info!("wheel-ios: qr scanner: {text}");
+    unsafe {
+        let label: *mut Object = msg_send![class!(UILabel), new];
+        let _: () = msg_send![label, setText: ns_string(text)];
+        let white: *mut Object = msg_send![class!(UIColor), whiteColor];
+        let _: () = msg_send![label, setTextColor: white];
+        let _: () = msg_send![label, setNumberOfLines: 0isize];
+        let _: () = msg_send![label, setTextAlignment: 1isize];
+        let bounds: CGRect = msg_send![key_window(), bounds];
+        let inset = CGRect { x: 24., y: 0., w: bounds.w - 48., h: bounds.h * 0.8 };
+        let _: () = msg_send![label, setFrame: inset];
+        let _: () = msg_send![view, addSubview: label];
+    }
+}
+
+fn qr_delegate_class() -> &'static Class {
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| {
+        let mut decl = ClassDecl::new("WheelQRDelegate", class!(NSObject)).expect("the class is registered once");
+        unsafe {
+            decl.add_method(sel!(captureOutput:didOutputMetadataObjects:fromConnection:), qr_read as extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Object));
+        }
+        decl.register();
+    });
+    Class::get("WheelQRDelegate").expect("registered above")
+}
+
+/// The scanner read codes: the first one is the answer, and the sheet goes.
+extern "C" fn qr_read(_: &Object, _: Sel, _: *mut Object, objects: *mut Object, _: *mut Object) {
+    let Some((controller, session)) = SCAN.with(|s| s.borrow_mut().take()) else { return };
+    unsafe {
+        let count: usize = if objects.is_null() { 0 } else { msg_send![objects, count] };
+        if count == 0 {
+            SCAN.with(|s| *s.borrow_mut() = Some((controller, session)));
+            return;
+        }
+        let first: *mut Object = msg_send![objects, objectAtIndex: 0usize];
+        let text: *mut Object = msg_send![first, stringValue];
+        if text.is_null() {
+            SCAN.with(|s| *s.borrow_mut() = Some((controller, session)));
+            return;
+        }
+        let utf8: *const std::os::raw::c_char = msg_send![text, UTF8String];
+        let code = std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned();
+        let held = session;
+        std::thread::spawn(move || {
+            let _: () = msg_send![held as *mut Object, stopRunning];
+        });
+        let none: *mut Object = std::ptr::null_mut();
+        let _: () = msg_send![controller as *mut Object, dismissViewControllerAnimated: YES completion: none];
+        send(Picked { key: "qr".into(), id: "code".into(), text: Some(code) });
+    }
+}
+
+/// Present `controller` over whatever the window's root already presents.
+unsafe fn present_over(controller: *mut Object) {
+    let window = key_window();
+    if window.is_null() {
+        return;
+    }
+    unsafe {
+        let mut presenter: *mut Object = msg_send![window, rootViewController];
+        loop {
+            let above: *mut Object = msg_send![presenter, presentedViewController];
+            if above.is_null() {
+                break;
+            }
+            presenter = above;
+        }
+        let none: *mut Object = std::ptr::null_mut();
+        let _: () = msg_send![presenter, presentViewController: controller animated: YES completion: none];
+    }
+}
