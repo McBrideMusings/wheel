@@ -100,6 +100,8 @@ pub fn init(cx: &mut App) {
     #[cfg(not(test))]
     speech::init(cx);
     wheel_plugin_view::init(cx);
+    // Wheel is dark whatever the system appearance is: the light theme's caret is near-black on it.
+    gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
     gpui_component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(wheel_views::editor::highlight_theme());
     // Root binds Tab to the next focus stop; the client's keys read Tab themselves.
     cx.bind_keys([KeyBinding::new("tab", NoAction, Some("Root")), KeyBinding::new("shift-tab", NoAction, Some("Root"))]);
