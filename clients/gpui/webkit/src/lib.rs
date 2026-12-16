@@ -46,7 +46,7 @@ pub fn date(ms: u64) -> String {
 
 /// What a recording made: the movie's bytes, its frame count and its length.
 pub struct Film {
-    pub mov: Vec<u8>,
+    pub movie: Vec<u8>,
     pub frames: u64,
     pub millis: u64,
 }

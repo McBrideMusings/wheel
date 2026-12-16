@@ -1451,18 +1451,18 @@ enum PaneCommand {
         #[arg(long, value_parser = ["phone", "tablet", "desktop", "custom"])]
         profile: Option<String>,
     },
-    /// Record a browser pane to a QuickTime movie and print the absolute path, frames written and
+    /// Record a browser pane to an MP4 movie and print the absolute path, frames written and
     /// duration.
     ///
-    /// The Mac app takes the page's own snapshots for `--seconds` and writes them with
-    /// AVFoundation, so no screen-recording permission and no window focus is needed. The picture
+    /// The Mac app takes the page's own snapshots for `--seconds` and writes them as H.264, so no
+    /// screen-recording permission and no window focus is needed. The picture
     /// is the page alone, without the pane's header. While it records, the page counts as visible
     /// at its screen's pixel density, whether or not a window shows it, so its animations run.
     /// Fails when no client is connected, when no window has the pane open, when the pane is not a
     /// browser pane, or when every frame came out one solid colour.
     Record {
         pane: String,
-        /// The .mov file to write; a relative path is taken from this shell's directory.
+        /// The .mp4 file to write; a relative path is taken from this shell's directory.
         out: PathBuf,
         /// How long to record, 1 to 60.
         #[arg(long)]

@@ -27,11 +27,11 @@ pub(super) fn recording_pulse() -> u32 {
 }
 
 /// Keep a movie under the temp folder, named for the pane and the minute it ended, and return its path.
-fn write_movie(pane: &str, mov: &[u8]) -> Result<std::path::PathBuf, String> {
+fn write_movie(pane: &str, movie: &[u8]) -> Result<std::path::PathBuf, String> {
     let dir = std::env::temp_dir().join("wheel-recordings");
     std::fs::create_dir_all(&dir).map_err(|e| format!("the folder for movies could not be made ({e})"))?;
-    let path = dir.join(format!("{pane}-{}.mov", now_ms() / 1000));
-    std::fs::write(&path, mov).map_err(|e| format!("the movie could not be saved ({e})"))?;
+    let path = dir.join(format!("{pane}-{}.mp4", now_ms() / 1000));
+    std::fs::write(&path, movie).map_err(|e| format!("the movie could not be saved ({e})"))?;
     Ok(path)
 }
 /// A render the debug window snapshot asked for: its id and the channel its PNG comes down.
@@ -54,8 +54,8 @@ pub struct PaneImages {
     until: Option<u64>,
     /// Panes whose Record was pressed since the last render.
     record_toggles: Vec<String>,
-    /// Panes being filmed: the movie, once the first frame gave its size.
-    recordings: HashMap<String, Option<crate::appkit::film::Sink>>,
+    /// Panes being filmed, each with its movie.
+    recordings: HashMap<String, wheel_movie::Movie>,
     /// Renders the debug window snapshot waits on, each answered down its channel.
     snapshots: HashMap<u64, futures::channel::oneshot::Sender<Result<Vec<u8>, String>>>,
     /// Scripts the debug server's `/web/eval` waits on: the result as JSON text, or the page's error.
@@ -230,7 +230,7 @@ impl Client {
     /// Film `pane` until it is stopped: a frame about every 100 ms, from whatever draws it.
     fn start_recording(&mut self, pane: String, window: &mut Window, cx: &mut Context<Self>) {
         self.log(format!("pane {pane}: recording started"));
-        self.pane_images.recordings.insert(pane.clone(), None);
+        self.pane_images.recordings.insert(pane.clone(), wheel_movie::Movie::new());
         cx.spawn_in(window, async move |this, cx| {
             let started = std::time::Instant::now();
             let mut failure = None;
@@ -241,26 +241,11 @@ impl Client {
                 }
                 let tick = std::time::Instant::now();
                 let Some(frame) = frame_of(&this, &pane, cx).await else { return };
-                // The channel swap runs off the main thread, which is busy drawing the window.
-                let frame = match frame {
-                    Ok(frame) => {
-                        let (width, height) = (frame.width() as usize, frame.height() as usize);
-                        let mut pixels = frame.into_raw();
-                        let pixels = cx.background_executor().spawn(async move {
-                            pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-                            pixels
-                        }).await;
-                        Ok((pixels, width, height))
-                    }
-                    Err(message) => Err(message),
-                };
                 let appended = this.update(cx, |this, _| {
-                    let Some(sink) = this.pane_images.recordings.get_mut(&pane) else { return Ok(()) };
-                    let (pixels, width, height) = frame?;
-                    if sink.is_none() {
-                        *sink = Some(crate::appkit::film::Sink::open(width, height)?);
-                    }
-                    sink.as_mut().map_or(Ok(()), |s| s.append_bgra(&pixels, width, height))
+                    let Some(movie) = this.pane_images.recordings.get(&pane) else { return Ok(()) };
+                    let frame = frame?;
+                    let (width, height) = (frame.width() as usize, frame.height() as usize);
+                    movie.push_rgba(frame.into_raw(), width, height)
                 });
                 match appended {
                     Ok(Ok(())) => {}
@@ -285,20 +270,13 @@ impl Client {
     /// Stop filming `pane`: write the movie, put it on the clipboard as a file and say so. `problem`
     /// says why the recording ended on its own.
     fn finish_recording(&mut self, pane: &str, problem: Option<String>, cx: &mut Context<Self>) {
-        let Some(sink) = self.pane_images.recordings.remove(pane) else { return };
-        let Some(sink) = sink else {
-            let message = problem.unwrap_or_else(|| "it drew no frame".into());
-            self.post(Toast::posted(NOTICE.into(), Level::Error, format!("Could not record {pane}: {message}"), None));
-            self.pane_images.until = Some(now_ms() + NOTICE_MS);
-            return;
-        };
-        let (send, receive) = futures::channel::oneshot::channel();
-        sink.finish(Box::new(move |film| { let _ = send.send(film); }));
+        let Some(movie) = self.pane_images.recordings.remove(pane) else { return };
+        let finished = cx.background_executor().spawn(async move { movie.finish() });
         let pane = pane.to_owned();
         cx.spawn(async move |this, cx| {
-            let Ok(film) = receive.await else { return };
+            let film = finished.await;
             this.update(cx, |this, cx| {
-                let toast = match film.and_then(|f| write_movie(&pane, &f.mov).map(|path| (path, f.millis))) {
+                let toast = match film.and_then(|f| write_movie(&pane, &f.mp4).map(|path| (path, f.millis))) {
                     Ok((path, millis)) => {
                         this.log(format!("pane {pane}: recorded {millis} ms to {}", path.display()));
                         let copied = crate::appkit::clipboard::set_file(&path);

@@ -6590,7 +6590,7 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     ensure!(ok && element_bytes.starts_with(b"\x89PNG") && element_bytes.len() < shot_bytes.len(), "pane shot --selector h1: ok={ok} {} bytes (page {}) {el_out}{el_err}", element_bytes.len(), shot_bytes.len());
     let (ok, none_out, none_err) = run_pumped(&["pane", "shot", &browser_pane, &output.join("browser-none.png").to_string_lossy(), "--selector", "#nothing"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(!ok && none_err.contains("no element matches"), "a shot of nothing should fail: ok={ok} {none_out} {none_err}");
-    let movie_path = output.join("browser.mov");
+    let movie_path = output.join("browser.mp4");
     let (ok, record_out, record_err) = run_pumped(&["pane", "record", &browser_pane, &movie_path.to_string_lossy(), "--seconds", "1"], &mut connection, &mut layouts, window, cx).await?;
     let movie_bytes = std::fs::metadata(&movie_path).map(|m| m.len()).unwrap_or(0);
     ensure!(ok && movie_bytes > 1000, "pane record: ok={ok} {movie_bytes} bytes {record_out}{record_err}");
@@ -6769,14 +6769,14 @@ async fn unseen_page(
     ensure!(ok, "the composite shot: {out}{err}");
     let composite_left = orange_left(&composite, row)?;
     ensure!(composite_left.is_some(), "the compositor's picture has no box on row {row}");
-    let movie = output.join("unseen-composite.mov");
+    let movie = output.join("unseen-composite.mp4");
     let (ok, filmed, err) = run_pumped(&["pane", "record", pane, &movie.to_string_lossy(), "--seconds", "1", "--composite"], connection, layouts, window, cx).await?;
     let composite_frames: u64 = filmed.split(' ').nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
     ensure!(ok && composite_frames >= 20, "the composite recording: {filmed}{err}");
     let (ok, out, err) = run_pumped(&["pane", "page", pane, &still.to_string_lossy()], connection, layouts, window, cx).await?;
     ensure!(ok, "pane page on the still page: {out}{err}");
     wait_for_page(&format!("file://{}", still.display()), state_of, connection, layouts, window, cx).await?;
-    let blank = output.join("unseen-still.mov");
+    let blank = output.join("unseen-still.mp4");
     let (ok, out, blank_err) = run_pumped(&["pane", "record", pane, &blank.to_string_lossy(), "--seconds", "1"], connection, layouts, window, cx).await?;
     ensure!(!ok && blank_err.contains("one solid colour") && !blank.exists(), "a recording of one colour should fail and write nothing: ok={ok} {out} {blank_err}");
     Ok(json!({"before": before, "after": after, "states": states, "frames": frames - frames_before, "box": [a, b], "composite_box": composite_left,
