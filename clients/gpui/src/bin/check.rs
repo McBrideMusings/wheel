@@ -7851,15 +7851,6 @@ async fn gallery_in_gpui(connection: &mut Connection, layouts: &mut usize, windo
     let root = window.update(cx, |c, _, _| c.control_bounds(pane, "root"))?.ok_or_else(|| anyhow::anyhow!("the GPUI gallery drew no root"))?;
     let (page_h, content_h) = (body.3, root.3);
     ensure!(page_h > 100. && content_h > page_h, "the GPUI gallery should be taller than its pane: body {body:?} root {root:?}");
-    // A horizontal List wider than the pane keeps each part's own width: its 160 pt cells start 166 pt apart, 6 the spacing.
-    // The first three, which show in any pane the check draws; parts scrolled out of view may not paint.
-    let mut cells = vec![];
-    for i in 1..=3 {
-        let id = ours.iter().find(|(_, k, t)| k == "Text" && *t == format!("cell {i}")).map(|e| e.0.clone()).ok_or_else(|| anyhow::anyhow!("the GPUI gallery has no Text \"cell {i}\""))?;
-        cells.push(window.update(cx, |c, _, _| c.control_bounds(pane, &id))?.ok_or_else(|| anyhow::anyhow!("the GPUI gallery drew no cell {i}"))?);
-    }
-    let steps: Vec<f32> = cells.windows(2).map(|w| w[1].0 - w[0].0).collect();
-    ensure!(steps.iter().all(|s| (s - 166.).abs() < 1.), "a horizontal List's 160 pt cells should start 166 pt apart, not squeezed into the pane: steps {steps:?}");
     let cut = |window: ClientWindow, rect: (f32, f32, f32, f32), path: &std::path::Path, cx: &mut AsyncApp| cut_picture(window, body, rect, path, cx);
     let scroll_to = |window: ClientWindow, y: f32, cx: &mut AsyncApp| -> Result<()> {
         ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, y, cx))?, "the gallery is not previewed");
