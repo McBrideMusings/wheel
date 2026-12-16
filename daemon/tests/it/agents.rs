@@ -2662,12 +2662,13 @@ async fn queue(ws: &mut Ws, target: &str, text: &str, req: u64) {
     .await;
 }
 
-/// Send `msg` (its `req` is `req`) and return the reply: `ok` or an error.
+/// Send `msg` (its `req` is `req`) and return the reply: `ok`, `conversation` or an error.
 async fn ok_or_error(ws: &mut Ws, msg: ClientMsg, req: u64) -> ServerMsg {
     send(ws, msg).await;
     loop {
         match recv(ws).await {
             reply @ ServerMsg::Ok { req: r } if r == req => return reply,
+            reply @ ServerMsg::Conversation { req: r, .. } if r == req => return reply,
             reply @ ServerMsg::Error { req: Some(r), .. } if r == req => return reply,
             _ => {}
         }
