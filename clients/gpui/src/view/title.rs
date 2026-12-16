@@ -18,6 +18,8 @@ pub const BOTTOM: f32 = 36.0;
 const ROW_H: f32 = 28.0;
 /// The text size of every entry in the row.
 const ROW_TEXT: f32 = 11.0;
+/// The fixed square cell of each item at the row's left (layout D).
+const GLYPH_CELL: f32 = 24.0;
 const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
 const ORANGE: u32 = crate::racks::NEEDS_YOU;
 const BADGE_RED: u32 = crate::racks::STOPPED;
@@ -703,6 +705,13 @@ impl Client {
             Link::Down(_) | Link::Incompatible { .. } => ("exclamationmark.triangle", "Not connected to wheeld"),
         }
     }
+    /// The machine this window's wheeld runs on, as the session pill names it.
+    fn machine_name(&self) -> String {
+        if self.server() == "local" {
+            return "this Mac".to_owned();
+        }
+        crate::directory::groups().into_iter().find(|g| g.key == self.server()).map_or_else(|| self.server().to_owned(), |g| g.name)
+    }
     /// The oldest reading's age among the shown accounts, in seconds.
     fn reading_age(&self) -> u64 {
         strip::items(&self.settings.usage).iter().filter_map(|item| match item {
@@ -741,7 +750,8 @@ impl Client {
             }
         }).collect();
         let more_w = measure(&format!("+{}", items.len()), ROW_TEXT);
-        let right_w = measure(&strip::age_short(self.reading_age()), ROW_TEXT).max(measure("reading…", ROW_TEXT)) + 4. + 16. + 4. + 16.;
+        let age_w = measure(&format!("{} old", strip::age_short(self.reading_age())), ROW_TEXT).max(measure("reading…", ROW_TEXT));
+        let right_w = GLYPH_CELL + 8. + 6. + measure("usage", ROW_TEXT) + 4. + 12. + 4. + age_w + 6.;
         let room = self.win.viewport.0 - 2. * header::MARGIN - right_w - 12.;
         let shown = strip::fitting(&widths, more_w, 0., room);
         (items, shown, widths)
@@ -757,6 +767,20 @@ impl Client {
         let now = now_unix();
         let stale_any = !up || items.iter().any(|i| matches!(i, Item::Account { account, .. } if strip::is_stale(account)));
         let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 4.)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(ROW_TEXT)).text_color(rgb(TEXT));
+        let machine = self.machine_name();
+        let connection_words = badge_words.replace("wheeld", &machine);
+        let refresh_words = format!("Read every login on {machine} now");
+        let age = if self.usage_refreshing { "reading…".to_owned() } else if stale_any { format!("{} old", strip::age_short(self.reading_age())) } else { strip::age_short(self.reading_age()) };
+        let refresh = if self.usage_refreshing { "arrow.triangle.2.circlepath" } else { "arrow.clockwise" };
+        // Layout D: the connection glyph in a fixed cell at the left, then `usage ↻ age` as one group (ADR-0034).
+        row = row
+            .child(div().id("connection").tooltip(crate::tooltip::tip(&connection_words)).w(px(GLYPH_CELL)).h(px(GLYPH_CELL)).flex_none().flex().items_center().justify_center().rounded(px(4.)).hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+                .children(self.symbol(badge_icon, 12., if up { DIM } else { ORANGE })))
+            .child(div().id("usage-refresh").tooltip(crate::tooltip::tip(&refresh_words)).h(px(GLYPH_CELL)).px(px(6.)).flex_none().flex().items_center().gap(px(4.)).rounded(px(4.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
+                .child(div().text_color(rgb(DIM)).child("usage"))
+                .children(self.symbol(refresh, 12., if self.usage_refreshing { TEXT } else { DIM }))
+                .child(div().text_color(rgb(if stale_any { ORANGE } else { DIM })).child(age))
+                .on_mouse_down(MouseButton::Left, click(cx, |this| this.refresh_usage(false))));
         // A `[strip] command` fills the row in place of the usage strip (ADR-0034).
         if let Some(runs) = self.strip_line() {
             row = row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));
@@ -777,15 +801,7 @@ impl Client {
             }
             row = row.child(entries.flex_1().min_w_0().overflow_hidden());
         }
-        let age = if self.usage_refreshing { "reading…".to_owned() } else { strip::age_short(self.reading_age()) };
-        let refresh = if self.usage_refreshing { "arrow.triangle.2.circlepath" } else { "arrow.clockwise" };
-        row.child(div().flex().items_center().gap(px(4.)).flex_none()
-            .child(div().text_color(rgb(if stale_any { ORANGE } else { DIM })).child(age))
-            .child(div().id("usage-refresh").tooltip(crate::tooltip::tip("Refresh usage")).w(px(16.)).h(px(16.)).flex().items_center().justify_center().rounded(px(4.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-                .children(self.symbol(refresh, 12., if self.usage_refreshing { TEXT } else { DIM }))
-                .on_mouse_down(MouseButton::Left, click(cx, |this| this.refresh_usage(false))))
-            .child(div().id("connection").tooltip(crate::tooltip::tip(badge_words)).w(px(16.)).h(px(16.)).flex().items_center().justify_center()
-                .children(self.symbol(badge_icon, 12., if up { DIM } else { ORANGE }))))
+        row
     }
     /// One account in the strip: its name over its plan, then its first two metered windows, or why
     /// it has none (StripAccount).
