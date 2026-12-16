@@ -31,6 +31,7 @@ mod keybind;
 mod leases;
 mod voice_agent;
 mod link_patterns;
+mod link_preview;
 pub mod checkout;
 pub mod login_path;
 mod agent_homes;

@@ -1,0 +1,11 @@
+[plugin]
+id = "links"
+version = "1"
+
+[backend]
+command = "python3 -u backend.py"
+
+[[link]]
+id = "example"
+match = ["https://example.test/*", "*.txt"]
+action = "preview"

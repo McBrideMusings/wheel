@@ -94,6 +94,7 @@ pub const QUIET_OPS: &[&str] = &[
     "space_procs",
     "plugin_source",
     "plugin_ls",
+    "link_preview",
 ];
 
 /// What `status` lists: every op, then every event in [`EVENTS`].

@@ -15,7 +15,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use wheel_proto::{
-    AgentActionHelp, BackendInfo, BackendState, BackendTransport, PluginHelp, PluginInfo, PluginPaneInfo, PluginScope, PluginViewInfo,
+    AgentActionHelp, BackendInfo, BackendState, BackendTransport, PluginHelp, PluginInfo, PluginLinkInfo, PluginPaneInfo, PluginScope, PluginViewInfo,
     ServerMsg, ViewInfo,
 };
 
@@ -114,10 +114,44 @@ struct RawManifest {
     pane: Vec<RawPane>,
     #[serde(default)]
     view: Vec<RawView>,
+    #[serde(default)]
+    link: Vec<RawLink>,
     backend: Option<RawBackend>,
     agent: Option<RawAgent>,
     /// Read again by `wheel_plugin_sdk::commands`, which owns the table's shape.
     commands: Option<toml::Value>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLink {
+    id: String,
+    #[serde(rename = "match")]
+    patterns: Vec<String>,
+    action: String,
+}
+
+/// A manifest's `[[link]]` entries, checked: plain unique ids, at least one pattern, and one
+/// action name of the package's own backend.
+fn parse_links(raw: Vec<RawLink>, backend: bool) -> Result<Vec<PluginLinkInfo>, String> {
+    if !raw.is_empty() && !backend {
+        return Err(format!("{MANIFEST}: [[link]] needs a [backend] or a [commands] table"));
+    }
+    let mut seen = BTreeSet::new();
+    raw.into_iter()
+        .map(|link| {
+            if !plain_name(&link.id) || !seen.insert(link.id.clone()) {
+                return Err(format!("{MANIFEST}: link id {:?} is not one plain name used once", link.id));
+            }
+            if link.patterns.is_empty() || link.patterns.iter().any(String::is_empty) {
+                return Err(format!("{MANIFEST}: link {:?} needs a match list of patterns", link.id));
+            }
+            if link.action.is_empty() || link.action.contains('.') {
+                return Err(format!("{MANIFEST}: link {:?} action {:?} is not one action name", link.id, link.action));
+            }
+            Ok(PluginLinkInfo { id: link.id, patterns: link.patterns, action: link.action })
+        })
+        .collect()
 }
 
 /// `[agent]`: the actions of this plugin an agent pane may invoke (ADR-0045).
@@ -148,6 +182,7 @@ pub(crate) struct Manifest {
     pub panes: Vec<PluginPaneInfo>,
     pub views: Vec<PluginViewInfo>,
     pub backend: Option<BackendInfo>,
+    pub links: Vec<PluginLinkInfo>,
     /// `[agent] actions`: the actions, by their own names, any agent may invoke (an agent pane, or a terminal pane an agent runs in).
     pub agent_actions: Vec<String>,
 }
@@ -351,6 +386,7 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
         }
         (None, false) => None,
     };
+    let links = parse_links(raw.link, backend.is_some())?;
     let agent_actions = raw.agent.map(|a| a.actions).unwrap_or_default();
     if let Some(bad) = agent_actions.iter().find(|a| a.is_empty() || a.contains('.')) {
         return Err(format!(
@@ -367,6 +403,7 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
         views,
         backend,
         agent_actions,
+        links,
     })
 }
 
@@ -387,6 +424,7 @@ fn package(text: Result<String, String>, fallback_id: &str, scope: PluginScope, 
             views: manifest.views,
             backend: manifest.backend,
             agent_actions: manifest.agent_actions,
+            links: manifest.links,
             error: None,
         },
         Err(error) => PluginInfo {
@@ -398,6 +436,7 @@ fn package(text: Result<String, String>, fallback_id: &str, scope: PluginScope, 
             views: Vec::new(),
             backend: None,
             agent_actions: Vec::new(),
+            links: Vec::new(),
             error: Some(error),
         },
     };
@@ -919,7 +958,7 @@ impl AppState {
     }
 
     /// The project folder a plugin lookup is for: `dir`, else `pane`'s project, else `space`'s.
-    fn plugin_lookup_dir(&self, space: Option<&str>, pane: Option<&str>, dir: Option<&str>) -> Result<Option<String>, String> {
+    pub(crate) fn plugin_lookup_dir(&self, space: Option<&str>, pane: Option<&str>, dir: Option<&str>) -> Result<Option<String>, String> {
         Ok(match (dir, space, pane) {
             (Some(dir), _, _) => Some(crate::spaces::project_root(&crate::dirs::expand_home(dir))),
             (None, None, Some(pane)) => Some(self.pane_project(pane)?),
@@ -1002,6 +1041,7 @@ impl AppState {
                     panes: Vec::new(),
                     views: Vec::new(),
                     backend: Some(self.backends.external_info(ext)),
+                    links: Vec::new(),
                     agent_actions: Vec::new(),
                     error: None,
                 });
@@ -1244,6 +1284,7 @@ impl AppState {
     /// or been removed and made again), then send what changed. A new watch does the read itself.
     fn plugin_files_changed(&self) {
         self.plugin_census(true);
+        self.link_cache.invalidate_all();
         if !self.plugin_sync() {
             self.plugin_broadcast_changes();
         }
