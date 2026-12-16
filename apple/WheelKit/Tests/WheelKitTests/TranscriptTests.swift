@@ -182,7 +182,8 @@ struct TranscriptTests {
         t.apply(.thought("hm"))
         #expect(t.unansweredTurn == nil)
         t.apply(.retract(turn: 2))
-        #expect(t.rows.map(\.kind) == [.user("second", queued: false), .thought("hm")])
+        // wheeld retracts a running message the agent dropped, later events or not.
+        #expect(t.rows.map(\.kind) == [.thought("hm")])
     }
 
     @Test func aNoticeIsALineOfItsOwnAndAnswersNothing() {

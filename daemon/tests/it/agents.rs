@@ -775,11 +775,31 @@ async fn a_cancel_stops_one_turn_and_the_queued_message_still_runs() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_prompt_cancelled_before_the_agent_takes_it_in_leaves_the_transcript() {
+async fn a_prompt_cancelled_while_still_queued_leaves_the_transcript() {
     let url = start_daemon().await;
-    let mut ws = connect(&url).await;
     let agent = ready_agent(&url).await;
-    attach_and_send(&mut ws, &agent, "slow start then essay").await;
+    cancelled_unread(&url, &agent, "slow start then essay").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_cancelled_off_the_queue_but_unechoed_leaves_the_transcript() {
+    let url = start_daemon().await;
+    let agent = ready_agent(&url).await;
+    cancelled_unread(&url, &agent, "slow hooks then essay").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_codex_prompt_cancelled_before_its_user_item_leaves_the_transcript() {
+    let url = start_daemon().await;
+    let agent = codex_agent(&url).await;
+    cancelled_unread(&url, &agent, "slow start then essay").await;
+}
+
+/// Sends `text`, cancels it as its turn starts, and checks the agent's transcript keeps nothing of it.
+async fn cancelled_unread(url: &str, agent: &str, text: &str) {
+    let mut ws = connect(url).await;
+    let agent = agent.to_string();
+    attach_and_send(&mut ws, &agent, text).await;
     while !matches!(
         recv(&mut ws).await,
         ServerMsg::Agent { event: StampedEvent { event: AgentEvent::TurnStart { turn: 1 }, .. }, .. }
@@ -804,7 +824,7 @@ async fn a_prompt_cancelled_before_the_agent_takes_it_in_leaves_the_transcript()
         ServerMsg::Agent { event: StampedEvent { event: AgentEvent::TurnEnd { turn: 2, .. }, .. }, .. }
     ) {}
     // A client attaching now sees only the message the agent has.
-    let mut late = connect(&url).await;
+    let mut late = connect(url).await;
     send(&mut late, ClientMsg::AgentAttach { req: Some(31), agent: agent.clone() }).await;
     let events = loop {
         if let ServerMsg::AgentAttached { req: Some(31), events, .. } = recv(&mut late).await {
@@ -5193,6 +5213,9 @@ async fn a_cancel_aborts_a_pi_turn_and_a_failed_reply_fails_it() {
             _ => {}
         }
     }
+    // pi keeps a cancelled prompt, so it stays in the transcript.
+    let events = attach(&mut connect(&url).await, &agent, 82).await;
+    assert!(events.iter().any(|e| matches!(e, AgentEvent::User { text, .. } if text == "work slowly")), "{events:?}");
     let text = reply(&mut ws, &agent, "after").await;
     assert_eq!(text, "echo: after");
     send(

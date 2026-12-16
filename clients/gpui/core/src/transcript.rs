@@ -282,6 +282,15 @@ impl Transcript {
         })
     }
 
+    /// The message of the latest turn begun: its turn and text. wheeld retracts it when a stop
+    /// lands before the agent takes it in.
+    pub fn last_started_message(&self) -> Option<(u64, &str)> {
+        self.rows[..self.settled()].iter().rev().find_map(|r| match &r.kind {
+            Kind::User { text, .. } => Some((r.turn?, text.as_str())),
+            _ => None,
+        })
+    }
+
     /// How many turns the conversation holds through row `ix`: the prompts at or before it, a turn
     /// being one prompt and what the agent did after it, as wheeld counts (`ChatFork.swift`'s
     /// `turnCount`). None for a row before any prompt.
@@ -476,9 +485,10 @@ impl Transcript {
                     self.rows.remove(settled + position);
                     self.touch(settled + position);
                     self.queued_turns.remove(position);
-                } else if self.unanswered_turn == Some(*turn) {
+                } else {
+                    // wheeld may drop a running message after later events of its turn.
                     let settled = self.settled();
-                    if let Some(index) = self.rows[..settled].iter().rposition(|r| r.turn == Some(*turn)) {
+                    if let Some(index) = self.rows[..settled].iter().rposition(|r| r.turn == Some(*turn) && matches!(r.kind, Kind::User { .. })) {
                         self.rows.remove(index);
                         self.touch(index);
                     }
@@ -915,6 +925,18 @@ mod tests {
         assert_eq!(kinds(&t), vec![&user("go", false)]);
         ev(&mut t, json!({"kind":"retract","turn":1}));
         assert!(t.rows.is_empty());
+    }
+
+    #[test]
+    fn a_retract_removes_a_running_message_that_later_events_followed() {
+        let mut t = Transcript::default();
+        ev(&mut t, json!({"kind":"user","turn":1,"text":"go"}));
+        ev(&mut t, json!({"kind":"turn_start","turn":1}));
+        ev(&mut t, json!({"kind":"mode","mode":"plan"}));
+        assert_eq!(t.unanswered_turn(), None);
+        assert_eq!(t.last_started_message(), Some((1, "go")));
+        ev(&mut t, json!({"kind":"retract","turn":1}));
+        assert!(!t.rows.iter().any(|r| matches!(r.kind, Kind::User { .. })));
     }
 
     #[test]

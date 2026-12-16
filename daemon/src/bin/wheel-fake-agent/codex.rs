@@ -450,10 +450,22 @@ async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: Strin
         json!({"threadId": thread, "turn": {"id": turn, "status": "inProgress", "items": []}}),
     );
     *state.current.lock().unwrap() = Some(turn.clone());
-    let user =
-        json!({"type": "userMessage", "id": "user", "content": [{"type": "text", "text": prompt}]});
-    out.notify("item/started", at(json!({"item": user})));
-    out.notify("item/completed", at(json!({"item": user})));
+    // "slow start" is interrupted before Codex makes its `userMessage` item.
+    if prompt.contains("slow start") {
+        let waiting = state.interrupt.notified();
+        if !state.interrupted.load(Ordering::SeqCst) {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                _ = waiting => {}
+            }
+        }
+    }
+    if !(prompt.contains("slow start") && state.interrupted.load(Ordering::SeqCst)) {
+        let user =
+            json!({"type": "userMessage", "id": "user", "content": [{"type": "text", "text": prompt}]});
+        out.notify("item/started", at(json!({"item": user})));
+        out.notify("item/completed", at(json!({"item": user})));
+    }
 
     let mut reply = String::new();
     let mut say = |text: &str| {
