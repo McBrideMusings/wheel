@@ -300,6 +300,15 @@ impl Transcript {
         (!(self.busy() && turns >= total)).then_some(turns)
     }
 
+    /// The turn count to rewind to at row `ix`, or None when the agent cannot: the harness or
+    /// wheeld cannot (`can` false), a turn runs or a message waits, or `ix` is already the end of
+    /// the conversation, where a rewind would change nothing.
+    pub fn rewind_turns(&self, ix: usize, can: bool) -> Option<u32> {
+        let turns = self.turn_count(ix).filter(|_| can && !self.busy() && self.queued_turns.is_empty())?;
+        let total = self.rows.iter().filter(|r| matches!(r.kind, Kind::User { .. })).count() as u32;
+        (turns < total).then_some(turns)
+    }
+
     /// Whether row `ix` is the last reply of a finished turn, which keeps a line for its buttons
     /// under it; an earlier reply shows them over its corner while the pointer is on it
     /// (`TranscriptView.swift`'s `lastRepliesOfFinishedTurns`). A queued message ends no turn.
@@ -789,6 +798,22 @@ mod tests {
         ev(&mut t, json!({"kind":"turn_start","turn":3}));
         assert_eq!(t.last_reply(), None);
     }
+    #[test]
+    fn rewind_needs_a_later_turn_and_an_idle_agent() {
+        let mut t = Transcript::default();
+        for turn in [1, 2] {
+            ev(&mut t, json!({"kind":"user","text":"p","turn":turn}));
+            ev(&mut t, json!({"kind":"turn_start","turn":turn}));
+            ev(&mut t, json!({"kind":"text","text":"r"}));
+            ev(&mut t, json!({"kind":"turn_end","turn":turn,"stop_reason":"end_turn"}));
+        }
+        t.state = "ready".into();
+        let first = t.rows.iter().position(|r| matches!(r.kind, Kind::User { .. })).unwrap();
+        assert_eq!(t.rewind_turns(first, true), Some(1));
+        assert_eq!(t.rewind_turns(t.rows.len() - 1, true), None, "the end of the conversation has nothing to drop");
+        assert_eq!(t.rewind_turns(first, false), None);
+    }
+
     /// The fork button's rules (`ChatFork.swift`, `lastRepliesOfFinishedTurns`): each reply forks
     /// through the prompts at or above it, the running turn's replies do not, a reply before any
     /// prompt does not, and only the last reply of a finished turn keeps a line under it, a

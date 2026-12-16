@@ -242,7 +242,7 @@ impl PaneHost {
         let host = Rc::new(Self {
             keys: super::keys::Keys::new(root.clone(), hidden),
             root,
-            pages: Pages::new(frames.clone(), Some(|view, seconds, done| super::film::record(view, seconds, done))),
+            pages: Pages::new(frames.clone(), Some(super::capture::CAPTURE)),
             frames,
             slots: RefCell::default(),
             overlay: Cell::new(None),
@@ -340,9 +340,10 @@ impl PaneHost {
         self.overlay.get().into_iter().map(|r| (r, 0.)).chain(slot.ivars().holes_top.borrow().iter().enumerate().map(|(i, a)| (self.rect_from_top(*a), radii.get(i).copied().unwrap_or(0.)))).collect()
     }
 
-    /// The WKWebView a slot holds, made here or by the pane host.
+    /// The WKWebView a slot holds, made here or by the pane host: in the slot, or lent to a picture's
+    /// holding window (`capture::hold`).
     fn web_view(slot: &Slot) -> Option<Retained<WKWebView>> {
-        slot.subviews().firstObject().and_then(|v| v.downcast::<WKWebView>().ok())
+        slot.subviews().firstObject().and_then(|v| v.downcast::<WKWebView>().ok()).or_else(|| super::capture::lent_from(slot))
     }
 
     /// The view the window's hit test reaches at `point` (the window's top left).
@@ -698,7 +699,13 @@ impl Host for PaneHost {
                 finish(picture(video.png()));
             } else if let Some(web) = Self::web_view(&slot) {
                 let finish = finish.clone();
-                wheel_webkit::snapshot_image(&web, None, move |r| finish(picture(r.ok().and_then(|i| wheel_webkit::image_png(&i)))));
+                let shown = web.clone();
+                super::capture::hold(&web, Box::new(move |hold| {
+                    wheel_webkit::snapshot_image(&shown, None, move |r| {
+                        drop(hold);
+                        finish(picture(r.ok().and_then(|i| wheel_webkit::image_png(&i))));
+                    });
+                }));
             } else {
                 finish(None);
             }

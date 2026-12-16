@@ -952,7 +952,7 @@ final class PhoneModel {
                 switch await browser.run(op, arg: arg) {
                 case let .text(text): self?.client?.send(.inspected(id: id, text: text))
                 case let .png(png): await self?.answerRender(id: id, data: png)
-                case let .film(film): await self?.answerRender(id: id, data: film.mov, film: (film.frames, film.millis))
+                case let .film(film): await self?.answerRender(id: id, data: film.movie, film: (film.frames, film.millis))
                 case let .refused(message): self?.client?.send(.renderRefused(id: id, message: message))
                 }
             }

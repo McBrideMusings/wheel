@@ -137,21 +137,21 @@ public enum BrowserInspect {
     }
 
     public struct Film: Sendable {
-        public var mov: Data
+        public var movie: Data
         public var frames: UInt64
         public var millis: UInt64
     }
 
     /// The web view's own snapshots taken back to back for `seconds`, written to an H.264
-    /// QuickTime movie, each frame stamped with the time it was taken, so the movie plays at the
+    /// MP4 movie, each frame stamped with the time it was taken, so the movie plays at the
     /// real speed.
     public static func film(_ web: WKWebView, seconds: Double) async throws -> Film {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("wheel-record-\(UUID().uuidString).mov")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("wheel-record-\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: url) }
         let first = try await snapshot(web)
         let width = first.width & ~1, height = first.height & ~1
         guard width > 0, height > 0 else { throw RecordError(errorDescription: "the pane has no size") }
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
         ])
@@ -191,7 +191,7 @@ public enum BrowserInspect {
         await writer.finishWriting()
         finished = true
         guard writer.status == .completed else { throw RecordError(errorDescription: writer.error?.localizedDescription ?? "the movie file could not be finished") }
-        return Film(mov: try Data(contentsOf: url), frames: frames, millis: UInt64(total))
+        return Film(movie: try Data(contentsOf: url), frames: frames, millis: UInt64(total))
     }
 
     /// Why a request could not be served, as the daemon relays it.

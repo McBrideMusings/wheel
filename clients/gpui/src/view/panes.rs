@@ -255,12 +255,13 @@ impl Client {
         if leaf.kind == "agent" {
             controls.push(item("agent-view", agent_view_title(self.agent_views.contains(pane)), true));
         }
-        for control in [Control::Screenshot, Control::Duplicate, Control::Zoom] {
+        for control in [Control::Screenshot, Control::Record, Control::Duplicate, Control::Zoom] {
             if !offered(control) {
                 continue;
             }
             controls.push(match control {
                 Control::Screenshot => item("screenshot", "Copy Pane Image", true),
+                Control::Record => item("record", if self.recording(pane) { "Stop Recording" } else { "Record Pane" }, true),
                 Control::Duplicate => item("duplicate", "Duplicate", true),
                 _ => {
                     let (enabled, zoomed) = self.zoom_button(pane);
@@ -312,6 +313,7 @@ impl Client {
             }
             "info" => self.toggle_pane_info(&pane),
             "screenshot" => self.copy_pane_image(&pane),
+            "record" => self.toggle_recording(&pane),
             "browser:back" => self.browser_press(&pane, Press::Back),
             "browser:forward" => self.browser_press(&pane, Press::Forward),
             "browser:reload" => {
@@ -543,6 +545,8 @@ impl Client {
         for control in self.header_layout.borrow().bar(kind, level, self.pinned_control(pane)) {
             out.push(match control {
                 Control::Screenshot => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Copy pane image", enabled: true, on: false },
+                Control::Record if self.recording(pane) => HeaderButton { id: control.id(), symbol: "stop.circle.fill", label: "Stop recording and copy the movie", enabled: true, on: true },
+                Control::Record => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Record pane", enabled: true, on: false },
                 Control::Info => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Pane info", enabled: true, on: false },
                 Control::SplitRight => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Right", enabled: true, on: false },
                 Control::SplitDown => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Down", enabled: true, on: false },
@@ -587,7 +591,7 @@ impl Client {
     pub(super) fn header_buttons(&self, pane: &str, level: u8, cx: &mut Context<Self>) -> gpui::Div {
         let mut row = div().flex().items_center().gap(px(BUTTON_GAP)).flex_none();
         for button in self.header_buttons_at(pane, level) {
-            let colour = if button.on { crate::racks::ACCENT } else if !button.enabled { crate::racks::LINE_DIVIDER } else { crate::racks::PANE_CHROME_ICON };
+            let colour = if button.id == "record" && button.on { super::pane_image::recording_pulse() } else if button.on { crate::racks::ACCENT } else if !button.enabled { crate::racks::LINE_DIVIDER } else { crate::racks::PANE_CHROME_ICON };
             let icon = self.symbol(button.symbol, GLYPH, colour).unwrap_or_else(|| div().text_xs().child(button.symbol).into_any_element());
             let (pane, id, enabled) = (pane.to_owned(), button.id, button.enabled);
             row = row.child(div().id(gpui::ElementId::Name(format!("hdr-{id}-{pane}").into())).w(px(BUTTON)).h(px(BUTTON)).rounded_sm().flex().items_center().justify_center().cursor_pointer()

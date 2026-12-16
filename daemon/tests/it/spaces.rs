@@ -6742,7 +6742,7 @@ async fn a_split_with_no_side_is_placed_by_panes_placement() {
     }
 }
 
-/// `pane_inspect`: eval, dom and a selector shot go to a client that renders, and come back as the
+/// `pane_inspect`: eval, dom, a selector shot and the composite picture and movie go to a client that renders, and come back as the
 /// page's text, its error message, or a PNG on disk; an empty pane, and a browser pane with no
 /// client, are refused with their own messages.
 #[tokio::test(flavor = "multi_thread")]
@@ -6822,7 +6822,9 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
             // A picture or movie goes as bytes over HTTP; every other answer on the socket.
             let film = match (op.as_str(), arg.as_deref()) {
                 ("record", Some("2")) => Some((Some((31, 2004)), b"movie".as_slice())),
+                ("record-composite", Some("2")) => Some((Some((120, 2001)), b"layers".as_slice())),
                 ("shot", Some("h1")) => Some((None, b"\x89PNG\r\n\x1a\nheading".as_slice())),
+                ("composite", None) => Some((None, b"\x89PNG\r\n\x1a\nlayers".as_slice())),
                 _ => None,
             };
             if let Some((film, bytes)) = film {
@@ -6892,7 +6894,7 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
         "no element matches h9"
     );
 
-    let mov_path = base.join("page.mov");
+    let mov_path = base.join("page.mp4");
     assert!(matches!(
         call(&mut ws, inspect("record", Some("2"), Some(&mov_path))).await,
         ServerMsg::PaneRecorded {
@@ -6910,6 +6912,28 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
     assert!(
         refusal(call(&mut ws, inspect("record", Some("2"), None)).await).contains("needs a path")
     );
+
+    // `--composite`: the compositor's picture and movie reach the client under their own ops.
+    let layers_path = base.join("layers.png");
+    assert!(matches!(
+        call(&mut ws, inspect("composite", None, Some(&layers_path))).await,
+        ServerMsg::PaneShot { bytes: 14, .. }
+    ));
+    assert_eq!(std::fs::read(&layers_path).unwrap(), b"\x89PNG\r\n\x1a\nlayers");
+    assert!(
+        refusal(call(&mut ws, inspect("composite", None, None)).await).contains("needs a path")
+    );
+    let layers_mov = base.join("layers.mp4");
+    assert!(matches!(
+        call(&mut ws, inspect("record-composite", Some("2"), Some(&layers_mov))).await,
+        ServerMsg::PaneRecorded {
+            bytes: 6,
+            frames: 120,
+            millis: 2001,
+            ..
+        }
+    ));
+    assert_eq!(std::fs::read(&layers_mov).unwrap(), b"layers");
 }
 
 /// `pane_inspect` on a plugin pane: `observe`, `click`, `type`, `set` and `scroll` go to a client that

@@ -1401,11 +1401,13 @@ enum PaneCommand {
     /// shot: in any space, in a window or not, popped out or in the tray. A pane no window draws
     /// is drawn alone in a window nobody sees (clear, past every screen's edge, never key), at the
     /// size it last had, once its web pages have loaded and drawn a frame, so nothing on screen
-    /// changes. Exits after the file is complete; fails when no client that draws panes is
-    /// connected.
+    /// changes. A web page is pictured as a visible page at its screen's pixel density, however its
+    /// window is shown, so its animations run. Exits after the file is complete; fails when no
+    /// client that draws panes is connected.
     ///
     /// With `--selector`, a browser pane's page is cropped to the first element the CSS selector
-    /// matches; no match fails.
+    /// matches; no match fails. With `--composite`, a browser pane's page is pictured from the
+    /// layers the compositor draws on screen, without Screen Recording permission.
     Shot {
         pane: String,
         /// The PNG file to write; a relative path is taken from this shell's directory.
@@ -1421,6 +1423,10 @@ enum PaneCommand {
         /// a web or artifact page at its full height, an agent chat's whole conversation.
         #[arg(long, conflicts_with = "selector")]
         full: bool,
+        /// Picture a browser pane's page as the compositor draws it on screen (its layers at the
+        /// scale they were drawn, so a layer scaled up shows blurred), not a fresh drawing of the page.
+        #[arg(long, conflicts_with_all = ["selector", "full"])]
+        composite: bool,
     },
     /// Draw a pane in wheeld itself, with no client, write the PNG to a file and print the path
     /// written, its size in device pixels and the renderer that drew it.
@@ -1445,20 +1451,26 @@ enum PaneCommand {
         #[arg(long, value_parser = ["phone", "tablet", "desktop", "custom"])]
         profile: Option<String>,
     },
-    /// Record a browser pane to a QuickTime movie and print the absolute path, frames written and
+    /// Record a browser pane to an MP4 movie and print the absolute path, frames written and
     /// duration.
     ///
-    /// The Mac app takes the page's own snapshots for `--seconds` and writes them with
-    /// AVFoundation, so no screen-recording permission and no window focus is needed. The picture
-    /// is the page alone, without the pane's header. Fails when no client is connected, when no
-    /// window shows the pane, or when the pane is not a browser pane.
+    /// The Mac app takes the page's own snapshots for `--seconds` and writes them as H.264, so no
+    /// screen-recording permission and no window focus is needed. The picture
+    /// is the page alone, without the pane's header. While it records, the page counts as visible
+    /// at its screen's pixel density, whether or not a window shows it, so its animations run.
+    /// Fails when no client is connected, when no window has the pane open, when the pane is not a
+    /// browser pane, or when every frame came out one solid colour.
     Record {
         pane: String,
-        /// The .mov file to write; a relative path is taken from this shell's directory.
+        /// The .mp4 file to write; a relative path is taken from this shell's directory.
         out: PathBuf,
         /// How long to record, 1 to 60.
         #[arg(long)]
         seconds: u64,
+        /// Film the page as the compositor draws it on screen (its layers at the scale they were
+        /// drawn), not the page's fresh snapshots.
+        #[arg(long)]
+        composite: bool,
         /// Which client runs it: the Mac app (default) or the phone's own web view. `phone` fails
         /// with "the phone is not attached" while the app is suspended.
         #[arg(long, value_parser = ["mac", "phone"])]
@@ -1738,12 +1750,20 @@ enum AgentCommand {
     },
     /// Fork an agent's conversation through its first `turns` turns into a new agent pane split
     /// right of the agent's own, and print the new pane and agent. A turn is one prompt and what
-    /// the agent did after it. The agent's own conversation is untouched. Claude Code and Codex
-    /// fork; Pi fails.
+    /// the agent did after it. The agent's own conversation is untouched.
     Fork {
         /// An agent pane's id or its agent name.
         agent: String,
         /// How many turns, counted from the start of the conversation, the fork keeps.
+        turns: u32,
+    },
+    /// Rewind an agent to the end of its first `turns` turns: it moves into a copy of its
+    /// conversation cut there, the conversation it leaves stays in the harness's store, and the
+    /// copy's id is printed. Fails while a turn runs or a message is queued.
+    Rewind {
+        /// An agent pane's id or its agent name.
+        agent: String,
+        /// How many turns, counted from the start of the conversation, the agent keeps.
         turns: u32,
     },
     /// Print how full an agent's context window is: tokens used out of the window and the percent,
@@ -4418,25 +4438,14 @@ async fn agent_history(conn: &mut Conn, agent: String, id: String) -> Result<(),
     Ok(())
 }
 
-/// Put an agent in a fresh conversation, or back in the past one `load` names, and print the
-/// agent's id for it.
+/// Move an agent into another conversation (`msg` builds the request from its `req`) and print
+/// the agent's id for it.
 async fn agent_switch(
     conn: &mut Conn,
-    agent: String,
-    load: Option<String>,
+    msg: impl FnOnce(u64) -> ClientMsg,
 ) -> Result<(), Fail> {
     let req = conn.req();
-    let msg = match load {
-        Some(id) => ClientMsg::AgentConversationResume {
-            req: Some(req),
-            agent,
-            id,
-        },
-        None => ClientMsg::AgentConversationNew {
-            req: Some(req),
-            agent,
-        },
-    };
+    let msg = msg(req);
     // A real agent takes up to a minute to load a conversation and replay it.
     let reply = conn.call_within(msg, req, Duration::from_secs(120)).await?;
     let ServerMsg::Conversation { id, .. } = reply else {
@@ -7719,11 +7728,20 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             selector,
             on,
             full,
+            composite,
         } => {
             let path = std::path::absolute(&out).map_err(other)?;
             let req = conn.req();
             let path = path.to_string_lossy().into_owned();
             let msg = match selector {
+                None if composite => ClientMsg::PaneInspect {
+                    req: Some(req),
+                    pane,
+                    action: "composite".into(),
+                    arg: None,
+                    path: Some(path),
+                    on,
+                },
                 Some(selector) => ClientMsg::PaneInspect {
                     req: Some(req),
                     pane,
@@ -7777,13 +7795,14 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             out,
             seconds,
             on,
+            composite,
         } => {
             let path = std::path::absolute(&out).map_err(other)?;
             let req = conn.req();
             let msg = ClientMsg::PaneInspect {
                 req: Some(req),
                 pane,
-                action: "record".into(),
+                action: if composite { "record-composite" } else { "record" }.into(),
                 arg: Some(seconds.to_string()),
                 path: Some(path.to_string_lossy().into_owned()),
                 on,
@@ -8068,10 +8087,13 @@ async fn run() -> ExitCode {
                 agent_history(&mut conn, agent, id).await
             }
             Command::Agent(AgentCommand::New { agent }) => {
-                agent_switch(&mut conn, agent, None).await
+                agent_switch(&mut conn, |req| ClientMsg::AgentConversationNew { req: Some(req), agent }).await
             }
             Command::Agent(AgentCommand::Resume { agent, id }) => {
-                agent_switch(&mut conn, agent, Some(id)).await
+                agent_switch(&mut conn, |req| ClientMsg::AgentConversationResume { req: Some(req), agent, id }).await
+            }
+            Command::Agent(AgentCommand::Rewind { agent, turns }) => {
+                agent_switch(&mut conn, |req| ClientMsg::AgentRewind { req: Some(req), agent, turns }).await
             }
             Command::Agent(AgentCommand::Fork { agent, turns }) => {
                 let req = conn.req();

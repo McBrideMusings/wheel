@@ -59,6 +59,7 @@ pub fn fixed() -> Vec<Action> {
         action("pop-out-pane", "Pop Out Pane", None),
         action("background-pane", "Background Pane", None),
         action("copy-pane-image", "Copy Pane Image", None),
+        action("record-pane", "Record Pane", None),
         action("pane-info", "Pane Info", None),
         action("browser-back", "Browser Back", None),
         action("browser-forward", "Browser Forward", None),
@@ -108,7 +109,7 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
     vec![
         ("Panes", ["split-right", "split-down", "close-pane", "focus-previous", "focus-next", "focus-left", "focus-right", "focus-up", "focus-down",
             "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane", "duplicate-pane", "pop-out-pane", "background-pane",
-            "copy-pane-image", "pane-info"].map(String::from).to_vec()),
+            "copy-pane-image", "record-pane", "pane-info"].map(String::from).to_vec()),
         ("Browser", ["browser-back", "browser-forward", "browser-reload", "browser-home"].map(String::from).to_vec()),
         ("Spaces", spaces),
         ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
@@ -146,6 +147,7 @@ pub fn header_actions(control: crate::pane_header::Control) -> &'static [&'stati
         Control::Background => &["background-pane"],
         Control::Zoom => &["zoom-pane"],
         Control::Screenshot => &["copy-pane-image"],
+        Control::Record => &["record-pane"],
         Control::Close => &["close-pane"],
     }
 }

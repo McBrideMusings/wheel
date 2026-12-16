@@ -235,6 +235,7 @@ pub struct LocalTime {
     /// 0 for January.
     pub month: usize,
     pub mday: u32,
+    pub year: i32,
 }
 
 /// "7:00 PM".
@@ -250,7 +251,7 @@ pub fn local_time(unix: i64) -> LocalTime {
         libc::localtime_r(&t, &mut tm);
     }
     const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    LocalTime { hour: tm.tm_hour as u32, minute: tm.tm_min as u32, weekday: DAYS[(tm.tm_wday.clamp(0, 6)) as usize], day_number: (unix + tm.tm_gmtoff).div_euclid(86_400), month: tm.tm_mon.clamp(0, 11) as usize, mday: tm.tm_mday as u32 }
+    LocalTime { hour: tm.tm_hour as u32, minute: tm.tm_min as u32, weekday: DAYS[(tm.tm_wday.clamp(0, 6)) as usize], day_number: (unix + tm.tm_gmtoff).div_euclid(86_400), month: tm.tm_mon.clamp(0, 11) as usize, mday: tm.tm_mday as u32, year: tm.tm_year + 1900 }
 }
 
 /// An RFC 3339 time (`2026-10-17T20:00:00Z`, `…T20:00:00.5+02:00`) as seconds since the Unix epoch.

@@ -146,3 +146,11 @@ extern "C" fn release_private() {
     // `- (void)releaseGlobally` takes no arguments (objc2-app-kit leaves it out).
     unsafe { msg_send![board, releaseGlobally] }
 }
+
+/// Replace the general pasteboard's contents with the file at `path`, as Finder's Copy does.
+pub fn set_file(path: &std::path::Path) -> bool {
+    let url = objc2_foundation::NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    board.writeObjects(&NSArray::from_retained_slice(&[ProtocolObject::from_retained(url)]))
+}

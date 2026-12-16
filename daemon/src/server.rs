@@ -23,7 +23,7 @@ use crate::perms::Perms;
 use crate::pty::Term;
 use crate::render::Side;
 use crate::resume::Harness;
-use crate::agent::{Restart, Agent, AgentAttachment, AgentConfig};
+use crate::agent::{SwitchTo, Restart, Agent, AgentAttachment, AgentConfig};
 use crate::shell::{Control, Launch, Seat};
 use crate::spaces::{Spaces, StartOptions};
 
@@ -2216,7 +2216,7 @@ async fn handle(
                     .resolve_agent(&agent)
                     .is_ok_and(|a| a.agent.harness() != crate::resume::Harness::Claude)
             {
-                spawn_switch(state, out, req, agent, None, peer);
+                spawn_switch(state, out, req, agent, SwitchTo::New, peer);
                 return None;
             }
             match state.resolve_agent(&agent).and_then(|a| {
@@ -2494,7 +2494,7 @@ async fn handle(
             None
         }
         ClientMsg::AgentConversationNew { req, agent } => {
-            spawn_switch(state, out, req, agent, None, peer);
+            spawn_switch(state, out, req, agent, SwitchTo::New, peer);
             None
         }
         // On a task of its own, like `pane_start`: the fork's agent takes a while to come up.
@@ -2521,7 +2521,11 @@ async fn handle(
             None
         }
         ClientMsg::AgentConversationResume { req, agent, id } => {
-            spawn_switch(state, out, req, agent, Some(id), peer);
+            spawn_switch(state, out, req, agent, SwitchTo::Resume(id), peer);
+            None
+        }
+        ClientMsg::AgentRewind { req, agent, turns } => {
+            spawn_switch(state, out, req, agent, SwitchTo::Rewind(turns as usize), peer);
             None
         }
         ClientMsg::PermAnswer { req, id, choice } => {
@@ -3160,8 +3164,9 @@ async fn handle(
                         return;
                     }
                 };
-                if action == "record" {
-                    let reply = match record_request(&state, &pane, arg, path.clone(), side).await {
+                if action == "record" || action == "record-composite" {
+                    let composite = action == "record-composite";
+                    let reply = match record_request(&state, &pane, arg, path.clone(), side, composite).await {
                         Ok((recorded_path, rec)) => req.map(|req| ServerMsg::PaneRecorded {
                             req,
                             pane,
@@ -3892,7 +3897,7 @@ fn spawn_switch(
     out: &mpsc::Sender<ServerMsg>,
     req: Option<u64>,
     agent: String,
-    load: Option<String>,
+    load: SwitchTo,
     peer: SocketAddr,
 ) {
     let (state, out) = (state.clone(), out.clone());
@@ -3900,9 +3905,9 @@ fn spawn_switch(
         let switched = match state.resolve_agent(&agent) {
             Ok(found) => {
                 // Two agents writing one transcript would fork it.
-                let claimed = match load.as_deref() {
-                    Some(id) => state.claim_conversation(id, &found.agent).map(|()| id),
-                    None => Ok(""),
+                let claimed = match &load {
+                    SwitchTo::Resume(id) => state.claim_conversation(id, &found.agent).map(|()| id.as_str()),
+                    _ => Ok(""),
                 };
                 match claimed {
                     Ok(id) => {
@@ -3921,11 +3926,11 @@ fn spawn_switch(
         };
         let reply = match switched {
             Ok(id) => {
-                tracing::info!(%peer, %agent, conversation = %id, resumed = load.is_some(), "agent conversation changed");
+                tracing::info!(%peer, %agent, conversation = %id, resumed = matches!(load, SwitchTo::Resume(_)), "agent conversation changed");
                 req.map(|req| ServerMsg::Conversation { req, agent, id })
             }
             Err(message) => {
-                tracing::warn!(%peer, %agent, resumed = load.is_some(), %message, "agent conversation change failed");
+                tracing::warn!(%peer, %agent, resumed = matches!(load, SwitchTo::Resume(_)), %message, "agent conversation change failed");
                 Some(failed(req, message))
             }
         };
@@ -3980,13 +3985,14 @@ async fn record_request(
     arg: Option<String>,
     path: Option<String>,
     side: crate::render::Side,
+    composite: bool,
 ) -> Result<(String, crate::render::Recording), String> {
     let path = path.ok_or("record needs a path")?;
     let seconds = arg
         .as_deref()
         .and_then(|a| a.trim().parse::<u64>().ok())
         .ok_or("record needs a whole number of seconds")?;
-    let recording = state.pane_record(pane, seconds, &path, side).await?;
+    let recording = state.pane_record(pane, seconds, &path, side, composite).await?;
     Ok((path, recording))
 }
 

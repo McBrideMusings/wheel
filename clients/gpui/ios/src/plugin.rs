@@ -234,7 +234,7 @@ impl PluginClient for Phone {
                             }
                         }
                     }
-                    Effect::Copy(_) | Effect::CopyImage(_) => {}
+                    Effect::Copy(_) | Effect::CopyImage(_) | Effect::Reveal(_) => {}
                 }
             }
         }

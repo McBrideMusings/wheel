@@ -139,6 +139,18 @@ pub struct AgentAttachment {
     pub rx: broadcast::Receiver<StampedEvent>,
 }
 
+/// Where a conversation switch puts the agent.
+#[derive(Clone, Debug)]
+pub enum SwitchTo {
+    /// A fresh conversation.
+    New,
+    /// A past conversation of the agent's store, by id.
+    Resume(String),
+    /// A copy of the agent's own conversation cut to its first `n` turns; the original stays in
+    /// the store.
+    Rewind(usize),
+}
+
 enum Cmd {
     Prompt {
         turn: u64,
@@ -180,7 +192,7 @@ enum Cmd {
     /// Put the agent in another conversation: a fresh one, or the past one `load` names. Only
     /// read between turns, so the conversation never changes under a running prompt.
     Switch {
-        load: Option<String>,
+        load: SwitchTo,
         reply: oneshot::Sender<Result<String, String>>,
     },
 }
@@ -1115,7 +1127,7 @@ impl Agent {
     /// Put the agent in a fresh conversation, or in the past one `load` names, and return the
     /// agent's id for it. The transcript becomes that conversation's and every attached client is
     /// sent it; a load the agent refuses leaves the agent where it was.
-    pub async fn switch_conversation(&self, load: Option<String>) -> Result<String, String> {
+    pub async fn switch_conversation(&self, load: SwitchTo) -> Result<String, String> {
         let (reply, answer) = oneshot::channel();
         let switching = {
             // The runner reads commands only between turns, and reads nothing at all while its
@@ -2442,11 +2454,39 @@ impl Agent {
     async fn switch(
         &self,
         config: &AgentConfig,
-        load: Option<String>,
+        load: SwitchTo,
     ) -> Result<(DriverHandle, String), String> {
         let (conversation, history) = match load {
-            None => (Conversation::New(claude::new_conversation_id()), None),
-            Some(id) if config.agent == Harness::Claude => {
+            SwitchTo::New => (Conversation::New(claude::new_conversation_id()), None),
+            SwitchTo::Rewind(turns) => {
+                if turns == 0 {
+                    return Err("a rewind keeps at least one turn".into());
+                }
+                let from = self
+                    .conversation_id()
+                    .ok_or_else(|| format!("agent {} has no conversation to rewind yet", self.name))?;
+                // Claude Code writes the copy's transcript with its first message, so its history
+                // is the source's cut to the turns kept; the others hand theirs over when ready.
+                let history = if config.agent == Harness::Claude {
+                    let home = claude::store(config.home.as_deref());
+                    let (cwd, source) = (config.cwd.clone(), from.clone());
+                    let history = tokio::task::spawn_blocking(move || {
+                        home.and_then(|home| claude::history(&home, &cwd, &source))
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map(|mut h| {
+                        h.turns.truncate(turns);
+                        h
+                    })
+                    .ok_or_else(|| format!("the agent keeps no conversation {from} to rewind"))?;
+                    Some(history)
+                } else {
+                    None
+                };
+                (Conversation::Fork { from, turns, id: claude::new_conversation_id() }, history)
+            }
+            SwitchTo::Resume(id) if config.agent == Harness::Claude => {
                 let home = claude::store(config.home.as_deref());
                 let (cwd, wanted) = (config.cwd.clone(), id.clone());
                 let history = tokio::task::spawn_blocking(move || {
@@ -2463,7 +2503,7 @@ impl Agent {
                 (Conversation::Resume(id), Some(history))
             }
             // The agent hands over the history when it opens the conversation, or refuses.
-            Some(id) => (Conversation::Resume(id), None),
+            SwitchTo::Resume(id) => (Conversation::Resume(id), None),
         };
         let started = tokio::time::Instant::now();
         // Codex permissions belong to chats: new chats inherit configuration and resumed chats
@@ -2480,9 +2520,13 @@ impl Agent {
             e.to_string()
         })?;
         let load_ms = started.elapsed().as_millis() as u64;
-        let id = ready
-            .conversation
-            .unwrap_or_else(|| conversation.id().to_string());
+        // A Claude Code fork is written under the id it was told; the others report their own.
+        let id = match (&ready.conversation, &conversation) {
+            (Some(id), _) => id.clone(),
+            (None, Conversation::Fork { id, .. }) if config.agent == Harness::Claude => id.clone(),
+            (None, Conversation::Fork { .. }) => return Err("the agent did not name the conversation it forked".into()),
+            (None, other) => other.id().to_string(),
+        };
         let options = ready.options;
         let reported = ready.context;
         let history = history.or(ready.history);

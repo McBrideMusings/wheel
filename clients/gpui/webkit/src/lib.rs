@@ -46,11 +46,27 @@ pub fn date(ms: u64) -> String {
 
 /// What a recording made: the movie's bytes, its frame count and its length.
 pub struct Film {
-    pub mov: Vec<u8>,
+    pub movie: Vec<u8>,
     pub frames: u64,
     pub millis: u64,
 }
 
-/// Records a web view for some seconds (the `record` inspect op). The Mac passes its AVFoundation
-/// recorder to `Pages::new`; the phone has none.
-pub type Recorder = fn(&WKWebView, f64, Box<dyn FnOnce(Result<Film, String>)>);
+/// Kept while a page is pictured; dropping it ends the hold `Capture::hold` made.
+pub type Hold = Box<dyn std::any::Any>;
+/// Called once with a recorded movie or the reason there is none.
+pub type Filmed = Box<dyn FnOnce(Result<Film, String>)>;
+/// Called once the page is visible, with the `Hold` that keeps it so.
+pub type Holding = Box<dyn FnOnce(Hold)>;
+
+/// What the Mac adds to `Pages` to picture a page; the phone has none.
+#[derive(Clone, Copy)]
+pub struct Capture {
+    /// Films a web view for some seconds (the `record` inspect op), or with `true` its composited
+    /// layers (`record-composite`), into an H.264 movie.
+    pub record: fn(&WKWebView, f64, bool, Filmed),
+    /// The web view's layers as the compositor draws them now, as a PNG (the `composite` inspect op).
+    pub composite: fn(&WKWebView) -> Result<Vec<u8>, String>,
+    /// Makes the page visible, at its screen's pixel density, however its window is shown, and calls
+    /// back once WebKit has told the page; the page stays visible until the `Hold` drops.
+    pub hold: fn(&WKWebView, Holding),
+}

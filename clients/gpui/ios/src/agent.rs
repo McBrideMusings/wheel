@@ -530,6 +530,23 @@ impl Phone {
         let mut actions = div().flex().items_center().gap(px(6.)).child(reply_action(format!("copy-{agent}-{ix}"), "doc.on.doc", "Copy this reply", &self.symbols, crate::symbols::symbol, copy));
         let harness = self.remotes.get(server).and_then(|r| r.layout.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(agent.as_str())).and_then(|l| l.harness.clone()));
         let can = self.remotes.get(server).and_then(|r| r.offer.as_ref()).is_some_and(|o| o.has("agent_fork")) && conversations::can_fork(harness.as_deref());
+        let rewinds = can && self.remotes.get(server).and_then(|r| r.offer.as_ref()).is_some_and(|o| o.has("agent_rewind"));
+        if let Some(turns) = chat.transcript.rewind_turns(ix, rewinds) {
+            let rewind: Press = Rc::new({
+                let (weak, agent) = (weak.clone(), agent.clone());
+                move |_, cx| {
+                    let agent = agent.clone();
+                    let _ = weak.update(cx, |this, _| {
+                        log::info!("wheel-ios: rewind {agent} at row {ix}, turn {turns}");
+                        let req = this.req();
+                        if let Some(remote) = this.remotes.get(server) {
+                            remote.send(&ClientMsg::AgentRewind { req: Some(req), agent, turns });
+                        }
+                    });
+                }
+            });
+            actions = actions.child(reply_action(format!("rewind-{}-{ix}", chat.agent), "arrow.uturn.backward", "Rewind the conversation to the end of this turn; the later turns stay in Conversations", &self.symbols, crate::symbols::symbol, rewind));
+        }
         if let Some(turns) = chat.transcript.fork_turns(ix, can) {
             let fork: Press = Rc::new(move |_, cx| {
                 let agent = agent.clone();

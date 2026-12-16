@@ -128,12 +128,13 @@ struct PaneGridView: View {
     let node: ViewNode
     let tree: ViewTree
     var body: some View {
-        Grid(alignment: gridAlignment(node.string("alignment")), horizontalSpacing: node.number("horizontalSpacing").map { CGFloat($0) },
+        Grid(alignment: paneAlignment(node.string("alignment")), horizontalSpacing: node.number("horizontalSpacing").map { CGFloat($0) },
              verticalSpacing: node.number("verticalSpacing").map { CGFloat($0) }) { kids(node, tree) }
     }
 }
 
-private func gridAlignment(_ name: String?) -> Alignment {
+/// The alignment a name asks for, the same for `frame`, Grid and ZStack; `leading` when absent or unknown.
+func paneAlignment(_ name: String?) -> Alignment {
     switch name {
     case "center": .center
     case "trailing": .trailing
@@ -153,7 +154,7 @@ struct PaneZStackView: View {
     let node: ViewNode
     let tree: ViewTree
     var body: some View {
-        ZStack(alignment: gridAlignment(node.string("alignment") ?? "center")) { kids(node, tree) }
+        ZStack(alignment: paneAlignment(node.string("alignment") ?? "center")) { kids(node, tree) }
     }
 }
 

@@ -27,7 +27,7 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
+    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "contextMenu", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
     "gesture", "help", "highPriorityGesture", "hoverEffect", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
     "onKeyPress", "onTapGesture", "opacity",
     "overlay", "padding", "pointerStyle", "resizable", "scaledToFill", "scaledToFit", "simultaneousGesture", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
@@ -584,8 +584,9 @@ impl<C: PluginClient> Draw<'_, C> {
         let l = if horizontal { greedy(l.flex_row().items_center(), outer) } else { tall(greedy(l.flex_col().items_start(), outer), outer) };
         let l = l.id(el_id(self.pane, &n.id, "list")).track_scroll(&handle);
         let mut l = if horizontal { l.overflow_x_scroll() } else { l.overflow_y_scroll() };
+        // A scrolling row proposes no width, as SwiftUI's horizontal ScrollView: each part keeps its own and the row scrolls.
         for k in self.kids(parts) {
-            l = l.child(self.node(k, Env { in_row: horizontal, ..inner }, cx));
+            l = l.child(div().flex().flex_none().child(self.node(k, Env { in_row: horizontal, ..inner }, cx)));
         }
         // The next draw scrolls only when `scrollTo` changes, and keeps what the person scrolled.
         self.host.scrolled.borrow_mut().insert(n.id.clone(), (handle, target));
@@ -736,7 +737,16 @@ impl<C: PluginClient> Draw<'_, C> {
             },
             "fontWeight" => wrap().font_weight(weight(arg.as_str())).child(el).into_any_element(),
             "foregroundStyle" => match color(arg) { Some(c) => wrap().text_color(rgba(c)).child(el).into_any_element(), None => return Err(el) },
-            "background" => match color(arg) { Some(c) => wrap().bg(rgba(c)).child(el).into_any_element(), None => return Err(el) },
+            "background" => match color(arg) {
+                Some(c) => {
+                    let mut d = wrap().bg(rgba(c));
+                    if let Some([tl, tr, bl, br]) = rounding_after(n.modifiers().skip(i + 1)) {
+                        d = d.rounded_tl(px(tl)).rounded_tr(px(tr)).rounded_bl(px(bl)).rounded_br(px(br));
+                    }
+                    d.child(el).into_any_element()
+                }
+                None => return Err(el),
+            },
             "tint" => match color(arg) { Some(_) => el, None => return Err(el) },
             "textFieldStyle" => match arg.as_str() { Some("automatic" | "plain" | "roundedBorder") => el, _ => return Err(el) },
             "padding" => match padding(arg) {
@@ -808,6 +818,18 @@ impl<C: PluginClient> Draw<'_, C> {
                 Some(count) => self.tap(n, i, count, tap_counts(n), format!("modifiers.{i}.onTapGesture.action"), false, wrap(), el, cx),
                 None => return Err(el),
             },
+            // The page's own right-click menu (GPUI's Mac window sends a control-click as a right click). The innermost view with one wins.
+            "contextMenu" if arg.is_array() => {
+                let (pane, id) = (self.pane.to_owned(), n.id.clone());
+                wrap().relative().id(el_id(self.pane, &n.id, &format!("menu{i}"))).child(el)
+                    .child(recorded(self.pane, &format!("{}#menu{i}", n.id), self.controls))
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        if this.plugin_context_menu(&pane, &id, i, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .into_any_element()
+            }
             // SwiftUI's three ways to attach a gesture. A control inside keeps its own press and drag under `gesture`,
             // as SwiftUI's child gesture wins there; the other two take the press as well.
             "gesture" | "simultaneousGesture" | "highPriorityGesture" => match gesture_of(arg) {
@@ -884,7 +906,13 @@ impl<C: PluginClient> Draw<'_, C> {
                 wrap().id(el_id(self.pane, &n.id, &format!("ptr{i}"))).cursor(style).child(el).into_any_element()
             }
             // What SwiftUI applies to text inside that this slice draws as it is; none marks.
-            "monospacedDigit" | "truncationMode" | "multilineTextAlignment" | "textCase" | "textSelection" | "tracking" | "layoutPriority" | "animation" => el,
+            "multilineTextAlignment" => match arg.as_str() {
+                Some("leading") => wrap().text_left().child(el).into_any_element(),
+                Some("center") => wrap().text_center().child(el).into_any_element(),
+                Some("trailing") => wrap().text_right().child(el).into_any_element(),
+                _ => return Err(el),
+            },
+            "monospacedDigit" | "truncationMode" | "textCase" | "textSelection" | "tracking" | "layoutPriority" | "animation" => el,
             _ => return Err(el),
         })
     }
@@ -1408,6 +1436,14 @@ fn font_of(arg: &Json) -> Option<(f32, f32)> {
 fn corner_radii(arg: &Json) -> Option<[f32; 4]> {
     let r = ["topLeadingRadius", "topTrailingRadius", "bottomLeadingRadius", "bottomTrailingRadius"].map(|k| arg.get(k).and_then(Json::as_f64));
     r.iter().any(Option::is_some).then(|| r.map(|v| v.unwrap_or(0.) as f32))
+}
+
+/// The corners a later `clipShape` of the same bounds gives a background. GPUI clips to a rectangle only, so
+/// the background has to round itself.
+fn rounding_after<'a>(rest: impl Iterator<Item = &'a Map<String, Json>>) -> Option<[f32; 4]> {
+    rest.take_while(|m| !["padding", "frame", "containerRelativeFrame", "background"].iter().any(|k| m.contains_key(*k)))
+        .find_map(|m| m.get("clipShape"))
+        .and_then(|c| c.get("cornerRadius").and_then(Json::as_f64).map(|r| [r as f32; 4]).or_else(|| corner_radii(c)))
 }
 
 /// Where a frame puts its content along an axis.
@@ -2198,5 +2234,22 @@ impl LazyList {
             self.state.remeasure_items(0..self.ids.len());
         }
         written
+    }
+}
+
+#[cfg(test)]
+mod rounding_tests {
+    use super::*;
+
+    fn rounding(list: serde_json::Value) -> Option<[f32; 4]> {
+        rounding_after(list.as_array().unwrap().iter().map(|m| m.as_object().unwrap()))
+    }
+
+    #[test]
+    fn a_background_takes_the_corners_of_a_clip_with_the_same_bounds() {
+        assert_eq!(rounding(serde_json::json!([{"clipShape": {"cornerRadius": 16}}])), Some([16.; 4]));
+        assert_eq!(rounding(serde_json::json!([{"foregroundStyle": "black"}, {"clipShape": {"topLeadingRadius": 4}}])), Some([4., 0., 0., 0.]));
+        assert_eq!(rounding(serde_json::json!([{"padding": 8}, {"clipShape": {"cornerRadius": 16}}])), None);
+        assert_eq!(rounding(serde_json::json!([])), None);
     }
 }

@@ -137,6 +137,19 @@ def browser_page(name, title):
 <script>console.log('hello from {name}'); console.warn('careful from {name}');</script></html>'''
 
 
+# An orange box that slides 300 px a second on #2d2936, and what the page saw: its visibility and
+# pixel density at each change, and how many animation frames it ran.
+MOVING_PAGE = '''<!doctype html><html><meta charset="utf-8"><title>Fixture moving page</title>
+<style>body{margin:0;background:#2d2936}#box{position:absolute;top:20px;left:0;width:60px;height:60px;background:#ff8000;animation:slide 1s linear infinite}@keyframes slide{from{left:0}to{left:300px}}</style>
+<div id="box"></div>
+<script>window.seen={frames:0,states:[document.visibilityState+' '+devicePixelRatio]};
+document.addEventListener('visibilitychange',function(){seen.states.push(document.visibilityState+' '+devicePixelRatio)});
+(function frame(){seen.frames++;requestAnimationFrame(frame)})();</script></html>'''
+
+# The moving page's background alone: a movie of it is one solid colour.
+STILL_PAGE = '''<!doctype html><html><meta charset="utf-8"><title>Fixture still page</title><style>html,body{margin:0;height:100%;background:#2d2936}</style></html>'''
+
+
 @contextlib.contextmanager
 def fixture():
     """Yield (env, info). `env` carries WHEEL_URL, WHEEL_TOKEN_FILE and WHEEL_CLIENT_SPACE."""
@@ -156,6 +169,8 @@ def fixture():
         pages.mkdir()
         (pages / 'one.html').write_text(browser_page('one', 'Fixture page one'))
         (pages / 'two.html').write_text(browser_page('two', 'Fixture page two'))
+        (pages / 'moving.html').write_text(MOVING_PAGE)
+        (pages / 'still.html').write_text(STILL_PAGE)
         (project / 'wheel.toml').write_text(f'[artifacts.fixture-html]\npath="html"\n\n[artifacts.fixture-page]\npath="html"\n' + TITLE_PROJECT)
         # A repository on a long branch, so the agent footer has a second item: the check's wide pane fits the
         # directory and the branch whole, and its 335 pt pane keeps the directory and cuts the branch to "…".

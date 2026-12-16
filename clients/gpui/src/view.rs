@@ -481,6 +481,8 @@ pub struct Client {
     embed_slots: HashMap<String, (wheel_gpui_core::native::Embedded, Option<Placement>)>,
     /// Text a previewed pane's Button copied, put on the pasteboard by the next draw or press.
     plugin_copied: Vec<plugin::Copied>,
+    /// Urls of files a previewed pane's `reveal` action asked to show in Finder, taken by the next frame.
+    plugin_revealed: Vec<String>,
     /// The `wheel.servers` value its readers here were last given.
     servers_served: Option<serde_json::Value>,
     /// The context menus and pop-up menus previewed plugin panes open, and what each item does.
@@ -718,7 +720,7 @@ impl Client {
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
-            browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
+            browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
@@ -1828,9 +1830,9 @@ impl Client {
                     self.send(&ClientMsg::Inspected { id, text });
                 }
             }
-            Frame::Answer(Answer::Recorded { id, mov, frames, millis }) => {
+            Frame::Answer(Answer::Recorded { id, movie, frames, millis }) => {
                 if self.link == Link::Up {
-                    self.out.put_render(id, Some((frames, millis)), mov);
+                    self.out.put_render(id, Some((frames, millis)), movie);
                 }
             }
             Frame::Answer(Answer::Refused { id, message }) => {
@@ -3494,6 +3496,9 @@ impl Render for Client {
         if std::mem::take(&mut self.files.opened.resume) {
             self.copies_reconnected(cx);
         }
+        for url in std::mem::take(&mut self.plugin_revealed) {
+            self.reveal_plugin_file(&url, cx);
+        }
         self.tick_pane_image(window, cx);
         if matches!(self.link, Link::Incompatible { .. }) {
             root = root.child(div().absolute().left_0().top(px(HEADER)).w(px(w)).h(px(h - HEADER)).flex().justify_center().items_center()
@@ -3740,9 +3745,10 @@ impl Client {
         let own = plan.iter().find(|d| !matches!(d, chat_lines::Draw::Edits(_))).copied();
         let item = match own { Some(chat_lines::Draw::Item(k)) => Some(k), _ => None };
         let el = if own.is_none() { div() } else if let Some(k) = item { self.line_ctx(agent, cx).work_el(t, ix, k, &mut texts) } else { match &row.kind {
-            Kind::User { text, queued } => div().flex().flex_col().items_end().pb_1()
+            Kind::User { text, queued } => div().flex().flex_col().items_end().pb_1().group(format!("sent-{key}-{ix}"))
                 .when(*queued, |d| d.child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued")))
                 .child(user_bubble(self.user_content(agent, text, &mut texts, cx)))
+                .children(row.started.filter(|_| !*queued).map(|at| sent_line(at, format!("sent-{key}-{ix}"))))
                 .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, *queued, false, queue, &self.controls, cx))),
             // Drawn as a queued message is, with the same line under it less Edit.
             Kind::Reload { text } => div().flex().flex_col().items_end().pb_1()
@@ -3765,21 +3771,23 @@ impl Client {
                 if !live {
                     return col.w_full().pb_1();
                 }
-                // Copy and, when the turn can fork, fork (RowView.swift's `actions`): on a
-                // line of their own under the last reply of a finished turn, over the top right
-                // corner of an earlier one while the pointer is on it, so the parts of a turn stay close.
+                // Only the last reply of a finished turn has buttons (copy, and fork when the turn can): on a
+                // line of their own under it that keeps its height, drawn while the pointer is on the reply.
+                // A reply in the middle of a turn has none; its right-click menu still copies it.
                 let line = self.columns.get(agent).is_some_and(|c| c.reply_ends.binary_search(&ix).is_ok());
+                if !line {
+                    return col.w_full().pb_1();
+                }
+                let group: gpui::SharedString = format!("reply-{agent}-{ix}").into();
                 let mut actions = div().flex().items_center().gap(px(6.)).child(self.copy_button(agent, ix, cx));
                 if t.fork_turns(ix, self.can_fork(agent)).is_some() {
                     actions = actions.child(self.fork_button(agent, ix, cx));
                 }
-                if line {
-                    col.child(actions)
-                } else {
-                    let group: gpui::SharedString = format!("reply-{agent}-{ix}").into();
-                    col.relative().group(group.clone())
-                        .child(actions.absolute().top(px(-2.)).right_0().invisible().group_hover(group, |s| s.visible()))
+                if t.rewind_turns(ix, self.can_fork(agent) && self.server_has("agent_rewind")).is_some() {
+                    actions = actions.child(self.rewind_button(agent, ix, cx));
                 }
+                let actions = actions.children(row.started.map(|at| div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(crate::conversations::sent(at, crate::transcript::now_secs()))));
+                col.group(group.clone()).child(actions.invisible().group_hover(group, |s| s.visible()))
             }
             Kind::Thought(_) => self.line_ctx(agent, cx).thought_el(t, ix, &mut texts),
             Kind::Tool { .. } => self.line_ctx(agent, cx).tool_line(t, ix, &mut texts),
@@ -3822,6 +3830,14 @@ impl Client {
         };
         el.w_full().pb_1()
     }
+}
+
+/// When a message was sent, under it and shown while the pointer is on the row `group`; it keeps its
+/// height hidden so the rows below do not move.
+fn sent_line(at: f64, group: String) -> gpui::Div {
+    div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).pt_0p5().invisible()
+        .group_hover(gpui::SharedString::from(group), |s| s.visible())
+        .child(crate::conversations::sent(at, crate::transcript::now_secs()))
 }
 
 /// What an agent's status line draws: the footer items that fit and whether "…" follows them,

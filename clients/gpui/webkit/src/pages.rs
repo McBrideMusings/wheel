@@ -8,7 +8,7 @@
 //! connection (the phone's) loads a page on wheeld's machine's loopback through it, under
 //! `wheel-loopback` (ADR-0005), and shows and reports it by the address that machine has.
 use crate::{
-    Film, Recorder, cookie_jar, main_thread,
+    Capture, Film, Hold, cookie_jar, main_thread,
     page_scheme::PageScheme,
     platform::{self, GpuWatch, Image, Slot, WKWebView},
 };
@@ -144,8 +144,8 @@ pub struct Pages {
     /// The panes whose snapshot has not answered yet.
     waiting: RefCell<BTreeSet<String>>,
     gpu: GpuWatch,
-    /// What `inspect` runs for "record"; None where nothing records a page (the phone).
-    recorder: Option<Recorder>,
+    /// What pictures a page: `record`, `composite` and the visibility hold; None on the phone.
+    capture: Option<Capture>,
     /// The windows pages opened with `window.open`, and the id the next one gets.
     #[cfg(target_os = "macos")]
     popups: RefCell<Vec<Popup>>,
@@ -366,9 +366,14 @@ const NEXT_FRAME: &str = "await new Promise(done => { requestAnimationFrame(() =
 pub fn snapshot_image(view: &WKWebView, configuration: Option<&WKSnapshotConfiguration>, done: impl FnOnce(Result<Retained<Image>, String>) + 'static) {
     let view_after = view.retain();
     let configuration = configuration.map(|c| c.retain());
-    let snap = once(move |()| snapshot_now(&view_after, configuration.as_deref(), done));
-    // A page whose script fails, or that runs none, is snapshot as it is.
-    let block = RcBlock::new(move |_: *mut AnyObject, _: *mut NSError| snap(()));
+    after_next_frame(view, move || snapshot_now(&view_after, configuration.as_deref(), done));
+}
+
+/// Run `then` once the page has drawn its next animation frame (`NEXT_FRAME`); a page whose script
+/// fails, or that runs none, goes on as it is.
+fn after_next_frame(view: &WKWebView, then: impl FnOnce() + 'static) {
+    let then = once(move |()| then());
+    let block = RcBlock::new(move |_: *mut AnyObject, _: *mut NSError| then(()));
     let world = unsafe { WKContentWorld::defaultClientWorld(main_thread()) };
     unsafe { view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&NSString::from_str(NEXT_FRAME), None, None, &world, Some(&block)) };
 }
@@ -412,7 +417,7 @@ pub fn shot_page(view: &WKWebView, full: bool, done: impl FnOnce(Result<Vec<u8>,
 }
 
 impl Pages {
-    pub fn new(frames: UnboundedSender<Frame>, recorder: Option<Recorder>) -> Rc<Self> {
+    pub fn new(frames: UnboundedSender<Frame>, capture: Option<Capture>) -> Rc<Self> {
         let pages = Rc::new_cyclic(|me| Self {
             me: me.clone(),
             frames,
@@ -421,7 +426,7 @@ impl Pages {
             errors: RefCell::default(),
             waiting: RefCell::default(),
             gpu: GpuWatch::default(),
-            recorder,
+            capture,
             #[cfg(target_os = "macos")]
             popups: RefCell::default(),
             #[cfg(target_os = "macos")]
@@ -1271,8 +1276,9 @@ impl Pages {
     }
 
     /// `inspect_pane` `id` on a browser's page, answered with a frame: `where` reads the page it is
-    /// on, `open` sends it to a page, and `eval`, `dom`, `shot` and `record` run in the page. `eval`
-    /// also runs in a web pane's page, for the debug server's `/web/eval`.
+    /// on, `open` sends it to a page, and `eval`, `dom`, `shot`, `composite`, `record` and
+    /// `record-composite` run in the page; the pictures and movies are taken with the page held
+    /// visible (`Capture::hold`). `eval` also runs in a web pane's page, for the debug server's `/web/eval`.
     pub fn inspect(&self, id: u64, pane: &str, action: &str, arg: Option<&str>) {
         let me = self.me.clone();
         let answer = move |answer: Answer| {
@@ -1324,7 +1330,7 @@ impl Pages {
                     literal(&selector)
                 );
                 let view2 = view.clone();
-                evaluate_text(&view, &script, move |r| {
+                self.held(&view, move |hold| evaluate_text(&view2.clone(), &script, move |r| {
                     let found = match r {
                         Err(message) => return answer(refused(message)),
                         Ok(found) => found.filter(|t| t != "none"),
@@ -1345,20 +1351,40 @@ impl Pages {
                             Ok(png) => Answer::Rendered { id, png },
                             Err(message) => refused(message),
                         });
+                        drop(hold);
                     });
-                });
+                }));
             }
-            "record" => match arg.and_then(|a| a.parse::<f64>().ok()).filter(|s| *s > 0.) {
-                Some(seconds) => match self.recorder {
-                    Some(record) => record(&view, seconds, Box::new(move |r: Result<Film, String>| {
-                        answer(match r {
-                            Ok(film) => Answer::Recorded { id, mov: film.mov, frames: film.frames, millis: film.millis },
-                            Err(message) => refused(format!("recording failed: {message}")),
+            "record" | "record-composite" => match (arg.and_then(|a| a.parse::<f64>().ok()).filter(|s| *s > 0.), self.capture) {
+                (Some(seconds), Some(capture)) => {
+                    let composite = action == "record-composite";
+                    let filmed = view.clone();
+                    self.held(&view, move |hold| after_next_frame(&filmed.clone(), move || {
+                        (capture.record)(&filmed, seconds, composite, Box::new(move |r: Result<Film, String>| {
+                            drop(hold);
+                            answer(match r {
+                                Ok(film) => Answer::Recorded { id, movie: film.movie, frames: film.frames, millis: film.millis },
+                                Err(message) => refused(format!("recording failed: {message}")),
+                            });
+                        }));
+                    }));
+                }
+                (Some(_), None) => answer(refused("recording is not on this device".into())),
+                (None, _) => answer(refused("record needs a number of seconds".into())),
+            },
+            "composite" => match self.capture {
+                Some(capture) => {
+                    let pictured = view.clone();
+                    self.held(&view, move |hold| after_next_frame(&pictured.clone(), move || {
+                        let png = (capture.composite)(&pictured);
+                        drop(hold);
+                        answer(match png {
+                            Ok(png) => Answer::Rendered { id, png },
+                            Err(message) => refused(message),
                         });
-                    })),
-                    None => answer(refused("recording is not on this device".into())),
-                },
-                None => answer(refused("record needs a number of seconds".into())),
+                    }));
+                }
+                None => answer(refused("composite pictures are not on this device".into())),
             },
             "observe" => evaluate_text(&view, &drive("observe()"), move |r| {
                 answer(match r {
@@ -1383,13 +1409,23 @@ impl Pages {
     /// `render_pane` `id` of the WKWebView `view` (a browser's, a web pane's or an artifact page's), answered with a frame.
     pub fn render(&self, id: u64, view: &WKWebView, full: bool) {
         let me = self.me.clone();
-        shot_page(view, full, move |r| {
+        let shown = view.retain();
+        self.held(view, move |hold| shot_page(&shown, full, move |r| {
+            drop(hold);
             let Some(me) = me.upgrade() else { return };
             me.answer(match r {
                 Ok(png) => Answer::Rendered { id, png },
                 Err(message) => Answer::Refused { id, message },
             });
-        });
+        }));
+    }
+
+    /// Run `then` with the page held visible (`Capture::hold`), or at once where nothing holds one.
+    fn held(&self, view: &WKWebView, then: impl FnOnce(Hold) + 'static) {
+        match self.capture {
+            Some(capture) => (capture.hold)(view, Box::new(then)),
+            None => then(Box::new(())),
+        }
     }
 
     /// The check's snapshot of WKWebView `view` in `pane`, written to `<directory>/<pane>-web.png`

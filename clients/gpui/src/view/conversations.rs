@@ -138,6 +138,22 @@ impl Client {
         let req = self.agent_req(agent, false, None);
         self.send(&ClientMsg::AgentFork { req: Some(req), agent: agent.to_owned(), turns });
     }
+    /// Rewind `agent` to the end of the turn of row `ix`: wheeld moves it into a copy of its
+    /// conversation cut there, and the conversation it leaves stays in Conversations.
+    pub fn rewind(&mut self, agent: &str, ix: usize) {
+        let can = self.can_fork(agent) && self.server_has("agent_rewind");
+        let Some(turns) = self.transcripts.get(agent).and_then(|t| t.rewind_turns(ix, can)) else { return };
+        if self.link != Link::Up || self.conversation_block(agent).is_some() {
+            return;
+        }
+        let req = self.req();
+        if !self.conversations.begin_switch(req, agent, Some("rewind")) {
+            return;
+        }
+        self.press(format!("rewind {agent} {ix}"));
+        self.log(format!("transcript {agent}: rewind at row {ix}, turn {turns}"));
+        self.send(&ClientMsg::AgentRewind { req: Some(req), agent: agent.to_owned(), turns });
+    }
     /// Put reply `ix`'s Markdown on the clipboard, as RowView.swift's copy button does.
     pub fn copy_reply(&mut self, agent: &str, ix: usize, cx: &mut Context<Self>) {
         let Some(markdown) = self.transcripts.get(agent).and_then(|t| t.message_markdown(ix)).map(str::to_owned) else { return };
@@ -166,6 +182,17 @@ impl Client {
             });
         });
         reply_action(format!("fork-{agent}-{ix}"), "arrow.triangle.branch", "Fork the conversation through this turn into a new pane", &self.symbols, crate::appkit::images::symbol, press).child(recorded(agent, &format!("fork:{ix}"), &self.controls))
+    }
+    /// The rewind button under reply `ix`.
+    pub(super) fn rewind_button(&self, agent: &str, ix: usize, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let (a, weak) = (agent.to_owned(), cx.entity().downgrade());
+        let press: Press = Rc::new(move |_, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.rewind(&a, ix);
+                cx.notify();
+            });
+        });
+        reply_action(format!("rewind-{agent}-{ix}"), "arrow.uturn.backward", "Rewind the conversation to the end of this turn; the later turns stay in Conversations", &self.symbols, crate::appkit::images::symbol, press).child(recorded(agent, &format!("rewind:{ix}"), &self.controls))
     }
     /// Why the rows cannot be picked now, or None.
     pub(super) fn conversation_block(&self, agent: &str) -> Option<&'static str> {

@@ -17,20 +17,22 @@ pub enum Control {
     Background,
     Zoom,
     Screenshot,
+    /// Start filming the pane; while it films, stop and copy the movie.
+    Record,
     Close,
 }
 
 impl Control {
-    /// The order the header draws the bar in. By default it holds copy pane image, split right,
+    /// The order the header draws the bar in. By default it holds copy pane image, record pane, split right,
     /// split down, duplicate, maximize and close.
-    pub const BAR: [Control; 9] = [Control::Info, Control::Screenshot, Control::Pop, Control::Background, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Zoom, Control::Close];
+    pub const BAR: [Control; 10] = [Control::Info, Control::Screenshot, Control::Record, Control::Pop, Control::Background, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Zoom, Control::Close];
 
-    pub const ALL: [Control; 9] = [Control::Info, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Pop, Control::Background, Control::Zoom, Control::Screenshot, Control::Close];
+    pub const ALL: [Control; 10] = [Control::Info, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Pop, Control::Background, Control::Zoom, Control::Screenshot, Control::Record, Control::Close];
 
     /// Where the control is offered while the person has chosen nothing for it (ADR-0060).
     pub fn default_placement(self) -> Placement {
         match self {
-            Control::Screenshot | Control::SplitRight | Control::SplitDown | Control::Duplicate | Control::Zoom | Control::Close => Placement::Bar,
+            Control::Screenshot | Control::Record | Control::SplitRight | Control::SplitDown | Control::Duplicate | Control::Zoom | Control::Close => Placement::Bar,
             _ => Placement::Menu,
         }
     }
@@ -46,6 +48,7 @@ impl Control {
             Control::Background => "background",
             Control::Zoom => "zoom",
             Control::Screenshot => "screenshot",
+            Control::Record => "record",
             Control::Close => "close",
         }
     }
@@ -62,6 +65,7 @@ impl Control {
             Control::Background => "Background",
             Control::Zoom => "Zoom",
             Control::Screenshot => "Copy pane image",
+            Control::Record => "Record pane",
             Control::Close => "Close",
         }
     }
@@ -75,6 +79,7 @@ impl Control {
             Control::Background => "tray.and.arrow.down",
             Control::Zoom => "arrow.up.left.and.arrow.down.right",
             Control::Screenshot => "camera.viewfinder",
+            Control::Record => "record.circle",
             Control::Close => "xmark",
         }
     }
@@ -89,7 +94,7 @@ impl Control {
     /// The header level at which a narrow header stops drawing this control.
     pub fn drop_level(self) -> u8 {
         match self {
-            Control::Info | Control::Pop | Control::Background | Control::Screenshot => 1,
+            Control::Info | Control::Pop | Control::Background | Control::Screenshot | Control::Record => 1,
             Control::SplitRight | Control::SplitDown | Control::Duplicate => 3,
             Control::Zoom => 4,
             Control::Close => u8::MAX,
@@ -99,7 +104,7 @@ impl Control {
     pub fn applies(self, kind: &str) -> bool {
         match self {
             Control::Info | Control::SplitRight | Control::SplitDown | Control::Duplicate => kind != "unknown",
-            Control::Pop | Control::Background | Control::Zoom | Control::Screenshot | Control::Close => true,
+            Control::Pop | Control::Background | Control::Zoom | Control::Screenshot | Control::Record | Control::Close => true,
         }
     }
 }
@@ -236,20 +241,20 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_holds_six_controls_by_default_and_a_narrow_header_drops_them_in_turn() {
+    fn the_bar_holds_seven_controls_by_default_and_a_narrow_header_drops_them_in_turn() {
         let layout = Layout::default();
         let names = |level| layout.bar("agent", level, None).iter().map(|c| c.id()).collect::<Vec<_>>();
-        assert_eq!(names(0), ["screenshot", "split-right", "split-down", "duplicate", "zoom", "close"]);
+        assert_eq!(names(0), ["screenshot", "record", "split-right", "split-down", "duplicate", "zoom", "close"]);
         assert_eq!(names(1), ["split-right", "split-down", "duplicate", "zoom", "close"]);
         assert_eq!(names(3), ["zoom", "close"]);
         assert_eq!(names(4), ["close"]);
-        assert_eq!(layout.level("agent", 64. + width(6), 64., None, width), 0);
-        assert_eq!(layout.level("agent", 64. + width(6) - 1., 64., None, width), 1);
+        assert_eq!(layout.level("agent", 64. + width(7), 64., None, width), 0);
+        assert_eq!(layout.level("agent", 64. + width(7) - 1., 64., None, width), 1);
         assert_eq!(layout.level("agent", 64. + width(5) - 1., 64., None, width), 3);
         assert_eq!(layout.level("agent", 10., 64., None, width), 4);
         // A pinned control is drawn at every level and counts toward the width.
         assert_eq!(layout.bar("agent", 4, Some(Control::Pop)).iter().map(|c| c.id()).collect::<Vec<_>>(), ["pop", "close"]);
-        assert_eq!(layout.level("agent", 64. + width(6), 64., Some(Control::Pop), width), 1);
+        assert_eq!(layout.level("agent", 64. + width(7), 64., Some(Control::Pop), width), 1);
         // Every other control is in the ⋯ menu until the person moves it.
         for control in [Control::Info, Control::Pop, Control::Background] {
             assert_eq!(layout.placement(control), Placement::Menu, "{control:?}");
