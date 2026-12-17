@@ -144,6 +144,8 @@ pub enum Raised {
     Copy(String),
     /// The url of a picture to put on the pasteboard.
     CopyImage(String),
+    /// The url of a file to show in Finder.
+    Reveal(String),
 }
 
 #[derive(Default)]
@@ -541,24 +543,25 @@ impl ViewTree {
         Some(Json::Object(msg))
     }
 
-    /// What pressing node `id` does: its `action` `{copy = {text}}` goes to the pasteboard, as does
-    /// the picture at `{copy = {image}}`'s url; any other `action` table goes to the script.
-    pub fn activate(&self, id: &str) -> Option<Raised> {
+    /// What the action table at `key_path` of node `id` does (a Button's `action`, a `contextMenu`
+    /// item's): `{copy = {text}}` goes to the pasteboard, as does the picture at `{copy = {image}}`'s
+    /// url; `{reveal = {url}}` shows that file in Finder; any other table goes to the script.
+    pub fn activate(&self, id: &str, key_path: &str) -> Option<Raised> {
         let node = self.nodes.get(id)?;
-        if let Some(Json::Object(action)) = node.props.get("action")
-            && let Some(copy) = action.get("copy")
-        {
-            if let Some(text) = copy.get("text").and_then(Json::as_str) {
-                return Some(Raised::Copy(text.to_owned()));
+        if let Some(Json::Object(action)) = lookup(&node.props, key_path) {
+            if let Some(copy) = action.get("copy") {
+                if let Some(text) = copy.get("text").and_then(Json::as_str) {
+                    return Some(Raised::Copy(text.to_owned()));
+                }
+                if let Some(url) = copy.get("image").and_then(Json::as_str) {
+                    return Some(Raised::CopyImage(url.to_owned()));
+                }
             }
-            if let Some(url) = copy.get("image").and_then(Json::as_str) {
-                return Some(Raised::CopyImage(url.to_owned()));
+            if let Some(url) = action.get("reveal").and_then(|r| r.get("url")).and_then(Json::as_str) {
+                return Some(Raised::Reveal(url.to_owned()));
             }
         }
-        if node.action("action").is_empty() {
-            return None;
-        }
-        self.raise(id, "action", &Map::new()).map(Raised::Message)
+        self.raise(id, key_path, &Map::new()).map(Raised::Message)
     }
 
     /// A control writing a value: it shows at once, and its `on_change` table, with `value` set,

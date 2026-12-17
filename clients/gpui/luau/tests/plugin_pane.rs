@@ -249,8 +249,31 @@ fn a_button_copies_text_or_the_picture_at_a_url() {
         "data.luau",
     );
     let id = |key: &str| pane.tree.all().find(|n| n.id.ends_with(&format!("/={key}"))).map(|n| n.id.clone()).unwrap();
-    assert!(matches!(pane.tree.activate(&id("t")), Some(wheel_luau::tree::Raised::Copy(t)) if t == "wheel-1"));
-    assert!(matches!(pane.tree.activate(&id("i")), Some(wheel_luau::tree::Raised::CopyImage(u)) if u == "file:///tmp/a.png"));
+    assert!(matches!(pane.tree.activate(&id("t"), "action"), Some(wheel_luau::tree::Raised::Copy(t)) if t == "wheel-1"));
+    assert!(matches!(pane.tree.activate(&id("i"), "action"), Some(wheel_luau::tree::Raised::CopyImage(u)) if u == "file:///tmp/a.png"));
+}
+
+#[test]
+fn a_context_menu_item_does_what_a_button_action_does() {
+    let pane = pane_with(
+        r#"
+    return {
+        view = function()
+            return ui.Text{ key = "t", text = "x", modifiers = { { contextMenu = {
+                { label = "Copy", action = { copy = { text = "a" } } },
+                { label = "More", menu = { { label = "Show", action = { reveal = { url = "file:///tmp/a.png" } } } } },
+                { label = "Say", action = { type = "hi" } },
+            } } } }
+        end,
+    }
+    "#,
+        "data.luau",
+    );
+    let id = pane.tree.all().find(|n| n.id.ends_with("/=t") || n.component == "Text").map(|n| n.id.clone()).unwrap();
+    let at = |key: &str| pane.tree.activate(&id, &format!("modifiers.0.contextMenu.{key}"));
+    assert!(matches!(at("0.action"), Some(wheel_luau::tree::Raised::Copy(t)) if t == "a"));
+    assert!(matches!(at("1.menu.0.action"), Some(wheel_luau::tree::Raised::Reveal(u)) if u == "file:///tmp/a.png"));
+    assert!(matches!(at("2.action"), Some(wheel_luau::tree::Raised::Message(m)) if m["type"] == "hi"));
 }
 
 #[test]

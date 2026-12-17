@@ -385,7 +385,7 @@ impl Phone {
                 };
                 match answer {
                     Answer::Rendered { png, .. } => remote.out.put_render(id, None, png),
-                    Answer::Recorded { mov, frames, millis, .. } => remote.out.put_render(id, Some((frames, millis)), mov),
+                    Answer::Recorded { movie, frames, millis, .. } => remote.out.put_render(id, Some((frames, millis)), movie),
                     Answer::Inspected { text, .. } => remote.send(&ClientMsg::Inspected { id, text }),
                     Answer::Refused { message, .. } => remote.send(&ClientMsg::RenderRefused { id, message }),
                 }

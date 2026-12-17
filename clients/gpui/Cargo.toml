@@ -1,7 +1,7 @@
 # A Rust and GPUI client for wheeld. Its own workspace, so the daemon's workspace
 # and Cargo.lock never pull in GPUI (ADR-0020: the server depends on no client).
 [workspace]
-members = [".", "check", "core", "ios", "luau", "plugin-view", "tab-icons", "views", "webkit"]
+members = [".", "check", "core", "ios", "luau", "movie", "plugin-view", "tab-icons", "views", "webkit"]
 default-members = ["."]
 
 [package]
@@ -32,6 +32,7 @@ raw-window-handle = "0.6"
 tungstenite = "0.30"
 wheel-proto = { path = "../../proto", features = ["fetch"] }
 wheel-gpui-core = { path = "core" }
+wheel-movie = { path = "movie" }
 wheel-luau = { path = "luau" }
 wheel-plugin-view = { path = "plugin-view" }
 wheel-views = { path = "views" }
@@ -56,7 +57,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # AppKit from Rust (src/appkit): the menu bar item and the Dock tile, with typed calls (ADR-0056).
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSApplication", "NSRunningApplication", "NSResponder", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSMenu", "NSMenuItem", "NSEvent", "NSDockTile", "NSWindow", "NSScreen", "NSGraphics", "NSGraphicsContext", "NSBezierPath", "NSColor", "NSFont", "NSFontDescriptor", "NSStringDrawing", "NSAttributedString", "NSAccessibilityProtocols", "NSCell", "NSButtonCell", "NSActionCell", "NSUserInterfaceItemIdentification", "NSAlert", "NSColorPanel", "NSSharingService", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSCIImageRep", "NSColorSpace", "objc2-core-image", "NSWorkspace", "NSAccessibility", "NSAnimation", "NSAnimationContext", "NSApplicationScripting", "NSLayoutConstraint", "NSText", "NSTextField", "NSTrackingArea", "objc2-quartz-core", "objc2-core-graphics"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGPath", "CGContext", "CGBitmapContext", "CGImage", "CGColorSpace"] }
-objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "CALayer", "CAShapeLayer", "CATransaction"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-video", "objc2-metal", "CALayer", "CAShapeLayer", "CATransaction", "CARenderer", "CABase", "CATransform3D"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice", "MTLTexture", "MTLResource", "MTLAllocation", "MTLTypes", "MTLPixelFormat", "MTLCommandQueue", "MTLCommandBuffer", "MTLCommandEncoder", "MTLBlitCommandEncoder"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 objc2-core-image = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-video", "CIFilter", "CIImage"] }
 objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "block2", "bitflags", "objc2-core-audio-types", "AVAudioApplication", "AVAudioBuffer", "AVAudioConverter", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioMixing", "AVAudioNode", "AVAudioPlayerNode", "AVAudioSourceNode", "AVAudioTime", "AVAudioTypes", "AVSpeechSynthesis"] }
@@ -70,7 +72,7 @@ objc2-core-location = { version = "0.3.2", default-features = false, features = 
 objc2-video-toolbox = { version = "0.3.2", default-features = false, features = ["std", "objc2", "block2", "objc2-core-media", "objc2-core-video", "VTDecompressionSession", "VTDecompressionProperties", "VTErrors", "VTSession"] }
 objc2-game-controller = { version = "0.3.2", default-features = false, features = ["std", "block2", "GCController", "GCDevice", "GCExtendedGamepad", "GCPhysicalInputProfile", "GCControllerElement", "GCControllerButtonInput", "GCControllerAxisInput", "GCControllerDirectionPad"] }
 objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
-objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-media", "objc2-core-video", "AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "AVAnimation", "AVQueuedSampleBufferRendering", "AVSampleBufferDisplayLayer", "AVSampleBufferVideoRenderer", "objc2-quartz-core", "AVAsset", "AVAssetResourceLoader", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "dispatch2"] }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-media", "objc2-core-video", "AVMediaFormat", "AVVideoSettings", "AVAnimation", "AVQueuedSampleBufferRendering", "AVSampleBufferDisplayLayer", "AVSampleBufferVideoRenderer", "objc2-quartz-core", "AVAsset", "AVAssetResourceLoader", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "dispatch2"] }
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTType", "UTCoreTypes"] }
 objc2-av-kit = { version = "0.3.2", default-features = false, features = ["std", "AVPlayerView", "objc2-app-kit", "objc2-av-foundation"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMAttachment", "objc2-core-video"] }

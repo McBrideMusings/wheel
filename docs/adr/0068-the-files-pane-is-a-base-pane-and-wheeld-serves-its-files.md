@@ -46,4 +46,4 @@ Open and Show in Finder go through one client function, which the chat's file li
 - A file on another machine's wheeld is downloaded to `~/Library/Caches/Wheel/remote/<server>/<path>` and that copy opens. Each save to that copy goes back to the host through `PUT /file`. When the host refuses a save because the file changed there, a notice offers Keep Mine, which saves the copy over the host's file, or Take Theirs, which replaces the copy with the host's file. If the host has deleted the file, both buttons say it is gone and the copy keeps its edits.
 - Video and audio on another machine open as a stream, through a URL wheeld signs for a short time, so the app plays from the start without the whole file being copied.
 
-Show in Finder appears only for a file on this Mac.
+Show in Finder appears only for a file on this Mac; a plugin's `reveal` action on another machine's file shows the copy.

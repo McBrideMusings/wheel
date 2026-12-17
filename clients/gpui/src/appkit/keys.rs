@@ -227,6 +227,8 @@ impl Keys {
             "visible": window.as_ref().is_some_and(|w| w.isVisible()),
             "app_active": NSApplication::sharedApplication(main_thread()).isActive(),
             "native_subviews": self.root.subviews().count(),
+            "commands_passed_on": PASSED_ON.with_borrow(|p| p.0),
+            "last_command_passed_on": PASSED_ON.with_borrow(|p| p.1.clone()),
             "panes": {},
         })
     }
@@ -298,10 +300,12 @@ fn validates(target: &AnyObject, item: &NSMenuItem) -> bool {
     true
 }
 
-/// GPUI's view classes whose `performKeyEquivalent:` was replaced, each with GPUI's own, by class address.
-static REPLACED: Mutex<Vec<(usize, Imp)>> = Mutex::new(Vec::new());
+/// GPUI's view classes whose `performKeyEquivalent:` or `doCommandBySelector:` was replaced, each
+/// with GPUI's own, by class address and selector.
+static REPLACED: Mutex<Vec<(usize, Sel, Imp)>> = Mutex::new(Vec::new());
 
 type PerformKeyEquivalent = unsafe extern "C-unwind" fn(*const NSView, Sel, *const NSEvent) -> Bool;
+type DoCommandBySelector = unsafe extern "C-unwind" fn(*const NSView, Sel, Sel);
 
 /// While a native pane's view inside GPUI's holds the keyboard, a key equivalent goes to the views
 /// under GPUI's, as NSView passes one on, instead of to GPUI. AppKit offers a key carrying Command,
@@ -310,11 +314,31 @@ type PerformKeyEquivalent = unsafe extern "C-unwind" fn(*const NSView, Sel, *con
 /// text input context, which typed the key's character (0x1C for left) into the page. Every chord
 /// GPUI's keymap runs moves the keyboard to GPUI's view before it lands (`Keys::route`), so none of
 /// them is lost.
+///
+/// A command such a view sends up its responder chain (`doCommandBySelector:`) goes on past GPUI's
+/// view as NSResponder passes one on, too. GPUI's answers every command and passes none on, and
+/// WebKit learns that a page left a key unhandled only when the key's command reaches the end of the
+/// web view's chain: with GPUI's view in that chain, WebKit took ⌘C, ⌘X, ⌘V and ⌘A as handled by the
+/// page and never handed them to the Edit menu, so nothing was copied, cut, pasted or selected.
 fn key_equivalents_follow_the_keyboard(view: &NSView) {
+    let perform: PerformKeyEquivalent = perform_key_equivalent;
+    let command: DoCommandBySelector = do_command_by_selector;
+    // SAFETY: each replacement has its selector's signature (`- (BOOL)performKeyEquivalent:(NSEvent *)`, `- (void)doCommandBySelector:(SEL)`).
+    unsafe {
+        replace(view, sel!(performKeyEquivalent:), std::mem::transmute::<PerformKeyEquivalent, Imp>(perform));
+        replace(view, sel!(doCommandBySelector:), std::mem::transmute::<DoCommandBySelector, Imp>(command));
+    }
+}
+
+/// Put `ours` in place of the view class's own `sel`, keeping it to call; a class that does not
+/// override NSView's method is left alone.
+///
+/// # Safety
+/// `ours` has the selector's signature.
+unsafe fn replace(view: &NSView, sel: Sel, ours: Imp) {
     let class: &'static AnyClass = view.class();
-    let sel = sel!(performKeyEquivalent:);
     let mut replaced = REPLACED.lock().unwrap();
-    if replaced.iter().any(|(c, _)| *c == class as *const AnyClass as usize) {
+    if replaced.iter().any(|(c, s, _)| *c == class as *const AnyClass as usize && *s == sel) {
         return;
     }
     let (Some(own), Some(base)) = (class.instance_method(sel), NSView::class().instance_method(sel)) else { return };
@@ -322,27 +346,50 @@ fn key_equivalents_follow_the_keyboard(view: &NSView) {
     if std::ptr::eq(own, base) {
         return;
     }
-    let ours: PerformKeyEquivalent = perform_key_equivalent;
-    // SAFETY: the replacement has the selector's signature (`- (BOOL)performKeyEquivalent:(NSEvent *)`).
-    let gpui = unsafe { own.set_implementation(std::mem::transmute::<PerformKeyEquivalent, Imp>(ours)) };
-    replaced.push((class as *const AnyClass as usize, gpui));
+    // SAFETY: the caller's promise.
+    let gpui = unsafe { own.set_implementation(ours) };
+    replaced.push((class as *const AnyClass as usize, sel, gpui));
+}
+
+/// The native pane's view inside `view` that holds the keyboard, if one does.
+fn native_holder(view: &NSView) -> Option<Retained<NSView>> {
+    let held = view.window().and_then(|w| w.firstResponder()).and_then(|r| r.downcast::<NSView>().ok());
+    held.filter(|h| !same(&**h, view) && h.isDescendantOf(view))
+}
+
+/// The implementation `view` runs for `sel`: NSView's while a native pane's view inside it holds the
+/// keyboard, else GPUI's own, found on the view's class or the nearest superclass it was replaced on.
+fn implementation(view: &NSView, sel: Sel) -> Option<Imp> {
+    if native_holder(view).is_some() {
+        return NSView::class().instance_method(sel).map(|m| m.implementation());
+    }
+    let replaced = REPLACED.lock().unwrap();
+    std::iter::successors(Some(view.class()), |c| c.superclass()).find_map(|c| replaced.iter().find(|(r, s, _)| *r == c as *const AnyClass as usize && *s == sel).map(|(_, _, imp)| *imp))
 }
 
 unsafe extern "C-unwind" fn perform_key_equivalent(this: *const NSView, sel: Sel, event: *const NSEvent) -> Bool {
     // SAFETY: AppKit sends this to a live view with a live event.
-    let view = unsafe { &*this };
-    let held = view.window().and_then(|w| w.firstResponder()).and_then(|r| r.downcast::<NSView>().ok());
-    // A native pane's view inside GPUI's holds the keyboard: the key is that view's.
-    let imp = if held.is_some_and(|h| !same(&*h, view) && h.isDescendantOf(view)) {
-        NSView::class().instance_method(sel).map(|m| m.implementation())
-    } else {
-        // GPUI's own, found on the view's class or the nearest superclass it was replaced on.
-        let replaced = REPLACED.lock().unwrap();
-        std::iter::successors(Some(view.class()), |c| c.superclass()).find_map(|c| replaced.iter().find(|(r, _)| *r == c as *const AnyClass as usize).map(|(_, imp)| *imp))
-    };
-    let Some(imp) = imp else { return Bool::NO };
+    let Some(imp) = implementation(unsafe { &*this }, sel) else { return Bool::NO };
     // SAFETY: both are `performKeyEquivalent:` implementations, with that signature.
     unsafe { std::mem::transmute::<Imp, PerformKeyEquivalent>(imp)(this, sel, event) }
+}
+
+// How many commands a native view sent up past GPUI's view, and the last one's selector (status
+// fields `commands_passed_on` and `last_command_passed_on`).
+thread_local!(static PASSED_ON: RefCell<(u64, String)> = const { RefCell::new((0, String::new())) });
+
+unsafe extern "C-unwind" fn do_command_by_selector(this: *const NSView, sel: Sel, command: Sel) {
+    // SAFETY: AppKit sends this to a live view.
+    let view = unsafe { &*this };
+    if let Some(holder) = native_holder(view) {
+        let name = command.name().to_string_lossy().into_owned();
+        let from = class_of(&holder);
+        crate::applog::info(crate::applog::area::UI, &format!("key command {name} from {from} passed on past the client's view"));
+        PASSED_ON.with_borrow_mut(|p| *p = (p.0 + 1, name));
+    }
+    let Some(imp) = implementation(view, sel) else { return };
+    // SAFETY: both are `doCommandBySelector:` implementations, with that signature.
+    unsafe { std::mem::transmute::<Imp, DoCommandBySelector>(imp)(this, sel, command) }
 }
 
 #[cfg(test)]

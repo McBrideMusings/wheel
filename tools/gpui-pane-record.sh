@@ -56,13 +56,14 @@ BUTTONS=$(state | python3 -c 'import json,sys; s=json.load(sys.stdin); print(jso
 dbg "/panemenu?action=run&pane=$PANE&item=record" > /dev/null
 sleep 1
 for i in 1 2 3 4 5 6; do dbg "/term/type?pane=$PANE&text=echo+frame+$i%0A" > /dev/null; sleep 0.7; done
+dbg "/window/snapshot?path=$T/recording.png" > /dev/null
 state | grep -q "stop.circle" && pass "1 the header offers Stop while recording" || echo "note: state lists no stop.circle ($BUTTONS)"
 dbg "/panemenu?action=run&pane=$PANE&item=record" > /dev/null
 for _ in $(seq 1 50); do state | grep -q "Recorded $PANE" && break; sleep 0.3; done
 NOTE=$(state | python3 -c 'import json,sys,re; s=json.load(sys.stdin); print([t for t in s["toasts"] if "Recorded" in json.dumps(t) or "Could not record" in json.dumps(t)])')
 echo "$NOTE"
 echo "$NOTE" | grep -q "Recorded $PANE" && pass "2 the stop press posts the notice" || fail "2 notice: $NOTE"
-MOV=$(ls -t "${TMPDIR:-/tmp}"/wheel-recordings/*.mov 2>/dev/null | head -1)
+MOV=$(ls -t "${TMPDIR:-/tmp}"/wheel-recordings/*.mp4 2>/dev/null | head -1)
 if [ -n "$MOV" ] && command -v ffprobe > /dev/null; then
   INFO=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height:format=duration -of csv=p=0 "$MOV" | tr '\n' ' ')
   echo "$INFO" | grep -q h264 && pass "3 $MOV is H.264: $INFO" || fail "3 $MOV: $INFO"

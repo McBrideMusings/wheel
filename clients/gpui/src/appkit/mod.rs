@@ -2,6 +2,7 @@
 //! where its windows sit on screen. Each piece is a typed Rust call on the main thread, never an op of a JSON ABI.
 pub mod clipboard;
 pub mod dialogs;
+pub mod capture;
 pub mod film;
 pub mod images;
 pub mod keys;

@@ -230,6 +230,8 @@ pub enum Pick {
     Press(String),
     Set(String, Json),
     Raise(String, String, Json),
+    /// Does the action table at this key path of this node: a `contextMenu` item.
+    Activate(String, String),
     Separator,
 }
 
@@ -247,6 +249,26 @@ impl Entry {
     pub fn new(title: String, on: bool, pick: Pick) -> Self {
         Self { title, on, pick, submenu: vec![] }
     }
+}
+
+/// A `contextMenu` modifier's items on node `id`, found at `base` of its props: each is
+/// `{label, action, checked?}`, `{label, menu = {...}}` for a submenu, or `{divider = true}`.
+/// An item with neither an action nor a submenu is left out.
+pub fn context_entries(id: &str, list: &Json, base: &str) -> Vec<Entry> {
+    let items = list.as_array().into_iter().flatten().enumerate();
+    items.filter_map(|(i, m)| {
+        if m.get("divider").and_then(Json::as_bool) == Some(true) {
+            return Some(Entry::new(String::new(), false, Pick::Separator));
+        }
+        let title = m.get("label").map(wheel_luau::tree::text).filter(|t| !t.is_empty())?;
+        if let Some(menu) = m.get("menu") {
+            let submenu = context_entries(id, menu, &format!("{base}.{i}.menu"));
+            return (!submenu.is_empty()).then(|| Entry { title, on: false, pick: Pick::Separator, submenu });
+        }
+        m.get("action").filter(|a| a.is_object())?;
+        let on = m.get("checked").and_then(Json::as_bool) == Some(true);
+        Some(Entry::new(title, on, Pick::Activate(id.to_owned(), format!("{base}.{i}.action"))))
+    }).collect()
 }
 
 /// `entries`' picks depth-first, each answering item's id its place in that order.
@@ -705,14 +727,37 @@ pub trait HostActions: PluginClient {
         d.table_rows(n, range, cx)
     }
 
+    /// Opens node `id`'s menu from its `contextMenu` modifier, the `i`th; false when it offers nothing.
+    fn plugin_context_menu(&mut self, pane: &str, id: &str, i: usize, cx: &mut Context<Self>) -> bool {
+        let Some(n) = self.plugins().get(pane).and_then(|h| h.pane.tree.node(id)) else { return false };
+        let Some(list) = n.modifiers().nth(i).and_then(|m| m.get("contextMenu")) else { return false };
+        let items = context_entries(id, list, &format!("modifiers.{i}.contextMenu"));
+        if items.is_empty() {
+            return false;
+        }
+        self.plugin_open_menu(pane, items, cx);
+        true
+    }
+
+    /// Does the action at `key` of node `id`, as picking that menu item does.
+    fn plugin_activate(&mut self, pane: &str, id: &str, key: &str, cx: &mut App) -> bool {
+        let Some(host) = self.plugins_mut().get_mut(pane) else { return false };
+        let ok = host.pane.press_at(id, key);
+        self.drain_plugin(pane);
+        self.flush_plugin_copies(cx);
+        ok
+    }
+
     /// Row `row`'s context menu in Table `table`: each `menu` item raises its own `action` on the row.
-    fn plugin_row_menu(&mut self, pane: &str, _table: &str, row: &str, cx: &mut Context<Self>) {
-        let Some(r) = self.plugins().get(pane).and_then(|h| h.pane.tree.node(row)) else { return };
+    fn plugin_row_menu(&mut self, pane: &str, _table: &str, row: &str, cx: &mut Context<Self>) -> bool {
+        let Some(r) = self.plugins().get(pane).and_then(|h| h.pane.tree.node(row)) else { return false };
         let items: Vec<Entry> = r.props.get("menu").and_then(Json::as_array).into_iter().flatten().enumerate()
             .map(|(i, m)| Entry::new(m.get("label").map(wheel_luau::tree::text).unwrap_or_default(), false, Pick::Raise(row.to_owned(), format!("menu.{i}.action"), m.get("context").cloned().unwrap_or(Json::Object(Default::default()))))).collect();
-        if !items.is_empty() {
-            self.plugin_open_menu(pane, items, cx);
+        if items.is_empty() {
+            return false;
         }
+        self.plugin_open_menu(pane, items, cx);
+        true
     }
 
     /// Runs `pick`, an item picked from pane `pane`'s menu.
@@ -721,6 +766,7 @@ pub trait HostActions: PluginClient {
             Pick::Press(id) => { self.plugin_press(pane, &id, cx); }
             Pick::Set(id, v) => { self.plugin_set(pane, &id, v, cx); }
             Pick::Raise(id, key, fields) => { self.plugin_raise(pane, &id, &key, &fields, cx); }
+            Pick::Activate(id, key) => { self.plugin_activate(pane, &id, &key, cx); }
             Pick::Separator => {}
         }
     }

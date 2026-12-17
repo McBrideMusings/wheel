@@ -565,7 +565,7 @@ pub enum BrowserEvent {
 pub enum Answer {
     Rendered { id: u64, png: Vec<u8> },
     Inspected { id: u64, text: String },
-    Recorded { id: u64, mov: Vec<u8>, frames: u64, millis: u64 },
+    Recorded { id: u64, movie: Vec<u8>, frames: u64, millis: u64 },
     Refused { id: u64, message: String },
 }
 
