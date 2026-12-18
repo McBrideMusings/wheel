@@ -127,6 +127,10 @@ impl ClientWindow {
             client.update(cx, |client, cx| f(client, window, cx))
         })
     }
+    /// Run `f` on `client`, one of this window's clients, with the window.
+    pub fn with_client<C: gpui::AppContext, R>(&self, cx: &mut C, client: &gpui::Entity<Client>, f: impl FnOnce(&mut Client, &mut Window, &mut Context<Client>) -> R) -> anyhow::Result<R> {
+        self.0.update(cx, |_, window, cx| client.update(cx, |client, cx| f(client, window, cx)))
+    }
     pub fn window_id(&self) -> gpui::WindowId {
         self.0.window_id()
     }

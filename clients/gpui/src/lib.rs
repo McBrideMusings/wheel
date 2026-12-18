@@ -947,6 +947,10 @@ fn deliver_to(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view:
         cx.notify();
         (layout, client.take_plugins_due())
     });
+    // A shot asked for now is drawn now, not on a frame macOS may never draw.
+    if via.read(cx).has_pane_shots() {
+        window.with_client(cx, via, |client, window, cx| client.start_pane_shots(window, cx))?;
+    }
     // A `plugin_ls` the throttle held back goes out when its window ends.
     if let Some(wait) = plugins_due {
         let client = via.downgrade();
