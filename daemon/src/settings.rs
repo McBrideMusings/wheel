@@ -532,7 +532,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 87] = [
+const KEYS: [Key; 88] = [
     Key {
         id: TAILNET_ENABLED,
         accepts: Accepts::Bool,
@@ -966,6 +966,12 @@ const KEYS: [Key; 87] = [
         ]),
         default: "context,background,directory,branch,changes,profile,billing",
         help: "What the line under an agent's composer shows, left to right: context, background (running tasks), directory, branch, changes, profile (the login the agent runs under, shown only while its agent has two or more logins) and billing (what pays for that login; for pi, the model's provider). Git items show only where the directory is a repository. The agent's model, effort and permission controls stay at the right.",
+    },
+    Key {
+        id: "chat.footer.artifact",
+        accepts: Accepts::List,
+        default: "agent:footer",
+        help: "The plugin pane, as <plugin>:<pane>, that fills the line under an agent's composer. The built-in agent:footer draws chat.footer.items. chat.footer.command, when set, replaces it.",
     },
     Key {
         id: "chat.footer.command",

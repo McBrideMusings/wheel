@@ -5334,6 +5334,21 @@ pub fn parse_row_address(address: &str) -> Option<(&str, &str, &str)> {
         .then_some((space, plugin, pane))
 }
 
+/// What stands for a pane id in the ops the script of an agent pane's footer sends: `footer:<pane>/<plugin>/<pane entry>`,
+/// `<pane>` being the agent pane the footer sits under and the entry the `[[pane]]` whose `reads` and `actions` wheeld
+/// checks, as for a plugin pane (ADR-0035).
+pub fn footer_address(pane: &str, plugin: &str, entry: &str) -> String {
+    format!("footer:{pane}/{plugin}/{entry}")
+}
+
+/// The agent pane, plugin and `[[pane]]` an address from [`footer_address`] names; None for anything else.
+pub fn parse_footer_address(address: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = address.strip_prefix("footer:")?.split('/');
+    let (pane, plugin, entry) = (parts.next()?, parts.next()?, parts.next()?);
+    (parts.next().is_none() && !pane.is_empty() && !plugin.is_empty() && !entry.is_empty())
+        .then_some((pane, plugin, entry))
+}
+
 /// What a pane script running on another server uses in place of a pane id to read a feed or
 /// invoke an action of this server's machine plugin `plugin` through a client connected to both:
 /// `plugin:<plugin>/<pane>`, `pane` being the `[[pane]]` entry whose `reads` and `actions` this
@@ -6132,6 +6147,16 @@ mod tests {
         assert_eq!(super::parse_row_address(&address), Some(("s1", "usage", "strip")));
         for other in ["p12", "row:s1/usage", "row:s1/usage/strip/x", "row:/usage/strip", "row:s1//strip", "view:s1/usage/strip"] {
             assert_eq!(super::parse_row_address(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_footer_address_names_its_agent_pane_plugin_and_entry_and_nothing_else_parses() {
+        let address = super::footer_address("p12", "agent", "footer");
+        assert_eq!(address, "footer:p12/agent/footer");
+        assert_eq!(super::parse_footer_address(&address), Some(("p12", "agent", "footer")));
+        for other in ["p12", "footer:p12/agent", "footer:p12/agent/footer/x", "footer:/agent/footer", "row:s1/usage/strip"] {
+            assert_eq!(super::parse_footer_address(other), None, "{other}");
         }
     }
 

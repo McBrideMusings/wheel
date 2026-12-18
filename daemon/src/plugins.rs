@@ -586,6 +586,17 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
             kind: HostKind::Pane,
         });
     }
+    // An agent pane's footer runs one of the plugin's `[[pane]]`s in the pane's space.
+    if let Some((agent_pane, plugin, entry)) = wheel_proto::parse_footer_address(pane) {
+        let (space, _, dir) = crate::spaces::shown_in(spaces, agent_pane).ok_or_else(|| format!("no pane {agent_pane}"))?;
+        return Ok(Host {
+            space: space.id.clone(),
+            cwd: dir,
+            plugin: plugin.to_string(),
+            entry: entry.to_string(),
+            kind: HostKind::Pane,
+        });
+    }
     if let Some((space, plugin, view)) = wheel_proto::parse_view_address(pane) {
         let found = spaces.spaces.iter().find(|s| s.id == space).ok_or_else(|| format!("no space {space}"))?;
         return Ok(Host {
