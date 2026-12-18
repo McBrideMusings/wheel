@@ -333,13 +333,43 @@ impl AppState {
     /// Read every login again when the last attempt is older than the interval or `force` is set,
     /// and tell every client the new board. A 429's wait holds even a forced read back.
     pub async fn usage_read(&self, force: bool) {
+        if force {
+            self.usage_reading.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.publish_usage_feed();
+        }
         let claude = self.usage_poll(&self.usage, force).await;
         let codex = self.usage_poll(&self.codex_usage, force).await;
+        self.usage_reading.store(false, std::sync::atomic::Ordering::SeqCst);
         if claude || codex {
-            let _ = self.global.send(ServerMsg::UsageChanged {
-                board: self.usage_board(),
-            });
+            self.usage_changed();
+        } else {
+            self.publish_usage_feed();
         }
+    }
+
+    /// Tell every client the board and every `wheel.usage` reader its value.
+    pub(crate) fn usage_changed(&self) {
+        let _ = self.global.send(ServerMsg::UsageChanged { board: self.usage_board() });
+        self.publish_usage_feed();
+    }
+
+    /// Give each reader of the `wheel.usage` feed the board and whether a forced read runs.
+    pub fn publish_usage_feed(&self) {
+        let hub = &self.backends.hub;
+        if hub.has_builtin_readers() {
+            hub.publish_builtin(crate::backends::USAGE_FEED, |_| self.usage_feed_value());
+        }
+    }
+
+    /// The `wheel.usage` feed's value: `{board, reading, now}`.
+    pub(crate) fn usage_feed_value(&self) -> serde_json::Value {
+        // `now` is the minute, so the value changes once a minute and ages tick (a script has no clock).
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60 * 60);
+        serde_json::json!({
+            "board": self.usage_board(),
+            "reading": self.usage_reading.load(std::sync::atomic::Ordering::SeqCst),
+            "now": now,
+        })
     }
 
     /// One agent's poll; whether it called out.

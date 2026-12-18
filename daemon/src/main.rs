@@ -556,6 +556,15 @@ async fn start(
     // Read once at start, so a status asked before any client polls usage still names each login's account.
     let reader = state.clone();
     tokio::spawn(async move { reader.usage_read(false).await });
+    // The `wheel.usage` feed carries the minute, so a reading's age and a reset's countdown tick.
+    let ticker = state.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(20));
+        loop {
+            every.tick().await;
+            ticker.publish_usage_feed();
+        }
+    });
     // Before the layout, because restoring opens the terminals and agents that carry it.
     state.set_control(
         format!("ws://{}/ws", listener_addr),

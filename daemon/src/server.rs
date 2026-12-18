@@ -299,6 +299,8 @@ pub struct AppState {
     pub(crate) title_buttons: Mutex<crate::title_buttons::Buttons>,
     /// What each space's `[strip] command` last printed, by space id (`strip.rs`).
     pub(crate) strips: Mutex<HashMap<String, wheel_proto::StripText>>,
+    /// Whether a forced usage read is running, which `wheel.usage` carries as `reading`.
+    pub(crate) usage_reading: std::sync::atomic::AtomicBool,
     /// Wakes the title-button loop: a client's view changed or a `state` run finished.
     pub(crate) title_wake: tokio::sync::Notify,
     /// The merged streams started since this daemon began, by space and group (ADR-0030).
@@ -514,6 +516,7 @@ impl AppState {
             builtin_feeds: Mutex::new(HashMap::new()),
             title_buttons: Mutex::new(crate::title_buttons::Buttons::default()),
             strips: Mutex::new(HashMap::new()),
+            usage_reading: std::sync::atomic::AtomicBool::new(false),
             title_wake: tokio::sync::Notify::new(),
             streams: Default::default(),
             me: me.clone(),
@@ -4244,9 +4247,7 @@ fn settings_changed(
     if let Ok((space, settings)) = &result {
         state.settings_told(space, settings);
         if key.starts_with("usage.") {
-            let _ = state.global.send(ServerMsg::UsageChanged {
-                board: state.usage_board(),
-            });
+            state.usage_changed();
         }
         let _ = state.global.send(ServerMsg::Settings {
             req: None,

@@ -1,0 +1,10 @@
+[plugin]
+id = "usage"
+version = "0.1.0"
+
+[[pane]]
+id = "strip"
+title = "Usage"
+script = "strip.luau"
+reads = ["wheel.usage"]
+actions = ["wheel.usage.refresh"]

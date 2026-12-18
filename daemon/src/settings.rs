@@ -532,7 +532,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 86] = [
+const KEYS: [Key; 87] = [
     Key {
         id: TAILNET_ENABLED,
         accepts: Accepts::Bool,
@@ -1002,6 +1002,12 @@ const KEYS: [Key; 86] = [
         accepts: Accepts::Shell,
         default: "",
         help: "A command whose last printed line, ANSI colours kept, fills the window's bottom row in place of the usage strip. It runs through /bin/sh -c in the space's directory, with a JSON context (space, panes, agents, usage board) on stdin, when the space, its agents or the usage board change and every strip.every seconds. `wheel strip usage --text` prints the usage strip as such a line.",
+    },
+    Key {
+        id: "strip.artifact",
+        accepts: Accepts::List,
+        default: "usage:strip",
+        help: "The plugin pane, as <plugin>:<pane>, that fills the window's bottom row right of the connection marks. The built-in usage:strip draws the usage of every login. strip.command, when set, replaces it.",
     },
     Key {
         id: "strip.every",

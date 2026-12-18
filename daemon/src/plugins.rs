@@ -42,6 +42,16 @@ const BUILTINS: &[Builtin] = &[
         ],
     ),
     (
+        "usage",
+        &[
+            (
+                MANIFEST,
+                include_str!("../plugins/usage/wheel-plugin.toml"),
+            ),
+            ("strip.luau", include_str!("../plugins/usage/strip.luau")),
+        ],
+    ),
+    (
         AGENT_VIEW_PLUGIN,
         &[
             (
@@ -563,6 +573,17 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
             plugin: plugin.to_string(),
             entry: entry.to_string(),
             kind: HostKind::Remote,
+        });
+    }
+    // A window row runs one of the plugin's `[[pane]]`s for a space, checked as a plugin pane is.
+    if let Some((space, plugin, entry)) = wheel_proto::parse_row_address(pane) {
+        let found = spaces.spaces.iter().find(|s| s.id == space).ok_or_else(|| format!("no space {space}"))?;
+        return Ok(Host {
+            space: found.id.clone(),
+            cwd: found.dir(),
+            plugin: plugin.to_string(),
+            entry: entry.to_string(),
+            kind: HostKind::Pane,
         });
     }
     if let Some((space, plugin, view)) = wheel_proto::parse_view_address(pane) {

@@ -135,6 +135,10 @@ impl Client {
     /// What pane `pane` runs ([`runs_of`]) and the directory of its space, None when it runs no script.
     /// A view's address (`view:<space>/<plugin>/<view>`) runs the view's script while the window shows it.
     fn pane_runs(&self, pane: &str) -> Option<(String, String)> {
+        // A window row runs a plugin's pane for the shown space (ADR-0034).
+        if let Some((space, plugin, entry)) = wheel_proto::parse_row_address(pane) {
+            return Some((format!("{plugin}/{entry}"), self.spaces.iter().find(|s| s.id == space).and_then(|s| s.all().next().and_then(|l| s.pane_dir(&l.id))).unwrap_or_default().to_owned()));
+        }
         if let Some(view) = self.shown_view().filter(|v| v.address == pane) {
             return Some((super::modes::view_mode(view), self.focused_dir().unwrap_or_default()));
         }
@@ -155,7 +159,7 @@ impl Client {
 
     /// The space `pane` lives in: the one a view's address names, else the one whose layout holds it.
     fn pane_space(&self, pane: &str) -> Option<&Space> {
-        let space_of = wheel_proto::parse_view_address(pane).map(|(space, _, _)| space);
+        let space_of = wheel_proto::parse_view_address(pane).map(|(space, _, _)| space).or_else(|| wheel_proto::parse_row_address(pane).map(|(space, _, _)| space));
         self.spaces.iter().find(|s| space_of.map_or_else(|| s.all().any(|l| l.id == pane), |id| s.id == id))
     }
 
@@ -188,6 +192,30 @@ impl Client {
     /// Plugin pane `leaf`'s script error, shown beside its title; None for any other pane.
     pub(super) fn plugin_error(&self, leaf: &Leaf) -> Option<String> {
         (leaf.kind == "plugin").then(|| self.plugins.get(&leaf.id)?.pane.error().map(str::to_owned)).flatten()
+    }
+
+    /// The plugin pane that fills the window's bottom row for the shown space, as a row address:
+    /// `strip.artifact` (`<plugin>:<pane>`, default `usage:strip`). None while a `[strip] command`
+    /// fills the row in its place (ADR-0034).
+    pub(super) fn row_address(&self) -> Option<String> {
+        let space = self.space_id.as_deref()?;
+        if self.strips.contains_key(space) {
+            return None;
+        }
+        let setting = self.strip_artifacts.get(&Some(space.to_owned())).or_else(|| self.strip_artifacts.get(&None));
+        let (plugin, entry) = setting.map_or("usage:strip", String::as_str).split_once(':')?;
+        Some(wheel_proto::row_address(space, plugin, entry))
+    }
+
+    /// Each frame: the row's script runs and a row no longer shown ends its own. Returns the
+    /// address of the row drawn.
+    pub(super) fn sync_row_host(&mut self) -> Option<String> {
+        let wanted = self.row_address();
+        let stale: Vec<String> = self.plugins.keys().filter(|k| k.starts_with("row:") && Some(*k) != wanted.as_ref()).cloned().collect();
+        for address in stale {
+            self.end_plugin(&address);
+        }
+        wanted.filter(|a| self.host_plugin(a))
     }
 
     /// Page `pane`'s cached body `size` big. When GPUI replays it, the embeds its last draw
