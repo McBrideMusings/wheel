@@ -658,8 +658,11 @@ impl Client {
             out.push(o);
         }
         for n in nodes("VideoStream") {
-            let Some(Value::Object(f)) = facts(&n.id).get("stream").cloned() else { continue };
-            out.push(f.into_iter().filter(|(k, _)| matches!(k.as_str(), "stream" | "frames" | "audio" | "inputs" | "bytes" | "socket" | "error" | "video")).collect());
+            let slot = facts(&n.id);
+            let Some(Value::Object(mut f)) = slot.get("stream").cloned() else { continue };
+            f.retain(|k, _| matches!(k.as_str(), "stream" | "frames" | "audio" | "inputs" | "bytes" | "socket" | "error" | "video"));
+            f.insert("corner_radius".into(), slot["corner_radius"].clone());
+            out.push(Value::Object(f));
         }
         out
     }
@@ -863,7 +866,7 @@ impl Client {
     /// is more than a body's height off screen. A VideoStream's slot
     /// is closed too while the frame did not draw it, as its SwiftUI view disappears, so its sound stops. `hosts` are the previewed panes drawn this frame.
     pub(super) fn sync_embed_slots(&mut self, hosts: &[String]) {
-        let mut wanted: HashMap<String, (Embedded, Placement, Vec<f64>)> = HashMap::new();
+        let mut wanted: HashMap<String, (Embedded, Placement, Vec<f64>, f64)> = HashMap::new();
         for (h, host) in self.plugins.iter() {
             let cwd = host.pane.context.get("cwd").and_then(serde_json::Value::as_str).unwrap_or("");
             let page = self.pages.get(h);
@@ -934,7 +937,8 @@ impl Client {
                 let clip = host.native.embeds.get(&n.id).and_then(|e| e.clip.get());
                 let placement = place_embed(bounds, body.map(|b| clipped(b, clip)), &holes, hidden, page.map_or(1., |p| p.3));
                 radii.resize(placement.2.len(), 0.);
-                wanted.insert(embed_key(h, &n.id), (what, placement, radii));
+                let radius = f64::from(wheel_plugin_view::embeds::embed_radius(n));
+                wanted.insert(embed_key(h, &n.id), (what, placement, radii, radius));
             }
         }
         let gone: Vec<String> = self.embed_slots.keys().filter(|k| !wanted.contains_key(*k)).cloned().collect();
@@ -942,7 +946,7 @@ impl Client {
             self.native.close_embed(&key);
             self.embed_slots.remove(&key);
         }
-        for (key, (what, placement, radii)) in wanted {
+        for (key, (what, placement, radii, radius)) in wanted {
             let slot = self.embed_slots.entry(key.clone()).or_insert_with(|| (what.clone(), None));
             if slot.1.is_none() || slot.0 != what {
                 self.native.open_embed(&key, &what);
@@ -950,6 +954,7 @@ impl Client {
             }
             // Before `place`, which cuts with them; the host re-cuts only when they differ.
             self.native.hole_radii(&key, &radii);
+            self.native.corner_radius(&key, radius);
             if slot.1.as_ref() != Some(&placement) {
                 self.native.place(&key, placement.0, placement.1, &placement.2, placement.3);
                 slot.1 = Some(placement);

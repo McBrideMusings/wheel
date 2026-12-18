@@ -20,6 +20,8 @@ pub trait Host {
     fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64);
     /// The corner radius of each of `pane`'s holes, in the order `place` gave them (0 for a square one); cuts again when it changed.
     fn hole_radii(&self, pane: &str, radii: &[f64]);
+    /// Round `pane`'s slot itself, as the `clipShape` of the view it stands in for does (0 is square).
+    fn corner_radius(&self, pane: &str, radius: f64);
     /// Cut `rect` (the palette's, a sheet's) out of every slot, or close the cut with None.
     fn overlay(&self, rect: Option<[f64; 4]>);
     /// Give the keyboard to `pane`'s content view, else to the GPUI view; whether the window took it.
@@ -94,6 +96,10 @@ pub struct EmbedPicture {
     pub frame: [f64; 4],
     pub visible: Vec<[f64; 4]>,
     pub png: Vec<u8>,
+    /// The slot's corner radius, in points.
+    pub radius: f64,
+    /// The picture covers the slot, cropped, instead of fitting inside it (a stream's `fit = "cover"`).
+    pub cover: bool,
 }
 
 /// What a check does on a `VideoStream` with no real input (the pane host's `stream_key` and `stream_click`).
@@ -413,6 +419,11 @@ impl Native {
     pub fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64) {
         if let Some(host) = self.host() {
             host.place(pane, rect, hidden || self.parked.get(), holes, alpha);
+        }
+    }
+    pub fn corner_radius(&self, pane: &str, radius: f64) {
+        if let Some(host) = self.host() {
+            host.corner_radius(pane, radius);
         }
     }
     /// Round `pane`'s holes: `radii` by hole, in the order `place` takes them.

@@ -993,6 +993,10 @@ local function own_class(data, state)
                 put("VideoStream", nil, { stream = "gallery.demo", height = 120, volume = 0.25 }) },
             { "input = false: the picture and sound only; nothing is sent",
                 put("VideoStream", nil, { stream = "gallery.demo", height = 120, input = false }) },
+            { "clipShape: the picture itself takes the rounded corners; after padding and a background it reads as a device's screen in its bezel",
+                put("VideoStream", nil, { stream = "gallery.demo", height = 120, input = false,
+                    modifiers = { { clipShape = { cornerRadius = 24 } }, { frame = { width = 213 } },
+                        { padding = 8 }, { background = "black" }, { clipShape = { cornerRadius = 32 } } } }) },
             { "what the backend got: its gallery.input feed", secondary(last) },
         } },
     })
