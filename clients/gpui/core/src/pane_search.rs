@@ -25,7 +25,7 @@ pub struct Subject<'a> {
     pub session_name: &'a str,
     pub machine: &'a str,
     pub folder: &'a str,
-    /// The pane id, the agent id and anything else that names the pane to a program.
+    /// What names the pane to a program: its id, its agent's id, the program it runs.
     pub ids: &'a [&'a str],
     /// The pane is in the space the person is typing from.
     pub here: bool,
@@ -59,21 +59,16 @@ impl Subject<'_> {
     }
 }
 
+/// The field the least specific word of `query` needed, or None when a word is found nowhere.
+pub fn matched(subject: &Subject, query: &str) -> Option<Field> {
+    let fields: Option<Vec<Field>> = query.split_whitespace().map(|w| subject.field_of(&w.to_lowercase())).collect();
+    fields.and_then(|f| f.into_iter().max())
+}
+
 /// The panes `query` keeps, best first: by field, then this space's before another's, then the
 /// most recently active, then by pane name. Case is ignored. An empty query keeps nothing.
 pub fn rank(subjects: &[Subject], query: &str) -> Vec<Hit> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    if words.is_empty() {
-        return vec![];
-    }
-    let mut hits: Vec<Hit> = subjects
-        .iter()
-        .enumerate()
-        .filter_map(|(index, s)| {
-            let fields: Option<Vec<Field>> = words.iter().map(|w| s.field_of(w)).collect();
-            fields.and_then(|f| f.into_iter().max()).map(|field| Hit { index, field })
-        })
-        .collect();
+    let mut hits: Vec<Hit> = subjects.iter().enumerate().filter_map(|(index, s)| matched(s, query).map(|field| Hit { index, field })).collect();
     hits.sort_by(|a, b| {
         let (sa, sb) = (&subjects[a.index], &subjects[b.index]);
         a.field

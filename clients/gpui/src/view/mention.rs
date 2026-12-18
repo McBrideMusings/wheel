@@ -11,6 +11,8 @@ use wheel_proto::pane_ref::PaneRef;
 
 /// One row of the list, and how many show at most before the rest wait for the arrows.
 const ROW: f32 = 24.;
+/// What a row's dim line adds to its height.
+const DIM: f32 = 12.;
 const ROWS: usize = 7;
 /// The most panes ranked into the list.
 const MOST: usize = 50;
@@ -109,7 +111,7 @@ impl Client {
     }
 
     /// The list over the composer: up to `ROWS` rows around the highlight, each the pane's tile and
-    /// name, then where it is (its machine's mark first when there is more than one server).
+    /// name, then where it is (`space - session` (its machine's mark first when there is more than one server).
     pub(super) fn mention_list(&self, agent: &str, rows: &[Candidate], at: usize, query: &str, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex_none().flex().flex_col().mt_1().p(px(2.)).rounded_sm().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
             .child(recorded(agent, "mention-list", &self.controls));
@@ -123,12 +125,19 @@ impl Client {
             let a = agent.to_owned();
             let group = groups.iter().find(|g| g.key == c.server_key);
             let machine = many.then(|| group.and_then(|g| self.symbol(g.icon(), 12., crate::racks::TEXT_SECONDARY))).flatten();
-            let place = [c.space_name.as_str(), c.folder.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+            let dim = pane_mention::dim_line(c, query);
             let mut name = div().flex().items_center().text_color(rgb(crate::racks::TEXT_PRIMARY));
             for (text, hit) in pane_mention::marked(&c.name, query) {
                 name = name.child(div().when(hit, |d| d.text_color(rgb(crate::racks::ACCENT)).font_weight(FontWeight::SEMIBOLD)).child(text));
             }
-            list = list.child(div().relative().h(px(ROW)).flex().items_center().gap_2().px_2().rounded_sm().cursor_pointer().overflow_hidden().whitespace_nowrap()
+            let mut place = div().flex().items_center();
+            for (n, part) in [c.space_name.as_str(), c.session_name.as_str()].into_iter().filter(|p| !p.is_empty()).enumerate() {
+                place = place.when(n > 0, |d| d.child(" - "));
+                for (text, hit) in pane_mention::marked(part, query) {
+                    place = place.child(div().when(hit, |d| d.text_color(rgb(crate::racks::ACCENT)).font_weight(FontWeight::SEMIBOLD)).child(text));
+                }
+            }
+            list = list.child(div().relative().h(px(if dim.is_some() { ROW + DIM } else { ROW })).flex().items_center().gap_2().px_2().rounded_sm().cursor_pointer().overflow_hidden().whitespace_nowrap()
                 .when(i == at, |d| d.bg(rgb(crate::racks::SURFACE_RAISED)))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     this.pick_mention(&a, i);
@@ -136,9 +145,9 @@ impl Client {
                     cx.notify();
                 }))
                 .child(self.pane_tile(c.tile, TILE, 4., 8., cx))
-                .child(name)
+                .child(div().flex().flex_col().min_w_0().child(name).children(dim.map(|d| div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).overflow_hidden().text_ellipsis().child(d))))
                 .children(machine)
-                .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(place))
+                .child(div().flex_1().min_w_0().overflow_hidden().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(place))
                 .child(recorded(agent, &format!("mention:{}/{}", c.server_id, c.pane), &self.controls)));
         }
         list
