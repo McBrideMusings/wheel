@@ -199,6 +199,7 @@ pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
         turn: None,
         in_turn: false,
         interrupted: false,
+        taken_in: false,
         policy,
         approvals: HashMap::new(),
         changes: HashMap::new(),
@@ -287,6 +288,8 @@ struct Driver {
     in_turn: bool,
     /// The running turn was cancelled, so it ends as `cancelled`.
     interrupted: bool,
+    /// Codex has made the running turn's `userMessage` item, so it keeps the prompt.
+    taken_in: bool,
     /// The approval policy sent with each turn.
     policy: String,
     /// Approval requests waiting on an answer, by the key the permission carries.
@@ -401,6 +404,7 @@ impl Driver {
                 };
                 self.in_turn = true;
                 self.interrupted = false;
+                self.taken_in = false;
                 self.turn = None;
                 self.wrote_text = false;
                 self.pad_text = false;
@@ -443,7 +447,7 @@ impl Driver {
             Input::Withdraw { .. } | Input::SendNow { .. } => Ok(()),
             Input::Cancel => {
                 if self.deferred_prompt.take().is_some() {
-                    self.emit(DriverEvent::TurnEnd { stop_reason: "cancelled".into() });
+                    self.emit(DriverEvent::TurnDropped);
                     return Ok(());
                 }
                 if !self.in_turn || self.interrupted {
@@ -956,6 +960,7 @@ impl Driver {
     fn item_started(&mut self, item: &Value) {
         match item["type"].as_str() {
             Some("userMessage") => {
+                self.taken_in = true;
                 // A steered message comes back under the id it was sent with.
                 let turn = item["clientId"].as_str().and_then(|id| self.steered.remove(id));
                 if let Some(turn) = turn {
@@ -1073,9 +1078,14 @@ impl Driver {
                 tracing::info!(pid = self.pid, turn, "steered message dropped with the interrupted turn; queued again");
                 self.emit(DriverEvent::SteerRefused { turn });
             }
-            self.emit(DriverEvent::TurnEnd {
-                stop_reason: "cancelled".into(),
-            });
+            if self.taken_in {
+                self.emit(DriverEvent::TurnEnd {
+                    stop_reason: "cancelled".into(),
+                });
+            } else {
+                tracing::info!(pid = self.pid, "interrupted before the agent took the prompt in");
+                self.emit(DriverEvent::TurnDropped);
+            }
             return;
         }
         if turn["status"] == "failed" {

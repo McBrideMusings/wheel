@@ -339,6 +339,19 @@ fn a_held_up_takes_back_one_message_per_press(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_stopped_message_the_agent_drops_comes_back_to_the_draft(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.window.update(&mut rig.cx, |c, _, _| {
+        let t = c.transcripts.entry("a1".into()).or_default();
+        t.event(&wheel_proto::AgentEvent::User { turn: 7, text: "long message".into() });
+        t.event(&wheel_proto::AgentEvent::TurnStart { turn: 7 });
+        c.stop_turn("a1");
+        c.on_retract("a1", 7);
+        assert_eq!(c.drafts.get("a1").map(String::as_str), Some("long message"));
+    }).unwrap();
+}
+
+#[gpui::test]
 fn the_edit_menus_paste_inserts_the_clipboard_text_at_the_caret(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.typed("ad");

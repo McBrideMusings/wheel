@@ -35,6 +35,8 @@
 //!   `--disallowedTools` as `<allowed> denied=<disallowed>`, each `-` when unset;
 //! - "slow start" (sent with a `uuid`) is held unread for up to five seconds; an `interrupt`
 //!   meanwhile drops it, names it in `still_queued` and ends the turn with nothing of it kept;
+//! - "slow hooks" is off the queue but unechoed for up to five seconds; an `interrupt` meanwhile
+//!   names nothing in `still_queued` and ends the turn with nothing of it kept;
 //! - "dropped by the agent" (sent with a `uuid`) is dropped unread the first time the process
 //!   would take it in: no echo, only a `command_lifecycle` naming it `cancelled`, as Claude Code
 //!   reports a queued message it drops; a later copy of the same text runs;
@@ -1225,9 +1227,15 @@ async fn main() {
                 None => break,
             },
         };
-        if next.text.contains("slow start") {
+        if next.text.contains("slow start") || next.text.contains("slow hooks") {
             if let Some(uuid) = &next.uuid {
-                if !slow_start(&state, uuid).await {
+                let unread = if next.text.contains("slow hooks") {
+                    slow_hooks(&state, uuid, next.seq).await;
+                    true
+                } else {
+                    !slow_start(&state, uuid).await
+                };
+                if unread {
                     // Interrupted before it was taken in: the turn ends with nothing of the prompt kept.
                     let entry = user_entry(json!([{"type": "text", "text": "[Request interrupted by user]"}]));
                     keep(&session, entry.clone());
@@ -1339,6 +1347,18 @@ async fn slow_start(state: &State, uuid: &str) -> bool {
     }
     state.starting.lock().unwrap().take();
     state.waiting.lock().unwrap().contains(uuid)
+}
+
+/// Take the prompt `uuid` off the queue and hold it unechoed until an interrupt, as Claude Code
+/// does while its hooks and attachments run: the interrupt's `still_queued` does not name it.
+async fn slow_hooks(state: &State, uuid: &str, seq: u64) {
+    let interrupted = state.interrupt.notified();
+    tokio::pin!(interrupted);
+    interrupted.as_mut().enable();
+    state.waiting.lock().unwrap().remove(uuid);
+    if !state.gate.lock().unwrap().1.is_some_and(|read| read >= seq) {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), interrupted).await;
+    }
 }
 
 /// Take in `prompt`: its text, or none when it was withdrawn first. A message with an id is echoed

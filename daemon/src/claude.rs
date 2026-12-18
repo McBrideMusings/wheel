@@ -298,7 +298,6 @@ pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
         reset_from: None,
         steered: HashMap::new(),
         prompt: None,
-        dropped: false,
         voice: launch.voice.clone(),
     };
     tokio::spawn(driver.run(stdout, inputs, child, last_error));
@@ -447,9 +446,6 @@ struct Driver {
     steered: HashMap<u64, Steered>,
     /// The id the running turn's prompt was sent under, until the agent echoes it back as taken in.
     prompt: Option<String>,
-    /// The running turn was interrupted before the agent took its prompt in, so the agent keeps
-    /// nothing of the prompt.
-    dropped: bool,
     /// Set while each turn carries the voice line (ADR-0055), read when the agent's
     /// `UserPromptSubmit` hook asks.
     voice: Arc<std::sync::atomic::AtomicBool>,
@@ -531,9 +527,7 @@ impl Driver {
             Input::Prompt(text) => {
                 self.in_turn = true;
                 self.interrupted = false;
-                self.dropped = false;
-                // Sent under an id so the agent's echo, or its answer to an interrupt, says
-                // whether it took the prompt in.
+                // Sent under an id so the agent's echo says whether it took the prompt in.
                 let uuid = new_conversation_id();
                 self.prompt = Some(uuid.clone());
                 self.write(json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": text}}))
@@ -955,9 +949,12 @@ impl Driver {
                 self.emit(DriverEvent::Context(Some(ContextUse { used, size })));
             }
         }
-        self.prompt = None;
+        // A prompt interrupted before the agent echoed it was never written to the conversation,
+        // whether it was still queued or already off the queue.
+        let unread = self.prompt.take().is_some();
         let interrupted = std::mem::take(&mut self.interrupted);
-        if std::mem::take(&mut self.dropped) {
+        if interrupted && unread {
+            tracing::info!(pid = self.pid, "interrupted before the agent took the prompt in");
             self.emit(DriverEvent::TurnDropped);
             return;
         }
@@ -1167,19 +1164,7 @@ impl Driver {
                     self.emit(DriverEvent::Commands(names.collect()));
                 }
             }
-            Pending::Interrupt => {
-                // A prompt the agent still held unread is dropped with the turn: Claude Code
-                // writes nothing of it to the conversation.
-                let held = response["response"]["still_queued"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|id| id.as_str().is_some() && id.as_str() == self.prompt.as_deref());
-                if held {
-                    tracing::info!(pid = self.pid, "interrupted before the agent took the prompt in");
-                    self.dropped = true;
-                }
-            }
+            Pending::Interrupt => {}
             Pending::SetOption { id, value, reply } => {
                 let answer = match refused {
                     Some(e) => Err(e),
