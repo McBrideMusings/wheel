@@ -303,6 +303,18 @@ impl Client {
                 self.start_recording(pane, window, cx);
             }
         }
+        self.start_pane_shots(window, cx);
+        self.post_pane_images(cx);
+    }
+    /// Whether a shot or a copy waits to be drawn.
+    pub fn has_pane_shots(&self) -> bool {
+        let p = &self.pane_images;
+        !(p.window_shots.is_empty() && p.wheeld_shots.is_empty() && p.plugin_shots.is_empty())
+    }
+    /// Draw each waiting shot now and cut its pane from the drawing. Each draws the window itself, so
+    /// it runs when it is asked, not on the window's next frame: macOS draws no frame for a window it
+    /// does not show (covered, minimized, on another desktop), and a shot waiting for one never ends.
+    pub fn start_pane_shots(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for pane in std::mem::take(&mut self.pane_images.window_shots) {
             // After this render, drawn the way the debug snapshot is: a hidden window has no display
             // link to call a next-frame callback, and render_to_image needs a current frame.
@@ -342,6 +354,8 @@ impl Client {
             })
             .detach();
         }
+    }
+    fn post_pane_images(&mut self, cx: &mut Context<Self>) {
         for (pane, result) in std::mem::take(&mut self.pane_images.ready) {
             let toast = match result {
                 Ok(png) => {
