@@ -1649,6 +1649,23 @@ actions = ["go"]
     }
 
     #[test]
+    fn the_usage_builtin_reads_the_usage_feed_and_refresh_action_its_script_draws() {
+        let all = discover(None, Path::new("/nonexistent"));
+        let usage = resolve(&all, "usage").unwrap();
+        let pane = find_pane(usage, "strip").unwrap();
+        assert_eq!(pane.reads, ["wheel.usage"]);
+        assert_eq!(pane.actions, ["wheel.usage.refresh"]);
+        let script = read_script(usage, pane).unwrap();
+        assert!(script.source.contains("wheel.usage") && script.source.contains("wheel.usage.refresh"));
+    }
+
+    #[test]
+    fn a_row_address_of_an_unknown_space_is_refused() {
+        let err = script_host(&Spaces::default(), &wheel_proto::row_address("nope", "usage", "strip")).unwrap_err();
+        assert_eq!(err, "no space nope");
+    }
+
+    #[test]
     fn the_agent_builtin_reads_its_embedded_script_and_modules() {
         let all = discover(None, Path::new("/nonexistent"));
         let agent = resolve(&all, AGENT_VIEW_PLUGIN).unwrap();
