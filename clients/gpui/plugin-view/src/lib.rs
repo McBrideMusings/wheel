@@ -14,6 +14,8 @@ pub mod host;
 pub mod images;
 pub mod keys;
 pub mod scoped;
+#[cfg(feature = "shot")]
+pub mod shot;
 pub mod symbols;
 pub mod tooltip;
 

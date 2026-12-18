@@ -311,6 +311,7 @@ impl Client {
     /// Stop `agent`'s running turn; the draft stays in the box.
     pub(super) fn stop_turn(&mut self, agent: &str) {
         self.press(format!("stop {agent}"));
+        self.restore_if_dropped(agent);
         self.send(&ClientMsg::AgentCancel { req: None, agent: agent.to_owned() });
     }
 
@@ -439,6 +440,14 @@ impl Client {
         self.send(&ClientMsg::AgentUnsend { req: Some(req), agent: agent.to_owned(), turn });
     }
 
+    /// Before interrupting `agent`'s turn: an agent that had not taken its message in yet drops
+    /// it, and wheeld's `retract` then puts the text back in the draft.
+    fn restore_if_dropped(&mut self, agent: &str) {
+        let Some((turn, text)) = self.transcripts.get(agent).and_then(Transcript::last_started_message) else { return };
+        let text = text.to_owned();
+        self.editing.insert((agent.to_owned(), turn), text);
+    }
+
     /// A `retract` for `turn` of `agent`: a message being edited comes back into the draft, and
     /// the keyboard goes to the pane showing that agent.
     pub(super) fn on_retract(&mut self, agent: &str, turn: u64) {
@@ -461,6 +470,7 @@ impl Client {
     /// Run a queued message now: the running turn is interrupted and it goes first.
     fn send_now(&mut self, agent: &str, turn: u64) {
         self.press(format!("send now {agent} {turn}"));
+        self.restore_if_dropped(agent);
         self.sending_now.insert((agent.to_owned(), turn));
         let req = self.agent_req(agent, false, None);
         self.send(&ClientMsg::AgentSendNow { req: Some(req), agent: agent.to_owned(), turn });

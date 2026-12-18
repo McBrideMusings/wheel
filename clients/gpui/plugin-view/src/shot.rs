@@ -1,0 +1,106 @@
+//! A plugin pane's page drawn headless with wgpu, with no window and no platform: the `shot` example
+//! writes it as a PNG, and layout tests read where each node drew.
+
+use crate::{Control, DrawActions, ImageState, PluginClient, PluginHost, PluginHosts, Scoped, Symbols};
+use gpui::{AppContext, Context, HeadlessAppContext, IntoElement, ParentElement, PlatformHeadlessRenderer, Render, Styled, Window, div, px, rgb, size};
+use gpui_component::Root;
+use std::{path::Path, rc::Rc, sync::Arc};
+
+const PANE: &str = "shot";
+
+/// A client with no wheeld and no platform: it holds one page and draws it.
+struct Shot {
+    plugins: PluginHosts<()>,
+    controls: Rc<Scoped<Control>>,
+    symbols: Symbols,
+    images: ImageState,
+    size: (f32, f32),
+}
+
+impl PluginClient for Shot {
+    type Native = ();
+
+    fn plugins(&self) -> &PluginHosts<()> {
+        &self.plugins
+    }
+    fn plugins_mut(&mut self) -> &mut PluginHosts<()> {
+        &mut self.plugins
+    }
+    fn controls(&self) -> &Rc<Scoped<Control>> {
+        &self.controls
+    }
+    fn symbols(&self) -> &Symbols {
+        &self.symbols
+    }
+    fn images(&self) -> &ImageState {
+        &self.images
+    }
+    fn drain_plugin(&mut self, _pane: &str) {}
+    fn flush_plugin_copies(&mut self, _cx: &mut gpui::App) {}
+    fn focus_pane(&mut self, _key: &str) {}
+    fn keyboard_pane(&self) -> Option<&str> {
+        None
+    }
+    fn log(&mut self, line: String) {
+        eprintln!("{line}");
+    }
+    fn frames(&self) -> u64 {
+        0
+    }
+}
+
+impl Render for Shot {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.controls.enter(crate::scoped::SHELL);
+        let (w, h) = self.size;
+        div().size_full().bg(rgb(wheel_gpui_core::racks::BG_PANE)).children(self.plugin_element(PANE, w, h, window, cx))
+    }
+}
+
+/// A host whose page is the tree `node`, as a script's `view` returning it would give.
+pub fn host_of(node: &wheel_luau::PaneNode) -> PluginHost<()> {
+    let mut host = PluginHost::default();
+    host.pane.tree.reconcile(node);
+    host
+}
+
+/// Draws `host`'s page `w` by `h` points in dark appearance, text in `font` where the page names none, and
+/// writes the picture to `out` when given. Returns every node as it drew: its id and its bounds in points.
+pub fn draw(host: PluginHost<()>, w: f32, h: f32, font: &str, out: Option<&Path>) -> Result<Vec<Control>, String> {
+    let mut cx = HeadlessAppContext::with_platform(Arc::new(gpui_wgpu::CosmicTextSystem::new(font)), Arc::new(()), || {
+        match gpui_wgpu::WgpuHeadlessRenderer::new() {
+            Ok(r) => Some(Box::new(r) as Box<dyn PlatformHeadlessRenderer>),
+            Err(e) => {
+                eprintln!("shot: no wgpu renderer: {e:#}");
+                None
+            }
+        }
+    });
+    cx.update(|cx| {
+        crate::init(cx);
+        gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
+    });
+    let controls: Rc<Scoped<Control>> = Rc::default();
+    let shot = Shot { plugins: PluginHosts::default(), controls: controls.clone(), symbols: Default::default(), images: ImageState::default(), size: (w, h) };
+    let window = cx
+        .open_window(size(px(w), px(h)), move |window, cx| {
+            let mut shot = shot;
+            shot.plugins.insert(PANE.to_owned(), host);
+            let view = cx.new(|_| shot);
+            cx.new(|cx| Root::new(view, window, cx))
+        })
+        .map_err(|e| format!("open the window: {e}"))?;
+    // The first frame measures (a canvas's size, a list's rows); the second draws with what it measured.
+    for _ in 0..2 {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, _| window.refresh()).map_err(|e| format!("draw: {e}"))?;
+    }
+    cx.run_until_parked();
+    if let Some(out) = out {
+        let img = cx.capture_screenshot(window.into()).map_err(|e| format!("capture: {e}"))?;
+        img.save(out).map_err(|e| format!("{}: {e}", out.display()))?;
+        println!("{}: {}x{}", out.display(), img.width(), img.height());
+    }
+    let drawn = controls.borrow().iter().filter(|c| c.agent == PANE).cloned().collect();
+    Ok(drawn)
+}

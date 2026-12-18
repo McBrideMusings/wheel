@@ -1628,6 +1628,7 @@ final class PhoneModel {
 
     func cancel(_ chat: AgentChat) {
         Log.info("cancel \(chat.name)")
+        chat.restoreIfDropped()
         client?.send(.agentCancel(req: client?.req(), agent: chat.name))
     }
 
@@ -1642,6 +1643,7 @@ final class PhoneModel {
 
     func sendNow(_ chat: AgentChat, turn: UInt64) {
         Log.info("send now \(chat.name) turn \(turn)")
+        chat.restoreIfDropped()
         chat.error = nil
         guard let client else { return }
         let req = client.req()
