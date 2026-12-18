@@ -79,9 +79,10 @@ async fn invoke(socket: async_lsp::ServerSocket, action: &str, params: ActionInv
 
 impl AppState {
     /// Start `source`'s backend when it is not running and ask it for action `name` with `args`,
-    /// for a caller wheeld checked itself (no pane grant).
-    pub(crate) async fn call_backend(&self, source: &Source, plugin: &str, name: &str, dir: &str, args: Value) -> Result<Value, String> {
-        let backend = self.backends.ensure(self, source, dir).await?;
+    /// for a caller wheeld checked itself (no pane grant). `space_dir` is the directory of the
+    /// space a started backend runs for (empty for none); `dir` is where this call reads from.
+    pub(crate) async fn call_backend(&self, source: &Source, plugin: &str, name: &str, space_dir: &str, dir: &str, args: Value) -> Result<Value, String> {
+        let backend = self.backends.ensure(self, source, space_dir).await?;
         let socket = action_socket(&backend, plugin, name)?;
         let params = ActionInvokeParams { action: name.to_string(), args, caller: json!({ "cwd": dir }) };
         invoke(socket, &format!("{plugin}.{name}"), params).await

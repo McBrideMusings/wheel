@@ -81,7 +81,7 @@ impl AppState {
     ) -> Result<Option<(String, LinkCard)>, String> {
         let state = self.me.upgrade().ok_or("wheeld is stopping")?;
         let wanted = address.to_string();
-        let (from, providers) = tokio::task::spawn_blocking(move || {
+        let (from, space_dir, providers) = tokio::task::spawn_blocking(move || {
             // The directory a relative address is read from: the one given, the pane's, the space's.
             let from = match (&dir, &pane) {
                 (Some(dir), _) => crate::dirs::expand_home(dir),
@@ -94,6 +94,8 @@ impl AppState {
                 }
                 (None, None) => state.settings_space(space.as_deref())?.map(|(_, cwd)| cwd).unwrap_or_default(),
             };
+            // The space a started backend runs for: the one named, else none.
+            let space_dir = state.settings_space(space.as_deref())?.map(|(_, cwd)| cwd).unwrap_or_default();
             let lookup = state.plugin_lookup_dir(space.as_deref(), pane.as_deref(), dir.as_deref())?;
             let packages = crate::plugins::discover(lookup.as_deref(), &state.machine_plugins());
             let providers: Vec<(String, String, String)> = packages
@@ -106,7 +108,7 @@ impl AppState {
                     Some((p.info.id.clone(), p.key(), link.action.clone()))
                 })
                 .collect();
-            Ok::<_, String>((from, providers))
+            Ok::<_, String>((from, space_dir, providers))
         })
         .await
         .map_err(|e| format!("plugin lookup failed: {e}"))??;
@@ -116,7 +118,7 @@ impl AppState {
             let ask = async {
                 // No space directory: a project's wheel.toml cannot redirect the backend.
                 let source: Source = self.backend_source(None, &plugin).await?;
-                let value = self.call_backend(&source, &plugin, &action, &from, json!({ "address": address })).await?;
+                let value = self.call_backend(&source, &plugin, &action, &space_dir, &from, json!({ "address": address })).await?;
                 Ok::<_, String>(card_from(value)?.map(Arc::new))
             };
             let cached = self.link_cache.try_get_with((key, from.clone(), address.to_string()), ask).await;
