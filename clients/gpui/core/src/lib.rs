@@ -28,6 +28,7 @@ pub mod motion;
 pub mod native;
 pub mod pairing;
 pub mod pane_picker;
+pub mod pane_search;
 pub mod pane_header;
 pub mod pane_mention;
 pub mod pane_menu;
