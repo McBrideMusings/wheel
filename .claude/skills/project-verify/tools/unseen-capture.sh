@@ -135,17 +135,17 @@ check() { # pane name
   for kind in snapshots composite; do
     local flag=()
     [ "$kind" = composite ] && flag=(--composite)
-    printed=$(w pane record "$P" "$o-$kind.mov" --seconds 2 ${flag[@]+"${flag[@]}"} 2>&1)
+    printed=$(w pane record "$P" "$o-$kind.mp4" --seconds 2 ${flag[@]+"${flag[@]}"} 2>&1)
     echo "$N record $kind: $printed"
-    ffmpeg -v error -y -ss 0.3 -i "$o-$kind.mov" -frames:v 1 "$o-$kind-1.png" && ffmpeg -v error -y -ss 1.1 -i "$o-$kind.mov" -frames:v 1 "$o-$kind-2.png"
+    ffmpeg -v error -y -ss 0.3 -i "$o-$kind.mp4" -frames:v 1 "$o-$kind-1.png" && ffmpeg -v error -y -ss 1.1 -i "$o-$kind.mp4" -frames:v 1 "$o-$kind-2.png"
     f1=$(probe "$o-$kind-1.png" --row "$row" | field box)
     f2=$(probe "$o-$kind-2.png" --row "$row" | field box)
     [ -n "$f1" ] && [ -n "$f2" ] && [ "$f1" != "$f2" ] && pass "6 $N $kind movie: the box at $f1 then $f2" || fail "6 $N $kind movie: the box at [$f1] then [$f2] ($printed)"
   done
   w pane eval "$P" 'document.body.innerHTML = ""; "cleared"' > /dev/null
-  printed=$(w pane record "$P" "$o-still.mov" --seconds 1 2>&1)
+  printed=$(w pane record "$P" "$o-still.mp4" --seconds 1 2>&1)
   has "7 $N a recording of one colour fails" "$printed" "one solid colour"
-  [ ! -e "$o-still.mov" ] && pass "7 $N and writes no file" || fail "7 $N wrote $o-still.mov"
+  [ ! -e "$o-still.mp4" ] && pass "7 $N and writes no file" || fail "7 $N wrote $o-still.mp4"
 }
 
 check "$BROWSER_A" "A"
@@ -154,7 +154,7 @@ w pane shot "$BROWSER_C" "$T/out/C.png" > "$T/c.out" 2>&1 || fail "C shot: $(cat
 C=$(probe "$T/out/C.png" --row 100)
 echo "C: $C"
 [ -n "$(echo "$C" | field box)" ] && pass "8 C, drawn alone, shows the box" || fail "8 C: $C"
-has "8 C, which no window has open, cannot be recorded" "$(w pane record "$BROWSER_C" "$T/out/C.mov" --seconds 1 2>&1)" "no connected client shows pane"
+has "8 C, which no window has open, cannot be recorded" "$(w pane record "$BROWSER_C" "$T/out/C.mp4" --seconds 1 2>&1)" "no connected client shows pane"
 sleep 1
 CAPTURE_LOG=$(grep -rh "capture: page" "$T/applog" 2>/dev/null)
 echo "$CAPTURE_LOG" | tail -2

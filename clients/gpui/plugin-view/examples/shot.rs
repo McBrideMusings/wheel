@@ -8,61 +8,8 @@
 //! and `<height>` tall; `<family>` is the font text falls back to (DejaVu Sans when absent).
 //! `--tree` writes the tree a script's `view` returns, which `shot` takes back as `<page>`.
 //! Built only with the `shot` feature: `cargo run -p wheel-plugin-view --features shot --example shot`.
-use gpui::{AppContext, Context, HeadlessAppContext, IntoElement, ParentElement, PlatformHeadlessRenderer, Render, Styled, Window, div, px, rgb, size};
-use gpui_component::Root;
-use std::{path::Path, rc::Rc, sync::Arc};
-use wheel_plugin_view::{Control, DrawActions, ImageState, PluginClient, PluginHost, PluginHosts, Scoped, Symbols};
-
-const PANE: &str = "shot";
-
-/// A client with no wheeld and no platform: it holds one page and draws it.
-struct Shot {
-    plugins: PluginHosts<()>,
-    controls: Rc<Scoped<Control>>,
-    symbols: Symbols,
-    images: ImageState,
-    size: (f32, f32),
-}
-
-impl PluginClient for Shot {
-    type Native = ();
-
-    fn plugins(&self) -> &PluginHosts<()> {
-        &self.plugins
-    }
-    fn plugins_mut(&mut self) -> &mut PluginHosts<()> {
-        &mut self.plugins
-    }
-    fn controls(&self) -> &Rc<Scoped<Control>> {
-        &self.controls
-    }
-    fn symbols(&self) -> &Symbols {
-        &self.symbols
-    }
-    fn images(&self) -> &ImageState {
-        &self.images
-    }
-    fn drain_plugin(&mut self, _pane: &str) {}
-    fn flush_plugin_copies(&mut self, _cx: &mut gpui::App) {}
-    fn focus_pane(&mut self, _key: &str) {}
-    fn keyboard_pane(&self) -> Option<&str> {
-        None
-    }
-    fn log(&mut self, line: String) {
-        eprintln!("{line}");
-    }
-    fn frames(&self) -> u64 {
-        0
-    }
-}
-
-impl Render for Shot {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.controls.enter(wheel_plugin_view::scoped::SHELL);
-        let (w, h) = self.size;
-        div().size_full().bg(rgb(wheel_gpui_core::racks::BG_PANE)).children(self.plugin_element(PANE, w, h, window, cx))
-    }
-}
+use std::path::Path;
+use wheel_plugin_view::PluginHost;
 
 /// The host holding `page`: a script it runs, or a tree's JSON it takes as the script's view.
 /// With `tree`, a script's view is also written there as JSON.
@@ -114,37 +61,7 @@ fn run() -> Result<(), String> {
     let (w, h) = dims(wh).ok_or_else(|| format!("{wh}: not <width>x<height>"))?;
     let host = host(Path::new(page), tree.as_deref())?;
 
-    let mut cx = HeadlessAppContext::with_platform(Arc::new(gpui_wgpu::CosmicTextSystem::new(&font)), Arc::new(()), || {
-        match gpui_wgpu::WgpuHeadlessRenderer::new() {
-            Ok(r) => Some(Box::new(r) as Box<dyn PlatformHeadlessRenderer>),
-            Err(e) => {
-                eprintln!("shot: no wgpu renderer: {e:#}");
-                None
-            }
-        }
-    });
-    cx.update(|cx| {
-        wheel_plugin_view::init(cx);
-        gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
-    });
-    let shot = Shot { plugins: PluginHosts::default(), controls: Rc::default(), symbols: Default::default(), images: ImageState::default(), size: (w, h) };
-    let window = cx
-        .open_window(size(px(w), px(h)), move |window, cx| {
-            let mut shot = shot;
-            shot.plugins.insert(PANE.to_owned(), host);
-            let view = cx.new(|_| shot);
-            cx.new(|cx| Root::new(view, window, cx))
-        })
-        .map_err(|e| format!("open the window: {e}"))?;
-    // The first frame measures (a canvas's size, a list's rows); the second draws with what it measured.
-    for _ in 0..2 {
-        cx.run_until_parked();
-        cx.update_window(window.into(), |_, window, _| window.refresh()).map_err(|e| format!("draw: {e}"))?;
-    }
-    cx.run_until_parked();
-    let img = cx.capture_screenshot(window.into()).map_err(|e| format!("capture: {e}"))?;
-    img.save(out).map_err(|e| format!("{out}: {e}"))?;
-    println!("{out}: {}x{}", img.width(), img.height());
+    wheel_plugin_view::shot::draw(host, w, h, &font, Some(Path::new(out)))?;
     Ok(())
 }
 

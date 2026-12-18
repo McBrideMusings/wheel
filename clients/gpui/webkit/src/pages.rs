@@ -1363,7 +1363,7 @@ impl Pages {
                         (capture.record)(&filmed, seconds, composite, Box::new(move |r: Result<Film, String>| {
                             drop(hold);
                             answer(match r {
-                                Ok(film) => Answer::Recorded { id, mov: film.mov, frames: film.frames, millis: film.millis },
+                                Ok(film) => Answer::Recorded { id, movie: film.movie, frames: film.frames, millis: film.millis },
                                 Err(message) => refused(format!("recording failed: {message}")),
                             });
                         }));

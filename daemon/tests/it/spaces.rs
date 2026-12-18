@@ -6894,7 +6894,7 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
         "no element matches h9"
     );
 
-    let mov_path = base.join("page.mov");
+    let mov_path = base.join("page.mp4");
     assert!(matches!(
         call(&mut ws, inspect("record", Some("2"), Some(&mov_path))).await,
         ServerMsg::PaneRecorded {
@@ -6923,7 +6923,7 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
     assert!(
         refusal(call(&mut ws, inspect("composite", None, None)).await).contains("needs a path")
     );
-    let layers_mov = base.join("layers.mov");
+    let layers_mov = base.join("layers.mp4");
     assert!(matches!(
         call(&mut ws, inspect("record-composite", Some("2"), Some(&layers_mov))).await,
         ServerMsg::PaneRecorded {

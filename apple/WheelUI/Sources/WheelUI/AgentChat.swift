@@ -286,6 +286,17 @@ public final class AgentChat: ObservableObject {
     /// there.
     private var editing: [UInt64: String] = [:]
 
+    /// Before interrupting the running turn: an agent that had not taken its message in yet drops
+    /// it, and wheeld's `retract` then puts the text back in the composer.
+    public func restoreIfDropped() {
+        for row in transcript.rows.reversed() {
+            if case let .user(text, queued) = row.kind, !queued, let turn = row.turn {
+                editing[turn] = text
+                return
+            }
+        }
+    }
+
     /// Take a message back and put its text in the composer to rewrite. A draft already there stays,
     /// the message's text goes after it on a line of its own.
     public func edit(turn: UInt64, text: String) {

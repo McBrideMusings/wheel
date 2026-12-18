@@ -189,7 +189,11 @@ public struct Transcript: Sendable, Equatable {
             if let position = queuedTurns.firstIndex(of: turn) {
                 rows.remove(at: settledCount + position)
                 queuedTurns.remove(at: position)
-            } else if unansweredTurn == turn, let index = rows[..<settledCount].lastIndex(where: { $0.turn == turn }) {
+            } else if let index = rows[..<settledCount].lastIndex(where: {
+                // wheeld may drop a running message after later events of its turn.
+                if case .user = $0.kind { return $0.turn == turn }
+                return false
+            }) {
                 rows.remove(at: index)
             }
             if unansweredTurn == turn { unansweredTurn = nil }

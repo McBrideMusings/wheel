@@ -1830,9 +1830,9 @@ impl Client {
                     self.send(&ClientMsg::Inspected { id, text });
                 }
             }
-            Frame::Answer(Answer::Recorded { id, mov, frames, millis }) => {
+            Frame::Answer(Answer::Recorded { id, movie, frames, millis }) => {
                 if self.link == Link::Up {
-                    self.out.put_render(id, Some((frames, millis)), mov);
+                    self.out.put_render(id, Some((frames, millis)), movie);
                 }
             }
             Frame::Answer(Answer::Refused { id, message }) => {

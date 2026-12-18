@@ -6590,7 +6590,7 @@ async fn browser_pane(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     ensure!(ok && element_bytes.starts_with(b"\x89PNG") && element_bytes.len() < shot_bytes.len(), "pane shot --selector h1: ok={ok} {} bytes (page {}) {el_out}{el_err}", element_bytes.len(), shot_bytes.len());
     let (ok, none_out, none_err) = run_pumped(&["pane", "shot", &browser_pane, &output.join("browser-none.png").to_string_lossy(), "--selector", "#nothing"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(!ok && none_err.contains("no element matches"), "a shot of nothing should fail: ok={ok} {none_out} {none_err}");
-    let movie_path = output.join("browser.mov");
+    let movie_path = output.join("browser.mp4");
     let (ok, record_out, record_err) = run_pumped(&["pane", "record", &browser_pane, &movie_path.to_string_lossy(), "--seconds", "1"], &mut connection, &mut layouts, window, cx).await?;
     let movie_bytes = std::fs::metadata(&movie_path).map(|m| m.len()).unwrap_or(0);
     ensure!(ok && movie_bytes > 1000, "pane record: ok={ok} {movie_bytes} bytes {record_out}{record_err}");
@@ -6769,14 +6769,14 @@ async fn unseen_page(
     ensure!(ok, "the composite shot: {out}{err}");
     let composite_left = orange_left(&composite, row)?;
     ensure!(composite_left.is_some(), "the compositor's picture has no box on row {row}");
-    let movie = output.join("unseen-composite.mov");
+    let movie = output.join("unseen-composite.mp4");
     let (ok, filmed, err) = run_pumped(&["pane", "record", pane, &movie.to_string_lossy(), "--seconds", "1", "--composite"], connection, layouts, window, cx).await?;
     let composite_frames: u64 = filmed.split(' ').nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
     ensure!(ok && composite_frames >= 20, "the composite recording: {filmed}{err}");
     let (ok, out, err) = run_pumped(&["pane", "page", pane, &still.to_string_lossy()], connection, layouts, window, cx).await?;
     ensure!(ok, "pane page on the still page: {out}{err}");
     wait_for_page(&format!("file://{}", still.display()), state_of, connection, layouts, window, cx).await?;
-    let blank = output.join("unseen-still.mov");
+    let blank = output.join("unseen-still.mp4");
     let (ok, out, blank_err) = run_pumped(&["pane", "record", pane, &blank.to_string_lossy(), "--seconds", "1"], connection, layouts, window, cx).await?;
     ensure!(!ok && blank_err.contains("one solid colour") && !blank.exists(), "a recording of one colour should fail and write nothing: ok={ok} {out} {blank_err}");
     Ok(json!({"before": before, "after": after, "states": states, "frames": frames - frames_before, "box": [a, b], "composite_box": composite_left,
@@ -7633,7 +7633,7 @@ async fn web_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize, wi
 }
 
 /// GPUI's own `ui.VideoStream` (wheel-4d1o.6), on a fresh preview of plugin pane `pane` showing the
-/// gallery: each of its four `gallery.demo` streams asks wheeld for its socket, reads and decodes
+/// gallery: each of its five `gallery.demo` streams asks wheeld for its socket, reads and decodes
 /// the backend's 320x180 H.264 in its native slot (at least 10 frames, its size read from the
 /// slot's own state, never compared with a drawn rect), and the first one's slot lies on the rect
 /// the embed drew at. A click at that slot's middle, posted to the view the window's hit test
@@ -7678,10 +7678,10 @@ async fn stream_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize,
         }
         // The first stream at the top of the page: its whole rect inside the body.
         let body = plugin_body(window, pane, cx)?;
-        let first = until!("the gallery should draw four gallery.demo VideoStreams", |e: &Value| streams(e).len() == 4 && streams(e).iter().all(|v| nums(&v["bounds"]).len() == 4 && nums(&v["bounds"])[3] > 0.));
+        let first = until!("the gallery should draw five gallery.demo VideoStreams", |e: &Value| streams(e).len() == 5 && streams(e).iter().all(|v| nums(&v["bounds"]).len() == 4 && nums(&v["bounds"])[3] > 0.));
         let top = nums(&streams(&first)[0]["bounds"])[1] - f64::from(body.1) - 8.;
         ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, top as f32, cx))?, "the gallery is not previewed");
-        let playing = until!("each of the four streams should decode at least 10 frames of 320x180 in its slot", |e: &Value| streams(e).len() == 4 && streams(e).iter().all(decoding));
+        let playing = until!("each of the five streams should decode at least 10 frames of 320x180 in its slot", |e: &Value| streams(e).len() == 5 && streams(e).iter().all(decoding));
         let all = streams(&playing);
         keys.extend(all.iter().filter_map(|v| v["key"].as_str().map(str::to_owned)));
         let shown = &all[0];
@@ -7694,6 +7694,7 @@ async fn stream_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize,
         let quiet = all.iter().find(|v| v["input"] == false).cloned().ok_or_else(|| anyhow::anyhow!("the gallery has no input = false stream: {all:?}"))?;
         let quiet_gain = all.iter().find_map(|v| v["slot"]["stream"]["gain"].as_f64().filter(|g| (g - 0.25).abs() < 0.001));
         ensure!(quiet_gain.is_some() && all.iter().any(|v| v["slot"]["stream"]["fills"] == true), "one stream should play at 0.25 and one fill its frame: {all:?}");
+        ensure!(all.iter().any(|v| v["slot"]["corner_radius"] == 24.0), "the clipped stream's slot should be rounded to 24: {all:?}");
         // The click, at the middle of the first stream's slot, through the view the window's hit test reaches.
         let middle = [b[0] + b[2] / 2., b[1] + b[3] / 2.];
         let hit = native.call(json!({"op":"hit","point":middle}));

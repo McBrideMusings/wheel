@@ -1844,7 +1844,7 @@ pub enum ClientMsg {
     /// back. For `shot`, `path` must be absolute.
     ///
     /// `action` `record` films the pane: `arg` is the number of seconds (1 to 60), the client takes
-    /// the web view's own snapshots for that long, and the daemon writes them as a QuickTime movie
+    /// the web view's own snapshots for that long, and the daemon writes them as an MP4 movie
     /// to `path` (absolute). Replies `pane_recorded`. `record-composite` films the page's layers as
     /// the compositor draws them instead, and `composite` writes one such picture as a PNG to
     /// `path` (replies `pane_shot`). The client holds the page visible while it pictures it.

@@ -27,11 +27,11 @@ pub(super) fn recording_pulse() -> u32 {
 }
 
 /// Keep a movie under the temp folder, named for the pane and the minute it ended, and return its path.
-fn write_movie(pane: &str, mov: &[u8]) -> Result<std::path::PathBuf, String> {
+fn write_movie(pane: &str, movie: &[u8]) -> Result<std::path::PathBuf, String> {
     let dir = std::env::temp_dir().join("wheel-recordings");
     std::fs::create_dir_all(&dir).map_err(|e| format!("the folder for movies could not be made ({e})"))?;
-    let path = dir.join(format!("{pane}-{}.mov", now_ms() / 1000));
-    std::fs::write(&path, mov).map_err(|e| format!("the movie could not be saved ({e})"))?;
+    let path = dir.join(format!("{pane}-{}.mp4", now_ms() / 1000));
+    std::fs::write(&path, movie).map_err(|e| format!("the movie could not be saved ({e})"))?;
     Ok(path)
 }
 /// A render the debug window snapshot asked for: its id and the channel its PNG comes down.
@@ -54,8 +54,8 @@ pub struct PaneImages {
     until: Option<u64>,
     /// Panes whose Record was pressed since the last render.
     record_toggles: Vec<String>,
-    /// Panes being filmed: the movie, once the first frame gave its size.
-    recordings: HashMap<String, Option<crate::appkit::film::Sink>>,
+    /// Panes being filmed, each with its movie.
+    recordings: HashMap<String, wheel_movie::Movie>,
     /// Renders the debug window snapshot waits on, each answered down its channel.
     snapshots: HashMap<u64, futures::channel::oneshot::Sender<Result<Vec<u8>, String>>>,
     /// Scripts the debug server's `/web/eval` waits on: the result as JSON text, or the page's error.
@@ -230,7 +230,7 @@ impl Client {
     /// Film `pane` until it is stopped: a frame about every 100 ms, from whatever draws it.
     fn start_recording(&mut self, pane: String, window: &mut Window, cx: &mut Context<Self>) {
         self.log(format!("pane {pane}: recording started"));
-        self.pane_images.recordings.insert(pane.clone(), None);
+        self.pane_images.recordings.insert(pane.clone(), wheel_movie::Movie::new());
         cx.spawn_in(window, async move |this, cx| {
             let started = std::time::Instant::now();
             let mut failure = None;
@@ -241,26 +241,11 @@ impl Client {
                 }
                 let tick = std::time::Instant::now();
                 let Some(frame) = frame_of(&this, &pane, cx).await else { return };
-                // The channel swap runs off the main thread, which is busy drawing the window.
-                let frame = match frame {
-                    Ok(frame) => {
-                        let (width, height) = (frame.width() as usize, frame.height() as usize);
-                        let mut pixels = frame.into_raw();
-                        let pixels = cx.background_executor().spawn(async move {
-                            pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-                            pixels
-                        }).await;
-                        Ok((pixels, width, height))
-                    }
-                    Err(message) => Err(message),
-                };
                 let appended = this.update(cx, |this, _| {
-                    let Some(sink) = this.pane_images.recordings.get_mut(&pane) else { return Ok(()) };
-                    let (pixels, width, height) = frame?;
-                    if sink.is_none() {
-                        *sink = Some(crate::appkit::film::Sink::open(width, height)?);
-                    }
-                    sink.as_mut().map_or(Ok(()), |s| s.append_bgra(&pixels, width, height))
+                    let Some(movie) = this.pane_images.recordings.get(&pane) else { return Ok(()) };
+                    let frame = frame?;
+                    let (width, height) = (frame.width() as usize, frame.height() as usize);
+                    movie.push_rgba(frame.into_raw(), width, height)
                 });
                 match appended {
                     Ok(Ok(())) => {}
@@ -285,20 +270,13 @@ impl Client {
     /// Stop filming `pane`: write the movie, put it on the clipboard as a file and say so. `problem`
     /// says why the recording ended on its own.
     fn finish_recording(&mut self, pane: &str, problem: Option<String>, cx: &mut Context<Self>) {
-        let Some(sink) = self.pane_images.recordings.remove(pane) else { return };
-        let Some(sink) = sink else {
-            let message = problem.unwrap_or_else(|| "it drew no frame".into());
-            self.post(Toast::posted(NOTICE.into(), Level::Error, format!("Could not record {pane}: {message}"), None));
-            self.pane_images.until = Some(now_ms() + NOTICE_MS);
-            return;
-        };
-        let (send, receive) = futures::channel::oneshot::channel();
-        sink.finish(Box::new(move |film| { let _ = send.send(film); }));
+        let Some(movie) = self.pane_images.recordings.remove(pane) else { return };
+        let finished = cx.background_executor().spawn(async move { movie.finish() });
         let pane = pane.to_owned();
         cx.spawn(async move |this, cx| {
-            let Ok(film) = receive.await else { return };
+            let film = finished.await;
             this.update(cx, |this, cx| {
-                let toast = match film.and_then(|f| write_movie(&pane, &f.mov).map(|path| (path, f.millis))) {
+                let toast = match film.and_then(|f| write_movie(&pane, &f.mp4).map(|path| (path, f.millis))) {
                     Ok((path, millis)) => {
                         this.log(format!("pane {pane}: recorded {millis} ms to {}", path.display()));
                         let copied = crate::appkit::clipboard::set_file(&path);
@@ -444,17 +422,31 @@ fn draw_embeds(mut page: image::RgbaImage, at: [f64; 4], scale: f32, pictures: &
     for picture in pictures {
         let Ok(shot) = image::load_from_memory(&picture.png) else { continue };
         let f = picture.frame;
-        let shot = image::imageops::resize(&shot.to_rgba8(), (f[2] * s).round().max(1.) as u32, (f[3] * s).round().max(1.) as u32, image::imageops::FilterType::Triangle);
+        let shot = shot.to_rgba8();
+        // As the layer shows it: the picture keeps its shape, fitted inside the slot or covering it.
+        let (sx, sy) = (f[2] / f64::from(shot.width()), f[3] / f64::from(shot.height()));
+        let k = if picture.cover { sx.max(sy) } else { sx.min(sy) };
+        let (w, h) = (f64::from(shot.width()) * k, f64::from(shot.height()) * k);
+        let (left, top) = (f[0] + (f[2] - w) / 2., f[1] + (f[3] - h) / 2.);
+        let shot = image::imageops::resize(&shot, (w * s).round().max(1.) as u32, (h * s).round().max(1.) as u32, image::imageops::FilterType::Triangle);
+        let r = picture.radius.min(f[2] / 2.).min(f[3] / 2.);
         for v in &picture.visible {
-            // The part of this rect inside the page.
-            let (x0, y0) = (v[0].max(at[0]), v[1].max(at[1]));
-            let (x1, y1) = ((v[0] + v[2]).min(at[0] + at[2]), (v[1] + v[3]).min(at[1] + at[3]));
-            if x1 <= x0 || y1 <= y0 {
-                continue;
-            }
+            // The part of this rect inside the page and the picture.
+            let (x0, y0) = (v[0].max(at[0]).max(left), v[1].max(at[1]).max(top));
+            let (x1, y1) = ((v[0] + v[2]).min(at[0] + at[2]).min(left + w), (v[1] + v[3]).min(at[1] + at[3]).min(top + h));
             let px = |n: f64| (n * s).round().max(0.) as u32;
-            let part = image::imageops::crop_imm(&shot, px(x0 - f[0]), px(y0 - f[1]), px(x1 - x0), px(y1 - y0)).to_image();
-            image::imageops::replace(&mut page, &part, px(x0 - at[0]).into(), px(y0 - at[1]).into());
+            for y in px(y0 - at[1])..px(y1 - at[1]).min(page.height()) {
+                for x in px(x0 - at[0])..px(x1 - at[0]).min(page.width()) {
+                    // The pixel's centre in window points; outside a rounded corner's arc the slot shows nothing.
+                    let (cx, cy) = (at[0] + (f64::from(x) + 0.5) / s, at[1] + (f64::from(y) + 0.5) / s);
+                    let (dx, dy) = ((f[0] + r - cx).max(cx - (f[0] + f[2] - r)).max(0.), (f[1] + r - cy).max(cy - (f[1] + f[3] - r)).max(0.));
+                    if dx * dx + dy * dy > r * r {
+                        continue;
+                    }
+                    let (ix, iy) = (((cx - left) * s) as u32, ((cy - top) * s) as u32);
+                    page.put_pixel(x, y, *shot.get_pixel(ix.min(shot.width() - 1), iy.min(shot.height() - 1)));
+                }
+            }
         }
     }
     page
@@ -463,6 +455,15 @@ fn draw_embeds(mut page: image::RgbaImage, at: [f64; 4], scale: f32, pictures: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rounded_slot_cuts_the_picture_at_its_corners() {
+        let red = image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]));
+        let picture = EmbedPicture { frame: [0., 0., 8., 8.], visible: vec![[0., 0., 8., 8.]], png: png(red), radius: 4., cover: false };
+        let out = draw_embeds(image::RgbaImage::new(8, 8), [0., 0., 8., 8.], 1., &[picture]);
+        assert_eq!(out.get_pixel(0, 0).0[3], 0);
+        assert_eq!(out.get_pixel(4, 4).0, [255, 0, 0, 255]);
+    }
 
     fn png(image: image::RgbaImage) -> Vec<u8> {
         encode(image).unwrap()
@@ -482,7 +483,7 @@ mod tests {
         // A 10x10 page at (100, 50), 2 pixels a point; an embed at (104, 46) 4x8, its top 4 points cut by the page's edge.
         let page = image::RgbaImage::from_pixel(20, 20, image::Rgba([0, 0, 0, 255]));
         let red = image::RgbaImage::from_pixel(8, 16, image::Rgba([255, 0, 0, 255]));
-        let picture = EmbedPicture { frame: [104., 46., 4., 8.], visible: vec![[104., 46., 4., 8.]], png: png(red) };
+        let picture = EmbedPicture { frame: [104., 46., 4., 8.], visible: vec![[104., 46., 4., 8.]], png: png(red), radius: 0., cover: false };
         let out = draw_embeds(page, [100., 50., 10., 10.], 2., &[picture]);
         assert_eq!(out.get_pixel(8, 0)[0], 255, "the embed's part inside the page draws");
         assert_eq!(out.get_pixel(8, 7)[0], 255);
@@ -491,7 +492,7 @@ mod tests {
         // A hole over the embed's lower half leaves the page there.
         let page = image::RgbaImage::from_pixel(20, 20, image::Rgba([0, 0, 0, 255]));
         let red = image::RgbaImage::from_pixel(8, 16, image::Rgba([255, 0, 0, 255]));
-        let picture = EmbedPicture { frame: [104., 50., 4., 8.], visible: vec![[104., 50., 4., 4.]], png: png(red) };
+        let picture = EmbedPicture { frame: [104., 50., 4., 8.], visible: vec![[104., 50., 4., 4.]], png: png(red), radius: 0., cover: false };
         let out = draw_embeds(page, [100., 50., 10., 10.], 2., &[picture]);
         assert_eq!((out.get_pixel(8, 7)[0], out.get_pixel(8, 8)[0]), (255, 0));
     }
