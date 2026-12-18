@@ -737,16 +737,19 @@ impl Client {
             Item::Note { agent, note } => 6. + measure(&format!("{}: {note}", agent.name), ROW_TEXT),
             Item::Account { agent, account } => {
                 let (top, bottom) = Self::entry_names(board, agent, account);
-                let name_w = measure(&top, ROW_TEXT).max(bottom.as_deref().map_or(0., |b| measure(b, ROW_TEXT - 1.)));
+                let name_w = measure(&bottom.map_or(top.clone(), |b| format!("{top} · {b}")), ROW_TEXT);
                 let body = if let Some(note) = strip::account_note(account) {
                     measure(&format!("{} · sign in", note.split(':').next().unwrap_or(&note)), ROW_TEXT)
                 } else {
                     let lines: Vec<_> = strip::rows(board, agent, account).into_iter().take(strip::ROW_LINES).collect();
-                    let label_w = lines.iter().map(|(w, _)| measure(&w.id, ROW_TEXT)).fold(0., f32::max);
-                    let reset_w = lines.iter().map(|(w, _)| strip::countdown(w.resets_at.as_deref(), now).map_or(0., |c| measure(&c, ROW_TEXT))).fold(0., f32::max);
-                    label_w + 4. + strip::ROW_BAR_W + 4. + strip::ROW_PCT_W + 4. + strip::ROW_PACE_W + 4. + reset_w
+                    let labelled = lines.len() > 1;
+                    lines.iter().map(|(w, _)| {
+                        let label_w = if labelled { measure(&w.id, ROW_TEXT) + 4. } else { 0. };
+                        let reset_w = strip::countdown(w.resets_at.as_deref(), now).map_or(0., |c| measure(&c, ROW_TEXT));
+                        8. + label_w + strip::ROW_BAR_W + 4. + strip::ROW_PCT_W + 4. + strip::ROW_PACE_W + 4. + reset_w
+                    }).sum::<f32>()
                 };
-                name_w + 8. + body + 1.
+                name_w + body + 1.
             }
         }).collect();
         let more_w = measure(&format!("+{}", items.len()), ROW_TEXT);
@@ -803,23 +806,20 @@ impl Client {
         }
         row
     }
-    /// One account in the strip: its name over its plan, then its first two metered windows, or why
-    /// it has none (StripAccount).
+    /// One account in the strip, on one line: its name, then each metered window as a bar, the
+    /// percentage, the pace and the time to reset; a window's label prints only when the login
+    /// meters two or more (StripAccount).
     fn strip_account(&self, window: &Window, board: &wheel_proto::UsageBoard, agent: &UsageAgent, account: &UsageAccount, now: i64) -> gpui::Div {
         let (top, bottom) = Self::entry_names(board, agent, account);
-        let names = div().flex().flex_col().justify_center().flex_none().mr(px(8.))
-            .child(div().h(px(12.)).line_height(px(12.)).text_color(rgb(TEXT)).child(top))
-            .children(bottom.map(|b| div().h(px(12.)).line_height(px(12.)).text_size(px(ROW_TEXT - 1.)).text_color(rgb(DIM)).child(b)));
-        let mut el = div().flex().items_center().child(names);
+        let name = bottom.map_or(top.clone(), |b| format!("{top} · {b}"));
+        let mut el = div().flex().items_center().gap(px(8.)).child(div().flex_none().text_color(rgb(TEXT)).child(name));
         if let Some(note) = strip::account_note(account) {
             // The reason's first clause ("signed out", "no login in the Keychain"); the window has the rest.
             return el.child(div().text_color(rgb(ORANGE)).child(format!("{} · sign in", note.split(':').next().unwrap_or(&note))));
         }
         let stale = strip::is_stale(account) || !matches!(self.link, Link::Up);
         let lines: Vec<_> = strip::rows(board, agent, account).into_iter().take(strip::ROW_LINES).collect();
-        // One label column per entry, so its lines' bars start at the same x.
-        let label_w = lines.iter().map(|(w, _)| text_width(window, &w.id, ROW_TEXT)).fold(0., f32::max);
-        let mut col = div().flex().flex_col().justify_center();
+        let labelled = lines.len() > 1;
         for (win, _) in lines {
             let elapsed = strip::pace(win.resets_at.as_deref(), win.length_secs, now);
             let points = strip::pace_points(win.pct, elapsed);
@@ -827,14 +827,14 @@ impl Client {
                 (false, Some(p)) => div().text_color(rgb(if p > 0 { ORANGE } else { DIM })).child(if p > 0 { format!("+{p}") } else if p < 0 { format!("−{}", -p) } else { "0".into() }),
                 _ => div().text_color(rgb(DIM)).child("–"),
             };
-            col = col.child(div().h(px(12.)).flex().items_center().gap(px(4.))
-                .child(div().w(px(label_w)).flex_none().text_color(rgb(DIM)).child(win.id.clone()))
+            let _ = window;
+            el = el.child(div().flex().items_center().gap(px(4.))
+                .children(labelled.then(|| div().flex_none().text_color(rgb(DIM)).child(win.id.clone())))
                 .child(usage_bar(win.pct, stale, elapsed, strip::ROW_BAR_W))
                 .child(div().w(px(strip::ROW_PCT_W)).flex_none().text_right().child(format!("{}{}", if stale { "~" } else { "" }, strip::percent(win.pct))))
                 .child(div().w(px(strip::ROW_PACE_W)).flex_none().text_right().child(pace.text_right()))
                 .child(div().text_color(rgb(DIM)).child(strip::countdown(win.resets_at.as_deref(), now).unwrap_or_default())));
         }
-        el = el.child(col);
         el
     }
 
