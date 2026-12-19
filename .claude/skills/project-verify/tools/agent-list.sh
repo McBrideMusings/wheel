@@ -105,5 +105,14 @@ eq_list "the first row is B's renamed pane" '.agent_list[0] | [.pane, .server, .
 eq_list "exactly one row waits" '[.agent_list[] | select(.needs_you)] | length' 1
 eq_list "B's rows carry B's name" '[.agent_list[] | select(.server != "local") | .server_name] | unique | length' 1
 
+# wheel-dn8y4.2: the open sidebar shows an Agents section above the hosts: a heading and one row per agent.
+side() { debug GET /state | jq -c "$1"; }
+debug POST "/sidebar?open=true" > /dev/null
+sleep 1
+[ "$(side '.sidebar.shown')" = true ] && pass "the sidebar is open" || fail "the sidebar did not open"
+eq_list "the open sidebar's Agents section holds a row per agent" '.sidebar.agents.rows | length' 3
+[ "$(side '(.sidebar.agents.heading[1]) < (.sidebar.hosts[0].frame[1])')" = true ] && pass "the Agents heading sits above the first host" || fail "Agents heading is not above the hosts: $(side .sidebar.agents) $(side .sidebar.hosts)"
+debug POST "/window/snapshot?path=$T/sidebar-agents.png" > /dev/null && echo "shot: $T/sidebar-agents.png"
+
 echo "$FAILS failed"
 exit "$FAILS"
