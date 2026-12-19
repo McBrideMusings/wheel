@@ -1406,6 +1406,14 @@ impl Agent {
         self.inner.lock().unwrap().state.clone()
     }
 
+    /// The provider of the model in force, the `anthropic` of `anthropic/claude-sonnet-4-5`; None while no model option says.
+    pub fn model_provider(&self) -> Option<String> {
+        let inner = self.inner.lock().unwrap();
+        let option = inner.config.iter().find(|o| o.category.as_deref() == Some("model"))?;
+        let ConfigKind::Select { current, .. } = &option.kind else { return None };
+        current.split_once('/').map(|(provider, _)| provider.to_owned()).filter(|p| !p.is_empty())
+    }
+
     pub fn attach(&self) -> AgentAttachment {
         let inner = self.inner.lock().unwrap();
         AgentAttachment {

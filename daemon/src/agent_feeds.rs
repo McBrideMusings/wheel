@@ -194,7 +194,7 @@ fn pump_footer(
 ) -> (Value, tokio::task::JoinHandle<()>) {
     let name = agent.name.clone();
     let weak = Arc::downgrade(&agent);
-    let value = |state: &AppState, agent: &Agent| pane.as_deref().and_then(|p| crate::zone::footer_value(state, agent, p)).unwrap_or(Value::Null);
+    let value = move |state: &AppState, agent: &Agent| pane.as_deref().and_then(|p| crate::zone::footer_value(state, agent, p)).unwrap_or(Value::Null);
     let first = state.upgrade().map_or(Value::Null, |s| value(&s, &agent));
     drop(agent);
     let task = tokio::spawn(async move {

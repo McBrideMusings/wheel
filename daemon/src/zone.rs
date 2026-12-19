@@ -225,6 +225,7 @@ pub(crate) fn footer_value(state: &AppState, agent: &Agent, pane: &str) -> Optio
     agent_value.insert("agents".into(), count(wheel_proto::TaskKind::Agent).into());
     value["items"] = items.split(',').map(str::trim).filter(|i| !i.is_empty()).collect();
     value["logins"] = logins.into();
+    value["provider"] = agent.model_provider().into();
     value["home_dir"] = std::env::var("HOME").unwrap_or_default().into();
     Some(value)
 }
@@ -232,7 +233,7 @@ pub(crate) fn footer_value(state: &AppState, agent: &Agent, pane: &str) -> Optio
 /// Whether `msg` changes the footer feed of agent `name`.
 pub(crate) fn footer_changed_by(msg: &ServerMsg, name: &str) -> bool {
     match msg {
-        ServerMsg::AgentContext { agent, .. } | ServerMsg::AgentStateChanged { agent, .. } | ServerMsg::AgentFooter { agent, .. } => agent == name,
+        ServerMsg::AgentContext { agent, .. } | ServerMsg::AgentStateChanged { agent, .. } | ServerMsg::AgentFooter { agent, .. } | ServerMsg::AgentConfig { agent, .. } => agent == name,
         ServerMsg::Settings { req: None, .. } | ServerMsg::UsageChanged { .. } => true,
         _ => false,
     }

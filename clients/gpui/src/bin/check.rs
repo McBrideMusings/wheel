@@ -2165,9 +2165,7 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
     // window. The status line under it shows status only: the directory and the agent's home. A click on the ring
     // reads the raw figures; a click on a control opens its menu; picking a value asks wheeld
     // and the control follows the agent's own list.
-    let footer_before = window.update(cx, |c, _, _| c.footer_items_all(&agent_name))?;
-    let item = |items: &[(String, String)], name: &str| items.iter().find(|(i, _)| i == name).map(|(_, t)| t.clone());
-    ensure!(item(&footer_before, "context").is_none(), "the footer still lists the context: {footer_before:?}");
+    let footer_before = window.update(cx, |c, _, _| c.footer_texts(&agent_name))?;
     let context_text = window.update(cx, |c, _, _| c.context_text(&agent_name))?.unwrap_or_default();
     ensure!(context_text.ends_with('%') && context_text != "0%", "the context ring after three turns reads {context_text:?}");
     let bounds = |cx: &mut AsyncApp, id: &str| window.update(cx, |c, _, _| c.control_bounds(&agent_name, id));
@@ -2183,8 +2181,7 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
     // The status line holds its items alone: nothing it draws is a control.
     let footer_ids: Vec<String> = window.update(cx, |c, _, _| c.controls_drawn(&agent_name))?.into_iter().filter(|(_, b)| b.1 >= composer_b.1 + composer_b.3).map(|(id, _)| id).collect();
     ensure!(footer_ids.iter().all(|id| id.starts_with("footer:")), "the status line draws more than status: {footer_ids:?}");
-    ensure!(item(&footer_before, "directory").is_some_and(|d| d.starts_with('~') || d.starts_with('/')), "no directory in the footer: {footer_before:?}");
-    ensure!(item(&footer_before, "home").is_none(), "the footer still lists the home: {footer_before:?}");
+    ensure!(footer_before.iter().any(|d| d.starts_with('~') || d.starts_with('/')), "no directory in the footer: {footer_before:?}");
     let controls = window.update(cx, |c, _, _| c.config_controls(&agent_name))?;
     ensure!(controls.first().is_some_and(|(id, _)| id == "model") && controls.iter().any(|(id, _)| id == "mode"), "config controls drawn: {controls:?}");
     let press = |native: &Native, b: (f32, f32, f32, f32)| {
@@ -2357,7 +2354,6 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
         sized.push(window.update(cx, |c, _, _| c.footer_texts(&agent_name))?);
     }
     let (footer_wide, footer_narrow) = (sized[0].clone(), sized[1].clone());
-    let all_items = window.update(cx, |c, _, _| c.footer_items_all(&agent_name))?;
     for s in &restore {
         set_split(&s.id, s.ratio)?;
     }
@@ -2368,12 +2364,13 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
         }
     }
     draw(window, None, cx)?;
-    ensure!(!footer_wide.1 && footer_wide.0 == all_items, "the wide footer {footer_wide:?} does not show every item of {all_items:?}");
-    ensure!(footer_narrow.1 && !footer_narrow.0.is_empty() && footer_narrow.0.len() < all_items.len() && all_items.starts_with(&footer_narrow.0),
-        "the narrow footer {footer_narrow:?} is not a shorter prefix of {all_items:?} with \u{2026}; narrow pane {narrow_crop:?}, share {narrow_share}, splits {restore:?}");
+    let more = "\u{2026}".to_owned();
+    ensure!(!footer_wide.contains(&more) && !footer_wide.is_empty(), "the wide footer {footer_wide:?} is empty or cut");
+    ensure!(footer_narrow.last() == Some(&more) && footer_narrow.len() - 1 < footer_wide.len() && footer_wide.starts_with(&footer_narrow[..footer_narrow.len() - 1]),
+        "the narrow footer {footer_narrow:?} is not a shorter prefix of {footer_wide:?} with \u{2026}; narrow pane {narrow_crop:?}, share {narrow_share}, splits {restore:?}");
     let footer_report = json!({"items": footer_before, "raw_text": raw_text, "controls": controls, "model_before": before_set, "model_after": model_after,
         "menu_rows": {"opened": row_opened.1, "after_up": row_up}, "model_keyed": model_keyed, "tooltips": tips,
-        "wide": {"items": footer_wide.0, "more": footer_wide.1}, "narrow": {"items": footer_narrow.0, "more": footer_narrow.1, "shot": narrow_crop}});
+        "wide": {"items": footer_wide}, "narrow": {"items": footer_narrow, "shot": narrow_crop}});
     Ok((Run { connection, layouts, window, native, markers, output }, footer_report))
 }
 

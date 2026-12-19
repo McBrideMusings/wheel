@@ -59,6 +59,7 @@ const BUILTINS: &[Builtin] = &[
                 include_str!("../plugins/agent/wheel-plugin.toml"),
             ),
             ("main.luau", include_str!("../plugins/agent/main.luau")),
+            ("footer.luau", include_str!("../plugins/agent/footer.luau")),
             ("lib/transcript.luau", include_str!("../plugins/agent/lib/transcript.luau")),
             ("lib/tool_card.luau", include_str!("../plugins/agent/lib/tool_card.luau")),
             ("lib/diff.luau", include_str!("../plugins/agent/lib/diff.luau")),
@@ -1551,6 +1552,7 @@ actions = ["go"]
                 ("demo", PluginScope::Machine),
                 ("sample", PluginScope::Machine),
                 ("sample", PluginScope::Builtin),
+                ("usage", PluginScope::Builtin),
                 ("agent", PluginScope::Builtin),
             ]
         );
@@ -1689,8 +1691,9 @@ actions = ["go"]
         let names: Vec<&str> = script.modules.keys().map(String::as_str).collect();
         assert_eq!(
             names,
-            ["lib/composer.luau", "lib/diff.luau", "lib/status_header.luau", "lib/style.luau", "lib/tool_card.luau", "lib/transcript.luau"]
+            ["footer.luau", "lib/composer.luau", "lib/diff.luau", "lib/status_header.luau", "lib/style.luau", "lib/tool_card.luau", "lib/transcript.luau"]
         );
+        assert_eq!(find_pane(agent, "footer").unwrap().reads, ["wheel.agent.footer"]);
     }
 
     #[test]

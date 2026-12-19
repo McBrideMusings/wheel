@@ -139,6 +139,11 @@ impl Client {
         if let Some((space, plugin, entry)) = wheel_proto::parse_row_address(pane) {
             return Some((format!("{plugin}/{entry}"), self.spaces.iter().find(|s| s.id == space).and_then(|s| s.all().next().and_then(|l| s.pane_dir(&l.id))).unwrap_or_default().to_owned()));
         }
+        // An agent pane's footer runs a plugin pane in the agent pane's directory (ADR-0035).
+        if let Some((agent_pane, plugin, entry)) = wheel_proto::parse_footer_address(pane) {
+            let dir = self.spaces.iter().find_map(|s| s.pane_dir(agent_pane)).unwrap_or_default().to_owned();
+            return Some((format!("{plugin}/{entry}"), dir));
+        }
         if let Some(view) = self.shown_view().filter(|v| v.address == pane) {
             return Some((super::modes::view_mode(view), self.focused_dir().unwrap_or_default()));
         }
@@ -160,6 +165,8 @@ impl Client {
     /// The space `pane` lives in: the one a view's address names, else the one whose layout holds it.
     fn pane_space(&self, pane: &str) -> Option<&Space> {
         let space_of = wheel_proto::parse_view_address(pane).map(|(space, _, _)| space).or_else(|| wheel_proto::parse_row_address(pane).map(|(space, _, _)| space));
+        // A footer's space is its agent pane's.
+        let pane = wheel_proto::parse_footer_address(pane).map_or(pane, |(agent_pane, _, _)| agent_pane);
         self.spaces.iter().find(|s| space_of.map_or_else(|| s.all().any(|l| l.id == pane), |id| s.id == id))
     }
 
@@ -205,6 +212,36 @@ impl Client {
         let setting = self.strip_artifacts.get(&Some(space.to_owned())).or_else(|| self.strip_artifacts.get(&None));
         let (plugin, entry) = setting.map_or("usage:strip", String::as_str).split_once(':')?;
         Some(wheel_proto::row_address(space, plugin, entry))
+    }
+
+    /// The address of the plugin pane that fills the footer under agent pane `agent_pane`: `chat.footer.artifact`
+    /// (`<plugin>:<pane>`, default `agent:footer`). None while the pane is in no space or the setting is not `<plugin>:<pane>`.
+    pub(super) fn footer_address(&self, agent_pane: &str) -> Option<String> {
+        let space = self.spaces.iter().find(|s| s.all().any(|l| l.id == agent_pane))?.id.clone();
+        let setting = self.footer_artifacts.get(&Some(space)).or_else(|| self.footer_artifacts.get(&None));
+        let (plugin, entry) = setting.map_or("agent:footer", String::as_str).split_once(':')?;
+        Some(wheel_proto::footer_address(agent_pane, plugin, entry))
+    }
+
+    /// The footer's address under `agent_pane`, its script running.
+    pub(super) fn footer_host(&mut self, agent_pane: &str) -> Option<String> {
+        let address = self.footer_address(agent_pane)?;
+        self.host_plugin(&address).then_some(address)
+    }
+
+    /// The texts the footer under agent `agent` drew last, in order; empty while no footer script runs.
+    pub fn footer_texts(&self, agent: &str) -> Vec<String> {
+        let Some(pane) = self.spaces.iter().find_map(|s| s.shown().find(|l| l.agent.as_deref() == Some(agent)).map(|l| l.id.clone())) else { return vec![] };
+        let Some(host) = self.footer_address(&pane).and_then(|a| self.plugins.get(&a)) else { return vec![] };
+        host.pane.component_texts().into_iter().filter(|c| c.get("type").is_some_and(|t| t == "Text")).filter_map(|mut c| c.remove("text")).collect()
+    }
+
+    /// Ends the footer scripts whose agent pane is no longer drawn, `live` being the agent panes drawn this frame.
+    pub(super) fn end_footer_hosts(&mut self, live: &std::collections::HashSet<String>) {
+        let stale: Vec<String> = self.plugins.keys().filter(|k| wheel_proto::parse_footer_address(k).is_some_and(|(pane, _, _)| !live.contains(pane))).cloned().collect();
+        for address in stale {
+            self.end_plugin(&address);
+        }
     }
 
     /// Each frame: the row's script runs and a row no longer shown ends its own. Returns the
