@@ -871,7 +871,7 @@ impl Client {
             "/titlemenu" => {
                 match q("action").as_deref() {
                     Some("open") => {
-                        let menu = match q("menu").as_deref() { Some("session") => TitleMenu::Session, Some("mode") => TitleMenu::Mode, _ => return refuse(BAD, "menu is session or mode") };
+                        let menu = match q("menu").as_deref() { Some("session") => TitleMenu::Session, Some("mode") => TitleMenu::Mode, Some("agents") => TitleMenu::Agents, _ => return refuse(BAD, "menu is session, mode or agents") };
                         if self.title_menu != Some(menu) {
                             self.toggle_title_menu(menu);
                         }

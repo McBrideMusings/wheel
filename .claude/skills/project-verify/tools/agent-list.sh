@@ -114,5 +114,17 @@ eq_list "the open sidebar's Agents section holds a row per agent" '.sidebar.agen
 [ "$(side '(.sidebar.agents.heading[1]) < (.sidebar.hosts[0].frame[1])')" = true ] && pass "the Agents heading sits above the first host" || fail "Agents heading is not above the hosts: $(side .sidebar.agents) $(side .sidebar.hosts)"
 debug POST "/window/snapshot?path=$T/sidebar-agents.png" > /dev/null && echo "shot: $T/sidebar-agents.png"
 
+# wheel-dn8y4.3: with the sidebar closed the title row holds an Agents button badged with the waiting
+# count, and pressing it opens the same list as a menu; with the sidebar open the row holds no button.
+[ "$(side '.title.row | map(.id) | index("agents")')" = null ] && pass "the open sidebar's title row has no Agents button" || fail "Agents button shown while the sidebar is open: $(side .title.row)"
+debug POST "/sidebar?open=false" > /dev/null
+sleep 1
+eq_list "the closed sidebar's title row holds the Agents button badged with the waiting count" '.title.row[] | select(.id == "agents") | .badge' '"1"'
+debug POST "/titlemenu?action=open&menu=agents" > /dev/null
+sleep 1
+[ "$(side '.title.menu.rows | length')" = 3 ] && pass "the Agents menu lists the three agents" || fail "Agents menu rows: $(side .title.menu)"
+[ "$(side '.title.menu.rows[0].title')" = '"Asks first"' ] && pass "the waiting agent is the menu's first row" || fail "first menu row: $(side '.title.menu.rows[0]')"
+debug POST "/window/snapshot?path=$T/title-agents.png" > /dev/null && echo "shot: $T/title-agents.png"
+
 echo "$FAILS failed"
 exit "$FAILS"

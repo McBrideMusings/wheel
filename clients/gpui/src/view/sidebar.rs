@@ -2026,7 +2026,7 @@ pub struct SidebarFilter {
     pub typing: bool,
 }
 
-fn host_name(groups: &[crate::directory::Group], key: &str) -> String {
+pub(super) fn host_name(groups: &[crate::directory::Group], key: &str) -> String {
     if key == "local" {
         return "This Mac".into();
     }
