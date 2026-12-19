@@ -153,13 +153,6 @@ impl Frames {
     pub fn shared(file: Option<PathBuf>) -> Rc<RefCell<Frames>> {
         Self::with_shared(|s| s.entry(file.clone()).or_insert_with(|| Rc::new(RefCell::new(Frames::load(file)))).clone())
     }
-    /// The map for `file` read again from the disk, as a launch reads it, replacing the one every
-    /// window shares.
-    pub fn reload(file: PathBuf) -> Rc<RefCell<Frames>> {
-        let fresh = Rc::new(RefCell::new(Frames::load(Some(file.clone()))));
-        Self::with_shared(|s| s.insert(Some(file), fresh.clone()));
-        fresh
-    }
     fn with_shared<T>(f: impl FnOnce(&mut HashMap<Option<PathBuf>, Rc<RefCell<Frames>>>) -> T) -> T {
         thread_local! {
             static SHARED: RefCell<HashMap<Option<PathBuf>, Rc<RefCell<Frames>>>> = RefCell::default();
@@ -175,16 +168,6 @@ impl Frames {
         for leaf in leaves_of(tree) {
             self.by_pane.insert(leaf.id.clone(), frame);
         }
-        self.save();
-    }
-    /// Where `pane`'s card was left, in the coordinates its owner put it in (the Agents surface
-    /// keeps its own file, in surface points).
-    pub fn get(&self, pane: &str) -> Option<Rect> {
-        self.by_pane.get(pane).copied()
-    }
-    /// `pane`'s card was left at `frame`.
-    pub fn put(&mut self, pane: &str, frame: Rect) {
-        self.by_pane.insert(pane.to_owned(), frame);
         self.save();
     }
     fn save(&self) {

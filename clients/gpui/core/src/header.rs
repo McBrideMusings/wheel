@@ -83,10 +83,7 @@ pub fn session_name(taken: &[&str]) -> String {
 }
 
 /// The modes a window's body draws (`WindowMode`), with the title and icon the menu shows.
-pub const MODES: [(&str, &str, &str); 2] = [
-    ("spaces", "Spaces", "square.grid.2x2"),
-    ("agents", "Agents", "rectangle.3.group"),
-];
+pub const MODES: [(&str, &str, &str); 1] = [("spaces", "Spaces", "square.grid.2x2")];
 
 /// What a pane's tile draws: its program's mark on the program's colour (Rex's tab glyphs), else
 /// the browser's or terminal's tile or a lettermark for its kind.

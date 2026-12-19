@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# § 4 The Spaces and Agents title row (ADR-0061, ADR-0064): the session pill, a tab per space of the
-# session, then +, the pinned views (a fresh install pins Agents), More and ⌘ (bare glyphs, 28 pt) at
+# § 4 The Spaces title row (ADR-0061, ADR-0064): the session pill, a tab per space of the
+# session, then +, the pinned views (a fresh install pins none), More and ⌘ (bare glyphs, 28 pt) at
 # the right edge, and nothing else, in a 40 pt row under a transparent title bar. The pill and the
-# glyph buttons keep their size and place at 1, 3 and 10 spaces, and the view buttons and ⌘ in Agents
-# mode; the tabs are 240 pt while they fit and narrow to stay left of +; everything stays inside the
+# glyph buttons keep their size and place at 1, 3 and 10 spaces, ; the tabs are 240 pt while they fit and narrow to stay left of +; everything stays inside the
 # window, and the window opens with the sidebar closed. Reads the real frames from `GET /geometry`
 # (`title_buttons`, `viewport`) and `.title.row` in /state, and presses each control through
-# `POST /title?id=`: ⌘ and + open the palette, Agents' button shows Agents and, lit, Spaces again,
+# `POST /title?id=`: ⌘ and + open the palette,
 # More opens the list of Spaces and every view, the session pill opens the space switcher, a tab
 # shows its space.
 # Processes, Pin on Top and the sidebar have no button here; they run from the palette and ⌃⌘S.
@@ -25,8 +24,6 @@ geo() { app_get /geometry; }
 frames() { geo | jq -c '.title_buttons | with_entries(select(.key | startswith("tab-") | not))'; }
 # tabs: each tab's frame, left to right.
 tabs() { geo | jq -c '[.title_buttons | to_entries[] | select(.key | startswith("tab-")) | .value] | sort_by(.[0])'; }
-# views: the view buttons' and ⌘'s frames, which keep their place in every mode.
-views() { geo | jq -c '.title_buttons | {"view-agents", more, palette}'; }
 # inside: 1 when every control lies inside the viewport and the last tab ends left of +.
 inside() {
   geo | jq -r '. as $x | $x.viewport as $v
@@ -39,11 +36,11 @@ press() { app_post "/title?id=$1" >/dev/null; }
 
 echo "     viewport: $(geo | jq -c .viewport)"
 eq "the window opens with the sidebar closed" "$(st '.sidebar.open')" "false"
-eq "the row holds the sidebar button, the session pill, the space's tab, +, Agents, More and ⌘, nothing else" "$(geo | jq -r '.title_buttons | keys | join(",")')" "host,more,new-space,palette,sidebar,tab-${IDS[0]},view-agents"
+eq "the row holds the sidebar button, the session pill, the space's tab, +, More and ⌘, nothing else" "$(geo | jq -r '.title_buttons | keys | join(",")')" "host,more,new-space,palette,sidebar,tab-${IDS[0]}"
 eq "the one tab is the shown space's, marked, with a tile per pane and no badge" "$(st -c '.title.row[] | select(.id == "tab-'"${IDS[0]}"'") | [.active, (.marks | type), .badge]')" '[true,"array",null]'
-eq "+, Agents, More and ⌘ are 28 pt squares" "$(geo | jq -r '[.title_buttons["new-space"], .title_buttons["view-agents"], .title_buttons.more, .title_buttons.palette | select(.[2] == 28 and .[3] == 28)] | length')" "4"
+eq "+, More and ⌘ are 28 pt squares" "$(geo | jq -r '[.title_buttons["new-space"], .title_buttons.more, .title_buttons.palette | select(.[2] == 28 and .[3] == 28)] | length')" "3"
 eq "the session pill is 150 x 30 and a tab 240 x 30" "$(geo | jq -r '[.title_buttons.host[2:], .title_buttons["tab-'"${IDS[0]}"'"][2:]] | map(map(floor)) | tostring')" "[[150,30],[240,30]]"
-eq "the buttons sit in order +, Agents, More, ⌘ with 6 pt between" "$(geo | jq -r '.title_buttons | [.["view-agents"][0] - .["new-space"][0], .more[0] - .["view-agents"][0], .palette[0] - .more[0]] | tostring')" "[34,34,34]"
+eq "the buttons sit in order +, More, ⌘ with 6 pt between" "$(geo | jq -r '.title_buttons | [.more[0] - .["new-space"][0], .palette[0] - .more[0]] | tostring')" "[34,34]"
 eq "the controls sit inside the window, the pills left of the buttons" "$(inside)" "1"
 ONE="$(frames)"
 shot 1-space
@@ -80,20 +77,10 @@ press new-space
 wait_st '.palette.open == true' 3
 eq "+ opens the new-space palette" "$(st '.palette.mode')" "new_space"
 app_post "/palette?action=close" >/dev/null
-VIEWS="$(views)"
 press more
 wait_st '.title.menu.kind == "mode"' 3
-eq "More opens the list: Spaces first, then every view, Agents marked pinned" "$(st -c '[.title.menu.rows[] | .id]')" '["mode:spaces","mode:agents"]'
+eq "More opens the list: Spaces, then every view" "$(st -c '[.title.menu.rows[] | .id]')" '["mode:spaces"]'
 app_post "/titlemenu?action=close" >/dev/null
-press view-agents
-wait_st '.title.mode == "agents"' 3
-eq "Agents' button shows Agents mode" "$(st '.title.mode')" "agents"
-eq "...and draws lit" "$(st -c '.title.row[] | select(.id == "view-agents") | .active')" "true"
-eq "...without moving a view button or ⌘" "$(views)" "$VIEWS"
-shot agents
-press view-agents
-wait_st '.title.mode == "spaces"' 3
-eq "the lit button returns to Spaces mode" "$(st '.title.mode')" "spaces"
 press host
 wait_st '.title.menu.kind == "switcher"' 3
 eq "the session pill opens the space switcher" "$(st '.title.menu.kind')" "switcher"

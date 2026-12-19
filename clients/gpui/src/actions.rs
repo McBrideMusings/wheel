@@ -35,7 +35,6 @@ pub fn fixed() -> Vec<Action> {
         action("processes", "Processes", None),
         action("pin-on-top", "Pin on Top", None),
         action("mode-spaces", "Show Spaces", Some("opt+cmd+1")),
-        action("mode-agents", "Show Agents", None),
         action("split-right", "Split Right", Some("cmd+d")),
         action("split-down", "Split Down", Some("shift+cmd+d")),
         action("focus-previous", "Previous Pane", Some("cmd+bracket_left")),
@@ -113,7 +112,7 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
         ("Browser", ["browser-back", "browser-forward", "browser-reload", "browser-home"].map(String::from).to_vec()),
         ("Spaces", spaces),
         ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
-        ("Views", std::iter::once("mode-spaces".to_owned()).chain((1..=crate::view_pins::MAX).map(|n| format!("pin-{n}"))).chain(["mode-agents".to_owned()]).collect()),
+        ("Views", std::iter::once("mode-spaces".to_owned()).chain((1..=crate::view_pins::MAX).map(|n| format!("pin-{n}"))).collect()),
         ("Agent", vec!["switch-view".into(), "voice-here".into()]),
     ]
 }

@@ -56,7 +56,7 @@ geo() { app_get /geometry; }
 shot() { app_post "/window/snapshot?path=$SHOTS/sidebar-$1.png" >/dev/null && echo "     shot $SHOTS/sidebar-$1.png"; }
 
 eq "the window opens with the sidebar closed" "$(st '.sidebar.shown')" "false"
-eq "the title row holds the view buttons, palette and new space" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "host,more,new-space,palette,sidebar,view-agents"
+eq "the title row holds the view buttons, palette and new space" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "host,more,new-space,palette,sidebar"
 shot hidden
 
 app_post "/sidebar?open=true" >/dev/null
@@ -147,5 +147,5 @@ check "the sidebar's ⌘ opens the command palette" wait_st '.palette.open == tr
 app_post "/key?keys=escape" >/dev/null
 app_post "/sidebarpress?id=toggle" >/dev/null
 check "the toggle hides the sidebar" wait_st '.sidebar.shown == false' 5
-eq "and the title row draws its buttons again" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "host,more,new-space,palette,sidebar,view-agents"
+eq "and the title row draws its buttons again" "$(geo | jq -r '[.title_buttons | keys[] | select(startswith("tab-") | not)] | join(",")')" "host,more,new-space,palette,sidebar"
 finish

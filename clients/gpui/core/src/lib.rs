@@ -2,7 +2,6 @@
 pub mod agent_list;
 pub mod applog;
 pub mod artifact_page;
-pub mod cards;
 pub mod chat_links;
 pub mod command_palette;
 pub mod composer;

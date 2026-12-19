@@ -519,11 +519,11 @@ impl Client {
     // MARK: The header's buttons
 
     /// The level `pane`'s header falls to for its width (PaneHeader.levels): the first whose
-    /// buttons leave the title its ideal width. A pane with no bar drawn (Agents mode, or not on
-    /// screen) is at the last level, so its menu offers every control the bar would hold.
+    /// buttons leave the title its ideal width. A pane with no bar drawn (not on screen) is at the
+    /// last level, so its menu offers every control the bar would hold.
     pub fn header_level(&self, pane: &str) -> u8 {
         let (leaves, _) = self.scene();
-        let placed = leaves.iter().find(|p| p.leaf.id == pane).filter(|_| self.win.mode != "agents");
+        let placed = leaves.iter().find(|p| p.leaf.id == pane);
         placed.map_or(*pane_header::LEVELS.end(), |p| self.header_level_for(&p.leaf, p.rect.w))
     }
     /// The control a header always draws: a popped pane keeps Pop, the way back into the grid, whatever the person set it to.
@@ -578,8 +578,8 @@ impl Client {
             .child(title)
             .child(recorded(&pane, "pane-handle", &self.controls))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
-                // The Agents surface, a control-click and a one-pane card take the press at the header.
-                if this.win.mode == "agents" || e.modifiers.control || this.alone_in_card(&pane) || renaming {
+                // A control-click and a one-pane card take the press at the header.
+                if e.modifiers.control || this.alone_in_card(&pane) || renaming {
                     return;
                 }
                 let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
