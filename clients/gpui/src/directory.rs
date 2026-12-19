@@ -312,6 +312,14 @@ pub fn candidates(group: &Group, spaces: &[layout::Space], sessions: &[layout::S
     })).collect()
 }
 
+/// Every agent on every server that is up, most in need first (`agent_list::across`).
+pub fn agents() -> Vec<wheel_gpui_core::agent_list::ServerAgent> {
+    ENTRIES.with(|e| {
+        let entries = e.borrow();
+        wheel_gpui_core::agent_list::across(entries.iter().filter(|e| e.group.up).map(|e| (e.group.key.as_str(), e.group.name.as_str(), &e.spaces[..])))
+    })
+}
+
 /// How many servers the app knows; the menus group by server only when it is more than one.
 pub fn count() -> usize {
     ENTRIES.with(|e| e.borrow().len())

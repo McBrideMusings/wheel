@@ -1198,6 +1198,7 @@ impl Client {
         out["card_views"] = self.card_views_json();
         out["fields"] = self.fields_json();
         out["agents"] = self.agents_json();
+        out["agent_list"] = crate::directory::agents().iter().map(|a| json!({"server": a.server, "server_name": a.server_name, "pane": a.row.pane, "space": a.row.space, "label": a.row.label(), "status": a.row.status.as_ref().map(wheel_gpui_core::status::rank), "needs_you": a.row.needs_you()})).collect::<Vec<_>>().into();
         out["chat_images"] = self.images.json();
         out["chat_diagrams"] = self.diagrams.json();
         out["chat_charts"] = self.charts.json();
