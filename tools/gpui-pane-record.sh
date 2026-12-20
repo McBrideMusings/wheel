@@ -1,6 +1,7 @@
 #!/bin/bash
 # Check: the header's Record films a pane and a second press stops it and saves the movie. A throwaway
 # wheeld and the hidden GPUI app (never shown, never focused); the press is the pane menu's `record` item.
+# Case 0: the app keeps answering while it films a plugin pane whose frames take over 100 ms each.
 # Case 1: a first press starts it and the header button reads Stop.
 # Case 2: a second press, a few seconds later, posts "Recorded <pane> for N s".
 # Case 3: the movie it names plays: H.264 video of the pane's size, about the seconds recorded.
@@ -27,7 +28,8 @@ pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
 
 rm -rf "$T"
-mkdir -p "$T/support" "$T/logs" "$T/proj"
+mkdir -p "$T/support" "$T/logs" "$T/proj/.wheel/plugins"
+cp -R "$ROOT/plugins/gallery" "$T/proj/.wheel/plugins/gallery"
 env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" \
   --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
@@ -43,14 +45,26 @@ env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_UR
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \
   "$GPUI" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
-dbg() { curl -s -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG$1"; }
-state() { curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state"; }
+dbg() { curl -s -m 10 -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG$1"; }
+state() { curl -s -m 10 -H "$AUTH" "http://127.0.0.1:$DEBUG/state"; }
 
 for _ in $(seq 1 100); do [ -n "$(w pane ls 2>/dev/null)" ] && break; sleep 0.3; done
 PANE=$(w pane ls | awk -v s="$SPACE" '$1==s{print $2; exit}')
 dbg "/kind?pane=$PANE&kind=terminal" > /dev/null
 sleep 2
 dbg "/window/size?w=900&h=560" > /dev/null
+sleep 2
+# A plugin pane in a large window: each frame draws the window and cuts the page from it, with nothing to await.
+dbg "/window/size?w=1700&h=1050" > /dev/null
+dbg "/kind?pane=$PANE&kind=plugin&plugin=gallery&plugin_pane=gallery" > /dev/null
+sleep 5
+dbg "/panemenu?action=run&pane=$PANE&item=record" > /dev/null
+sleep 3
+if state | grep -q '"connection"'; then pass "0 the app answers while filming a plugin pane"; else fail "0 the app stopped answering while filming a plugin pane"; echo "1 FAILED"; exit 1; fi
+dbg "/panemenu?action=run&pane=$PANE&item=record" > /dev/null
+sleep 4
+dbg "/toast/clear" > /dev/null
+dbg "/kind?pane=$PANE&kind=terminal" > /dev/null
 sleep 2
 BUTTONS=$(state | python3 -c 'import json,sys; s=json.load(sys.stdin); print(json.dumps(s.get("header_buttons", s.get("panes", ""))))' | head -c 300)
 dbg "/panemenu?action=run&pane=$PANE&item=record" > /dev/null

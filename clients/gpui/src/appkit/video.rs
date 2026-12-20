@@ -12,16 +12,15 @@ use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, defi
 use objc2_av_foundation::{
     AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput, AVURLAsset,
 };
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
-use objc2_core_image::CIImage;
 use objc2_core_media::CMTime;
 use objc2_uniform_type_identifiers::{UTType, UTTypeAudiovisualContent};
 use objc2_foundation::{NSData, NSDictionary, NSError, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSObject, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString, NSURL};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
-use wheel_gpui_core::native::{BrowserEvent, Frame, Daemon};
+use super::video_stream::Picture;
+use wheel_gpui_core::native::{BrowserEvent, Frame, Daemon, PictureSource, Pixels};
 
 /// The player's properties the observer hears change: the item's readiness, and the player's rate (play, pause, the end).
 const ITEM_KEYS: [&str; 1] = ["status"];
@@ -296,17 +295,14 @@ impl VideoEmbed {
         self.shown.0 == url && self.shown.1.as_ref() == media
     }
 
-    /// The frame it shows, fitted into the view's shape on black as the player draws it, as a PNG.
-    pub fn png(&self) -> Option<Vec<u8>> {
+    /// The frame it shows, fitted into the view's shape on black as the player draws it.
+    pub fn picture(&self) -> Option<PictureSource> {
         // SAFETY: the item's own output, read on the main thread.
         let buffer = unsafe { self.output.copyPixelBufferForItemTime_itemTimeForDisplay(self.item.currentTime(), std::ptr::null_mut()) }?;
-        // SAFETY: a pixel buffer the output handed over, never written again.
-        let image = unsafe { CIImage::imageWithCVPixelBuffer(&buffer) };
-        let rep = NSBitmapImageRep::initWithCIImage(NSBitmapImageRep::alloc(), &image);
-        // SAFETY: an empty properties dictionary is what the PNG encoder accepts.
-        let frame = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?.to_vec();
+        let frame = Picture::owned(buffer);
         let size = self.view.bounds().size;
-        letterbox(&frame, size.width / size.height)
+        let aspect = size.width / size.height;
+        Some(Box::new(move || letterbox(frame.pixels()?, aspect)))
     }
 
     /// What `/state` reports: whether AVFoundation could read the video, and how long it is.
@@ -338,9 +334,9 @@ fn file_type(mime: Option<&str>, path: &str) -> Retained<NSString> {
     }
 }
 
-/// `frame` (a PNG) centred on black in a picture of `aspect` (width over height), scaled to fit.
-fn letterbox(frame: &[u8], aspect: f64) -> Option<Vec<u8>> {
-    let frame = image::load_from_memory(frame).ok()?.to_rgba8();
+/// `frame` centred on black in a picture of `aspect` (width over height), scaled to fit.
+fn letterbox(frame: Pixels, aspect: f64) -> Option<Pixels> {
+    let frame = image::RgbaImage::from_raw(frame.width, frame.height, frame.rgba)?;
     let (w, h) = (f64::from(frame.width()), f64::from(frame.height()));
     if !aspect.is_finite() || aspect <= 0. || w < 1. || h < 1. {
         return None;
@@ -348,9 +344,7 @@ fn letterbox(frame: &[u8], aspect: f64) -> Option<Vec<u8>> {
     let (cw, ch) = if w / h > aspect { (w, (w / aspect).round()) } else { ((h * aspect).round(), h) };
     let mut out = image::RgbaImage::from_pixel(cw as u32, ch as u32, image::Rgba([0, 0, 0, 255]));
     image::imageops::replace(&mut out, &frame, ((cw - w) / 2.) as i64, ((ch - h) / 2.) as i64);
-    let mut png = Vec::new();
-    image::DynamicImage::ImageRgba8(out).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
-    Some(png)
+    Some(Pixels { width: out.width(), height: out.height(), rgba: out.into_raw() })
 }
 
 impl Drop for VideoEmbed {
@@ -377,9 +371,9 @@ mod tests {
     /// A 4×2 frame in a square view sits in the middle rows of a 4×4 black picture.
     #[test]
     fn a_frame_is_fitted_into_the_views_shape_on_black() {
-        let mut png = Vec::new();
-        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(4, 2, image::Rgba([255, 0, 0, 255]))).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-        let out = image::load_from_memory(&letterbox(&png, 1.).unwrap()).unwrap().to_rgba8();
+        let frame = Pixels { width: 4, height: 2, rgba: [255, 0, 0, 255].repeat(8) };
+        let out = letterbox(frame, 1.).unwrap();
+        let out = image::RgbaImage::from_raw(out.width, out.height, out.rgba).unwrap();
         assert_eq!(out.dimensions(), (4, 4));
         assert_eq!(out.get_pixel(0, 0).0, [0, 0, 0, 255]);
         assert_eq!(out.get_pixel(0, 1).0, [255, 0, 0, 255]);

@@ -27,7 +27,7 @@ use std::{
     ptr::NonNull,
     rc::Rc,
 };
-use wheel_gpui_core::native::{BrowserEvent, EmbedPicture, Embedded, Frame, Host, Mouse, MouseKind, StreamTouch};
+use wheel_gpui_core::native::{BrowserEvent, EmbedPicture, Embedded, Frame, Host, Mouse, MouseKind, PictureSource, Pixels, StreamTouch};
 
 /// A page's `ui.Map` in its slot: where it was asked to look (latitude, longitude, span), whether
 /// it has looked there yet, and the markers it shows.
@@ -696,22 +696,28 @@ impl Host for PaneHost {
             let visible: Vec<[f64; 4]> = remainder(slot.bounds(), &slot.ivars().holes.borrow()).into_iter().map(|r| [frame[0] + r.origin.x, frame[1] + r.origin.y, r.size.width, r.size.height]).collect();
             let radius = slot.layer().map_or(0., |l| l.cornerRadius());
             let cover = self.streams.borrow().get(&key).is_some_and(|s| s.fills());
-            let picture = move |png: Option<Vec<u8>>| png.map(|png| EmbedPicture { frame, visible, png, radius, cover });
+            let picture = move |source: Option<PictureSource>| source.map(|source| EmbedPicture { frame, visible, source, radius, cover });
+            // A web view or a map gives a PNG, decoded when the picture is made.
+            let decoded = |png: Option<Vec<u8>>| -> Option<PictureSource> {
+                png.map(|png| -> PictureSource {
+                    Box::new(move || image::load_from_memory(&png).ok().map(|i| i.to_rgba8()).map(|i| Pixels { width: i.width(), height: i.height(), rgba: i.into_raw() }))
+                })
+            };
             if let Some(map) = self.maps.borrow().get(&key) {
-                finish(picture(wheel_webkit::cached_png(&map.view)));
+                finish(picture(decoded(wheel_webkit::cached_png(&map.view))));
             } else if let Some((view, _)) = self.looks.borrow().get(&key) {
-                finish(picture(wheel_webkit::cached_png(view)));
+                finish(picture(decoded(wheel_webkit::cached_png(view))));
             } else if let Some(stream) = self.streams.borrow().get(&key) {
-                finish(picture(stream.png()));
+                finish(picture(stream.frame().map(|f| -> PictureSource { Box::new(move || f.pixels()) })));
             } else if let Some(video) = self.videos.borrow().get(&key) {
-                finish(picture(video.png()));
+                finish(picture(video.picture()));
             } else if let Some(web) = Self::web_view(&slot) {
                 let finish = finish.clone();
                 let shown = web.clone();
                 super::capture::hold(&web, Box::new(move |hold| {
                     wheel_webkit::snapshot_image(&shown, None, move |r| {
                         drop(hold);
-                        finish(picture(r.ok().and_then(|i| wheel_webkit::image_png(&i))));
+                        finish(picture(decoded(r.ok().and_then(|i| wheel_webkit::image_png(&i)))));
                     });
                 }));
             } else {
