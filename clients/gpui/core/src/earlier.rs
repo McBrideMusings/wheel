@@ -62,7 +62,7 @@ impl Earlier {
         let Some(past) = self.list.iter_mut().find(|p| p.id == id) else { return };
         let mut chat = Transcript::default();
         for e in events {
-            chat.stamped(e);
+            chat.event(&e.event);
         }
         past.chat = Some(chat);
         self.generation += 1;
@@ -124,14 +124,5 @@ mod tests {
         assert_eq!(e.list[1].title(), "fix the flaky test", "a read conversation keeps its events");
         assert!(e.list[0].missing);
         assert!(e.ask("c"));
-    }
-
-    #[test]
-    fn a_read_conversation_keeps_its_event_times() {
-        let mut e = Earlier::default();
-        e.show(&ids(&["a"]));
-        e.loaded("a", &[StampedEvent { at: Some(5_000), event: AgentEvent::User { turn: 1, text: "hi".into() } }]);
-        let chat = e.list[0].chat.as_ref().unwrap();
-        assert_eq!(chat.rows[0].started, Some(5.0), "its work and thought lines can say how long they took");
     }
 }

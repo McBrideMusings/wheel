@@ -43,7 +43,6 @@ impl Client {
             self.log(format!("agent {agent} reading earlier {id}"));
             self.send(&ClientMsg::AgentConversationHistory { req: Some(req), agent: agent.to_owned(), id: id.clone() });
         }
-        self.lay_out_past(agent, &id);
         let Some(past) = self.earlier.get(agent).and_then(|e| e.list.get(i)) else { return div() };
         let pane = self.agent_pane_id(agent).unwrap_or_default();
         let elsewhere = self.open_elsewhere(&pane, &id);
@@ -116,7 +115,6 @@ impl Client {
     pub(super) fn drop_earlier(&mut self) {
         self.history_reqs.clear();
         self.earlier.clear();
-        self.past_lines.clear();
     }
     /// `agent`'s earlier conversations for `/state` and the check.
     pub(super) fn earlier_json(&self, agent: &str) -> Value {
