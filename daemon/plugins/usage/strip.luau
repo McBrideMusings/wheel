@@ -1,5 +1,5 @@
 -- The window's bottom row, right of the connection marks: the machine whose logins these are, `usage ↻ age`, then one
--- entry per login (ADR-0034): its name
+-- entry per login: its name
 -- over its plan, then up to two metered windows as lines of label, bar, percentage, pace and time to reset.
 -- `wheel.usage` is `{ machine, board, reading, now }`: the machine's name, the usage board, whether a forced read runs, and the minute's unix
 -- time, since a script has no clock. Whole logins that do not fit the row's width give way to `+N`.

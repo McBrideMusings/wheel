@@ -1,5 +1,5 @@
 #!/bin/bash
-# Check wheel-9jv0.2 (ADR-0034): `[strip] command` fills the window's bottom row with the last line
+# Check wheel-9jv0.2: `[strip] command` fills the window's bottom row with the last line
 # it printed, ANSI colours kept, the project's over this machine's, and `wheel status` lists the
 # line and the exit status.
 # A throwaway wheeld running the fake agent, and the hidden GPUI app (never shown, never focused).

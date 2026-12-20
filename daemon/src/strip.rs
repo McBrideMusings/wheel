@@ -1,4 +1,4 @@
-//! The window's bottom row filled by a command (ADR-0034): `[strip] command`, resolved for each
+//! The window's bottom row filled by a command: `[strip] command`, resolved for each
 //! space (the project's over this machine's), run through `/bin/sh -c` in the space's directory
 //! with an agent pane's environment and a JSON context on stdin. The last line it printed goes to
 //! clients as `strip_changed` and into `status`'s `strips`; clients draw it with its ANSI colours.
