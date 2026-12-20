@@ -8547,6 +8547,7 @@ dependencies = [
  "libc",
  "serde_json",
  "tungstenite",
+ "wheel-chat",
  "wheel-gpui",
  "wheel-proto",
 ]
