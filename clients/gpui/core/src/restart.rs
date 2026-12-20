@@ -1,4 +1,4 @@
-//! What an agent pane shows while its wheeld restarts: a banner under the header, then "Back" for
+//! What an agent pane shows while its wheeld restarts: a banner under the header, then "Wheel server restarted" for
 //! two seconds. The directory records that a server said it was stopping (`Group::restarting`);
 //! this reads that, adds when the agents attached again, and keeps the phase and its animation.
 use crate::motion::progress;
@@ -42,7 +42,7 @@ pub struct Look {
     /// Pixels the banner is still above its place.
     pub offset: f32,
     pub back: bool,
-    /// 0 to 1: how far the text has swapped to "Back".
+    /// 0 to 1: how far the text has swapped to "restarted".
     pub swap: f32,
     /// The check's scale: 0.6 up to 1.12 and settling to 1, once `back`.
     pub check: f32,
@@ -126,7 +126,7 @@ mod tests {
         assert_eq!(b.phase(), Phase::Back);
         assert!(!b.paused() && b.quiet());
         assert!(b.look(4_000).unwrap().back);
-        // Two seconds of "Back", then it fades out and the transcript has its room again.
+        // Two seconds of "restarted", then it fades out and the transcript has its room again.
         b.step(4_000 + BACK_MS + LEAVE_MS, false, true);
         assert_eq!(b.phase(), Phase::Idle);
         assert!(!b.quiet() && b.look(9_000).is_none());

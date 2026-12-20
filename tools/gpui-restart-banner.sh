@@ -1,6 +1,6 @@
 #!/bin/bash
 # An agent pane while its wheeld restarts: the banner under the header, the draft kept, Enter sending nothing, the footer
-# showing no "no agent" text, then "Back" and the banner leaving. A throwaway wheeld running the fake agent, re-executed in
+# showing no "no agent" text, then "Wheel server restarted" and the banner leaving. A throwaway wheeld running the fake agent, re-executed in
 # place with `wheel restart`, and the hidden GPUI app (never shown, never focused). Snapshots go to $T/*.png.
 #
 #   tools/gpui-restart-banner.sh [path to wheel-gpui]

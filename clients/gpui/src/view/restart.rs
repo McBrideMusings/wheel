@@ -12,10 +12,7 @@ impl Client {
     /// whether every agent attached again, and arms the next frame while it animates.
     pub(super) fn tick_restart(&mut self, cx: &mut Context<Self>) {
         let group = crate::directory::groups().into_iter().find(|g| g.key == self.server());
-        let restarting = group.as_ref().is_some_and(|g| g.restarting);
-        if let Some(g) = group.filter(|_| restarting) {
-            self.restart_name = g.name;
-        }
+        let restarting = group.is_some_and(|g| g.restarting);
         let resumed = self.link == Link::Up && !self.awaiting_layout && self.transcripts.values().all(|t| t.attaches > 0);
         let was = self.restart.phase();
         let live = self.restart.step(super::settings::now_ms(), restarting, resumed);
@@ -52,22 +49,20 @@ impl Client {
     /// The banner as this frame draws it, with the height it takes from the transcript.
     pub(super) fn restart_banner(&self) -> Option<(gpui::Div, f32)> {
         let look = self.restart.look(super::settings::now_ms())?;
-        Some((banner(&look, &self.restart_name, &self.symbols), look.height))
+        Some((banner(&look, &self.symbols), look.height))
     }
 }
 
-fn banner(look: &Look, server: &str, symbols: &title::Symbols) -> gpui::Div {
+fn banner(look: &Look, symbols: &title::Symbols) -> gpui::Div {
     let dot = if look.back { crate::racks::DONE } else { crate::racks::NEEDS_YOU };
-    let (title, small) = if look.back { ("Back".to_owned(), "Conversation resumed") } else { (format!("{server} is restarting"), "Sending is paused. You can keep typing") };
-    // The text swaps with a cross-fade: the old words fade out as the new ones fade in.
-    let words = |title: String, small: &'static str, opacity: f32| div().absolute().top_0().left(px(0.)).h_full().flex().flex_col().justify_center().opacity(opacity)
-        .child(div().text_size(px(13.)).text_color(rgb(crate::racks::TEXT_PRIMARY)).child(title))
-        .child(div().text_size(px(11.)).text_color(rgb(crate::racks::TEXT_TERTIARY)).child(small));
+    // The heading swaps with a cross-fade: the old words fade out as the new ones fade in.
+    let words = |title: &'static str, opacity: f32| div().absolute().top_0().left(px(0.)).h_full().flex().items_center().opacity(opacity)
+        .text_size(px(13.)).text_color(rgb(crate::racks::TEXT_PRIMARY)).child(title);
     let mut text = div().relative().flex_1().h_full();
     if look.back && look.swap < 1. {
-        text = text.child(words(format!("{server} is restarting"), "Sending is paused. You can keep typing", 1. - look.swap));
+        text = text.child(words("Wheel server restarting", 1. - look.swap));
     }
-    text = text.child(words(title, small, if look.back { look.swap } else { 1. }));
+    text = text.child(words(if look.back { "Wheel server restarted" } else { "Wheel server restarting" }, if look.back { look.swap } else { 1. }));
     let mark = if look.back {
         title::symbol(symbols, "checkmark.circle.fill", 16. * look.check, crate::racks::DONE).unwrap_or_else(|| div().child("✓").into_any_element())
     } else {
