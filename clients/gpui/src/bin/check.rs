@@ -873,7 +873,6 @@ async fn agent_turns(run: Run, rects: Vec<(String, Rect)>, cx: &mut AsyncApp) ->
     let (drawn_at_attach, library_at_attach, _) = line_shapes(cx)?;
     ensure!(drawn_at_attach == library_at_attach && (!attached.1.is_empty() || drawn_at_attach.is_empty()), "the attached chat draws {drawn_at_attach:?}, the library {library_at_attach:?}");
     type_line(&native, "show tools", cx).await;
-
     let mut tool_rows = 0usize;
     let mut failed_rows = 0usize;
     let mut thought_rows = 0usize;
@@ -4298,8 +4297,13 @@ async fn fork_and_reply_buttons(run: Run, agent_pane: String, agent_name: String
             }
         }
         ensure!(buttons == ["copy", "fork"] && lefts.windows(2).all(|w| w[0] < w[1]), "the turn end {fork_row} drew buttons {buttons:?} at x {lefts:?}");
+        // The buttons draw only while the pointer rests on the reply: it goes there first.
+        let copy = at("copy", cx)?.ok_or_else(|| anyhow::anyhow!("row {fork_row} drew no copy button"))?;
+        native.call(json!({"op":"post_mouse","kind":"move","point":[f64::from(copy.0 + copy.2 / 2.), f64::from(copy.1 + copy.3 / 2.)]}));
+        tick(cx, 100).await;
+        draw(window, None, cx)?;
         draw(window, Some(output.join("client-reply-buttons.png")), cx)?;
-        press(&native, at("copy", cx)?.unwrap());
+        press(&native, at("copy", cx)?.ok_or_else(|| anyhow::anyhow!("row {fork_row}'s copy button went"))?);
         tick(cx, 150).await;
         let copied = cx.update(|app| app.read_from_clipboard().and_then(|i| i.text())).unwrap_or_default();
         ensure!(copied == fork_text, "the copy button put {copied:?} on the clipboard, not {fork_text:?}");
