@@ -228,12 +228,12 @@ impl Phone {
         })
         .detach();
         if shown {
-            let field = field.clone();
+            let (field, p) = (field.clone(), pane.to_owned());
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(crate::FOCUS_SETTLE).await;
-                // A sheet opened meanwhile keeps the keyboard down.
+                // A sheet opened or another page shown meanwhile keeps the keyboard down.
                 let _ = this.update_in(cx, |this, window, cx| {
-                    if this.sheet.is_none() {
+                    if this.sheet.is_none() && this.shown_pane().is_some_and(|(_, l)| l.id == p) {
                         field.update(cx, |state, cx| state.focus(window, cx));
                     }
                 });

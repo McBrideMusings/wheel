@@ -64,14 +64,21 @@ pub struct PhoneChat {
     more: Option<String>,
 }
 
+impl PhoneChat {
+    /// Row `ix` is measured again: what it draws grew or shrank.
+    pub(crate) fn remeasure(&self, ix: usize) {
+        self.list.remeasure_items(ix..ix + 1);
+    }
+}
+
 impl Phone {
     /// Every agent on the shown page and its neighbours, and every agent the open agents sheet lists,
     /// is attached; any other is detached.
     pub(crate) fn sync_agents(&mut self) {
         let mut near: HashSet<String> = HashSet::new();
         // The agents sheet's tiles show each agent's last message, so while it is open every agent it lists is attached.
-        let mut wanted: Vec<(usize, String)> = if self.sheet == Some(crate::sheet::Sheet::Agents) { self.sheet_agents() } else { vec![] };
-        if let Some((server, _, leaves)) = self.near_leaves() {
+        let mut wanted: Vec<(usize, String)> = if [self.sheet.as_ref(), self.motion.leaving_sheet()].contains(&Some(&crate::sheet::Sheet::Agents)) { self.sheet_agents() } else { vec![] };
+        for (server, _, leaves) in self.near_leaves() {
             let near_agents: Vec<String> = leaves.iter().filter(|l| l.kind == "agent").filter_map(|l| l.agent.clone()).collect();
             // A pane card shows its agent's latest reply, so the agents the near chats' cards name are attached too.
             let carded: Vec<String> = near_agents.iter().filter_map(|a| self.chats.get(&plugin_key(server, a))).flat_map(|c| self.carded_agents(c)).collect();
@@ -446,7 +453,7 @@ impl Phone {
                 cx.notify();
             });
         });
-        let lines = LineCtx { agent: key, lines: Some(&chat.lines), open: Some(&chat.open), toggle, linked: Box::new(|text| self.linked_text(key, text)), edit: None };
+        let lines = LineCtx { agent: key, lines: Some(&chat.lines), open: Some(&chat.open), toggle, linked: Box::new(|text| self.linked_text(key, text)), edit: None, grow: Box::new(|line| self.motion.grown(&crate::motion::line_key(key, line))) };
         let mut texts = Texts {
             agent: key.to_owned(),
             row: ix,
@@ -568,13 +575,17 @@ impl Phone {
         let Some(chat) = self.chats.get_mut(key) else { return };
         match what {
             Open::Flip(k) => {
-                if !chat.open.remove(&k) {
+                let open = !chat.open.remove(&k);
+                self.motion.fold_row(key, ix, &k, open);
+                if open {
                     chat.open.insert(k);
                 }
             }
             Open::CloseDiffs(card) => {
                 let prefix = format!("d{card}:");
-                chat.open.retain(|k| !k.starts_with(&prefix));
+                for k in chat.open.extract_if(|k| k.starts_with(&prefix)) {
+                    self.motion.fold_row(key, ix, &k, false);
+                }
             }
         }
         chat.list.remeasure_items(ix..ix + 1);

@@ -9,6 +9,7 @@ pub mod composer;
 pub mod diagrams;
 pub mod editor;
 pub mod perms;
+pub mod reveal;
 pub mod shrink;
 pub mod tile;
 pub mod status;

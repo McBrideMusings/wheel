@@ -3,7 +3,7 @@
 //! edited. The library decides which rows fold into which line and what each line says; this
 //! file only draws them, with GPUI. A line opens and closes through the client (`LineCtx::toggle`).
 use crate::chat::Texts;
-use gpui::{App, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, Styled as _, div, px, rgb, rgba};
+use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, Styled as _, div, px, rgb, rgba};
 use std::{collections::HashSet, rc::Rc};
 use wheel_chat::{ChatLayout, ChatRow, ItemKind, LayoutItem, RowKind};
 use wheel_gpui_core::{
@@ -56,6 +56,8 @@ pub struct LineCtx<'a> {
     pub agent: &'a str,
     pub lines: Option<&'a Lines>,
     pub open: Option<&'a HashSet<String>>,
+    /// How much of what an open key shows is in view while it opens or closes; None at rest.
+    pub grow: Box<dyn Fn(&str) -> Option<f32> + 'a>,
     pub toggle: Toggle,
     pub linked: Box<dyn Fn(&str) -> Text + 'a>,
     pub edit: Option<EditHook<'a>>,
@@ -146,6 +148,19 @@ pub fn span_words(rows: &[ChatRow]) -> Option<String> {
 impl LineCtx<'_> {
     fn chat_open(&self, key: &str) -> bool {
         self.open.is_some_and(|open| open.contains(key))
+    }
+
+    /// Whether what `key` opens is drawn: it is open, or still closing.
+    fn shows(&self, key: &str) -> bool {
+        self.chat_open(key) || (self.grow)(key).is_some()
+    }
+
+    /// What `key` opens, as much of it as shows now.
+    fn grown(&self, key: &str, body: gpui::Div) -> AnyElement {
+        match (self.grow)(key) {
+            Some(share) => crate::reveal::reveal(gpui::ElementId::Name(format!("grow-{}-{key}", self.agent).into()), share, body).into_any_element(),
+            None => body.into_any_element(),
+        }
     }
 
     /// A line that opens and closes when pressed.
@@ -253,7 +268,7 @@ impl LineCtx<'_> {
             ItemKind::Work => wheel_chat::words::work_line_words(rows.clone(), item.turn, column.layout.work_summary),
             _ => wheel_chat::words::run_line_words(rows.clone()),
         };
-        let mut head = self.disclosure(ix, key).h(px(TOOL_ROW)).flex().gap(px(10.)).items_center().text_size(px(14.)).text_color(rgb(racks::TEXT_SECONDARY))
+        let mut head = self.disclosure(ix, key.clone()).h(px(TOOL_ROW)).flex().gap(px(10.)).items_center().text_size(px(14.)).text_color(rgb(racks::TEXT_SECONDARY))
             .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(px(12.)).child(if running { "\u{25CC}" } else { "\u{2692}" }))
             .child(div().min_w_0().truncate().child(words));
         if !running {
@@ -268,7 +283,7 @@ impl LineCtx<'_> {
             }
         }
         let head = head.child(chevron(open));
-        if !open {
+        if !self.shows(&key) {
             return div().child(head);
         }
         let mut body = div().pl(px(20.)).flex().flex_col();
@@ -280,7 +295,7 @@ impl LineCtx<'_> {
             let calls: Vec<usize> = entry.rows.iter().map(|&r| item.rows[r as usize] as usize).collect();
             body = body.child(self.fold_el(t, ix, &calls, &entry.words, texts));
         }
-        div().flex().flex_col().child(head).child(body)
+        div().flex().flex_col().child(head).child(self.grown(&key, body))
     }
 
     /// A call or thought inside an opened line.
@@ -298,7 +313,7 @@ impl LineCtx<'_> {
         let key = key_fold(rows[0].id);
         let open = self.chat_open(&key);
         let total = wheel_chat::edits::edit_totals(rows.clone());
-        let mut head = self.disclosure(host, key).h(px(TOOL_ROW)).flex().gap(px(10.)).items_center().text_size(px(14.)).text_color(rgb(racks::TEXT_SECONDARY))
+        let mut head = self.disclosure(host, key.clone()).h(px(TOOL_ROW)).flex().gap(px(10.)).items_center().text_size(px(14.)).text_color(rgb(racks::TEXT_SECONDARY))
             .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(px(12.)).child("\u{2692}"))
             .child(div().min_w_0().truncate().child(words.to_owned()));
         if total.added + total.removed > 0 {
@@ -308,14 +323,14 @@ impl LineCtx<'_> {
             head = head.child(div().flex_none().text_xs().text_color(rgb(racks::TEXT_TERTIARY)).child(took));
         }
         let head = head.child(chevron(open));
-        if !open {
+        if !self.shows(&key) {
             return div().child(head);
         }
         let mut body = div().pl(px(20.)).flex().flex_col();
         for &i in calls {
             body = body.child(self.tool_line(t, i, texts));
         }
-        div().flex().flex_col().child(head).child(body)
+        div().flex().flex_col().child(head).child(self.grown(&key, body))
     }
 
     /// The card that ends a turn which edited files: how many, the lines added and removed, and a
@@ -346,13 +361,13 @@ impl LineCtx<'_> {
         for file in card.files.iter().take(card.listed as usize) {
             let key = key_diff(card_id, &file.path);
             let open = self.chat_open(&key);
-            let row = self.disclosure(ix, key).flex().items_center().gap(px(8.))
+            let row = self.disclosure(ix, key.clone()).flex().items_center().gap(px(8.))
                 .child(div().min_w_0().flex_1().truncate().font_family("Menlo").text_size(px(12.)).text_color(rgb(racks::ACCENT)).child(file.path.clone()))
                 .child(counts_el(file.added, file.removed))
                 .child(chevron(open));
             el = el.child(row);
-            if open {
-                el = el.child(diff_lines(&file.changes));
+            if self.shows(&key) {
+                el = el.child(self.grown(&key, div().child(diff_lines(&file.changes))));
             }
         }
         if let Some(rest) = &card.rest {

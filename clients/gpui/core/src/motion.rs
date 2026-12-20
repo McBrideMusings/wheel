@@ -40,6 +40,39 @@ pub fn progress(t: f32, total: f32) -> f32 {
     1. - (1. + w * t) * (-w * t).exp()
 }
 
+/// A number on its way to a target by [`progress`]'s spring, on a clock its owner keeps in seconds.
+/// Sent elsewhere halfway, it leaves from where it stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Glide {
+    from: f32,
+    to: f32,
+    started: f64,
+    length: f32,
+}
+
+impl Glide {
+    /// At rest at `at`.
+    pub fn still(at: f32) -> Self {
+        Self { from: at, to: at, started: 0., length: 0. }
+    }
+    /// Leave for `to` at `now`, arriving `length` seconds later (at once for 0).
+    pub fn go(&mut self, to: f32, now: f64, length: f32) {
+        *self = Self { from: self.at(now), to, started: now, length };
+    }
+    pub fn at(&self, now: f64) -> f32 {
+        self.from + (self.to - self.from) * progress((now - self.started) as f32, self.length)
+    }
+    pub fn moving(&self, now: f64) -> bool {
+        self.from != self.to && ((now - self.started) as f32) < self.length
+    }
+    pub fn from(&self) -> f32 {
+        self.from
+    }
+    pub fn target(&self) -> f32 {
+        self.to
+    }
+}
+
 pub fn lerp(a: Rect, b: Rect, p: f32) -> Rect {
     let mix = |x: f32, y: f32| x + (y - x) * p;
     Rect { x: mix(a.x, b.x), y: mix(a.y, b.y), w: mix(a.w, b.w), h: mix(a.h, b.h) }
@@ -261,5 +294,28 @@ mod tests {
         let mut dragged = split(0.5, leaf("a"));
         set_ratios(&mut dragged, &HashMap::from([("s".to_owned(), 0.6)]));
         assert!(same_shape(&dragged, &split(0.6, leaf("a"))));
+    }
+
+    #[test]
+    fn a_glide_turned_back_halfway_leaves_from_where_it_stands() {
+        let mut g = Glide::still(0.);
+        assert!(!g.moving(0.));
+        g.go(1., 10., 0.4);
+        assert!(g.moving(10.1) && g.at(10.) == 0.);
+        let half = g.at(10.1);
+        assert!(half > 0. && half < 1.);
+        g.go(0., 10.1, 0.4);
+        assert_eq!(g.at(10.1), half);
+        assert!(g.at(10.2) < half);
+        assert_eq!(g.at(10.6), 0.);
+        assert!(!g.moving(10.6));
+    }
+
+    #[test]
+    fn a_glide_of_no_length_is_there_at_once() {
+        let mut g = Glide::still(3.);
+        g.go(5., 1., 0.);
+        assert_eq!(g.at(1.), 5.);
+        assert!(!g.moving(1.));
     }
 }

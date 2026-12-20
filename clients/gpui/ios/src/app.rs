@@ -2,7 +2,7 @@
 //! which screen shows: home (`home.rs`), a space's pages (`space.rs`), or pairing (`pair.rs`) while
 //! no server is kept. It reports what it shows to each wheeld as the window `phone` (ADR-0022).
 use futures::StreamExt as _;
-use gpui::{App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, WindowOptions, div, prelude::FluentBuilder as _, rgb};
+use gpui::{App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Window, WindowOptions, div, prelude::FluentBuilder as _, px, rgb};
 use gpui_component::Root;
 use std::{collections::HashMap, rc::Rc};
 use wheel_gpui_core::{
@@ -178,6 +178,8 @@ pub struct Phone {
     pub gear: crate::gear::GearState,
     /// What the chats' links read and the files they asked wheeld about.
     pub links: crate::links::PhoneLinks,
+    /// What is on its way to where the state says it is.
+    pub motion: crate::motion::Motion,
 }
 
 impl Phone {
@@ -212,10 +214,15 @@ impl Phone {
 
     /// The pane page `page` shows: a shown pane, or on the tray page the backgrounded pane open in it.
     pub fn page_leaf(&self, space: &Space, page: usize) -> Option<Leaf> {
+        Self::leaf_of(space, page, self.tray_open.as_deref())
+    }
+
+    /// `page_leaf` with `open` the pane open on the tray page.
+    pub fn leaf_of(space: &Space, page: usize, open: Option<&str>) -> Option<Leaf> {
         let pages = Self::pages(space);
         match pages.get(page) {
             Some(leaf) => Some(leaf.clone()),
-            None if page == pages.len() => Self::tray(space).into_iter().find(|l| Some(&l.id) == self.tray_open.as_ref()),
+            None if page == pages.len() => Self::tray(space).into_iter().find(|l| Some(l.id.as_str()) == open),
             None => None,
         }
     }
@@ -272,17 +279,11 @@ impl Phone {
         Some((*server, self.page_leaf(space, *page)?))
     }
 
-    /// Hosts for the plugin panes the screen shows and its neighbours, and none for the rest.
+    /// Hosts for the plugin panes the screen shows, its neighbours and the screen still being left, and none for the rest.
     pub fn sync_plugins(&mut self) {
-        let mut wanted = vec![];
-        if let Route::Space { server, space, page } = &self.route
-            && let Some(space) = self.remotes.get(*server).and_then(|r| r.space(space))
-        {
-            for leaf in (page.saturating_sub(1)..*page + 2).filter_map(|i| self.page_leaf(space, i)) {
-                if leaf.kind == "plugin" {
-                    wanted.push((*server, leaf.id));
-                }
-            }
+        let mut wanted: Vec<(usize, String)> = vec![];
+        for (server, _, leaves) in std::iter::once(&self.place()).chain(self.motion.kept()).filter_map(|p| self.leaves_at(p, false)) {
+            wanted.extend(leaves.into_iter().filter(|l| l.kind == "plugin").map(|l| (server, l.id)));
         }
         let keys: Vec<String> = wanted.iter().map(|(s, p)| plugin_key(*s, p)).collect();
         let gone: Vec<String> = self.plugins.keys().filter(|k| !keys.contains(k)).cloned().collect();
@@ -541,6 +542,9 @@ impl Render for Phone {
         self.controls.enter(wheel_plugin_view::scoped::SHELL);
         crate::native::begin_frame();
         crate::web::begin_frame(crate::web::blocked(self));
+        if self.follow(window) {
+            window.request_animation_frame();
+        }
         self.sync_terms(window);
         self.sync_webs();
         self.sync_agents();
@@ -560,20 +564,60 @@ impl Render for Phone {
         if self.start_typed.is_some() {
             self.type_when_attached(window, cx);
         }
-        let screen = if let Some(pair) = &self.pair {
-            pair.clone().into_any_element()
-        } else {
-            match self.route.clone() {
-                _ if self.overview.is_some() => self.overview_screen(window, cx).into_any_element(),
-                Route::Home => self.home(window, cx).into_any_element(),
-                Route::Space { server, space, page } => self.space_screen(server, &space, page, window, cx).into_any_element(),
-            }
-        };
+        let screens = self.screens(window, cx);
         let sheet = self.sheet_layer(window, cx);
         self.ask_images(cx);
+        div().relative().size_full().overflow_hidden().text_color(rgb(racks::TEXT_PRIMARY)).children(screens).children(sheet)
+    }
+}
+
+impl Phone {
+    /// The screen that shows, and the one being left while the new one takes its place.
+    fn screens(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        use crate::motion::Move;
+        let w = window.viewport_size().width.as_f32();
         // A space's screen paints its own background, leaving a web page's place see-through.
-        let own_bg = self.pair.is_none() && self.overview.is_none() && matches!(self.route, Route::Space { .. });
-        div().relative().size_full().when(!own_bg, |d| d.bg(rgb(racks::BG_LIST))).text_color(rgb(racks::TEXT_PRIMARY)).child(screen).children(sheet)
+        let layer = |name: &'static str, in_space: bool, x: f32, shown: f32, el: gpui::AnyElement| {
+            div().id(name).absolute().top_0().left(px(x)).w(px(w)).h_full().opacity(shown).when(!in_space, |d| d.bg(rgb(racks::BG_LIST))).child(el).into_any_element()
+        };
+        let place = self.place();
+        let el = self.screen(window, cx);
+        let Some((mut left, how, p)) = self.motion.leaving() else { return vec![layer(place.name(), place.in_space(), 0., 1., el)] };
+        let (name, in_space) = (left.name(), left.in_space());
+        let name = if name == place.name() { "screen being left" } else { name };
+        self.swap_place(&mut left);
+        self.motion.alone = true;
+        let old = self.screen(window, cx);
+        self.motion.alone = false;
+        self.swap_place(&mut left);
+        // Side by side, never one over the other: a web page shows through its screen.
+        let (new_x, old_x) = match how {
+            Move::Push { forward } => {
+                let x = (p * w).round();
+                if forward { (w - x, -x) } else { (x - w, x) }
+            }
+            Move::Fade { .. } => (0., 0.),
+        };
+        let (new_shown, old_shown) = match how {
+            Move::Push { .. } => (1., 1.),
+            Move::Fade { opening: true } => (p, 1.),
+            Move::Fade { opening: false } => (1., 1. - p),
+        };
+        let new = layer(place.name(), place.in_space(), new_x, new_shown, el);
+        let old = layer(name, in_space, old_x, old_shown, old);
+        if how == (Move::Fade { opening: false }) { vec![new, old] } else { vec![old, new] }
+    }
+
+    /// The screen the state asks for.
+    fn screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if let Some(pair) = &self.pair {
+            return pair.clone().into_any_element();
+        }
+        match self.route.clone() {
+            _ if self.overview.is_some() => self.overview_screen(window, cx).into_any_element(),
+            Route::Home => self.home(window, cx).into_any_element(),
+            Route::Space { server, space, page } => self.space_screen(server, &space, page, window, cx).into_any_element(),
+        }
     }
 }
 
@@ -679,6 +723,7 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 files: Default::default(),
                 gear: Default::default(),
                 links: Default::default(),
+                motion: Default::default(),
                 start_menu: std::env::var("WHEEL_IOS_MENU").ok().map(|s| s.split(',').map(str::to_owned).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             };
             // What the person picks in a UIKit menu or alert comes back here.

@@ -44,6 +44,18 @@ pub enum Sheet {
     Artifact { server: usize, id: String, name: String, scope: String, space: Option<String> },
 }
 
+impl Sheet {
+    /// How many pages are pushed over the sheet's first one.
+    pub fn depth(&self) -> usize {
+        match self {
+            Sheet::Tasks { detail, .. } => usize::from(detail.is_some()),
+            Sheet::Folder { path, .. } => path.len(),
+            Sheet::Gear { stack } => stack.len(),
+            _ => 0,
+        }
+    }
+}
+
 /// How tall a sheet stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Detent {
@@ -60,10 +72,9 @@ pub fn height(detent: Detent, h: f32, top: f32) -> f32 {
 }
 
 impl Phone {
-    /// The open sheet over the screen, or None.
-    pub(crate) fn sheet_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let sheet = self.sheet.clone()?;
-        let (title, back, detent, body) = match &sheet {
+    /// What `sheet`'s page holds; None once what it is about is gone.
+    fn sheet_page(&mut self, sheet: &Sheet, window: &mut Window, cx: &mut Context<Self>) -> Option<Page> {
+        Some(match sheet {
             Sheet::Tasks { key, detail } => self.tasks_sheet(key, detail.as_deref(), cx)?,
             Sheet::Tool { key, row } => self.tool_sheet(key, *row, cx)?,
             Sheet::Settings { key, open } => self.settings_sheet(key, open.as_deref(), cx)?,
@@ -73,11 +84,29 @@ impl Phone {
             Sheet::Folder { server, pane, path } => self.folder_sheet(*server, pane, path, cx),
             Sheet::Gear { stack } => self.gear_sheet(stack, window, cx)?,
             Sheet::Artifact { server, id, name, .. } => (name.clone(), false, Detent::Large, crate::web::card_page(*server, id).into_any_element()),
-        };
-        // A page fills the sheet below its header; it scrolls itself.
-        let scrolls = !matches!(sheet, Sheet::Artifact { .. });
+        })
+    }
+
+    /// The open sheet over the screen, or the one going away, or None.
+    pub(crate) fn sheet_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let sheet = self.sheet.clone().or_else(|| self.motion.leaving_sheet().cloned())?;
+        let (title, back, detent, body) = self.sheet_page(&sheet, window, cx)?;
         let viewport = window.viewport_size();
-        let h = height(detent, viewport.height.as_f32(), window.safe_area_insets().top.as_f32());
+        let (w, tall, top) = (viewport.width.as_f32(), viewport.height.as_f32(), window.safe_area_insets().top.as_f32());
+        let mut h = height(detent, tall, top);
+        // A page pushed or left moves beside the new one, and the sheet's height goes from one's to the other's.
+        let mut x = 0.;
+        let mut left = None;
+        if let Some((old, forward, p)) = self.motion.step()
+            && let Some((_, _, detent, body)) = self.sheet_page(&old, window, cx)
+        {
+            h += (height(detent, tall, top) - h) * (1. - p);
+            let gone = (p * w).round();
+            let (new_x, old_x) = if forward { (w - gone, -gone) } else { (gone - w, gone) };
+            x = new_x;
+            left = Some(sheet_body(&old, old_x, w, body));
+        }
+        let risen = self.motion.risen();
         let close = cx.listener(|this, _, _, cx| {
             this.close_sheet();
             cx.notify();
@@ -135,7 +164,7 @@ impl Phone {
             .absolute()
             .left_0()
             .right_0()
-            .bottom_0()
+            .bottom(px(-(1. - risen) * h))
             .h(px(h))
             .flex()
             .flex_col()
@@ -148,8 +177,10 @@ impl Phone {
             .child(div().absolute().top(px(GRABBER_TOP)).left_0().right_0().flex().justify_center().child(div().w(px(GRABBER_W)).h(px(GRABBER_H)).rounded_full().bg(rgb(racks::TEXT_TERTIARY))))
             .children(header)
             .when(!titled, |d| d.pt(px(GRABBER_TOP + GRABBER_H + 8.)))
-            .child(div().id("sheet-body").relative().flex_1().min_h_0().when(scrolls, |d| d.overflow_y_scroll()).child(body));
-        Some(div().absolute().inset_0().bg(rgba(racks::SCRIM_RGBA)).on_mouse_down(MouseButton::Left, close).child(panel))
+            .child(div().relative().flex_1().min_h_0().overflow_hidden().children(left).child(sheet_body(&sheet, x, w, body)));
+        let mut scrim = rgba(racks::SCRIM_RGBA);
+        scrim.a *= risen;
+        Some(div().absolute().inset_0().bg(scrim).on_mouse_down(MouseButton::Left, close).child(panel))
     }
 
     pub(crate) fn open_sheet(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
@@ -194,6 +225,13 @@ impl Phone {
         })
         .detach();
     }
+}
+
+/// One page of `sheet` below its header, `x` points across and `w` wide.
+fn sheet_body(sheet: &Sheet, x: f32, w: f32, body: AnyElement) -> gpui::Stateful<gpui::Div> {
+    // An artifact's page fills the sheet below its header; it scrolls itself.
+    let scrolls = !matches!(sheet, Sheet::Artifact { .. });
+    div().id(("sheet-body", sheet.depth())).absolute().top_0().left(px(x)).w(px(w)).h_full().when(scrolls, |d| d.overflow_y_scroll()).child(body)
 }
 
 /// A sheet's body content: its title, whether its header leads with ‹, its height, and the body.

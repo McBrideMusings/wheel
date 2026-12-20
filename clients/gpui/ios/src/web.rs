@@ -337,7 +337,7 @@ impl Phone {
             }
         }
         // An artifact card's page, while its sheet is open.
-        if let Some(crate::sheet::Sheet::Artifact { server, id, name, scope, space }) = &self.sheet
+        if let Some(crate::sheet::Sheet::Artifact { server, id, name, scope, space }) = self.sheet.as_ref().or(self.motion.leaving_sheet())
             && let Some(remote) = self.remotes.get(*server)
         {
             let cwd = space.as_deref().and_then(|s| remote.space(s)).map(|s| s.dir().to_owned()).unwrap_or_default();

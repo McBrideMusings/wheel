@@ -81,14 +81,17 @@ impl Phone {
                 .child(div().id(format!("fold {key}")).w(px(HIT)).h(px(HIT)).flex().items_center().justify_center()
                     .child(self.symbol(if folded { "chevron.right" } else { "chevron.down" }, 15., racks::TEXT_SECONDARY))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.folded.remove(&fold_key) {
+                        let open = this.folded.remove(&fold_key);
+                        if !open {
                             this.folded.insert(fold_key.clone());
                         }
+                        this.motion.fold(format!("session {fold_key}"), open);
                         log::info!("wheel-ios: home: {fold_key} {}", if this.folded.contains(&fold_key) { "collapsed" } else { "expanded" });
                         cx.notify();
                     })));
             col = col.child(header);
-            if folded {
+            let grown = self.motion.grown(&format!("session {key}"));
+            if folded && grown.is_none() {
                 continue;
             }
             let mut card = div().flex().flex_col().py(px(4.)).bg(rgb(racks::SURFACE_CARD)).rounded(px(ROW_CARD_RADIUS));
@@ -101,7 +104,10 @@ impl Phone {
                 }
                 card = card.child(self.space_row(server, space, cx));
             }
-            col = col.child(card);
+            col = match grown {
+                Some(share) => col.child(wheel_views::reveal::reveal(format!("session {key}"), share, card)),
+                None => col.child(card),
+            };
         }
         if up && remote.layout.sessions.is_empty() {
             col = col.child(div().py(px(10.)).text_size(px(racks::size::CAPTION)).text_color(rgb(racks::TEXT_TERTIARY)).child("No sessions"));

@@ -87,27 +87,29 @@ impl Phone {
         // the rest of the app stays dark.
         let light = !matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);
         let page_bg = |leaf: Option<&Leaf>| if light && leaf.is_some_and(|l| l.kind == "terminal") { 0xFFFFFF } else { racks::BG_PANE };
-        // The pages in a row, the shown one under the screen, moved by a swipe in progress.
-        let offset = -(page as f32) * w + if self.swipe.live && self.swipe.dx.abs() > self.swipe.dy.abs() { self.swipe.dx } else { 0. };
+        // The pages in a row, the shown one under the screen, moved by a swipe in progress or on
+        // their way from the last one. A page further off than the next slides in beside the one left.
+        let (at, from) = self.motion.pages(page);
+        let far = (page as f32 - from as f32).abs().max(1.);
+        let beside = if from < page { page.saturating_sub(1) } else { page + 1 };
+        let drag = if self.swipe.live && self.swipe.dx.abs() > self.swipe.dy.abs() { self.swipe.dx } else { 0. };
+        let offset = -(page as f32 + (at - page as f32) / far) * w + drag;
+        let inset = if bleed { safe.top.as_f32() } else { 0. };
         let mut strip = div().absolute().top(px(top)).left(px(offset)).h(px(body_h)).w(px(w * count.max(1) as f32)).flex().flex_row();
-        for (i, leaf) in pages.iter().enumerate() {
-            let near = i + 1 >= page && i <= page + 1;
-            let web = leaf.kind == "browser";
-            let pad = if web { 0. } else { kept };
-            let body = if near { self.page_body(server, leaf, i == page, w, body_h - pad, if bleed { safe.top.as_f32() } else { 0. }, window, cx) } else { div() };
-            // A page's own fill, but none under a browser or web page, which shows through.
-            let cell = div().w(px(w)).h(px(body_h)).flex_none().overflow_hidden().pt(px(pad)).child(body);
-            strip = strip.child(if is_web(leaf) { cell } else { cell.bg(rgb(page_bg(Some(leaf)))) });
-        }
-        if !tray.is_empty() {
-            let open = if on_tray { shown.clone() } else { None };
-            let pad = if open.as_ref().is_some_and(|l| l.kind == "browser") { 0. } else { kept };
-            let body = match &open {
-                Some(leaf) => self.page_body(server, leaf, true, w, body_h - pad, if bleed { safe.top.as_f32() } else { 0. }, window, cx),
+        for slot in 0..count {
+            let near = if self.motion.alone { slot == page } else { slot + 1 >= page && slot <= page + 1 };
+            let i = if far > 1. && slot == beside { from } else { slot };
+            let leaf = pages.get(i).cloned().or_else(|| self.page_leaf_by(server, space_id, i));
+            let cell = div().w(px(w)).h(px(body_h)).flex_none().overflow_hidden();
+            let pad = if leaf.as_ref().is_some_and(|l| l.kind == "browser") { 0. } else { kept };
+            let body = match &leaf {
+                _ if !near => div(),
+                Some(leaf) => self.page_body(server, leaf, i == page, w, body_h - pad, inset, window, cx),
                 None => self.tray_list(&tray, cx),
             };
-            let cell = div().w(px(w)).h(px(body_h)).flex_none().overflow_hidden().pt(px(pad)).child(body);
-            strip = strip.child(if open.as_ref().is_some_and(is_web) { cell } else { cell.bg(rgb(page_bg(open.as_ref()))) });
+            let cell = cell.pt(px(pad)).child(body);
+            // A page's own fill, but none under a browser or web page, which shows through.
+            strip = strip.child(if leaf.as_ref().is_some_and(is_web) { cell } else { cell.bg(rgb(page_bg(leaf.as_ref()))) });
         }
         let shown = shown.as_ref();
         // A launch's menu items run on the first page it shows (`WHEEL_IOS_MENU`).
@@ -141,6 +143,11 @@ impl Phone {
                 (false, _) => d.child(self.page_header(server, shown, &space_name, safe.top.as_f32(), up, page_bg(shown), Back::Home, cx)),
             })
             .when_not(keyboard_up(window) || bleed, |d| d.child(self.pane_pill(server, space_id, &pages, &tray, page, safe.bottom.as_f32(), cx)))
+    }
+
+    /// The pane page `page` of the space shows, when it has one (`page_leaf`).
+    fn page_leaf_by(&self, server: usize, space: &str, page: usize) -> Option<Leaf> {
+        self.page_leaf(self.remotes.get(server)?.space(space)?, page)
     }
 
     /// What a page draws: a plugin pane's page, or (until its slice lands) the pane's tile and kind.
@@ -192,6 +199,9 @@ impl Phone {
                 let Swipe { dx, dy, .. } = self.swipe;
                 self.swipe = Swipe::default();
                 let w = window.viewport_size().width.as_f32();
+                if dx.abs() > dy.abs() {
+                    self.motion.let_go(-dx / w);
+                }
                 if let Route::Space { server, space, page } = self.route.clone()
                     && dx.abs() > dy.abs()
                     && dx.abs() > w * TURN_SHARE
@@ -329,7 +339,13 @@ impl Phone {
     #[allow(clippy::too_many_arguments)] // one call site; each is a distinct input of the pill
     fn pane_pill(&self, server: usize, space: &str, pages: &[Leaf], tray: &[Leaf], page: usize, bottom: f32, cx: &mut Context<Self>) -> gpui::Div {
         let mut items = div().h(px(PILL_H)).px(px(PILL_INSET)).rounded_full().bg(gpui::rgba(racks::FLOATING_CONTROL_RGBA)).border(px(1.)).border_color(rgb(racks::SURFACE_RAISED))
-            .flex().flex_row().items_center().gap(px(PILL_ITEM_GAP));
+            .relative().flex().flex_row().items_center().gap(px(PILL_ITEM_GAP));
+        // The shown page's mark slides with the pages.
+        let count = pages.len() + usize::from(!tray.is_empty());
+        if count > 0 {
+            let at = self.motion.pages(page).0.clamp(0., (count - 1) as f32);
+            items = items.child(div().absolute().left(px(PILL_INSET + at * (PILL_ITEM_W + PILL_ITEM_GAP))).top(px((PILL_H - 2. - PILL_ITEM_H) / 2.)).w(px(PILL_ITEM_W)).h(px(PILL_ITEM_H)).rounded_full().bg(rgb(racks::SURFACE_SELECTED)));
+        }
         for (i, leaf) in pages.iter().enumerate() {
             let shown = i == page;
             let needs_you = matches!(leaf.status, Some(PaneStatus::NeedsYou { .. }));
@@ -337,9 +353,6 @@ impl Phone {
             let mut item = div().id(format!("pill item {}", leaf.id)).relative().w(px(PILL_ITEM_W)).h(px(PILL_ITEM_H)).rounded_full().flex().items_center().justify_center()
                 .child(self.tile_source().div(header::tile(leaf), 20., 5., 9., cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.show(Route::Space { server, space: space.clone(), page: i }, cx)));
-            if shown {
-                item = item.bg(rgb(racks::SURFACE_SELECTED));
-            }
             if needs_you && !shown {
                 item = item.child(div().absolute().top(px(4.)).right(px(7.)).w(px(PILL_DOT)).h(px(PILL_DOT)).rounded_full().bg(rgb(racks::NEEDS_YOU)));
             }
@@ -351,7 +364,6 @@ impl Phone {
             let space = space.to_owned();
             items = items.child(
                 div().id("pill item tray").relative().w(px(PILL_ITEM_W)).h(px(PILL_ITEM_H)).rounded_full().flex().items_center().justify_center()
-                    .when(shown, |d| d.bg(rgb(racks::SURFACE_SELECTED)))
                     .child(self.symbol("tray", PILL_SYMBOL, racks::TEXT_PRIMARY))
                     .when(needs_you && !shown, |d| d.child(div().absolute().top(px(4.)).right(px(7.)).w(px(PILL_DOT)).h(px(PILL_DOT)).rounded_full().bg(rgb(racks::NEEDS_YOU))))
                     .on_click(cx.listener(move |this, _, _, cx| this.show(Route::Space { server, space: space.clone(), page: i }, cx))),

@@ -100,6 +100,19 @@ impl Phone {
         )
     }
 
+    /// Show or hide option `id`'s choices in the open settings sheet; another option's close.
+    fn toggle_option(&mut self, id: &str) {
+        let Some(Sheet::Settings { open, .. }) = &mut self.sheet else { return };
+        let was = open.take();
+        if let Some(was) = &was {
+            self.motion.fold(format!("option {was}"), false);
+        }
+        if was.as_deref() != Some(id) {
+            *open = Some(id.to_owned());
+            self.motion.fold(format!("option {id}"), true);
+        }
+    }
+
     /// Every setting chat `key`'s harness offers, in the order it lists them; the option `open`
     /// shows its choices under it. An option the agent takes only at a turn's start is dimmed while
     /// one runs, as the server refuses it then.
@@ -134,9 +147,7 @@ impl Phone {
                         d.cursor_pointer().on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
-                                if let Some(Sheet::Settings { open, .. }) = &mut this.sheet {
-                                    *open = if open.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
-                                }
+                                this.toggle_option(&id);
                                 let _ = &k;
                                 cx.notify();
                             }),
@@ -158,11 +169,13 @@ impl Phone {
                 ConfigKind::Unknown => row.child(div().flex_none().text_color(rgb(racks::TEXT_SECONDARY)).child("Not shown on this iPhone")),
             };
             body = body.child(row);
-            if shown && let ConfigKind::Select { current, choices } = &option.kind {
+            let grown = self.motion.grown(&format!("option {}", option.id));
+            if (shown || grown.is_some()) && let ConfigKind::Select { current, choices } = &option.kind {
+                let mut list = div().flex().flex_col();
                 for choice in choices {
                     let (agent, id, value) = (agent.clone(), option.id.clone(), choice.value.clone());
                     let picked = &choice.value == current;
-                    body = body.child(
+                    list = list.child(
                         div()
                             .id(gpui::ElementId::Name(format!("choice-{}-{}", option.id, choice.value).into()))
                             .h(px(44.))
@@ -180,14 +193,16 @@ impl Phone {
                                 MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
                                     this.set_config(server, &agent, &id, &value);
-                                    if let Some(Sheet::Settings { open, .. }) = &mut this.sheet {
-                                        *open = None;
-                                    }
+                                    this.toggle_option(&id);
                                     cx.notify();
                                 }),
                             ),
                     );
                 }
+                body = match grown {
+                    Some(share) => body.child(wheel_views::reveal::reveal(format!("option {}", option.id), share, list)),
+                    None => body.child(list),
+                };
             }
         }
         let locked: Vec<&str> = chat.transcript.config.iter().filter(|o| footer::locked(o, busy)).map(|o| o.name.as_str()).collect();

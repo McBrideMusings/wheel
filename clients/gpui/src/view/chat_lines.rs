@@ -36,6 +36,7 @@ impl Client {
             agent,
             lines: self.columns.get(agent).map(|c| &c.lines),
             open: self.chat_open.get(agent),
+            grow: Box::new(|_| None),
             toggle,
             linked: Box::new(move |text| self.linked_text(agent, text)),
             edit: Some(edit),

@@ -59,7 +59,7 @@ impl Phone {
         let dark = self.overview.is_some() || matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
         let mut near: HashSet<String> = HashSet::new();
         let mut out: Vec<(usize, wheel_proto::ClientMsg)> = vec![];
-        if let Some((server, space, leaves)) = self.near_leaves() {
+        for (server, space, leaves) in self.near_leaves() {
             let mut look = self.term_looks.get(&crate::app::plugin_key(server, &space)).cloned().unwrap_or_default();
             look.font_size *= PHONE_FONT_SCALE;
             let (w, h) = self.term_area(window);
@@ -110,16 +110,22 @@ impl Phone {
         }
     }
 
-    /// The shown page and its neighbours' panes, with their server and space.
-    pub(crate) fn near_leaves(&self) -> Option<(usize, String, Vec<wheel_gpui_core::layout::Leaf>)> {
+    /// The shown page and its neighbours' panes, with their server and space, and those of the
+    /// screen still being left.
+    pub(crate) fn near_leaves(&self) -> Vec<(usize, String, Vec<wheel_gpui_core::layout::Leaf>)> {
+        std::iter::once(&self.place()).chain(self.motion.kept()).filter_map(|p| self.leaves_at(p, true)).collect()
+    }
+
+    /// The panes screen `place` draws: the shown page and its neighbours', or with `overview` those the overview previews.
+    pub(crate) fn leaves_at(&self, place: &crate::motion::Place, overview: bool) -> Option<(usize, String, Vec<wheel_gpui_core::layout::Leaf>)> {
         // The overview previews every pane of the space it shows, in place of the pages.
-        if let Some(o) = &self.overview {
+        if let Some(o) = place.overview.as_ref().filter(|_| overview) {
             let space = self.remotes.get(o.server)?.space(&o.space)?;
             return Some((o.server, o.space.clone(), Phone::pages(space)));
         }
-        let crate::app::Route::Space { server, space, page } = &self.route else { return None };
+        let crate::app::Route::Space { server, space, page } = &place.route else { return None };
         let space_now = self.remotes.get(*server)?.space(space)?;
-        let near = (page.saturating_sub(1)..*page + 2).filter_map(|i| self.page_leaf(space_now, i)).collect();
+        let near = (page.saturating_sub(1)..*page + 2).filter_map(|i| Phone::leaf_of(space_now, i, place.tray_open.as_deref())).collect();
         Some((*server, space.clone(), near))
     }
 
