@@ -77,6 +77,9 @@ const AGENT_HEADING_H: f32 = 22.0;
 const AGENT_CARD_H: f32 = 52.0;
 const AGENT_NOTE_H: f32 = 26.0;
 const AGENT_GAP: f32 = 6.0;
+// The list stops at 60% of the window and never grows past 640, so a tall window does not stretch it.
+const AGENTS_MAX_FRACTION: f32 = 0.6;
+const AGENTS_MAX_H: f32 = 640.0;
 // Proximity: a heading sits closer to its cards (4) than the cards sit to each other (6), and a group
 // ends 18 (three card gaps) before the next heading, so a heading binds down and groups read apart.
 const AGENT_HEADING_GAP: f32 = 4.0;
@@ -720,7 +723,7 @@ impl Client {
         }
         // The agents' list can be longer than the window: its popover stops above the bottom row and scrolls.
         let h = y + 4. - top;
-        let h = if agents { h.min((self.win.viewport.1 - BOTTOM - top - 8.).max(AGENT_CARD_H)) } else { h };
+        let h = if agents { agents_height(h, self.win.viewport.1, top) } else { h };
         Some((Rect { x: left, y: top, w: width, h }, placed))
     }
     /// The open menu under its button.
@@ -1167,6 +1170,24 @@ impl Client {
 }
 
 /// The width of `text` at `size` in the window's font.
+/// The agents' popover height: its content, held to the room above the bottom row, to 60% of the window and to 640.
+fn agents_height(content: f32, window_h: f32, top: f32) -> f32 {
+    let room = (window_h - BOTTOM - top - 8.).max(AGENT_CARD_H);
+    content.min(room).min(AGENTS_MAX_H).min((window_h * AGENTS_MAX_FRACTION).max(AGENT_CARD_H))
+}
+
+#[cfg(test)]
+mod agents_height_tests {
+    use super::*;
+
+    #[test]
+    fn a_tall_window_does_not_stretch_the_list_and_a_short_one_holds_it_to_60_percent() {
+        assert_eq!(agents_height(3000., 2000., 40.), 640.);
+        assert!((agents_height(3000., 800., 40.) - 480.).abs() < 0.01);
+        assert_eq!(agents_height(200., 800., 40.), 200.);
+    }
+}
+
 pub(super) fn text_width(window: &Window, text: &str, size: f32) -> f32 {
     let style = window.text_style();
     let run = TextRun { len: text.len(), font: style.font(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
