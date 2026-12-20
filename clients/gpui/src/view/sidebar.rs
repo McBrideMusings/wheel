@@ -174,10 +174,6 @@ impl Client {
             sections
         })
     }
-    /// How many agents the Agents section lists.
-    fn agent_count(&self) -> usize {
-        crate::directory::agents().len()
-    }
     /// What the filter holds; empty while it is closed.
     fn sidebar_query(&self) -> &str {
         self.win.sidebar_filter.as_ref().map_or("", |f| f.query.as_str())
@@ -289,8 +285,8 @@ impl Client {
     fn sidebar_layout(&self) -> sidebar::Layout {
         let sections = self.shown_sections();
         let r = self.sidebar_rect();
-        let content = sidebar::layout(self.agent_count(), &sections, r, 0.).content;
-        sidebar::layout(self.agent_count(), &sections, r, self.win.sidebar_scroll.clamp(0., sidebar::max_scroll(content, r)))
+        let content = sidebar::layout(&sections, r, 0.).content;
+        sidebar::layout(&sections, r, self.win.sidebar_scroll.clamp(0., sidebar::max_scroll(content, r)))
     }
     /// Draw the sidebar's symbols into the cache once, with the window's first frame: AppKit draws
     /// each the first time it is asked for, which cost the frame that first showed the sidebar 50 ms.
@@ -307,7 +303,7 @@ impl Client {
     /// Scroll the sidebar's list by `dy` points (positive moves the list up), kept inside its range.
     pub fn scroll_sidebar(&mut self, dy: f32) {
         let r = self.sidebar_rect();
-        let content = sidebar::layout(self.agent_count(), &self.shown_sections(), r, 0.).content;
+        let content = sidebar::layout(&self.shown_sections(), r, 0.).content;
         self.win.sidebar_scroll = (self.win.sidebar_scroll + dy).clamp(0., sidebar::max_scroll(content, r));
     }
     /// The tab rows of this window's host, as drawn.
@@ -1483,12 +1479,11 @@ impl Client {
         let foot = sidebar::foot(r, self.win.sidebar_filter.is_some());
         json!({
             "open": self.win.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
-            "top": {"toggle": rect(top.toggle), "palette": rect(top.palette), "new": rect(top.new)},
+            "top": {"toggle": rect(top.toggle), "agents": rect(top.agents), "palette": rect(top.palette), "new": rect(top.new)},
             "foot": {"filter": rect(foot.filter), "new_session": rect(foot.new_session), "add_host": foot.add_host.map(rect), "settings": foot.settings.map(rect)},
             "filter": self.win.sidebar_filter.as_ref().map(|f| json!({"query": f.query, "typing": f.typing})),
             "collapsed_top": top.collapsed, "more_open": self.sidebar_more, "width": self.win.sidebar_width,
             "scroll": self.win.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
-            "agents": {"heading": placed.agents_head.map(rect), "rows": placed.agent_rows.iter().map(|r| rect(*r)).collect::<Vec<_>>()},
             "hosts": placed.hosts.iter().map(|(key, f)| {
                 let [new, fold] = sidebar::heading_buttons(*f);
                 json!({"host": key, "frame": rect(*f), "collapsed": self.win.sidebar_collapsed.contains(key), "new": rect(new), "fold": rect(fold)})
@@ -1587,6 +1582,10 @@ impl Client {
                 press(this);
                 cx.notify();
             }));
+        let waiting = wheel_gpui_core::agent_list::waiting(&crate::directory::agents());
+        bar = bar.child(button(top.agents, "sidebar-agents", "Agents", |c| c.press_title(&header::Hit::Agents), cx).children(self.symbol(header::AGENTS_ICON, 14., racks::TEXT_SECONDARY))
+            .children((waiting > 0).then(|| div().absolute().top(px(-3.)).right(px(-4.)).min_w(px(14.)).h(px(14.)).px(px(3.)).rounded(px(7.)).flex().items_center().justify_center()
+                .bg(rgb(racks::NEEDS_YOU)).text_color(rgb(racks::ON_ACCENT)).font_weight(FontWeight::BOLD).text_size(px(9.)).line_height(px(14.)).child(if waiting > 99 { "99+".to_owned() } else { waiting.to_string() }))));
         if top.collapsed {
             bar = bar.child(button(top.more, "sidebar-more", "More", Self::toggle_sidebar_more, cx).children(self.symbol("ellipsis", 14., racks::TEXT_PRIMARY)));
         } else {
@@ -1673,36 +1672,6 @@ impl Client {
                         cx.notify();
                     }))
                     .children(self.symbol(if folded { "chevron.right" } else { "chevron.down" }, 11., racks::TEXT_SECONDARY))));
-        }
-
-        // The Agents section: every agent on every connected wheeld, the ones needing the person first.
-        if let Some(head) = placed.agents_head.filter(|h| sidebar::in_list(*h, r)) {
-            let list = crate::directory::agents();
-            let waiting = wheel_gpui_core::agent_list::waiting(&list);
-            inner = inner.child(div().absolute().left(px(head.x - r.x)).top(px(head.y - r.y)).w(px(head.w)).h(px(head.h)).px(px(10.)).flex().items_center().gap(px(8.))
-                .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_SECONDARY)).child("Agents"))
-                .when(waiting > 0, |d| d.child(div().id("sidebar-agents-waiting").tooltip(crate::tooltip::tip("Agents waiting on you")).flex_none().text_size(px(11.5)).text_color(rgb(racks::NEEDS_YOU)).child(format!("{waiting}")))));
-        }
-        let list = crate::directory::agents();
-        let one_machine = crate::directory::count() < 2;
-        for (agent, rect) in list.iter().zip(&placed.agent_rows).filter(|(_, rect)| sidebar::in_list(**rect, r)) {
-            let (server, pane) = (agent.server.clone(), agent.row.pane.clone());
-            let colour = agent.row.status.as_ref().map_or(racks::TEXT_TERTIARY, status::colour);
-            let needs = agent.row.needs_you();
-            inner = inner.child(div().id(gpui::SharedString::from(format!("sidebar-agent-{}-{}", agent.server, agent.row.pane)))
-                .absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).pl(px(9.)).pr(px(8.)).rounded_full().flex().items_center().gap(px(8.))
-                .cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if let Err(why) = crate::directory::show_pane_of(&this.window_id, &server, &pane) {
-                        this.log(format!("agent row: {why}"));
-                    }
-                    cx.notify();
-                }))
-                .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().child(div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(colour))))
-                .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).text_color(rgb(racks::TEXT_CODE)).child(agent.row.label().to_owned()))
-                .when(!one_machine, |d| d.child(div().flex_none().max_w(px(70.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5)).text_color(rgb(racks::TEXT_TERTIARY)).child(host_name(&groups, &agent.server))))
-                .when(needs, |d| d.child(div().id("sidebar-agent-request").tooltip(crate::tooltip::tip("Permission request")).flex_none().flex().items_center().children(self.symbol("exclamationmark.circle.fill", 13., racks::NEEDS_YOU)))));
         }
 
         // A session's divider: its name, and while the pointer is over it New Tab and the fold; a
