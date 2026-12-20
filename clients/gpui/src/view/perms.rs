@@ -17,6 +17,9 @@ impl Client {
     /// Send `choice` for request `id`. The card stays until `perm_resolved` comes back, from this
     /// client or any other.
     pub fn answer_perm(&mut self, id: &str, choice: &str) {
+        if self.paused() {
+            return;
+        }
         self.log(format!("answering {id}: {choice}"));
         self.press(format!("perm {id} {choice}"));
         self.send(&ClientMsg::PermAnswer { req: None, id: id.to_owned(), choice: choice.to_owned() });

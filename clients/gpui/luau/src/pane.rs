@@ -253,6 +253,16 @@ impl PluginPane {
         self.settle(result);
     }
 
+    /// wheeld refused a `feed_subscribe` and the pane says nothing of it: the feed is not held, so the next render
+    /// subscribes it again.
+    pub fn feed_dropped(&mut self, feed: &str, params: &Json) {
+        let k = key(feed, &params_of(params));
+        let mut f = self.feeds.borrow_mut();
+        f.subscribed.remove(&k);
+        f.values.remove(&k);
+        f.stale.remove(&k);
+    }
+
     /// wheeld refused a `feed_subscribe`: the feed is not held, so the next render subscribes it
     /// again, and `message` is shown.
     pub fn feed_failed(&mut self, feed: &str, params: &Json, message: &str) {
