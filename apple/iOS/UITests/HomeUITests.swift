@@ -74,6 +74,8 @@ final class HomeUITests: XCTestCase {
         let request = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'request '")).firstMatch
         XCTAssertTrue(request.waitForExistence(timeout: 10), "the agent view shows a needs-you row's request button")
         XCTAssertTrue(app.staticTexts["Needs you"].exists, "the agents are grouped, Needs you first")
+        let last = app.staticTexts.matching(identifier: "last message").firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 10), "a working agent's card shows its last message")
         let chess = app.staticTexts.matching(NSPredicate(format: "label == 'chess'")).firstMatch
         XCTAssertTrue(chess.waitForExistence(timeout: 5), "the agent view lists chess's agent, in a session the phone is not showing")
         shot("agents")

@@ -3240,6 +3240,11 @@ impl Render for Client {
         self.sync_agents(Self::agents_of(&leaves));
         let hosts = self.embed_hosts(&leaves);
         self.sync_agents(self.embed_agents(&hosts));
+        // A working agent's card shows its last message, so the open popover attaches the ones no pane has drawn.
+        if self.title_menu == Some(TitleMenu::Agents) {
+            let here = self.server().to_owned();
+            self.sync_agents(crate::directory::agents().into_iter().filter(|a| a.server == here && a.row.working()).map(|a| a.row.agent));
+        }
         self.sync_embed_slots(&hosts);
         self.restage_near_embeds(cx);
         self.frames += 1;

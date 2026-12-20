@@ -145,7 +145,7 @@ private struct SpaceLabelStyle: LabelStyle {
 }
 
 /// The conversation's title, held by wheeld; the agent's name until it has a first message.
-private struct ChatTitle: View {
+struct ChatTitle: View {
     @ObservedObject var chat: AgentChat
     let fallback: String
 
@@ -187,7 +187,7 @@ private struct TileChoices: View {
 /// The agent's last message to the person: its latest reply in the transcript, never a tool call,
 /// a thought or what the person sent. Read again only when a row is added or removed or the agent's
 /// state changes (a turn ends), never per streamed chunk or draft keystroke.
-private struct LastMessage: View {
+struct LastMessage: View {
     let chat: AgentChat
     let lines: Int
     @State private var text: String?
