@@ -27,6 +27,7 @@ struct PaneNodeView: View {
         case "List": PaneList(node: node, tree: tree)
         case "Card": GroupBox { if let c = node.parts.first { PaneNodeView(node: c, tree: tree) } }
         case "Tabs": PaneTabs(node: node, tree: tree)
+        case "Spacer": Spacer(minLength: 0)
         case "Divider": if node.props["axis"]?.stringValue == "vertical" { Divider().frame(height: 18) } else { Divider() }
         case "Modal": PaneModal(node: node, tree: tree)
         case "Button": PaneButton(node: node, tree: tree)
