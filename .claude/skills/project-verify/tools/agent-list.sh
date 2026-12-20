@@ -148,7 +148,13 @@ on "$T/a" "$AL" agent send "$AGA2" "work slowly 90" > "$T/slow2.out" 2>&1 &
 PIDS+=($!)
 sleep 3
 debug POST "/titlemenu?action=open&menu=agents" > /dev/null
+sleep 0.05
+[ "$(side '.title.menu.moving')" = true ] && pass "the list is easing in just after it opens" || fail "the list was not moving as it opened: $(side .title.menu.moving)"
 sleep 1
+[ "$(side '.title.menu.moving')" = false ] && pass "the list is at rest a second later" || fail "the list still moves a second after it opened"
+[ "$(side '[.title.menu.rows[] | select(.card_mark == "WorkingDots")] | length')" = 2 ] && pass "each working card carries the three dots" || fail "marks: $(side '[.title.menu.rows[] | .card_mark]')"
+[ "$(side '[.title.menu.rows[] | select(.card_mark == "Request")] | length')" = 1 ] && pass "the waiting card carries the request mark" || fail "request marks: $(side '[.title.menu.rows[] | .card_mark]')"
+[ "$(side '[.title.menu.rows[] | select(.card_mark == "None")] | length')" = 1 ] && pass "the idle card carries no mark" || fail "idle marks: $(side '[.title.menu.rows[] | .card_mark]')"
 [ "$(side '[.title.menu.rows[] | select(.heading) | .title] | index("Working") != null')" = true ] && pass "a working agent sits under Working" || fail "headings: $(side .title.menu)"
 [ "$(side '[.title.menu.rows[] | select(.note)] | length')" = 2 ] && pass "both working cards carry their last message, the undrawn space's too" || fail "notes: $(side .title.menu.rows)"
 debug POST "/window/snapshot?path=$T/agents-working.png" > /dev/null && echo "shot: $T/agents-working.png"

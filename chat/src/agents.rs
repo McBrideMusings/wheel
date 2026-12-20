@@ -24,6 +24,26 @@ impl CardState {
     }
 }
 
+/// What a card shows at its right, drawn by each app: the request button while it waits, three
+/// moving dots while it works, a green dot once it is done, nothing otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum CardMark {
+    None,
+    Request,
+    WorkingDots,
+    DoneDot,
+}
+
+#[uniffi::export]
+pub fn card_mark(state: CardState) -> CardMark {
+    match state {
+        CardState::NeedsYou => CardMark::Request,
+        CardState::Working => CardMark::WorkingDots,
+        CardState::Done => CardMark::DoneDot,
+        CardState::Stopped | CardState::Idle => CardMark::None,
+    }
+}
+
 /// `CardState::heading` for the iPhone.
 #[uniffi::export]
 pub fn card_heading(state: CardState) -> String {
@@ -82,6 +102,12 @@ mod tests {
 
     fn entry(id: &str, state: CardState, machine: &str) -> AgentEntry {
         AgentEntry { id: id.into(), title: id.into(), space: "wheel".into(), machine: machine.into(), state }
+    }
+
+    #[test]
+    fn a_working_card_has_dots_and_a_done_one_a_green_dot() {
+        let marks: Vec<CardMark> = CardState::ALL.iter().map(|s| card_mark(*s)).collect();
+        assert_eq!(marks, [CardMark::Request, CardMark::None, CardMark::WorkingDots, CardMark::DoneDot, CardMark::None]);
     }
 
     #[test]

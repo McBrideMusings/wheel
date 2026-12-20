@@ -23,6 +23,7 @@ pub mod loopback;
 pub mod markdown;
 pub mod menu;
 pub mod menubar;
+pub mod agent_motion;
 pub mod motion;
 pub mod native;
 pub mod pairing;

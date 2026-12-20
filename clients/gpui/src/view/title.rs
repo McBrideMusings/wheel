@@ -63,8 +63,8 @@ pub struct MenuRow {
     /// A server's heading, drawn with its mark (symbol, colour name; no colour while the server
     /// is down) and never pressed.
     pub heading: Option<(String, Option<String>)>,
-    /// An agent card's needs-you mark and outline colour.
-    pub tint: Option<u32>,
+    /// An agent card's mark at its right (`wheel-chat` `card_mark`).
+    pub mark: Option<wheel_chat::CardMark>,
     /// An agent card's last message, under its subtitle.
     pub note: Option<String>,
 }
@@ -81,7 +81,7 @@ const AGENT_GAP: f32 = 6.0;
 /// agent whose `icon` is the harness it runs and `detail` its space and machine. `note` is what
 /// `last` knows of a working agent.
 pub fn agent_rows(list: &[wheel_gpui_core::agent_list::ServerAgent], groups: &[crate::directory::Group], last: impl Fn(&wheel_gpui_core::agent_list::ServerAgent) -> Option<String>) -> Vec<MenuRow> {
-    let row = |id: String, title: String| MenuRow { note: None, tint: None, id, title, enabled: false, checked: false, divided: false, heading: None, icon: None, detail: None };
+    let row = |id: String, title: String| MenuRow { note: None, mark: None, id, title, enabled: false, checked: false, divided: false, heading: None, icon: None, detail: None };
     if list.is_empty() {
         return vec![row("no-agents".into(), "No agents".into())];
     }
@@ -101,7 +101,7 @@ pub fn agent_rows(list: &[wheel_gpui_core::agent_list::ServerAgent], groups: &[c
                 enabled: true,
                 icon: Some(a.row.harness.clone()),
                 detail: Some(card.subtitle),
-                tint: a.row.needs_you().then_some(crate::racks::NEEDS_YOU),
+                mark: Some(wheel_chat::card_mark(wheel_chat::CardState::ALL[a.row.rank()])),
                 note: a.row.working().then(|| last(a)).flatten(),
                 ..row(card.id, card.title)
             })
@@ -123,7 +123,7 @@ pub struct Shown<'a> {
 /// sessions (`session:<server>:<id>`, disabled while it is down), a New Session row per server,
 /// Rename and Close for the session shown, then Add Remote Host….
 pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<MenuRow> {
-    let row = |id: String, title: String, enabled: bool, checked: bool, divided: bool| MenuRow { note: None, tint: None, id, title, enabled, checked, divided, heading: None, icon: None, detail: None };
+    let row = |id: String, title: String, enabled: bool, checked: bool, divided: bool| MenuRow { note: None, mark: None, id, title, enabled, checked, divided, heading: None, icon: None, detail: None };
     let mut rows = vec![];
     if groups.len() <= 1 {
         rows.extend(shown.sessions.iter().map(|s| row(format!("session:{}", s.id), s.name.clone(), true, Some(s.id.as_str()) == shown.session, false)));
@@ -132,7 +132,7 @@ pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<Me
         for g in groups {
             let own = g.key == shown.server;
             let up = if own { shown.up } else { g.up };
-            rows.push(MenuRow { note: None, tint: None, id: format!("server:{}", g.key), title: g.name.clone(), enabled: false, checked: false, divided: !rows.is_empty(), heading: Some((g.icon().to_owned(), g.color.clone().filter(|_| up))), icon: None, detail: None });
+            rows.push(MenuRow { note: None, mark: None, id: format!("server:{}", g.key), title: g.name.clone(), enabled: false, checked: false, divided: !rows.is_empty(), heading: Some((g.icon().to_owned(), g.color.clone().filter(|_| up))), icon: None, detail: None });
             let sessions: Vec<(String, String)> = if own { shown.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect() } else { g.sessions.clone() };
             rows.extend(sessions.into_iter().map(|(id, name)| row(format!("session:{}:{id}", g.key), name, up, own && Some(id.as_str()) == shown.session, false)));
         }
@@ -337,6 +337,7 @@ impl Client {
             self.close_title_menu();
         } else {
             self.title_menu = Some(menu);
+            self.agents_motion.borrow_mut().reset();
             self.menu = None;
             self.close_space_menu();
             self.sync_overlay();
@@ -344,6 +345,8 @@ impl Client {
     }
     pub fn close_title_menu(&mut self) {
         if self.title_menu.take().is_some() {
+            self.agents_motion.borrow_mut().reset();
+            self.agents_moving.set(false);
             self.sync_overlay();
         }
     }
@@ -355,8 +358,8 @@ impl Client {
             TitleMenu::Switcher => vec![],
             TitleMenu::Session => session_rows(&crate::directory::groups(), &Shown { server: self.server(), session: self.session_id.as_deref(), up: self.link == Link::Up, sessions: &self.sessions }),
             TitleMenu::Title => vec![
-                MenuRow { note: None, tint: None, id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None, icon: None, detail: None },
-                MenuRow { note: None, tint: None, id: "rename-window".into(), title: "Rename Window…".into(), enabled: true, checked: false, divided: false, heading: None, icon: None, detail: None },
+                MenuRow { note: None, mark: None, id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None, icon: None, detail: None },
+                MenuRow { note: None, mark: None, id: "rename-window".into(), title: "Rename Window…".into(), enabled: true, checked: false, divided: false, heading: None, icon: None, detail: None },
             ],
             // Only this window's wheeld has its agents' transcripts here: their ids are its own.
             TitleMenu::Agents => agent_rows(&crate::directory::agents(), &crate::directory::groups(), |a| {
@@ -367,7 +370,7 @@ impl Client {
                 let pinned = self.pinned_modes();
                 self.modes_offered().into_iter().map(|(id, title, icon)| {
                     let detail = if id == "spaces" { Some("default".to_owned()) } else { pinned.contains(&id).then(|| "pinned".to_owned()) };
-                    MenuRow { note: None, tint: None, checked: self.win.mode == id, divided: false, id: format!("mode:{id}"), title, enabled: true, heading: None, icon: Some(icon), detail }
+                    MenuRow { note: None, mark: None, checked: self.win.mode == id, divided: false, id: format!("mode:{id}"), title, enabled: true, heading: None, icon: Some(icon), detail }
                 }).collect()
             }
         }
@@ -753,14 +756,23 @@ impl Client {
         Some(card)
     }
 
-    /// The agents' popover: state headings over a card per agent, scrolling when it is long.
+    /// The agents' popover: state headings over a card per agent, scrolling when it is long. Rows
+    /// move as `agent_motion` says: the list eases in, a card changing group slides, a new one fades.
     fn agents_popover(&self, frame: Rect, rows: Vec<(MenuRow, Rect)>, cx: &mut Context<Self>) -> gpui::Div {
         use crate::racks;
+        use wheel_chat::CardMark;
+        use wheel_gpui_core::agent_motion::OPEN_RISE;
+        let now = std::time::Instant::now();
+        let total = crate::motion::duration();
+        let targets: Vec<(String, f32)> = rows.iter().map(|(row, r)| (row.id.clone(), r.y - frame.y)).collect();
+        let (placed, moving) = self.agents_motion.borrow_mut().frame(now, &targets, total);
+        let open = self.agents_motion.borrow().open_progress(now, total);
+        self.agents_moving.set(moving);
         let content = rows.last().map_or(0., |(_, r)| r.y + r.h - frame.y) + 4.;
         let mut inner = div().relative().w_full().h(px(content));
         let here = self.server().to_owned();
-        for (row, r) in rows {
-            let at = div().absolute().left(px(r.x - frame.x)).top(px(r.y - frame.y)).w(px(r.w)).h(px(r.h));
+        for ((row, r), at_y) in rows.into_iter().zip(placed) {
+            let at = div().absolute().left(px(r.x - frame.x)).top(px(at_y.y)).w(px(r.w)).h(px(r.h)).opacity(at_y.alpha);
             let Some(harness) = row.icon.clone() else {
                 inner = inner.child(at.px(px(8.)).flex().items_center().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_TERTIARY)).child(row.title.clone()));
                 continue;
@@ -770,13 +782,20 @@ impl Client {
             let id = row.id.clone();
             let tile = self.pane_tile(header::kind_tile("agent", Some(&harness)), 22., 6., 9., cx);
             let text = |size: f32, colour: u32, words: String| div().w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(size)).line_height(px(size + 4.)).text_color(rgb(colour)).child(words);
+            let asks = row.mark == Some(CardMark::Request);
+            let mark: Option<gpui::AnyElement> = match row.mark {
+                Some(CardMark::Request) => self.symbol("hand.raised.fill", 13., racks::NEEDS_YOU),
+                Some(CardMark::WorkingDots) => Some(working_dots(racks::WORKING)),
+                Some(CardMark::DoneDot) => Some(div().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(crate::status::GREEN)).into_any_element()),
+                Some(CardMark::None) | None => None,
+            };
             inner = inner.child(at.px(px(8.)).child(div().size_full().px(px(10.)).rounded(px(12.)).flex().flex_col().justify_center().cursor_pointer().border_1()
                 // The iPhone's card: a filled block, outlined in the needs-you colour while the agent waits.
                 .bg(rgb(if current { racks::SURFACE_RAISED } else { racks::SURFACE_CARD }))
-                .border_color(match (current, row.tint) {
+                .border_color(match (current, asks) {
                     (true, _) => rgb(racks::PANE_BORDER_FOCUSED),
-                    (false, Some(colour)) => rgba((colour << 8) | 0xb3),
-                    (false, None) => rgb(racks::SURFACE_CARD),
+                    (false, true) => rgba((racks::NEEDS_YOU << 8) | 0xb3),
+                    (false, false) => rgb(racks::SURFACE_CARD),
                 })
                 .when(!current, |d| d.hover(|s| s.bg(rgb(racks::SURFACE_RAISED))))
                 .child(div().w_full().flex().items_center().gap(px(8.))
@@ -784,7 +803,7 @@ impl Client {
                     .child(div().flex_1().min_w(px(0.))
                         .child(text(13., TEXT, row.title.clone()).font_weight(FontWeight::SEMIBOLD))
                         .children(row.detail.clone().map(|d| text(11.5, DIM, d))))
-                    .children(row.tint.and_then(|colour| self.symbol("hand.raised.fill", 13., colour))))
+                    .children(mark))
                 // The pill is as wide as its message, up to the card's edge.
                 .children(row.note.clone().map(|note| div().w_full().pl(px(30.)).mt(px(4.)).flex()
                     .child(div().min_w(px(0.)).h(px(20.)).px(px(8.)).rounded_full().bg(rgb(racks::SURFACE_SELECTED))
@@ -795,9 +814,28 @@ impl Client {
                     cx.notify();
                 }))));
         }
-        div().absolute().left(px(frame.x)).top(px(frame.y)).w(px(frame.w)).h(px(frame.h)).rounded(px(12.)).bg(rgb(CARD_BG)).border_1().border_color(rgb(LINE)).shadow_lg().overflow_hidden()
+        div().absolute().left(px(frame.x)).top(px(frame.y - (1. - open) * OPEN_RISE)).w(px(frame.w)).h(px(frame.h)).opacity(open).rounded(px(12.)).bg(rgb(CARD_BG)).border_1().border_color(rgb(LINE)).shadow_lg().overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(div().id("agents-popover").size_full().overflow_y_scroll().on_scroll_wheel(cx.listener(|_, _, _, cx| cx.stop_propagation())).child(inner))
+    }
+
+    /// Ask for the next frame while the agents list moves: a shown window's display link, a hidden
+    /// one's 16 ms clock.
+    pub(super) fn request_agents_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.agents_moving.get() {
+            return;
+        }
+        if !self.hidden {
+            window.request_animation_frame();
+        } else if self.agents_clock.is_none() {
+            self.agents_clock = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                let _ = this.update(cx, |client, cx| {
+                    client.agents_clock = None;
+                    cx.notify();
+                });
+            }));
+        }
     }
 
     /// Whether the window shows the Server stopped notice in place of its grid: Stop Server ran
@@ -1097,7 +1135,7 @@ impl Client {
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
             "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "marks": c.marks.iter().map(|t| t.name()).collect::<Vec<_>>(), "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
             "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Agents => "agents", TitleMenu::Switcher => "switcher" },
-                "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"note": r.note, "id": r.id, "title": r.title, "icon": r.icon, "detail": r.detail, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
+                "moving": self.agents_moving.get(), "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"note": r.note, "id": r.id, "title": r.title, "icon": r.icon, "detail": r.detail, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "card_mark": r.mark.map(|m| format!("{m:?}")), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
             "mode": self.win.mode,
             "pinned": self.win.pinned,
             "place": crate::windows::with(|r| r.places.get(&self.window_id).cloned()),
@@ -1207,4 +1245,21 @@ mod stack_tests {
         assert_eq!(stack_split(&[true, true]), (vec![0, 1], 0));
         assert_eq!(stack_split(&[true, true, true, false, true]), (vec![3, 0, 1], 2));
     }
+}
+
+/// Three dots, each rising and fading in turn, the iPhone's `WorkingDots`.
+fn working_dots(colour: u32) -> gpui::AnyElement {
+    use gpui::{Animation, AnimationExt};
+    let mut row = div().w(px(21.)).h(px(8.)).flex().items_center().gap(px(3.)).flex_none();
+    for i in 0..3 {
+        row = row.child(div().w(px(5.)).h(px(5.)).rounded_full().bg(rgb(colour)).with_animation(
+            ("working-dot", i as usize),
+            Animation::new(std::time::Duration::from_millis(1570)).repeat(),
+            move |dot, t| {
+                let phase = ((t * std::f32::consts::TAU - i as f32 * 0.9).sin() + 1.) / 2.;
+                dot.opacity(0.35 + 0.65 * phase)
+            },
+        ));
+    }
+    row.into_any_element()
 }

@@ -16,8 +16,11 @@ struct MachineAgentsView: View {
         AgentEntry(id: row.id, title: row.space.paneNames[row.pane] ?? row.agent, space: row.space.name, machine: "", state: row.rank.cardState)
     }
 
+    @Namespace private var cards
+
     var body: some View {
         let rows = model.agentRows(scope: .all)
+        let groups = agentGroups(agents: rows.map { entry($0) })
         VStack(alignment: .leading, spacing: 0) {
             if rows.isEmpty {
                 Text("No agents").racksFont(.caption)
@@ -27,24 +30,26 @@ struct MachineAgentsView: View {
             }
             // The same grouping and words the Mac's agent popover reads (`wheel-chat` `agent_groups`).
             // This view lists one machine's agents, so no card names it.
-            ForEach(agentGroups(agents: rows.map { entry($0) }), id: \.heading) { group in
-                HStack {
-                    Text(group.heading).racksFont(.sectionHeader)
-                        .foregroundStyle(group.state == .needsYou ? Racks.Tone.needsYou.color : Racks.Tone.textSecondary.color)
-                    Spacer()
-                    Text("\(group.cards.count)").racksFont(.caption).foregroundStyle(Racks.Tone.textTertiary.color)
-                }
-                .padding(.top, 14).padding(.bottom, 6).padding(.horizontal, 4)
-                .accessibilityIdentifier("agent group \(group.heading)")
+            ForEach(groups, id: \.heading) { group in
+                Text(group.heading).racksFont(.sectionHeader)
+                    .foregroundStyle(group.state == .needsYou ? Racks.Tone.needsYou.color : Racks.Tone.textSecondary.color)
+                    .padding(.top, 14).padding(.bottom, 6).padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("agent group \(group.heading)")
+                    .transition(.opacity)
                 VStack(spacing: 6) {
                     ForEach(group.cards, id: \.id) { card in
                         if let row = rows.first(where: { $0.id == card.id }) {
                             AgentViewRow(card: card, row: row, chat: model.chats[row.agent], open: { open(row) }, request: { perm in request(row, perm) })
+                                .matchedGeometryEffect(id: card.id, in: cards)
+                                .transition(.opacity)
                         }
                     }
                 }
             }
         }
+        // A card changing state slides to its new group, a new one fades in and a gone one fades out (the Mac's 0.22 s).
+        .animation(.smooth(duration: 0.22), value: groups.map { "\($0.heading):\($0.cards.map(\.id))" })
         .onAppear {
             Log.info("home agents: \(model.serverName)[\(rows.map { "\($0.agent) in \($0.space.name)=\($0.rank.title)" }.joined(separator: ", "))]")
         }
@@ -89,6 +94,7 @@ private struct AgentViewRow: View {
                         }
                     }
                     Spacer(minLength: 8)
+                    CardMarkView(state: row.rank.cardState).padding(.top, 8)
                 }
                 .contentShape(Rectangle())
             }
@@ -116,5 +122,37 @@ private struct AgentViewRow: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent view row \(row.agent)")
+    }
+}
+
+/// What a card shows at its right besides its request button: three dots moving while it works, a green dot once it is done
+/// (`wheel-chat` `card_mark` decides which; the Mac draws the same).
+private struct CardMarkView: View {
+    let state: CardState
+
+    var body: some View {
+        switch cardMark(state: state) {
+        case .workingDots: WorkingDots(color: Racks.Tone.working.color).accessibilityElement().accessibilityLabel("Working").accessibilityIdentifier("working dots")
+        case .doneDot: Circle().fill(Color.green).frame(width: 8, height: 8).accessibilityLabel("Done").accessibilityIdentifier("done dot")
+        case .none, .request: EmptyView()
+        }
+    }
+}
+
+/// Three dots, each rising and fading in turn.
+struct WorkingDots: View {
+    let color: Color
+
+    var body: some View {
+        TimelineView(.animation) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 3) {
+                ForEach(0..<3, id: \.self) { i in
+                    let phase = (sin((t * 4) - Double(i) * 0.9) + 1) / 2
+                    Circle().fill(color).frame(width: 5, height: 5).opacity(0.35 + 0.65 * phase)
+                }
+            }
+        }
+        .frame(width: 21, height: 8)
     }
 }
