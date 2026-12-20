@@ -53,7 +53,11 @@ pub struct PaletteReqs {
 }
 
 /// What a pane is called in the palette.
+/// What the palette calls a pane: what its header shows, else its kind.
 pub fn palette_name(leaf: &Leaf) -> String {
+    if let Some(name) = leaf.name.as_ref().or(leaf.title.as_ref()) {
+        return name.clone();
+    }
     match leaf.kind.as_str() {
         "empty" => crate::tray::NEW_PANE.into(),
         "terminal" => "Terminal".into(),
@@ -1154,4 +1158,19 @@ fn header_item(action: &str) -> Option<&'static str> {
         "browser-home" => "browser:home",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod palette_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_pane_is_called_what_its_header_shows() {
+        let mut leaf = Leaf { id: "p1".into(), kind: "agent".into(), label: "p1".into(), term: None, url: None, scope: None, agent: Some("w20".into()), harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: None };
+        assert_eq!(palette_name(&leaf), "W20");
+        leaf.title = Some("Fix search".into());
+        assert_eq!(palette_name(&leaf), "Fix search");
+        leaf.name = Some("Pane search".into());
+        assert_eq!(palette_name(&leaf), "Pane search");
+    }
 }
