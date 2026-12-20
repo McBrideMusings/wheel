@@ -20,12 +20,13 @@ const ROW_H: f32 = 28.0;
 const ROW_TEXT: f32 = 11.0;
 /// The fixed square cell of each item at the row's left (layout D).
 const GLYPH_CELL: f32 = 24.0;
-/// The connection stack: up to [`STACK_MARKS`] overlapping marks and a `+N`, in a width that does
-/// not change with the number of servers.
-const STACK_MARKS: usize = 3;
+/// The connection marks: up to [`STACK_MARKS`] and a `+N`. They sit a cell apart like flex items and
+/// overlap only when more of them than [`STACK_BUDGET`] holds are shown.
+const STACK_MARKS: usize = 5;
 const STACK_PAD: f32 = 3.0;
-const STACK_STEP: f32 = 12.0;
-const STACK_W: f32 = STACK_PAD * 2. + (STACK_MARKS as f32 - 1.) * STACK_STEP + (GLYPH_CELL - 4.) + 22.;
+const MARK_D: f32 = GLYPH_CELL - 4.;
+const MORE_W: f32 = 22.0;
+const STACK_BUDGET: f32 = 100.0;
 const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
 const ORANGE: u32 = crate::racks::NEEDS_YOU;
 const BADGE_RED: u32 = crate::racks::STOPPED;
@@ -769,12 +770,13 @@ impl Client {
     pub(super) fn bottom_row(&mut self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let (w, h) = self.win.viewport;
         let marks = self.connection_marks();
-        let marks_w = STACK_W + 17.;
         let hosted = self.sync_row_host();
         let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 4.)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().overflow_hidden().whitespace_nowrap().text_size(px(ROW_TEXT)).text_color(rgb(TEXT));
         let (shown, more) = stack_split(marks.iter().map(|(_, up, _)| *up).collect::<Vec<_>>().as_slice());
         let words = marks.iter().map(|(_, _, words)| words.as_str()).collect::<Vec<_>>().join("\n");
-        let mut stack = div().id("connections").relative().w(px(STACK_W)).h(px(GLYPH_CELL)).flex_none().rounded(px(4.)).cursor_pointer()
+        let (step, stack_w) = stack_layout(shown.len(), more);
+        let marks_w = stack_w + 8.;
+        let mut stack = div().id("connections").relative().w(px(stack_w)).h(px(GLYPH_CELL)).flex_none().rounded(px(4.)).cursor_pointer()
             .hover(|s| s.bg(rgb(racks::SURFACE_RAISED))).tooltip(crate::tooltip::tip(&words))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.open_settings();
@@ -786,15 +788,14 @@ impl Client {
         // The first mark is the most urgent one, so it is drawn last, on top.
         for (pos, slot) in shown.iter().enumerate().rev() {
             let (icon, up, _) = &marks[*slot];
-            stack = stack.child(div().absolute().left(px(STACK_PAD + pos as f32 * STACK_STEP)).top(px(2.)).size(px(GLYPH_CELL - 4.)).rounded_full().bg(rgb(racks::BG_PANE)).border_1().border_color(rgb(racks::LINE_DIVIDER)).flex().items_center().justify_center()
+            stack = stack.child(div().absolute().left(px(STACK_PAD + pos as f32 * step)).top(px(2.)).size(px(MARK_D)).rounded_full().bg(rgb(racks::BG_PANE)).border_1().border_color(rgb(racks::LINE_DIVIDER)).flex().items_center().justify_center()
                 .children(self.symbol(icon, 10., if *up { DIM } else { ORANGE })));
         }
         if more > 0 {
             stack = stack.child(div().absolute().right(px(STACK_PAD)).top(px(0.)).h(px(GLYPH_CELL)).flex().items_center().text_color(rgb(DIM)).child(format!("+{more}")));
         }
         row = row.child(stack);
-        // The line ends the native part: the marks are the window's, everything after it is a plugin's.
-        row = row.child(div().w(px(1.)).h(px(ROW_H)).mx(px(8.)).flex_none().bg(rgb(racks::LINE_DIVIDER)));
+        row = row.child(div().w(px(8.)).flex_none());
         if let Some(runs) = self.strip_line() {
             return row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));
         }
@@ -1097,6 +1098,14 @@ mod tests {
 
 }
 
+/// The step between marks and the stack's width for `shown` marks and `more` left out: a cell apart
+/// while they fit [`STACK_BUDGET`], closer together (overlapping) once they do not.
+pub(super) fn stack_layout(shown: usize, more: usize) -> (f32, f32) {
+    let more_w = if more > 0 { MORE_W } else { 0. };
+    let gaps = shown.saturating_sub(1) as f32;
+    let step = if gaps == 0. { 0. } else { GLYPH_CELL.min((STACK_BUDGET - 2. * STACK_PAD - MARK_D - more_w) / gaps) };
+    (step, 2. * STACK_PAD + gaps * step + MARK_D + more_w)
+}
 
 /// Which marks the stack draws and how many it leaves out: the servers with a problem first, then
 /// the rest in the directory's order, at most [`STACK_MARKS`]. Each entry of `up` is one server.
@@ -1109,11 +1118,18 @@ pub(super) fn stack_split(up: &[bool]) -> (Vec<usize>, usize) {
 
 #[cfg(test)]
 mod stack_tests {
-    use super::stack_split;
+    use super::{stack_layout, stack_split};
 
     #[test]
     fn a_problem_is_drawn_first_and_the_rest_count_as_more() {
         assert_eq!(stack_split(&[true, true]), (vec![0, 1], 0));
-        assert_eq!(stack_split(&[true, true, true, false, true]), (vec![3, 0, 1], 2));
+        assert_eq!(stack_split(&[true, true, true, false, true, true, true]), (vec![3, 0, 1, 2, 4], 2));
+    }
+
+    #[test]
+    fn marks_sit_a_cell_apart_and_overlap_only_when_crowded() {
+        assert_eq!(stack_layout(3, 0), (24., 74.));
+        assert_eq!(stack_layout(5, 0), (18.5, 100.));
+        assert_eq!(stack_layout(5, 2), (13., 100.));
     }
 }
