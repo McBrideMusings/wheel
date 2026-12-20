@@ -22,6 +22,8 @@ pub struct Candidate {
     pub space_name: String,
     /// The named group of spaces the pane's space is in (ADR-0021).
     pub session_name: String,
+    /// Where the pane's space sits in the sidebar (`Subject::order`).
+    pub order: usize,
     pub pane: String,
     pub name: String,
     pub kind: String,
@@ -38,7 +40,7 @@ impl Candidate {
     }
 
     fn subject<'a>(&'a self, ids: &'a [&'a str], here: bool) -> Subject<'a> {
-        Subject { pane_name: &self.name, space_name: &self.space_name, session_name: &self.session_name, machine: &self.server_name, folder: &self.folder, ids, here, active_ms: 0 }
+        Subject { pane_name: &self.name, space_name: &self.space_name, session_name: &self.session_name, machine: &self.server_name, folder: &self.folder, ids, here, order: self.order, active_ms: 0 }
     }
 
     pub fn reference(&self) -> PaneRef {
@@ -57,14 +59,14 @@ pub fn query(draft: &str) -> Option<&str> {
 
 /// The indexes into `all` that `query` keeps, best first, by `pane_search::rank`: a pane whose
 /// own name holds the words lists before one that only matches through its space, session,
-/// machine, folder or ids. A bare `@` keeps only this space's panes, agents first. `here` is the
+/// machine, folder or ids, this space's first. A bare `@` lists this space's panes, then the others in sidebar order, agents first in each. `here` is the
 /// agent's server key and space.
 pub fn rank(query: &str, all: &[Candidate], here: (&str, &str)) -> Vec<usize> {
     let query = query.trim();
     let local = |c: &Candidate| c.server_key == here.0 && c.space_id == here.1;
     if query.is_empty() {
-        let mut kept: Vec<usize> = (0..all.len()).filter(|&i| local(&all[i])).collect();
-        kept.sort_by_key(|&i| (all[i].agent.is_none(), i));
+        let mut kept: Vec<usize> = (0..all.len()).collect();
+        kept.sort_by_key(|&i| (!local(&all[i]), all[i].order, all[i].agent.is_none(), i));
         return kept;
     }
     let ids: Vec<[&str; 3]> = all.iter().map(Candidate::ids).collect();
@@ -264,7 +266,7 @@ mod tests {
 
     fn cand(server: &str, space: &str, pane: &str, name: &str, agent: Option<&str>) -> Candidate {
         Candidate {
-            server_key: server.into(), server_id: format!("{server}-id"), server_name: server.into(), space_id: space.into(), space_name: space.into(), session_name: "Main".into(),
+            server_key: server.into(), server_id: format!("{server}-id"), server_name: server.into(), space_id: space.into(), space_name: space.into(), session_name: "Main".into(), order: 0,
             pane: pane.into(), name: name.into(), kind: if agent.is_some() { "agent" } else { "terminal" }.into(), agent: agent.map(Into::into),
             program: String::new(), folder: "/work".into(), tile: header::kind_tile("terminal", None),
         }
@@ -285,28 +287,28 @@ mod tests {
     }
 
     #[test]
-    fn words_match_in_any_order_and_a_bare_at_lists_only_this_space() {
+    fn words_match_in_any_order_and_a_bare_at_lists_this_space_first() {
         let all = vec![
             cand("mac", "other", "p1", "build", None),
             cand("dev", "wheel", "p2", "shell", None),
             cand("dev", "wheel", "p3", "design", Some("w3")),
             cand("mac", "other", "p4", "notes", Some("w4")),
         ];
-        assert_eq!(rank("", &all, ("dev", "wheel")), [2, 1], "only this space, the agent first");
+        assert_eq!(rank("", &all, ("dev", "wheel")), [2, 1, 3, 0], "this space, the agent first, then the other space, its agent first");
         assert_eq!(rank("design dev", &all, ("dev", "wheel")), [2]);
         assert_eq!(rank("dev design", &all, ("dev", "wheel")), [2]);
         assert!(rank("zzzz", &all, ("dev", "wheel")).is_empty());
     }
 
     #[test]
-    fn a_pane_named_for_the_words_lists_before_one_that_only_matches_through_its_space() {
+    fn this_spaces_panes_list_before_a_pane_named_for_the_words_in_another_space() {
         let mut a = cand("dev", "wheel", "p1", "composer", None);
         let mut b = cand("dev", "other", "p2", "wheel gpui", None);
         let c = cand("dev", "wheel", "p3", "links", None);
         a.session_name = "dusky-canyon".into();
         b.session_name = "Main".into();
         let all = vec![a, b, c];
-        assert_eq!(rank("wheel", &all, ("dev", "wheel")), [1, 0, 2], "the pane named wheel, then this space's panes by name");
+        assert_eq!(rank("wheel", &all, ("dev", "wheel")), [0, 2, 1], "this space's panes by name, then the pane named wheel in another space");
         assert_eq!(rank("dusky", &all, ("dev", "wheel")), [0], "the session's name is searched");
     }
 

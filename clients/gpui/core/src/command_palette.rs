@@ -117,7 +117,7 @@ pub enum Item {
     Target { verb: Verb, id: String, title: String, detail: String },
     /// Make another space in the folder of one that is open now; `name` is that space's.
     /// A pane of an open space; `space` is the id of the space holding it.
-    Pane { id: String, space: String, name: String, space_name: String, session_name: String },
+    Pane { id: String, space: String, name: String, space_name: String, session_name: String, here: bool, order: usize },
     /// An artifact a web pane can show, opened in a new pane split right of the focused one.
     Artifact { scope: ArtifactScope, name: String, title: String },
     /// A directory a space was made for and is not open now.
@@ -229,6 +229,10 @@ pub struct OpenPane {
     pub space: String,
     pub space_name: String,
     pub session_name: String,
+    /// The pane is in the space the palette was opened from.
+    pub here: bool,
+    /// Where its space sits in the sidebar (`pane_search::Subject::order`).
+    pub order: usize,
     pub name: String,
 }
 
@@ -631,7 +635,7 @@ fn verb_rows(verb: Option<Verb>, spaces: &[OpenSpace], panes: &[OpenPane], artif
         match verb {
             Verb::SwitchSpace => spaces.iter().map(|s| (Item::Space { id: s.id.clone(), name: s.name.clone() }, vec![format!("Switch to {}", s.name)])).collect(),
             Verb::CloseSpace => spaces.iter().map(|s| (Item::Target { verb, id: s.id.clone(), title: format!("Close Space {}", s.name), detail: String::new() }, vec![format!("Close Space {}", s.name)])).collect(),
-            Verb::GoToPane => panes.iter().map(|p| (Item::Pane { id: p.id.clone(), space: p.space.clone(), name: p.name.clone(), space_name: p.space_name.clone(), session_name: p.session_name.clone() }, vec![p.name.clone(), format!("Go to {}", p.name), format!("{} {}", p.space_name, p.name)])).collect(),
+            Verb::GoToPane => panes.iter().map(|p| (Item::Pane { id: p.id.clone(), space: p.space.clone(), name: p.name.clone(), space_name: p.space_name.clone(), session_name: p.session_name.clone(), here: p.here, order: p.order }, vec![p.name.clone(), format!("Go to {}", p.name), format!("{} {}", p.space_name, p.name)])).collect(),
             Verb::ClosePane => panes.iter().map(|p| (Item::Target { verb, id: p.id.clone(), title: format!("Close Pane {}", p.name), detail: format!("{} · {}", p.space_name, p.id) }, vec![format!("Close Pane {}", p.name), format!("{} {}", p.space_name, p.name)])).collect(),
             Verb::ShowArtifact => artifacts.iter().map(|a| (Item::Artifact { scope: a.scope, name: a.name.clone(), title: a.title.clone() }, vec![format!("Show {}", a.title), a.name.clone()])).collect(),
             Verb::NewPane | Verb::ChangePaneType => actions.iter().filter(|a| verb.claims(&a.id)).map(|a| (action_item(a), vec![a.title.clone()])).collect(),
@@ -674,8 +678,8 @@ fn rank(items: Vec<Entry>, query: &str) -> Vec<Row> {
     let mut scored: Vec<(usize, Row)> = items.into_iter().enumerate().filter_map(|(i, (item, texts))| {
         let fuzzy = texts.iter().filter_map(|t| query_score(query, t)).max();
         let score = match &item {
-            Item::Pane { id, name, space_name, session_name, .. } => pane_score(id, name, space_name, session_name, query, fuzzy),
-            Item::Space { name, .. } if pane_search::matched(&Subject { pane_name: name, ..Default::default() }, query).is_some() => Some(NAME_TIER.saturating_add(fuzzy.unwrap_or(0))),
+            Item::Pane { id, name, space_name, session_name, here, order, .. } => pane_score(&Subject { pane_name: name, space_name, session_name, ids: &[id.as_str()], here: *here, order: *order, ..Default::default() }, query, fuzzy),
+            Item::Space { name, .. } if pane_search::matched(&Subject { pane_name: name, ..Default::default() }, query).is_some() => Some(SPACE_TIER.saturating_add(fuzzy.unwrap_or(0))),
             _ => fuzzy,
         };
         score.map(|s| (i, Row { item, score: s }))
@@ -684,21 +688,23 @@ fn rank(items: Vec<Entry>, query: &str) -> Vec<Row> {
     scored.into_iter().map(|(_, r)| r).collect()
 }
 
-/// Rows ahead of every fuzzy match: a pane whose own name holds the words, or a space whose name does.
-const NAME_TIER: i32 = 40_000;
+/// A Space row whose name holds the words lists ahead of every pane.
+const SPACE_TIER: i32 = 800_000;
+/// Panes in the space the palette was opened from; another space's panes sit below, 100 lower per
+/// position in the sidebar, so each space's panes stay together and in sidebar order.
+const HERE_TIER: i32 = 600_000;
+const OTHER_TIER: i32 = 400_000;
 
-/// A pane's score from the pane-search ranker: its own name or its space's name or session's
-/// name lists ahead of other rows, in that order; a match only through another field lists below
-/// the fuzzy ones.
-fn pane_score(id: &str, name: &str, space_name: &str, session_name: &str, query: &str, fuzzy: Option<i32>) -> Option<i32> {
-    let ids = [id];
-    let subject = Subject { pane_name: name, space_name, session_name, ids: &ids, ..Default::default() };
-    // A query that is no field's words (an abbreviation, a verb phrase) keeps the fuzzy score it always had.
-    let Some(field) = pane_search::matched(&subject, query) else { return fuzzy };
+/// A pane's score from the pane-search ranker: its space's panes first, the other spaces after in
+/// sidebar order, and inside a space a name match, then a space-name, then a session-name match.
+/// A match only through machine, folder or ids lists below the fuzzy rows, and a query that is no
+/// field's words (an abbreviation, a verb phrase) keeps the fuzzy score it always had.
+fn pane_score(subject: &Subject, query: &str, fuzzy: Option<i32>) -> Option<i32> {
+    let Some(field) = pane_search::matched(subject, query) else { return fuzzy };
+    let by = |tier: i32| tier - 10 * (field as i32) + fuzzy.unwrap_or(0).clamp(0, 9);
     Some(match field {
-        Field::PaneName => NAME_TIER.saturating_add(fuzzy.unwrap_or(0)),
-        Field::SpaceName => NAME_TIER - 10_000,
-        Field::SessionName => NAME_TIER - 20_000,
+        Field::PaneName | Field::SpaceName | Field::SessionName if subject.here => by(HERE_TIER),
+        Field::PaneName | Field::SpaceName | Field::SessionName => by(OTHER_TIER - 100 * subject.order.min(3000) as i32),
         _ => fuzzy.unwrap_or(0).min(1),
     })
 }
@@ -767,7 +773,7 @@ mod tests {
         let action = |id: &str, title: &str, shortcut: &str| PaletteAction { id: id.into(), title: title.into(), shortcut: shortcut.into() };
         p.list(
             vec![OpenSpace { id: "s1".into(), name: "wheel".into() }],
-            vec![OpenPane { id: "p1".into(), space: "s1".into(), space_name: "wheel".into(), session_name: "Main".into(), name: "Terminal".into() }],
+            vec![OpenPane { id: "p1".into(), space: "s1".into(), space_name: "wheel".into(), session_name: "Main".into(), here: true, order: 0, name: "Terminal".into() }],
             vec![],
             vec![RecentDir { dir: "/w/other".into(), opened_ms: 5 }, RecentDir { dir: "/w/wheel".into(), opened_ms: 9 }],
             vec![action("split-right", "Split Right", "⌘D"), action("close-pane", "Close Pane", "⌘W"), action("new-space", "New Space…", "⌘T"), action(OPEN_FOLDER_ID, "Open Folder…", "⌘O")],
@@ -957,7 +963,7 @@ mod tests {
     #[test]
     fn a_space_named_for_the_words_lists_before_a_pane_that_matches_only_through_its_space() {
         let spaces = vec![OpenSpace { id: "s1".into(), name: "wheel".into() }];
-        let pane = |id: &str, name: &str| OpenPane { id: id.into(), space: "s1".into(), space_name: "wheel".into(), session_name: "Main".into(), name: name.into() };
+        let pane = |id: &str, name: &str| OpenPane { id: id.into(), space: "s1".into(), space_name: "wheel".into(), session_name: "Main".into(), here: false, order: 0, name: name.into() };
         let panes = vec![pane("p1", "Fix lookalike names"), pane("p2", "Wheel palette")];
         let rows = verb_rows(None, &spaces, &panes, &[], &[], &[], "wheel");
         let ids: Vec<String> = rows.iter().map(Row::id).collect();
@@ -967,10 +973,18 @@ mod tests {
 
     #[test]
     fn an_exact_name_does_not_overflow_and_an_abbreviation_still_finds_the_pane() {
-        let panes = vec![OpenPane { id: "p1".into(), space: "s1".into(), space_name: "wheel".into(), session_name: "Main".into(), name: "Terminal".into() }];
+        let panes = vec![OpenPane { id: "p1".into(), space: "s1".into(), space_name: "wheel".into(), session_name: "Main".into(), here: true, order: 0, name: "Terminal".into() }];
         let exact = verb_rows(Some(Verb::GoToPane), &[], &panes, &[], &[], &[], "Terminal");
         assert_eq!(exact.len(), 1);
         assert!(exact[0].score > 0);
         assert_eq!(verb_rows(Some(Verb::GoToPane), &[], &panes, &[], &[], &[], "trm").len(), 1);
+    }
+
+    #[test]
+    fn this_spaces_panes_list_before_another_spaces_even_when_that_pane_is_named_for_the_words() {
+        let pane = |id: &str, name: &str, space: &str, here: bool, order: usize| OpenPane { id: id.into(), space: space.into(), space_name: space.into(), session_name: "Main".into(), here, order, name: name.into() };
+        let panes = vec![pane("p1", "Composer", "wheel", true, 0), pane("p2", "Wheel GPUI", "ios", false, 1), pane("p3", "Chromecast", "wheel", false, 2)];
+        let ids: Vec<String> = verb_rows(Some(Verb::GoToPane), &[], &panes, &[], &[], &[], "wheel").iter().map(Row::id).collect();
+        assert_eq!(ids, ["pane:p1", "pane:p2", "pane:p3"]);
     }
 }

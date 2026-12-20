@@ -299,13 +299,15 @@ pub fn panes() -> Vec<crate::pane_mention::Candidate> {
 
 /// The panes of `spaces` on `group`'s server.
 pub fn candidates(group: &Group, spaces: &[layout::Space], sessions: &[layout::Session]) -> Vec<crate::pane_mention::Candidate> {
-    spaces.iter().flat_map(|space| space.all().map(move |leaf| crate::pane_mention::Candidate {
+    let sidebar: Vec<&String> = sessions.iter().flat_map(|s| &s.spaces).collect();
+    spaces.iter().flat_map(|space| space.all().map({ let sidebar = &sidebar; move |leaf| crate::pane_mention::Candidate {
         server_key: group.key.clone(),
         server_id: group.id.clone(),
         server_name: group.name.clone(),
         space_id: space.id.clone(),
         space_name: space.name.clone(),
         session_name: sessions.iter().find(|s| s.spaces.contains(&space.id)).map(|s| s.name.clone()).unwrap_or_default(),
+        order: sidebar.iter().position(|id| **id == space.id).unwrap_or(usize::MAX),
         pane: leaf.id.clone(),
         name: leaf.name.clone().or_else(|| leaf.title.clone()).unwrap_or_else(|| leaf.label.clone()),
         kind: leaf.kind.clone(),
@@ -313,7 +315,7 @@ pub fn candidates(group: &Group, spaces: &[layout::Space], sessions: &[layout::S
         program: leaf.program.as_ref().map(|p| p.name.clone()).or_else(|| leaf.harness.clone()).unwrap_or_default(),
         folder: space.dirs.get(&leaf.id).cloned().unwrap_or_default(),
         tile: header::tile(leaf),
-    })).collect()
+    } })).collect()
 }
 
 /// Every agent on every server that is up, most in need first (`agent_list::across`).
