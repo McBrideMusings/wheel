@@ -201,8 +201,9 @@ impl Client {
             }
             "new-tab" => {
                 self.close_title_menu();
+                let dir = self.focused_dir();
                 self.select_session(&session);
-                self.open_new_space_palette();
+                self.create_space_in(dir.as_deref());
             }
             "rename" => {
                 self.close_title_menu();
