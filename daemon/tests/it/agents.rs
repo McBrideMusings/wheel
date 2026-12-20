@@ -7680,3 +7680,64 @@ async fn agent_config(url: &str, agent: &str) -> Vec<ConfigOption> {
         }
     }
 }
+
+/// Subscribe to `feed` as the view at `address` and wait for the reply to `req`.
+async fn feed_answer(ws: &mut Ws, address: &str, req: u64, feed: &str, params: serde_json::Value) -> ServerMsg {
+    send(ws, ClientMsg::FeedSubscribe { req: Some(req), pane: address.into(), feed: feed.into(), params }).await;
+    loop {
+        match recv(ws).await {
+            reply @ ServerMsg::FeedUpdate { req: Some(r), .. } if r == req => return reply,
+            reply @ ServerMsg::Error { req: Some(r), .. } if r == req => return reply,
+            _ => {}
+        }
+    }
+}
+
+/// `feed_subscribe` holds the spaces lock while it takes the feed hub's cells lock, and the hub runs a
+/// pumped feed's start under cells; a start that read spaces deadlocked wheeld, so it answered nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reading_wheel_spaces_and_an_agents_footer_at_once_never_stops_wheeld_answering() {
+    let dir = std::env::temp_dir().join(format!("wheel-feed-lock-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let inst = dir.join("inst");
+    // A machine package whose pane reads both feeds, so a plugin address (no pane of its own) may.
+    let package = inst.join("plugins/board");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("main.luau"), "-- board").unwrap();
+    std::fs::write(
+        package.join("wheel-plugin.toml"),
+        "[plugin]\nid = \"board\"\nversion = \"1\"\n\n[[pane]]\nid = \"main\"\ntitle = \"Board\"\nscript = \"main.luau\"\nreads = [\"wheel.spaces\", \"wheel.agent.footer\"]\n",
+    )
+    .unwrap();
+    // wheeld runs in this process, so a deadlock in it leaves this test's runtime waiting for a worker
+    // that never stops, even after the test fails; a thread outside the runtime ends the run instead,
+    // when the test does not finish (a timeout) or unwinds (the sender is dropped).
+    let (finished, waiting) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if waiting.recv_timeout(Duration::from_secs(60)).is_err() {
+            eprintln!("the feed lock test did not finish: if two feed subscribes deadlocked wheeld, its runtime cannot stop");
+            // abort, not exit: exit runs handlers that wait on the locks the deadlocked threads hold.
+            std::process::abort();
+        }
+    });
+    let (url, _, _daemon) = start_daemon_with(env!("CARGO_BIN_EXE_wheel-fake-agent"), Some(inst.join("spaces.json"))).await;
+    let agent = ready_agent(&url).await;
+    let address = wheel_proto::plugin_address("board", "main");
+    let (mut spaces_ws, mut footer_ws) = (connect(&url).await, connect(&url).await);
+    // Each round reads feeds no one has read yet, so each subscribe starts its cell under the hub's lock.
+    for round in 0..200u64 {
+        let both = async {
+            tokio::join!(
+                feed_answer(&mut spaces_ws, &address, 1 + round * 2, "wheel.spaces", serde_json::json!({"round": round})),
+                feed_answer(&mut footer_ws, &address, 2 + round * 2, "wheel.agent.footer", serde_json::json!({"agent": agent, "round": round})),
+            )
+        };
+        let (spaces, footer) = tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .unwrap_or_else(|_| panic!("wheeld stopped answering in round {round}: two feed subscribes deadlocked"));
+        assert!(matches!(spaces, ServerMsg::FeedUpdate { value: Some(_), .. }), "{spaces:?}");
+        assert!(matches!(footer, ServerMsg::FeedUpdate { .. }), "{footer:?}");
+    }
+    let _ = finished.send(());
+    let _ = std::fs::remove_dir_all(&dir);
+}
