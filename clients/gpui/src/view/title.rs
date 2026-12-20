@@ -37,6 +37,8 @@ pub enum TitleMenu {
     Title,
     /// The host/space pill's menu, drawn and driven by `switcher.rs`.
     Switcher,
+    /// Every agent on every connected wheeld, the ones needing the person first.
+    Agents,
 }
 
 /// One row of a title menu.
@@ -55,6 +57,24 @@ pub struct MenuRow {
     /// A server's heading, drawn with its mark (symbol, colour name; no colour while the server
     /// is down) and never pressed.
     pub heading: Option<(String, Option<String>)>,
+    /// The colour of `icon`, as a state dot.
+    pub tint: Option<u32>,
+}
+
+/// The agent list as a menu: a state dot (a needs-you mark on a row waiting for a permission), the
+/// agent's label and its machine; a press shows the agent's pane.
+pub fn agent_rows(list: &[wheel_gpui_core::agent_list::ServerAgent], groups: &[crate::directory::Group]) -> Vec<MenuRow> {
+    if list.is_empty() {
+        return vec![MenuRow { tint: None, id: "no-agents".into(), icon: None, detail: None, title: "No agents".into(), enabled: false, checked: false, divided: false, heading: None }];
+    }
+    list.iter().map(|a| MenuRow {
+        tint: Some(a.row.status.as_ref().map_or(crate::racks::TEXT_TERTIARY, crate::status::colour)),
+        id: format!("agent:{}:{}", a.server, a.row.pane),
+        icon: Some(if a.row.needs_you() { "exclamationmark.circle.fill" } else { "circle.fill" }.to_owned()),
+        detail: (groups.len() > 1).then(|| super::sidebar::host_name(groups, &a.server)),
+        title: a.row.label().to_owned(),
+        enabled: true, checked: false, divided: false, heading: None,
+    }).collect()
 }
 
 /// What the window shows, for the session menu's rows: its server, session, link and sessions.
@@ -70,7 +90,7 @@ pub struct Shown<'a> {
 /// sessions (`session:<server>:<id>`, disabled while it is down), a New Session row per server,
 /// Rename and Close for the session shown, then Add Remote Host….
 pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<MenuRow> {
-    let row = |id: String, title: String, enabled: bool, checked: bool, divided: bool| MenuRow { id, title, enabled, checked, divided, heading: None, icon: None, detail: None };
+    let row = |id: String, title: String, enabled: bool, checked: bool, divided: bool| MenuRow { tint: None, id, title, enabled, checked, divided, heading: None, icon: None, detail: None };
     let mut rows = vec![];
     if groups.len() <= 1 {
         rows.extend(shown.sessions.iter().map(|s| row(format!("session:{}", s.id), s.name.clone(), true, Some(s.id.as_str()) == shown.session, false)));
@@ -79,7 +99,7 @@ pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<Me
         for g in groups {
             let own = g.key == shown.server;
             let up = if own { shown.up } else { g.up };
-            rows.push(MenuRow { id: format!("server:{}", g.key), title: g.name.clone(), enabled: false, checked: false, divided: !rows.is_empty(), heading: Some((g.icon().to_owned(), g.color.clone().filter(|_| up))), icon: None, detail: None });
+            rows.push(MenuRow { tint: None, id: format!("server:{}", g.key), title: g.name.clone(), enabled: false, checked: false, divided: !rows.is_empty(), heading: Some((g.icon().to_owned(), g.color.clone().filter(|_| up))), icon: None, detail: None });
             let sessions: Vec<(String, String)> = if own { shown.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect() } else { g.sessions.clone() };
             rows.extend(sessions.into_iter().map(|(id, name)| row(format!("session:{}:{id}", g.key), name, up, own && Some(id.as_str()) == shown.session, false)));
         }
@@ -140,7 +160,7 @@ impl Client {
         let pins = pinned.iter().filter_map(|m| buttons.iter().find(|b| b.mode == *m).cloned()).collect();
         let active = buttons.iter().find(|b| b.mode == self.win.mode).cloned();
         let more = header::Badge::any(buttons.iter().filter(|b| b.mode != self.win.mode && !pinned.contains(&b.mode)).map(|b| &b.badge));
-        header::row(self.win.viewport.0, &header::Shown { session, host, host_icon, tabs, pins, active, more, sidebar: self.sidebar_shown(), fullscreen: self.win.fullscreen })
+        header::row(self.win.viewport.0, &header::Shown { session, host, host_icon, tabs, pins, active, more, sidebar: self.sidebar_shown(), fullscreen: self.win.fullscreen, waiting: wheel_gpui_core::agent_list::waiting(&crate::directory::agents()) })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -206,7 +226,7 @@ impl Client {
             self.cancel_rename();
         }
         // A press on any other control dismisses an open menu, as a press outside a menu does.
-        if !matches!(hit, Hit::SessionMenu | Hit::Mode | Hit::ModeArrow | Hit::Host) {
+        if !matches!(hit, Hit::SessionMenu | Hit::Mode | Hit::ModeArrow | Hit::Host | Hit::Agents) {
             self.close_title_menu();
         }
         match hit {
@@ -222,6 +242,7 @@ impl Client {
             Hit::Sidebar => self.toggle_sidebar(),
             Hit::SessionMenu => self.toggle_title_menu(TitleMenu::Session),
             Hit::Mode | Hit::ModeArrow => self.toggle_title_menu(TitleMenu::Mode),
+            Hit::Agents => self.toggle_title_menu(TitleMenu::Agents),
             Hit::Plugin(id) => self.press_plugin(&id.clone()),
             Hit::Title => {}
             Hit::Processes => self.toggle_processes(),
@@ -301,15 +322,16 @@ impl Client {
             TitleMenu::Switcher => vec![],
             TitleMenu::Session => session_rows(&crate::directory::groups(), &Shown { server: self.server(), session: self.session_id.as_deref(), up: self.link == Link::Up, sessions: &self.sessions }),
             TitleMenu::Title => vec![
-                MenuRow { id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None, icon: None, detail: None },
-                MenuRow { id: "rename-window".into(), title: "Rename Window…".into(), enabled: true, checked: false, divided: false, heading: None, icon: None, detail: None },
+                MenuRow { tint: None, id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None, icon: None, detail: None },
+                MenuRow { tint: None, id: "rename-window".into(), title: "Rename Window…".into(), enabled: true, checked: false, divided: false, heading: None, icon: None, detail: None },
             ],
+            TitleMenu::Agents => agent_rows(&crate::directory::agents(), &crate::directory::groups()),
             // Spaces first, every view after, the pinned ones marked.
             TitleMenu::Mode => {
                 let pinned = self.pinned_modes();
                 self.modes_offered().into_iter().map(|(id, title, icon)| {
                     let detail = if id == "spaces" { Some("default".to_owned()) } else { pinned.contains(&id).then(|| "pinned".to_owned()) };
-                    MenuRow { checked: self.win.mode == id, divided: false, id: format!("mode:{id}"), title, enabled: true, heading: None, icon: Some(icon), detail }
+                    MenuRow { tint: None, checked: self.win.mode == id, divided: false, id: format!("mode:{id}"), title, enabled: true, heading: None, icon: Some(icon), detail }
                 }).collect()
             }
         }
@@ -338,6 +360,10 @@ impl Client {
                 Some((server, session)) if server != self.server() => crate::directory::ask(crate::directory::Ask::Switch { window: self.window_id.clone(), server: server.to_owned(), session: session.to_owned() }),
                 Some((_, session)) => self.select_session(session),
                 None => self.select_session(rest),
+            }
+        } else if let Some((server, pane)) = id.strip_prefix("agent:").and_then(|r| r.rsplit_once(':')) {
+            if let Err(why) = crate::directory::show_pane_of(&self.window_id, server, pane) {
+                self.log(format!("title menu: agent {pane} on {server}: {why}"));
             }
         } else if let Some(space) = id.strip_prefix("space:") {
             self.select_space(space);
@@ -518,7 +544,7 @@ impl Client {
                         .child(label)
                         .child(close);
                 }
-                Hit::Sidebar | Hit::View(_) | Hit::Mode | Hit::Palette | Hit::NewSpace if r.w == header::GLYPH => {
+                Hit::Sidebar | Hit::View(_) | Hit::Mode | Hit::Palette | Hit::Agents | Hit::NewSpace if r.w == header::GLYPH => {
                     // A bare 28 pt glyph button, filled only under the pointer; the shown view's is filled
                     // in the accent with its glyph on it. A badge is a count pill or a dot at its corner.
                     let colour = if chip.active { racks::ON_ACCENT } else if chip.enabled { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
@@ -619,7 +645,7 @@ impl Client {
         let anchor = match menu {
             // The list opens under More or the arrow.
             TitleMenu::Mode => chips.iter().find(|c| c.hit == Hit::Mode).or_else(|| chips.iter().find(|c| c.hit == Hit::ModeArrow)).map(|c| c.rect)?,
-            _ => chips.into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Title => Hit::Title, TitleMenu::Switcher | TitleMenu::Mode => Hit::Host })?.rect,
+            _ => chips.into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Title => Hit::Title, TitleMenu::Agents => Hit::Agents, TitleMenu::Switcher | TitleMenu::Mode => Hit::Host })?.rect,
         };
         let width = MENU_W;
         // A menu under a button near the right edge opens leftward to stay inside the window.
@@ -659,7 +685,7 @@ impl Client {
             let id = row.id.clone();
             let mut el = div().absolute().left(px(r.x - card_rect.x)).top(px(r.y - card_rect.y)).w(px(r.w)).h(px(r.h)).px_2().rounded_sm().flex().items_center().gap_2().text_color(rgb(if row.enabled { TEXT } else { crate::racks::TEXT_TERTIARY }))
                 .child(div().w(px(14.)).flex_none().text_xs().child(if row.checked { "✓" } else { "" }))
-                .children(row.icon.as_ref().map(|icon| div().w(px(16.)).flex_none().flex().justify_center().children(self.symbol(icon, 13., if row.enabled { TEXT } else { crate::racks::TEXT_TERTIARY }))))
+                .children(row.icon.as_ref().map(|icon| div().w(px(16.)).flex_none().flex().justify_center().children(self.symbol(icon, 13., row.tint.unwrap_or(if row.enabled { TEXT } else { crate::racks::TEXT_TERTIARY })))))
                 .child(div().flex_1().min_w(px(0.)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(row.title.clone()))
                 .children(row.detail.as_ref().map(|d| div().flex_none().text_xs().text_color(rgb(DIM)).child(d.clone())));
             if row.enabled {
@@ -952,7 +978,7 @@ impl Client {
             "strips": self.strips.iter().map(|(space, text)| (space.clone(), json!(text))).collect::<serde_json::Map<_, _>>(),
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
             "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "marks": c.marks.iter().map(|t| t.name()).collect::<Vec<_>>(), "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
-            "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Switcher => "switcher" },
+            "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Agents => "agents", TitleMenu::Switcher => "switcher" },
                 "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"id": r.id, "title": r.title, "icon": r.icon, "detail": r.detail, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
             "mode": self.win.mode,
             "pinned": self.win.pinned,

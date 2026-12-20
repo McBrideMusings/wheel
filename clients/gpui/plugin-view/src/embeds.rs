@@ -23,6 +23,17 @@ pub fn layer_radius(n: &ViewNode) -> f32 {
     n.modifiers().filter_map(|m| m.get("clipShape")).find_map(|c| c.get("cornerRadius").and_then(serde_json::Value::as_f64)).unwrap_or(0.) as f32
 }
 
+/// The radius a native view standing in for `n` rounds itself to: a `clipShape` of its own bounds, before any
+/// modifier that grows them. A native view has one radius, so uneven corners take the smallest and cut no more
+/// than the page asked for.
+pub fn embed_radius(n: &ViewNode) -> f32 {
+    let clip = n.modifiers().take_while(|m| !["padding", "frame", "containerRelativeFrame"].iter().any(|k| m.contains_key(*k))).find_map(|m| m.get("clipShape"));
+    let Some(clip) = clip else { return 0. };
+    let at = |k: &str| clip.get(k).and_then(serde_json::Value::as_f64);
+    let uneven = ["topLeadingRadius", "topTrailingRadius", "bottomLeadingRadius", "bottomTrailingRadius"].map(|k| at(k).unwrap_or(0.));
+    at("cornerRadius").unwrap_or_else(|| uneven.into_iter().fold(f64::MAX, f64::min)) as f32
+}
+
 /// How far `n`'s own `offset` modifiers move it from its layout frame, in points.
 pub fn layer_offset(n: &ViewNode) -> (f32, f32) {
     n.modifiers().filter_map(|m| m.get("offset")).fold((0., 0.), |(x, y), o| {
@@ -39,6 +50,19 @@ pub fn overlay_layers(tree: &ViewTree) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_native_view_rounds_to_a_clip_of_its_own_bounds() {
+        let radius = |mods: &str| {
+            let mut pane = wheel_luau::pane::PluginPane::default();
+            pane.load(&format!(r#"return {{ view = function() return ui.VideoStream{{ stream = "a.b", modifiers = {mods} }} end }}"#), Default::default(), "t.luau");
+            pane.tree.all().find(|n| n.component == "VideoStream").map(embed_radius)
+        };
+        assert_eq!(radius("{ { clipShape = { cornerRadius = 24 } }, { padding = 8 } }"), Some(24.));
+        assert_eq!(radius(r#"{ { background = "black" }, { clipShape = { cornerRadius = 24 } } }"#), Some(24.));
+        assert_eq!(radius("{ { padding = 8 }, { clipShape = { cornerRadius = 24 } } }"), Some(0.));
+        assert_eq!(radius("{ { clipShape = { topLeadingRadius = 24, topTrailingRadius = 24 } } }"), Some(0.));
+    }
 
     #[test]
     fn a_layer_offset_moves_the_cut_it_makes() {

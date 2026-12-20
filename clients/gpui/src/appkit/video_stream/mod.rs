@@ -748,6 +748,11 @@ impl StreamEmbed {
         unsafe { self.view.display().sampleBufferRenderer().copyDisplayedPixelBuffer() }.is_some()
     }
 
+    /// Whether the picture covers the view, cropped, instead of fitting inside it.
+    pub fn fills(&self) -> bool {
+        self.view.ivars().fills.get()
+    }
+
     /// The stream's picture as a PNG in the video's pixels: the frame the layer shows, else the last one decoded.
     pub fn png(&self) -> Option<Vec<u8>> {
         // SAFETY: the display layer's own renderer, on the main thread; a decoded frame is never written again.

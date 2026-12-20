@@ -1,0 +1,23 @@
+{
+  "about": "The pane search ranker's cases, from the live panes of the Mac's wheeld. Read by clients/gpui/core/src/pane_search.rs; every query must list exactly `expect`, each as [pane id, the field the least specific word needed]. Pane p3 is in the space the person types from.",
+  "panes": [
+    {"id": "p1", "pane_name": "Wheel GPUI on Mac+iPhone", "space_name": "ios-device", "session_name": "Main", "machine": "mac", "folder": "/Users/pierce/Projects/wheel", "ids": ["p30060"]},
+    {"id": "p2", "pane_name": "Assistant, mail, browser: design", "space_name": "wheel", "session_name": "Main", "machine": "mac", "folder": "/Users/pierce/Projects/wheel", "ids": ["p24144"]},
+    {"id": "p3", "pane_name": "Views menu & space plugins", "space_name": "wheel", "session_name": "Main", "machine": "mac", "folder": "/Users/pierce/Projects/wheel", "ids": ["p27001"], "here": true},
+    {"id": "p4", "pane_name": "Composer status row", "space_name": "wheel", "session_name": "Main", "machine": "mac", "folder": "/Users/pierce/Projects/wheel", "ids": ["p27002"]},
+    {"id": "p5", "pane_name": "Moonlight travel Chromecast", "space_name": "wheel", "session_name": "dusky-canyon", "machine": "dev", "folder": "/home/pierce", "ids": ["p31929"]},
+    {"id": "p6", "pane_name": "Can you take a look at the travel router on the tailnet?", "space_name": "wheel", "session_name": "dusky-canyon", "machine": "dev", "folder": "/home/pierce", "ids": ["p31921"]}
+  ],
+  "cases": [
+    {"query": "wheel", "expect": [["p1", "pane_name"], ["p3", "space_name"], ["p2", "space_name"], ["p6", "space_name"], ["p4", "space_name"], ["p5", "space_name"]]},
+    {"query": "WHEEL", "expect": [["p1", "pane_name"], ["p3", "space_name"], ["p2", "space_name"], ["p6", "space_name"], ["p4", "space_name"], ["p5", "space_name"]]},
+    {"query": "dusky", "expect": [["p6", "session_name"], ["p5", "session_name"]]},
+    {"query": "p31929", "expect": [["p5", "id"]]},
+    {"query": "composer wheel", "expect": [["p4", "space_name"]]},
+    {"query": "travel", "expect": [["p6", "pane_name"], ["p5", "pane_name"]]},
+    {"query": "dev", "expect": [["p1", "space_name"], ["p6", "machine"], ["p5", "machine"]]},
+    {"query": "projects", "expect": [["p3", "folder"], ["p2", "folder"], ["p4", "folder"], ["p1", "folder"]]},
+    {"query": "mac", "expect": [["p1", "pane_name"], ["p3", "machine"], ["p2", "machine"], ["p4", "machine"]]},
+    {"query": "zzz", "expect": []}
+  ]
+}

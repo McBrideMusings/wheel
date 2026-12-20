@@ -1,5 +1,5 @@
 //! The views this Mac pins to the title row (ADR-0064): which, in what order, and how many fit.
-//! One list for every window of the app, kept in the app's preferences; a fresh install pins Agents.
+//! One list for every window of the app, kept in the app's preferences; a fresh install pins none.
 
 /// How many pins the row draws at most, unless the person picks another count.
 pub const COUNT: usize = 3;
@@ -8,14 +8,14 @@ pub const MAX: usize = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pins {
-    /// Mode ids (`agents`, `<plugin>/<view>`), first leftmost.
+    /// Mode ids (`<plugin>/<view>`), first leftmost.
     pub modes: Vec<String>,
     pub count: usize,
 }
 
 impl Default for Pins {
     fn default() -> Self {
-        Pins { modes: vec!["agents".into()], count: COUNT }
+        Pins { modes: vec![], count: COUNT }
     }
 }
 
@@ -68,11 +68,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_fresh_install_pins_agents_and_a_pin_the_space_lacks_is_left_out() {
-        assert_eq!(Pins::default(), Pins { modes: vec!["agents".into()], count: 3 });
-        let pins = Pins::parse(r#"{"pins": ["board/main", "agents", "clock/main", "x/y"], "count": 2}"#);
-        let offered: Vec<String> = ["agents", "clock/main", "x/y"].map(String::from).into();
-        assert_eq!(pins.shown(&offered).collect::<Vec<_>>(), ["agents", "clock/main"]);
+    fn a_fresh_install_pins_nothing_and_a_pin_the_space_lacks_is_left_out() {
+        assert_eq!(Pins::default(), Pins { modes: vec![], count: 3 });
+        let pins = Pins::parse(r#"{"pins": ["board/main", "clock/main", "x/y"], "count": 2}"#);
+        let offered: Vec<String> = ["clock/main", "x/y"].map(String::from).into();
+        assert_eq!(pins.shown(&offered).collect::<Vec<_>>(), ["clock/main", "x/y"]);
         assert_eq!(Pins::parse(r#"{"count": 40}"#).count, MAX);
         assert_eq!(Pins::parse("not json"), Pins::default());
         assert_eq!(Pins::parse(&pins.json().to_string()), pins);
@@ -80,10 +80,10 @@ mod tests {
 
     #[test]
     fn a_view_moves_into_the_pins_at_a_place_and_back_to_more() {
-        let pins = Pins { modes: ["agents", "board/main"].map(String::from).into(), count: 3 };
-        assert_eq!(pins.moved("clock/main", true, 1).modes, ["agents", "clock/main", "board/main"]);
-        assert_eq!(pins.moved("agents", true, 9).modes, ["board/main", "agents"]);
-        assert_eq!(pins.moved("agents", false, 0).modes, ["board/main"]);
+        let pins = Pins { modes: ["tasks/main", "board/main"].map(String::from).into(), count: 3 };
+        assert_eq!(pins.moved("clock/main", true, 1).modes, ["tasks/main", "clock/main", "board/main"]);
+        assert_eq!(pins.moved("tasks/main", true, 9).modes, ["board/main", "tasks/main"]);
+        assert_eq!(pins.moved("tasks/main", false, 0).modes, ["board/main"]);
         assert_eq!(pins.moved("clock/main", false, 0), pins);
     }
 }

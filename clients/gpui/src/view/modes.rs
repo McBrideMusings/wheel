@@ -112,16 +112,10 @@ impl Client {
         self.view_badges.get(address).and_then(|(_, v)| v.as_ref()).map(header::Badge::of).unwrap_or_default()
     }
 
-    /// Every mode the window offers but Spaces, as a view button with its badge. Agents, drawn
-    /// natively, takes its badge from the session's panes as `wheel.needs_you` counts them.
+    /// Every mode the window offers but Spaces, as a view button with its badge.
     pub fn view_buttons(&self) -> Vec<header::ViewButton> {
-        let needs = self.session_spaces().iter().flat_map(|s| s.shown()).filter(|l| matches!(l.status, Some(PaneStatus::NeedsYou { .. }))).count() as u64;
         self.modes_offered().into_iter().filter(|(id, _, _)| id != "spaces").map(|(mode, title, icon)| {
-            let badge = match self.view_of(&mode) {
-                Some(v) => self.view_badge(&v.address),
-                None if mode == "agents" => header::Badge { dot: needs > 0, count: (needs > 0).then_some(needs), tint: None },
-                None => header::Badge::default(),
-            };
+            let badge = self.view_of(&mode).map(|v| self.view_badge(&v.address)).unwrap_or_default();
             header::ViewButton { mode, title, icon, badge }
         }).collect()
     }

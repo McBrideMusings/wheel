@@ -255,6 +255,7 @@ pub struct AppState {
     pub(crate) grants_changed: broadcast::Sender<()>,
     /// The plugin backends running and the feeds panes read (ADR-0041).
     pub(crate) backends: crate::backends::Backends,
+    pub(crate) link_cache: crate::link_preview::LinkCache,
     /// One built-in install, update or removal at a time: each reads `installed.json`, changes
     /// files and writes it back.
     pub(crate) builtins_write: Mutex<()>,
@@ -494,6 +495,7 @@ impl AppState {
             view_seen: Mutex::new(HashMap::new()),
             grants_changed: broadcast::channel(16).0,
             backends: Default::default(),
+            link_cache: crate::link_preview::cache(),
             builtins_write: Mutex::new(()),
             artifact_problems_logged: Mutex::default(),
             save_pending: AtomicBool::new(false),
@@ -3580,6 +3582,28 @@ async fn handle(
                     Some(failed(req, message))
                 }
             }
+        }
+        ClientMsg::LinkPreview { req, address, space, pane, dir } => {
+            // A provider's backend may have to start: the lookup runs in its own task.
+            let state = state.clone();
+            let out = out.clone();
+            tokio::spawn(async move {
+                let reply = match state.link_preview(&address, space, pane, dir).await {
+                    Ok(found) => req.map(|req| {
+                        let (provider, card) = found.unzip();
+                        ServerMsg::LinkPreview { req, address, provider, card }
+                    }),
+                    Err(message) => {
+                        // The address is left out: a URL can carry a token.
+                        tracing::warn!(%peer, %message, "link preview failed");
+                        Some(failed(req, message))
+                    }
+                };
+                if let Some(reply) = reply {
+                    let _ = out.send(reply).await;
+                }
+            });
+            None
         }
         ClientMsg::PluginHelp { req, plugin, space, pane, dir } => {
             // The backend may have to start: the lookup runs in its own task, so the connection's

@@ -446,7 +446,7 @@ impl Phone {
                 cx.notify();
             });
         });
-        let lines = LineCtx { agent: key, lines: Some(&chat.lines), open: Some(&chat.open), toggle, linked: Box::new(|text| self.linked_text(key, text)) };
+        let lines = LineCtx { agent: key, lines: Some(&chat.lines), open: Some(&chat.open), toggle, linked: Box::new(|text| self.linked_text(key, text)), edit: None };
         let mut texts = Texts {
             agent: key.to_owned(),
             row: ix,

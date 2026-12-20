@@ -83,10 +83,7 @@ pub fn session_name(taken: &[&str]) -> String {
 }
 
 /// The modes a window's body draws (`WindowMode`), with the title and icon the menu shows.
-pub const MODES: [(&str, &str, &str); 2] = [
-    ("spaces", "Spaces", "square.grid.2x2"),
-    ("agents", "Agents", "rectangle.3.group"),
-];
+pub const MODES: [(&str, &str, &str); 1] = [("spaces", "Spaces", "square.grid.2x2")];
 
 /// What a pane's tile draws: its program's mark on the program's colour (Rex's tab glyphs), else
 /// the browser's or terminal's tile or a lettermark for its kind.
@@ -152,6 +149,8 @@ pub enum Hit {
     Title,
     Processes,
     Palette,
+    /// The agent list's button; a press opens the list under it.
+    Agents,
     Pin,
     NewSpace,
     /// The settings gear; a press opens Settings.
@@ -201,6 +200,7 @@ pub fn frame_id(hit: &Hit) -> Option<String> {
         Hit::Plugin(id) => format!("plugin-{id}"),
         Hit::Processes => "processes".into(),
         Hit::Palette => "palette".into(),
+        Hit::Agents => "agents".into(),
         Hit::Pin => "pin".into(),
         Hit::NewSpace => "new-space".into(),
         Hit::Settings => "settings".into(),
@@ -239,6 +239,8 @@ pub struct Shown {
     pub sidebar: bool,
     /// The window is full screen: the traffic lights are hidden, so the sidebar button takes their place.
     pub fullscreen: bool,
+    /// Agents on every connected wheeld that wait on the person: the Agents button's count.
+    pub waiting: usize,
 }
 
 /// One view's button: its mode id, title, SF Symbol and badge.
@@ -283,6 +285,8 @@ impl Badge {
     }
 }
 
+/// The SF Symbol the Agents button draws.
+pub const AGENTS_ICON: &str = "sparkles";
 /// The SF Symbol the one view button draws in Spaces when the window is too narrow for the pins.
 pub const VIEWS_ICON: &str = "square.grid.2x2";
 /// The corner arrow on a lit button in More's slot.
@@ -311,17 +315,21 @@ pub fn row(width: f32, shown: &Shown) -> Row {
     // Too narrow when the pins and + leave the tabs less than one narrowest tab, whatever the mode,
     // so every slot keeps its place as the mode changes.
     let n = shown.pins.len() as f32;
-    let narrow = !shown.pins.is_empty() && glyph(2. + n).x - PILL_GAP - tabs_x < TAB_MIN_W;
+    let narrow = !shown.pins.is_empty() && glyph(3. + n).x - PILL_GAP - tabs_x < TAB_MIN_W;
     let pins = if narrow { 0. } else { n };
     let mut chips = Vec::new();
     if shown.active.is_none() {
         let mut host = chip(Hit::Host, Rect { x: host_x, y: PILL_Y, w: HOST_W, h: PILL_H }, &shown.session, &shown.host_icon);
         host.detail = shown.host.clone();
         chips.extend([chip(Hit::Sidebar, toggle, "Show the sidebar", "sidebar.left"), host]);
-        chips.extend(tabs(&shown.tabs, tabs_x, glyph(2. + pins).x - PILL_GAP));
-        chips.push(chip(Hit::NewSpace, glyph(2. + pins), "New space", "plus"));
+        chips.extend(tabs(&shown.tabs, tabs_x, glyph(3. + pins).x - PILL_GAP));
+        chips.push(chip(Hit::NewSpace, glyph(3. + pins), "New space", "plus"));
     }
-    chips.extend(view_buttons(shown, narrow, glyph(1.), |i| glyph(1. + n - i as f32)));
+    chips.extend(view_buttons(shown, narrow, glyph(2.), |i| glyph(2. + n - i as f32)));
+    let mut agents = chip(Hit::Agents, glyph(1.), "Agents", AGENTS_ICON);
+    agents.badge = (shown.waiting > 0).then(|| if shown.waiting > 99 { "99+".to_owned() } else { shown.waiting.to_string() });
+    agents.dot = shown.waiting > 0;
+    chips.push(agents);
     chips.push(chip(Hit::Palette, glyph(0.), "Command palette", "command"));
     chips.push(chip(Hit::Settings, glyph(-1.), "Settings", "gearshape"));
     Row { chips }
@@ -408,7 +416,7 @@ mod tests {
     }
     fn shown(tabs: Vec<Tab>, view_mode: bool, needs_you: bool) -> Shown {
         let agents = ViewButton { mode: "agents".into(), title: "Agents".into(), icon: "rectangle.3.group".into(), badge: Badge { dot: needs_you, count: needs_you.then_some(2), tint: None } };
-        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, pins: vec![agents.clone()], active: view_mode.then_some(agents), more: Badge::default(), sidebar: false, fullscreen: false }
+        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, pins: vec![agents.clone()], active: view_mode.then_some(agents), more: Badge::default(), sidebar: false, fullscreen: false, waiting: 0 }
     }
     fn button(mode: &str) -> ViewButton {
         ViewButton { mode: mode.into(), title: mode.into(), icon: "star".into(), badge: Badge::default() }
@@ -431,7 +439,7 @@ mod tests {
     fn the_row_holds_the_session_pill_a_tab_per_space_then_new_space_the_pins_more_and_the_palette() {
         assert_eq!(LIGHTS_X + 3. * 14. + 2. * 6. <= LIGHTS_W, true, "the lights end before the pill");
         let r = row(1400., &shown(vec![tab("a", 3, false), tab("b", 1, true)], false, false));
-        assert_eq!(ids(&r), ["sidebar", "host", "tab-a", "tab-b", "new-space", "view-agents", "more", "palette", "settings"]);
+        assert_eq!(ids(&r), ["sidebar", "host", "tab-a", "tab-b", "new-space", "view-agents", "more", "agents", "palette", "settings"]);
         assert_eq!(r.chips[0].rect, Rect { x: 88., y: 6., w: 28., h: 28. });
         assert_eq!(r.chips[0].rect, crate::sidebar::top(Rect { x: 0., y: 0., w: crate::sidebar::WIDTH, h: 600. }, false).toggle, "the button sits where the sidebar's toggle does");
         assert_eq!(r.chips[1].rect, Rect { x: 122., y: 5., w: 150., h: 30. });
@@ -440,11 +448,12 @@ mod tests {
         assert_eq!(r.chips[3].rect.x, 526.);
         assert_eq!((r.chips[2].label.as_str(), r.chips[2].marks.len(), r.chips[2].active), ("space a", 3, false));
         assert!(r.chips[3].active, "the shown space's tab is marked");
-        assert_eq!((r.chips[8].rect, r.chips[8].icon.as_str()), (Rect { x: 1362., y: 6., w: 28., h: 28. }, "gearshape"));
-        assert_eq!(r.chips[7].rect.x, 1328.);
-        assert_eq!(r.chips[6].rect.x, 1294.);
-        assert_eq!(r.chips[5].rect.x, 1260.);
-        assert_eq!(r.chips[4].rect.x, 1226.);
+        assert_eq!((r.chips[9].rect, r.chips[9].icon.as_str()), (Rect { x: 1362., y: 6., w: 28., h: 28. }, "gearshape"));
+        assert_eq!(r.chips[8].rect.x, 1328.);
+        assert_eq!((r.chips[7].rect.x, r.chips[7].hit.clone()), (1294., Hit::Agents));
+        assert_eq!(r.chips[6].rect.x, 1260.);
+        assert_eq!(r.chips[5].rect.x, 1226.);
+        assert_eq!(r.chips[4].rect.x, 1192.);
         assert_eq!(r.chips[6].icon, "chevron.down");
     }
 
@@ -455,9 +464,9 @@ mod tests {
         let mut lit = spaces.clone();
         lit.active = Some(button("board/main"));
         let (s, v) = (row(1400., &spaces), row(1400., &lit));
-        assert_eq!(ids(&s), ["sidebar", "host", "tab-a", "new-space", "view-agents", "view-board/main", "more", "palette", "settings"]);
-        assert_eq!(ids(&v), ["view-agents", "view-board/main", "more", "palette", "settings"]);
-        for id in ["view-agents", "view-board/main", "more", "palette"] {
+        assert_eq!(ids(&s), ["sidebar", "host", "tab-a", "new-space", "view-agents", "view-board/main", "more", "agents", "palette", "settings"]);
+        assert_eq!(ids(&v), ["view-agents", "view-board/main", "more", "agents", "palette", "settings"]);
+        for id in ["view-agents", "view-board/main", "more", "agents", "palette"] {
             assert_eq!(at(&v, id), at(&s, id), "{id} stays put as + hides");
         }
         let board = v.chips.iter().find(|c| c.hit == Hit::View("board/main".into())).unwrap();
@@ -471,7 +480,7 @@ mod tests {
         v.active = Some(button("clock/main"));
         let spaces = row(1400., &shown(vec![tab("a", 1, true)], false, false));
         let r = row(1400., &v);
-        assert_eq!(ids(&r), ["view-agents", "view-clock/main", "more-arrow", "palette", "settings"]);
+        assert_eq!(ids(&r), ["view-agents", "view-clock/main", "more-arrow", "agents", "palette", "settings"]);
         assert_eq!(at(&r, "view-clock/main"), at(&spaces, "more"));
         assert_eq!(at(&r, "view-agents"), at(&spaces, "view-agents"));
         let slot = at(&spaces, "more");
@@ -486,12 +495,12 @@ mod tests {
         let wide = row(1400., &spaces);
         assert_eq!(wide.chips.iter().filter(|c| matches!(c.hit, Hit::View(_))).count(), 8);
         let narrow = row(700., &spaces);
-        assert_eq!(ids(&narrow), ["sidebar", "host", "tab-a", "new-space", "more", "more-arrow", "palette", "settings"]);
+        assert_eq!(ids(&narrow), ["sidebar", "host", "tab-a", "new-space", "more", "more-arrow", "agents", "palette", "settings"]);
         assert_eq!(narrow.chips[4].icon, VIEWS_ICON);
         let mut lit = spaces.clone();
         lit.active = Some(button("p/3"));
         let v = row(700., &lit);
-        assert_eq!(ids(&v), ["view-p/3", "more-arrow", "palette", "settings"]);
+        assert_eq!(ids(&v), ["view-p/3", "more-arrow", "agents", "palette", "settings"]);
         assert_eq!(at(&v, "view-p/3"), at(&narrow, "more"), "the lit view takes the one button's slot");
         assert_eq!(at(&v, "more-arrow"), at(&narrow, "more-arrow"));
         // Narrow or not is decided by the Spaces layout, so a mode change never moves a slot.
@@ -551,7 +560,7 @@ mod tests {
                 }
             }
         }
-        let three = row(1200., &shown((0..3).map(|i| tab(&i.to_string(), 1, i == 0)).collect(), false, false));
+        let three = row(1300., &shown((0..3).map(|i| tab(&i.to_string(), 1, i == 0)).collect(), false, false));
         assert!(three.chips.iter().filter(|c| matches!(c.hit, Hit::Tab(_))).all(|t| t.rect.w == TAB_W));
     }
 

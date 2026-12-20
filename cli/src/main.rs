@@ -158,6 +158,9 @@ enum Command {
     /// Plugins: packages of Luau pane scripts, each a folder holding a wheel-plugin.toml.
     #[command(subcommand)]
     Plugin(PluginCommand),
+    /// What links name, as the plugins that preview them say.
+    #[command(subcommand)]
+    Link(LinkCommand),
     /// Wheel's own settings, from wheel.toml: a project's over this machine's.
     #[command(subcommand)]
     Config(ConfigCommand),
@@ -579,6 +582,21 @@ enum ConfigCommand {
         #[arg(long)]
         machine: bool,
         /// Print the settings as JSON once removed.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum LinkCommand {
+    /// Print the card a machine or built-in plugin's [[link]] gives for an address.
+    Preview {
+        /// A URL or a path, as a chat reply writes it.
+        address: String,
+        /// The space a relative address is read from; the space of the calling pane, else none.
+        #[arg(long)]
+        space: Option<String>,
+        /// Print the record as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -5793,6 +5811,37 @@ async fn plugin_help(conn: &mut Conn, plugin: String, space: Option<String>, jso
     Ok(())
 }
 
+/// Print the card for `address` and the plugin that gave it.
+async fn link_preview(conn: &mut Conn, address: String, space: Option<String>, json: bool) -> Result<(), Fail> {
+    let req = conn.req();
+    // The pane says the directory, unless a space was named.
+    let pane = if space.is_none() { calling_pane() } else { None };
+    let space = default_space(conn, space).await?;
+    let ServerMsg::LinkPreview { provider, card, .. } = conn
+        // A provider's backend may have to start, and may take its whole action time.
+        .call_within(ClientMsg::LinkPreview { req: Some(req), address, space, pane, dir: None }, req, Duration::from_secs(60))
+        .await?
+    else {
+        return Err(Fail::Other("unexpected reply to link_preview".into()));
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "provider": provider, "card": card })).map_err(other)?);
+        return Ok(());
+    }
+    let (Some(provider), Some(card)) = (provider, card) else {
+        println!("no preview");
+        return Ok(());
+    };
+    println!("{} ({provider})", card.title);
+    for line in card.subtitle.iter().chain(&card.lines).chain(&card.body) {
+        println!("  {line}");
+    }
+    for badge in &card.badges {
+        println!("  [{}]", badge.text);
+    }
+    Ok(())
+}
+
 /// Print the plugin packages a space can use, each with its panes.
 async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result<(), Fail> {
     let req = conn.req();
@@ -8217,6 +8266,9 @@ async fn run() -> ExitCode {
             Command::Artifact(ArtifactCommand::Ls { space, json }) => {
                 let space = default_space(&mut conn, space).await?;
                 artifact_ls(&mut conn, space, json).await
+            }
+            Command::Link(LinkCommand::Preview { address, space, json }) => {
+                link_preview(&mut conn, address, space, json).await
             }
             Command::Plugin(PluginCommand::Ls { space, json }) => {
                 let space = default_space(&mut conn, space).await?;

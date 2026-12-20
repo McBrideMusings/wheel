@@ -44,7 +44,7 @@ macro_rules! catalog_actions {
 catalog_actions!(
     NewSession => "new-session", NewWindow => "new-window", NewSpace => "new-space", OpenFolder => "open-folder",
     ClosePane => "close-pane", CloseSpace => "close-space", CloseWindow => "close-window", RenameWindow => "rename-window",
-    Settings => "settings", ShowSpaces => "mode-spaces", ShowAgents => "mode-agents", ToggleSidebar => "toggle-sidebar",
+    Settings => "settings", ShowSpaces => "mode-spaces", ToggleSidebar => "toggle-sidebar",
     CommandPalette => "command-palette", Shortcuts => "shortcuts", Processes => "processes", Usage => "usage",
     SplitRight => "split-right", SplitDown => "split-down", ZoomPane => "zoom-pane", EqualizePanes => "equalize-splits",
     SwitchView => "switch-view", PinOnTop => "pin-on-top", PreviousPane => "focus-previous", NextPane => "focus-next",
@@ -57,7 +57,7 @@ const MENU_CONTEXT: &str = "WheelMenu";
 /// The catalog ids File, View and Window list, "-" a separator.
 const FILE: &[&str] = &["new-session", "new-window", "new-space", "open-folder", "-", "close-pane", "close-space", "close-window", "-", "rename-window"];
 const VIEW: &[&str] = &[
-    "mode-spaces", "mode-agents", "-", "toggle-sidebar", "processes", "usage", "-", "command-palette", "shortcuts", "-",
+    "mode-spaces", "-", "toggle-sidebar", "processes", "usage", "-", "command-palette", "shortcuts", "-",
     "split-right", "split-down", "zoom-pane", "equalize-splits", "switch-view",
 ];
 const WINDOW_PANES: &[&str] = &["focus-previous", "focus-next", "previous-space", "next-space"];

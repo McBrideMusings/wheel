@@ -7843,7 +7843,10 @@ async fn a_returned_pane_is_placed_by_panes_placement() {
     use wheel_proto::PaneSite::{Backgrounded, Grid};
     let (url, _daemon) = start_daemon(None).await;
     let mut ws = connect(&url).await;
-    let space_id = created(&mut ws, new_space("/tmp")).await;
+    // A directory of its own: the project setting below writes a wheel.toml into it.
+    let dir = std::env::temp_dir().join(format!("wheel-placement-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let space_id = created(&mut ws, new_space(dir.to_str().unwrap())).await;
     let (spaces, _) = layout(&mut ws).await;
     let a = first_pane(&spaces[0].root);
     let b = created(&mut ws, split_msg(2, &a, Some(Dir::Right), None)).await;
@@ -7875,6 +7878,7 @@ async fn a_returned_pane_is_placed_by_panes_placement() {
         assert_eq!(wheeld::spaces::panes(&space.root).last().unwrap().0, tray, "{value}: last in reading order");
         ok(&mut ws, set_site(40 + n as u64, &tray, Backgrounded)).await;
     }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Case 5: popped trees and the tray are saved with the space and come back after a restart.

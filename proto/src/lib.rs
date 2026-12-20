@@ -307,6 +307,9 @@ pub struct PluginInfo {
     /// terminal pane an agent runs in) may invoke with `plugin_action` (ADR-0045).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agent_actions: Vec<String>,
+    /// The manifest's `[[link]]` entries; wheeld consults none of a project package's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<PluginLinkInfo>,
     /// Why the manifest could not be read; the package then lists no panes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -421,6 +424,61 @@ pub struct PluginHelp {
     /// text: the panes and action names above still come from the manifest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend_error: Option<String>,
+}
+
+/// One `[[link]]` of a plugin's manifest: the addresses it previews and the backend action that
+/// answers for them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PluginLinkInfo {
+    pub id: String,
+    /// Globs over the address, `*` matching any run of characters.
+    #[serde(rename = "match")]
+    pub patterns: Vec<String>,
+    pub action: String,
+}
+
+/// What a `[[link]]` action says about one address, drawn by a client over the link.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LinkCard {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// Short facts, one per line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<String>,
+    /// A longer text: a description or a snippet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub badges: Vec<LinkBadge>,
+    /// The name and tone of the icon a client draws left of the link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<LinkTone>,
+    /// A picture of what the link names: an http URL or a path on the wheeld's machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LinkBadge {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<LinkTone>,
+}
+
+/// The colour family of a state.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkTone {
+    Neutral,
+    Success,
+    Done,
+    Danger,
+    Warning,
 }
 
 /// One `[[view]]` of a plugin's manifest: a full-screen view (ADR-0064), run as a pane script is.
@@ -2091,6 +2149,20 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dir: Option<String>,
     },
+    /// What the link `address` names, asked of the matching machine and built-in `[[link]]`
+    /// providers in turn until one does not decline. `pane`, `space` or `dir` say where a relative address is read from. Replies
+    /// `link_preview`; `card` is absent when no provider answers for the address.
+    LinkPreview {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        address: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
+    },
     /// What an agent needs to use plugin `plugin`: its panes with their descriptions and the
     /// actions its `[agent] actions` grant, each with the help its backend sent in `initialize`.
     /// The package resolves as `plugin_ls` resolves it (`dir`, else `pane`, else `space`); a
@@ -3109,6 +3181,15 @@ pub enum ServerMsg {
     Plugins { req: u64, plugins: Vec<PluginInfo> },
     /// One plugin's panes and agent actions with their text, in reply to `plugin_help`.
     PluginHelp { req: u64, help: PluginHelp },
+    /// The reply to `link_preview`.
+    LinkPreview {
+        req: u64,
+        address: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<LinkCard>,
+    },
     /// A plugin pane's script: the reply to `plugin_source` (with its `req`), and sent unasked to
     /// every connection whenever the script file of a plugin pane some space shows changes on
     /// disk (`req` absent), a view's script whenever it changes too (with `pane` its address and
@@ -3602,6 +3683,7 @@ impl ServerMsg {
             | ServerMsg::Artifacts { req, .. }
             | ServerMsg::Plugins { req, .. }
             | ServerMsg::PluginHelp { req, .. }
+            | ServerMsg::LinkPreview { req, .. }
             | ServerMsg::PluginLogs { req, .. }
             | ServerMsg::PluginAction { req, .. }
             | ServerMsg::PluginEmbed { req, .. }

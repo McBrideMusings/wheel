@@ -104,6 +104,10 @@ pub struct Layout {
     pub elsewhere: Vec<Rect>,
     /// New Session under each unfolded host with no session, by host.
     pub new_sessions: Vec<(String, Rect)>,
+    /// The Agents section's heading, when any agent is listed.
+    pub agents_head: Option<Rect>,
+    /// One row per listed agent, under the heading.
+    pub agent_rows: Vec<Rect>,
     /// The height of everything listed, from the top of the list to the bottom of its last row.
     pub content: f32,
 }
@@ -245,14 +249,23 @@ pub fn top(sidebar: Rect, fullscreen: bool) -> Top {
     }
 }
 
-/// Place `sections` in a sidebar at `sidebar`, top to bottom under the top row, the list scrolled up by `scroll`.
-pub fn layout(sections: &[Section], sidebar: Rect, scroll: f32) -> Layout {
+/// Place the Agents section of `agents` rows, then `sections`, in a sidebar at `sidebar`, top to bottom
+/// under the top row, the list scrolled up by `scroll`.
+pub fn layout(agents: usize, sections: &[Section], sidebar: Rect, scroll: f32) -> Layout {
     let (x, w) = (sidebar.x + PAD, sidebar.w - 2.0 * PAD);
     let top = sidebar.y + TOP_H;
     let mut y = top - scroll;
-    let mut out = Layout { hosts: vec![], labels: vec![], rows: vec![], away: vec![], lists: vec![], elsewhere: vec![], new_sessions: vec![], content: 0.0 };
+    let mut out = Layout { hosts: vec![], labels: vec![], rows: vec![], away: vec![], lists: vec![], elsewhere: vec![], new_sessions: vec![], agents_head: None, agent_rows: vec![], content: 0.0 };
+    if agents > 0 {
+        out.agents_head = Some(Rect { x, y, w, h: HOST_H });
+        y += HOST_H;
+        for _ in 0..agents {
+            out.agent_rows.push(Rect { x, y, w, h: ROW_H });
+            y += ROW_H + ROW_GAP;
+        }
+    }
     for (i, section) in sections.iter().enumerate() {
-        if i > 0 {
+        if i > 0 || agents > 0 {
             y += GROUP_GAP;
         }
         let head = y;
@@ -755,12 +768,12 @@ mod tests {
         vec![Section { host: "local".into(), here: true, sessions: vec![("n1".into(), spaces.to_vec())], collapsed: false, folded: vec![] }]
     }
     fn rows(spaces: &[String], sidebar: Rect) -> Vec<Row> {
-        layout(&one_host(spaces), sidebar, 0.).rows
+        layout(0, &one_host(spaces), sidebar, 0.).rows
     }
     fn two_sessions() -> Layout {
         let mut sections = one_host(&ids(2));
         sections[0].sessions.push(("n2".into(), vec!["s3".into()]));
-        layout(&sections, bar(), 0.)
+        layout(0, &sections, bar(), 0.)
     }
 
     #[test]
@@ -782,15 +795,29 @@ mod tests {
     }
 
     #[test]
+    fn the_agents_section_sits_above_the_hosts_and_pushes_them_down() {
+        let sections = one_host(&ids(2));
+        let without = layout(0, &sections, bar(), 0.);
+        let with = layout(3, &sections, bar(), 0.);
+        let head = with.agents_head.expect("a heading");
+        assert_eq!(head.y, bar().y + TOP_H);
+        assert_eq!(with.agent_rows.len(), 3);
+        assert_eq!(with.agent_rows[0].y, head.y + HOST_H);
+        let pushed = with.hosts[0].1.y - without.hosts[0].1.y;
+        assert_eq!(pushed, HOST_H + 3.0 * (ROW_H + ROW_GAP) + GROUP_GAP);
+        assert!(without.agents_head.is_none() && without.agent_rows.is_empty());
+    }
+
+    #[test]
     fn scrolling_moves_the_list_and_the_scroll_range_is_the_overflow() {
         let sections = one_host(&ids(24));
-        let still = layout(&sections, bar(), 0.);
-        let moved = layout(&sections, bar(), 100.);
+        let still = layout(0, &sections, bar(), 0.);
+        let moved = layout(0, &sections, bar(), 100.);
         assert_eq!(moved.rows[0].rect.y, still.rows[0].rect.y - 100.);
         assert_eq!(moved.content, still.content);
         assert_eq!(max_scroll(still.content, bar()), still.content - list_height(bar()));
         assert_eq!(max_scroll(10., bar()), 0.);
-        let end = layout(&sections, bar(), max_scroll(still.content, bar()));
+        let end = layout(0, &sections, bar(), max_scroll(still.content, bar()));
         let last = end.rows.last().unwrap().rect;
         assert_eq!(last.y + last.h + ROW_GAP + SESSION_GAP, TOP_H + list_height(bar()));
         assert!(in_list(last, bar()) && !in_list(still.rows.last().unwrap().rect, bar()));
@@ -800,7 +827,7 @@ mod tests {
     fn another_host_lists_its_sessions_and_tabs_apart_from_this_ones() {
         let mut sections = one_host(&ids(1));
         sections.push(Section { host: "mac2".into(), here: false, sessions: vec![("a".into(), vec!["s1".into(), "s9".into()])], collapsed: false, folded: vec![] });
-        let placed = layout(&sections, bar(), 0.);
+        let placed = layout(0, &sections, bar(), 0.);
         assert_eq!(placed.hosts.len(), 2);
         assert!(placed.hosts[1].1.y > placed.rows[0].rect.y);
         assert_eq!((placed.rows.len(), placed.away.len(), placed.labels.len()), (1, 2, 2));
@@ -856,7 +883,7 @@ mod tests {
     fn window(id: &str, x: f32, sidebar: bool) -> DropWindow {
         let frame = Rect { x, y: 0., w: 1200., h: 720. };
         let bar = Rect { x, y: 0., w: WIDTH, h: 600. };
-        let placed = layout(&one_host(&ids(3)), bar, 0.);
+        let placed = layout(0, &one_host(&ids(3)), bar, 0.);
         DropWindow { id: id.into(), frame, sidebar: sidebar.then_some(bar), rows: placed.rows.iter().map(|r| r.rect).collect(), lists: placed.lists, elsewhere: placed.elsewhere, list: list_rect(bar), little: false, spaces: ids(3), shown: Some("s1".into()), layers: vec![] }
     }
 
@@ -881,7 +908,7 @@ mod tests {
             Section { host: "local".into(), here: true, sessions: vec![("n1".into(), ids(2))], collapsed: false, folded: vec![] },
             Section { host: "b".into(), here: false, sessions: vec![("n1".into(), vec!["r1".into()])], collapsed: false, folded: vec![] },
         ];
-        let placed = layout(&sections, bar(), 0.);
+        let placed = layout(0, &sections, bar(), 0.);
         let mut w = window("w1", 0., true);
         (w.lists, w.rows, w.elsewhere) = (placed.lists.clone(), placed.rows.iter().map(|r| r.rect).collect(), placed.elsewhere.clone());
         let away = placed.away[0].rect;
@@ -902,7 +929,7 @@ mod tests {
             host("folded", vec![("a".into(), vec!["r1".into()])], true),
             host("folded-empty", vec![], true),
         ];
-        let placed = layout(&sections, bar(), 0.);
+        let placed = layout(0, &sections, bar(), 0.);
         assert_eq!(placed.new_sessions.iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>(), ["empty"]);
         let (empty, folded) = (placed.hosts[1].1, placed.hosts[2].1);
         assert_eq!(placed.new_sessions[0].1, Rect { x: PAD, y: empty.y + HOST_H, w: WIDTH - 2. * PAD, h: ROW_H });
@@ -918,8 +945,8 @@ mod tests {
     #[test]
     fn a_folded_session_keeps_its_divider_and_drops_its_tabs() {
         let section = |folded: Vec<String>| Section { host: "local".into(), here: true, sessions: vec![("n1".into(), ids(2)), ("n2".into(), vec!["t1".into()])], collapsed: false, folded };
-        let open = layout(&[section(vec![])], bar(), 0.);
-        let shut = layout(&[section(vec!["n1".into()])], bar(), 0.);
+        let open = layout(0, &[section(vec![])], bar(), 0.);
+        let shut = layout(0, &[section(vec!["n1".into()])], bar(), 0.);
         assert_eq!(shut.labels.len(), 2);
         assert_eq!(shut.rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["t1"]);
         assert_eq!(open.content - shut.content, 2. * (ROW_H + ROW_GAP));
@@ -954,7 +981,7 @@ mod tests {
     }
 
     fn scrolled_window(spaces: usize, scroll: f32) -> (DropWindow, Layout) {
-        let placed = layout(&one_host(&ids(spaces)), bar(), scroll);
+        let placed = layout(0, &one_host(&ids(spaces)), bar(), scroll);
         let w = DropWindow { id: "w1".into(), frame: Rect { x: 0., y: 0., w: 1200., h: 720. }, sidebar: Some(bar()), rows: placed.rows.iter().map(|r| r.rect).collect(), lists: placed.lists.clone(), elsewhere: vec![],
             list: list_rect(bar()), little: false, spaces: ids(spaces), shown: Some("s9".into()), layers: vec![] };
         (w, placed)

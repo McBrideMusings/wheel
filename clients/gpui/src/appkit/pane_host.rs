@@ -384,6 +384,12 @@ impl Host for PaneHost {
         }
     }
 
+    fn corner_radius(&self, pane: &str, radius: f64) {
+        let Some(layer) = self.slots.borrow().get(pane).and_then(|s| s.layer()) else { return };
+        layer.setCornerRadius(radius);
+        layer.setMasksToBounds(radius > 0.);
+    }
+
     fn hole_radii(&self, pane: &str, radii: &[f64]) {
         let Some(slot) = self.slots.borrow().get(pane).cloned() else { return };
         if *slot.ivars().radii.borrow() == radii {
@@ -528,7 +534,7 @@ impl Host for PaneHost {
             .map(|(id, s)| {
                 let facts = json!({
                     "hidden": s.isHidden(), "alpha": s.alphaValue(), "frame_top": top(s.frame()),
-                    "masked": s.layer().is_some_and(|l| l.mask().is_some()), "holes": *s.ivars().holes_top.borrow(), "mask_rects": s.ivars().shown.get(),
+                    "masked": s.layer().is_some_and(|l| l.mask().is_some()), "corner_radius": s.layer().map_or(0., |l| l.cornerRadius()), "holes": *s.ivars().holes_top.borrow(), "mask_rects": s.ivars().shown.get(),
                 });
                 let mut facts = facts;
                 if let Some(map) = maps.get(id) {
@@ -688,7 +694,9 @@ impl Host for PaneHost {
             let frame = top(slot.frame());
             // The slot is flipped, so what its holes leave counts from its top left as the window's rects do.
             let visible: Vec<[f64; 4]> = remainder(slot.bounds(), &slot.ivars().holes.borrow()).into_iter().map(|r| [frame[0] + r.origin.x, frame[1] + r.origin.y, r.size.width, r.size.height]).collect();
-            let picture = move |png: Option<Vec<u8>>| png.map(|png| EmbedPicture { frame, visible, png });
+            let radius = slot.layer().map_or(0., |l| l.cornerRadius());
+            let cover = self.streams.borrow().get(&key).is_some_and(|s| s.fills());
+            let picture = move |png: Option<Vec<u8>>| png.map(|png| EmbedPicture { frame, visible, png, radius, cover });
             if let Some(map) = self.maps.borrow().get(&key) {
                 finish(picture(wheel_webkit::cached_png(&map.view)));
             } else if let Some((view, _)) = self.looks.borrow().get(&key) {

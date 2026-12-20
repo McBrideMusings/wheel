@@ -3,8 +3,8 @@
 //! with a no-break space in place of each space, so the draft stays a plain string, a copied
 //! chip stays a chip and a chip that loses a character is plain text the agent can still read.
 //! The view paints the chip over the tag; `Chips` maps each tag to the full block.
-use crate::command_palette::query_score;
 use crate::header;
+use crate::pane_search::{self, Field, Subject};
 use std::{collections::HashMap, ops::Range};
 use wheel_proto::pane_ref::{PaneRef, TAG};
 
@@ -20,6 +20,8 @@ pub struct Candidate {
     pub server_name: String,
     pub space_id: String,
     pub space_name: String,
+    /// The named group of spaces the pane's space is in (ADR-0021).
+    pub session_name: String,
     pub pane: String,
     pub name: String,
     pub kind: String,
@@ -30,14 +32,13 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    /// The one line the picker's words are matched against.
-    pub fn haystack(&self) -> String {
-        let agent = self.agent.as_deref().unwrap_or("");
-        [self.server_name.as_str(), &self.space_name, &self.name, &self.program, &self.folder, &self.pane, agent]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
+    /// What names the pane to a program: its id, its agent's id, the program it runs.
+    fn ids(&self) -> [&str; 3] {
+        [&self.pane, self.agent.as_deref().unwrap_or(""), &self.program]
+    }
+
+    fn subject<'a>(&'a self, ids: &'a [&'a str], here: bool) -> Subject<'a> {
+        Subject { pane_name: &self.name, space_name: &self.space_name, session_name: &self.session_name, machine: &self.server_name, folder: &self.folder, ids, here, active_ms: 0 }
     }
 
     pub fn reference(&self) -> PaneRef {
@@ -54,20 +55,36 @@ pub fn query(draft: &str) -> Option<&str> {
     (!rest.contains('\n') && !rest.starts_with(char::is_whitespace) && rest.chars().count() <= 60).then_some(rest)
 }
 
-/// The indexes into `all` that `query` keeps, best first. Words match in any order against each
-/// pane's one line (the palette's matcher), across every server. A bare `@` keeps only this
-/// space's panes, agents first. `here` is the agent's server key and space.
+/// The indexes into `all` that `query` keeps, best first, by `pane_search::rank`: a pane whose
+/// own name holds the words lists before one that only matches through its space, session,
+/// machine, folder or ids. A bare `@` keeps only this space's panes, agents first. `here` is the
+/// agent's server key and space.
 pub fn rank(query: &str, all: &[Candidate], here: (&str, &str)) -> Vec<usize> {
     let query = query.trim();
     let local = |c: &Candidate| c.server_key == here.0 && c.space_id == here.1;
-    let mut kept: Vec<(usize, i32)> = all.iter().enumerate().filter_map(|(i, c)| {
-        if query.is_empty() { local(c).then_some((i, 0)) } else { query_score(query, &c.haystack()).map(|s| (i, s)) }
-    }).collect();
-    kept.sort_by(|a, b| {
-        let (ca, cb) = (&all[a.0], &all[b.0]);
-        b.1.cmp(&a.1).then(cb.agent.is_some().cmp(&ca.agent.is_some())).then(local(cb).cmp(&local(ca))).then(a.0.cmp(&b.0))
-    });
-    kept.into_iter().map(|(i, _)| i).collect()
+    if query.is_empty() {
+        let mut kept: Vec<usize> = (0..all.len()).filter(|&i| local(&all[i])).collect();
+        kept.sort_by_key(|&i| (all[i].agent.is_none(), i));
+        return kept;
+    }
+    let ids: Vec<[&str; 3]> = all.iter().map(Candidate::ids).collect();
+    let subjects: Vec<Subject> = all.iter().zip(&ids).map(|(c, ids)| c.subject(ids, local(c))).collect();
+    pane_search::rank(&subjects, query).into_iter().map(|h| h.index).collect()
+}
+
+/// The dim line under a row whose words matched only the pane's folder or one of its ids: the
+/// text that matched. None when the name, space, session or machine matched, which the row shows.
+pub fn dim_line(c: &Candidate, query: &str) -> Option<String> {
+    let ids = c.ids();
+    let subject = c.subject(&ids, false);
+    match pane_search::matched(&subject, query)? {
+        Field::Folder => Some(c.folder.clone()),
+        Field::Id => {
+            let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+            ids.iter().find(|id| words.iter().any(|w| id.to_lowercase().contains(w))).map(|id| id.to_string())
+        }
+        _ => None,
+    }
 }
 
 /// `text` cut into runs, each marked when it lies inside an occurrence of one of the query's
@@ -247,7 +264,7 @@ mod tests {
 
     fn cand(server: &str, space: &str, pane: &str, name: &str, agent: Option<&str>) -> Candidate {
         Candidate {
-            server_key: server.into(), server_id: format!("{server}-id"), server_name: server.into(), space_id: space.into(), space_name: space.into(),
+            server_key: server.into(), server_id: format!("{server}-id"), server_name: server.into(), space_id: space.into(), space_name: space.into(), session_name: "Main".into(),
             pane: pane.into(), name: name.into(), kind: if agent.is_some() { "agent" } else { "terminal" }.into(), agent: agent.map(Into::into),
             program: String::new(), folder: "/work".into(), tile: header::kind_tile("terminal", None),
         }
@@ -279,6 +296,29 @@ mod tests {
         assert_eq!(rank("design dev", &all, ("dev", "wheel")), [2]);
         assert_eq!(rank("dev design", &all, ("dev", "wheel")), [2]);
         assert!(rank("zzzz", &all, ("dev", "wheel")).is_empty());
+    }
+
+    #[test]
+    fn a_pane_named_for_the_words_lists_before_one_that_only_matches_through_its_space() {
+        let mut a = cand("dev", "wheel", "p1", "composer", None);
+        let mut b = cand("dev", "other", "p2", "wheel gpui", None);
+        let c = cand("dev", "wheel", "p3", "links", None);
+        a.session_name = "dusky-canyon".into();
+        b.session_name = "Main".into();
+        let all = vec![a, b, c];
+        assert_eq!(rank("wheel", &all, ("dev", "wheel")), [1, 0, 2], "the pane named wheel, then this space's panes by name");
+        assert_eq!(rank("dusky", &all, ("dev", "wheel")), [0], "the session's name is searched");
+    }
+
+    #[test]
+    fn a_folder_or_id_match_gets_a_dim_line_naming_it() {
+        let mut c = cand("dev", "wheel", "p31906", "search rows", Some("w9"));
+        c.program = "claude".into();
+        assert_eq!(dim_line(&c, "search"), None, "the name matched; the row shows it");
+        assert_eq!(dim_line(&c, "work"), Some("/work".into()));
+        assert_eq!(dim_line(&c, "p31906"), Some("p31906".into()));
+        assert_eq!(dim_line(&c, "claude"), Some("claude".into()));
+        assert_eq!(dim_line(&c, "zzz"), None);
     }
 
     #[test]

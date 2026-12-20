@@ -303,6 +303,18 @@ impl Client {
                 self.start_recording(pane, window, cx);
             }
         }
+        self.start_pane_shots(window, cx);
+        self.post_pane_images(cx);
+    }
+    /// Whether a shot or a copy waits to be drawn.
+    pub fn has_pane_shots(&self) -> bool {
+        let p = &self.pane_images;
+        !(p.window_shots.is_empty() && p.wheeld_shots.is_empty() && p.plugin_shots.is_empty())
+    }
+    /// Draw each waiting shot now and cut its pane from the drawing. Each draws the window itself, so
+    /// it runs when it is asked, not on the window's next frame: macOS draws no frame for a window it
+    /// does not show (covered, minimized, on another desktop), and a shot waiting for one never ends.
+    pub fn start_pane_shots(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for pane in std::mem::take(&mut self.pane_images.window_shots) {
             // After this render, drawn the way the debug snapshot is: a hidden window has no display
             // link to call a next-frame callback, and render_to_image needs a current frame.
@@ -342,6 +354,8 @@ impl Client {
             })
             .detach();
         }
+    }
+    fn post_pane_images(&mut self, cx: &mut Context<Self>) {
         for (pane, result) in std::mem::take(&mut self.pane_images.ready) {
             let toast = match result {
                 Ok(png) => {
@@ -422,17 +436,31 @@ fn draw_embeds(mut page: image::RgbaImage, at: [f64; 4], scale: f32, pictures: &
     for picture in pictures {
         let Ok(shot) = image::load_from_memory(&picture.png) else { continue };
         let f = picture.frame;
-        let shot = image::imageops::resize(&shot.to_rgba8(), (f[2] * s).round().max(1.) as u32, (f[3] * s).round().max(1.) as u32, image::imageops::FilterType::Triangle);
+        let shot = shot.to_rgba8();
+        // As the layer shows it: the picture keeps its shape, fitted inside the slot or covering it.
+        let (sx, sy) = (f[2] / f64::from(shot.width()), f[3] / f64::from(shot.height()));
+        let k = if picture.cover { sx.max(sy) } else { sx.min(sy) };
+        let (w, h) = (f64::from(shot.width()) * k, f64::from(shot.height()) * k);
+        let (left, top) = (f[0] + (f[2] - w) / 2., f[1] + (f[3] - h) / 2.);
+        let shot = image::imageops::resize(&shot, (w * s).round().max(1.) as u32, (h * s).round().max(1.) as u32, image::imageops::FilterType::Triangle);
+        let r = picture.radius.min(f[2] / 2.).min(f[3] / 2.);
         for v in &picture.visible {
-            // The part of this rect inside the page.
-            let (x0, y0) = (v[0].max(at[0]), v[1].max(at[1]));
-            let (x1, y1) = ((v[0] + v[2]).min(at[0] + at[2]), (v[1] + v[3]).min(at[1] + at[3]));
-            if x1 <= x0 || y1 <= y0 {
-                continue;
-            }
+            // The part of this rect inside the page and the picture.
+            let (x0, y0) = (v[0].max(at[0]).max(left), v[1].max(at[1]).max(top));
+            let (x1, y1) = ((v[0] + v[2]).min(at[0] + at[2]).min(left + w), (v[1] + v[3]).min(at[1] + at[3]).min(top + h));
             let px = |n: f64| (n * s).round().max(0.) as u32;
-            let part = image::imageops::crop_imm(&shot, px(x0 - f[0]), px(y0 - f[1]), px(x1 - x0), px(y1 - y0)).to_image();
-            image::imageops::replace(&mut page, &part, px(x0 - at[0]).into(), px(y0 - at[1]).into());
+            for y in px(y0 - at[1])..px(y1 - at[1]).min(page.height()) {
+                for x in px(x0 - at[0])..px(x1 - at[0]).min(page.width()) {
+                    // The pixel's centre in window points; outside a rounded corner's arc the slot shows nothing.
+                    let (cx, cy) = (at[0] + (f64::from(x) + 0.5) / s, at[1] + (f64::from(y) + 0.5) / s);
+                    let (dx, dy) = ((f[0] + r - cx).max(cx - (f[0] + f[2] - r)).max(0.), (f[1] + r - cy).max(cy - (f[1] + f[3] - r)).max(0.));
+                    if dx * dx + dy * dy > r * r {
+                        continue;
+                    }
+                    let (ix, iy) = (((cx - left) * s) as u32, ((cy - top) * s) as u32);
+                    page.put_pixel(x, y, *shot.get_pixel(ix.min(shot.width() - 1), iy.min(shot.height() - 1)));
+                }
+            }
         }
     }
     page
@@ -441,6 +469,15 @@ fn draw_embeds(mut page: image::RgbaImage, at: [f64; 4], scale: f32, pictures: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rounded_slot_cuts_the_picture_at_its_corners() {
+        let red = image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]));
+        let picture = EmbedPicture { frame: [0., 0., 8., 8.], visible: vec![[0., 0., 8., 8.]], png: png(red), radius: 4., cover: false };
+        let out = draw_embeds(image::RgbaImage::new(8, 8), [0., 0., 8., 8.], 1., &[picture]);
+        assert_eq!(out.get_pixel(0, 0).0[3], 0);
+        assert_eq!(out.get_pixel(4, 4).0, [255, 0, 0, 255]);
+    }
 
     fn png(image: image::RgbaImage) -> Vec<u8> {
         encode(image).unwrap()
@@ -460,7 +497,7 @@ mod tests {
         // A 10x10 page at (100, 50), 2 pixels a point; an embed at (104, 46) 4x8, its top 4 points cut by the page's edge.
         let page = image::RgbaImage::from_pixel(20, 20, image::Rgba([0, 0, 0, 255]));
         let red = image::RgbaImage::from_pixel(8, 16, image::Rgba([255, 0, 0, 255]));
-        let picture = EmbedPicture { frame: [104., 46., 4., 8.], visible: vec![[104., 46., 4., 8.]], png: png(red) };
+        let picture = EmbedPicture { frame: [104., 46., 4., 8.], visible: vec![[104., 46., 4., 8.]], png: png(red), radius: 0., cover: false };
         let out = draw_embeds(page, [100., 50., 10., 10.], 2., &[picture]);
         assert_eq!(out.get_pixel(8, 0)[0], 255, "the embed's part inside the page draws");
         assert_eq!(out.get_pixel(8, 7)[0], 255);
@@ -469,7 +506,7 @@ mod tests {
         // A hole over the embed's lower half leaves the page there.
         let page = image::RgbaImage::from_pixel(20, 20, image::Rgba([0, 0, 0, 255]));
         let red = image::RgbaImage::from_pixel(8, 16, image::Rgba([255, 0, 0, 255]));
-        let picture = EmbedPicture { frame: [104., 50., 4., 8.], visible: vec![[104., 50., 4., 4.]], png: png(red) };
+        let picture = EmbedPicture { frame: [104., 50., 4., 8.], visible: vec![[104., 50., 4., 4.]], png: png(red), radius: 0., cover: false };
         let out = draw_embeds(page, [100., 50., 10., 10.], 2., &[picture]);
         assert_eq!((out.get_pixel(8, 7)[0], out.get_pixel(8, 8)[0]), (255, 0));
     }

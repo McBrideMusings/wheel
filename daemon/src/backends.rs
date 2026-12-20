@@ -63,6 +63,38 @@ pub(crate) const USAGE_FEED: &str = "usage";
 /// How long a backend has to answer `action/invoke`.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The connection to send `action/invoke {action: name}` on: refused when the backend did not
+/// name the action in `initialize` or is not running.
+fn action_socket(backend: &Backend, plugin: &str, name: &str) -> Result<async_lsp::ServerSocket, String> {
+    let actions = backend.info.lock().unwrap().actions.clone();
+    if !actions.iter().any(|a| a == name) {
+        return Err(format!("plugin {plugin} has no action {name}; its actions: {}", list_or_none(&actions)));
+    }
+    backend.socket.lock().unwrap().clone().ok_or_else(|| format!("backend of {plugin} is not running"))
+}
+
+/// Send `action/invoke` and wait for the answer; `action` names it in errors.
+async fn invoke(socket: async_lsp::ServerSocket, action: &str, params: ActionInvokeParams) -> Result<Value, String> {
+    match tokio::time::timeout(ACTION_TIMEOUT, socket.request::<ActionInvoke>(params)).await {
+        Err(_) => Err(format!("{action} did not answer in {} s", ACTION_TIMEOUT.as_secs())),
+        Ok(Err(async_lsp::Error::Response(e))) => Err(format!("{action} failed: {}", e.message)),
+        Ok(Err(e)) => Err(format!("{action} failed: {e}")),
+        Ok(Ok(result)) => Ok(result),
+    }
+}
+
+impl AppState {
+    /// Start `source`'s backend when it is not running and ask it for action `name` with `args`,
+    /// for a caller wheeld checked itself (no pane grant). `space_dir` is the directory of the
+    /// space a started backend runs for (empty for none); `dir` is where this call reads from.
+    pub(crate) async fn call_backend(&self, source: &Source, plugin: &str, name: &str, space_dir: &str, dir: &str, args: Value) -> Result<Value, String> {
+        let backend = self.backends.ensure(self, source, space_dir).await?;
+        let socket = action_socket(&backend, plugin, name)?;
+        let params = ActionInvokeParams { action: name.to_string(), args, caller: json!({ "cwd": dir }) };
+        invoke(socket, &format!("{plugin}.{name}"), params).await
+    }
+}
+
 /// One change to a feed, as the hub broadcasts it.
 #[derive(Debug, Clone)]
 pub(crate) enum Update {
@@ -2491,19 +2523,7 @@ impl AppState {
         // the call.
         let ctx = self.action_ctx(pane)?;
         let as_agent = self.action_grant(&ctx, pane, action).await?;
-        let actions = backend.info.lock().unwrap().actions.clone();
-        if !actions.iter().any(|a| a == name) {
-            return Err(format!(
-                "plugin {plugin} has no action {name}; its actions: {}",
-                list_or_none(&actions)
-            ));
-        }
-        let socket = backend
-            .socket
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| format!("backend of {plugin} is not running"))?;
+        let socket = action_socket(&backend, plugin, name)?;
         let params = ActionInvokeParams {
             action: name.to_string(),
             args,
@@ -2518,12 +2538,7 @@ impl AppState {
                 })
             },
         };
-        match tokio::time::timeout(ACTION_TIMEOUT, socket.request::<ActionInvoke>(params)).await {
-            Err(_) => Err(format!("{action} did not answer in {} s", ACTION_TIMEOUT.as_secs())),
-            Ok(Err(async_lsp::Error::Response(e))) => Err(format!("{action} failed: {}", e.message)),
-            Ok(Err(e)) => Err(format!("{action} failed: {e}")),
-            Ok(Ok(result)) => Ok(result),
-        }
+        invoke(socket, action, params).await
     }
 
     /// The log of plugin `plugin`'s backend (as resolved in `space`): `(path, text)`, the last

@@ -425,6 +425,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let target = terms[1];
     let (run, split, parent, start, moved, drag_steps, drag_settled, window_resize, after_drag, after_status, saved, status, external, external_status, cli) = focus_and_resizes(run, terms.clone(), target, cx).await?;
     let (run, agent_pane, agent_name, agent_rect, cli_path, agent_report) = agent_turns(run, rects.clone(), cx).await?;
+    let (run, chat_lines_report) = chat_lines(run, agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, dictation_report) = dictation(run, agent_name.clone(), cx).await?;
     let (run, voice_report) = voice_mode(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, speech_settings_report) = speech_settings(run, cx).await?;
@@ -463,7 +464,6 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let (run, first_session_id, sidebar_report) = sidebar(run, click.clone(), cx).await?;
     let (run, title_report) = title_and_bottom_rows(run, first_session_id.clone(), native_panes.clone(), cx).await?;
     let (run, mirrors_report) = mirrors(run, terms[0].clone(), agent_pane.clone(), cli_path.clone(), cx).await?;
-    let (run, agents_report) = agents_surface(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, restore, first_session, first_space, both, distinct, hidden_native, second, second_session, native2, id1, id2, f1, f2, dragged, drag_dir, from2, over_window, window2_sees, after_window, desk, little_id, little_owner, little_frame, over_desk_floats, aim, chip_expect, chip_over_window) = second_window_and_space_drags(run, saved_file.clone(), native_panes.clone(), webs.clone(), cx).await?;
     let (run, card, card_hint, over_card) = space_drag_to_popover(run, dragged.clone(), f2.clone(), first_session.clone(), from2.clone(), native2.clone(), second.clone(), cx).await?;
     let (run, pane_away) = pane_drag_out_of_window(run, f1.clone(), f2.clone(), id1.clone(), id2.clone(), second.clone(), native2.clone(), second_session.clone(), first_space.clone(), dragged.clone(), drag_dir.clone(), native_panes.clone(), cx).await?;
@@ -525,6 +525,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
         "external_ratio_change": {"cli_exit": status.code(), "ratio_command": 0.3, "layout": external, "panes": per_pane(&external_status)},
         "sessions_windows": sessions_windows,
         "agent": agent_report,
+        "chat_lines": chat_lines_report,
         "markdown": markdown_report,
         "chat_links": links_report,
         "footer": footer_report,
@@ -537,7 +538,6 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
         "debug": debug_report,
         "sidebar": sidebar_report,
         "title_row": title_report,
-        "agents_mode": agents_report,
         "pane_grid": pane_grid_report,
         "windows": windows_report,
         "little_windows": little_report,
@@ -861,6 +861,17 @@ async fn agent_turns(run: Run, rects: Vec<(String, Rect)>, cx: &mut AsyncApp) ->
     let rows = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| (t.state.clone(), t.rows.clone())).unwrap_or_default());
     let attached = rows(cx)?;
     ensure!(attached.0 == "ready", "the agent pane did not attach to a ready agent: state {:?}", attached.0);
+    // The chat's lines (wheel-y7ms.3) as drawn, and the shared library's for the same rows, by
+    // kind and rows: the words of a running line change with the clock.
+    let shape = |v: &Value| v.as_array().map(|a| a.iter().map(|l| (l["item"].clone(), l["rows"].clone())).collect::<Vec<_>>()).unwrap_or_default();
+    let line_shapes = |cx: &mut AsyncApp| window.update(cx, |c, _, _| {
+        let t = &c.transcripts[&agent_name];
+        let library = serde_json::to_value(wheel_chat::chat_lines(t.chat_rows(), wheel_chat::ChatLayout::default(), t.busy(), wheel_gpui::transcript::now_secs())).unwrap_or_default();
+        (shape(&c.state_json()["chat_lines"][agent_name.as_str()]), shape(&library), t.busy())
+    });
+    draw(window, None, cx)?;
+    let (drawn_at_attach, library_at_attach, _) = line_shapes(cx)?;
+    ensure!(drawn_at_attach == library_at_attach && (!attached.1.is_empty() || drawn_at_attach.is_empty()), "the attached chat draws {drawn_at_attach:?}, the library {library_at_attach:?}");
     type_line(&native, "show tools", cx).await;
     let mut tool_rows = 0usize;
     let mut failed_rows = 0usize;
@@ -905,8 +916,140 @@ async fn agent_turns(run: Run, rects: Vec<(String, Rect)>, cx: &mut AsyncApp) ->
     draw(window, Some(output.join("client-agent.png")), cx)?;
     let state_after = rows(cx)?.0;
     let agent_report = json!({"pane": agent_pane, "agent": agent_name, "sent_seen_by_wheeld": sent_seen_by_wheeld, "tool_rows": tool_rows, "failed_rows": failed_rows,
-        "thought_rows": thought_rows, "diff_paths": diff_paths, "state_after": state_after, "rows_total": rows(cx)?.1.len()});
+        "thought_rows": thought_rows, "attach_lines": drawn_at_attach.len(), "diff_paths": diff_paths, "state_after": state_after, "rows_total": rows(cx)?.1.len()});
     Ok((Run { connection, layouts, window, native, markers, output }, agent_pane, agent_name, agent_rect, cli_path, agent_report))
+}
+
+/// The chat's lines (wheel-y7ms.3): after `agent_turns`, the lines `/state` lists are the ones the
+/// shared `wheel-chat` library lays the transcript out into; each turn's work folds into a
+/// "Worked for" line with its reasoning inside, the edit turn ends with its card, a press opens a
+/// work line, and the `chat.*` settings change what the chat draws.
+async fn chat_lines(run: Run, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
+    let config = |args: &[&str]| -> Result<()> {
+        let out = std::process::Command::new(&cli_path).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "config"]).args(args).output()?;
+        ensure!(out.status.success(), "wheel config {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        Ok(())
+    };
+    let drawn = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.state_json()["chat_lines"][agent_name.as_str()].clone());
+    let library = |layout: wheel_chat::ChatLayout, cx: &mut AsyncApp| window.update(cx, |c, _, _| {
+        let t = &c.transcripts[&agent_name];
+        serde_json::to_value(wheel_chat::chat_lines(t.chat_rows(), layout, t.busy(), wheel_gpui::transcript::now_secs())).unwrap_or_default()
+    });
+    let lines_of = |v: &Value, item: &str| v.as_array().map(|a| a.iter().filter(|l| l["item"] == item).cloned().collect::<Vec<_>>()).unwrap_or_default();
+    let standard = wheel_chat::ChatLayout::default();
+    draw(window, None, cx)?;
+    let first = drawn(cx)?;
+    ensure!(first == library(standard, cx)?, "the drawn lines {first} are not the library's {}", library(standard, cx)?);
+    let work = lines_of(&first, "work");
+    ensure!(work.len() == 2 && work.iter().all(|l| l["words"].as_str().is_some_and(|w| w.starts_with("Worked for "))), "each turn's work is one Worked for line: {work:?}");
+    let thoughts = window.update(cx, |c, _, _| c.transcripts[&agent_name].rows.iter().enumerate().filter(|(_, r)| matches!(r.kind, Kind::Thought(_))).map(|(i, _)| i as u64).collect::<Vec<_>>())?;
+    ensure!(thoughts.iter().all(|i| work.iter().any(|l| l["rows"].as_array().is_some_and(|r| r.iter().any(|x| x.as_u64() == Some(*i))))), "the reasoning rows {thoughts:?} sit outside the work lines {work:?}");
+    let edits = lines_of(&first, "edits");
+    // Both turns edit files: the tools turn two, the diff turn one.
+    ensure!(edits.len() == 2 && edits[0]["words"].as_str().is_some_and(|w| w.starts_with("Edited 2 files")) && edits[1]["words"].as_str().is_some_and(|w| w.starts_with("Edited 1 file")),
+        "each turn that edited files ends with its edits card: {edits:?}");
+    ensure!(first.as_array().and_then(|a| a.last()).is_some_and(|l| l["item"] == "edits"), "the edits card is not the chat's last line: {first}");
+    draw(window, Some(output.join("client-chat-lines.png")), cx)?;
+    // A press on the diff turn's work line opens it onto its calls, and a second closes it.
+    let host = work[1]["rows"][0].as_u64().unwrap_or_default();
+    let name = format!("line:{host}");
+    window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, host as usize);
+        cx.notify();
+    })?;
+    let mut closed = None;
+    for _ in 0..20 {
+        draw(window, None, cx)?;
+        closed = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &name))?;
+        if closed.is_some() {
+            break;
+        }
+    }
+    let closed = closed.ok_or_else(|| anyhow::anyhow!("{name} was not drawn"))?;
+    press_named(&native, window, &agent_name, &name, cx).await?;
+    draw(window, None, cx)?;
+    let opened = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &name))?.ok_or_else(|| anyhow::anyhow!("{name} was not drawn once open"))?;
+    ensure!(opened.3 > closed.3 + 20., "pressing the work line did not open it: {closed:?} then {opened:?}");
+    // A call inside the opened line opens onto what the agent sent with it and its diff. The
+    // fixture's chat shows little more than one line, so the column scrolls the call up to where
+    // the line's head was, which is in view.
+    let below = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("edit:{host}")))?.ok_or_else(|| anyhow::anyhow!("the opened work line drew no edit call for row {host}"))?;
+    window.update(cx, |c, _, cx| {
+        c.scroll_column(&agent_name, Some(f64::from(below.1 - opened.1)), None);
+        cx.notify();
+    })?;
+    draw(window, None, cx)?;
+    draw(window, None, cx)?;
+    let call = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("edit:{host}")))?.ok_or_else(|| anyhow::anyhow!("the edit call for row {host} went when the column scrolled"))?;
+    ensure!((call.1 - opened.1).abs() < 2., "scrolling by {} put the edit call at {call:?}, not at the line's head {opened:?}", below.1 - opened.1);
+    let cp = [f64::from(call.0 + call.2 / 2.), f64::from(call.1 + 14.)];
+    native.call(json!({"op":"post_mouse","kind":"down","point":cp}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":cp}));
+    tick(cx, 150).await;
+    draw(window, None, cx)?;
+    draw(window, None, cx)?;
+    let call_open = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("edit:{host}")))?.ok_or_else(|| anyhow::anyhow!("the edit call for row {host} went once pressed"))?;
+    ensure!(call_open.3 > call.3 + 20., "pressing the edit call did not open it: {call:?} then {call_open:?}");
+    draw(window, Some(output.join("client-chat-lines-open.png")), cx)?;
+    native.call(json!({"op":"post_mouse","kind":"down","point":cp}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":cp}));
+    tick(cx, 150).await;
+    window.update(cx, |c, _, cx| {
+        c.scroll_column(&agent_name, Some(f64::from(opened.1 - below.1)), None);
+        cx.notify();
+    })?;
+    draw(window, None, cx)?;
+    draw(window, None, cx)?;
+    let opened = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &name))?.ok_or_else(|| anyhow::anyhow!("{name} was not drawn"))?;
+    let p = [f64::from(opened.0 + opened.2 / 2.), f64::from(opened.1 + 14.)];
+    native.call(json!({"op":"post_mouse","kind":"down","point":p}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":p}));
+    tick(cx, 150).await;
+    draw(window, None, cx)?;
+    draw(window, None, cx)?;
+    let shut = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &name))?.ok_or_else(|| anyhow::anyhow!("{name} was not drawn once closed"))?;
+    ensure!((shut.3 - closed.3).abs() < 1., "a second press did not close the work line: {closed:?} then {shut:?}");
+    // The chat.* settings: a work line that counts its calls, then a line per call.
+    config(&["set", "chat.work.summary", "counts", "--machine"])?;
+    let counts = wheel_chat::ChatLayout { work_summary: wheel_chat::WorkSummary::Counts, ..standard };
+    let counted = until_state(&mut connection, &mut layouts, window, "chat.work.summary counts", |s| {
+        let lines = &s["chat_lines"][agent_name.as_str()];
+        lines_of(lines, "work").iter().all(|l| l["words"].as_str().is_some_and(|w| !w.starts_with("Worked for ")))
+    }, cx).await?["chat_lines"][agent_name.as_str()].clone();
+    ensure!(counted == library(counts, cx)?, "under chat.work.summary counts the drawn lines {counted} are not the library's");
+    config(&["set", "chat.tools.summary", "each", "--machine"])?;
+    let each = wheel_chat::ChatLayout { tools: wheel_chat::ToolSummary::Each, ..counts };
+    let apart = until_state(&mut connection, &mut layouts, window, "chat.tools.summary each", |s| lines_of(&s["chat_lines"][agent_name.as_str()], "work").is_empty(), cx).await?["chat_lines"][agent_name.as_str()].clone();
+    ensure!(apart == library(each, cx)?, "under chat.tools.summary each the drawn lines {apart} are not the library's");
+    draw(window, Some(output.join("client-chat-lines-each.png")), cx)?;
+    config(&["unset", "chat.tools.summary", "--machine"])?;
+    config(&["unset", "chat.work.summary", "--machine"])?;
+    let back = until_state(&mut connection, &mut layouts, window, "the chat.* settings unset", |s| lines_of(&s["chat_lines"][agent_name.as_str()], "work").iter().filter(|l| l["words"].as_str().is_some_and(|w| w.starts_with("Worked for "))).count() == 2, cx).await?["chat_lines"][agent_name.as_str()].clone();
+    ensure!(back == library(standard, cx)?, "with the settings unset the drawn lines {back} are not the library's");
+    // While a turn streams, the lines drawn are the library's for the rows so far, and its work
+    // line reads as running.
+    type_line(&native, "work slowly 3", cx).await;
+    let shape = |v: &Value| v.as_array().map(|a| a.iter().map(|l| (l["item"].clone(), l["rows"].clone())).collect::<Vec<_>>()).unwrap_or_default();
+    let (mut streamed, mut running) = (0usize, false);
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        let busy = window.update(cx, |c, _, _| c.transcripts[&agent_name].busy())?;
+        let drawn_now = drawn(cx)?;
+        if busy {
+            let library_now = library(standard, cx)?;
+            ensure!(shape(&drawn_now) == shape(&library_now), "while the turn streams the chat draws {drawn_now}, the library {library_now}");
+            streamed += 1;
+            running |= lines_of(&drawn_now, "work").last().and_then(|l| l["words"].as_str()).is_some_and(|w| !w.is_empty() && !w.starts_with("Worked for ") && !w.starts_with("Stopped after "));
+        } else if streamed > 0 {
+            break;
+        }
+    }
+    ensure!(streamed > 0 && running, "the work slowly turn: read {streamed} times while it ran, a running work line seen: {running}; lines {}", drawn(cx)?);
+    ensure!(drawn(cx)? == library(standard, cx)?, "after the work slowly turn the drawn lines {} are not the library's", drawn(cx)?);
+    let report = json!({"streamed": streamed, "lines": first.as_array().map(Vec::len), "work": work, "edits": edits, "closed_h": closed.3, "opened_h": opened.3, "call_h": [call.3, call_open.3], "counts_lines": counted.as_array().map(Vec::len), "each_lines": apart.as_array().map(Vec::len)});
+    Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 
 /// Mirror panes (wheel-eg4e.19.1): `wheel pane mirror` puts a mirror of a terminal and of an agent
@@ -1866,10 +2009,21 @@ async fn link_menu(run: &mut Run, agent_pane: &str, agent_name: &str, row: usize
     // A right press on the diff turn's edit row opens the file menu for the file it changed.
     let edit_row = window.update(cx, |c, _, _| c.transcripts[agent_name].rows.iter().rposition(|r| matches!(&r.kind, Kind::Tool { content, .. } if ToolRow::diff_paths(content) == ["src/a.rs"])))?
         .ok_or_else(|| anyhow::anyhow!("no edit row for src/a.rs"))?;
+    // The call is drawn inside its turn's work line (wheel-y7ms.3), which a press opens.
+    let lines = window.update(cx, |c, _, _| c.state_json()["chat_lines"][agent_name].clone())?;
+    let host = lines.as_array().and_then(|a| a.iter().find(|l| l["item"] == "work" && l["rows"].as_array().is_some_and(|r| r.iter().any(|x| x.as_u64() == Some(edit_row as u64)))))
+        .and_then(|l| l["rows"][0].as_u64()).ok_or_else(|| anyhow::anyhow!("no work line holds edit row {edit_row}: {lines}"))? as usize;
     window.update(cx, |c, _, cx| {
-        c.reveal(agent_name, edit_row);
+        c.reveal(agent_name, host);
         cx.notify();
     })?;
+    for _ in 0..20 {
+        draw(window, None, cx)?;
+        if window.update(cx, |c, _, _| c.control_bounds(agent_name, &format!("line:{host}")))?.is_some() {
+            break;
+        }
+    }
+    press_named(&native, window, agent_name, &format!("line:{host}"), cx).await?;
     let mut b = None;
     for _ in 0..20 {
         draw(window, None, cx)?;
@@ -4140,8 +4294,13 @@ async fn fork_and_reply_buttons(run: Run, agent_pane: String, agent_name: String
             }
         }
         ensure!(buttons == ["copy", "fork"] && lefts.windows(2).all(|w| w[0] < w[1]), "the turn end {fork_row} drew buttons {buttons:?} at x {lefts:?}");
+        // The buttons draw only while the pointer rests on the reply: it goes there first.
+        let copy = at("copy", cx)?.ok_or_else(|| anyhow::anyhow!("row {fork_row} drew no copy button"))?;
+        native.call(json!({"op":"post_mouse","kind":"move","point":[f64::from(copy.0 + copy.2 / 2.), f64::from(copy.1 + copy.3 / 2.)]}));
+        tick(cx, 100).await;
+        draw(window, None, cx)?;
         draw(window, Some(output.join("client-reply-buttons.png")), cx)?;
-        press(&native, at("copy", cx)?.unwrap());
+        press(&native, at("copy", cx)?.ok_or_else(|| anyhow::anyhow!("row {fork_row}'s copy button went"))?);
         tick(cx, 150).await;
         let copied = cx.update(|app| app.read_from_clipboard().and_then(|i| i.text())).unwrap_or_default();
         ensure!(copied == fork_text, "the copy button put {copied:?} on the clipboard, not {fork_text:?}");
@@ -4776,12 +4935,12 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     pump(&mut connection, 200, &mut layouts, window, cx).await?;
     let title = title_state(cx)?;
     draw(window, None, cx)?;
-    // Spaces mode: the session pill, a tab per space of the session, new space, the pinned Agents, More, the palette.
+    // Spaces mode: the session pill, a tab per space of the session, new space, More, the palette.
     let order = row_ids(&title);
     let tab_ids: Vec<String> = window.update(cx, |c, _, _| c.session_spaces().iter().map(|s| format!("tab-{}", s.id)).collect())?;
     let mut want = vec!["sidebar".to_owned(), "host".to_owned()];
     want.extend(tab_ids);
-    want.extend(["new-space", "view-agents", "more", "palette"].map(str::to_owned));
+    want.extend(["new-space", "more", "palette"].map(str::to_owned));
     ensure!(order == want, "the Spaces row's order: {order:?}, want {want:?} ({title})");
     let shown_tab = window.update(cx, |c, _, _| c.space_id().map(|s| format!("tab-{s}")))?.unwrap_or_default();
     ensure!(chip_of(&title, &shown_tab)["active"] == true, "the shown space's tab is not marked: {}", chip_of(&title, &shown_tab));
@@ -4798,26 +4957,8 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     ensure!(switcher_ids.first().is_some_and(|id| id.starts_with("host:")) && switcher_ids.ends_with(&["new-session".to_owned(), "add-server".to_owned()]) && session_count > 0, "the switcher's rows: {switcher}");
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
     ensure!(title_state(cx)?["menu"].is_null(), "Esc did not close the switcher");
-    // Agents' pin takes the window to Agents mode, and lit, back to Spaces.
-    let mut modes_seen = vec![];
-    for mode in ["agents", "spaces"] {
-        click_chip(window, Hit::View("agents".into()), cx).await?;
-        let state = title_state(cx)?;
-        ensure!(state["mode"] == mode && state["menu"].is_null(), "the Agents button did not take the window to {mode}: {}", state["mode"]);
-        modes_seen.push(state["mode"].clone());
-        let hidden = mode != "spaces";
-        wait(&native, &format!("every pane hidden={hidden} in {mode} mode"), |st| native_panes.iter().all(|(id, _)| st["panes"][id.as_str()]["hidden"] == hidden), cx).await?;
-        draw(window, Some(output.join(format!("client-mode-{mode}.png"))), cx)?;
-        let row = title_state(cx)?;
-        if mode == "spaces" {
-            ensure!(row_ids(&row) == order, "the row changed back in Spaces mode: {}", row["row"]);
-        } else {
-            // Agents keeps only the view buttons and the palette, each where Spaces mode put it (ADR-0064).
-            ensure!(row_ids(&row) == ["view-agents", "more", "palette"] && ["view-agents", "more", "palette"].iter().all(|id| chip_of(&row, id)["frame"] == chip_of(&title, id)["frame"]) && chip_of(&row, "view-agents")["active"] == true, "the row in {mode} mode: {}", row["row"]);
-        }
-    }
     // A plugin view (the fixture's `board/main`) takes the window: its script draws over the
-    // grid, the row is trimmed as in Agents, and an error in its script keeps its last render.
+    // grid, and an error in its script keeps its last render.
     let address = until_state(&mut connection, &mut layouts, window, "the board view listed", |s| s["modes"]["views"].as_array().is_some_and(|v| v.iter().any(|v| v["plugin"] == "board")), cx).await?["modes"]["views"]
         .as_array().unwrap().iter().find(|v| v["plugin"] == "board").unwrap()["address"].as_str().unwrap().to_owned();
     ensure!(window.update(cx, |c, _, _| c.mode_offered("board/main"))?, "board/main is not an offered mode");
@@ -4839,7 +4980,7 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     ensure!(text_of(&drawn, "Board 0").is_some(), "the board view's script drew nothing: {drawn}");
     let row = title_state(cx)?;
     // Not pinned, the board view shows lit in More's slot with the arrow on its corner.
-    ensure!(row_ids(&row) == ["view-agents", "view-board/main", "more-arrow", "palette"] && chip_of(&row, "view-board/main")["active"] == true
+    ensure!(row_ids(&row) == ["view-board/main", "more-arrow", "palette"] && chip_of(&row, "view-board/main")["active"] == true
         && chip_of(&row, "view-board/main")["frame"] == chip_of(&title, "more")["frame"], "the row in the board view: {}", row["row"]);
     // Its Map embed gets a shown native slot, as a drawn plugin pane's does.
     let map = |p: &Value| p["embeds"].as_object().into_iter().flatten().find(|(_, v)| v["component"] == "Map").map(|(_, v)| v["slot"]["hidden"].clone());
@@ -4860,17 +5001,15 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     draw(window, Some(output.join("client-mode-view-error.png")), cx)?;
     let broke = preview(cx)?;
     ensure!(broke["error"].as_str().is_some_and(|e| e.contains("board broke")) && text_of(&broke, "Board 1").is_some(), "the broken view lost its last render or its error: {broke}");
-    ensure!(row_ids(&title_state(cx)?) == ["view-agents", "view-board/main", "more-arrow", "palette"], "the row moved when the view broke: {}", title_state(cx)?["row"]);
+    ensure!(row_ids(&title_state(cx)?) == ["view-board/main", "more-arrow", "palette"], "the row moved when the view broke: {}", title_state(cx)?["row"]);
     // The lit button returns to Spaces and the view's script ends.
     click_chip(window, Hit::View("board/main".into()), cx).await?;
     ensure!(title_state(cx)?["mode"] == "spaces" && preview(cx)?.is_null() && row_ids(&title_state(cx)?) == order, "the lit board button did not take the view back to Spaces: {}", title_state(cx)?["mode"]);
-    // Show Agents and ⌥⌘1's Show Spaces take the window to each mode too.
-    for (action, mode) in [("mode-agents", "agents"), ("mode-spaces", "spaces")] {
-        ensure!(window.update(cx, |c, _, _| c.action_enabled(action))?, "{action} is disabled");
-        window.update(cx, |c, _, cx| c.run_action(action, cx))?;
-        draw(window, None, cx)?;
-        ensure!(title_state(cx)?["mode"] == mode, "{action} left the mode at {}", title_state(cx)?["mode"]);
-    }
+    // ⌥⌘1's Show Spaces takes the window to Spaces too.
+    ensure!(window.update(cx, |c, _, _| c.action_enabled("mode-spaces"))?, "mode-spaces is disabled");
+    window.update(cx, |c, _, cx| c.run_action("mode-spaces", cx))?;
+    draw(window, None, cx)?;
+    ensure!(title_state(cx)?["mode"] == "spaces", "mode-spaces left the mode at {}", title_state(cx)?["mode"]);
     // The pin (through the client's own entry point).
     window.update(cx, |c, _, _| c.set_pinned(true))?;
     ensure!(title_state(cx)?["pinned"] == true && log_has(cx, " pinned")?, "the pin did not take");
@@ -4916,303 +5055,9 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     // The bottom row needed the sidebar; the sections after this one read the title row, which the sidebar empties.
     window.update(cx, |c, _, _| c.set_sidebar(false))?;
     draw(window, None, cx)?;
-    let title_report = json!({"order": order, "modes": modes_seen, "switcher": switcher_ids,
+    let title_report = json!({"order": order, "switcher": switcher_ids,
         "badge": tabs["connection_badge"], "strip": summary, "meters_after_full": meters, "full_row": full_row});
     Ok((Run { connection, layouts, window, native, markers, output }, title_report))
-}
-
-/// The Agents mode's surface (wheel-0but.3), driven with real pointer events: every agent of the
-/// session is a full-chat card in the default order; a card dragged by its header and resized by
-/// its corner keeps its frame across a relaunch (the card files read again from disk); the surface
-/// pans; below 50% zoom a card is its dot and its name; a waiting card answers its permission
-/// inline; "+ Agent" starts an agent in a new pane, which appears as a card with no reload, and
-/// shows a closed card; closing a card leaves its agent running; a card drawn as one line; and the
-/// "+ Agent" button and the zoom readout never move.
-async fn agents_surface(run: Run, agent_pane: String, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
-    #[allow(unused_variables, unused_mut)]
-    let Run { mut connection, mut layouts, window, native, markers, output } = run;
-    let frames_file = output.join("agent-card-frames.json");
-    let prefs_file = output.join("agent-card-prefs.json");
-    for f in [&frames_file, &prefs_file] {
-        if let Err(e) = std::fs::remove_file(f) && e.kind() != std::io::ErrorKind::NotFound {
-            anyhow::bail!("could not clear {}: {e}", f.display());
-        }
-    }
-    window.update(cx, |c, _, _| c.reload_card_files(frames_file.clone(), prefs_file.clone()))?;
-    let state = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.agents_json());
-    let card_of = |s: &Value, pane: &str| s["cards"].as_array().and_then(|cs| cs.iter().find(|c| c["pane"] == pane).cloned()).unwrap_or(Value::Null);
-    let rect_of = |v: &Value| -> Rect { let n = |i: usize| v[i].as_f64().unwrap_or(0.) as f32; Rect { x: n(0), y: n(1), w: n(2), h: n(3) } };
-    let click = |native: &Native, at: [f64; 2]| {
-        native.call(json!({"op":"post_mouse","kind":"down","point":at}));
-        native.call(json!({"op":"post_mouse","kind":"up","point":at}));
-    };
-    let centre = |r: Rect| [f64::from(r.x + r.w / 2.), f64::from(r.y + r.h / 2.)];
-    // A press, a drag in steps and a release, each followed by a frame, as a person's hand makes them.
-    async fn drag(native: &Native, window: ClientWindow, from: [f64; 2], by: (f64, f64), cx: &mut AsyncApp) -> Result<()> {
-        native.call(json!({"op":"post_mouse","kind":"down","point":from}));
-        draw(window, None, cx)?;
-        for step in 1..=4 {
-            let f = f64::from(step) / 4.;
-            native.call(json!({"op":"post_mouse","kind":"drag","point":[from[0] + by.0 * f, from[1] + by.1 * f]}));
-            tick(cx, 30).await;
-            draw(window, None, cx)?;
-        }
-        native.call(json!({"op":"post_mouse","kind":"up","point":[from[0] + by.0, from[1] + by.1]}));
-        tick(cx, 50).await;
-        draw(window, None, cx)?;
-        Ok(())
-    }
-    let status_agents = |cli: &str| -> Result<Vec<String>> {
-        let out = std::process::Command::new(cli).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "status", "--json"]).output()?;
-        ensure!(out.status.success(), "wheel status: {}", String::from_utf8_lossy(&out.stderr));
-        let v: Value = serde_json::from_slice(&out.stdout)?;
-        let mut names = vec![];
-        fn walk(v: &Value, names: &mut Vec<String>) {
-            match v {
-                Value::Object(m) => {
-                    if m.get("kind").and_then(Value::as_str) == Some("agent") && let Some(a) = m.get("agent").and_then(Value::as_str) {
-                        names.push(a.to_owned());
-                    }
-                    m.values().for_each(|x| walk(x, names));
-                }
-                Value::Array(a) => a.iter().for_each(|x| walk(x, names)),
-                _ => {}
-            }
-        }
-        walk(&v, &mut names);
-        Ok(names)
-    };
-
-    // Every agent of the session is a full-chat card.
-    pick_mode(window, "agents", cx).await?;
-    pump(&mut connection, 300, &mut layouts, window, cx).await?;
-    draw(window, None, cx)?;
-    let session: Vec<String> = window.update(cx, |c, _, _| c.session_agents().into_iter().map(|(l, _, _)| l.id).collect())?;
-    let s = state(cx)?;
-    let mut drawn: Vec<String> = s["cards"].as_array().into_iter().flatten().filter_map(|c| c["pane"].as_str().map(str::to_owned)).collect();
-    drawn.sort();
-    let mut want = session.clone();
-    want.sort();
-    ensure!(!want.is_empty() && drawn == want && s["cards"].as_array().is_some_and(|cs| cs.iter().all(|c| c["dot"] == false && c["summary"] == false)), "the cards {drawn:?} are not every agent of the session {want:?}: {s}");
-    ensure!(window.update(cx, |c, _, _| !c.drawn_texts(&agent_name).is_empty())?, "the card drew no chat for {agent_name}");
-    let control = s["control"].clone();
-    let readout = s["readout"].clone();
-    draw(window, Some(output.join("client-agents-overview.png")), cx)?;
-    // Where "+ Agent" and the readout were drawn; every later state must draw them there.
-    let drawn_controls = |cx: &mut AsyncApp| -> Result<(Option<(f32, f32, f32, f32)>, Option<(f32, f32, f32, f32)>)> { Ok(window.update(cx, |c, _, _| (c.control_bounds("surface", "agents-control"), c.control_bounds("surface", "zoom-readout")))?) };
-    let controls_at = drawn_controls(cx)?;
-    ensure!(controls_at.0.is_some() && controls_at.1.is_some(), "+ Agent or the readout drew nowhere: {controls_at:?}");
-    let mut controls_seen = vec![("overview", controls_at)];
-    // The default order: the cards in their slots (row by row) rank needs you, stopped, working, done, idle.
-    let mut slots: Vec<(f64, f64, u64)> = s["cards"].as_array().into_iter().flatten().filter(|c| c["stored"] == false).map(|c| (c["world"][1].as_f64().unwrap_or(0.), c["world"][0].as_f64().unwrap_or(0.), c["rank"].as_u64().unwrap_or(9))).collect();
-    slots.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let ranks: Vec<u64> = slots.iter().map(|s| s.2).collect();
-    ensure!(ranks.windows(2).all(|w| w[0] <= w[1]), "the default slots are not in the order needs you, stopped, working, done, idle: {ranks:?}");
-
-    // A real drag on the header moves the card; one on its corner resizes it.
-    let before = rect_of(&card_of(&s, &agent_pane)["world"]);
-    let at = rect_of(&card_of(&s, &agent_pane)["rect"]);
-    drag(&native, window, [f64::from(at.x + 40.), f64::from(at.y + TITLE / 2.)], (60., 40.), cx).await?;
-    let moved = rect_of(&card_of(&state(cx)?, &agent_pane)["world"]);
-    ensure!((moved.x - before.x - 60.).abs() < 1. && (moved.y - before.y - 40.).abs() < 1. && card_of(&state(cx)?, &agent_pane)["stored"] == true, "the header drag moved the card from {before:?} to {moved:?}");
-    draw(window, Some(output.join("client-agents-dragged.png")), cx)?;
-    let at = rect_of(&card_of(&state(cx)?, &agent_pane)["rect"]);
-    drag(&native, window, [f64::from(at.x + at.w - 6.), f64::from(at.y + at.h - 6.)], (80., 240.), cx).await?;
-    let resized = rect_of(&card_of(&state(cx)?, &agent_pane)["world"]);
-    ensure!((resized.w - moved.w - 80.).abs() < 1. && (resized.h - moved.h - 240.).abs() < 1. && (resized.x - moved.x).abs() < 1., "the corner drag resized the card from {moved:?} to {resized:?}");
-    draw(window, Some(output.join("client-agents-resized.png")), cx)?;
-    // A relaunch reads the frames back from the disk.
-    window.update(cx, |c, _, _| c.reload_card_files(frames_file.clone(), prefs_file.clone()))?;
-    draw(window, None, cx)?;
-    let relaunched = rect_of(&card_of(&state(cx)?, &agent_pane)["world"]);
-    ensure!(relaunched == resized, "after a relaunch the card is at {relaunched:?}, not {resized:?} (file {})", std::fs::read_to_string(&frames_file).unwrap_or_default());
-
-    // A real drag on the empty surface pans it.
-    let area = window.update(cx, |c, _, _| c.grid_area())?;
-    let pan_before = state(cx)?["camera"]["pan"].clone();
-    // From 40 pt inside the surface, so the drag up and left ends inside it too.
-    let empty = (0..40).flat_map(|i| (0..20).map(move |j| (area.x + 40. + i as f32 * area.w / 40., area.y + 40. + j as f32 * area.h / 20.)))
-        .find(|&(x, y)| { let s = state(cx).unwrap_or(Value::Null); !s["cards"].as_array().into_iter().flatten().any(|c| wheel_gpui::sidebar::contains(rect_of(&c["hit"]), x, y)) && !wheel_gpui::sidebar::contains(rect_of(&s["control"]), x, y) && !wheel_gpui::sidebar::contains(rect_of(&s["readout"]), x, y) })
-        .ok_or_else(|| anyhow::anyhow!("no empty point on the surface"))?;
-    drag(&native, window, [f64::from(empty.0), f64::from(empty.1)], (-30., -20.), cx).await?;
-    let pan_after = state(cx)?["camera"]["pan"].clone();
-    ensure!((pan_after[0].as_f64().unwrap_or(0.) - pan_before[0].as_f64().unwrap_or(0.) + 30.).abs() < 1. && (pan_after[1].as_f64().unwrap_or(0.) - pan_before[1].as_f64().unwrap_or(0.) + 20.).abs() < 1., "the surface drag panned from {pan_before} to {pan_after}");
-
-    // At 50% a card is still its chat; below it, its dot and its name, coloured by its state.
-    let middle = (area.x + area.w / 2., area.y + area.h / 2.);
-    window.update(cx, |c, _, _| c.surface_zoom(middle, 0.5))?;
-    draw(window, None, cx)?;
-    let half = state(cx)?;
-    ensure!(half["camera"]["readout"] == "50%" && half["cards"].as_array().is_some_and(|cs| cs.iter().all(|c| c["dot"] == false)), "at 50% the cards should be full: {half}");
-    draw(window, Some(output.join("client-agents-half.png")), cx)?;
-    window.update(cx, |c, _, _| c.surface_zoom(middle, 0.8))?;
-    draw(window, None, cx)?;
-    let dots = state(cx)?;
-    ensure!(dots["camera"]["readout"] == "40%" && dots["cards"].as_array().is_some_and(|cs| cs.iter().all(|c| c["dot"] == true)), "at 40% every card should be a dot: {dots}");
-    ensure!(window.update(cx, |c, _, _| c.control_bounds(&agent_pane, "card-dot").is_some())?, "the dot card drew nowhere");
-    let hits: Vec<Rect> = dots["cards"].as_array().into_iter().flatten().map(|c| rect_of(&c["hit"])).collect();
-    let apart = |a: &Rect, b: &Rect| a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
-    ensure!(hits.iter().enumerate().all(|(i, a)| hits[i + 1..].iter().all(|b| apart(a, b))), "dot cards overlap at 40%: {hits:?}");
-    let colours: Vec<(String, String)> = dots["cards"].as_array().into_iter().flatten().map(|c| (c["status"].as_str().unwrap_or("none").to_owned(), c["colour"].as_str().unwrap_or("none").to_owned())).collect();
-    ensure!(colours.iter().all(|(s, c)| match s.as_str() { "needs_you" => c == "#ff9f0a", "stopped" => c == "#ff453a", "idle" => c == "#30d158", "working" | "done" => c == "#0a84ff", _ => true }), "the dots' colours: {colours:?}");
-    draw(window, Some(output.join("client-agents-dots.png")), cx)?;
-    controls_seen.push(("dots", drawn_controls(cx)?));
-    // A real click on the readout puts the zoom back to 100%.
-    click(&native, centre(rect_of(&readout)));
-    draw(window, None, cx)?;
-    ensure!(state(cx)?["camera"]["readout"] == "100%", "the readout's click left the zoom at {}", state(cx)?["camera"]["readout"]);
-
-    // A waiting card answers its permission on the card: a real click on Allow.
-    let at = rect_of(&card_of(&state(cx)?, &agent_pane)["rect"]);
-    click(&native, [f64::from(at.x + 40.), f64::from(at.y + TITLE / 2.)]);
-    draw(window, None, cx)?;
-    ensure!(window.update(cx, |c, _, _| c.focus.current.clone())?.as_deref() == Some(agent_pane.as_str()), "a press on the card's header did not give it the keyboard");
-    let replies = |cx: &mut AsyncApp| -> Result<String> { Ok(window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| t.rows.iter().filter_map(|r| match &r.kind { Kind::Reply(x) => Some(x.clone()), _ => None }).collect::<Vec<_>>().join("\n")).unwrap_or_default())?) };
-    let replies_before = replies(cx)?.matches("permission: allow").count();
-    type_line(&native, "permission described", cx).await;
-    let mut perm = Value::Null;
-    for _ in 0..300 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        perm = window.update(cx, |c, _, _| c.perm_card_json(&agent_pane))?;
-        if !perm.is_null() && !perm["tool"].is_null() {
-            break;
-        }
-    }
-    ensure!(!perm.is_null(), "the card drew no permission request");
-    draw(window, None, cx)?;
-    let waiting = card_of(&state(cx)?, &agent_pane);
-    ensure!(waiting["status"] == "needs_you" && waiting["colour"] == "#ff9f0a", "a waiting card should read needs you in orange: {waiting}");
-    let eye_waiting = window.update(cx, |c, _, _| c.title_json())?["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == "view-agents").cloned()).unwrap_or(Value::Null);
-    ensure!(eye_waiting["dot"] == true, "Agents' button shows no dot while an agent of the shown session waits: {eye_waiting}");
-    draw(window, Some(output.join("client-agents-permission.png")), cx)?;
-    let allow_id = perm["buttons"].as_array().and_then(|b| b.iter().find(|b| b["prominent"] == true)).and_then(|b| b["id"].as_str()).unwrap_or_default().to_owned();
-    let allow = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("perm:{allow_id}")))?.ok_or_else(|| anyhow::anyhow!("the card drew no Allow button: {perm}"))?;
-    let card_rect = rect_of(&card_of(&state(cx)?, &agent_pane)["rect"]);
-    ensure!(wheel_gpui::sidebar::contains(card_rect, allow.0 + allow.2 / 2., allow.1 + allow.3 / 2.), "Allow at {allow:?} is outside the card {card_rect:?}");
-    click(&native, [f64::from(allow.0 + allow.2 / 2.), f64::from(allow.1 + allow.3 / 2.)]);
-    let mut allowed = false;
-    for _ in 0..300 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        if window.update(cx, |c, _, _| c.perm_card_json(&agent_pane).is_null())? && replies(cx)?.matches("permission: allow").count() > replies_before {
-            allowed = true;
-            break;
-        }
-    }
-    ensure!(allowed, "the click on Allow did not answer the request: {}", replies(cx)?);
-
-    // An agent in a session no window shows (wheel-o8hq.7) is no card, and its waiting lights no
-    // dot on the eye: the surface and the eye read only the session this window shows.
-    let away_dir = std::env::temp_dir().join(format!("wheel-gpui-agents-away-{}", std::process::id()));
-    std::fs::create_dir_all(&away_dir)?;
-    let (ok, out, err) = run_pumped(&["session", "new", "Away"], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel session new failed: {err}");
-    let away_session = out.trim().to_owned();
-    let (ok, out, err) = run_pumped(&["space", "new", "--dir", &away_dir.to_string_lossy(), "--name", "away", "--session", &away_session, "--background"], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel space new in {away_session} failed: {err}");
-    let away_space = out.trim().to_owned();
-    let (ok, out, err) = run_pumped(&["space", "ls", "--json"], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel space ls failed: {err}");
-    let listed_spaces: Value = serde_json::from_str(&out)?;
-    let away_pane = listed_spaces.as_array().and_then(|s| s.iter().find(|s| s["id"] == away_space.as_str())).and_then(|s| s["panes"][0].as_str()).map(str::to_owned)
-        .ok_or_else(|| anyhow::anyhow!("the away space {away_space} has no pane: {out}"))?;
-    let (ok, _, err) = run_pumped(&["pane", "start", &away_pane, "agent", "--agent", "claude"], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel pane start {away_pane} agent failed: {err}");
-    let cli = std::env::var("WHEEL_CLIENT_CLI")?;
-    let mut asking = std::process::Command::new(&cli).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "agent", "send", &away_pane, "permission described", "--timeout", "60"])
-        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?;
-    let away_waits = |c: &Client| c.layout_lists().1.iter().find(|s| s.id == away_space).is_some_and(|s| s.all().any(|l| l.id == away_pane && l.kind == "agent" && matches!(l.status, Some(wheel_proto::PaneStatus::NeedsYou { .. }))));
-    let mut away_waiting = false;
-    for _ in 0..300 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        if window.update(cx, |c, _, _| away_waits(c))? {
-            away_waiting = true;
-            break;
-        }
-    }
-    let _ = asking.kill();
-    let _ = asking.wait();
-    ensure!(away_waiting, "the agent in {away_space} never read needs you in this window's spaces");
-    draw(window, None, cx)?;
-    let away_state = state(cx)?;
-    let eye = window.update(cx, |c, _, _| c.title_json())?["row"].as_array().and_then(|r| r.iter().find(|c| c["id"] == "view-agents").cloned()).unwrap_or(Value::Null);
-    let shown_session = window.update(cx, |c, _, _| c.session_id().map(str::to_owned))?;
-    ensure!(shown_session.as_deref() != Some(away_session.as_str()), "the window shows the away session {away_session}");
-    ensure!(card_of(&away_state, &away_pane).is_null() && !window.update(cx, |c, _, _| c.session_agents().iter().any(|(l, _, _)| l.id == away_pane))?, "the agent of another session is a card: {away_state}");
-    ensure!(eye["dot"] == false, "Agents' button shows a dot for an agent of another session: {eye}");
-    draw(window, Some(output.join("client-agents-away-session.png")), cx)?;
-    let (ok, _, err) = run_pumped(&["session", "close", &away_session], &mut connection, &mut layouts, window, cx).await?;
-    ensure!(ok, "wheel session close {away_session} failed: {err}");
-    let _ = std::fs::remove_dir_all(&away_dir);
-    let away = json!({"session": away_session, "space": away_space, "pane": away_pane, "card": card_of(&away_state, &away_pane), "eye_dot": eye["dot"]});
-
-    // Closing a card hides it; its agent keeps running.
-    draw(window, None, cx)?;
-    let close = window.update(cx, |c, _, _| c.control_bounds(&agent_pane, "card-close"))?.ok_or_else(|| anyhow::anyhow!("the card drew no close button"))?;
-    click(&native, [f64::from(close.0 + close.2 / 2.), f64::from(close.1 + close.3 / 2.)]);
-    draw(window, None, cx)?;
-    let closed = state(cx)?;
-    ensure!(card_of(&closed, &agent_pane).is_null() && closed["closed"].as_array().is_some_and(|c| c.iter().any(|p| p == agent_pane.as_str())), "the close button left the card: {closed}");
-    pump(&mut connection, 300, &mut layouts, window, cx).await?;
-    let listed = status_agents(&cli_path)?;
-    ensure!(listed.contains(&agent_name), "wheel status no longer lists {agent_name} after its card closed: {listed:?}");
-    // The control shows it again: a real click on "+ Agent", then on its row, which is unchecked.
-    click(&native, centre(rect_of(&control)));
-    draw(window, None, cx)?;
-    let menu = state(cx)?["menu"].clone();
-    let row = menu["rows"].as_array().and_then(|r| r.iter().find(|r| r["id"] == format!("show:{agent_pane}")).cloned()).ok_or_else(|| anyhow::anyhow!("the menu has no show row for {agent_pane}: {menu}"))?;
-    ensure!(row["checked"] == false, "a closed card's row is checked: {row}");
-    draw(window, Some(output.join("client-agents-menu.png")), cx)?;
-    controls_seen.push(("menu", drawn_controls(cx)?));
-    click(&native, centre(rect_of(&row["frame"])));
-    draw(window, None, cx)?;
-    ensure!(!card_of(&state(cx)?, &agent_pane).is_null() && state(cx)?["menu"].is_null(), "the show row did not bring the card back: {}", state(cx)?);
-
-    // One line, and back.
-    let line = window.update(cx, |c, _, _| c.control_bounds(&agent_pane, "card-summary"))?.ok_or_else(|| anyhow::anyhow!("the card drew no one-line button"))?;
-    click(&native, [f64::from(line.0 + line.2 / 2.), f64::from(line.1 + line.3 / 2.)]);
-    draw(window, None, cx)?;
-    let one = card_of(&state(cx)?, &agent_pane);
-    ensure!(one["summary"] == true && (rect_of(&one["world"]).h - wheel_gpui::cards::SUMMARY_H).abs() < 0.5, "the one-line button left the card at {one}");
-    draw(window, Some(output.join("client-agents-summary.png")), cx)?;
-    controls_seen.push(("summary", drawn_controls(cx)?));
-    let back = window.update(cx, |c, _, _| c.control_bounds(&agent_pane, "card-summary"))?.ok_or_else(|| anyhow::anyhow!("the one-line card drew no full button"))?;
-    click(&native, [f64::from(back.0 + back.2 / 2.), f64::from(back.1 + back.3 / 2.)]);
-    draw(window, None, cx)?;
-    let full = card_of(&state(cx)?, &agent_pane);
-    ensure!(full["summary"] == false && rect_of(&full["world"]) == relaunched, "the full chat came back at {full}, not {relaunched:?}");
-
-    // "+ Agent" starts an agent in a new pane, which becomes a card with no reload.
-    click(&native, centre(rect_of(&control)));
-    draw(window, None, cx)?;
-    let menu = state(cx)?["menu"].clone();
-    let start = menu["rows"].as_array().and_then(|r| r.iter().find(|r| r["id"].as_str().is_some_and(|id| id.starts_with("start:"))).cloned()).ok_or_else(|| anyhow::anyhow!("the menu offers no agent to start: {menu}"))?;
-    let frames_before = layouts;
-    click(&native, centre(rect_of(&start["frame"])));
-    let mut new_pane = None;
-    for _ in 0..300 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        let now = state(cx)?;
-        if let Some(c) = now["cards"].as_array().and_then(|cs| cs.iter().find(|c| c["pane"].as_str().is_some_and(|p| !session.iter().any(|s| s == p)) && c["agent"].is_string())) {
-            new_pane = c["pane"].as_str().map(str::to_owned);
-            break;
-        }
-    }
-    let new_pane = new_pane.ok_or_else(|| anyhow::anyhow!("no card appeared for the started agent ({} layouts since): {}", layouts - frames_before, state(cx).unwrap_or_default()))?;
-    draw(window, None, cx)?;
-    draw(window, Some(output.join("client-agents-started.png")), cx)?;
-    controls_seen.push(("started", drawn_controls(cx)?));
-    ensure!(controls_seen.iter().all(|(_, c)| *c == controls_at), "+ Agent or the readout moved: {controls_seen:?}");
-    let log: Vec<String> = window.update(cx, |c, _, _| c.toast_log.iter().filter(|l| l.starts_with("agent card") || l.starts_with("agents surface")).cloned().collect())?;
-    // The started agent's pane goes, so later steps see the fixture's panes only.
-    let out = std::process::Command::new(&cli_path).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "pane", "close", &new_pane]).output()?;
-    ensure!(out.status.success(), "pane close {new_pane}: {}", String::from_utf8_lossy(&out.stderr));
-    pump(&mut connection, 500, &mut layouts, window, cx).await?;
-    pick_mode(window, "spaces", cx).await?;
-    let report = json!({"cards": drawn, "default_ranks": ranks, "moved": [moved.x, moved.y], "resized": [resized.w, resized.h], "relaunched": [relaunched.x, relaunched.y, relaunched.w, relaunched.h],
-        "pan": [pan_before, pan_after], "dot_colours": colours, "allow": allow_id, "away_session": away, "closed_still_listed": listed.contains(&agent_name), "started": new_pane, "control": control, "readout": readout, "controls_drawn": controls_seen.iter().map(|(state, c)| json!({"state": state, "control": c.0.map(|b| [b.0, b.1, b.2, b.3]), "readout": c.1.map(|b| [b.0, b.1, b.2, b.3])})).collect::<Vec<_>>(), "log": log});
-    // Written now, so the step's proof survives a later step's failure.
-    std::fs::write(output.join("agents-report.json"), serde_json::to_vec_pretty(&report)?)?;
-    Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 
 /// A second window with its own connection, restored windows, and a space dragged between
@@ -7630,7 +7475,7 @@ async fn web_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize, wi
 }
 
 /// GPUI's own `ui.VideoStream` (wheel-4d1o.6), on a fresh preview of plugin pane `pane` showing the
-/// gallery: each of its four `gallery.demo` streams asks wheeld for its socket, reads and decodes
+/// gallery: each of its five `gallery.demo` streams asks wheeld for its socket, reads and decodes
 /// the backend's 320x180 H.264 in its native slot (at least 10 frames, its size read from the
 /// slot's own state, never compared with a drawn rect), and the first one's slot lies on the rect
 /// the embed drew at. A click at that slot's middle, posted to the view the window's hit test
@@ -7675,10 +7520,10 @@ async fn stream_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize,
         }
         // The first stream at the top of the page: its whole rect inside the body.
         let body = plugin_body(window, pane, cx)?;
-        let first = until!("the gallery should draw four gallery.demo VideoStreams", |e: &Value| streams(e).len() == 4 && streams(e).iter().all(|v| nums(&v["bounds"]).len() == 4 && nums(&v["bounds"])[3] > 0.));
+        let first = until!("the gallery should draw five gallery.demo VideoStreams", |e: &Value| streams(e).len() == 5 && streams(e).iter().all(|v| nums(&v["bounds"]).len() == 4 && nums(&v["bounds"])[3] > 0.));
         let top = nums(&streams(&first)[0]["bounds"])[1] - f64::from(body.1) - 8.;
         ensure!(window.update(cx, |c, _, cx| c.plugin_preview_scroll(pane, top as f32, cx))?, "the gallery is not previewed");
-        let playing = until!("each of the four streams should decode at least 10 frames of 320x180 in its slot", |e: &Value| streams(e).len() == 4 && streams(e).iter().all(decoding));
+        let playing = until!("each of the five streams should decode at least 10 frames of 320x180 in its slot", |e: &Value| streams(e).len() == 5 && streams(e).iter().all(decoding));
         let all = streams(&playing);
         keys.extend(all.iter().filter_map(|v| v["key"].as_str().map(str::to_owned)));
         let shown = &all[0];
@@ -7691,6 +7536,7 @@ async fn stream_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize,
         let quiet = all.iter().find(|v| v["input"] == false).cloned().ok_or_else(|| anyhow::anyhow!("the gallery has no input = false stream: {all:?}"))?;
         let quiet_gain = all.iter().find_map(|v| v["slot"]["stream"]["gain"].as_f64().filter(|g| (g - 0.25).abs() < 0.001));
         ensure!(quiet_gain.is_some() && all.iter().any(|v| v["slot"]["stream"]["fills"] == true), "one stream should play at 0.25 and one fill its frame: {all:?}");
+        ensure!(all.iter().any(|v| v["slot"]["corner_radius"] == 24.0), "the clipped stream's slot should be rounded to 24: {all:?}");
         // The click, at the middle of the first stream's slot, through the view the window's hit test reaches.
         let middle = [b[0] + b[2] / 2., b[1] + b[3] / 2.];
         let hit = native.call(json!({"op":"hit","point":middle}));
@@ -10615,7 +10461,7 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
     let little_id = cx.update(|app| handles.0.update(app, |c, _, cx| c.open_little(&little_space, cx)))?.ok_or_else(|| anyhow::anyhow!("no little window opened on {little_space}"))?;
     let little = wheel_gpui::window_handle(&little_id).ok_or_else(|| anyhow::anyhow!("no handle for little window {little_id}"))?;
     let near = |a: &[f32], b: &[f32]| a.len() == 4 && b.len() == 4 && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1.);
-    // Window 2's body mode and a zoomed pane are saved and restored with it.
+    // Window 2's zoomed pane is saved and restored with it, and a saved mode this client lacks (`agents`) comes back as Spaces.
     let zoom_pane = handles.1.update(cx, |c, _, _| {
         let (spaces, shown) = (c.layout_lists().1, c.state_json()["active"].clone());
         spaces.iter().find(|s| shown == json!(s.id)).and_then(|s| wheel_gpui::layout::leaves_of(&s.root).first().map(|l| l.id.clone()))
@@ -10703,7 +10549,7 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
             draw(*handle, None, cx)?;
             views.push(handle.update(cx, |c, _, _| (c.win.mode.clone(), c.state_json()["grid_motion"]["zoomed"].clone()))?);
         }
-        if views.iter().any(|v| v.0 == "agents") && views.iter().any(|v| v.1 == json!(zoom_pane)) {
+        if views.iter().all(|v| v.0 == "spaces") && views.iter().any(|v| v.1 == json!(zoom_pane)) {
             break;
         }
         tick(cx, 100).await;
@@ -10712,7 +10558,7 @@ async fn restore_check(file: &std::path::Path, frames: (&[f32], &[f32]), session
     for handle in &opened {
         zoom_log.push(handle.update(cx, |c, _, _| (c.window_id().to_owned(), c.state_json()["active"].clone(), c.toast_log.iter().filter(|l| l.contains("zoom")).cloned().collect::<Vec<_>>()))?);
     }
-    ensure!(views.iter().any(|v| v.0 == "agents") && views.iter().any(|v| v.1 == json!(zoom_pane)), "the reopened windows restored neither Agents mode nor the zoom on {zoom_pane}: {views:?}, {zoom_log:?}");
+    ensure!(views.iter().all(|v| v.0 == "spaces") && views.iter().any(|v| v.1 == json!(zoom_pane)), "the reopened windows did not show Spaces for the saved mode and the zoom on {zoom_pane}: {views:?}, {zoom_log:?}");
     close_all(&opened, cx)?;
     handles.1.update(cx, |c, _, cx| { c.toggle_zoom(&zoom_pane); cx.notify() })?;
     handles.0.update(cx, |c, _, cx| { c.set_mode("spaces"); cx.notify() })?;
