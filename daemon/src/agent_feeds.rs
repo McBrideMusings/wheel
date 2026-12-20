@@ -183,6 +183,11 @@ fn pump_status(
     (value, task)
 }
 
+/// The footer feed's value for `pane`; Null for an agent no pane shows.
+fn footer_feed_value(state: &AppState, agent: &Agent, pane: Option<&str>) -> Value {
+    pane.and_then(|p| crate::zone::footer_value(state, agent, p)).unwrap_or(Value::Null)
+}
+
 /// Keep the footer current from the broadcasts that change it (`zone::footer_changed_by`). `pane` is the agent pane the
 /// footer sits under, or None for an agent no pane shows, which has no footer.
 fn pump_footer(
@@ -190,12 +195,12 @@ fn pump_footer(
     agent: Arc<Agent>,
     pane: Option<String>,
     mut rx: broadcast::Receiver<ServerMsg>,
+    first: Value,
     out: Publisher,
 ) -> (Value, tokio::task::JoinHandle<()>) {
     let name = agent.name.clone();
     let weak = Arc::downgrade(&agent);
-    let value = move |state: &AppState, agent: &Agent| pane.as_deref().and_then(|p| crate::zone::footer_value(state, agent, p)).unwrap_or(Value::Null);
-    let first = state.upgrade().map_or(Value::Null, |s| value(&s, &agent));
+    let value = move |state: &AppState, agent: &Agent| footer_feed_value(state, agent, pane.as_deref());
     drop(agent);
     let task = tokio::spawn(async move {
         loop {
@@ -253,7 +258,14 @@ impl AppState {
         // is missed.
         Ok(match name {
             "agent.transcript" => hub.subscribe_pumped(name, params, |out| pump_transcript(agent, out)),
-            "agent.footer" => hub.subscribe_pumped(name, params, |out| pump_footer(self.me.clone(), agent, pane, self.global.subscribe(), out)),
+            "agent.footer" => {
+                // The hub holds its cells lock while it starts a pump, and the footer reads the
+                // spaces lock, which `feed_subscribe` holds while it takes the cells lock. So the
+                // value is read here, with no hub lock held, after `rx` is subscribed.
+                let rx = self.global.subscribe();
+                let first = footer_feed_value(self, &agent, pane.as_deref());
+                hub.subscribe_pumped(name, params, |out| pump_footer(self.me.clone(), agent, pane, rx, first, out))
+            }
             "agent.status" => hub.subscribe_pumped(name, params, |out| pump_status(agent, self.global.subscribe(), out)),
             _ => hub.subscribe_pumped(name, params, |out| {
                 pump_requests(agent.name.clone(), self.perms.clone(), self.perms.subscribe(), out)

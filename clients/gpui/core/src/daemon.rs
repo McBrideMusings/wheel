@@ -934,7 +934,7 @@ pub(crate) mod tests {
     /// wheeld writes it.
     pub(crate) fn status_frame(compat: u32) -> String {
         json!({"ev":"status","req":1,"version":"test","protocol":wheel_proto::PROTOCOL_VERSION,"compat":compat,"ops":wheel_proto::ops(),"uptime_secs":0,"log_path":"/dev/null","terms":[],"perms":[],
-            "spaces":[{"id":"s1","name":"wheel","cwd":"/w","root":{"node":"pane","id":"p1","kind":"empty"}}],
+            "spaces":[{"id":"s1","name":"wheel","root":{"node":"pane","id":"p1","kind":"empty"}}],
             "sessions":[{"id":"n1","name":"Main","spaces":["s1"]}]}).to_string()
     }
     #[test]

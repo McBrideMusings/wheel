@@ -410,6 +410,9 @@ local function layout_class()
             { "horizontal", col({ txt("above"), put("Divider", nil, { axis = "horizontal" }), txt("below") }, { align = "start" }) },
             { "vertical", row({ txt("left"), put("Divider", nil, { axis = "vertical" }), txt("right") }, { justify = "start" }) },
         } },
+        { "Spacer", "Spacer", {
+            { "in a Row: pushes what follows to the far end", row({ txt("left"), put("Spacer"), txt("right") }) },
+        } },
     })
 end
 

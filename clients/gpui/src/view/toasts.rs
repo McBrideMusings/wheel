@@ -186,6 +186,7 @@ impl Client {
     /// window, the rollback countdown, what it rolled back to), and a timer redraws the countdown
     /// while it runs.
     pub fn tick_server(&mut self, cx: &mut Context<Self>) {
+        self.tick_restart(cx);
         let connected = self.link == Link::Up;
         if !self.on_local_server() {
             self.toast_sources.server_restart_available = false;

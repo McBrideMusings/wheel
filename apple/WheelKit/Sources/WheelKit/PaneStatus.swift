@@ -1,4 +1,5 @@
 import Foundation
+import WheelChat
 
 /// What a pane or space asks of the person (proto/src/lib.rs PaneStatus): the daemon computes it,
 /// so every client draws the same thing.
@@ -79,15 +80,18 @@ public enum StatusRank: String, CaseIterable, Sendable, Identifiable {
 
     public var id: String { rawValue }
 
-    public var title: String {
+    /// The group `wheel-chat` lists an agent of this rank in.
+    public var cardState: CardState {
         switch self {
-        case .needsYou: "Needs you"
-        case .stopped: "Stopped"
-        case .working: "Working"
-        case .done: "Done"
-        case .idle: "Idle"
+        case .needsYou: .needsYou
+        case .stopped: .stopped
+        case .working: .working
+        case .done: .done
+        case .idle: .idle
         }
     }
+
+    public var title: String { cardHeading(state: cardState) }
 
     /// The ranks a `status.dots` value lists; a name that is not a rank is ignored, an empty value
     /// lists none.

@@ -79,6 +79,13 @@ impl wheel_plugin_view::PluginClient for Client {
     fn plugin_open_menu(&mut self, pane: &str, items: Vec<Entry>, cx: &mut Context<Self>) {
         Client::plugin_open_menu(self, pane, items, cx)
     }
+    fn plugin_open_link(&mut self, pane: &str, url: &str, keys: gpui::Modifiers, cx: &mut Context<Self>) {
+        // A window row or a full-window view draws in no pane of the layout, so its link has no pane to open beside.
+        match super::links::link_pane(pane) {
+            Some(own) => self.open_page_link(own, url, super::links::held(&keys), cx),
+            None => cx.open_url(url),
+        }
+    }
     fn plugin_color_open(&mut self, pane: &str, id: &str, cx: &mut Context<Self>) {
         Client::plugin_color_open(self, pane, id, cx)
     }
@@ -135,7 +142,7 @@ impl Client {
     /// What pane `pane` runs ([`runs_of`]) and the directory of its space, None when it runs no script.
     /// A view's address (`view:<space>/<plugin>/<view>`) runs the view's script while the window shows it.
     fn pane_runs(&self, pane: &str) -> Option<(String, String)> {
-        // A window row runs a plugin's pane for the shown space (ADR-0034).
+        // A window row runs a plugin's pane for the shown space.
         if let Some((space, plugin, entry)) = wheel_proto::parse_row_address(pane) {
             return Some((format!("{plugin}/{entry}"), self.spaces.iter().find(|s| s.id == space).and_then(|s| s.all().next().and_then(|l| s.pane_dir(&l.id))).unwrap_or_default().to_owned()));
         }
@@ -203,7 +210,7 @@ impl Client {
 
     /// The plugin pane that fills the window's bottom row for the shown space, as a row address:
     /// `strip.artifact` (`<plugin>:<pane>`, default `usage:strip`). None while a `[strip] command`
-    /// fills the row in its place (ADR-0034).
+    /// fills the row in its place.
     pub(super) fn row_address(&self) -> Option<String> {
         let space = self.space_id.as_deref()?;
         if self.strips.contains_key(space) {
@@ -629,11 +636,18 @@ impl Client {
                 pane.clone()
             }
             ServerMsg::Error { req: Some(req), message, .. } => {
+                let quiet = self.restart.quiet();
                 let Some((pane, host)) = self.plugins.iter_mut().find(|(_, h)| h.source_req == Some(*req) || h.feed_reqs.contains_key(req) || h.action_reqs.contains_key(req)) else { return false };
                 if let Some(action) = host.action_reqs.remove(req) {
                     host.pane.action_failed(&action, message);
                 } else if let Some((feed, params)) = host.feed_reqs.remove(req) {
-                    host.pane.feed_failed(&feed, &params, message);
+                    // A footer whose agent is not there yet (`no agent <id>`): the server said it was stopping, so wait for the agent
+                    // and subscribe again on the next render, showing nothing.
+                    if quiet && wheel_proto::parse_footer_address(pane).is_some() {
+                        host.pane.feed_dropped(&feed, &params);
+                    } else {
+                        host.pane.feed_failed(&feed, &params, message);
+                    }
                 } else {
                     host.source_req = None;
                     host.pane.fail_message(message);
@@ -711,13 +725,17 @@ impl Client {
 
     /// The connection dropped: answers to what was asked on it never come.
     pub(super) fn plugin_link_down(&mut self, reason: &str) {
-        for host in self.plugins.values_mut() {
+        // A wheeld that said it is stopping is expected back: its agent panes' footers say nothing until then.
+        let quiet = self.restart.quiet() || crate::directory::groups().iter().any(|g| g.key == self.server() && g.restarting);
+        for (pane, host) in self.plugins.iter_mut() {
             host.source_req = None;
             host.feed_reqs.clear();
             for action in std::mem::take(&mut host.action_reqs).into_values() {
                 host.pane.action_failed(&action, "lost the connection to wheeld");
             }
-            host.pane.fail_message(&format!("lost the connection to wheeld ({reason}), retrying"));
+            if !(quiet && wheel_proto::parse_footer_address(pane).is_some()) {
+                host.pane.fail_message(&format!("lost the connection to wheeld ({reason}), retrying"));
+            }
         }
     }
 

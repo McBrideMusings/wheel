@@ -34,7 +34,7 @@ impl AgentRow {
     }
     /// The rank's words, as a tile in the panes list shows them.
     pub fn rank_title(&self) -> &'static str {
-        ["Needs you", "Stopped", "Working", "Done", "Idle"][self.rank().min(4)]
+        wheel_chat::CardState::ALL[self.rank().min(4)].heading()
     }
     pub fn working(&self) -> bool {
         matches!(self.status, Some(PaneStatus::Working { .. }))
