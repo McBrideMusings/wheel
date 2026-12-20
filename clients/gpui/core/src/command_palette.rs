@@ -643,7 +643,13 @@ fn verb_rows(verb: Option<Verb>, spaces: &[OpenSpace], panes: &[OpenPane], artif
     };
     let populated: Vec<Verb> = Verb::ALL.into_iter().filter(|v| !targets(*v).is_empty()).collect();
     if let Some(verb) = verb {
-        return rank(targets(verb), query);
+        let mut items = targets(verb);
+        // Another space's pane lists only once something is typed.
+        if query.trim().is_empty() {
+            let elsewhere: Vec<&str> = panes.iter().filter(|p| !p.here).map(|p| p.id.as_str()).collect();
+            items.retain(|(item, _)| !matches!(item, Item::Pane { id, .. } | Item::Target { verb: Verb::ClosePane, id, .. } if elsewhere.contains(&id.as_str())));
+        }
+        return rank(items, query);
     }
     let (category, needle) = Category::split(query).map_or((None, query.trim()), |(category, text)| (Some(category), text));
     let categories = || Category::ALL.into_iter().map(|cat| (Item::Category(cat), vec![cat.name().to_owned()]));
@@ -981,6 +987,17 @@ mod tests {
         assert_eq!(exact.len(), 1);
         assert!(exact[0].score > 0);
         assert_eq!(verb_rows(Some(Verb::GoToPane), &[], &panes, &[], &[], &[], "trm").len(), 1);
+    }
+
+    #[test]
+    fn go_to_pane_and_close_pane_list_only_this_space_until_something_is_typed() {
+        let pane = |id: &str, here: bool| OpenPane { id: id.into(), space: "s".into(), space_name: "wheel".into(), session_name: "Main".into(), here, order: 0, name: "Terminal".into() };
+        let panes = vec![pane("p1", true), pane("p2", false)];
+        let ids = |verb, query| verb_rows(Some(verb), &[], &panes, &[], &[], &[], query).iter().map(Row::id).collect::<Vec<_>>();
+        for verb in [Verb::GoToPane, Verb::ClosePane] {
+            assert_eq!(ids(verb, "").len(), 1);
+            assert_eq!(ids(verb, "term").len(), 2);
+        }
     }
 
     #[test]

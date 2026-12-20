@@ -462,7 +462,7 @@ fn an_at_lists_panes_across_servers_and_tab_makes_a_chip_that_sends_its_block_on
     let mut rig = rig(cx);
     with_servers(&mut rig);
     rig.typed("@");
-    assert_eq!(mention(&mut rig), ["mac-id/p1", "mac-id/p2", "dev-id/p9"], "a bare @ lists this space, the agent first, then the other spaces");
+    assert_eq!(mention(&mut rig), ["mac-id/p1", "mac-id/p2"], "a bare @ lists only this space, the agent first");
     rig.typed("build dev");
     assert_eq!(mention(&mut rig), ["dev-id/p9"]);
     rig.keys("tab");
@@ -554,4 +554,29 @@ fn escape_shuts_the_at_list_until_the_draft_changes(cx: &mut TestAppContext) {
     assert!(mention(&mut rig).is_empty());
     rig.typed("e");
     assert_eq!(mention(&mut rig), ["mac-id/p2"]);
+}
+
+#[gpui::test]
+fn command_c_on_a_terminal_copies_the_terminal_selection(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.window.update(&mut rig.cx, |c, _, cx| {
+        let mut term = leaf("p2", "terminal", None);
+        term.term = Some("t1".into());
+        c.spaces[0].root = Tree::Pane(term);
+        c.focus.current = Some("p2".into());
+        cx.notify();
+    }).unwrap();
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    // A chat reply selected earlier, its pane no longer the one with the keyboard.
+    rig.window.update(&mut rig.cx, |c, _, _| {
+        c.row_texts.borrow_mut().entry("a1".into()).or_default().insert(0, vec!["from the chat".into()]);
+        c.selection = Some(Selection { agent: "a1".into(), anchor: Pos { row: 0, block: 0, offset: 0 }, head: Pos { row: 0, block: 0, offset: 13 }, dragging: false });
+        let model = c.terms.models.get_mut("t1").expect("the terminal has a model");
+        model.feed(b"from the terminal");
+        model.select((0, 0), (16, 0)).unwrap();
+    }).unwrap();
+    rig.keys("cmd-c");
+    let copied = rig.cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("from the terminal"));
 }

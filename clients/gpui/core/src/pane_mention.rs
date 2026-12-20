@@ -59,14 +59,14 @@ pub fn query(draft: &str) -> Option<&str> {
 
 /// The indexes into `all` that `query` keeps, best first, by `pane_search::rank`: this space's
 /// panes, then the other spaces in sidebar order, and inside a space a pane whose own name holds
-/// the words before one that matches only through another field. A bare `@` lists every pane in
-/// the same space order, agents first in each. `here` is the agent's server key and space.
+/// the words before one that matches only through another field. A bare `@` lists only this
+/// space's panes, agents first; another space's pane lists once a word is typed. `here` is the agent's server key and space.
 pub fn rank(query: &str, all: &[Candidate], here: (&str, &str)) -> Vec<usize> {
     let query = query.trim();
     let local = |c: &Candidate| c.server_key == here.0 && c.space_id == here.1;
     if query.is_empty() {
-        let mut kept: Vec<usize> = (0..all.len()).collect();
-        kept.sort_by_key(|&i| (!local(&all[i]), all[i].order, all[i].agent.is_none(), i));
+        let mut kept: Vec<usize> = (0..all.len()).filter(|&i| local(&all[i])).collect();
+        kept.sort_by_key(|&i| (all[i].agent.is_none(), i));
         return kept;
     }
     let ids: Vec<[&str; 3]> = all.iter().map(Candidate::ids).collect();
@@ -287,14 +287,14 @@ mod tests {
     }
 
     #[test]
-    fn words_match_in_any_order_and_a_bare_at_lists_this_space_first() {
+    fn words_match_in_any_order_and_a_bare_at_lists_only_this_space() {
         let all = vec![
             cand("mac", "other", "p1", "build", None),
             cand("dev", "wheel", "p2", "shell", None),
             cand("dev", "wheel", "p3", "design", Some("w3")),
             cand("mac", "other", "p4", "notes", Some("w4")),
         ];
-        assert_eq!(rank("", &all, ("dev", "wheel")), [2, 1, 3, 0], "this space, the agent first, then the other space, its agent first");
+        assert_eq!(rank("", &all, ("dev", "wheel")), [2, 1], "only this space, the agent first");
         assert_eq!(rank("design dev", &all, ("dev", "wheel")), [2]);
         assert_eq!(rank("dev design", &all, ("dev", "wheel")), [2]);
         assert!(rank("zzzz", &all, ("dev", "wheel")).is_empty());
