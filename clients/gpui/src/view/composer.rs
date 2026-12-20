@@ -310,6 +310,9 @@ impl Client {
 
     /// Stop `agent`'s running turn; the draft stays in the box.
     pub(super) fn stop_turn(&mut self, agent: &str) {
+        if self.paused() {
+            return;
+        }
         self.press(format!("stop {agent}"));
         self.restore_if_dropped(agent);
         self.send(&ClientMsg::AgentCancel { req: None, agent: agent.to_owned() });
@@ -360,6 +363,10 @@ impl Client {
     /// The attached files' paths go after the text in backticks (`composer::message`), so a
     /// message of attachments alone may go; a chip that failed holds it back until removed.
     pub(super) fn send_draft(&mut self, agent: &str, now: bool) {
+        // The draft stays in the box: Enter during a restart sends nothing.
+        if self.paused() {
+            return;
+        }
         let tray = self.attachments.get(agent);
         let paths = tray.map(Tray::paths).unwrap_or_default();
         let text = composer::message(&self.pane_chips.expand(self.drafts.get(agent).map(String::as_str).unwrap_or("")), &paths);
@@ -631,6 +638,9 @@ impl Client {
 
     /// Run one + menu item for `agent`, closing the menu.
     pub(super) fn run_plus(&mut self, agent: &str, action: PlusAction, cx: &mut Context<Self>) {
+        if self.paused() {
+            return;
+        }
         self.menu = None;
         self.press(format!("plus {agent} {}", action.id()));
         match action {

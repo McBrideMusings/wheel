@@ -56,6 +56,7 @@ mod modes;
 mod picker;
 mod procs;
 mod voice;
+mod restart;
 mod running;
 mod settings;
 pub mod server;
@@ -559,6 +560,9 @@ pub struct Client {
     pending_open: Option<String>,
     /// When the armed redraw timer fires (unix ms): the Settings window's countdown or running command, the pairing window's times.
     redraw_due: Option<u64>,
+    /// The banner an agent pane shows while this window's wheeld restarts, and the server's name it names.
+    restart: crate::restart::Banner,
+    restart_name: String,
     /// Each agent's running tasks beyond the footer: open rows, the full view, the output read.
     pub(crate) running: crate::running::Running,
     /// The notices posted to this window (`notify` toasts, agents' notices), oldest first.
@@ -721,7 +725,7 @@ impl Client {
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
-            settings_open: false, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, running: Default::default(),
+            settings_open: false, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), restart_name: String::new(), running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), usage_open: false, usage_refreshing: false,
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
@@ -2888,20 +2892,23 @@ impl Client {
         let chips = agent.zip(agent.and_then(|a| self.attachments.get(a))).filter(|(_, tray)| !tray.is_empty()).map(|(a, tray)| composer::attachment_chips(a, tray, || title::symbol(&self.symbols, "doc", 14., crate::racks::TEXT_SECONDARY), &self.controls, cx));
         let plus = agent.map(|a| {
             let items = self.plus_items(a);
-            composer::plus_button(a, menu.as_deref() == Some(composer::PLUS_MENU), self.menu_at, &items, title::symbol(&self.symbols, "plus", 14., crate::racks::TEXT_PRIMARY), &self.controls, cx)
+            let button = composer::plus_button(a, menu.as_deref() == Some(composer::PLUS_MENU), self.menu_at, &items, title::symbol(&self.symbols, "plus", 14., crate::racks::TEXT_PRIMARY), &self.controls, cx);
+            self.guarded(&format!("plus-{a}"), button)
         });
         // Hidden while a request waits (HANDOFF.md §4.6): the card's buttons answer, and ⌘. still stops.
         let stop = agent.filter(|_| !asking).map(|a| {
             let state = crate::composer::right_button(busy, self.holds_message(a), self.voice_offered());
             let (symbol, color) = composer::right_symbol(state);
-            composer::right_button(a, &p.leaf.id, state, title::symbol(&self.symbols, symbol, 11., color), &self.controls, cx)
+            let button = composer::right_button(a, &p.leaf.id, state, title::symbol(&self.symbols, symbol, 11., color), &self.controls, cx);
+            self.guarded(&format!("round-{a}"), button)
         });
         let mic = agent.map(|a| {
             let (symbol, color) = composer::mic_symbol(&self.speech.dictation, a);
-            composer::mic_button(a, &self.speech.dictation, title::symbol(&self.symbols, symbol, 15., color), &self.controls, cx)
+            let button = composer::mic_button(a, &self.speech.dictation, title::symbol(&self.symbols, symbol, 15., color), &self.controls, cx);
+            self.guarded(&format!("mic-{a}"), button)
         });
         // As tall as the row's buttons.
-        let config: Vec<_> = agent.filter(|_| extras.config).map(|a| row_config(t).into_iter().map(|o| config_control(&p.leaf.id, a, o, t.is_some_and(|t| t.busy()), menu.as_deref(), self.menu_at, &self.controls, cx).h(px(composer::ROW_BUTTON))).collect()).unwrap_or_default();
+        let config: Vec<_> = agent.filter(|_| extras.config).map(|a| row_config(t).into_iter().map(|o| { let c = config_control(&p.leaf.id, a, o, t.is_some_and(|t| t.busy()), menu.as_deref(), self.menu_at, &self.controls, cx).h(px(composer::ROW_BUTTON)); self.guarded(&format!("config-{a}-{}", o.id), c) }).collect()).unwrap_or_default();
         // The pill in the voiced pane carries the agent's config controls (its model chip).
         let (voice, config) = match (slot, agent) {
             (crate::voice::Slot::Pill, Some(a)) => (Some(self.voice_pill(a, None, config, voice_prompt_h > 0., cx)), vec![]),
@@ -2909,7 +2916,7 @@ impl Client {
         };
         let ring = agent.map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, &self.controls, cx));
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
-        (agent_pane(&p.leaf.id, agent, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx), composer_h)
+        (agent_pane(&p.leaf.id, agent, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over, banner: self.restart_banner() }, Composer { fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx), composer_h)
     }
     /// Draw pane `pane`'s body, for its cached view: what it records while drawing replaces what it
     /// recorded last time it drew.
@@ -3587,9 +3594,11 @@ struct Attach {
     hint: Option<gpui::Div>,
     snippets: Option<gpui::Div>,
     chips: Option<gpui::Div>,
-    plus: Option<gpui::Stateful<gpui::Div>>,
+    plus: Option<gpui::AnyElement>,
     /// Files from outside are held over the composer.
     over: bool,
+    /// The restart banner under the header and the height it takes from the transcript.
+    banner: Option<(gpui::Div, f32)>,
 }
 
 /// The composer's text box: how it is laid out for the draft, the text's scroll once the draft is
@@ -3600,14 +3609,14 @@ struct Composer<'a> {
     error: Option<&'a str>,
     /// The agent's config controls, the model last (`row_config`, `config_control`), and its
     /// context ring, after the draft (`context_ring`).
-    config: Vec<gpui::Stateful<gpui::Div>>,
+    config: Vec<gpui::AnyElement>,
     ring: Option<gpui::Stateful<gpui::Div>>,
     /// `error` is dictation's note, not a refusal: drawn grey, not red.
     muted: bool,
     /// The microphone before the round button (`composer::mic_button`).
-    mic: Option<gpui::Stateful<gpui::Div>>,
+    mic: Option<gpui::AnyElement>,
     /// The round button at the row's end: Stop, Send or voice mode (`composer::right_button`).
-    stop: Option<gpui::Stateful<gpui::Div>>,
+    stop: Option<gpui::AnyElement>,
     /// Voice mode's pill, drawn in the composer's place in the voiced pane (`view/voice.rs`).
     voice: Option<gpui::AnyElement>,
     /// Voice mode talks to another agent: this pane draws no composer.
@@ -3620,7 +3629,7 @@ struct Composer<'a> {
 fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, empty: Option<gpui::Div>, height: f32, card: Option<gpui::Div>, card_h: f32, list: Option<gpui::Div>, tasks: running::TaskParts, attach: Attach, composer: Composer,
     footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
     let col = div().id(gpui::ElementId::Name(format!("transcript-{pane}").into()))
-        .flex_none().overflow_hidden().px(px(TRANSCRIPT_SIDE)).h(px((height - LABEL - composer.fit.height - footer.height - STACK_GAPS - card_h).max(1.)));
+        .flex_none().overflow_hidden().px(px(TRANSCRIPT_SIDE)).h(px((height - LABEL - attach.banner.as_ref().map_or(0., |b| b.1) - composer.fit.height - footer.height - STACK_GAPS - card_h).max(1.)));
     let col = match (tasks.full, empty) {
         (Some(full), _) => col.child(full),
         (None, Some(empty)) => col.child(empty),
@@ -3634,6 +3643,7 @@ fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, em
     // instead of widening the body past the pane's edge.
     div().relative().flex().flex_col().w_full().h(px(height.max(1.))).overflow_hidden()
         .child(div().flex_none().h(px(LABEL)))
+        .children(attach.banner.map(|b| b.0))
         .child(col)
         .children(tasks.strip)
         .children(card)

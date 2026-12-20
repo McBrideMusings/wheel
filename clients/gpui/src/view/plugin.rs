@@ -636,11 +636,18 @@ impl Client {
                 pane.clone()
             }
             ServerMsg::Error { req: Some(req), message, .. } => {
+                let quiet = self.restart.quiet();
                 let Some((pane, host)) = self.plugins.iter_mut().find(|(_, h)| h.source_req == Some(*req) || h.feed_reqs.contains_key(req) || h.action_reqs.contains_key(req)) else { return false };
                 if let Some(action) = host.action_reqs.remove(req) {
                     host.pane.action_failed(&action, message);
                 } else if let Some((feed, params)) = host.feed_reqs.remove(req) {
-                    host.pane.feed_failed(&feed, &params, message);
+                    // A footer whose agent is not there yet (`no agent <id>`): the server said it was stopping, so wait for the agent
+                    // and subscribe again on the next render, showing nothing.
+                    if quiet && wheel_proto::parse_footer_address(pane).is_some() {
+                        host.pane.feed_dropped(&feed, &params);
+                    } else {
+                        host.pane.feed_failed(&feed, &params, message);
+                    }
                 } else {
                     host.source_req = None;
                     host.pane.fail_message(message);
@@ -718,13 +725,17 @@ impl Client {
 
     /// The connection dropped: answers to what was asked on it never come.
     pub(super) fn plugin_link_down(&mut self, reason: &str) {
-        for host in self.plugins.values_mut() {
+        // A wheeld that said it is stopping is expected back: its agent panes' footers say nothing until then.
+        let quiet = self.restart.quiet() || crate::directory::groups().iter().any(|g| g.key == self.server() && g.restarting);
+        for (pane, host) in self.plugins.iter_mut() {
             host.source_req = None;
             host.feed_reqs.clear();
             for action in std::mem::take(&mut host.action_reqs).into_values() {
                 host.pane.action_failed(&action, "lost the connection to wheeld");
             }
-            host.pane.fail_message(&format!("lost the connection to wheeld ({reason}), retrying"));
+            if !(quiet && wheel_proto::parse_footer_address(pane).is_some()) {
+                host.pane.fail_message(&format!("lost the connection to wheeld ({reason}), retrying"));
+            }
         }
     }
 
