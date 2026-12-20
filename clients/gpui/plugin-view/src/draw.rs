@@ -21,7 +21,7 @@ pub const COMPONENTS: &[&str] = &[
     "AgentChat", "Alert", "AudioPlayer", "Button", "Canvas", "Card", "Chart", "CheckBox", "ChoicePicker", "ColorPicker", "Column",
     "ConfirmationDialog", "DateTimeInput", "Divider", "Form", "Gauge", "Grid", "GridRow", "HSplitView", "Icon", "Image", "LabeledContent",
     "Link", "List", "Map", "Menu", "Modal", "NavigationSplitView", "NavigationStack", "PasteButton", "Popover", "ProgressView", "Row",
-    "Section", "ShareLink", "Slider", "Stepper", "Table", "Tabs", "Terminal", "Text", "TextField", "Toolbar", "Unsupported", "VSplitView",
+    "Section", "ShareLink", "Slider", "Spacer", "Stepper", "Table", "Tabs", "Terminal", "Text", "TextField", "Toolbar", "Unsupported", "VSplitView",
     "Video", "VideoStream", "ViewThatFits", "WebView", "ZStack",
 ];
 
@@ -189,10 +189,11 @@ pub fn tall(d: gpui::Div, env: Env) -> gpui::Div {
 
 /// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column or ZStack holding a
 /// child that does, a `resizable` Image, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
-/// holding a justify spacer.
+/// holding a justify spacer. A `Spacer` takes the width in a Row, but leaves a Column holding it as narrow as SwiftUI's VStack.
 pub fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
-        "Column" | "ZStack" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| wide(tree, k)),
+        "Column" | "ZStack" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| k.component != "Spacer" && wide(tree, k)),
+        "Spacer" => true,
         "Image" => resizable(n),
         "Card" | "Canvas" | "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
         "Button" => n.parts().first().and_then(|id| tree.node(id)).is_some_and(|k| wide(tree, k)),
@@ -477,6 +478,8 @@ impl<C: PluginClient> Draw<'_, C> {
                     None => col.items_center().child(div().size(px(16.)).rounded_full().border_2().border_color(rgba(SECONDARY))).when(!title.is_empty(), |c| c.child(title)).into_any_element(),
                 }
             }
+            // SwiftUI's `Spacer(minLength: 0)`: the room its stack has left, along the stack's own axis.
+            "Spacer" => div().flex_1().min_w_0().min_h_0().into_any_element(),
             "Card" => {
                 let first = n.parts().first().and_then(|id| self.tree.node(id));
                 let mut card = div().p(px(10.)).rounded(px(6.)).bg(rgba(0xffffff0d)).border_1().border_color(rgba(0xffffff14));
@@ -1962,6 +1965,19 @@ mod tests {
         }
         let b = seen.borrow().expect("the picture drew");
         assert_eq!((f32::from(b.size.width), f32::from(b.size.height), f32::from(b.origin.y)), (300., 150., 0.), "{b:?}");
+    }
+
+    #[test]
+    fn a_spacer_takes_a_rows_width_and_leaves_a_column_narrow() {
+        let mut tree = ViewTree::default();
+        tree.reconcile(&wheel_luau::PaneNode::from_json(serde_json::json!({"component": "Column", "children": [
+            {"component": "Row", "children": [{"component": "Text", "text": "a"}, {"component": "Spacer"}, {"component": "Text", "text": "b"}]},
+            {"component": "Column", "children": [{"component": "Text", "text": "c"}, {"component": "Spacer"}]},
+        ]})).unwrap());
+        let n = |id: &str| tree.node(id).unwrap();
+        // In the Row, the Spacer is the child that takes the width, so the Row adds no trailing spacer to share it with.
+        assert!(wide(&tree, n("root/Row0/Spacer0")));
+        assert!(!wide(&tree, n("root/Column0")), "a Column holding a Spacer stays as wide as its content");
     }
 
     #[test]
