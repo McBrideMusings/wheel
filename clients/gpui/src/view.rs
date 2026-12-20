@@ -406,6 +406,9 @@ pub struct Client {
     /// Per agent, which work lines, tool calls, thoughts and edits cards the person opened
     /// (`chat_lines::key_*`).
     pub chat_open: HashMap<String, HashSet<String>>,
+    /// Each earlier conversation's lines (keyed `agent~id`), laid out at the store's generation
+    /// and the layout they were made under.
+    pub past_lines: HashMap<String, (u64, wheel_chat::ChatLayout, Rc<chat_lines::Lines>)>,
     /// Each reply row's blocks with their links, made again only when its text or what its links show changed.
     parsed: Parsed,
     /// Syntax colours by (language, code), kept across frames while a block streams in.
@@ -718,7 +721,7 @@ impl Client {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
-            drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
+            drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), past_lines: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, footer_shown: RefCell::default(), zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
@@ -1977,6 +1980,10 @@ impl Client {
             let mut from = changed.unwrap_or(usize::MAX);
             // What the shared library lays the rows out into changes with the rows, the agent
             // being busy (a turn's edits card waits for its end) and the chat.* settings.
+            if column.lines.layout != layout {
+                // The earlier conversations fold under the same settings.
+                column.state.remeasure_items(0..e);
+            }
             if changed.is_some() || replaced || column.lines.layout != layout || column.lines.busy != busy {
                 from = from.min(chat_lines::relayout(&mut column.lines, t, layout, busy, changed, replaced));
             }
@@ -3710,7 +3717,8 @@ impl Client {
         // What the shared chat library laid this row out into: on its own, the first row of a
         // work line, and/or the last of a turn that ends with an edits card. A row folded into an
         // earlier line draws nothing.
-        let plan = if live { self.columns.get(agent).and_then(|c| c.lines.draws.get(ix)).cloned().unwrap_or_else(|| vec![chat_lines::Draw::Row]) } else { vec![chat_lines::Draw::Row] };
+        let lines = if live { self.columns.get(agent).map(|c| &c.lines) } else { self.past_lines.get(&key).map(|l| &*l.2) };
+        let plan = lines.and_then(|l| l.draws.get(ix)).cloned().unwrap_or_else(|| vec![chat_lines::Draw::Row]);
         if plan.is_empty() {
             if let Some(kept) = texts.kept {
                 self.row_texts.borrow_mut().entry(agent.to_owned()).or_default().insert(ix, kept);
@@ -3719,7 +3727,7 @@ impl Client {
         }
         let own = plan.iter().find(|d| !matches!(d, chat_lines::Draw::Edits(_))).copied();
         let item = match own { Some(chat_lines::Draw::Item(k)) => Some(k), _ => None };
-        let el = if own.is_none() { div() } else if let Some(k) = item { self.line_ctx(agent, cx).work_el(t, ix, k, &mut texts) } else { match &row.kind {
+        let el = if own.is_none() { div() } else if let Some(k) = item { self.line_ctx(agent, past, cx).work_el(t, ix, k, &mut texts) } else { match &row.kind {
             Kind::User { text, queued } => div().flex().flex_col().items_end().pb_1().group(format!("sent-{key}-{ix}"))
                 .when(*queued, |d| d.child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued")))
                 .child(user_bubble(self.user_content(agent, text, &mut texts, cx)))
@@ -3764,8 +3772,8 @@ impl Client {
                 let actions = actions.children(row.started.map(|at| div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(crate::conversations::sent(at, crate::transcript::now_secs()))));
                 col.group(group.clone()).child(actions.invisible().group_hover(group, |s| s.visible()))
             }
-            Kind::Thought(_) => self.line_ctx(agent, cx).thought_el(t, ix, &mut texts),
-            Kind::Tool { .. } => self.line_ctx(agent, cx).tool_line(t, ix, &mut texts),
+            Kind::Thought(_) => self.line_ctx(agent, past, cx).thought_el(t, ix, &mut texts),
+            Kind::Tool { .. } => self.line_ctx(agent, past, cx).tool_line(t, ix, &mut texts),
             Kind::Plan(entries) => {
                 let mut plan = div().flex().flex_col().text_color(rgb(crate::racks::TEXT_SECONDARY));
                 for e in entries {
@@ -3800,7 +3808,7 @@ impl Client {
         // available; a flex root takes its content's width unless told, so the row is as wide as
         // the column and its texts wrap there.
         let el = match card {
-            Some(k) => div().flex().flex_col().child(el).child(self.line_ctx(agent, cx).edits_el(ix, k)),
+            Some(k) => div().flex().flex_col().child(el).child(self.line_ctx(agent, past, cx).edits_el(ix, k)),
             None => el,
         };
         el.w_full().pb_1()

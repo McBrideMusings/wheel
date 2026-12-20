@@ -18,8 +18,9 @@ impl Client {
         wheel_chat::layout::layout_from_settings(settings)
     }
 
-    /// `agent`'s lines as `wheel_views::chat_lines` draws them, a press going to `toggle_chat_key`.
-    pub(super) fn line_ctx<'a>(&'a self, agent: &'a str, cx: &mut Context<Self>) -> LineCtx<'a> {
+    /// `agent`'s lines as `wheel_views::chat_lines` draws them, a press going to `toggle_chat_key`:
+    /// its live chat, or with `past` that earlier conversation's, keyed `agent~past`.
+    pub(super) fn line_ctx<'a>(&'a self, agent: &'a str, past: Option<&str>, cx: &mut Context<Self>) -> LineCtx<'a> {
         let weak = cx.entity().downgrade();
         let toggle: wheel_views::chat_lines::Toggle = Rc::new(move |agent, what, ix, cx| {
             let _ = weak.update(cx, |this, cx| {
@@ -27,10 +28,16 @@ impl Client {
                 cx.notify();
             });
         });
+        // An earlier conversation's key lives in `past_lines`, which it borrows from.
+        let (key, lines) = match past.and_then(|id| self.past_lines.get_key_value(&format!("{agent}~{id}"))) {
+            Some((key, l)) => (key.as_str(), Some(&*l.2)),
+            None if past.is_some() => (agent, None),
+            None => (agent, self.columns.get(agent).map(|c| &c.lines)),
+        };
         LineCtx {
-            agent,
-            lines: self.columns.get(agent).map(|c| &c.lines),
-            open: self.chat_open.get(agent),
+            open: self.chat_open.get(key),
+            agent: key,
+            lines,
             toggle,
             linked: Box::new(move |text| self.linked_text(agent, text)),
         }
@@ -54,6 +61,14 @@ impl Client {
     }
 
     fn redraw_row(&mut self, agent: &str, ix: usize) {
+        // An earlier conversation is one item of the column: it is measured again whole.
+        if let Some((agent, id)) = agent.split_once('~') {
+            let i = self.earlier.get(agent).and_then(|e| e.list.iter().position(|p| p.id == id));
+            if let (Some(i), Some(column)) = (i, self.columns.get(agent)) {
+                column.state.remeasure_items(i..i + 1);
+            }
+            return;
+        }
         let e = self.earlier_len(agent);
         if let Some(column) = self.columns.get(agent) {
             column.state.remeasure_items(e + ix..e + ix + 1);
@@ -61,6 +76,21 @@ impl Client {
         if let Some(rows) = self.row_texts.get_mut().get_mut(agent) {
             rows.split_off(&ix);
         }
+    }
+
+    /// Lay earlier conversation `id` of `agent` out under the live chat's settings, once per
+    /// store generation and layout. A past conversation is never busy.
+    pub(super) fn lay_out_past(&mut self, agent: &str, id: &str) {
+        let layout = self.chat_layout(agent);
+        let Some(store) = self.earlier.get(agent) else { return };
+        let Some(chat) = store.list.iter().find(|p| p.id == id).and_then(|p| p.chat.as_ref()) else { return };
+        let key = format!("{agent}~{id}");
+        if self.past_lines.get(&key).is_some_and(|l| l.0 == store.generation && l.1 == layout) {
+            return;
+        }
+        let mut lines = Lines::default();
+        relayout(&mut lines, chat, layout, false, None, true);
+        self.past_lines.insert(key, (store.generation, layout, Rc::new(lines)));
     }
 
     /// `agent`'s chat as the library lays it out, for `GET /state`: each line's kind, the rows it

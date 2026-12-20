@@ -400,7 +400,7 @@ impl Transcript {
         }
     }
 
-    /// Take an event that carries no time (replayed history, a past conversation).
+    /// Take an event that carries no time (replayed history).
     pub fn event(&mut self, event: &AgentEvent) {
         self.event_at(event, None);
     }
