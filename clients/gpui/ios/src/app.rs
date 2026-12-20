@@ -726,6 +726,14 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 motion: Default::default(),
                 start_menu: std::env::var("WHEEL_IOS_MENU").ok().map(|s| s.split(',').map(str::to_owned).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             };
+            // The app is in front again: iOS may have ended its sockets, or the Mac given up on them.
+            cx.observe_window_activation(window, |phone, window, _| {
+                if window.is_window_active() {
+                    log::info!("wheel-ios: in front, checking each link");
+                    phone.remotes.iter().filter_map(|r| r.connection.as_ref()).for_each(Connection::wake);
+                }
+            })
+            .detach();
             // What the person picks in a UIKit menu or alert comes back here.
             let mut picks = crate::native::start();
             cx.spawn_in(window, async move |this, cx| {

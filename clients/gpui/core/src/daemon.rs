@@ -174,6 +174,8 @@ pub type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 const REMOTE_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How long a wheeld that took the socket has to answer the first `status` before it is dialled again.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a link may stay silent after [`Connection::wake`] asks wheeld for an answer.
+const WAKE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How a connection to wheeld is secured: `pin` replaces the certificate checks; a secure address
 /// without one gets the ordinary ones.
@@ -306,6 +308,8 @@ enum Out {
     /// Close the socket and read the server list again: its server was taken off the app's
     /// list, so the connection waits, every subscriber still joined, until it is listed again.
     Close(String),
+    /// The app is back after it could not run (a phone reopened): prove the link, or dial now.
+    Wake,
 }
 
 /// Where one subscriber (a window, the menu bar) queues frames for wheeld. Each one also wakes the
@@ -442,6 +446,12 @@ impl Connection {
         let _ = self.hub.put(Out::Close(why));
     }
 
+    /// The app runs again after the system held it. A link that came through is asked for an answer
+    /// and dialled again when none comes; one between tries dials at once.
+    pub fn wake(&self) {
+        let _ = self.hub.put(Out::Wake);
+    }
+
     /// A new subscriber: its outbox and what the connection tells it. One that joins a link
     /// already up hears `Up` and then a `status` of its own.
     pub fn subscribe(&self) -> (Outbox, Events) {
@@ -555,6 +565,8 @@ fn take(hub: &mut Hub, out: Out, live: Option<(&mut Socket, &wheel_proto::Offer,
             }
         }
         Out::Close(why) => return Err(Ended::Lost { was_up: true, reason: Event::Down(why) }),
+        // Only a live session or a wait between tries acts on it.
+        Out::Wake => {}
         Out::Leave(n) => {
             let undo = hub.router.leave(n);
             tell_owed(hub);
@@ -616,7 +628,11 @@ fn json_status(req: u64) -> String {
 }
 
 fn write(ws: &mut Socket, unsent: &mut bool, text: String) -> Result<(), Ended> {
-    match ws.send(Message::text(text)) {
+    send_frame(ws, unsent, Message::text(text))
+}
+
+fn send_frame(ws: &mut Socket, unsent: &mut bool, message: Message) -> Result<(), Ended> {
+    match ws.send(message) {
         Ok(()) => Ok(()),
         Err(e) if would_block(&e) => {
             *unsent = true;
@@ -695,15 +711,19 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
         if hub.chatty() {
             crate::applog::info(crate::applog::area::NET, &format!("reconnect server={} try={} wait_ms={}", hub.server, failures + 1, pause.as_millis()));
         }
-        std::thread::sleep(pause);
         failures += 1;
+        let until = std::time::Instant::now() + pause;
         loop {
-            match outgoing.try_recv() {
+            match outgoing.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+                Ok(Out::Wake) => {
+                    failures = 0;
+                    break;
+                }
                 Ok(out) => {
                     let _ = take(&mut hub, out, None);
                 }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
         match endpoint.reread(advance) {
@@ -786,12 +806,16 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
     let mut offer: Option<wheel_proto::Offer> = None;
     let Some(socket_fd) = tcp(&ws).map(std::os::fd::AsRawFd::as_raw_fd) else { return lost(false, "wheeld is not a socket".into()) };
     let status_due = std::time::Instant::now() + STATUS_TIMEOUT;
+    // When the answer a wake asked for is due; any frame from wheeld is one.
+    let mut answer_due: Option<std::time::Instant> = None;
     loop {
-        // Until the first status arrives, poll waits only as long as is left of STATUS_TIMEOUT.
-        let wait = match offer {
-            Some(_) => -1,
-            None => match status_due.checked_duration_since(std::time::Instant::now()).filter(|left| !left.is_zero()) {
+        // Poll waits only as long as is left for the first status, or for the answer to a wake.
+        let due = if offer.is_none() { Some(status_due) } else { answer_due };
+        let wait = match due {
+            None => -1,
+            Some(due) => match due.checked_duration_since(std::time::Instant::now()).filter(|left| !left.is_zero()) {
                 Some(left) => i32::try_from(left.as_millis()).unwrap_or(i32::MAX).max(1),
+                None if offer.is_some() => return lost(true, "wheeld did not answer after the app came back".into()),
                 None => {
                     let why = format!("wheeld at {} took the connection but sent no status within {} s", endpoint.url, STATUS_TIMEOUT.as_secs());
                     eprintln!("wheel: {why}; dialling again");
@@ -819,6 +843,14 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
         }
         loop {
             match outgoing.try_recv() {
+                Ok(Out::Wake) => {
+                    if offer.is_some() {
+                        if let Err(ended) = send_frame(&mut ws, &mut unsent, Message::Ping(Default::default())) {
+                            return ended;
+                        }
+                        answer_due = Some(std::time::Instant::now() + WAKE_TIMEOUT);
+                    }
+                }
                 Ok(out) => {
                     // Before the link is up a frame is dropped; a join or leave still counts.
                     let live = offer.as_ref().map(|offer| (&mut ws, offer, &mut unsent));
@@ -838,7 +870,11 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
         // Every frame that has arrived, those tungstenite already holds included: poll would not
         // wake for a frame read into its buffer along with the one before it.
         loop {
-            match ws.read() {
+            let read = ws.read();
+            if read.is_ok() {
+                answer_due = None;
+            }
+            match read {
                 Ok(Message::Text(t)) => {
                     // A frame this build's proto crate cannot read (an event a newer server added) is
                     // dropped: nothing in the client reads it.
@@ -1094,6 +1130,56 @@ pub(crate) mod tests {
         assert!(text.contains(&format!("\"req\":{}", crate::route::join(1, 9))), "the first subscriber's req goes out rewritten: {text}");
         // Inside the 30 ms read timeout this replaced, with room for a loaded machine.
         assert!(at.duration_since(sent) < Duration::from_millis(25), "the frame waited {:?}", at.duration_since(sent));
+    }
+
+    #[test]
+    fn a_wake_redials_a_link_that_went_silent_and_keeps_one_that_answers() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            // The first link goes silent with its socket still open; the second keeps answering.
+            let mut held = vec![];
+            for silent in [true, false] {
+                let (stream, _) = listener.accept().unwrap();
+                let mut ws = tungstenite::accept(stream).unwrap();
+                ws.read().unwrap();
+                ws.send(Message::text(status_frame(COMPAT))).unwrap();
+                if silent {
+                    held.push(ws);
+                } else {
+                    while ws.read().is_ok() {}
+                }
+            }
+        });
+        let (endpoint, _) = endpoint(port, "t");
+        let (link, _out, mut events) = open(endpoint);
+        assert!(matches!(next(&mut events), Event::Up(_)));
+        assert!(matches!(next(&mut events), Event::Message(_)));
+        let woke = std::time::Instant::now();
+        link.wake();
+        assert!(matches!(next(&mut events), Event::Down(why) if why.contains("did not answer")));
+        assert!(matches!(next(&mut events), Event::Up(_)));
+        assert!(woke.elapsed() < WAKE_TIMEOUT + Duration::from_secs(1), "back after {:?}", woke.elapsed());
+        assert!(matches!(next(&mut events), Event::Message(_)));
+        link.wake();
+        std::thread::sleep(WAKE_TIMEOUT + Duration::from_millis(500));
+        assert!(events.try_recv().is_err(), "a link that answers stays up");
+    }
+
+    #[test]
+    fn a_wake_between_tries_dials_at_once() {
+        // Nothing listens until the link has backed off to its longest pause.
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (endpoint, _) = endpoint(port, "t");
+        let (link, _out, mut events) = open(endpoint);
+        assert!(matches!(next(&mut events), Event::Down(_)));
+        // Tries fall at 0, 0.25, 0.75, 1.75 and 3.75 s: this is just after the fourth.
+        std::thread::sleep(Duration::from_millis(1950));
+        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
+        let woke = std::time::Instant::now();
+        link.wake();
+        listener.accept().unwrap();
+        assert!(woke.elapsed() < Duration::from_millis(500), "dialled after {:?}", woke.elapsed());
     }
 
     #[test]
