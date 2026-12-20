@@ -642,7 +642,10 @@ impl Client {
     pub fn title_menu_placed(&self) -> Option<(Rect, Vec<(MenuRow, Rect)>)> {
         let menu = self.title_menu.filter(|m| *m != TitleMenu::Switcher)?;
         let chips = self.header_chips();
+        // While the sidebar shows, the Agents button is the one in its top row.
+        let sidebar_agents = self.sidebar_shown().then(|| wheel_gpui_core::sidebar::top(self.sidebar_rect(), self.win.fullscreen).agents);
         let anchor = match menu {
+            TitleMenu::Agents if sidebar_agents.is_some() => sidebar_agents?,
             // The list opens under More or the arrow.
             TitleMenu::Mode => chips.iter().find(|c| c.hit == Hit::Mode).or_else(|| chips.iter().find(|c| c.hit == Hit::ModeArrow)).map(|c| c.rect)?,
             _ => chips.into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Title => Hit::Title, TitleMenu::Agents => Hit::Agents, TitleMenu::Switcher | TitleMenu::Mode => Hit::Host })?.rect,
