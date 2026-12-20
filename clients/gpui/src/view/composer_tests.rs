@@ -462,7 +462,7 @@ fn an_at_lists_panes_across_servers_and_tab_makes_a_chip_that_sends_its_block_on
     let mut rig = rig(cx);
     with_servers(&mut rig);
     rig.typed("@");
-    assert_eq!(mention(&mut rig), ["mac-id/p1", "mac-id/p2", "dev-id/p9"], "a bare @ lists this space, the agent first, then the other spaces");
+    assert_eq!(mention(&mut rig), ["mac-id/p1", "mac-id/p2"], "a bare @ lists only this space, the agent first");
     rig.typed("build dev");
     assert_eq!(mention(&mut rig), ["dev-id/p9"]);
     rig.keys("tab");
