@@ -336,7 +336,7 @@ impl Client {
     /// The pill (spike voice-pill-mac): the state word and the level meter, the spoken caption or
     /// what voice needs, then `config` (the agent's model chip when docked), mute and X. `name`, on
     /// the floating pill, leads it and takes the person back to the pane.
-    pub(super) fn voice_pill(&self, agent: &str, name: Option<&str>, config: Vec<gpui::Stateful<gpui::Div>>, prompted: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn voice_pill(&self, agent: &str, name: Option<&str>, config: Vec<gpui::AnyElement>, prompted: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let v = &self.speech.voice;
         let look = voice::look(v.phase, v.muted);
         let floating = name.is_some();

@@ -116,8 +116,11 @@ sleep 1
 [ "$(side '.title.row | map(.id) | index("agents")')" = null ] && pass "the title row holds no Agents button while the sidebar is open" || fail "title row has an Agents button with the sidebar open: $(side .title.row)"
 debug POST "/titlemenu?action=open&menu=agents" > /dev/null
 sleep 1
-[ "$(side '.title.menu.rows | length')" = 3 ] && pass "the Agents menu lists the three agents" || fail "Agents menu rows: $(side .title.menu)"
-[ "$(side '.title.menu.rows[0].title')" = '"Asks first"' ] && pass "the waiting agent is the menu's first row" || fail "first menu row: $(side '.title.menu.rows[0]')"
+cards='[.title.menu.rows[] | select(.heading | not)]'
+[ "$(side "$cards | length")" = 3 ] && pass "the Agents menu holds a card per agent" || fail "Agents menu rows: $(side .title.menu)"
+[ "$(side '[.title.menu.rows[] | select(.heading) | .title]')" = '["Needs you","Idle"]' ] && pass "the cards sit under a heading per state" || fail "headings: $(side .title.menu)"
+[ "$(side "$cards | .[0].title")" = '"Asks first"' ] && pass "the waiting agent is the first card" || fail "first card: $(side "$cards | .[0]")"
+[ "$(side "$cards | .[0].detail")" = '"on-b-asks · viassh"' ] && pass "a card reads its space and machine" || fail "first card's subtitle: $(side "$cards | .[0].detail")"
 debug POST "/window/snapshot?path=$T/sidebar-agents.png" > /dev/null && echo "shot: $T/sidebar-agents.png"
 debug POST "/titlemenu?action=close" > /dev/null
 debug POST "/sidebar?open=false" > /dev/null
@@ -125,8 +128,36 @@ sleep 1
 eq_list "the closed sidebar's title row holds the Agents button badged with the waiting count" '.title.row[] | select(.id == "agents") | .badge' '"1"'
 debug POST "/titlemenu?action=open&menu=agents" > /dev/null
 sleep 1
-[ "$(side '.title.menu.rows | length')" = 3 ] && pass "the closed sidebar's Agents menu lists the three agents" || fail "Agents menu rows: $(side .title.menu)"
+[ "$(side '[.title.menu.rows[] | select(.heading | not)] | length')" = 3 ] && pass "the closed sidebar's Agents menu lists the three agents" || fail "Agents menu rows: $(side .title.menu)"
 debug POST "/window/snapshot?path=$T/title-agents.png" > /dev/null && echo "shot: $T/title-agents.png"
+
+# A working agent's card carries its last message, one whose space the window never drew included.
+debug POST "/titlemenu?action=close" > /dev/null
+AGA=$(on "$T/a" "$AL" status --json | jq -r --arg p "$PA" '[.. | objects | select(.id? == $p and .agent?) | .agent][0]')
+on "$T/a" "$AL" agent send "$AGA" "hello" > "$T/hello.out" 2>&1
+sleep 3
+on "$T/a" "$AL" agent send "$AGA" "work slowly 90" > "$T/slow.out" 2>&1 &
+PIDS+=($!)
+mkdir -p "$T/pa2"
+SA2=$(on "$T/a" "$AL" space new --dir "$T/pa2" --name on-a-undrawn)
+PA2=$(agent_in "$T/a" "$AL" "$SA2")
+AGA2=$(on "$T/a" "$AL" status --json | jq -r --arg p "$PA2" '[.. | objects | select(.id? == $p and .agent?) | .agent][0]')
+on "$T/a" "$AL" agent send "$AGA2" "hello" > "$T/hello2.out" 2>&1
+sleep 3
+on "$T/a" "$AL" agent send "$AGA2" "work slowly 90" > "$T/slow2.out" 2>&1 &
+PIDS+=($!)
+sleep 3
+debug POST "/titlemenu?action=open&menu=agents" > /dev/null
+sleep 0.05
+[ "$(side '.title.menu.moving')" = true ] && pass "the list is easing in just after it opens" || fail "the list was not moving as it opened: $(side .title.menu.moving)"
+sleep 1
+[ "$(side '.title.menu.moving')" = false ] && pass "the list is at rest a second later" || fail "the list still moves a second after it opened"
+[ "$(side '[.title.menu.rows[] | select(.card_mark == "WorkingDots")] | length')" = 2 ] && pass "each working card carries the three dots" || fail "marks: $(side '[.title.menu.rows[] | .card_mark]')"
+[ "$(side '[.title.menu.rows[] | select(.card_mark == "Request")] | length')" = 1 ] && pass "the waiting card carries the request mark" || fail "request marks: $(side '[.title.menu.rows[] | .card_mark]')"
+[ "$(side '[.title.menu.rows[] | select(.card_mark == "None")] | length')" = 1 ] && pass "the idle card carries no mark" || fail "idle marks: $(side '[.title.menu.rows[] | .card_mark]')"
+[ "$(side '[.title.menu.rows[] | select(.heading) | .title] | index("Working") != null')" = true ] && pass "a working agent sits under Working" || fail "headings: $(side .title.menu)"
+[ "$(side '[.title.menu.rows[] | select(.note)] | length')" = 2 ] && pass "both working cards carry their last message, the undrawn space's too" || fail "notes: $(side .title.menu.rows)"
+debug POST "/window/snapshot?path=$T/agents-working.png" > /dev/null && echo "shot: $T/agents-working.png"
 
 echo "$FAILS failed"
 exit "$FAILS"

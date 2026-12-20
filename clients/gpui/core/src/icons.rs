@@ -96,6 +96,7 @@ const ALIASES: &[(&str, &str, bool)] = &[
     ("line.3.horizontal.decrease.circle", "list-filter", false),
     ("list.bullet", "list", false),
     ("bubble.left.and.text.bubble.right", "messages-square", false),
+    ("bubble.left.and.bubble.right", "messages-square", false),
     ("number", "hash", false),
     ("speaker.slash.fill", "volume-x", false),
     ("speaker.wave.2.fill", "volume-1", false),

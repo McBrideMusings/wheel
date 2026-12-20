@@ -195,8 +195,10 @@ struct HomeView: View {
                 })
             }
             .padding(.top, 8)
+            .transition(.opacity.combined(with: .offset(y: -8)))
         } else {
             host(server)
+                .transition(.opacity)
         }
     }
 
@@ -409,8 +411,8 @@ struct HomeView: View {
                 if !searching { search = "" }
                 Log.info("home: search \(searching ? "open" : "closed")")
             }
-            barButton("eye", label: "Agents", id: "home agents", on: agentMode) {
-                agentMode.toggle()
+            barButton("bubble.left.and.bubble.right", label: "Agents", id: "home agents", on: agentMode) {
+                withAnimation(.smooth(duration: 0.22)) { agentMode.toggle() }
                 Log.info("home: \(agentMode ? "agents" : "panes"), \(waiting ? "something waits" : "nothing waits")")
             }
             .overlay(alignment: .topTrailing) {

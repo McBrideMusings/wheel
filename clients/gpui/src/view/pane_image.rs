@@ -17,6 +17,14 @@ const OWN: u64 = 1 << 63;
 /// How long a recording lasts at most, and the time one frame takes at best.
 const RECORDING_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 const RECORDING_FRAME: std::time::Duration = std::time::Duration::from_millis(100);
+/// The least a recording waits after a frame, so the main thread takes clicks and keys between frames.
+const RECORDING_GAP: std::time::Duration = std::time::Duration::from_millis(30);
+
+/// The wait after a frame that took `took`. Never zero: GPUI's zero timer is ready at once, and a plugin
+/// or window-drawn frame awaits nothing else, so the loop would hold the main thread until the limit.
+fn pause_after(took: std::time::Duration) -> std::time::Duration {
+    RECORDING_FRAME.saturating_sub(took).max(RECORDING_GAP)
+}
 
 /// The colour of a filming pane's Record button: red breathing between bright and dim, one breath a second.
 pub(super) fn recording_pulse() -> u32 {
@@ -255,7 +263,7 @@ impl Client {
                     }
                     Err(_) => return,
                 }
-                cx.background_executor().timer(RECORDING_FRAME.saturating_sub(tick.elapsed())).await;
+                cx.background_executor().timer(pause_after(tick.elapsed())).await;
             }
             // The loop ended because the pane was stopped (its sink is already taken) or failed.
             if let Some(message) = failure {
@@ -276,9 +284,9 @@ impl Client {
         cx.spawn(async move |this, cx| {
             let film = finished.await;
             this.update(cx, |this, cx| {
-                let toast = match film.and_then(|f| write_movie(&pane, &f.mp4).map(|path| (path, f.millis))) {
-                    Ok((path, millis)) => {
-                        this.log(format!("pane {pane}: recorded {millis} ms to {}", path.display()));
+                let toast = match film.and_then(|f| write_movie(&pane, &f.mp4).map(|path| (path, f.millis, f.frames))) {
+                    Ok((path, millis, frames)) => {
+                        this.log(format!("pane {pane}: recorded {millis} ms, {frames} frames to {}", path.display()));
                         let copied = crate::appkit::clipboard::set_file(&path);
                         let note = problem.map(|p| format!(" ({p})")).unwrap_or_default();
                         Toast::posted(NOTICE.into(), Level::Notice, format!("Recorded {pane} for {} s{} as {}{note}", millis / 1000, if copied { ", copied as a file" } else { "" }, path.display()), None)
@@ -400,7 +408,8 @@ async fn plugin_image(this: &gpui::WeakEntity<Client>, pane: &str, cx: &mut gpui
             let (send, receive) = futures::channel::oneshot::channel();
             this.update(cx, |this, _| this.native.embed_pictures(pane, Box::new(move |pictures| { let _ = send.send(pictures); }))).ok();
             let pictures = receive.await.unwrap_or_default();
-            Ok(draw_embeds(page, at, scale, &pictures))
+            // Off the main thread: each picture is decoded or converted and resized here.
+            Ok(cx.background_executor().spawn(async move { draw_embeds(page, at, scale, pictures) }).await)
         }
         Err(message) => Err(message),
     })
@@ -415,7 +424,7 @@ async fn frame_of(this: &gpui::WeakEntity<Client>, pane: &str, cx: &mut gpui::As
     if native {
         let png = this.update(cx, |this, _| this.render_native_owned(pane, false)).ok()?.await.unwrap_or_else(|_| Err("its view went away".into()));
         return Some(match png {
-            Ok(png) => image::load_from_memory(&png).map(|i| i.to_rgba8()).map_err(|e| format!("a frame could not be read ({e})")),
+            Ok(png) => cx.background_executor().spawn(async move { image::load_from_memory(&png).map(|i| i.to_rgba8()).map_err(|e| format!("a frame could not be read ({e})")) }).await,
             Err(message) => Err(message),
         });
     }
@@ -431,12 +440,12 @@ fn encode(image: image::RgbaImage) -> Result<Vec<u8>, String> {
 
 /// `page`, a cut of the window at `at` (window points, `scale` pixels a point), with each embed's
 /// picture drawn over the parts of its slot not cut out: GPUI's frame has only empty slots there.
-fn draw_embeds(mut page: image::RgbaImage, at: [f64; 4], scale: f32, pictures: &[EmbedPicture]) -> image::RgbaImage {
+fn draw_embeds(mut page: image::RgbaImage, at: [f64; 4], scale: f32, pictures: Vec<EmbedPicture>) -> image::RgbaImage {
     let s = f64::from(scale);
     for picture in pictures {
-        let Ok(shot) = image::load_from_memory(&picture.png) else { continue };
+        let Some(pixels) = (picture.source)() else { continue };
+        let Some(shot) = image::RgbaImage::from_raw(pixels.width, pixels.height, pixels.rgba) else { continue };
         let f = picture.frame;
-        let shot = shot.to_rgba8();
         // As the layer shows it: the picture keeps its shape, fitted inside the slot or covering it.
         let (sx, sy) = (f[2] / f64::from(shot.width()), f[3] / f64::from(shot.height()));
         let k = if picture.cover { sx.max(sy) } else { sx.min(sy) };
@@ -471,16 +480,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_recording_always_waits_between_frames() {
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(pause_after(ms(20)), ms(80));
+        assert_eq!(pause_after(ms(100)), RECORDING_GAP);
+        assert_eq!(pause_after(ms(900)), RECORDING_GAP);
+    }
+
+    #[test]
     fn a_rounded_slot_cuts_the_picture_at_its_corners() {
         let red = image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]));
-        let picture = EmbedPicture { frame: [0., 0., 8., 8.], visible: vec![[0., 0., 8., 8.]], png: png(red), radius: 4., cover: false };
-        let out = draw_embeds(image::RgbaImage::new(8, 8), [0., 0., 8., 8.], 1., &[picture]);
+        let picture = EmbedPicture { frame: [0., 0., 8., 8.], visible: vec![[0., 0., 8., 8.]], source: pixels(red), radius: 4., cover: false };
+        let out = draw_embeds(image::RgbaImage::new(8, 8), [0., 0., 8., 8.], 1., vec![picture]);
         assert_eq!(out.get_pixel(0, 0).0[3], 0);
         assert_eq!(out.get_pixel(4, 4).0, [255, 0, 0, 255]);
     }
 
-    fn png(image: image::RgbaImage) -> Vec<u8> {
-        encode(image).unwrap()
+    fn pixels(image: image::RgbaImage) -> wheel_gpui_core::native::PictureSource {
+        Box::new(move || Some(wheel_gpui_core::native::Pixels { width: image.width(), height: image.height(), rgba: image.into_raw() }))
     }
 
     #[test]
@@ -497,8 +514,8 @@ mod tests {
         // A 10x10 page at (100, 50), 2 pixels a point; an embed at (104, 46) 4x8, its top 4 points cut by the page's edge.
         let page = image::RgbaImage::from_pixel(20, 20, image::Rgba([0, 0, 0, 255]));
         let red = image::RgbaImage::from_pixel(8, 16, image::Rgba([255, 0, 0, 255]));
-        let picture = EmbedPicture { frame: [104., 46., 4., 8.], visible: vec![[104., 46., 4., 8.]], png: png(red), radius: 0., cover: false };
-        let out = draw_embeds(page, [100., 50., 10., 10.], 2., &[picture]);
+        let picture = EmbedPicture { frame: [104., 46., 4., 8.], visible: vec![[104., 46., 4., 8.]], source: pixels(red), radius: 0., cover: false };
+        let out = draw_embeds(page, [100., 50., 10., 10.], 2., vec![picture]);
         assert_eq!(out.get_pixel(8, 0)[0], 255, "the embed's part inside the page draws");
         assert_eq!(out.get_pixel(8, 7)[0], 255);
         assert_eq!(out.get_pixel(8, 8)[0], 0, "below the embed the page stays");
@@ -506,8 +523,8 @@ mod tests {
         // A hole over the embed's lower half leaves the page there.
         let page = image::RgbaImage::from_pixel(20, 20, image::Rgba([0, 0, 0, 255]));
         let red = image::RgbaImage::from_pixel(8, 16, image::Rgba([255, 0, 0, 255]));
-        let picture = EmbedPicture { frame: [104., 50., 4., 8.], visible: vec![[104., 50., 4., 4.]], png: png(red), radius: 0., cover: false };
-        let out = draw_embeds(page, [100., 50., 10., 10.], 2., &[picture]);
+        let picture = EmbedPicture { frame: [104., 50., 4., 8.], visible: vec![[104., 50., 4., 4.]], source: pixels(red), radius: 0., cover: false };
+        let out = draw_embeds(page, [100., 50., 10., 10.], 2., vec![picture]);
         assert_eq!((out.get_pixel(8, 7)[0], out.get_pixel(8, 8)[0]), (255, 0));
     }
 }

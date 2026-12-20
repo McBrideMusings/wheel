@@ -90,16 +90,25 @@ pub trait Host {
 }
 
 /// One embed slot's picture for a plugin pane's `pane shot`: where the slot lies and the parts of it
-/// not cut out (window points from the top left), and its pixels as a PNG.
-#[derive(Clone, Debug)]
+/// not cut out (window points from the top left), and its pixels.
 pub struct EmbedPicture {
     pub frame: [f64; 4],
     pub visible: Vec<[f64; 4]>,
-    pub png: Vec<u8>,
+    pub source: PictureSource,
     /// The slot's corner radius, in points.
     pub radius: f64,
     /// The picture covers the slot, cropped, instead of fitting inside it (a stream's `fit = "cover"`).
     pub cover: bool,
+}
+
+/// Makes a slot's pixels when called: a decode or a video frame's conversion, so call it off the main thread.
+pub type PictureSource = Box<dyn FnOnce() -> Option<Pixels> + Send>;
+
+/// Tightly packed RGBA pixels.
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 /// What a check does on a `VideoStream` with no real input (the pane host's `stream_key` and `stream_click`).
