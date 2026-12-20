@@ -33,7 +33,7 @@ struct MachineAgentsView: View {
             ForEach(groups, id: \.heading) { group in
                 Text(group.heading).racksFont(.sectionHeader)
                     .foregroundStyle(group.state == .needsYou ? Racks.Tone.needsYou.color : Racks.Tone.textSecondary.color)
-                    .padding(.top, 14).padding(.bottom, 6).padding(.horizontal, 4)
+                    .padding(.top, group.state == groups.first?.state ? 0 : 12).padding(.bottom, 4).padding(.horizontal, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("agent group \(group.heading)")
                     .transition(.opacity)

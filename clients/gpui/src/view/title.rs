@@ -76,6 +76,10 @@ const AGENT_HEADING_H: f32 = 22.0;
 const AGENT_CARD_H: f32 = 52.0;
 const AGENT_NOTE_H: f32 = 26.0;
 const AGENT_GAP: f32 = 6.0;
+// Proximity: a heading sits closer to its cards (4) than the cards sit to each other (6), and a group
+// ends 18 (three card gaps) before the next heading, so a heading binds down and groups read apart.
+const AGENT_HEADING_GAP: f32 = 4.0;
+const AGENT_GROUP_GAP: f32 = 18.0;
 
 /// The agent list as a menu: a heading per state (`wheel_chat::agent_groups`), then a card per
 /// agent whose `icon` is the harness it runs and `detail` its space and machine. `note` is what
@@ -702,8 +706,11 @@ impl Client {
             if row.divided {
                 y += 7.;
             }
+            if agents && row.heading.is_some() && !placed.is_empty() {
+                y += AGENT_GROUP_GAP - AGENT_GAP;
+            }
             let (h, gap) = match (agents, &row.heading, &row.icon, &row.note) {
-                (true, Some(_), ..) => (AGENT_HEADING_H, 0.),
+                (true, Some(_), ..) => (AGENT_HEADING_H, AGENT_HEADING_GAP),
                 (true, None, Some(_), note) => (AGENT_CARD_H + if note.is_some() { AGENT_NOTE_H } else { 0. }, AGENT_GAP),
                 _ => (MENU_ROW_H, 0.),
             };

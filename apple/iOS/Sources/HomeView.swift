@@ -411,7 +411,7 @@ struct HomeView: View {
                 if !searching { search = "" }
                 Log.info("home: search \(searching ? "open" : "closed")")
             }
-            barButton("eye", label: "Agents", id: "home agents", on: agentMode) {
+            barButton("bubble.left.and.bubble.right", label: "Agents", id: "home agents", on: agentMode) {
                 withAnimation(.smooth(duration: 0.22)) { agentMode.toggle() }
                 Log.info("home: \(agentMode ? "agents" : "panes"), \(waiting ? "something waits" : "nothing waits")")
             }

@@ -286,7 +286,7 @@ impl Badge {
 }
 
 /// The SF Symbol the Agents button draws.
-pub const AGENTS_ICON: &str = "sparkles";
+pub const AGENTS_ICON: &str = "bubble.left.and.bubble.right";
 /// The SF Symbol the one view button draws in Spaces when the window is too narrow for the pins.
 pub const VIEWS_ICON: &str = "square.grid.2x2";
 /// The corner arrow on a lit button in More's slot.
