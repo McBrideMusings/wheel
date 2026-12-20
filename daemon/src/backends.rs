@@ -196,7 +196,8 @@ impl Hub {
         })
     }
 
-    /// The subscribe both kinds share: `first` sets up the cell for its first reader.
+    /// The subscribe both kinds share: `first` sets up the cell for its first reader. `first` runs under
+    /// the cells lock, so it must never take the spaces lock: `feed_subscribe` takes spaces, then cells.
     fn subscribe_with(
         self: &Arc<Self>,
         source: &str,
