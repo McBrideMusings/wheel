@@ -294,8 +294,16 @@ pub fn groups() -> Vec<Group> {
 
 /// Every pane of every server that is up and has said its id, as the `@` picker offers them.
 pub fn panes() -> Vec<crate::pane_mention::Candidate> {
-    ENTRIES.with(|e| e.borrow().iter().filter(|e| e.group.up && !e.group.id.is_empty()).flat_map(|e| candidates(&e.group, &e.spaces, &e.layout_sessions)).collect())
+    // The sidebar lists one server's sessions before the next's, so the server leads the order.
+    ENTRIES.with(|e| e.borrow().iter().filter(|e| e.group.up && !e.group.id.is_empty()).enumerate().flat_map(|(server, e)| {
+        candidates(&e.group, &e.spaces, &e.layout_sessions).into_iter().map(move |mut c| {
+            c.order = server * SPACES_PER_SERVER + c.order.min(SPACES_PER_SERVER - 1);
+            c
+        })
+    }).collect())
 }
+
+const SPACES_PER_SERVER: usize = 100_000;
 
 /// The panes of `spaces` on `group`'s server.
 pub fn candidates(group: &Group, spaces: &[layout::Space], sessions: &[layout::Session]) -> Vec<crate::pane_mention::Candidate> {

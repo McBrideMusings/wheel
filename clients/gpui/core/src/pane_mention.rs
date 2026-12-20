@@ -57,10 +57,10 @@ pub fn query(draft: &str) -> Option<&str> {
     (!rest.contains('\n') && !rest.starts_with(char::is_whitespace) && rest.chars().count() <= 60).then_some(rest)
 }
 
-/// The indexes into `all` that `query` keeps, best first, by `pane_search::rank`: a pane whose
-/// own name holds the words lists before one that only matches through its space, session,
-/// machine, folder or ids, this space's first. A bare `@` lists this space's panes, then the others in sidebar order, agents first in each. `here` is the
-/// agent's server key and space.
+/// The indexes into `all` that `query` keeps, best first, by `pane_search::rank`: this space's
+/// panes, then the other spaces in sidebar order, and inside a space a pane whose own name holds
+/// the words before one that matches only through another field. A bare `@` lists every pane in
+/// the same space order, agents first in each. `here` is the agent's server key and space.
 pub fn rank(query: &str, all: &[Candidate], here: (&str, &str)) -> Vec<usize> {
     let query = query.trim();
     let local = |c: &Candidate| c.server_key == here.0 && c.space_id == here.1;

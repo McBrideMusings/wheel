@@ -689,22 +689,25 @@ fn rank(items: Vec<Entry>, query: &str) -> Vec<Row> {
 }
 
 /// A Space row whose name holds the words lists ahead of every pane.
-const SPACE_TIER: i32 = 800_000;
-/// Panes in the space the palette was opened from; another space's panes sit below, 100 lower per
-/// position in the sidebar, so each space's panes stay together and in sidebar order.
-const HERE_TIER: i32 = 600_000;
-const OTHER_TIER: i32 = 400_000;
+const SPACE_TIER: i32 = 200_000_000;
+/// Panes in the space the palette was opened from; another space's panes sit below, one step lower
+/// per position in the sidebar, so each space's panes stay together and in sidebar order.
+const HERE_TIER: i32 = 100_000_000;
+const OTHER_TIER: i32 = 90_000_000;
+const SPACE_STEP: i32 = 10_000;
+/// Room for the fuzzy score inside one field's band; an exact name takes the top of it.
+const FIELD_STEP: i32 = 1_000;
 
 /// A pane's score from the pane-search ranker: its space's panes first, the other spaces after in
-/// sidebar order, and inside a space a name match, then a space-name, then a session-name match.
-/// A match only through machine, folder or ids lists below the fuzzy rows, and a query that is no
-/// field's words (an abbreviation, a verb phrase) keeps the fuzzy score it always had.
+/// sidebar order, and inside a space a name match, then a space-name, then a session-name match,
+/// the closer match first. A match only through machine, folder or ids lists below the fuzzy rows,
+/// and a query that is no field's words (an abbreviation, a verb phrase) keeps its fuzzy score.
 fn pane_score(subject: &Subject, query: &str, fuzzy: Option<i32>) -> Option<i32> {
     let Some(field) = pane_search::matched(subject, query) else { return fuzzy };
-    let by = |tier: i32| tier - 10 * (field as i32) + fuzzy.unwrap_or(0).clamp(0, 9);
+    let by = |tier: i32| tier - FIELD_STEP * (field as i32) + fuzzy.unwrap_or(0).clamp(0, FIELD_STEP - 1);
     Some(match field {
         Field::PaneName | Field::SpaceName | Field::SessionName if subject.here => by(HERE_TIER),
-        Field::PaneName | Field::SpaceName | Field::SessionName => by(OTHER_TIER - 100 * subject.order.min(3000) as i32),
+        Field::PaneName | Field::SpaceName | Field::SessionName => by(OTHER_TIER - SPACE_STEP * subject.order.min(3000) as i32),
         _ => fuzzy.unwrap_or(0).min(1),
     })
 }
@@ -986,5 +989,13 @@ mod tests {
         let panes = vec![pane("p1", "Composer", "wheel", true, 0), pane("p2", "Wheel GPUI", "ios", false, 1), pane("p3", "Chromecast", "wheel", false, 2)];
         let ids: Vec<String> = verb_rows(Some(Verb::GoToPane), &[], &panes, &[], &[], &[], "wheel").iter().map(Row::id).collect();
         assert_eq!(ids, ["pane:p1", "pane:p2", "pane:p3"]);
+    }
+
+    #[test]
+    fn the_pane_named_exactly_leads_its_space() {
+        let pane = |id: &str, name: &str| OpenPane { id: id.into(), space: "s1".into(), space_name: "s".into(), session_name: "Main".into(), here: true, order: 0, name: name.into() };
+        let panes = vec![pane("p1", "Fix wheel palette"), pane("p2", "wheel")];
+        let ids: Vec<String> = verb_rows(Some(Verb::GoToPane), &[], &panes, &[], &[], &[], "wheel").iter().map(Row::id).collect();
+        assert_eq!(ids, ["pane:p2", "pane:p1"]);
     }
 }
