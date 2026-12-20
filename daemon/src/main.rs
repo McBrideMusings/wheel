@@ -154,6 +154,14 @@ fn main() -> anyhow::Result<()> {
     }
     // Before any thread starts: the variable is only for this process.
     let handoff = wheeld::handoff::take_env();
+    // A Linux wheeld is used from another machine: nothing it starts may reach this one's desktop
+    // (a program's copy would land on the clipboard here, not the person's).
+    if cfg!(target_os = "linux") {
+        for name in ["DISPLAY", "WAYLAND_DISPLAY"] {
+            // SAFETY: before any thread of wheeld's own starts.
+            unsafe { std::env::remove_var(name) };
+        }
+    }
     // Typed bare, wheeld says what it is; every launcher starts the daemon with its flags.
     if std::env::args_os().len() == 1 {
         print!("{SHORT_HELP}");
