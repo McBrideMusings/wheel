@@ -605,7 +605,9 @@ impl Phone {
         };
         let new = layer(place.name(), place.in_space(), new_x, new_shown, el);
         let old = layer(name, in_space, old_x, old_shown, old);
-        if how == (Move::Fade { opening: false }) { vec![new, old] } else { vec![old, new] }
+        // The screen being left would act on the new screen's state, so no tap reaches either until the move ends.
+        let cover = div().id("screens moving").absolute().inset_0().occlude().into_any_element();
+        if how == (Move::Fade { opening: false }) { vec![new, old, cover] } else { vec![old, new, cover] }
     }
 
     /// The screen the state asks for.

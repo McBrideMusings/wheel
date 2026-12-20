@@ -180,7 +180,10 @@ impl Phone {
             .child(div().relative().flex_1().min_h_0().overflow_hidden().children(left).child(sheet_body(&sheet, x, w, body)));
         let mut scrim = rgba(racks::SCRIM_RGBA);
         scrim.a *= risen;
-        Some(div().absolute().inset_0().bg(scrim).on_mouse_down(MouseButton::Left, close).child(panel))
+        // A sheet going away is no longer the state its rows would act on, so it takes no taps.
+        let leaving = self.sheet.is_none();
+        Some(div().absolute().inset_0().bg(scrim).when(!leaving, |d| d.on_mouse_down(MouseButton::Left, close)).child(panel)
+            .when(leaving, |d| d.child(div().absolute().inset_0().occlude())))
     }
 
     pub(crate) fn open_sheet(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
