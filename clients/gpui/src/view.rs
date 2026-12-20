@@ -3784,7 +3784,10 @@ impl Client {
         // The card of the files the turn edited, under its last line.
         let card = plan.iter().find_map(|d| match d { chat_lines::Draw::Edits(k) => Some(*k), _ => None });
         // A message's right-click opens the message menu; its bounds are recorded for the check.
-        let el = if own != Some(chat_lines::Draw::Row) {
+        let el = if let (true, Some(_)) = (live, item) {
+            // A work line or run of calls; the check presses it open by this name.
+            el.relative().child(recorded(agent, &format!("line:{ix}"), &self.controls))
+        } else if own != Some(chat_lines::Draw::Row) {
             el
         } else if live && matches!(row.kind, Kind::User { .. } | Kind::Reply(_)) {
             messages::message_presses(el.relative(), agent, ix, cx).child(recorded(agent, &format!("message:{ix}"), &self.controls))

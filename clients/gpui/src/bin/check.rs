@@ -425,6 +425,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let target = terms[1];
     let (run, split, parent, start, moved, drag_steps, drag_settled, window_resize, after_drag, after_status, saved, status, external, external_status, cli) = focus_and_resizes(run, terms.clone(), target, cx).await?;
     let (run, agent_pane, agent_name, agent_rect, cli_path, agent_report) = agent_turns(run, rects.clone(), cx).await?;
+    let (run, chat_lines_report) = chat_lines(run, agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, dictation_report) = dictation(run, agent_name.clone(), cx).await?;
     let (run, voice_report) = voice_mode(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, speech_settings_report) = speech_settings(run, cx).await?;
@@ -524,6 +525,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
         "external_ratio_change": {"cli_exit": status.code(), "ratio_command": 0.3, "layout": external, "panes": per_pane(&external_status)},
         "sessions_windows": sessions_windows,
         "agent": agent_report,
+        "chat_lines": chat_lines_report,
         "markdown": markdown_report,
         "chat_links": links_report,
         "footer": footer_report,
@@ -859,7 +861,19 @@ async fn agent_turns(run: Run, rects: Vec<(String, Rect)>, cx: &mut AsyncApp) ->
     let rows = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| (t.state.clone(), t.rows.clone())).unwrap_or_default());
     let attached = rows(cx)?;
     ensure!(attached.0 == "ready", "the agent pane did not attach to a ready agent: state {:?}", attached.0);
+    // The chat's lines (wheel-y7ms.3) as drawn, and the shared library's for the same rows, by
+    // kind and rows: the words of a running line change with the clock.
+    let shape = |v: &Value| v.as_array().map(|a| a.iter().map(|l| (l["item"].clone(), l["rows"].clone())).collect::<Vec<_>>()).unwrap_or_default();
+    let line_shapes = |cx: &mut AsyncApp| window.update(cx, |c, _, _| {
+        let t = &c.transcripts[&agent_name];
+        let library = serde_json::to_value(wheel_chat::chat_lines(t.chat_rows(), wheel_chat::ChatLayout::default(), t.busy(), wheel_gpui::transcript::now_secs())).unwrap_or_default();
+        (shape(&c.state_json()["chat_lines"][agent_name.as_str()]), shape(&library), t.busy())
+    });
+    draw(window, None, cx)?;
+    let (drawn_at_attach, library_at_attach, _) = line_shapes(cx)?;
+    ensure!(drawn_at_attach == library_at_attach && (!attached.1.is_empty() || drawn_at_attach.is_empty()), "the attached chat draws {drawn_at_attach:?}, the library {library_at_attach:?}");
     type_line(&native, "show tools", cx).await;
+
     let mut tool_rows = 0usize;
     let mut failed_rows = 0usize;
     let mut thought_rows = 0usize;
@@ -903,8 +917,140 @@ async fn agent_turns(run: Run, rects: Vec<(String, Rect)>, cx: &mut AsyncApp) ->
     draw(window, Some(output.join("client-agent.png")), cx)?;
     let state_after = rows(cx)?.0;
     let agent_report = json!({"pane": agent_pane, "agent": agent_name, "sent_seen_by_wheeld": sent_seen_by_wheeld, "tool_rows": tool_rows, "failed_rows": failed_rows,
-        "thought_rows": thought_rows, "diff_paths": diff_paths, "state_after": state_after, "rows_total": rows(cx)?.1.len()});
+        "thought_rows": thought_rows, "attach_lines": drawn_at_attach.len(), "diff_paths": diff_paths, "state_after": state_after, "rows_total": rows(cx)?.1.len()});
     Ok((Run { connection, layouts, window, native, markers, output }, agent_pane, agent_name, agent_rect, cli_path, agent_report))
+}
+
+/// The chat's lines (wheel-y7ms.3): after `agent_turns`, the lines `/state` lists are the ones the
+/// shared `wheel-chat` library lays the transcript out into; each turn's work folds into a
+/// "Worked for" line with its reasoning inside, the edit turn ends with its card, a press opens a
+/// work line, and the `chat.*` settings change what the chat draws.
+async fn chat_lines(run: Run, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
+    let Run { mut connection, mut layouts, window, native, markers, output } = run;
+    let config = |args: &[&str]| -> Result<()> {
+        let out = std::process::Command::new(&cli_path).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "config"]).args(args).output()?;
+        ensure!(out.status.success(), "wheel config {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        Ok(())
+    };
+    let drawn = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.state_json()["chat_lines"][agent_name.as_str()].clone());
+    let library = |layout: wheel_chat::ChatLayout, cx: &mut AsyncApp| window.update(cx, |c, _, _| {
+        let t = &c.transcripts[&agent_name];
+        serde_json::to_value(wheel_chat::chat_lines(t.chat_rows(), layout, t.busy(), wheel_gpui::transcript::now_secs())).unwrap_or_default()
+    });
+    let lines_of = |v: &Value, item: &str| v.as_array().map(|a| a.iter().filter(|l| l["item"] == item).cloned().collect::<Vec<_>>()).unwrap_or_default();
+    let standard = wheel_chat::ChatLayout::default();
+    draw(window, None, cx)?;
+    let first = drawn(cx)?;
+    ensure!(first == library(standard, cx)?, "the drawn lines {first} are not the library's {}", library(standard, cx)?);
+    let work = lines_of(&first, "work");
+    ensure!(work.len() == 2 && work.iter().all(|l| l["words"].as_str().is_some_and(|w| w.starts_with("Worked for "))), "each turn's work is one Worked for line: {work:?}");
+    let thoughts = window.update(cx, |c, _, _| c.transcripts[&agent_name].rows.iter().enumerate().filter(|(_, r)| matches!(r.kind, Kind::Thought(_))).map(|(i, _)| i as u64).collect::<Vec<_>>())?;
+    ensure!(thoughts.iter().all(|i| work.iter().any(|l| l["rows"].as_array().is_some_and(|r| r.iter().any(|x| x.as_u64() == Some(*i))))), "the reasoning rows {thoughts:?} sit outside the work lines {work:?}");
+    let edits = lines_of(&first, "edits");
+    // Both turns edit files: the tools turn two, the diff turn one.
+    ensure!(edits.len() == 2 && edits[0]["words"].as_str().is_some_and(|w| w.starts_with("Edited 2 files")) && edits[1]["words"].as_str().is_some_and(|w| w.starts_with("Edited 1 file")),
+        "each turn that edited files ends with its edits card: {edits:?}");
+    ensure!(first.as_array().and_then(|a| a.last()).is_some_and(|l| l["item"] == "edits"), "the edits card is not the chat's last line: {first}");
+    draw(window, Some(output.join("client-chat-lines.png")), cx)?;
+    // A press on the diff turn's work line opens it onto its calls, and a second closes it.
+    let host = work[1]["rows"][0].as_u64().unwrap_or_default();
+    let name = format!("line:{host}");
+    window.update(cx, |c, _, cx| {
+        c.reveal(&agent_name, host as usize);
+        cx.notify();
+    })?;
+    let mut closed = None;
+    for _ in 0..20 {
+        draw(window, None, cx)?;
+        closed = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &name))?;
+        if closed.is_some() {
+            break;
+        }
+    }
+    let closed = closed.ok_or_else(|| anyhow::anyhow!("{name} was not drawn"))?;
+    press_named(&native, window, &agent_name, &name, cx).await?;
+    draw(window, None, cx)?;
+    let opened = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &name))?.ok_or_else(|| anyhow::anyhow!("{name} was not drawn once open"))?;
+    ensure!(opened.3 > closed.3 + 20., "pressing the work line did not open it: {closed:?} then {opened:?}");
+    // A call inside the opened line opens onto what the agent sent with it and its diff. The
+    // fixture's chat shows little more than one line, so the column scrolls the call up to where
+    // the line's head was, which is in view.
+    let below = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("edit:{host}")))?.ok_or_else(|| anyhow::anyhow!("the opened work line drew no edit call for row {host}"))?;
+    window.update(cx, |c, _, cx| {
+        c.scroll_column(&agent_name, Some(f64::from(below.1 - opened.1)), None);
+        cx.notify();
+    })?;
+    draw(window, None, cx)?;
+    draw(window, None, cx)?;
+    let call = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("edit:{host}")))?.ok_or_else(|| anyhow::anyhow!("the edit call for row {host} went when the column scrolled"))?;
+    ensure!((call.1 - opened.1).abs() < 2., "scrolling by {} put the edit call at {call:?}, not at the line's head {opened:?}", below.1 - opened.1);
+    let cp = [f64::from(call.0 + call.2 / 2.), f64::from(call.1 + 14.)];
+    native.call(json!({"op":"post_mouse","kind":"down","point":cp}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":cp}));
+    tick(cx, 150).await;
+    draw(window, None, cx)?;
+    draw(window, None, cx)?;
+    let call_open = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("edit:{host}")))?.ok_or_else(|| anyhow::anyhow!("the edit call for row {host} went once pressed"))?;
+    ensure!(call_open.3 > call.3 + 20., "pressing the edit call did not open it: {call:?} then {call_open:?}");
+    draw(window, Some(output.join("client-chat-lines-open.png")), cx)?;
+    native.call(json!({"op":"post_mouse","kind":"down","point":cp}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":cp}));
+    tick(cx, 150).await;
+    window.update(cx, |c, _, cx| {
+        c.scroll_column(&agent_name, Some(f64::from(opened.1 - below.1)), None);
+        cx.notify();
+    })?;
+    draw(window, None, cx)?;
+    draw(window, None, cx)?;
+    let opened = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &name))?.ok_or_else(|| anyhow::anyhow!("{name} was not drawn"))?;
+    let p = [f64::from(opened.0 + opened.2 / 2.), f64::from(opened.1 + 14.)];
+    native.call(json!({"op":"post_mouse","kind":"down","point":p}));
+    native.call(json!({"op":"post_mouse","kind":"up","point":p}));
+    tick(cx, 150).await;
+    draw(window, None, cx)?;
+    draw(window, None, cx)?;
+    let shut = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &name))?.ok_or_else(|| anyhow::anyhow!("{name} was not drawn once closed"))?;
+    ensure!((shut.3 - closed.3).abs() < 1., "a second press did not close the work line: {closed:?} then {shut:?}");
+    // The chat.* settings: a work line that counts its calls, then a line per call.
+    config(&["set", "chat.work.summary", "counts", "--machine"])?;
+    let counts = wheel_chat::ChatLayout { work_summary: wheel_chat::WorkSummary::Counts, ..standard };
+    let counted = until_state(&mut connection, &mut layouts, window, "chat.work.summary counts", |s| {
+        let lines = &s["chat_lines"][agent_name.as_str()];
+        lines_of(lines, "work").iter().all(|l| l["words"].as_str().is_some_and(|w| !w.starts_with("Worked for ")))
+    }, cx).await?["chat_lines"][agent_name.as_str()].clone();
+    ensure!(counted == library(counts, cx)?, "under chat.work.summary counts the drawn lines {counted} are not the library's");
+    config(&["set", "chat.tools.summary", "each", "--machine"])?;
+    let each = wheel_chat::ChatLayout { tools: wheel_chat::ToolSummary::Each, ..counts };
+    let apart = until_state(&mut connection, &mut layouts, window, "chat.tools.summary each", |s| lines_of(&s["chat_lines"][agent_name.as_str()], "work").is_empty(), cx).await?["chat_lines"][agent_name.as_str()].clone();
+    ensure!(apart == library(each, cx)?, "under chat.tools.summary each the drawn lines {apart} are not the library's");
+    draw(window, Some(output.join("client-chat-lines-each.png")), cx)?;
+    config(&["unset", "chat.tools.summary", "--machine"])?;
+    config(&["unset", "chat.work.summary", "--machine"])?;
+    let back = until_state(&mut connection, &mut layouts, window, "the chat.* settings unset", |s| lines_of(&s["chat_lines"][agent_name.as_str()], "work").iter().filter(|l| l["words"].as_str().is_some_and(|w| w.starts_with("Worked for "))).count() == 2, cx).await?["chat_lines"][agent_name.as_str()].clone();
+    ensure!(back == library(standard, cx)?, "with the settings unset the drawn lines {back} are not the library's");
+    // While a turn streams, the lines drawn are the library's for the rows so far, and its work
+    // line reads as running.
+    type_line(&native, "work slowly 3", cx).await;
+    let shape = |v: &Value| v.as_array().map(|a| a.iter().map(|l| (l["item"].clone(), l["rows"].clone())).collect::<Vec<_>>()).unwrap_or_default();
+    let (mut streamed, mut running) = (0usize, false);
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        let busy = window.update(cx, |c, _, _| c.transcripts[&agent_name].busy())?;
+        let drawn_now = drawn(cx)?;
+        if busy {
+            let library_now = library(standard, cx)?;
+            ensure!(shape(&drawn_now) == shape(&library_now), "while the turn streams the chat draws {drawn_now}, the library {library_now}");
+            streamed += 1;
+            running |= lines_of(&drawn_now, "work").last().and_then(|l| l["words"].as_str()).is_some_and(|w| !w.is_empty() && !w.starts_with("Worked for ") && !w.starts_with("Stopped after "));
+        } else if streamed > 0 {
+            break;
+        }
+    }
+    ensure!(streamed > 0 && running, "the work slowly turn: read {streamed} times while it ran, a running work line seen: {running}; lines {}", drawn(cx)?);
+    ensure!(drawn(cx)? == library(standard, cx)?, "after the work slowly turn the drawn lines {} are not the library's", drawn(cx)?);
+    let report = json!({"streamed": streamed, "lines": first.as_array().map(Vec::len), "work": work, "edits": edits, "closed_h": closed.3, "opened_h": opened.3, "call_h": [call.3, call_open.3], "counts_lines": counted.as_array().map(Vec::len), "each_lines": apart.as_array().map(Vec::len)});
+    Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 
 /// Mirror panes (wheel-eg4e.19.1): `wheel pane mirror` puts a mirror of a terminal and of an agent
