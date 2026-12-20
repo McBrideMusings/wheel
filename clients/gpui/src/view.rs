@@ -576,7 +576,7 @@ pub struct Client {
     /// The address of the view this frame draws over the grid area: its embeds are placed and attached as a drawn plugin pane's are.
     view_drawn: Option<String>,
     title_asked: HashSet<String>,
-    /// What each space's `[strip] command` last printed (ADR-0034), by space id; a space not here
+    /// What each space's `[strip] command` last printed, by space id; a space not here
     /// draws the built-in usage strip.
     pub strips: HashMap<String, wheel_proto::StripText>,
     /// The shown strip line as last read through the terminal emulator, with the line,
@@ -3341,7 +3341,7 @@ impl Render for Client {
         } else {
             root = root.child(self.title_strip(cx)).child(self.title_element(cx));
             // The row along the bottom edge: the usage strip, the reading's age, refresh and the
-            // connection mark (ADR-0034, ADR-0064).
+            // connection mark (ADR-0064).
             root = root.child(self.bottom_row(window, cx));
         }
         root = root.children(self.little_placeholder(cx));

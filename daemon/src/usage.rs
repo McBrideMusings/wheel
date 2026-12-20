@@ -361,11 +361,12 @@ impl AppState {
         }
     }
 
-    /// The `wheel.usage` feed's value: `{board, reading, now}`.
+    /// The `wheel.usage` feed's value: `{machine, board, reading, now}`.
     pub(crate) fn usage_feed_value(&self) -> serde_json::Value {
         // `now` is the minute, so the value changes once a minute and ages tick (a script has no clock).
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60 * 60);
         serde_json::json!({
+            "machine": self.server_name(),
             "board": self.usage_board(),
             "reading": self.usage_reading.load(std::sync::atomic::Ordering::SeqCst),
             "now": now,

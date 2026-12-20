@@ -2793,7 +2793,7 @@ pub enum ServerMsg {
         /// group.
         #[serde(default)]
         streams: Vec<StreamStatus>,
-        /// What each space's `[strip] command` last printed, by space id (ADR-0034); a space
+        /// What each space's `[strip] command` last printed, by space id; a space
         /// with no command is not listed and its row draws the built-in strip.
         #[serde(default)]
         strips: Vec<StripText>,
@@ -3433,7 +3433,7 @@ pub enum ServerMsg {
         buttons: Vec<TitleButtonInfo>,
     },
     /// A space's `[strip] command` printed a new line, failed, or was set or removed; `strip`
-    /// none means the space's row draws the built-in strip again (ADR-0034). Sent to every client.
+    /// none means the space's row draws the built-in strip again. Sent to every client.
     StripChanged {
         space: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4974,7 +4974,7 @@ pub struct AgentFooter {
     pub header_zone: Option<ZoneText>,
 }
 
-/// What a space's `[strip] command` last printed (ADR-0034): the window's bottom row draws `line`
+/// What a space's `[strip] command` last printed: the window's bottom row draws `line`
 /// with its ANSI colours.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StripText {
@@ -5403,7 +5403,7 @@ pub fn parse_view_address(address: &str) -> Option<(&str, &str, &str)> {
 
 /// What stands for a pane id in the ops a window row's script sends (`plugin_source`,
 /// `feed_subscribe`, `plugin_action`): `row:<space>/<plugin>/<pane>`, `pane` being the `[[pane]]`
-/// entry whose `reads` and `actions` wheeld checks, as for a plugin pane (ADR-0034).
+/// entry whose `reads` and `actions` wheeld checks, as for a plugin pane.
 pub fn row_address(space: &str, plugin: &str, pane: &str) -> String {
     format!("row:{space}/{plugin}/{pane}")
 }

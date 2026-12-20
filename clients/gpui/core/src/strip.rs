@@ -1,4 +1,4 @@
-//! The usage strip along the window's bottom edge (ADR-0034): per shown agent its note or one
+//! The usage strip along the window's bottom edge: per shown agent its note or one
 //! entry per account (its name over its plan, then its first two metered windows as lines of
 //! label, bar, percentage, pace and time to reset), the entries that fit the width and a `+N`
 //! for the rest, then the reading's age, refresh and the connection mark.

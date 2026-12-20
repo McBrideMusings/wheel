@@ -108,7 +108,7 @@ enum Command {
     /// reset time, length), billing, email, source and age, then the rows the usage strip shows.
     /// Exits 3 when any account's reading is stale or missing.
     Usage,
-    /// The window's bottom row (ADR-0034): the built-in usage strip, for a `[strip] command` to
+    /// The window's bottom row: the built-in usage strip, for a `[strip] command` to
     /// print or include.
     #[command(subcommand)]
     Strip(StripCommand),

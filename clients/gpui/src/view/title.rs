@@ -1,7 +1,7 @@
 //! The title row and the bottom row as drawn and driven: in Spaces and Agents mode the host/space
 //! pill with its switcher, the session tab pill with the focused pane's ⋯ menu, and the eye, the ⌘
 //! and the + (ADR-0060); along
-//! the bottom edge the connection badge and the usage strip (ADR-0034), whose gauge opens the
+//! the bottom edge the connection badge and the usage strip, whose gauge opens the
 //! Usage window over the grid.
 use super::*;
 use super::settings::{SELECTED, BOX, DIM, LINE, PANEL, TEXT, button, click};
@@ -834,7 +834,7 @@ impl Client {
     /// One mark for each server this window reaches, in the directory's order: `checkmark` while
     /// it answers, the spinner while it connects or restarts, `exclamationmark.triangle` when it
     /// does not answer. This window's own server reads from the link, which also knows a refusal.
-    /// Its name is in the tooltip. Everything right of the marks is a plugin's (ADR-0034).
+    /// Its name is in the tooltip. Everything right of the marks is a plugin's.
     fn connection_marks(&self) -> Vec<(&'static str, bool, String)> {
         let here = self.server();
         let mut marks: Vec<(&'static str, bool, String)> = crate::directory::groups().into_iter().map(|g| {
@@ -856,11 +856,11 @@ impl Client {
         marks
     }
     /// The row along the bottom edge: a mark for each server, then what the row's plugin pane
-    /// draws, or the line a `[strip] command` printed (ADR-0034).
+    /// draws, or the line a `[strip] command` printed.
     pub(super) fn bottom_row(&mut self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let (w, h) = self.win.viewport;
         let marks = self.connection_marks();
-        let marks_w = STACK_W + 8.;
+        let marks_w = STACK_W + 17.;
         let hosted = self.sync_row_host();
         let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 4.)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().overflow_hidden().whitespace_nowrap().text_size(px(ROW_TEXT)).text_color(rgb(TEXT));
         let (shown, more) = stack_split(marks.iter().map(|(_, up, _)| *up).collect::<Vec<_>>().as_slice());
@@ -884,7 +884,8 @@ impl Client {
             stack = stack.child(div().absolute().right(px(STACK_PAD)).top(px(0.)).h(px(GLYPH_CELL)).flex().items_center().text_color(rgb(DIM)).child(format!("+{more}")));
         }
         row = row.child(stack);
-        row = row.child(div().w(px(8.)).flex_none());
+        // The line ends the native part: the marks are the window's, everything after it is a plugin's.
+        row = row.child(div().w(px(1.)).h(px(ROW_H)).mx(px(8.)).flex_none().bg(rgb(racks::LINE_DIVIDER)));
         if let Some(runs) = self.strip_line() {
             return row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));
         }
@@ -937,7 +938,7 @@ impl Client {
             board.meters.iter().map(|m| format!("{}:{}:{}", m.agent, m.window, strip::level_name(m.level))).collect::<Vec<_>>().join(","), board.labels.join(",")));
     }
     /// Give `window` of every `agent` login the strip level `level` (None: off): write
-    /// `usage.meters` machine-wide (ADR-0034).
+    /// `usage.meters` machine-wide.
     pub fn set_meter(&mut self, agent: &str, window: &str, level: Option<UsageMeterLevel>) {
         let value = strip::meters_setting(&self.settings.usage, agent, window, level);
         self.log(format!("usage meter {agent}:{window} {} -> usage.meters = {value}", level.map(strip::level_name).unwrap_or("off")));

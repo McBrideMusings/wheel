@@ -1,11 +1,14 @@
--- The window's bottom row, right of the connection marks: `usage ↻ age`, then one entry per login (ADR-0034): its name
+-- The window's bottom row, right of the connection marks: the machine whose logins these are, `usage ↻ age`, then one
+-- entry per login: its name
 -- over its plan, then up to two metered windows as lines of label, bar, percentage, pace and time to reset.
--- `wheel.usage` is `{ board, reading, now }`: the usage board, whether a forced read runs, and the minute's unix
+-- `wheel.usage` is `{ machine, board, reading, now }`: the machine's name, the usage board, whether a forced read runs, and the minute's unix
 -- time, since a script has no clock. Whole logins that do not fit the row's width give way to `+N`.
 local CHAR_W, GAP = 5.6, 4
 local BAR_W, BAR_H, PCT_W, PACE_W, LINES = 36, 4, 30, 26, 2
 local TRACK = "#2c3d34"
 local DIVIDER_W = 11
+-- What an entry takes beyond its text: its frame's 4 pt and the row's 4 pt spacing.
+local SLACK = 8
 
 -- Seconds since the Unix epoch of an RFC 3339 time; nil when absent or unreadable.
 local function epoch(iso)
@@ -235,20 +238,21 @@ local function view(state, data)
         if v ~= nil then last = v end
         return last
     end)
-    -- The entries that fit beside the `usage ↻ age` group, then `+N` for the rest.
+    local machine = ui.computed(function() local v = value:get(); return v ~= nil and v.machine or "" end)
+    -- The entries that fit beside the machine's name and the `usage ↻ age` group, then `+N` for the rest.
     local rows = ui.computed(function()
         local all = entries(value:get())
-        local room = state.width:get() - 118
+        local room = state.width:get() - 118 - #machine:get() * CHAR_W - 10
         local out, used = {}, 0
         for i, e in ipairs(all) do
             local left = #all - i
             local more = if left > 0 then 30 else 0
-            if used + e.width + more > room and i > 1 and state.width:get() > 0 then
+            if used + e.width + SLACK + more > room and i > 1 and state.width:get() > 0 then
                 table.insert(out, { key = "more", top = "+" .. (#all - i + 1), more = true })
                 break
             end
             e.divider = i > 1
-            used += e.width + (if e.divider then DIVIDER_W + 8 else 0)
+            used += e.width + SLACK + (if e.divider then DIVIDER_W + 8 else 0)
             e.key = e.key .. ":" .. e.top .. ":" .. e.width .. ":" .. tostring(e.divider)
             table.insert(out, e)
         end
@@ -265,6 +269,7 @@ local function view(state, data)
         spacing = 4,
         modifiers = { { frame = { maxWidth = "infinity", height = 28, alignment = "leading" } }, { onGeometryChange = { type = "geometry" } } },
         children = {
+            ui.Text{ text = machine, modifiers = { { font = { size = 11 } }, { foregroundStyle = "primary" }, { padding = { 0, 3 } } } },
             ui.Button{
                 variant = "borderless",
                 action = { type = "refresh" },

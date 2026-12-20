@@ -4921,7 +4921,7 @@ async fn sidebar(run: Run, click: [f64; 2], cx: &mut AsyncApp) -> Result<(Run, S
 async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes: Vec<(String, String)>, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
-    // The title row and the bottom row (wheel-ynjo.6; ADR-0037, ADR-0034). The fixture's machine
+    // The title row and the bottom row (wheel-ynjo.6; ADR-0037). The fixture's machine
     // file has `build` (a state command: icon, tint and badge every second) and `vpn` entries and
     // hides the pin; the project's file puts `vpn` on the right with its own command and adds
     // `deploy`, which has none. wheeld reads usage from the fixture's file: two Claude logins, one
