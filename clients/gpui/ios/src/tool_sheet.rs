@@ -144,7 +144,7 @@ impl Phone {
                             log::info!("wheel-ios: tool sheet rerun beside {pane}");
                             let req = this.req();
                             if let Some(remote) = this.remotes.get(server) {
-                                remote.send(&ClientMsg::PaneRun { req: Some(req), pane: pane.clone(), command: line.clone(), focus: false, site: None });
+                                remote.send(&ClientMsg::PaneRun { req: Some(req), pane: pane.clone(), command: line.clone(), focus: false, site: None, exec: false });
                             }
                             this.close_sheet();
                             cx.notify();
