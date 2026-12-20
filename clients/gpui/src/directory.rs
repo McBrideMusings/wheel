@@ -108,6 +108,10 @@ pub enum Ask {
     Add { window: String, attempt: u64, url: String },
     /// Take `server` off the app's list; the list's watcher drops its connection.
     Remove { server: String },
+    /// Turn `server` on or off in the app's list; the list's watcher connects or drops it.
+    SetEnabled { server: String, enabled: bool },
+    /// Drop `server`'s connection and dial it again.
+    Reconnect { server: String },
     /// Run the version a deploy staged on `server` (`server_update`); `window` hears a refusal.
     Update { window: String, server: String },
 }
@@ -691,6 +695,26 @@ fn run(cx: &mut App, ask: Ask) {
             }
             Err(e) => log(format!("server {server}: not removed: {e:#}")),
         },
+        Ask::SetEnabled { server, enabled } => {
+            let file = servers::default_file();
+            let result = servers::read(&file).and_then(|mut list| {
+                let host = list.iter_mut().find(|s| s.id == server).ok_or_else(|| anyhow!("no server {server} in {}", file.display()))?;
+                host.enabled = enabled;
+                servers::save(&file, &list)
+            });
+            match result {
+                Ok(()) => log(format!("server {server}: {}", if enabled { "turned on" } else { "turned off" })),
+                Err(e) => log(format!("server {server}: not changed: {e:#}")),
+            }
+        }
+        Ask::Reconnect { server } => {
+            if server != crate::daemon::LOCAL {
+                ENTRIES.with(|e| e.borrow_mut().retain(|e| e.group.key != server));
+                crate::close_connection(&server, "reconnecting");
+                log(format!("server {server}: reconnecting"));
+                sync(cx);
+            }
+        }
         Ask::Update { window, server } => update(cx, window, server),
     }
 }

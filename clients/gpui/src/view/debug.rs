@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 /// (the composer's input among them), or a script run in a page, whose result the caller waits on.
 pub enum Answer {
     Done(String, Value),
-    Snapshot(String),
+    /// The path to save to, and whether to draw the Settings window in place of this one.
+    Snapshot(String, bool),
     Keys(Vec<gpui::Keystroke>),
     Eval(u64, futures::channel::oneshot::Receiver<Result<String, String>>),
     /// A left click the caller sends through the window's views at a point from the window's top
@@ -62,7 +63,7 @@ impl Client {
             "/metrics" => return self.metrics_answer(q("action").as_deref()),
             "/window/snapshot" => {
                 let Some(target) = q("path") else { return refuse(BAD, "path is required") };
-                return Answer::Snapshot(target);
+                return Answer::Snapshot(target, q("of").as_deref() == Some("settings"));
             }
             // Body `{"pane": "p3", "js": "…"}`: the script's result in the pane's page, as `{"result": …}`.
             "/web/eval" => {

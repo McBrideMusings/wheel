@@ -20,6 +20,12 @@ const ROW_H: f32 = 28.0;
 const ROW_TEXT: f32 = 11.0;
 /// The fixed square cell of each item at the row's left (layout D).
 const GLYPH_CELL: f32 = 24.0;
+/// The connection stack: up to [`STACK_MARKS`] overlapping marks and a `+N`, in a width that does
+/// not change with the number of servers.
+const STACK_MARKS: usize = 3;
+const STACK_PAD: f32 = 3.0;
+const STACK_STEP: f32 = 12.0;
+const STACK_W: f32 = STACK_PAD * 2. + (STACK_MARKS as f32 - 1.) * STACK_STEP + (GLYPH_CELL - 4.) + 22.;
 const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
 const ORANGE: u32 = crate::racks::NEEDS_YOU;
 const BADGE_RED: u32 = crate::racks::STOPPED;
@@ -760,13 +766,30 @@ impl Client {
     pub(super) fn bottom_row(&mut self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let (w, h) = self.win.viewport;
         let marks = self.connection_marks();
-        let marks_w = marks.len() as f32 * GLYPH_CELL + 8.;
+        let marks_w = STACK_W + 8.;
         let hosted = self.sync_row_host();
         let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 4.)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().overflow_hidden().whitespace_nowrap().text_size(px(ROW_TEXT)).text_color(rgb(TEXT));
-        for (index, (icon, up, words)) in marks.into_iter().enumerate() {
-            row = row.child(div().id(("connection", index)).tooltip(crate::tooltip::tip(&words)).w(px(GLYPH_CELL)).h(px(GLYPH_CELL)).flex_none().flex().items_center().justify_center().rounded(px(4.)).hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-                .children(self.symbol(icon, 12., if up { DIM } else { ORANGE })));
+        let (shown, more) = stack_split(marks.iter().map(|(_, up, _)| *up).collect::<Vec<_>>().as_slice());
+        let words = marks.iter().map(|(_, _, words)| words.as_str()).collect::<Vec<_>>().join("\n");
+        let mut stack = div().id("connections").relative().w(px(STACK_W)).h(px(GLYPH_CELL)).flex_none().rounded(px(4.)).cursor_pointer()
+            .hover(|s| s.bg(rgb(racks::SURFACE_RAISED))).tooltip(crate::tooltip::tip(&words))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.open_settings();
+                this.settings_tab(crate::settings::Tab::Connections);
+                this.sync_settings_window(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }));
+        // The first mark is the most urgent one, so it is drawn last, on top.
+        for (pos, slot) in shown.iter().enumerate().rev() {
+            let (icon, up, _) = &marks[*slot];
+            stack = stack.child(div().absolute().left(px(STACK_PAD + pos as f32 * STACK_STEP)).top(px(2.)).size(px(GLYPH_CELL - 4.)).rounded_full().bg(rgb(racks::BG_PANE)).border_1().border_color(rgb(racks::LINE_DIVIDER)).flex().items_center().justify_center()
+                .children(self.symbol(icon, 10., if *up { DIM } else { ORANGE })));
         }
+        if more > 0 {
+            stack = stack.child(div().absolute().right(px(STACK_PAD)).top(px(0.)).h(px(GLYPH_CELL)).flex().items_center().text_color(rgb(DIM)).child(format!("+{more}")));
+        }
+        row = row.child(stack);
         row = row.child(div().w(px(8.)).flex_none());
         if let Some(runs) = self.strip_line() {
             return row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));
@@ -1070,3 +1093,23 @@ mod tests {
 
 }
 
+
+/// Which marks the stack draws and how many it leaves out: the servers with a problem first, then
+/// the rest in the directory's order, at most [`STACK_MARKS`]. Each entry of `up` is one server.
+pub(super) fn stack_split(up: &[bool]) -> (Vec<usize>, usize) {
+    let mut order: Vec<usize> = (0..up.len()).collect();
+    order.sort_by_key(|i| up[*i]);
+    order.truncate(STACK_MARKS);
+    (order, up.len().saturating_sub(STACK_MARKS))
+}
+
+#[cfg(test)]
+mod stack_tests {
+    use super::stack_split;
+
+    #[test]
+    fn a_problem_is_drawn_first_and_the_rest_count_as_more() {
+        assert_eq!(stack_split(&[true, true]), (vec![0, 1], 0));
+        assert_eq!(stack_split(&[true, true, true, false, true]), (vec![3, 0, 1], 2));
+    }
+}

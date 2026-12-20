@@ -925,6 +925,7 @@ impl Client {
                 Tab::Guidance => ("book", 0x5e65a3),
                 Tab::Project => ("folder", 0x3d7795),
                 Tab::Speech => ("waveform", 0x88537a),
+                Tab::Connections => ("point.3.connected.trianglepath.dotted", 0x3f7a9a),
                 Tab::Devices => ("desktopcomputer", 0x467784),
             };
             let active = self.settings.tab == tab && self.settings_query.trim().is_empty();
@@ -966,6 +967,7 @@ impl Client {
                 Tab::Guidance => self.guidance_page(cx),
                 Tab::Project => self.project_page(cx),
                 Tab::Speech => self.speech_page(cx),
+                Tab::Connections => self.connections_page(cx),
                 Tab::Devices => self.devices_page(cx),
             }
         };
@@ -1072,6 +1074,7 @@ impl Client {
             (Tab::Guidance, "guidance instructions"),
             (Tab::Project, "project space wheel.toml"),
             (Tab::Speech, "speech dictation voice synthesis microphone models"),
+            (Tab::Connections, "connections servers hosts remote reconnect disable remove add connected"),
             (Tab::Devices, "devices pairing tailnet remote network"),
         ] {
             let settings: Vec<_> = tab.topic().into_iter().flat_map(|topic| self.settings.settings_in(Layer::Global, topic))
@@ -1965,6 +1968,60 @@ impl Client {
 
     /// Settings › Devices: the addresses another device can dial, the port, and a QR code holding
     /// the URL, token and certificate fingerprint a phone needs to pair; then the paired devices.
+    /// Every server this app knows, with its state and the three things to do to it.
+    fn connections_page(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let groups = crate::directory::groups();
+        let listed = crate::servers::load(&crate::servers::default_file());
+        let mut rows = div().flex().flex_col().child(self.connection_row("local", "This Mac", "laptopcomputer", "This Mac's own wheeld", groups.iter().find(|g| g.key == "local").map(|g| (g.up, g.restarting)), true, cx));
+        for host in listed {
+            let group = groups.iter().find(|g| g.key == host.id);
+            let icon = group.map(|g| g.icon()).unwrap_or("server.rack");
+            let address = host.answered.clone().or_else(|| host.addresses.first().map(|a| a.url.clone())).unwrap_or_default();
+            let state = host.enabled.then(|| group.map(|g| (g.up, g.restarting)).unwrap_or((false, false)));
+            rows = rows.child(self.connection_row(&host.id, &host.label, icon, &address, state, host.enabled, cx));
+        }
+        div().flex().flex_col().gap_3()
+            .child(rows)
+            .child(div().flex().child(button("Add Remote Host…", click(cx, |this| this.begin_add_server()))))
+    }
+
+    /// One server: its mark, name and address, its state in words, and icon buttons to reconnect,
+    /// turn it off or on, and remove it. This Mac's own wheeld has none of the three.
+    fn connection_row(&mut self, key: &str, name: &str, icon: &'static str, address: &str, state: Option<(bool, bool)>, enabled: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let (words, color) = match state {
+            None => ("Off", DIM),
+            Some((true, _)) => ("Connected", GREEN),
+            Some((false, true)) => ("Restarting", ORANGE),
+            Some((false, false)) => ("Not connected", RED),
+        };
+        let local = key == "local";
+        let icon_button = |this: &Self, id: String, symbol: &'static str, tip: &'static str, on: Box<dyn Fn(&mut Client)>, cx: &mut Context<Self>| {
+            div().id(gpui::SharedString::from(id)).size(px(24.)).flex_none().flex().items_center().justify_center().rounded_md().cursor_pointer()
+                .hover(|d| d.bg(rgb(BOX))).tooltip(crate::tooltip::tip(tip))
+                .children(this.symbol(symbol, 13., TEXT))
+                .on_mouse_down(MouseButton::Left, click(cx, move |c| on(c)))
+        };
+        let mut actions = div().flex().items_center().gap_1().w(px(84.)).flex_none();
+        if !local {
+            let (k1, k2, k3) = (key.to_owned(), key.to_owned(), key.to_owned());
+            if enabled {
+                actions = actions.child(icon_button(self, format!("reconnect-{key}"), "arrow.clockwise", "Reconnect", Box::new(move |_| crate::directory::ask(crate::directory::Ask::Reconnect { server: k1.clone() })), cx));
+            } else {
+                actions = actions.child(div().size(px(24.)).flex_none());
+            }
+            let (symbol, tip) = if enabled { ("pause.circle", "Turn off") } else { ("play.circle", "Turn on") };
+            actions = actions.child(icon_button(self, format!("enable-{key}"), symbol, tip, Box::new(move |_| crate::directory::ask(crate::directory::Ask::SetEnabled { server: k2.clone(), enabled: !enabled })), cx));
+            actions = actions.child(icon_button(self, format!("remove-{key}"), "trash", "Remove", Box::new(move |_| crate::directory::ask(crate::directory::Ask::Remove { server: k3.clone() })), cx));
+        }
+        div().flex().items_center().gap_3().py_2().border_b_1().border_color(rgb(LINE))
+            .child(div().w(px(20.)).flex_none().flex().justify_center().children(self.symbol(icon, 15., TEXT)))
+            .child(div().flex_1().min_w_0().flex().flex_col()
+                .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(name.to_owned()))
+                .child(div().text_xs().text_color(rgb(DIM)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(address.to_owned())))
+            .child(div().w(px(110.)).flex_none().text_xs().text_color(rgb(color)).child(words))
+            .child(actions)
+    }
+
     fn devices_page(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         if self.link != Link::Up {
             return notice("wheeld unreachable", Some("Devices come from the daemon; they show here once it answers."));
