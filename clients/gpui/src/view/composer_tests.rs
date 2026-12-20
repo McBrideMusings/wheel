@@ -317,6 +317,25 @@ fn up_in_an_empty_composer_takes_back_the_unanswered_message(cx: &mut TestAppCon
 
 /// The test window has no repeat flag either: a repeat is a second key-down with no key-up
 /// between, and a release is a `KeyUpEvent` dispatched to the window as the platform sends it.
+/// A reconnect drops the transcripts; the lines drawn from them go too.
+#[gpui::test]
+fn a_new_connection_lays_out_a_drawn_chat_from_empty(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.window.update(&mut rig.cx, |c, _, _| {
+        let t = c.transcripts.entry("a1".into()).or_default();
+        t.event(&wheel_proto::AgentEvent::User { turn: 7, text: "first".into() });
+        t.event(&wheel_proto::AgentEvent::TurnStart { turn: 7 });
+        c.sync_columns();
+        assert_eq!(c.columns["a1"].lines.chat.len(), 1);
+        c.link = Link::Up;
+        let endpoint = c.endpoint.clone();
+        c.on_event(Event::Up(Box::new(endpoint)));
+        c.transcripts.entry("a1".into()).or_default();
+        c.sync_columns();
+        assert!(c.columns["a1"].lines.chat.is_empty());
+    }).unwrap();
+}
+
 #[gpui::test]
 fn a_held_up_takes_back_one_message_per_press(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
