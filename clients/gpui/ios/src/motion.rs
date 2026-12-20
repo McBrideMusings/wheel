@@ -165,7 +165,7 @@ impl Motion {
 
     /// Where the pages stand, in pages, and the page they left.
     pub fn pages(&self, page: usize) -> (f32, usize) {
-        if self.alone || self.page.target() != page as f32 { (page as f32, page) } else { (self.page.at(self.clock), self.page.from().round().max(0.) as usize) }
+        if self.alone || self.page.target() != page as f32 || !self.page.moving(self.clock) { (page as f32, page) } else { (self.page.at(self.clock), self.page.from().round().max(0.) as usize) }
     }
 
     /// A swipe let the pages go `by` pages from where they stood; the next render takes them on.
