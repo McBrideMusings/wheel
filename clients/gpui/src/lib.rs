@@ -488,8 +488,14 @@ pub async fn answer_debug(window: view::ClientWindow, request: &debug::Request, 
             window.update(cx, |_, _, cx| cx.notify())?;
             Ok(("200 OK".to_owned(), serde_json::json!({"pane": pane, "x": x, "y": y, "target": down["target"]})))
         }
-        view::DebugAnswer::Snapshot(target) => {
-            let any: gpui::AnyWindowHandle = window.into();
+        view::DebugAnswer::Snapshot(target, settings) => {
+            let mut any: gpui::AnyWindowHandle = window.into();
+            if settings {
+                match window.update(cx, |client, _, _| client.settings_handle()) {
+                    Ok(Some(handle)) => any = handle,
+                    _ => return Ok(("404 Not Found".to_owned(), debug::error("the Settings window is not open"))),
+                }
+            }
             let frame = any.update(cx, |_, window, cx| {
                 window.draw(cx).clear();
                 window.render_to_image()

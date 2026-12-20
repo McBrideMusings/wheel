@@ -52,7 +52,13 @@ const STABLE_AFTER: Duration = Duration::from_secs(10);
 const WATCH_QUIET: Duration = Duration::from_millis(300);
 
 /// The feeds wheeld itself publishes, named `wheel.<name>`.
-pub(crate) const BUILTIN_FEEDS: [&str; 4] = ["spaces", "panes", "agents", "needs_you"];
+pub(crate) const BUILTIN_FEEDS: [&str; 5] = ["spaces", "panes", "agents", "needs_you", USAGE_FEED];
+
+/// The action that reads every login now, as the `usage` op with `due_only` off does.
+pub(crate) const USAGE_REFRESH: &str = "usage.refresh";
+
+/// The feed of the usage board and whether a read runs, kept current by `usage_changed`.
+pub(crate) const USAGE_FEED: &str = "usage";
 
 /// How long a backend has to answer `action/invoke`.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -2119,6 +2125,7 @@ fn session_of<'a>(spaces: &'a Spaces, space: &str) -> Option<&'a str> {
 /// The value of one of wheeld's own feeds for a read with `params`.
 fn builtin_value(state: &AppState, spaces: &Spaces, name: &str, params: &Value) -> Value {
     match name {
+        USAGE_FEED => state.usage_feed_value(),
         "needs_you" => {
             let book = state.statuses.lock().unwrap();
             needs_you_value(spaces, params.get("space").and_then(Value::as_str), |p| book.pane(p).cloned())
@@ -2233,7 +2240,8 @@ impl AppState {
         if !hub.has_builtin_readers() {
             return;
         }
-        for name in BUILTIN_FEEDS {
+        // The usage feed follows the board, not the layout (`usage_changed`).
+        for name in BUILTIN_FEEDS.into_iter().filter(|n| *n != USAGE_FEED) {
             hub.publish_builtin(name, |params| builtin_value(self, spaces, name, params));
         }
     }
@@ -2488,11 +2496,17 @@ impl AppState {
                 }
                 return self.store_action(&ctx, pane, name, args).await;
             }
+            if name == USAGE_REFRESH {
+                self.action_grant(&ctx, pane, action).await?;
+                self.usage_read(true).await;
+                return Ok(json!({}));
+            }
             if !crate::agent_feeds::AGENT_ACTIONS.contains(&name) {
                 return Err(format!(
                     "wheeld has no action {action}; it has {}",
                     crate::agent_feeds::AGENT_ACTIONS
                         .iter()
+                        .chain(&[USAGE_REFRESH])
                         .chain(&crate::store_feed::ACTIONS)
                         .map(|a| format!("wheel.{a}"))
                         .collect::<Vec<_>>()

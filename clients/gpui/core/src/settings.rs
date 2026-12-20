@@ -70,11 +70,12 @@ pub enum Tab {
     Guidance,
     Project,
     Speech,
+    Connections,
     Devices,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [Tab::General, Tab::Interface, Tab::Agents, Tab::Usage, Tab::Keys, Tab::Chat, Tab::Terminal, Tab::Artifacts, Tab::Guidance, Tab::Project, Tab::Speech, Tab::Devices];
+    pub const ALL: [Tab; 13] = [Tab::General, Tab::Interface, Tab::Agents, Tab::Usage, Tab::Keys, Tab::Chat, Tab::Terminal, Tab::Artifacts, Tab::Guidance, Tab::Project, Tab::Speech, Tab::Connections, Tab::Devices];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -89,6 +90,7 @@ impl Tab {
             Tab::Guidance => "Guidance",
             Tab::Project => "Project",
             Tab::Speech => "Speech",
+            Tab::Connections => "Connections",
             Tab::Devices => "Devices",
         }
     }
@@ -106,6 +108,7 @@ impl Tab {
             Tab::Guidance => "guidance",
             Tab::Project => "project",
             Tab::Speech => "speech",
+            Tab::Connections => "connections",
             Tab::Devices => "devices",
         }
     }

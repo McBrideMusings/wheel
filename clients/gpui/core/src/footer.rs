@@ -3,7 +3,7 @@
 //! `AgentCatalog.swift`, `AgentChat.swift`): the context meter's figures, the footer's
 //! directory and background tasks, the agent's login and what pays for it, and the order of its
 //! config controls. The `chat.footer.items` setting names the items and their order.
-use wheel_proto::{AgentFooter, ConfigOption, ContextUse, TaskKind, UsageAccount, UsageBoard};
+use wheel_proto::{AgentFooter, ConfigOption, ContextUse, TaskKind};
 
 use crate::terminal::{Look, RgbColor, TermModel, Width};
 
@@ -57,20 +57,6 @@ pub fn zone_runs(lines: &[String], look: &Look, dark: bool) -> Vec<Vec<ZoneRun>>
     }).collect()
 }
 
-/// What the line shows, left to right, until the daemon says: `chat.footer.items`' default.
-pub const DEFAULT_ITEMS: [&str; 7] = ["context", "background", "directory", "branch", "changes", "profile", "billing"];
-
-/// The items a `chat.footer.items` value lists, each once, in order; an empty value lists none.
-pub fn items(value: &str) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    for item in value.split(',').map(str::trim).filter(|i| !i.is_empty()) {
-        if !out.iter().any(|o| o == item) {
-            out.push(item.to_owned());
-        }
-    }
-    out
-}
-
 /// The share of the window in use as a fraction for a bar, held between 0 and 1.
 pub fn fraction(context: &ContextUse) -> f32 {
     if context.size == 0 {
@@ -87,6 +73,11 @@ pub fn short_text(context: &ContextUse) -> String {
 /// The raw figures in the short units a row has room for: "74K / 200K".
 pub fn raw_text(context: &ContextUse) -> String {
     format!("{} / {}", short(context.used), short(context.size))
+}
+
+/// The context ring's tooltip.
+pub fn context_help(context: Option<&ContextUse>) -> String {
+    context.map(help_text).unwrap_or_else(|| "The agent has not reported its context use yet".into())
 }
 
 /// The exact numbers, for the hover.
@@ -155,61 +146,6 @@ pub fn background_text(footer: &AgentFooter) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// The lines added and removed, "+12 −3"; none outside a repository or with no change.
-pub fn changes_text(footer: &AgentFooter) -> Option<String> {
-    (footer.branch.is_some() && footer.added + footer.removed > 0).then(|| format!("+{} \u{2212}{}", footer.added, footer.removed))
-}
-
-/// Where the agent keeps its login and conversations when `agent.<name>.home` is unset.
-pub fn default_home(harness: &str) -> &'static str {
-    match harness {
-        "claude" => "~/.claude",
-        "codex" => "~/.codex",
-        "pi" => "~/.pi/agent",
-        _ => "its own default",
-    }
-}
-
-/// The home as written beside the composer: the one the pane's agent runs with, else the one the
-/// daemon lists for the harness (`agent.<name>.home`), else the harness's default.
-pub fn shown_home(own: Option<&str>, harness: &str, listed: Option<&str>) -> String {
-    match [own, listed].into_iter().flatten().find(|h| !h.is_empty()) {
-        Some(home) => with_tilde(home, &std::env::var("HOME").unwrap_or_default()),
-        None => default_home(harness).to_owned(),
-    }
-}
-
-/// The usage account whose login lives in `home` (as [`shown_home`] writes it) among the
-/// `harness`'s accounts on the board, and how many accounts that harness has.
-fn login<'a>(board: &'a UsageBoard, harness: &str, home: &str) -> (Option<&'a UsageAccount>, usize) {
-    let Some(agent) = board.agents.iter().find(|a| a.id == harness) else { return (None, 0) };
-    let mine = std::env::var("HOME").unwrap_or_default();
-    let home = home.trim_end_matches('/');
-    let account = agent.accounts.iter().find(|a| a.dirs.iter().any(|d| with_tilde(d.trim_end_matches('/'), &mine) == home));
-    (account, agent.accounts.len())
-}
-
-/// The login the pane runs under, as the usage strip names it (`.claude-work`), only while its
-/// harness has two or more logins on the board: with one there is nothing to tell apart.
-pub fn profile_text(board: &UsageBoard, harness: &str, home: &str) -> Option<String> {
-    match login(board, harness, home) {
-        (Some(account), logins) if logins >= 2 => Some(account.name.clone()),
-        _ => None,
-    }
-}
-
-/// What pays for the pane's agent: its login's billing (`Max 20x`, `API`) from the usage
-/// reading; for pi, which logs in to each provider, the provider of the model in force (the
-/// `anthropic` of `anthropic/claude-sonnet-4-5`). None while nothing says.
-pub fn billing_text(board: &UsageBoard, harness: &str, home: &str, config: &[ConfigOption]) -> Option<String> {
-    if harness == "pi" {
-        let model = config.iter().find(|o| o.category.as_deref() == Some("model"))?;
-        let current = control_current(model);
-        return current.split_once('/').map(|(provider, _)| provider.to_owned()).filter(|p| !p.is_empty());
-    }
-    login(board, harness, home).0?.usage.reading.as_ref()?.billing.clone()
-}
-
 /// The agent's own categories say what an option is for, so the row can order them without this
 /// wheel knowing any option's name: what answers, then how hard it thinks, then what it may do
 /// without asking. Anything uncategorised sorts last, in the order the agent sent it.
@@ -260,48 +196,6 @@ pub fn control_help(option: &ConfigOption) -> String {
         wheel_proto::ConfigKind::Unknown => format!("This version of Wheel can't show a \u{201c}{}\u{201d} control.", option.name),
         _ => option.description.as_ref().map(|d| format!("{}: {d}", option.name)).unwrap_or_else(|| option.name.clone()),
     }
-}
-
-/// The environment variable `harness` reads its home from (`AgentInfo.homeVariable`).
-pub fn home_variable(harness: &str) -> &'static str {
-    match harness {
-        "codex" => "CODEX_HOME",
-        "pi" => "PI_CODING_AGENT_DIR",
-        _ => "CLAUDE_CONFIG_DIR",
-    }
-}
-
-/// An item's tooltip, as the Swift client's footer writes it: `text` is what the item shows,
-/// `harness` the pane's agent.
-pub fn item_help(item: &str, text: &str, context: Option<&ContextUse>, footer: Option<&AgentFooter>, harness: &str) -> Option<String> {
-    Some(match item {
-        "context" => context.map(help_text).unwrap_or_else(|| "The agent has not reported its context use yet".into()),
-        "background" => "Background tasks the agent has running".into(),
-        "directory" => format!("The directory the agent works in: {}", footer.map(|f| f.directory.as_str()).unwrap_or(text)),
-        "profile" => format!("The {harness} login this pane runs under ({}); shown while {harness} has two or more logins. Set by agent.{harness}.home.", home_variable(harness)),
-        "billing" if harness == "pi" => "The provider of the model pi runs".into(),
-        "billing" => "What pays for this login, from its usage reading".into(),
-        "branch" => "The branch checked out in the directory".into(),
-        "changes" => "Lines added and removed against HEAD, untracked files not counted".into(),
-        _ => return None,
-    })
-}
-
-/// The stand-in's tooltip when items are hidden.
-pub const MORE_HELP: &str = "More items don't fit in this width";
-
-/// How many of the items, at `widths` and `spacing` apart, the row keeps in `available` points
-/// (`ChatView.swift`'s `PriorityRow`): all of them while they fit, else as many from the front as
-/// fit with the `marker`-wide "…" after them. Fewer than all means the row shows the "…".
-pub fn fit(widths: &[f32], spacing: f32, marker: f32, available: f32) -> usize {
-    let used = |count: usize| widths[..count].iter().sum::<f32>() + spacing * count.saturating_sub(1) as f32;
-    let mut keep = widths.len();
-    if used(keep) > available {
-        while keep > 0 && used(keep) + spacing + marker > available {
-            keep -= 1;
-        }
-    }
-    keep
 }
 
 /// The value a control's option has in force, as its menu names values.
@@ -388,64 +282,15 @@ mod tests {
         assert_eq!(with_tilde("/Users/meow/x", "/Users/me"), "/Users/meow/x");
         assert_eq!(background_text(&f).as_deref(), Some("1 shell · 2 agents"));
         assert_eq!(background_text(&AgentFooter::default()), None);
-        assert_eq!(changes_text(&f).as_deref(), Some("+12 \u{2212}3"));
-        assert_eq!(changes_text(&AgentFooter { branch: None, ..f.clone() }), None);
-        assert_eq!(shown_home(None, "claude", None), "~/.claude");
-        assert_eq!(shown_home(Some(""), "codex", Some("/opt/codex")), "/opt/codex");
-    }
-
-    #[test]
-    fn the_row_keeps_whole_items_from_the_front_and_leaves_room_for_the_marker() {
-        let widths = [40., 30., 50.];
-        // 40 + 10 + 30 + 10 + 50 = 140 fits exactly.
-        assert_eq!(fit(&widths, 10., 8., 140.), 3);
-        // One point short: the last goes, and 40 + 10 + 30 + 10 + 8 = 98 fits.
-        assert_eq!(fit(&widths, 10., 8., 139.), 2);
-        assert_eq!(fit(&widths, 10., 8., 97.), 1);
-        assert_eq!(fit(&widths, 10., 8., 57.), 0);
-        assert_eq!(fit(&[], 10., 8., 0.), 0);
     }
 
     #[test]
     fn tooltips_read_as_the_swift_client_writes_them() {
-        let f = AgentFooter { directory: "/Users/me/x".into(), ..AgentFooter::default() };
-        assert_eq!(item_help("directory", "~/x", None, Some(&f), "claude").as_deref(), Some("The directory the agent works in: /Users/me/x"));
-        assert_eq!(item_help("profile", ".codex-work", None, None, "codex").as_deref(), Some("The codex login this pane runs under (CODEX_HOME); shown while codex has two or more logins. Set by agent.codex.home."));
-        assert_eq!(item_help("billing", "openai", None, None, "pi").as_deref(), Some("The provider of the model pi runs"));
-        assert_eq!(item_help("context", "0%", None, None, "claude").as_deref(), Some("The agent has not reported its context use yet"));
-        assert_eq!(item_help("bogus", "x", None, None, "claude"), None);
+        assert_eq!(context_help(None), "The agent has not reported its context use yet");
         let option = |kind| ConfigOption { id: "model".into(), name: "Model".into(), description: Some("Which model answers".into()), category: None, next_turn: false, kind };
         assert_eq!(control_help(&option(ConfigKind::Boolean { current: true })), "Model: Which model answers");
         assert_eq!(control_help(&option(ConfigKind::Select { current: "a".into(), choices: vec![] })), "The agent offers no values for \u{201c}Model\u{201d}.");
         assert_eq!(control_help(&option(ConfigKind::Unknown)), "This version of Wheel can't show a \u{201c}Model\u{201d} control.");
-    }
-
-    #[test]
-    fn profile_shows_with_two_logins_and_billing_reads_the_login_or_pis_provider() {
-        let mine = std::env::var("HOME").unwrap_or_default();
-        let account = |name: &str, billing: &str| UsageAccount {
-            id: name.into(), name: name.into(), dirs: vec![format!("{mine}/{name}")],
-            usage: wheel_proto::UsageInfo { kind: wheel_proto::UsageKind::Fresh, reading: Some(wheel_proto::UsageReading { windows: vec![], billing: Some(billing.into()), extra_usage: None, email: None, read_at: 0 }), age_secs: None, why: None, source: String::new() },
-        };
-        let agent = |accounts: Vec<UsageAccount>| wheel_proto::UsageAgent { id: "claude".into(), name: "Claude".into(), shown: true, readable: true, why: None, accounts };
-        let two = UsageBoard { agents: vec![agent(vec![account(".claude", "Max 20x"), account(".claude-work", "API")])], ..Default::default() };
-        let one = UsageBoard { agents: vec![agent(vec![account(".claude", "Max 20x")])], ..Default::default() };
-        assert_eq!(profile_text(&two, "claude", "~/.claude-work").as_deref(), Some(".claude-work"));
-        assert_eq!(profile_text(&one, "claude", "~/.claude"), None);
-        assert_eq!(profile_text(&two, "claude", "~/.elsewhere"), None);
-        assert_eq!(billing_text(&two, "claude", "~/.claude-work/", &[]).as_deref(), Some("API"));
-        assert_eq!(billing_text(&one, "claude", "~/.claude", &[]).as_deref(), Some("Max 20x"));
-        assert_eq!(billing_text(&one, "codex", "~/.codex", &[]), None);
-        let model = |current: &str| ConfigOption { id: "model".into(), name: "Model".into(), description: None, category: Some("model".into()), next_turn: false, kind: ConfigKind::Select { current: current.into(), choices: vec![] } };
-        assert_eq!(billing_text(&one, "pi", "~/.pi/agent", &[model("anthropic/claude-sonnet-4-5")]).as_deref(), Some("anthropic"));
-        assert_eq!(billing_text(&one, "pi", "~/.pi/agent", &[model("bare")]), None);
-        assert_eq!(billing_text(&one, "pi", "~/.pi/agent", &[]), None);
-    }
-
-    #[test]
-    fn the_items_setting_lists_each_once_in_order() {
-        assert_eq!(items("branch, context,branch,,"), vec!["branch", "context"]);
-        assert!(items("").is_empty());
     }
 
     #[test]

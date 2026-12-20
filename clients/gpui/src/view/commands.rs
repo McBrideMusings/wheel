@@ -53,7 +53,17 @@ pub struct PaletteReqs {
 }
 
 /// What a pane is called in the palette.
-pub fn palette_name(leaf: &Leaf) -> String {
+/// What the palette calls a pane: what its header shows, else its kind.
+pub fn palette_name(leaf: &Leaf, browser: Option<&wheel_gpui_core::native::BrowserState>) -> String {
+    if let Some(mirror) = &leaf.mirror {
+        return mirror.title.clone();
+    }
+    if let Some(name) = leaf.name.as_ref().or(leaf.title.as_ref()) {
+        return name.clone();
+    }
+    if let ("browser", Some(state)) = (leaf.kind.as_str(), browser) {
+        return crate::browser::title(state);
+    }
     match leaf.kind.as_str() {
         "empty" => crate::tray::NEW_PANE.into(),
         "terminal" => "Terminal".into(),
@@ -553,7 +563,7 @@ impl Client {
     /// A pane menu's Move to Space…: the palette in move mode for `pane`, in place of any open one.
     pub fn open_move_palette(&mut self, pane: &str) {
         let Some(leaf) = self.leaf(pane) else { return };
-        let palette = CommandPalette::moving(pane, &palette_name(&leaf));
+        let palette = CommandPalette::moving(pane, &palette_name(&leaf, self.browsers.get(&leaf.id)));
         self.close_command_palette();
         self.folder_target = None;
         self.command_palette = Some(palette);
@@ -665,8 +675,14 @@ impl Client {
             return;
         }
         let spaces: Vec<OpenSpace> = self.spaces.iter().map(|s| OpenSpace { id: s.id.clone(), name: s.name.clone() }).collect();
+        let sidebar: Vec<&String> = self.sessions.iter().flat_map(|session| &session.spaces).collect();
+        let browsers = &self.browsers;
         let session_of = |space: &str| self.sessions.iter().find(|session| session.spaces.iter().any(|id| id == space)).map(|session| session.name.clone()).unwrap_or_default();
-        let panes: Vec<OpenPane> = self.spaces.iter().flat_map(|s| { let session_name = session_of(&s.id); leaves_of(&s.root).into_iter().map(move |l| OpenPane { id: l.id.clone(), space: s.id.clone(), space_name: s.name.clone(), session_name: session_name.clone(), name: palette_name(l) }) }).collect();
+        let mut panes: Vec<OpenPane> = self.spaces.iter().flat_map(|s| {
+            let (session_name, here, order) = (session_of(&s.id), self.space_id.as_deref() == Some(s.id.as_str()), sidebar.iter().position(|id| **id == s.id).unwrap_or(usize::MAX));
+            leaves_of(&s.root).into_iter().map(move |l| OpenPane { id: l.id.clone(), space: s.id.clone(), space_name: s.name.clone(), session_name: session_name.clone(), here, order, name: palette_name(l, browsers.get(&l.id)) })
+        }).collect();
+        panes.sort_by_key(|p| (!p.here, p.order));
         let actions: Vec<PaletteAction> = self.all_actions().into_iter().chain(actions::title_button_actions(&self.title_button_rows()))
             .filter(|a| self.action_enabled(&a.id))
             .map(|a| PaletteAction { shortcut: self.keymap.symbol(&a.id), id: a.id, title: a.title })
@@ -1149,4 +1165,19 @@ fn header_item(action: &str) -> Option<&'static str> {
         "browser-home" => "browser:home",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod palette_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_pane_is_called_what_its_header_shows() {
+        let mut leaf = Leaf { id: "p1".into(), kind: "agent".into(), label: "p1".into(), term: None, url: None, scope: None, agent: Some("w20".into()), harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: None };
+        assert_eq!(palette_name(&leaf, None), "W20");
+        leaf.title = Some("Fix search".into());
+        assert_eq!(palette_name(&leaf, None), "Fix search");
+        leaf.name = Some("Pane search".into());
+        assert_eq!(palette_name(&leaf, None), "Pane search");
+    }
 }

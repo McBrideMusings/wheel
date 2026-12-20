@@ -18,6 +18,14 @@ pub const BOTTOM: f32 = 36.0;
 const ROW_H: f32 = 28.0;
 /// The text size of every entry in the row.
 const ROW_TEXT: f32 = 11.0;
+/// The fixed square cell of each item at the row's left (layout D).
+const GLYPH_CELL: f32 = 24.0;
+/// The connection stack: up to [`STACK_MARKS`] overlapping marks and a `+N`, in a width that does
+/// not change with the number of servers.
+const STACK_MARKS: usize = 3;
+const STACK_PAD: f32 = 3.0;
+const STACK_STEP: f32 = 12.0;
+const STACK_W: f32 = STACK_PAD * 2. + (STACK_MARKS as f32 - 1.) * STACK_STEP + (GLYPH_CELL - 4.) + 22.;
 const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
 const ORANGE: u32 = crate::racks::NEEDS_YOU;
 const BADGE_RED: u32 = crate::racks::STOPPED;
@@ -640,7 +648,10 @@ impl Client {
     pub fn title_menu_placed(&self) -> Option<(Rect, Vec<(MenuRow, Rect)>)> {
         let menu = self.title_menu.filter(|m| *m != TitleMenu::Switcher)?;
         let chips = self.header_chips();
+        // While the sidebar shows, the Agents button is the one in its top row.
+        let sidebar_agents = self.sidebar_shown().then(|| wheel_gpui_core::sidebar::top(self.sidebar_rect(), self.win.fullscreen).agents);
         let anchor = match menu {
+            TitleMenu::Agents if sidebar_agents.is_some() => sidebar_agents?,
             // The list opens under More or the arrow.
             TitleMenu::Mode => chips.iter().find(|c| c.hit == Hit::Mode).or_else(|| chips.iter().find(|c| c.hit == Hit::ModeArrow)).map(|c| c.rect)?,
             _ => chips.into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Title => Hit::Title, TitleMenu::Agents => Hit::Agents, TitleMenu::Switcher | TitleMenu::Mode => Hit::Host })?.rect,
@@ -729,123 +740,68 @@ impl Client {
             Link::Down(_) | Link::Incompatible { .. } => ("exclamationmark.triangle", "Not connected to wheeld"),
         }
     }
-    /// The oldest reading's age among the shown accounts, in seconds.
-    fn reading_age(&self) -> u64 {
-        strip::items(&self.settings.usage).iter().filter_map(|item| match item {
-            Item::Account { account, .. } => account.usage.age_secs,
-            Item::Note { .. } => None,
-        }).max().unwrap_or(0)
-    }
-    /// An entry's name column: the login's folder (else the agent's name) over its billing and email.
-    fn entry_names(board: &wheel_proto::UsageBoard, agent: &UsageAgent, account: &UsageAccount) -> (String, Option<String>) {
-        let labels = strip::labels(board, agent, account);
-        let folder = labels.iter().find(|(l, _)| *l == "folder").map(|(_, t)| t.clone());
-        let rest: Vec<String> = labels.into_iter().filter(|(l, _)| *l != "folder").map(|(_, t)| t).collect();
-        (folder.unwrap_or_else(|| agent.name.clone()), (!rest.is_empty()).then(|| rest.join(" · ")))
-    }
-    /// The entries of the strip in order, how many fit the row beside the reading's age, refresh and
-    /// the connection mark, and each entry's measured width.
-    pub fn strip_fit(&self, window: &Window) -> (Vec<Item>, usize, Vec<f32>) {
-        let board = &self.settings.usage;
-        let items = strip::items(board);
-        let measure = |text: &str, size: f32| text_width(window, text, size);
-        let now = now_unix();
-        let widths: Vec<f32> = items.iter().map(|item| match item {
-            Item::Note { agent, note } => 6. + measure(&format!("{}: {note}", agent.name), ROW_TEXT),
-            Item::Account { agent, account } => {
-                let (top, bottom) = Self::entry_names(board, agent, account);
-                let name_w = measure(&top, ROW_TEXT).max(bottom.as_deref().map_or(0., |b| measure(b, ROW_TEXT - 1.)));
-                let body = if let Some(note) = strip::account_note(account) {
-                    measure(&format!("{} · sign in", note.split(':').next().unwrap_or(&note)), ROW_TEXT)
-                } else {
-                    let lines: Vec<_> = strip::rows(board, agent, account).into_iter().take(strip::ROW_LINES).collect();
-                    let label_w = lines.iter().map(|(w, _)| measure(&w.id, ROW_TEXT)).fold(0., f32::max);
-                    let reset_w = lines.iter().map(|(w, _)| strip::countdown(w.resets_at.as_deref(), now).map_or(0., |c| measure(&c, ROW_TEXT))).fold(0., f32::max);
-                    label_w + 4. + strip::ROW_BAR_W + 4. + strip::ROW_PCT_W + 4. + strip::ROW_PACE_W + 4. + reset_w
-                };
-                name_w + 8. + body + 1.
+    /// One mark for each server this window reaches, in the directory's order: `checkmark` while
+    /// it answers, the spinner while it connects or restarts, `exclamationmark.triangle` when it
+    /// does not answer. This window's own server reads from the link, which also knows a refusal.
+    /// Its name is in the tooltip. Everything right of the marks is a plugin's (ADR-0034).
+    fn connection_marks(&self) -> Vec<(&'static str, bool, String)> {
+        let here = self.server();
+        let mut marks: Vec<(&'static str, bool, String)> = crate::directory::groups().into_iter().map(|g| {
+            let name = if g.key == "local" { "This Mac".to_owned() } else { g.name.clone() };
+            if g.key == here {
+                let (icon, words) = self.connection_badge();
+                return (icon, matches!(self.link, Link::Up), format!("{}: {}", name, words.replace("wheeld", "its server")));
+            }
+            match (g.up, g.restarting) {
+                (true, _) => ("checkmark", true, format!("{name}: connected")),
+                (false, true) => ("arrow.triangle.2.circlepath", true, format!("{name}: restarting")),
+                (false, false) => ("exclamationmark.triangle", false, format!("{name}: not connected")),
             }
         }).collect();
-        let more_w = measure(&format!("+{}", items.len()), ROW_TEXT);
-        let right_w = measure(&strip::age_short(self.reading_age()), ROW_TEXT).max(measure("reading…", ROW_TEXT)) + 4. + 16. + 4. + 16.;
-        let room = self.win.viewport.0 - 2. * header::MARGIN - right_w - 12.;
-        let shown = strip::fitting(&widths, more_w, 0., room);
-        (items, shown, widths)
+        if marks.is_empty() {
+            let (icon, words) = self.connection_badge();
+            marks.push((icon, matches!(self.link, Link::Up), words.to_owned()));
+        }
+        marks
     }
-    /// The row along the bottom edge: the entries that fit and `+N`, then the reading's age,
-    /// refresh and the connection mark.
-    pub(super) fn bottom_row(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    /// The row along the bottom edge: a mark for each server, then what the row's plugin pane
+    /// draws, or the line a `[strip] command` printed (ADR-0034).
+    pub(super) fn bottom_row(&mut self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let (w, h) = self.win.viewport;
-        let (items, shown, _) = self.strip_fit(window);
-        let (badge_icon, badge_words) = self.connection_badge();
-        let up = matches!(self.link, Link::Up);
-        let board = self.settings.usage.clone();
-        let now = now_unix();
-        let stale_any = !up || items.iter().any(|i| matches!(i, Item::Account { account, .. } if strip::is_stale(account)));
-        let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 4.)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap().text_size(px(ROW_TEXT)).text_color(rgb(TEXT));
-        // A `[strip] command` fills the row in place of the usage strip (ADR-0034).
+        let marks = self.connection_marks();
+        let marks_w = STACK_W + 8.;
+        let hosted = self.sync_row_host();
+        let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 4.)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().overflow_hidden().whitespace_nowrap().text_size(px(ROW_TEXT)).text_color(rgb(TEXT));
+        let (shown, more) = stack_split(marks.iter().map(|(_, up, _)| *up).collect::<Vec<_>>().as_slice());
+        let words = marks.iter().map(|(_, _, words)| words.as_str()).collect::<Vec<_>>().join("\n");
+        let mut stack = div().id("connections").relative().w(px(STACK_W)).h(px(GLYPH_CELL)).flex_none().rounded(px(4.)).cursor_pointer()
+            .hover(|s| s.bg(rgb(racks::SURFACE_RAISED))).tooltip(crate::tooltip::tip(&words))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.open_settings();
+                this.settings_tab(crate::settings::Tab::Connections);
+                this.sync_settings_window(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }));
+        // The first mark is the most urgent one, so it is drawn last, on top.
+        for (pos, slot) in shown.iter().enumerate().rev() {
+            let (icon, up, _) = &marks[*slot];
+            stack = stack.child(div().absolute().left(px(STACK_PAD + pos as f32 * STACK_STEP)).top(px(2.)).size(px(GLYPH_CELL - 4.)).rounded_full().bg(rgb(racks::BG_PANE)).border_1().border_color(rgb(racks::LINE_DIVIDER)).flex().items_center().justify_center()
+                .children(self.symbol(icon, 10., if *up { DIM } else { ORANGE })));
+        }
+        if more > 0 {
+            stack = stack.child(div().absolute().right(px(STACK_PAD)).top(px(0.)).h(px(GLYPH_CELL)).flex().items_center().text_color(rgb(DIM)).child(format!("+{more}")));
+        }
+        row = row.child(stack);
+        row = row.child(div().w(px(8.)).flex_none());
         if let Some(runs) = self.strip_line() {
-            row = row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));
-        } else {
-            let dim = self.usage_refreshing;
-            let mut entries = div().flex().items_center().flex_none().when(dim, |d| d.opacity(0.55));
-            for (index, item) in items.iter().take(shown).enumerate() {
-                if index > 0 {
-                    entries = entries.child(div().w(px(1.)).h(px(20.)).flex_none().bg(rgb(racks::LINE_DIVIDER)).mx(px(strip::SPACING / 2.)));
-                }
-                entries = entries.child(match item {
-                    Item::Note { agent, note } => div().text_color(rgb(DIM)).child(format!("{}: {note}", agent.name)),
-                    Item::Account { agent, account } => self.strip_account(window, &board, agent, account, now),
-                }.cursor_pointer().on_mouse_down(MouseButton::Left, click(cx, |this| this.open_usage())));
-            }
-            if shown < items.len() {
-                entries = entries.child(div().ml(px(strip::SPACING)).text_color(rgb(DIM)).cursor_pointer().child(format!("+{}", items.len() - shown)).on_mouse_down(MouseButton::Left, click(cx, |this| this.open_usage())));
-            }
-            row = row.child(entries.flex_1().min_w_0().overflow_hidden());
+            return row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));
         }
-        let age = if self.usage_refreshing { "reading…".to_owned() } else { strip::age_short(self.reading_age()) };
-        let refresh = if self.usage_refreshing { "arrow.triangle.2.circlepath" } else { "arrow.clockwise" };
-        row.child(div().flex().items_center().gap(px(4.)).flex_none()
-            .child(div().text_color(rgb(if stale_any { ORANGE } else { DIM })).child(age))
-            .child(div().id("usage-refresh").tooltip(crate::tooltip::tip("Refresh usage")).w(px(16.)).h(px(16.)).flex().items_center().justify_center().rounded(px(4.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
-                .children(self.symbol(refresh, 12., if self.usage_refreshing { TEXT } else { DIM }))
-                .on_mouse_down(MouseButton::Left, click(cx, |this| this.refresh_usage(false))))
-            .child(div().id("connection").tooltip(crate::tooltip::tip(badge_words)).w(px(16.)).h(px(16.)).flex().items_center().justify_center()
-                .children(self.symbol(badge_icon, 12., if up { DIM } else { ORANGE }))))
-    }
-    /// One account in the strip: its name over its plan, then its first two metered windows, or why
-    /// it has none (StripAccount).
-    fn strip_account(&self, window: &Window, board: &wheel_proto::UsageBoard, agent: &UsageAgent, account: &UsageAccount, now: i64) -> gpui::Div {
-        let (top, bottom) = Self::entry_names(board, agent, account);
-        let names = div().flex().flex_col().justify_center().flex_none().mr(px(8.))
-            .child(div().h(px(12.)).line_height(px(12.)).text_color(rgb(TEXT)).child(top))
-            .children(bottom.map(|b| div().h(px(12.)).line_height(px(12.)).text_size(px(ROW_TEXT - 1.)).text_color(rgb(DIM)).child(b)));
-        let mut el = div().flex().items_center().child(names);
-        if let Some(note) = strip::account_note(account) {
-            // The reason's first clause ("signed out", "no login in the Keychain"); the window has the rest.
-            return el.child(div().text_color(rgb(ORANGE)).child(format!("{} · sign in", note.split(':').next().unwrap_or(&note))));
+        let rest = (w - 2. * header::MARGIN - marks_w).max(0.);
+        match hosted {
+            Some(address) => row.child(self.page_view(&address, (rest, ROW_H), cx)),
+            None => row,
         }
-        let stale = strip::is_stale(account) || !matches!(self.link, Link::Up);
-        let lines: Vec<_> = strip::rows(board, agent, account).into_iter().take(strip::ROW_LINES).collect();
-        // One label column per entry, so its lines' bars start at the same x.
-        let label_w = lines.iter().map(|(w, _)| text_width(window, &w.id, ROW_TEXT)).fold(0., f32::max);
-        let mut col = div().flex().flex_col().justify_center();
-        for (win, _) in lines {
-            let elapsed = strip::pace(win.resets_at.as_deref(), win.length_secs, now);
-            let points = strip::pace_points(win.pct, elapsed);
-            let pace = match (stale, points) {
-                (false, Some(p)) => div().text_color(rgb(if p > 0 { ORANGE } else { DIM })).child(if p > 0 { format!("+{p}") } else if p < 0 { format!("−{}", -p) } else { "0".into() }),
-                _ => div().text_color(rgb(DIM)).child("–"),
-            };
-            col = col.child(div().h(px(12.)).flex().items_center().gap(px(4.))
-                .child(div().w(px(label_w)).flex_none().text_color(rgb(DIM)).child(win.id.clone()))
-                .child(usage_bar(win.pct, stale, elapsed, strip::ROW_BAR_W))
-                .child(div().w(px(strip::ROW_PCT_W)).flex_none().text_right().child(format!("{}{}", if stale { "~" } else { "" }, strip::percent(win.pct))))
-                .child(div().w(px(strip::ROW_PACE_W)).flex_none().text_right().child(pace.text_right()))
-                .child(div().text_color(rgb(DIM)).child(strip::countdown(win.resets_at.as_deref(), now).unwrap_or_default())));
-        }
-        el = el.child(col);
-        el
     }
 
     // MARK: The Usage window
@@ -1084,18 +1040,6 @@ pub(super) fn now_unix() -> i64 {
     (super::settings::now_ms() / 1000) as i64
 }
 
-/// A rounded bar filled to `pct` (UsageBar): neutral, orange from 80%, red from 95%, the track's
-/// colour when stale; `pace` draws a tick at that share of the bar.
-fn usage_bar(pct: f64, stale: bool, pace: Option<f64>, width: f32) -> gpui::Div {
-    let h = strip::ROW_BAR_H;
-    let fill = (width as f64 * pct.clamp(0., 100.) / 100.).max(f64::from(h)) as f32;
-    let mut bar = div().relative().w(px(width)).h(px(h)).flex_none().rounded_full().bg(rgb(strip::TRACK))
-        .child(div().absolute().left_0().top_0().h(px(h)).w(px(fill)).rounded_full().bg(rgb(strip::bar_fill(pct, stale))));
-    if let Some(pace) = pace {
-        bar = bar.child(div().absolute().top(px(-2.)).left(px((width - 1.) * pace.clamp(0., 1.) as f32)).w(px(1.)).h(px(h + 4.)).bg(rgb(crate::racks::TEXT_PRIMARY)));
-    }
-    bar
-}
 
 /// The same bar taking the width it is given (the Usage window's rows).
 fn usage_bar_flex(pct: f64, stale: bool, pace: Option<f64>) -> gpui::Div {
@@ -1152,3 +1096,23 @@ mod tests {
 
 }
 
+
+/// Which marks the stack draws and how many it leaves out: the servers with a problem first, then
+/// the rest in the directory's order, at most [`STACK_MARKS`]. Each entry of `up` is one server.
+pub(super) fn stack_split(up: &[bool]) -> (Vec<usize>, usize) {
+    let mut order: Vec<usize> = (0..up.len()).collect();
+    order.sort_by_key(|i| up[*i]);
+    order.truncate(STACK_MARKS);
+    (order, up.len().saturating_sub(STACK_MARKS))
+}
+
+#[cfg(test)]
+mod stack_tests {
+    use super::stack_split;
+
+    #[test]
+    fn a_problem_is_drawn_first_and_the_rest_count_as_more() {
+        assert_eq!(stack_split(&[true, true]), (vec![0, 1], 0));
+        assert_eq!(stack_split(&[true, true, true, false, true]), (vec![3, 0, 1], 2));
+    }
+}

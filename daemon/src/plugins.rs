@@ -42,6 +42,16 @@ const BUILTINS: &[Builtin] = &[
         ],
     ),
     (
+        "usage",
+        &[
+            (
+                MANIFEST,
+                include_str!("../plugins/usage/wheel-plugin.toml"),
+            ),
+            ("strip.luau", include_str!("../plugins/usage/strip.luau")),
+        ],
+    ),
+    (
         AGENT_VIEW_PLUGIN,
         &[
             (
@@ -49,6 +59,7 @@ const BUILTINS: &[Builtin] = &[
                 include_str!("../plugins/agent/wheel-plugin.toml"),
             ),
             ("main.luau", include_str!("../plugins/agent/main.luau")),
+            ("footer.luau", include_str!("../plugins/agent/footer.luau")),
             ("lib/transcript.luau", include_str!("../plugins/agent/lib/transcript.luau")),
             ("lib/tool_card.luau", include_str!("../plugins/agent/lib/tool_card.luau")),
             ("lib/diff.luau", include_str!("../plugins/agent/lib/diff.luau")),
@@ -602,6 +613,28 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
             plugin: plugin.to_string(),
             entry: entry.to_string(),
             kind: HostKind::Remote,
+        });
+    }
+    // A window row runs one of the plugin's `[[pane]]`s for a space, checked as a plugin pane is.
+    if let Some((space, plugin, entry)) = wheel_proto::parse_row_address(pane) {
+        let found = spaces.spaces.iter().find(|s| s.id == space).ok_or_else(|| format!("no space {space}"))?;
+        return Ok(Host {
+            space: found.id.clone(),
+            cwd: found.dir(),
+            plugin: plugin.to_string(),
+            entry: entry.to_string(),
+            kind: HostKind::Pane,
+        });
+    }
+    // An agent pane's footer runs one of the plugin's `[[pane]]`s in the pane's space.
+    if let Some((agent_pane, plugin, entry)) = wheel_proto::parse_footer_address(pane) {
+        let (space, _, dir) = crate::spaces::shown_in(spaces, agent_pane).ok_or_else(|| format!("no pane {agent_pane}"))?;
+        return Ok(Host {
+            space: space.id.clone(),
+            cwd: dir,
+            plugin: plugin.to_string(),
+            entry: entry.to_string(),
+            kind: HostKind::Pane,
         });
     }
     if let Some((space, plugin, view)) = wheel_proto::parse_view_address(pane) {
@@ -1560,6 +1593,7 @@ actions = ["go"]
                 ("demo", PluginScope::Machine),
                 ("sample", PluginScope::Machine),
                 ("sample", PluginScope::Builtin),
+                ("usage", PluginScope::Builtin),
                 ("agent", PluginScope::Builtin),
             ]
         );
@@ -1669,6 +1703,23 @@ actions = ["go"]
     }
 
     #[test]
+    fn the_usage_builtin_reads_the_usage_feed_and_refresh_action_its_script_draws() {
+        let all = discover(None, Path::new("/nonexistent"));
+        let usage = resolve(&all, "usage").unwrap();
+        let pane = find_pane(usage, "strip").unwrap();
+        assert_eq!(pane.reads, ["wheel.usage"]);
+        assert_eq!(pane.actions, ["wheel.usage.refresh"]);
+        let script = read_script(usage, pane).unwrap();
+        assert!(script.source.contains("wheel.usage") && script.source.contains("wheel.usage.refresh"));
+    }
+
+    #[test]
+    fn a_row_address_of_an_unknown_space_is_refused() {
+        let err = script_host(&Spaces::default(), &wheel_proto::row_address("nope", "usage", "strip")).unwrap_err();
+        assert_eq!(err, "no space nope");
+    }
+
+    #[test]
     fn the_agent_builtin_reads_its_embedded_script_and_modules() {
         let all = discover(None, Path::new("/nonexistent"));
         let agent = resolve(&all, AGENT_VIEW_PLUGIN).unwrap();
@@ -1681,8 +1732,9 @@ actions = ["go"]
         let names: Vec<&str> = script.modules.keys().map(String::as_str).collect();
         assert_eq!(
             names,
-            ["lib/composer.luau", "lib/diff.luau", "lib/status_header.luau", "lib/style.luau", "lib/tool_card.luau", "lib/transcript.luau"]
+            ["footer.luau", "lib/composer.luau", "lib/diff.luau", "lib/status_header.luau", "lib/style.luau", "lib/tool_card.luau", "lib/transcript.luau"]
         );
+        assert_eq!(find_pane(agent, "footer").unwrap().reads, ["wheel.agent.footer"]);
     }
 
     #[test]

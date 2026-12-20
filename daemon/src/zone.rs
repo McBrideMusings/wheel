@@ -101,7 +101,7 @@ impl AppState {
     }
 
     /// The space `pane` is in: its id, name and directory.
-    fn space_of_pane(&self, pane: &str) -> Option<(String, String, String)> {
+    pub(crate) fn space_of_pane(&self, pane: &str) -> Option<(String, String, String)> {
         self.spaces()
             .spaces
             .iter()
@@ -203,6 +203,40 @@ fn context(state: &AppState, agent: &Agent, pane: &str, (id, name, dir): &(Strin
         "login": state.agent_login(harness, agent.home()),
         "account": found.and_then(|(_, account)| account),
     })
+}
+
+/// The `wheel.agent.footer` feed's value for the agent in `pane`: the zone context a command reads, plus the footer
+/// items `chat.footer.items` lists, the background tasks by kind and how many logins the harness has, which a plugin
+/// pane draws the footer from (ADR-0035). None while `pane` is in no space.
+pub(crate) fn footer_value(state: &AppState, agent: &Agent, pane: &str) -> Option<serde_json::Value> {
+    let space = state.space_of_pane(pane)?;
+    let mut value = context(state, agent, pane, &space);
+    let harness = agent.harness().name();
+    let footer = agent.footer();
+    let count = |kind: wheel_proto::TaskKind| footer.tasks.iter().filter(|t| t.kind == kind).count();
+    let items = state
+        .settings_ls(Some(&space.0))
+        .ok()
+        .and_then(|(_, settings)| settings.into_iter().find(|s| s.key == "chat.footer.items").map(|s| s.value))
+        .unwrap_or_default();
+    let logins = state.usage_board().agents.iter().find(|a| a.id == harness).map_or(0, |a| a.accounts.len());
+    let agent_value = value["agent"].as_object_mut()?;
+    agent_value.insert("shells".into(), count(wheel_proto::TaskKind::Shell).into());
+    agent_value.insert("agents".into(), count(wheel_proto::TaskKind::Agent).into());
+    value["items"] = items.split(',').map(str::trim).filter(|i| !i.is_empty()).collect();
+    value["logins"] = logins.into();
+    value["provider"] = agent.model_provider().into();
+    value["home_dir"] = std::env::var("HOME").unwrap_or_default().into();
+    Some(value)
+}
+
+/// Whether `msg` changes the footer feed of agent `name`.
+pub(crate) fn footer_changed_by(msg: &ServerMsg, name: &str) -> bool {
+    match msg {
+        ServerMsg::AgentContext { agent, .. } | ServerMsg::AgentStateChanged { agent, .. } | ServerMsg::AgentFooter { agent, .. } | ServerMsg::AgentConfig { agent, .. } => agent == name,
+        ServerMsg::Settings { req: None, .. } | ServerMsg::UsageChanged { .. } => true,
+        _ => false,
+    }
 }
 
 /// The most a zone command's output is read, stdout and stderr each: a command that prints

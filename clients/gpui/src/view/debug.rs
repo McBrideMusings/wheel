@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 /// (the composer's input among them), or a script run in a page, whose result the caller waits on.
 pub enum Answer {
     Done(String, Value),
-    Snapshot(String),
+    /// The path to save to, and whether to draw the Settings window in place of this one.
+    Snapshot(String, bool),
     Keys(Vec<gpui::Keystroke>),
     Eval(u64, futures::channel::oneshot::Receiver<Result<String, String>>),
     /// A left click the caller sends through the window's views at a point from the window's top
@@ -62,7 +63,7 @@ impl Client {
             "/metrics" => return self.metrics_answer(q("action").as_deref()),
             "/window/snapshot" => {
                 let Some(target) = q("path") else { return refuse(BAD, "path is required") };
-                return Answer::Snapshot(target);
+                return Answer::Snapshot(target, q("of").as_deref() == Some("settings"));
             }
             // Body `{"pane": "p3", "js": "…"}`: the script's result in the pane's page, as `{"result": …}`.
             "/web/eval" => {
@@ -1247,7 +1248,7 @@ impl Client {
     /// What `agent`'s `[chat.footer]` and `[chat.header]` commands drew (ADR-0035): each zone's
     /// lines as plain text and the rect it took, with the composer's rect, so a check sees the
     /// composer stay put whatever the footer printed, and the composer's hint, placeholder and
-    /// snippet buttons with their rects. A zone showing its built-in content is null.
+    /// snippet buttons with their rects, and the texts and rect of the footer's plugin pane (`page`). A zone not filled by a command is null.
     fn zones_json(&self, agent: &str) -> Value {
         let rect = |id: &str| self.control_bounds(agent, id).map(|(x, y, w, h)| json!({ "x": x, "y": y, "w": w, "h": h }));
         let zone = |header: bool, id: &str| self.zone_lines(agent, header).map(|lines| json!({
@@ -1257,7 +1258,9 @@ impl Client {
         }));
         let look = self.composer_look_for(self.space_id.as_deref());
         let snippets: Vec<Value> = look.snippets.iter().map(|s| json!({ "label": s.label, "rect": rect(&format!("snippet:{}", s.label)) })).collect();
-        json!({ "footer": zone(false, "footer:zone"), "header": zone(true, "header:zone"), "composer": rect("composer"), "hint": look.hint, "placeholder": look.placeholder, "snippets": snippets })
+        let texts = self.footer_texts(agent);
+        let page = (!texts.is_empty()).then(|| json!({ "texts": texts, "rect": rect("footer:page") }));
+        json!({ "footer": zone(false, "footer:zone"), "page": page, "header": zone(true, "header:zone"), "composer": rect("composer"), "hint": look.hint, "placeholder": look.placeholder, "snippets": snippets })
     }
 }
 

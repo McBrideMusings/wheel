@@ -15,8 +15,8 @@ use crate::backends::{Publisher, Subscription, Update};
 use crate::perms::Perms;
 use crate::server::AppState;
 
-/// The agent feeds, named `wheel.<name>`.
-pub(crate) const AGENT_FEEDS: [&str; 3] = ["agent.transcript", "agent.status", "agent.requests"];
+/// The agent feeds, named `wheel.<name>`: `agent.footer` is the agent pane's footer (ADR-0035).
+pub(crate) const AGENT_FEEDS: [&str; 4] = ["agent.transcript", "agent.status", "agent.requests", "agent.footer"];
 
 /// The agent actions, named `wheel.<name>`.
 pub(crate) const AGENT_ACTIONS: [&str; 2] = ["agent.send", "agent.answer"];
@@ -183,6 +183,36 @@ fn pump_status(
     (value, task)
 }
 
+/// Keep the footer current from the broadcasts that change it (`zone::footer_changed_by`). `pane` is the agent pane the
+/// footer sits under, or None for an agent no pane shows, which has no footer.
+fn pump_footer(
+    state: std::sync::Weak<AppState>,
+    agent: Arc<Agent>,
+    pane: Option<String>,
+    mut rx: broadcast::Receiver<ServerMsg>,
+    out: Publisher,
+) -> (Value, tokio::task::JoinHandle<()>) {
+    let name = agent.name.clone();
+    let weak = Arc::downgrade(&agent);
+    let value = move |state: &AppState, agent: &Agent| pane.as_deref().and_then(|p| crate::zone::footer_value(state, agent, p)).unwrap_or(Value::Null);
+    let first = state.upgrade().map_or(Value::Null, |s| value(&s, &agent));
+    drop(agent);
+    let task = tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(msg) if !crate::zone::footer_changed_by(&msg, &name) => continue,
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return out.close(),
+            }
+            let (Some(state), Some(agent)) = (state.upgrade(), weak.upgrade()) else { return out.close() };
+            if !out.set(value(&state, &agent)) {
+                return;
+            }
+        }
+    });
+    (first, task)
+}
+
 /// Keep the waiting requests current from the daemon-wide `perm_requested` and `perm_resolved`
 /// broadcasts.
 fn pump_requests(
@@ -216,12 +246,14 @@ impl AppState {
         params: &Value,
     ) -> Result<(Subscription, Option<Value>, bool, broadcast::Receiver<Update>), String> {
         let target = field(params, "agent", name, "params {agent: <agent pane id or agent name>}")?;
-        let agent = self.resolve_agent(target)?.agent;
+        let found = self.resolve_agent(target)?;
+        let (agent, pane) = (found.agent, found.pane);
         let hub = &self.backends.hub;
         // Each pump subscribes to its broadcast before it reads the value, so no change between
         // is missed.
         Ok(match name {
             "agent.transcript" => hub.subscribe_pumped(name, params, |out| pump_transcript(agent, out)),
+            "agent.footer" => hub.subscribe_pumped(name, params, |out| pump_footer(self.me.clone(), agent, pane, self.global.subscribe(), out)),
             "agent.status" => hub.subscribe_pumped(name, params, |out| pump_status(agent, self.global.subscribe(), out)),
             _ => hub.subscribe_pumped(name, params, |out| {
                 pump_requests(agent.name.clone(), self.perms.clone(), self.perms.subscribe(), out)
