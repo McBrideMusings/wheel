@@ -244,19 +244,22 @@ impl Client {
     }
 }
 
-/// An edit tool row's right-click and control-click open the link menu for its file.
-pub(super) fn edit_presses(el: gpui::Div, agent: &str, path: &str, cx: &mut Context<Client>) -> gpui::Div {
-    let (a, b, p, q) = (agent.to_owned(), agent.to_owned(), path.to_owned(), path.to_owned());
-    el.on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-        if this.open_edit_menu(&a, &p, f32::from(e.position.x), f32::from(e.position.y)) {
-            cx.stop_propagation();
-            cx.notify();
+/// An edit tool call's right-click and control-click open the link menu for its file.
+pub(super) fn edit_presses(el: gpui::Div, agent: &str, path: &str, client: gpui::WeakEntity<Client>) -> gpui::Div {
+    let open = move |agent: String, path: String, control: bool| {
+        let client = client.clone();
+        move |e: &MouseDownEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+            if control && !e.modifiers.control {
+                return;
+            }
+            let _ = client.update(cx, |this, cx| {
+                if this.open_edit_menu(&agent, &path, f32::from(e.position.x), f32::from(e.position.y)) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            });
         }
-    }))
-    .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-        if e.modifiers.control && this.open_edit_menu(&b, &q, f32::from(e.position.x), f32::from(e.position.y)) {
-            cx.stop_propagation();
-            cx.notify();
-        }
-    }))
+    };
+    el.on_mouse_down(MouseButton::Right, open(agent.to_owned(), path.to_owned(), false))
+        .on_mouse_down(MouseButton::Left, open(agent.to_owned(), path.to_owned(), true))
 }

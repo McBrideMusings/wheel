@@ -72,7 +72,7 @@ pub use commands::{Confirmation, Pending};
 pub use title::{BOTTOM, MenuRow, Symbols, TitleMenu, symbol};
 pub use debug::Answer as DebugAnswer;
 pub use settings::{SettingsEdit, SettingsReqs};
-use crate::{browser::{self, CHROME, Press}, command_palette::CommandPalette, daemon::{Endpoint, Event}, focus::Focus, footer, header::{self, Hit}, keymap::Keymap, layout::*, markdown::{self, Block, Text}, native::{Answer, BrowserEvent, BrowserState, Frame, Native}, pane_picker, popped::{Card, CardDrag, GRIP, Layer}, status, transcript::{Kind, ToolRow, Transcript}};
+use crate::{browser::{self, CHROME, Press}, command_palette::CommandPalette, daemon::{Endpoint, Event}, focus::Focus, footer, header::{self, Hit}, keymap::Keymap, layout::*, markdown::{self, Block, Text}, native::{Answer, BrowserEvent, BrowserState, Frame, Native}, pane_picker, popped::{Card, CardDrag, GRIP, Layer}, status, transcript::{Kind, Transcript}};
 use gpui::{Anchor, App, Bounds, ClipboardItem, Context, FocusHandle, FollowMode, FontStyle, FontWeight, HighlightStyle, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, StyledText, UnderlineStyle, Window, anchored, canvas, deferred, div, list, prelude::*, px, rgb, rgba};
 use wheel_proto::{PluginInfo, TitleButtonInfo, AgentInfo, ArtifactInfo, ClientMsg, NewPaneKind, PaneStatus, RecentDir, ServerMsg};
 use gpui_component::{Root, input::{Input, InputEvent, InputState}};
@@ -3791,11 +3791,6 @@ impl Client {
             el
         } else if live && matches!(row.kind, Kind::User { .. } | Kind::Reply(_)) {
             messages::message_presses(el.relative(), agent, ix, cx).child(recorded(agent, &format!("message:{ix}"), &self.controls))
-        } else if let (true, Kind::Tool { content, .. }) = (live, &row.kind)
-            && let Some(path) = ToolRow::diff_paths(content).into_iter().next()
-        {
-            // An edit row's right-click opens the link menu for the file it changed.
-            link_menu::edit_presses(el.relative(), agent, &path, cx).child(recorded(agent, &format!("edit:{ix}"), &self.controls))
         } else {
             el
         };

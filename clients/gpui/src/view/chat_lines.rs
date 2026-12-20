@@ -27,12 +27,18 @@ impl Client {
                 cx.notify();
             });
         });
+        // An edit call's right-click opens the link menu for the file it changed.
+        let (client, controls) = (cx.entity().downgrade(), self.controls.clone());
+        let edit: wheel_views::chat_lines::EditHook = Box::new(move |ix, path, el| {
+            super::link_menu::edit_presses(el.relative(), agent, path, client.clone()).child(recorded(agent, &format!("edit:{ix}"), &controls))
+        });
         LineCtx {
             agent,
             lines: self.columns.get(agent).map(|c| &c.lines),
             open: self.chat_open.get(agent),
             toggle,
             linked: Box::new(move |text| self.linked_text(agent, text)),
+            edit: Some(edit),
         }
     }
 

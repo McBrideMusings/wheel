@@ -46,14 +46,19 @@ pub enum Open {
 /// The client's answer to a press: (agent, what to open or close, the row drawn again).
 pub type Toggle = Rc<dyn Fn(&str, Open, usize, &mut App)>;
 
+/// What the client adds to the line of a tool call that edited a file: (its row, the file's
+/// path, the line).
+pub type EditHook<'a> = Box<dyn Fn(usize, &str, gpui::Div) -> gpui::Div + 'a>;
+
 /// One agent's chat as its lines draw it: its layout, the keys the person opened, the client's
-/// toggle, and the client's link finder for a text.
+/// toggle, the client's link finder for a text, and what it adds to an edit call's line.
 pub struct LineCtx<'a> {
     pub agent: &'a str,
     pub lines: Option<&'a Lines>,
     pub open: Option<&'a HashSet<String>>,
     pub toggle: Toggle,
     pub linked: Box<dyn Fn(&str) -> Text + 'a>,
+    pub edit: Option<EditHook<'a>>,
 }
 
 pub fn key_work(id: i64) -> String {
@@ -184,10 +189,11 @@ impl LineCtx<'_> {
             line = line.child(div().text_xs().text_color(rgb(racks::TEXT_TERTIARY)).child(wheel_gpui_core::running::mark_text(task, now)));
         }
         let line = line.child(chevron(open));
-        if !open {
-            return div().child(line);
+        let el = if open { div().flex().flex_col().child(line).child(self.tool_detail(detail.as_deref().unwrap_or(title), row.chat_row())) } else { div().child(line) };
+        match (&self.edit, ToolRow::diff_paths(content).first()) {
+            (Some(edit), Some(path)) => edit(ix, path.as_str(), el),
+            _ => el,
         }
-        div().flex().flex_col().child(line).child(self.tool_detail(detail.as_deref().unwrap_or(title), row.chat_row()))
     }
 
     /// What an opened call carries: the full call, and the agent's text and diffs.

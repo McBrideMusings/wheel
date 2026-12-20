@@ -2010,10 +2010,21 @@ async fn link_menu(run: &mut Run, agent_pane: &str, agent_name: &str, row: usize
     // A right press on the diff turn's edit row opens the file menu for the file it changed.
     let edit_row = window.update(cx, |c, _, _| c.transcripts[agent_name].rows.iter().rposition(|r| matches!(&r.kind, Kind::Tool { content, .. } if ToolRow::diff_paths(content) == ["src/a.rs"])))?
         .ok_or_else(|| anyhow::anyhow!("no edit row for src/a.rs"))?;
+    // The call is drawn inside its turn's work line (wheel-y7ms.3), which a press opens.
+    let lines = window.update(cx, |c, _, _| c.state_json()["chat_lines"][agent_name].clone())?;
+    let host = lines.as_array().and_then(|a| a.iter().find(|l| l["item"] == "work" && l["rows"].as_array().is_some_and(|r| r.iter().any(|x| x.as_u64() == Some(edit_row as u64)))))
+        .and_then(|l| l["rows"][0].as_u64()).ok_or_else(|| anyhow::anyhow!("no work line holds edit row {edit_row}: {lines}"))? as usize;
     window.update(cx, |c, _, cx| {
-        c.reveal(agent_name, edit_row);
+        c.reveal(agent_name, host);
         cx.notify();
     })?;
+    for _ in 0..20 {
+        draw(window, None, cx)?;
+        if window.update(cx, |c, _, _| c.control_bounds(agent_name, &format!("line:{host}")))?.is_some() {
+            break;
+        }
+    }
+    press_named(&native, window, agent_name, &format!("line:{host}"), cx).await?;
     let mut b = None;
     for _ in 0..20 {
         draw(window, None, cx)?;
