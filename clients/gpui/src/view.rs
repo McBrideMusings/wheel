@@ -2269,7 +2269,8 @@ impl Client {
         if self.sidebar_key(&k.key, k.modifiers.platform || k.modifiers.control) {
             return true;
         }
-        if k.modifiers.platform && k.key == "c" && self.copy_selection(cx) {
+        // A terminal with the keyboard copies its own selection, whatever a transcript still holds.
+        if k.modifiers.platform && k.key == "c" && !self.keyboard_target().is_some_and(|t| self.terms.panes.contains_key(&t)) && self.copy_selection(cx) {
             return true;
         }
         if k.key == "escape" && self.menu.take().is_some() {
