@@ -552,6 +552,7 @@ impl AppState {
                     agent,
                     env,
                     command,
+                    exec,
                     ..
                 }),
                 Ok(shell),
@@ -563,6 +564,8 @@ impl AppState {
                 }
                 *agent = shell.agent;
                 *command = shell.command;
+                // The new shell is not the exec process, which the reload ended.
+                *exec = None;
                 *env = picked;
                 kept_home.map_or(Ok(()), Err)
             }
@@ -626,6 +629,7 @@ impl AppState {
                 Owner::Pane,
                 Some((pane, &dir)),
                 picked,
+                None,
             )
             .await?;
         let mut kept = None;

@@ -1758,7 +1758,7 @@ async fn wheel_call(
                 .transpose()
                 .map_err(|e| bad_args(method, e))?;
             let ran = state
-                .pane_run(&pane, &command, site)
+                .pane_run(&pane, &command, site, false)
                 .await
                 .map_err(|e| ResponseError::new(ErrorCode::REQUEST_FAILED, e))?;
             tracing::info!(%plugin, pane = %ran, "plugin ran an approved command");

@@ -1113,7 +1113,7 @@ enum PaneCommand {
     /// directory; prints the new pane's id.
     Run {
         pane: String,
-        /// The command, typed into the new pane's shell.
+        /// The command, typed into the new pane's shell (with `--exec`, run as the pane's process).
         command: String,
         /// Give the new pane the focus and show its space.
         #[arg(long)]
@@ -1124,6 +1124,28 @@ enum PaneCommand {
         /// Make the new pane backgrounded (running, shown nowhere) instead of right of the pane.
         #[arg(long, conflicts_with = "pop")]
         background: bool,
+        /// Run the command as the pane's own process, with no shell in front of it. The pane
+        /// keeps its output when the command ends, `wheel pane exit` says how it ended, and a
+        /// restart of wheeld never runs it again: the pane comes back as a plain shell and
+        /// `pane exit` says it was lost.
+        #[arg(long)]
+        exec: bool,
+    },
+    /// Say how a terminal pane's process ended: `running`, `ended exited <code>`,
+    /// `ended signaled <signal>`, `ended lost` (wheeld restarted while an `--exec` pane's
+    /// command ran, so it has no exit code) or `gone` (no such pane). A pane not started with
+    /// `pane run --exec` reports its shell's end. Exits 0 for every state.
+    Exit {
+        pane: String,
+        /// Wait for the process to end first, up to `--timeout` seconds.
+        #[arg(long)]
+        wait: bool,
+        /// How long `--wait` waits, in seconds; a wait that times out says `running`.
+        #[arg(long, default_value_t = 3600, requires = "wait")]
+        timeout: u64,
+        /// Print `{"pane", "state", "how", "code", "signal"}` as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Toggle a pane between the grid and popped out (its own floating window over the grid). A
     /// grid or backgrounded pane is popped out; a popped-out pane returns to the grid, where
@@ -7180,6 +7202,21 @@ async fn file_image(
 }
 
 /// The site `--pop` or `--background` asks for; clap refuses both together.
+/// `running`, `ended exited 3`, `ended signaled Terminated`, `ended lost` or `gone`.
+fn describe_exit(exit: &wheel_proto::PaneExit) -> String {
+    use wheel_proto::{PaneExit, TermEndHow};
+    match exit {
+        PaneExit::Running => "running".into(),
+        PaneExit::Gone => "gone".into(),
+        PaneExit::Ended(end) => match (end.how, end.code, &end.signal) {
+            (TermEndHow::Exited, Some(code), _) => format!("ended exited {code}"),
+            (TermEndHow::Signaled, _, Some(signal)) => format!("ended signaled {signal}"),
+            (TermEndHow::Lost, ..) => "ended lost".into(),
+            _ => "ended".into(),
+        },
+    }
+}
+
 fn site_flag(pop: bool, background: bool) -> Option<wheel_proto::PaneSite> {
     match (pop, background) {
         (true, _) => Some(wheel_proto::PaneSite::Popped),
@@ -7272,6 +7309,7 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             focus,
             pop,
             background,
+            exec,
         } => {
             let site = site_flag(pop, background);
             create(conn, |req| ClientMsg::PaneRun {
@@ -7280,8 +7318,28 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                 command,
                 focus,
                 site,
+                exec,
             })
             .await
+        }
+        PaneCommand::Exit { pane, wait, timeout, json } => {
+            let req = conn.req();
+            let wait_ms = wait.then(|| timeout.saturating_mul(1000));
+            let within = Duration::from_secs(10 + if wait { timeout } else { 0 });
+            let ServerMsg::PaneExit { exit, .. } = conn
+                .call_within(ClientMsg::PaneExit { req: Some(req), pane: pane.clone(), wait_ms }, req, within)
+                .await?
+            else {
+                return Err(Fail::Other("unexpected reply to pane_exit".into()));
+            };
+            if json {
+                let mut value = serde_json::to_value(&exit).map_err(other)?;
+                value["pane"] = pane.into();
+                println!("{value}");
+            } else {
+                println!("{}", describe_exit(&exit));
+            }
+            Ok(())
         }
         PaneCommand::Pop { pane } => pane_toggle(conn, pane, wheel_proto::PaneSite::Popped).await,
         PaneCommand::Background { pane } => {

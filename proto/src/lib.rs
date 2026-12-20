@@ -1408,6 +1408,20 @@ pub enum ClientMsg {
         /// `pane_split`'s `site` does.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         site: Option<PaneSite>,
+        /// Run `command` as the pane's process in place of a shell (ADR-0078): the pane keeps its
+        /// output when the process ends, `pane_exit` says how it ended, and a restart of wheeld
+        /// never runs it again.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exec: bool,
+    },
+    /// How terminal pane `pane`'s process ended, or that it still runs, or that the pane is gone.
+    /// With `wait_ms`, wait that long for it to end first. Replies `pane_exit`.
+    PaneExit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait_ms: Option<u64>,
     },
     /// The folders `agent` ("claude", "codex" or "pi") could run with as its home on the daemon's
     /// machine, each with what is in it, and with `path` what that one folder is (an empty `path`
@@ -3373,6 +3387,13 @@ pub enum ServerMsg {
         req: u64,
         roots: Vec<String>,
     },
+    /// The reply to `pane_exit`.
+    PaneExit {
+        req: u64,
+        pane: String,
+        #[serde(flatten)]
+        exit: PaneExit,
+    },
     /// A request that made something (a space, a pane) succeeded; `id` names it.
     Created {
         req: u64,
@@ -3700,6 +3721,7 @@ impl ServerMsg {
             | ServerMsg::Diagram { req, .. }
             | ServerMsg::AgentHomes { req, .. }
             | ServerMsg::Created { req, .. }
+            | ServerMsg::PaneExit { req, .. }
             | ServerMsg::Clients { req, .. }
             | ServerMsg::Started { req, .. }
             | ServerMsg::TitleButtons { req, .. }
@@ -5663,6 +5685,9 @@ pub enum PaneKind {
         env: std::collections::BTreeMap<String, String>,
         command: Option<String>,
         program: Option<Box<TermProgram>>,
+        /// Set when the pane's process is a command run with `pane_run`'s `exec`: it replaces the
+        /// shell, and the record says how it ended.
+        exec: Option<Box<TermExec>>,
         extra: Extra,
     },
     /// The artifact `artifact` names, served at `/artifacts/<pane>/` and reloaded when a file in
@@ -5802,6 +5827,51 @@ pub struct TermAgent {
     pub context: Option<ContextUse>,
 }
 
+/// How a terminal pane's process ended (ADR-0078).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TermEndHow {
+    /// The process returned; `code` is its exit code.
+    Exited,
+    /// A signal ended it; `signal` names it.
+    Signaled,
+    /// wheeld restarted while it ran, and the pane's program is never started again, so no code
+    /// exists.
+    Lost,
+}
+
+/// How an `exec` pane's process ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermEnd {
+    pub how: TermEndHow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+}
+
+/// A terminal pane whose process is the command `pane_run` was given with `exec`, not a shell.
+/// Saved with the layout; a restart never runs the command again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermExec {
+    pub command: String,
+    /// None while the process runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<TermEnd>,
+}
+
+/// What `pane_exit` says about a pane's process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PaneExit {
+    /// The pane's process runs (a wait that timed out says this too).
+    Running,
+    /// The process ended.
+    Ended(TermEnd),
+    /// No pane has this id any more.
+    Gone,
+}
+
 /// The program holding a terminal's foreground, as names only: a client picks the pane's tile
 /// from them. No argument text crosses the wire, so a secret on a command line stays in wheeld.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5871,6 +5941,8 @@ enum KnownPaneKind {
         command: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         program: Option<Box<TermProgram>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exec: Option<Box<TermExec>>,
     },
     Web {
         scope: ArtifactScope,
@@ -5933,6 +6005,7 @@ impl Serialize for PaneKind {
                 env,
                 command,
                 program,
+                exec,
                 extra,
             } => (
                 KnownPaneKind::Terminal {
@@ -5941,6 +6014,7 @@ impl Serialize for PaneKind {
                     env: env.clone(),
                     command: command.clone(),
                     program: program.clone(),
+                    exec: exec.clone(),
                 },
                 extra,
             ),
@@ -6066,12 +6140,14 @@ impl<'de> Deserialize<'de> for PaneKind {
                 env,
                 command,
                 program,
+                exec,
             } => PaneKind::Terminal {
                 term,
                 agent,
                 env,
                 command,
                 program,
+                exec,
                 extra,
             },
             // The same for a name no reference can hold, which only a hand-edited layout has.

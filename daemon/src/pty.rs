@@ -17,6 +17,7 @@ use tokio::sync::{broadcast, oneshot};
 use wheel_proto::TermInfo;
 
 use crate::shell::Launch;
+use wheel_proto::{TermEnd, TermEndHow};
 
 /// Lines of history the daemon's copy of a screen keeps above it.
 pub const SCROLLBACK_LINES: usize = 10_000;
@@ -179,7 +180,7 @@ enum ScreenMsg {
 type FrozenScreen = (ghostty_vt::error::Result<Vec<u8>>, Option<Option<u32>>);
 
 /// What the reader thread runs once the PTY closes: wait for the shell and say how it ended.
-type Wait = Box<dyn FnOnce() -> Option<u32> + Send>;
+type Wait = Box<dyn FnOnce() -> Option<TermEnd> + Send>;
 
 /// How [`Term::freeze`] stops the reader thread: the flag it reads between reads, whether it has
 /// stopped, and its handle, kept unjoined so its thread id stays valid to signal.
@@ -247,6 +248,8 @@ pub struct Term {
     input: std_mpsc::Sender<Vec<u8>>,
     screen: std_mpsc::Sender<ScreenMsg>,
     exited: AtomicBool,
+    /// How the process ended, once it has.
+    end: Mutex<Option<TermEnd>>,
     started: std::time::Instant,
     /// Set once a program other than the shell has held this terminal's foreground, read as the
     /// output arrives. A pane told to resume an agent forgets it once that has happened and the
@@ -319,7 +322,12 @@ impl Term {
         drop(pair.slave);
         let pid = child.process_id();
         let killer = child.clone_killer();
-        let wait: Wait = Box::new(move || child.wait().ok().map(|s| s.exit_code()));
+        let wait: Wait = Box::new(move || {
+            child.wait().ok().map(|s| match s.signal() {
+                Some(signal) => TermEnd { how: TermEndHow::Signaled, code: None, signal: Some(signal.to_string()) },
+                None => TermEnd { how: TermEndHow::Exited, code: Some(s.exit_code()), signal: None },
+            })
+        });
         Term::start(
             Start {
                 id,
@@ -360,7 +368,7 @@ impl Term {
         let pid = frozen.pid;
         let wait: Option<Wait> = match (frozen.exited, pid) {
             (Some(_), _) | (None, None) => None,
-            (None, Some(pid)) => Some(Box::new(move || wait_pid(pid))),
+            (None, Some(pid)) => Some(Box::new(move || wait_end(pid))),
         };
         let (cols, rows) = (frozen.cols.max(1), frozen.rows.max(1));
         let started = std::time::Instant::now()
@@ -407,6 +415,7 @@ impl Term {
             input,
             screen,
             exited: AtomicBool::new(kept.exited.is_some()),
+            end: Mutex::new(kept.exited.map(|code| TermEnd { how: TermEndHow::Exited, code, signal: None })),
             started: kept.started.unwrap_or_else(std::time::Instant::now),
             job_seen: AtomicBool::new(kept.job_seen),
             title: Mutex::new(kept.title.clone()),
@@ -507,10 +516,16 @@ impl Term {
                 }
                 // A frozen terminal's shell goes on under the next wheeld, which waits for it.
                 if !frozen {
-                    let code = wait();
-                    tracing::info!(term = %t.id, ?code, "pty exited");
+                    let end = wait();
+                    // A signal has no code; the stream says 1 for it, as a shell does.
+                    let code = end.as_ref().map(|e| e.code.unwrap_or(1));
+                    tracing::info!(term = %t.id, ?end, "pty exited");
+                    *t.end.lock().unwrap() = end;
                     t.exited.store(true, Ordering::SeqCst);
                     t.program_events(vec![crate::program_status::Event::Exited]);
+                    // The pane's record of how its process ended is written on a status refresh,
+                    // which a program-status change alone would not ask for.
+                    (t.on_status)();
                     let _ = t.screen.send(ScreenMsg::Exited(code));
                 }
                 let (lock, cvar) = &*done;
@@ -832,6 +847,11 @@ impl Term {
         u32::try_from(leader).ok().filter(|pid| *pid > 0)
     }
 
+    /// How the process ended; None while it runs.
+    pub fn end(&self) -> Option<TermEnd> {
+        self.end.lock().unwrap().clone()
+    }
+
     pub fn info(&self) -> TermInfo {
         let size = self.master.lock().unwrap().get_size().ok();
         TermInfo {
@@ -1139,19 +1159,37 @@ pub(crate) fn cloexec(fd: RawFd, on: bool) -> std::io::Result<()> {
 /// Wait for child `pid` and say how it ended, as `portable_pty` does for a shell it started: the
 /// exit code, or 1 for a signal.
 pub(crate) fn wait_pid(pid: u32) -> Option<u32> {
+    wait_end(pid).map(|end| end.code.unwrap_or(1))
+}
+
+/// Wait for child `pid` and say how it ended.
+fn wait_end(pid: u32) -> Option<TermEnd> {
     use std::os::unix::process::ExitStatusExt;
     let mut status = 0;
     loop {
         let rc = unsafe { libc::waitpid(pid as libc::pid_t, &mut status, 0) };
         if rc == pid as libc::pid_t {
             let status = std::process::ExitStatus::from_raw(status);
-            return Some(status.code().map_or(1, |c| c as u32));
+            return Some(match status.signal() {
+                Some(signal) => TermEnd { how: TermEndHow::Signaled, code: None, signal: Some(signal_name(signal)) },
+                None => TermEnd { how: TermEndHow::Exited, code: status.code().map(|c| c as u32), signal: None },
+            });
         }
         if rc < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
             continue;
         }
         return None;
     }
+}
+
+/// A signal's name as portable_pty gives it for a shell it started (`strsignal`).
+fn signal_name(signal: i32) -> String {
+    // SAFETY: strsignal returns a NUL-terminated string that is read before any other call.
+    let name = unsafe { libc::strsignal(signal) };
+    if name.is_null() {
+        return format!("Signal {signal}");
+    }
+    unsafe { std::ffi::CStr::from_ptr(name) }.to_string_lossy().into_owned()
 }
 
 /// The PTY master of a terminal an earlier wheeld started, taken over across its exec.
