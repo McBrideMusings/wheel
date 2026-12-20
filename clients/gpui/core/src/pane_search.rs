@@ -1,6 +1,7 @@
 //! Ranks panes for typed words. Each word must be found, in any order, in one of a pane's fields; a pane ranks by the
-//! least specific field any word needed, so a pane whose own name holds the words lists before
-//! one that only matches through its space. The cases live in
+//! least specific field any word needed. This space's panes list first; the other spaces follow
+//! in sidebar order, and inside a space a pane whose own name holds the words lists before one
+//! that only matches through its space. The cases live in
 //! `clients/shared/pane-search-ranker.json`.
 use serde::Deserialize;
 
@@ -29,6 +30,8 @@ pub struct Subject<'a> {
     pub ids: &'a [&'a str],
     /// The pane is in the space the person is typing from.
     pub here: bool,
+    /// Where the pane's space sits in the sidebar: its position among every session's spaces in order.
+    pub order: usize,
     /// When the pane last did something, in ms; 0 when unknown.
     pub active_ms: u64,
 }
@@ -65,15 +68,16 @@ pub fn matched(subject: &Subject, query: &str) -> Option<Field> {
     fields.and_then(|f| f.into_iter().max())
 }
 
-/// The panes `query` keeps, best first: by field, then this space's before another's, then the
-/// most recently active, then by pane name. Case is ignored. An empty query keeps nothing.
+/// The panes `query` keeps, best first: this space's before another's, then the sidebar order of
+/// the pane's space, then by field, then the most recently active, then by pane name. Case is ignored. An empty query keeps nothing.
 pub fn rank(subjects: &[Subject], query: &str) -> Vec<Hit> {
     let mut hits: Vec<Hit> = subjects.iter().enumerate().filter_map(|(index, s)| matched(s, query).map(|field| Hit { index, field })).collect();
     hits.sort_by(|a, b| {
         let (sa, sb) = (&subjects[a.index], &subjects[b.index]);
-        a.field
-            .cmp(&b.field)
-            .then(sb.here.cmp(&sa.here))
+        sb.here
+            .cmp(&sa.here)
+            .then(sa.order.cmp(&sb.order))
+            .then(a.field.cmp(&b.field))
             .then(sb.active_ms.cmp(&sa.active_ms))
             .then_with(|| sa.pane_name.to_lowercase().cmp(&sb.pane_name.to_lowercase()))
             .then(a.index.cmp(&b.index))
@@ -97,6 +101,8 @@ mod tests {
         #[serde(default)]
         here: bool,
         #[serde(default)]
+        order: usize,
+        #[serde(default)]
         active_ms: u64,
     }
     #[derive(Deserialize)]
@@ -116,7 +122,7 @@ mod tests {
             .panes
             .iter()
             .zip(&ids)
-            .map(|(p, ids)| Subject { pane_name: &p.pane_name, space_name: &p.space_name, session_name: &p.session_name, machine: &p.machine, folder: &p.folder, ids, here: p.here, active_ms: p.active_ms })
+            .map(|(p, ids)| Subject { pane_name: &p.pane_name, space_name: &p.space_name, session_name: &p.session_name, machine: &p.machine, folder: &p.folder, ids, here: p.here, order: p.order, active_ms: p.active_ms })
             .collect();
         rank(&subjects, query).into_iter().map(|h| (fixture.panes[h.index].id.clone(), h.field)).collect()
     }
