@@ -79,6 +79,13 @@ impl wheel_plugin_view::PluginClient for Client {
     fn plugin_open_menu(&mut self, pane: &str, items: Vec<Entry>, cx: &mut Context<Self>) {
         Client::plugin_open_menu(self, pane, items, cx)
     }
+    fn plugin_open_link(&mut self, pane: &str, url: &str, keys: gpui::Modifiers, cx: &mut Context<Self>) {
+        // A window row or a full-window view draws in no pane of the layout, so its link has no pane to open beside.
+        match super::links::link_pane(pane) {
+            Some(own) => self.open_page_link(own, url, super::links::held(&keys), cx),
+            None => cx.open_url(url),
+        }
+    }
     fn plugin_color_open(&mut self, pane: &str, id: &str, cx: &mut Context<Self>) {
         Client::plugin_color_open(self, pane, id, cx)
     }

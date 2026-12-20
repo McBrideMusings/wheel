@@ -114,6 +114,11 @@ pub trait PluginClient: Sized + 'static {
     }
     /// Opens a menu of `items` at the pointer; a pick runs its [`Pick`] (`HostActions::plugin_menu_chosen`).
     fn plugin_open_menu(&mut self, _pane: &str, _items: Vec<Entry>, _cx: &mut Context<Self>) {}
+    /// A click on a Link, or on a link in Markdown text, of pane `pane` with `keys` held: the client opens `url` as it
+    /// opens a link in an agent's chat. With no setting of its own, the system's default app.
+    fn plugin_open_link(&mut self, _pane: &str, url: &str, _keys: gpui::Modifiers, cx: &mut Context<Self>) {
+        cx.open_url(url);
+    }
     /// A click on ColorPicker `id`'s well.
     fn plugin_color_open(&mut self, _pane: &str, _id: &str, _cx: &mut Context<Self>) {}
     /// A click on ShareLink `id`.
