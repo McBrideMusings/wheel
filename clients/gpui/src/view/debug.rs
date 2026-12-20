@@ -1180,6 +1180,7 @@ impl Client {
             "bridge": {"visible": native["visible"], "key_window": native["key_window"], "app_active": native["app_active"], "root_focused": native["root_focused"], "errors": native["errors"]},
         });
         out["window_server"] = json!(self.server());
+        out["restart"] = json!({"phase": format!("{:?}", self.restart.phase()), "paused": self.paused(), "height": self.restart.look(super::settings::now_ms()).map(|l| l.height)});
         out["main_menu"] = crate::appkit::main_menu();
         out["toasts_hidden"] = json!(crate::toasts::hidden(&self.toasts()).map(|h| json!({"count": h.count, "label": h.label(), "level": h.level.name()})));
         out["toasts_all"] = json!(self.toasts_all);

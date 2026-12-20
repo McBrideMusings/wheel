@@ -35,6 +35,8 @@ AP1="$(first_pane "$A")"; AP2="$(w pane split "$AP1" right)"; AP3="$(w pane spli
 BP1="$(first_pane "$B")"; BP2="$(w pane split "$BP1" right)"
 CP1="$(first_pane "$C")"
 for p in $WP1 $WP2 $WP3 $WP4 $AP1 $AP2 $AP3 $BP1 $BP2 $CP1; do w pane start "$p" agent >/dev/null; done
+# The first has replied before it works, so its card in the agents view shows that last message.
+w agent send "$WP1" "hello" >/dev/null
 bg w agent send "$WP1" "work slowly 600"
 bg w agent send "$WP2" "work slowly 600"
 count_status() { w space ls | jq --arg k "$1" '[.spaces[].root | .. | select(.status?.kind == $k)] | length'; }

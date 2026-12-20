@@ -374,7 +374,7 @@ impl<C: PluginClient> Draw<'_, C> {
 
     /// A `Text{markdown = true}`: its inline runs, as WheelUI reads them with
     /// `.inlineOnlyPreservingWhitespace`; a click on a link opens it.
-    fn markdown_text(&self, n: &ViewNode, raw: &str) -> gpui::AnyElement {
+    fn markdown_text(&self, n: &ViewNode, raw: &str, cx: &mut Context<C>) -> gpui::AnyElement {
         let t = wheel_gpui_core::markdown::inline(raw);
         let highlights: Vec<_> = t.runs.iter().map(|r| (r.range.clone(), inline_style(&r.mark))).collect();
         let styled = StyledText::new(t.text.clone()).with_highlights(highlights);
@@ -383,8 +383,11 @@ impl<C: PluginClient> Draw<'_, C> {
             return div().child(styled).into_any_element();
         }
         let (ranges, dests): (Vec<_>, Vec<_>) = links.into_iter().unzip();
-        div().child(gpui::InteractiveText::new(el_id(self.pane, &n.id, "markdown"), styled).on_click(ranges, move |i, _, cx| cx.open_url(&dests[i])))
-            .into_any_element()
+        let (view, pane) = (cx.weak_entity(), self.pane.to_owned());
+        div().child(gpui::InteractiveText::new(el_id(self.pane, &n.id, "markdown"), styled).on_click(ranges, move |i, window, cx| {
+            let keys = window.modifiers();
+            view.update(cx, |this, cx| { this.plugin_taken(&pane); this.plugin_open_link(&pane, &dests[i], keys, cx) }).ok();
+        })).into_any_element()
     }
 
     /// The component itself, inside its modifiers: `inner` is what its children inherit and
@@ -395,7 +398,7 @@ impl<C: PluginClient> Draw<'_, C> {
             "Text" => {
                 let raw = n.props.get("text").map(json_text).unwrap_or_default();
                 if n.props.get("markdown").and_then(Json::as_bool) == Some(true) {
-                    self.markdown_text(n, &raw)
+                    self.markdown_text(n, &raw, cx)
                 } else {
                     div().child(raw).into_any_element()
                 }
@@ -459,7 +462,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 let title = n.string("title").unwrap_or(dest).to_owned();
                 let (dest, pane) = (dest.to_owned(), self.pane.to_owned());
                 div().id(el_id(self.pane, &n.id, "link")).cursor_pointer().text_color(rgb(ACCENT)).child(title)
-                    .on_click(cx.listener(move |this, _, _, cx| { this.plugin_taken(&pane); cx.open_url(&dest) })).into_any_element()
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| { this.plugin_taken(&pane); this.plugin_open_link(&pane, &dest, e.modifiers(), cx) })).into_any_element()
             }
             "ProgressView" => {
                 let title = n.string("title").unwrap_or("").to_owned();

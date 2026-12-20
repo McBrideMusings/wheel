@@ -39,6 +39,7 @@ pub mod design;
 pub mod icons;
 pub mod racks;
 pub mod route;
+pub mod restart;
 pub mod running;
 pub mod saved;
 pub mod server;
