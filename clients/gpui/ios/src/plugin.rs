@@ -15,7 +15,7 @@ impl Phone {
     fn plugin_send(&self, key: &str, message: &ClientMsg) -> bool {
         match self.plugin_servers.get(key).and_then(|s| self.remotes.get(*s)) {
             Some(remote) if remote.up => {
-                let _ = remote.out.send(wheel_gpui_core::daemon::frame(message));
+                remote.send(message);
                 true
             }
             _ => false,

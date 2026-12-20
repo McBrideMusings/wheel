@@ -174,6 +174,11 @@ pub fn start() -> UnboundedReceiver<Picked> {
     rx
 }
 
+/// A pick the app's own drawing made, routed as a native one is (`Phone::on_picked`).
+pub fn picked_here(key: &str, id: &str) {
+    send(Picked { key: key.to_owned(), id: id.to_owned(), text: None });
+}
+
 fn send(picked: Picked) {
     log::info!("wheel-ios: native pick {}: {}", picked.key, picked.id);
     STATE.with(|s| {

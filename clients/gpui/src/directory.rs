@@ -366,7 +366,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     subscribe_relay(entry, i);
                 }
             }
-            Event::Down(reason) => {
+            Event::Down(reason) | Event::CredentialRefused(reason) => {
                 if entry.group.up {
                     log(format!("server {key}: down: {reason}"));
                 }

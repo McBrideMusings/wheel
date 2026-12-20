@@ -282,14 +282,16 @@ pub(crate) fn tcp(ws: &Socket) -> Option<&TcpStream> {
 /// Why a socket to `endpoint` did not open, after the one repair it gets: a tailnet node that
 /// refuses the credential (revoked and allowed back, or never stored) has `enroll` give a fresh one
 /// to the machine Tailscale vouches for (`servers::enroll_tailnet`), and the next round reads it.
-fn unopened(error: &anyhow::Error, endpoint: &Endpoint, enroll: impl FnOnce(&str, &str) -> Result<()>) -> String {
+fn unopened(error: &anyhow::Error, endpoint: &Endpoint, enroll: impl FnOnce(&str, &str) -> Result<()>) -> Event {
     let refused = error.downcast_ref::<Refused>().is_some_and(|r| r.status == 401);
     match endpoint.remote.as_ref().filter(|r| refused && r.route == wheel_proto::hosts::Route::Tailnet) {
         Some(remote) => match enroll(&remote.id, endpoint.url()) {
-            Ok(()) => format!("{error:#}; enrolled again"),
-            Err(again) => format!("{error:#}; enrolling again failed: {again:#}"),
+            Ok(()) => Event::Down(format!("{error:#}; enrolled again")),
+            Err(again) => Event::CredentialRefused(format!("{error:#}; enrolling again failed: {again:#}")),
         },
-        None => format!("{error:#}"),
+        // A local wheeld's token is read again each round; only a paired one is revoked.
+        None if refused && endpoint.remote.is_some() => Event::CredentialRefused(format!("{error:#}")),
+        None => Event::Down(format!("{error:#}")),
     }
 }
 
@@ -381,6 +383,9 @@ pub enum Event {
     Down(String),
     /// wheeld answered at another compatibility level (`compat`), so its frames are not read.
     Incompatible { server: u32, client: u32 },
+    /// wheeld refused this client's credential (401) and nothing repaired it: the device was
+    /// revoked there, so the client pairs again. The link is down, as with `Down`.
+    CredentialRefused(String),
     /// A frame was not sent because its op is not one wheeld listed: a feature sent it without
     /// checking `Offer::has` first. The connection answers the request itself with an `error`
     /// carrying `req`, as wheeld would.
@@ -402,7 +407,7 @@ impl UpBatch {
         if self.held.is_empty() && !matches!(event, Event::Up(_)) {
             return vec![event];
         }
-        let ends = matches!(&event, Event::Message(m) if matches!(m.as_ref(), ServerMsg::Status { .. })) || matches!(event, Event::Down(_) | Event::Incompatible { .. });
+        let ends = matches!(&event, Event::Message(m) if matches!(m.as_ref(), ServerMsg::Status { .. })) || matches!(event, Event::Down(_) | Event::CredentialRefused(_) | Event::Incompatible { .. });
         self.held.push(event);
         if ends { std::mem::take(&mut self.held) } else { vec![] }
     }
@@ -524,6 +529,7 @@ impl Hub {
     fn outage_again(&self) -> Option<Event> {
         match &self.outage {
             Some(Event::Down(why)) => Some(Event::Down(why.clone())),
+            Some(Event::CredentialRefused(why)) => Some(Event::CredentialRefused(why.clone())),
             Some(Event::Incompatible { server, client }) => Some(Event::Incompatible { server: *server, client: *client }),
             _ => None,
         }
@@ -637,6 +643,9 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
     let (mut endpoint, mut failures) = (first, 0usize);
     // A remote wheeld that is unpaired or turned off is not dialled again with its old credential.
     let mut paused = false;
+    // The credential a paired wheeld refused: dialling it again only trips wheeld's wrong-token
+    // limit, so the link waits until pairing again stores another.
+    let mut refused: Option<String> = None;
     loop {
         // A remote whose attempt never came up tries its next address on the next round.
         let mut advance = false;
@@ -648,7 +657,7 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
                 hub.lost_requests();
                 let (area, how) = (crate::applog::area::NET, if was_up { "closed" } else { "not opened" });
                 let why = match &reason {
-                    Event::Down(why) => why.clone(),
+                    Event::Down(why) | Event::CredentialRefused(why) => why.clone(),
                     Event::Incompatible { server, client } => format!("compat level {server} on wheeld, {client} in this app"),
                     _ => String::new(),
                 };
@@ -665,8 +674,12 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
                 // not reachable again) is announced, a repeat of it is not.
                 let key = match &reason {
                     Event::Incompatible { server, .. } => format!("old {server}"),
+                    Event::CredentialRefused(_) => "refused".to_owned(),
                     _ => "down".to_owned(),
                 };
+                if matches!(reason, Event::CredentialRefused(_)) {
+                    refused = refused_credential(&endpoint);
+                }
                 hub.outage = Some(reason);
                 if hub.announced.as_deref() != Some(key.as_str()) {
                     hub.announced = Some(key);
@@ -693,9 +706,14 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
                 Err(mpsc::TryRecvError::Disconnected) => return,
             }
         }
-        paused = false;
         match endpoint.reread(advance) {
-            Ok(fresh) => endpoint = fresh,
+            Ok(fresh) => {
+                paused = refused.is_some() && refused == refused_credential(&fresh);
+                if !paused {
+                    refused = None;
+                }
+                endpoint = fresh;
+            }
             Err(error) => {
                 paused = endpoint.remote.is_some();
                 crate::applog::error(crate::applog::area::NET, &format!("reconnect server={} cannot read its endpoint{}: {error:#}", hub.server, if paused { " (paused, not dialled again until paired)" } else { "" }));
@@ -710,9 +728,16 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
     }
 }
 
+/// The credential a refusal pauses the link on: a pinned https wheeld's token. A tailnet node is
+/// dialled again, since its next refused dial is what enrolls it afresh.
+fn refused_credential(endpoint: &Endpoint) -> Option<String> {
+    endpoint.remote.as_ref().filter(|r| r.route == wheel_proto::hosts::Route::Https).map(|_| endpoint.token.clone())
+}
+
 fn clone_outage(event: &Event) -> Event {
     match event {
         Event::Down(why) => Event::Down(why.clone()),
+        Event::CredentialRefused(why) => Event::CredentialRefused(why.clone()),
         Event::Incompatible { server, client } => Event::Incompatible { server: *server, client: *client },
         _ => Event::Down(String::new()),
     }
@@ -747,7 +772,7 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
     }
     let mut ws = match socket(&endpoint.ws, pin) {
         Ok(ws) => ws,
-        Err(error) => return lost(false, unopened(&error, endpoint, crate::servers::enroll_tailnet)),
+        Err(error) => return Ended::Lost { was_up: false, reason: unopened(&error, endpoint, crate::servers::enroll_tailnet) },
     };
     if let Some(Err(error)) = tcp(&ws).map(|s| s.set_nonblocking(true)) {
         return lost(false, format!("{error}"));
@@ -912,17 +937,22 @@ pub(crate) mod tests {
             Ok(())
         });
         assert_eq!(asked, [("dev-id".to_owned(), "https://wheel-dev.example.ts.net".to_owned())]);
-        assert!(why.ends_with("; enrolled again"), "{why}");
+        assert!(matches!(&why, Event::Down(why) if why.ends_with("; enrolled again")), "{why:?}");
         let why = unopened(&error, &node, |_, _| Err(anyhow::anyhow!("no tailnet")));
-        assert!(why.ends_with("; enrolling again failed: no tailnet"), "{why}");
+        assert!(matches!(&why, Event::CredentialRefused(why) if why.ends_with("; enrolling again failed: no tailnet")), "{why:?}");
 
-        // A pinned https address keeps its credential: a 401 there is reported, never repaired.
+        // A pinned https address keeps its credential: a 401 there is a refusal, never repaired.
         let https = Endpoint::remote("wss://dev:7430/ws", "dev-id", "old", "ab");
         let why = unopened(&error, &https, |_, _| panic!("only a tailnet node enrolls again"));
-        assert!(!why.contains("enrolled"), "{why}");
-        // Nor does a tailnet node that failed some other way.
+        assert!(matches!(&why, Event::CredentialRefused(why) if !why.contains("enrolled")), "{why:?}");
+        // The refused https credential pauses the link until pairing again stores another; a
+        // tailnet node keeps dialling, since its dial is what enrolls it.
+        assert_eq!(refused_credential(&https).as_deref(), Some("old"));
+        assert_ne!(refused_credential(&https), refused_credential(&Endpoint::remote("wss://dev:7430/ws", "dev-id", "new", "ab")));
+        assert_eq!(refused_credential(&node), None);
+        // Nor does a tailnet node that failed some other way, which is only down.
         let other = anyhow::anyhow!("connection refused");
-        assert_eq!(unopened(&other, &node, |_, _| panic!("only a 401 enrolls again")), "connection refused");
+        assert!(matches!(unopened(&other, &node, |_, _| panic!("only a 401 enrolls again")), Event::Down(why) if why == "connection refused"));
     }
 
     use super::*;

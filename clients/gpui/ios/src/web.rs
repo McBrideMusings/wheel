@@ -384,8 +384,16 @@ impl Phone {
                     return log::info!("wheel-ios: web answer {id} has no request to go to");
                 };
                 match answer {
-                    Answer::Rendered { png, .. } => remote.out.put_render(id, None, png),
-                    Answer::Recorded { movie, frames, millis, .. } => remote.out.put_render(id, Some((frames, millis)), movie),
+                    Answer::Rendered { png, .. } => {
+                        if let Some(out) = &remote.out {
+                            out.put_render(id, None, png);
+                        }
+                    }
+                    Answer::Recorded { movie, frames, millis, .. } => {
+                        if let Some(out) = &remote.out {
+                            out.put_render(id, Some((frames, millis)), movie);
+                        }
+                    }
                     Answer::Inspected { text, .. } => remote.send(&ClientMsg::Inspected { id, text }),
                     Answer::Refused { message, .. } => remote.send(&ClientMsg::RenderRefused { id, message }),
                 }

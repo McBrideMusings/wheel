@@ -1056,7 +1056,7 @@ impl Client {
                 self.settings_reconnected();
                 false
             }
-            Event::Down(reason) => {
+            Event::Down(reason) | Event::CredentialRefused(reason) => {
                 self.plugin_link_down(&reason);
                 self.embeds_link_down();
                 self.link = Link::Down(reason);

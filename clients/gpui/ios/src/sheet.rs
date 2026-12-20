@@ -38,6 +38,8 @@ pub enum Sheet {
     PaneInfo { server: usize, pane: String },
     /// The folder chooser for empty pane `pane`; `path` is the folders browsed into, last on top.
     Folder { server: usize, pane: String, path: Vec<String> },
+    /// Home's gear: its list of machines with the pages pushed over it, last on top.
+    Gear { stack: Vec<crate::gear::Gear> },
     /// Artifact card page `id` of server `server`: artifact `name` (`scope`) of space `space`.
     Artifact { server: usize, id: String, name: String, scope: String, space: Option<String> },
 }
@@ -69,6 +71,7 @@ impl Phone {
             Sheet::Agents => self.agents_sheet(cx),
             Sheet::PaneInfo { server, pane } => self.pane_info_sheet(*server, pane, cx),
             Sheet::Folder { server, pane, path } => self.folder_sheet(*server, pane, path, cx),
+            Sheet::Gear { stack } => self.gear_sheet(stack, window, cx)?,
             Sheet::Artifact { server, id, name, .. } => (name.clone(), false, Detent::Large, crate::web::card_page(*server, id).into_any_element()),
         };
         // A page fills the sheet below its header; it scrolls itself.
@@ -170,6 +173,7 @@ impl Phone {
             Some(Sheet::Folder { path, .. }) => {
                 path.pop();
             }
+            Some(Sheet::Gear { .. }) => self.gear_back(),
             _ => {}
         }
     }

@@ -249,7 +249,7 @@ impl Phone {
 }
 
 /// An on/off switch, as UIKit draws one.
-fn switch(on: bool) -> gpui::Div {
+pub(crate) fn switch(on: bool) -> gpui::Div {
     div()
         .flex_none()
         .w(px(51.))

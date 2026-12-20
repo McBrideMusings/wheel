@@ -207,7 +207,7 @@ impl MenuBar {
                 self.up = true;
                 true
             }
-            Event::Down(reason) => {
+            Event::Down(reason) | Event::CredentialRefused(reason) => {
                 (self.link, self.down_reason, self.incompatible) = (LinkKind::Unreachable, Some(reason), false);
                 // The reply to a code asked on the lost connection never comes.
                 self.copying = None;

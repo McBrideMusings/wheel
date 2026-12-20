@@ -19,6 +19,8 @@ pub struct PairScreen {
     refused: Option<String>,
     /// Opened from home beside the hosts already kept: Cancel closes it.
     adding: bool,
+    /// A kept server that refuses this phone, paired again here or forgotten: its index and name.
+    again: Option<(usize, String)>,
 }
 
 const ADDRESS_HINT: &str = "Type an https:// address";
@@ -39,7 +41,14 @@ impl PairScreen {
         })
         .detach();
         field.update(cx, |f, cx| f.focus(window, cx));
-        Self { phone, field, code_for: None, line: (ADDRESS_HINT.into(), false), busy: false, refused: None, adding }
+        Self { phone, field, code_for: None, line: (ADDRESS_HINT.into(), false), busy: false, refused: None, adding, again: None }
+    }
+
+    /// This screen for kept server `server`, named `name`, which refuses this phone.
+    pub fn again(mut self, server: usize, name: String) -> Self {
+        self.line = (format!("{name} no longer accepts this phone. Type its address."), true);
+        self.again = Some((server, name));
+        self
     }
 
     /// Type `text` and press Return, then Scan when `scan`; a check's hook.
@@ -159,10 +168,11 @@ impl Render for PairScreen {
         let corner = |id: &'static str, label: &'static str| div().id(id).absolute().left_0().top_0().h(px(44.)).px(px(4.)).flex().items_center().text_size(px(17.)).text_color(rgb(racks::ACCENT)).child(label);
         let leading = if self.code_for.is_some() {
             Some(corner("host back", "Back").on_click(cx.listener(|this, _, window, cx| this.back(window, cx))))
-        } else if self.adding {
+        } else if self.adding || self.again.is_some() {
             Some(corner("host cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                 let _ = this.phone.update(cx, |phone, cx| {
                     phone.pair = None;
+                    phone.repair = None;
                     cx.notify();
                 });
             })))
@@ -180,8 +190,14 @@ impl Render for PairScreen {
         div().size_full().bg(rgb(racks::BG_LIST)).pt(safe.top + px(12.)).px(px(16.)).flex().flex_col().items_center().gap(px(10.))
             .child(div().relative().w_full().h(px(44.)).flex().items_center().justify_center().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child("Add Remote Host").children(leading))
             .child(div().w_full().h(px(44.)).px(px(12.)).rounded_full().bg(rgb(racks::SURFACE_CONTROL)).flex().items_center().child(Input::new(&self.field).appearance(false)))
-            .child(div().w_full().min_h(px(56.)).flex().justify_center().text_center().text_size(px(racks::size::CAPTION)).text_color(rgb(if self.line.1 { racks::STOPPED } else { racks::TEXT_SECONDARY })).child(self.line.0.clone()))
+            .child(div().w_full().min_h(px(56.)).text_center().text_size(px(racks::size::CAPTION)).text_color(rgb(if self.line.1 { racks::STOPPED } else { racks::TEXT_SECONDARY })).child(self.line.0.clone()))
             .child(scan)
+            .children(self.again.clone().map(|(server, name)| {
+                div().id("forget server").h(px(44.)).flex().items_center().text_size(px(17.)).text_color(rgb(racks::STOPPED)).child(format!("Forget {name}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let _ = this.phone.update(cx, |phone, _| phone.ask_forget(server));
+                    }))
+            }))
     }
 }
 

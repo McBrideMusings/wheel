@@ -29,7 +29,7 @@ impl Phone {
     /// The sheet's page: every server's agents.
     pub(crate) fn agents_sheet(&self, cx: &mut Context<Self>) -> Page {
         let lists: Vec<(usize, Vec<AgentRow>)> = self.remotes.iter().enumerate().map(|(i, r)| (i, agent_list::rows(&r.layout.spaces))).collect();
-        let named = self.remotes.len() > 1;
+        let named = self.order.len() > 1;
         let mut body = div().flex().flex_col().gap(px(GAP)).px(px(16.)).py(px(12.));
         if lists.iter().all(|(_, rows)| rows.is_empty()) {
             body = body.child(div().w_full().py(px(24.)).flex().justify_center().text_size(px(15.)).text_color(rgb(racks::TEXT_SECONDARY)).child("No agents"));

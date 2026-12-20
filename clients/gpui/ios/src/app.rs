@@ -27,7 +27,8 @@ pub struct Remote {
     pub id: String,
     pub label: String,
     pub endpoint: Endpoint,
-    pub out: Outbox,
+    /// The way frames go to wheeld; none once the server is forgotten.
+    pub out: Option<Outbox>,
     pub up: bool,
     /// Why the link is down, while it is.
     pub down: Option<String>,
@@ -45,8 +46,12 @@ pub struct Remote {
     pub pane_info: HashMap<String, Vec<wheel_proto::InfoField>>,
     /// Where this server's term streams report (`terminal.rs`).
     pub term_events: wheel_gpui_core::term_stream::Events,
-    /// Kept so its socket lives as long as the app.
-    _connection: Connection,
+    /// Kept so its socket lives as long as the server is kept; dropped when it is forgotten.
+    connection: Option<Connection>,
+    /// Why wheeld refused this phone's credential, while it does: the server is paired again.
+    pub refused: Option<String>,
+    /// Forgotten: no longer listed, connected or saved. Its slot stays, as every key holds its index.
+    pub forgotten: bool,
 }
 
 impl Remote {
@@ -57,12 +62,22 @@ impl Remote {
     pub fn icon(&self) -> &'static str {
         if self.platform.starts_with("linux") { "server.rack" } else { "laptopcomputer" }
     }
+    /// Forgotten: the link closes and nothing of the server stays shown.
+    pub fn forget(&mut self) {
+        self.forgotten = true;
+        self.up = false;
+        self.refused = None;
+        self.out = None;
+        self.connection = None;
+        self.layout = Layout::default();
+        self.perms.clear();
+    }
     pub fn space(&self, id: &str) -> Option<&Space> {
         self.layout.spaces.iter().find(|s| s.id == id)
     }
     pub(crate) fn send(&self, message: &ClientMsg) {
-        if self.up {
-            let _ = self.out.send(daemon::frame(message));
+        if self.up && let Some(out) = &self.out {
+            let _ = out.send(daemon::frame(message));
         }
     }
 }
@@ -84,6 +99,10 @@ pub struct Start {
 
 pub struct Phone {
     pub remotes: Vec<Remote>,
+    /// The kept servers' indexes in the order home lists them (the saved list's order).
+    pub order: Vec<usize>,
+    /// A server that refused this phone, being paired again on the pairing screen.
+    pub repair: Option<usize>,
     pub route: Route,
     pub start: Start,
     /// Text a launch types into the first terminal page or agent composer it opens
@@ -126,6 +145,8 @@ pub struct Phone {
     pub sheet: Option<crate::sheet::Sheet>,
     /// The sheet a launch opens over the first agent page it shows (`WHEEL_IOS_SHEET=tasks` or `tool`), a check's hook.
     pub start_sheet: Option<String>,
+    /// `WHEEL_IOS_GEAR`: the gear's pages a check opens at launch (`Phone::gear_hook`).
+    pub start_gear: Option<String>,
     /// The panes list shows in place of the shown space's pages, and its backgrounded agents.
     pub panes_open: bool,
     pub show_backgrounded: bool,
@@ -153,6 +174,8 @@ pub struct Phone {
     pub render_asks: HashMap<u64, usize>,
     /// Each Files pane's page, by `<server>/<pane>`.
     pub files: crate::files::PhoneFiles,
+    /// The gear's settings lists, writes and fields.
+    pub gear: crate::gear::GearState,
     /// What the chats' links read and the files they asked wheeld about.
     pub links: crate::links::PhoneLinks,
 }
@@ -282,6 +305,7 @@ impl Phone {
             Event::Up(_) => {
                 remote.up = true;
                 remote.down = None;
+                remote.refused = None;
                 log::info!("wheel-ios: {} is up", remote.label);
                 // A new connection attaches each agent again.
                 self.chats.retain(|_, c| c.server != server);
@@ -297,6 +321,18 @@ impl Phone {
                 remote.up = false;
                 remote.down = Some(reason);
                 self.plugins_down(server);
+            }
+            Event::CredentialRefused(reason) => {
+                log::info!("wheel-ios: {} refused this phone: {reason}", remote.label);
+                remote.up = false;
+                remote.down = Some(reason.clone());
+                remote.refused = Some(reason);
+                self.plugins_down(server);
+                // The server shown refuses the phone: it is paired again in place.
+                if matches!(self.route, Route::Space { server: shown, .. } if shown == server) {
+                    self.route = Route::Home;
+                    self.repair = Some(server);
+                }
             }
             Event::Incompatible { server: theirs, client } => {
                 remote.up = false;
@@ -319,7 +355,7 @@ impl Phone {
     }
 
     fn on_message(&mut self, server: usize, message: &ServerMsg) {
-        if self.on_folders(server, message) || self.on_files_message(server, message) || self.on_links_message(server, message) {
+        if self.on_folders(server, message) || self.on_files_message(server, message) || self.on_links_message(server, message) || self.on_gear_message(server, message) {
             return;
         }
         let remote = &mut self.remotes[server];
@@ -444,7 +480,8 @@ impl Phone {
         let (out, mut events) = connection.subscribe();
         let index = self.remotes.len();
         let (term_events, mut term_stream) = futures::channel::mpsc::unbounded();
-        self.remotes.push(Remote { id, label, endpoint, out, up: false, down: Some("connecting".into()), layout: Layout::default(), host_name: None, platform: String::new(), offer: None, perms: vec![], agents: vec![], pane_info: HashMap::new(), term_events, _connection: connection });
+        self.remotes.push(Remote { id, label, endpoint, out: Some(out), up: false, down: Some("connecting".into()), layout: Layout::default(), host_name: None, platform: String::new(), offer: None, perms: vec![], agents: vec![], pane_info: HashMap::new(), term_events, connection: Some(connection), refused: None, forgotten: false });
+        self.order.push(index);
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this.update(cx, |phone: &mut Phone, cx| phone.on_event(index, event, cx)).is_err() {
@@ -478,7 +515,7 @@ impl Phone {
     /// The pairing screen paired: keep the server and close the screen.
     pub fn paired(&mut self, server: servers::Server, cx: &mut Context<Self>) {
         self.pair = None;
-        if self.remotes.iter().any(|r| r.id == server.id) {
+        if self.remotes.iter().any(|r| r.id == server.id && !r.forgotten) {
             return cx.notify();
         }
         match servers::endpoint(&server, None) {
@@ -509,6 +546,17 @@ impl Render for Phone {
         self.sync_agents();
         self.tick_files(cx);
         self.tick_links();
+        // A check's hook: `WHEEL_IOS_GEAR` opens the gear and walks its pages once a server is up
+        // or has refused this phone.
+        if self.start_gear.is_some() && self.order.iter().any(|&s| self.remotes[s].up || self.remotes[s].refused.is_some()) {
+            let hook = self.start_gear.take().unwrap_or_default();
+            self.gear_hook(&hook, cx);
+        }
+        // A server that refuses this phone is paired again on the pairing screen.
+        if let Some(server) = self.repair.filter(|_| self.pair.is_none()) {
+            let (phone, name) = (cx.entity().downgrade(), self.remotes[server].name().to_owned());
+            self.pair = Some(cx.new(|cx| crate::pair::PairScreen::new(phone, false, window, cx).again(server, name)));
+        }
         if self.start_typed.is_some() {
             self.type_when_attached(window, cx);
         }
@@ -586,6 +634,8 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
         let phone = cx.new(|cx: &mut Context<Phone>| {
             let mut phone = Phone {
                 remotes: vec![],
+                order: vec![],
+                repair: None,
                 route: Route::Home,
                 start,
                 start_typed: typed,
@@ -612,6 +662,7 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 next_req: 0,
                 sheet: None,
                 start_sheet: std::env::var("WHEEL_IOS_SHEET").ok().filter(|s| !s.is_empty()),
+                start_gear: std::env::var("WHEEL_IOS_GEAR").ok().filter(|s| !s.is_empty()),
                 panes_open: false,
                 show_backgrounded: false,
                 menu_reqs: Default::default(),
@@ -626,6 +677,7 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 browser_reqs: HashMap::new(),
                 render_asks: HashMap::new(),
                 files: Default::default(),
+                gear: Default::default(),
                 links: Default::default(),
                 start_menu: std::env::var("WHEEL_IOS_MENU").ok().map(|s| s.split(',').map(str::to_owned).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
             };

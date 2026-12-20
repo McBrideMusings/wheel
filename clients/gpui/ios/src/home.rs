@@ -27,10 +27,10 @@ impl Phone {
         }
         let safe = window.safe_area_insets();
         let mut list = div().id("home").flex().flex_col().size_full().overflow_y_scroll().px(px(LIST_SIDE)).pt(safe.top).pb(safe.bottom + px(BOTTOM_BUTTON + 24.));
-        if self.remotes.is_empty() {
+        if self.order.is_empty() {
             list = list.child(div().pt(px(80.)).flex().justify_center().text_color(rgb(racks::TEXT_SECONDARY)).child("No Remote Hosts"));
         }
-        for server in 0..self.remotes.len() {
+        for server in self.order.clone() {
             list = list.child(self.host(server, cx));
         }
         div().relative().size_full().child(list).child(self.bottom_bar(safe.bottom, cx))
@@ -43,7 +43,14 @@ impl Phone {
         let mut head = div().flex().flex_row().items_center().gap(px(GAP_LARGE)).min_h(px(HIT)).pt(px(20.))
             .child(div().w(px(34.)).flex().justify_center().child(self.symbol(remote.icon(), 22., racks::TEXT_SECONDARY)))
             .child(div().text_size(px(racks::size::HOST_NAME)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).truncate().child(remote.name().to_owned()));
-        if !up {
+        if let Some(why) = &remote.refused {
+            log::debug!("wheel-ios: {} refuses: {why}", remote.label);
+            head = head.child(div().id(format!("pair again {server}")).text_size(px(racks::size::CAPTION)).text_color(rgb(racks::STOPPED)).truncate().child("No longer accepts this phone")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.repair = Some(server);
+                    cx.notify();
+                })));
+        } else if !up {
             let words = match remote.down.as_deref() {
                 Some("connecting") | None => "Connecting…".to_owned(),
                 Some(reason) if reason.contains("older") || reason.contains("newer") => reason.to_owned(),
@@ -51,9 +58,12 @@ impl Phone {
             };
             head = head.child(div().text_size(px(racks::size::CAPTION)).text_color(rgb(racks::TEXT_TERTIARY)).truncate().child(words));
         }
+        use wheel_gpui_core::pane_menu::Entry;
         let entries = vec![
-            wheel_gpui_core::pane_menu::Entry::action("new-session", "New Session", "plus").enabled(up),
-            wheel_gpui_core::pane_menu::Entry::action("add-host", "Add Remote Host…", "plus"),
+            Entry::action("new-session", "New Session", "plus").enabled(up),
+            Entry::action("settings", "Settings", "gearshape"),
+            Entry::action("add-host", "Add Remote Host…", "plus"),
+            Entry::group(vec![Entry::action("forget", "Forget Server", "xmark").destructive()]),
         ];
         head = head.child(div().flex_1()).child(self.native_menu(&format!("host:{server}:-"), "Host", entries, true, (HIT, HIT)).child(self.symbol("ellipsis", 17., racks::TEXT_SECONDARY)));
         col = col.child(head);
@@ -223,7 +233,10 @@ impl Phone {
             eye = eye.child(div().absolute().right(px(4.)).top(px(4.)).w(px(10.)).h(px(10.)).rounded_full().bg(rgb(racks::NEEDS_YOU)));
         }
         let mut bar = div().absolute().left_0().right_0().bottom(bottom + px(8.)).px(px(LIST_SIDE + 4.)).flex().flex_row().items_center().gap(px(GAP_LARGE))
-            .child(round("settings", self.symbol("gearshape", 20., racks::TEXT_PRIMARY)));
+            .child(round("settings", self.symbol("gearshape", 20., racks::TEXT_PRIMARY)).tooltip(wheel_plugin_view::tooltip::tip("Settings")).on_click(cx.listener(|this, _, _, cx| {
+                this.open_gear(None, cx);
+                cx.notify();
+            })));
         match &self.search {
             Some(field) => {
                 bar = bar.child(div().flex_1().h(px(BOTTOM_BUTTON)).px(px(12.)).rounded_full().bg(rgb(racks::SURFACE_BAR)).border(px(1.)).border_color(rgb(racks::LINE_HAIRLINE)).flex().flex_row().items_center().gap(px(6.))

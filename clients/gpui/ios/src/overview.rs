@@ -226,7 +226,7 @@ impl Phone {
 
     /// The server's name (a menu of servers), the space's name, and a dot per space.
     fn overview_footer(&self, server: usize, space: &str, bottom: f32) -> gpui::Div {
-        let servers: Vec<Entry> = self.remotes.iter().enumerate().map(|(i, r)| Entry::action(&i.to_string(), r.name(), r.icon()).checked(i == server)).collect();
+        let servers: Vec<Entry> = self.order.iter().map(|&i| (i, &self.remotes[i])).map(|(i, r)| Entry::action(&i.to_string(), r.name(), r.icon()).checked(i == server)).collect();
         let name = self.remotes[server].name().to_owned();
         let picker = self
             .native_menu(&format!("server:{server}:{space}"), "Servers", servers, true, (1., 1.))

@@ -85,8 +85,11 @@ impl Phone {
             "rename-space" if picked.id == "rename" => self.space_op(server, &pane, "rename", picked.text.as_deref()),
             "close-space" if picked.id == "close" => self.space_op(server, &pane, "close", None),
             "files" => self.files_picked(server, &pane, &picked.id, window, cx),
+            "gearset" | "forget" => self.gear_picked(kind, server, &pane, &picked.id),
             "host" => match picked.id.as_str() {
                 "add-host" => self.open_pairing(true, window, cx),
+                "settings" => self.open_gear(Some(server), cx),
+                "forget" => self.ask_forget(server),
                 "new-session" => native::alert(&format!("new-session:{server}:-"), "New session", "", false, Some(native::Field { placeholder: "Name", text: "", url: false }), &[
                     AlertButton { id: "create", title: "Create", style: 0 },
                     AlertButton { id: "cancel", title: "Cancel", style: 1 },
@@ -261,7 +264,15 @@ impl Phone {
     /// adds what it draws. Off (`on` false, or under a sheet), a tap reaches no menu.
     pub(crate) fn native_menu(&self, key: &str, label: &str, entries: Vec<Entry>, on: bool, size: (f32, f32)) -> gpui::Div {
         // A sheet over the screen covers the element; its button stays off so no tap reaches it.
-        let live = on && self.sheet.is_none();
+        Self::menu_el(key, label, entries, on && self.sheet.is_none(), size)
+    }
+
+    /// `native_menu` for an element drawn in the open sheet, which nothing covers.
+    pub(crate) fn sheet_menu(&self, key: &str, label: &str, entries: Vec<Entry>, size: (f32, f32)) -> gpui::Div {
+        Self::menu_el(key, label, entries, true, size)
+    }
+
+    fn menu_el(key: &str, label: &str, entries: Vec<Entry>, live: bool, size: (f32, f32)) -> gpui::Div {
         if live {
             native::set_menu(key, label, entries);
         }
