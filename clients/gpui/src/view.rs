@@ -1004,6 +1004,8 @@ impl Client {
                     self.placed.clear();
                     self.attached.clear();
                     self.transcripts.clear();
+                    // Each column holds lines laid out from its transcript's rows, so it goes with it.
+                    self.columns.clear();
                     // The layout we hold is the old daemon's: its terminal ids mean nothing to the
                     // new one. Nothing opens until the layout that follows this event arrives.
                     self.spaces.clear();
