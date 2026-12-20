@@ -42,7 +42,9 @@ use std::{
         mpsc,
     },
 };
-use wheel_gpui_core::native::{BrowserEvent, Embedded, Frame as HostFrame, Relay};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo};
+use wheel_gpui_core::native::{BrowserEvent, Embedded, Frame as HostFrame, Pixels, Relay};
 
 /// What a stream's reader counts, read on the main thread for the check's state.
 #[derive(Default)]
@@ -60,7 +62,7 @@ unsafe impl Send for Renderer {}
 unsafe impl Sync for Renderer {}
 
 /// The last frame decoded, kept for the check's picture of the stream.
-struct Picture(objc2_core_foundation::CFRetained<objc2_core_video::CVImageBuffer>);
+pub(super) struct Picture(pub(super) objc2_core_foundation::CFRetained<objc2_core_video::CVImageBuffer>);
 // SAFETY: a CVPixelBuffer is a reference-counted CF object, read here only after decoding wrote it.
 unsafe impl Send for Picture {}
 
@@ -753,20 +755,46 @@ impl StreamEmbed {
         self.view.ivars().fills.get()
     }
 
-    /// The stream's picture as a PNG in the video's pixels: the frame the layer shows, else the last one decoded.
-    pub fn png(&self) -> Option<Vec<u8>> {
+    /// The frame the layer shows, else the last one decoded.
+    pub(super) fn frame(&self) -> Option<Picture> {
         // SAFETY: the display layer's own renderer, on the main thread; a decoded frame is never written again.
-        let image = match unsafe { self.view.display().sampleBufferRenderer().copyDisplayedPixelBuffer() } {
-            Some(buffer) => unsafe { CIImage::imageWithCVPixelBuffer(&buffer) },
-            None => {
-                let link = self.link.borrow();
-                let last = link.as_ref()?.shared.last.lock().unwrap();
-                unsafe { CIImage::imageWithCVImageBuffer(&last.as_ref()?.0) }
-            }
-        };
-        let rep = NSBitmapImageRep::initWithCIImage(NSBitmapImageRep::alloc(), &image);
-        let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+        match unsafe { self.view.display().sampleBufferRenderer().copyDisplayedPixelBuffer() } {
+            Some(buffer) => Some(Picture::owned(buffer)),
+            None => Some(Picture(self.link.borrow().as_ref()?.shared.last.lock().unwrap().as_ref()?.0.clone())),
+        }
+    }
+
+    /// `frame` as a PNG in the video's pixels.
+    pub fn png(&self) -> Option<Vec<u8>> {
+        let data = unsafe { self.frame()?.bitmap().representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
         Some(data.to_vec())
+    }
+}
+
+impl Picture {
+    /// A buffer an Objective-C call handed over, owned.
+    pub(super) fn owned(buffer: Retained<objc2_core_video::CVImageBuffer>) -> Self {
+        // SAFETY: a CF object's retain is the one `Retained` holds, taken over here.
+        Picture(unsafe { objc2_core_foundation::CFRetained::from_raw(std::ptr::NonNull::new_unchecked(Retained::into_raw(buffer))) })
+    }
+
+    fn bitmap(&self) -> Retained<NSBitmapImageRep> {
+        // SAFETY: a decoded frame is never written again.
+        let image = unsafe { CIImage::imageWithCVImageBuffer(&self.0) };
+        NSBitmapImageRep::initWithCIImage(NSBitmapImageRep::alloc(), &image)
+    }
+
+    /// The frame's pixels; safe off the main thread.
+    pub(super) fn pixels(self) -> Option<Pixels> {
+        let image = self.bitmap().CGImage()?;
+        let (width, height) = (CGImage::width(Some(&image)), CGImage::height(Some(&image)));
+        let mut rgba = vec![0u8; width * height * 4];
+        let space = CGColorSpace::new_device_rgb();
+        // SAFETY: the buffer is `height` rows of `width * 4` bytes and outlives the context.
+        let context = unsafe { CGBitmapContextCreate(rgba.as_mut_ptr().cast(), width, height, 8, width * 4, space.as_deref(), CGImageAlphaInfo::PremultipliedLast.0) }?;
+        CGContext::draw_image(Some(&context), CGRect::new(CGPoint::ZERO, CGSize::new(width as f64, height as f64)), Some(&image));
+        drop(context);
+        Some(Pixels { width: width as u32, height: height as u32, rgba })
     }
 }
 
