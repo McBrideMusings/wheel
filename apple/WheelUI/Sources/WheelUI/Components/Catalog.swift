@@ -69,7 +69,7 @@ struct PaneCatalog {
         case "Map": PaneMapView(node: node)
         case "ShareLink": PaneShareLinkView(node: node)
         case "PasteButton": PanePasteButtonView(node: node, tree: tree)
-        default: EmptyView()
+        default: PaneWarningMark(name: typeName)
         }
     }
 }
@@ -88,3 +88,11 @@ struct PaneUnsupportedView: View {
     }
 }
 
+
+/// The red mark an unknown component, icon or modifier name draws, naming it.
+struct PaneWarningMark: View {
+    let name: String
+    var body: some View {
+        Text("⚠︎ \(name)").font(.caption2).foregroundStyle(.red)
+    }
+}

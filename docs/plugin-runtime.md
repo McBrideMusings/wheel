@@ -76,7 +76,7 @@ end
 local function view(state, data)
     return ui.Column{
         ui.Text("Count " .. state.count),
-        ui.Button{ label = "Add", action = { type = "inc" } },
+        ui.Button{ child = ui.Text("Add"), action = { type = "inc" } },
     }
 end
 return { init = init, update = update, view = view }
@@ -119,7 +119,7 @@ end
 local function view(state)
     return ui.Column{
         ui.Text{ text = ui.computed(function() return "Count " .. state.count:get() end) },
-        ui.Button{ label = "Add", action = { type = "inc" } },
+        ui.Button{ child = ui.Text("Add"), action = { type = "inc" } },
         ui.Column{ ui.each(state.order, nil, function(item, key) return ui.TextField{ label = key } end) },
     }
 end
@@ -214,6 +214,8 @@ The modifiers `foregroundStyle`, `background`, `tint` and an `overlay`'s `stroke
 
 
 `Slider{label?, value, min, max, step?, on_change?, onEditingChanged?}`: `step` snaps every value the thumb takes to `min` plus a whole number of steps. `on_change` is raised on every movement; `onEditingChanged = <table>` is raised with `editing = true` and the value when a press lands and with `editing = false` and the value the thumb stopped at when it ends, once each per drag. An empty or absent `label` takes no room. The modifier `controlSize = "mini" | "small" | "regular"` sizes the track and thumb (and every other control inside the view, as SwiftUI's `controlSize`); the iPhone draws it as UIKit's sliders allow.
+
+A component name no client draws, and an `Icon` name neither the client's icon table nor the platform's symbols know, draw a red `⚠︎ <name>` mark, as an unknown modifier does. On the Mac the table maps SF Symbol names to Lucide icons (`clients/gpui/core/src/icons.rs`), including `backward.end.fill`, `forward.end.fill`, `backward.frame`, `forward.frame`, `arrow.uturn.backward`, `arrow.uturn.forward`, `arrow.down.to.line`, `eye.slash`, `speaker.wave.2`, `speaker.slash`, `slider.horizontal.3` and `scissors`; the iPhone draws SF Symbols.
 
 The modifier `offset = {x, y}` moves a view from where layout put it, as SwiftUI's `offset`. `gesture`, `simultaneousGesture` and `highPriorityGesture` each take one gesture as SwiftUI's modifiers do, `{<Gesture> = {...}}`, and each closure is an action table raised to `update` with the gesture's value merged in. `DragGesture = {minimumDistance?, onChanged?, onEnded?}` raises both closures with `location`, `startLocation`, `translation` (`width`, `height`) and `velocity` (points per second); `translation` and `velocity` do not change when the script moves the view under the pointer, so adding the translation to the view's `offset` follows the pointer without shaking. `location` and `startLocation` are in the view's own points on the Mac and in window points on the iPhone. It moves nothing, so the script adds the translation to the view's `offset`. `LongPressGesture = {minimumDuration?, maximumDistance?, onEnded}` raises `onEnded` once the press has been held. `MagnifyGesture = {onChanged?, onEnded?}` raises `magnification` (the scale since the pinch began, 1 at the start) and `startLocation` (`x`, `y`), from a trackpad pinch on the Mac and two fingers on the iPhone; it scales nothing, so the script does. `RotateGesture = {onChanged?, onEnded?}` raises `rotation`, in degrees; the Mac client has no rotation event to hear, so there it never fires. `SpatialTapGesture = {count?, onEnded}` raises `x` and `y`. A control inside the view keeps its own drags (a Slider's thumb) under `gesture`.
 

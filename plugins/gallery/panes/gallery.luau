@@ -206,6 +206,9 @@ local function content_class(data, state)
             { "SF Symbol names draw as their Lucide match; a .fill name whose icon is one closed shape draws filled", icons({ "play.fill", "stop.fill", "xmark", "checkmark.circle.fill", "xmark.circle.fill", "gearshape" }) },
             { "material names draw as their Lucide match too", icons({ "check", "close", "add", "delete", "edit", "home" }) },
             { "laptopcomputer and server.rack draw as Lucide's laptop and server", icons({ "laptopcomputer", "server.rack" }) },
+            { "transport and edit names draw on both clients", icons({ "backward.end.fill", "forward.end.fill", "backward.frame", "forward.frame", "arrow.uturn.backward", "arrow.uturn.forward", "arrow.down.to.line", "eye.slash", "speaker.wave.2", "speaker.slash", "slider.horizontal.3", "scissors" }) },
+            { "a name no client knows draws the red warning mark naming it", icons({ "no.such.icon" }) },
+            { "a component no client knows draws the same mark", put("Nope", nil, {}) },
             { "an SF Symbol with no Lucide match draws as the platform's symbol: on the Mac and the phone; nothing on Linux", icons({ "figure.walk", "tortoise" }) },
         } },
         { "Image, Video, AudioPlayer", "Image, VideoPlayer", {

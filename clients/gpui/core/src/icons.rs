@@ -25,6 +25,18 @@ const ALIASES: &[(&str, &str, bool)] = &[
     ("stop.circle.fill", "circle-stop", false),
     ("circle.fill", "circle", true),
     ("backward.fill", "rewind", true),
+    ("backward.end.fill", "skip-back", true),
+    ("forward.end.fill", "skip-forward", true),
+    ("backward.frame", "step-back", false),
+    ("forward.frame", "step-forward", false),
+    ("arrow.uturn.backward", "undo-2", false),
+    ("arrow.uturn.forward", "redo-2", false),
+    ("arrow.down.to.line", "arrow-down-to-line", false),
+    ("eye.slash", "eye-off", false),
+    ("speaker.wave.2", "volume-2", false),
+    ("speaker.slash", "volume-x", false),
+    ("slider.horizontal.3", "sliders-horizontal", false),
+    ("scissors", "scissors", false),
     ("forward.fill", "fast-forward", true),
     ("play.circle", "circle-play", false),
     ("pause.circle", "circle-pause", false),
@@ -181,6 +193,9 @@ mod tests {
         assert_eq!(resolve("play.fill"), Some(("play", true)));
         assert_eq!(resolve("git-branch"), Some(("git-branch", false)));
         assert_eq!(resolve("no.such.symbol"), None);
+        for name in ["backward.end.fill", "forward.end.fill", "backward.frame", "forward.frame", "arrow.uturn.backward", "arrow.uturn.forward", "arrow.down.to.line", "eye.slash", "speaker.wave.2", "speaker.slash", "slider.horizontal.3", "scissors"] {
+            assert!(svg(name, 14., 0xffffff).is_some(), "{name}");
+        }
     }
 
     #[test]
