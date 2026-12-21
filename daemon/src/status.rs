@@ -52,7 +52,7 @@ pub(crate) fn pane_status(
     state: Option<&AgentState>,
     waiting: u32,
     background: u32,
-    note: Option<String>,
+    note: Option<crate::agent::Note>,
 ) -> Option<PaneStatus> {
     if waiting > 0 {
         return Some(PaneStatus::NeedsYou {
@@ -65,12 +65,15 @@ pub(crate) fn pane_status(
         AgentState::Failed { message } | AgentState::GaveUp { message, .. } => PaneStatus::Stopped {
             reason: message.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned),
         },
-        AgentState::Busy { .. } | AgentState::Starting | AgentState::Switching => {
-            PaneStatus::Working { progress: None, note }
-        }
-        AgentState::Ready if background > 0 => PaneStatus::Working { progress: None, note },
+        AgentState::Busy { .. } | AgentState::Starting | AgentState::Switching => working(note),
+        AgentState::Ready if background > 0 => working(note),
         AgentState::Ready | AgentState::Unknown(_) => PaneStatus::Idle,
     })
+}
+
+fn working(note: Option<crate::agent::Note>) -> PaneStatus {
+    let (note, phase) = note.map_or((None, None), |(words, phase)| (Some(words), phase.map(str::to_owned)));
+    PaneStatus::Working { progress: None, note, phase }
 }
 
 impl AppState {
@@ -114,7 +117,7 @@ impl AppState {
                                 waiting: 1,
                                 reason: reported.reason.clone(),
                             },
-                            ReportedStatus::Working => PaneStatus::Working { progress: None, note: None },
+                            ReportedStatus::Working => PaneStatus::Working { progress: None, note: None, phase: None },
                             ReportedStatus::Idle => PaneStatus::Idle,
                         });
                         let program = self.terms.lock().unwrap().get(term).and_then(|h| h.term.program_status());
@@ -358,7 +361,7 @@ mod tests {
     #[test]
     fn a_ready_agent_with_background_tasks_is_working() {
         assert_eq!(pane_status(Some(&AgentState::Ready), 0, 0, None), Some(PaneStatus::Idle));
-        assert_eq!(pane_status(Some(&AgentState::Ready), 0, 2, None), Some(PaneStatus::Working { progress: None, note: None }));
+        assert_eq!(pane_status(Some(&AgentState::Ready), 0, 2, None), Some(PaneStatus::Working { progress: None, note: None, phase: None }));
     }
 
     #[test]

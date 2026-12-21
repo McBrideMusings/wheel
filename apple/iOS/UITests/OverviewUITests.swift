@@ -25,12 +25,12 @@ final class OverviewUITests: XCTestCase {
 
         // Scrolled back through the conversation, so opening the overview has a place to lose.
         let down = app.buttons["scroll to bottom"]
-        XCTAssertTrue(app.buttons["agent-header"].waitForExistence(timeout: 20), "the chat is shown")
+        XCTAssertTrue(app.pageTitle.waitForExistence(timeout: 20), "the chat is shown")
         app.swipeDown(velocity: .fast)
         XCTAssertTrue(down.waitForExistence(timeout: 5), "the chat is scrolled back")
 
-        let button = app.buttons["overview button"].firstMatch
-        button.tap()
+        app.paneMenu.tap()
+        app.buttons["Overview"].firstMatch.tap()
         let overview = app.buttons["overview close"]
         XCTAssertTrue(overview.waitForExistence(timeout: 5), "the header's button opens the overview")
         let agentRect = app.buttons["overview pane \(agent)"], termRect = app.buttons["overview pane \(term)"]
@@ -44,7 +44,8 @@ final class OverviewUITests: XCTestCase {
         XCTAssertTrue(waitGone(overview), "X closes the overview")
         XCTAssertTrue(down.exists, "the chat keeps its scroll position")
 
-        button.tap()
+        app.paneMenu.tap()
+        app.buttons["Overview"].firstMatch.tap()
         XCTAssertTrue(overview.waitForExistence(timeout: 5), "it opens again")
         app.swipeLeft(velocity: .fast)
         let otherRect = app.buttons["overview pane \(other)"]

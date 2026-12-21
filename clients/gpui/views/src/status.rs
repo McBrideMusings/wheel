@@ -15,14 +15,8 @@ pub fn mix(a: u32, b: u32, by: f32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
-/// The status line: `arc`, then the turn's current work in words, a bright band sweeping across
-/// them in the colour of that kind of work, then how long the step (`since`) and the turn (`turn`)
-/// have run and how many background tasks run. `mark` rides on the words (a client's test hook).
-/// Every frame asks for the next one.
-pub fn live_status(phase: Phase, words: &str, since: Option<f64>, turn: Option<f64>, tasks: Option<String>, arc: AnyElement, mark: AnyElement) -> gpui::Div {
-    let now = now_secs();
-    let tint = phase.tint();
-    let base = mix(racks::TEXT_SECONDARY, tint, 0.55);
+/// `words` one character per box, a bright band sweeping across them over `base`, as the status line draws its words.
+pub fn shimmer_words(words: &str, base: u32, now: f64) -> gpui::Div {
     let secs = (now % 1000.) as f32;
     let chars: Vec<char> = words.chars().collect();
     let n = chars.len();
@@ -31,6 +25,18 @@ pub fn live_status(phase: Phase, words: &str, since: Option<f64>, turn: Option<f
         let lit = shimmer(i, n, secs);
         text = text.child(div().text_color(rgb(mix(base, 0xffffff, lit * 0.8))).child(c.to_string()));
     }
+    text
+}
+
+/// The status line: `arc`, then the turn's current work in words, a bright band sweeping across
+/// them in the colour of that kind of work, then how long the step (`since`) and the turn (`turn`)
+/// have run and how many background tasks run. `mark` rides on the words (a client's test hook).
+/// Every frame asks for the next one.
+pub fn live_status(phase: Phase, words: &str, since: Option<f64>, turn: Option<f64>, tasks: Option<String>, arc: AnyElement, mark: AnyElement) -> gpui::Div {
+    let now = now_secs();
+    let tint = phase.tint();
+    let base = mix(racks::TEXT_SECONDARY, tint, 0.55);
+    let text = shimmer_words(words, base, now);
     let probe = canvas(|_, _, _| (), |_, _, window, _| window.request_animation_frame()).absolute().top_0().left_0().size_full();
     let length = |from: f64| wheel_chat::format_elapsed((now - from).max(0.));
     div()

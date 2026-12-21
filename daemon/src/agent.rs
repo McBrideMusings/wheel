@@ -221,7 +221,7 @@ struct Inner {
     unsent: Option<u64>,
     state: AgentState,
     /// What the agent is doing now, in one line (`working_note`), as the pane status carries it.
-    note: Option<String>,
+    note: Option<Note>,
     /// The controls the running agent offers, as it last named them. Empty until an agent opens;
     /// a new agent process replaces the list wholesale, since the options are the agent's, not the
     /// conversation's.
@@ -1249,7 +1249,7 @@ impl Agent {
     }
 
     /// What the agent is doing now, in one line.
-    pub fn note(&self) -> Option<String> {
+    pub fn note(&self) -> Option<Note> {
         self.inner.lock().unwrap().note.clone()
     }
 
@@ -3181,28 +3181,46 @@ mod tests {
     }
 }
 
+/// A working agent's line: its words, and the kind of work they name (`PaneStatus::Working`'s
+/// `phase`) when they say what it is doing now, none when they are its own reply.
+pub type Note = (String, Option<&'static str>);
+
 /// What the agent is doing in its running turn, in one line: its latest finished reply, else the
 /// call it runs, "Thinking", "Writing the reply" or "Waiting for the model". A reply still
 /// streaming is not read, so the line changes once per step and not once per chunk.
-fn working_note(events: &VecDeque<StampedEvent>) -> Option<String> {
+fn working_note(events: &VecDeque<StampedEvent>) -> Option<Note> {
     let mut turn = events.iter().rev().map(|e| &e.event).take_while(|e| !matches!(e, AgentEvent::TurnStart { .. }));
-    let Some(last) = turn.next() else { return events.back().map(|_| "Waiting for the model".to_owned()) };
+    let Some(last) = turn.next() else { return events.back().map(|_| ("Waiting for the model".to_owned(), Some("model"))) };
     let rest: Vec<&AgentEvent> = turn.collect();
     let reply = rest.iter().find_map(|e| match e {
         AgentEvent::Text { text } => Some(text.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()),
         _ => None,
     });
     let call = || std::iter::once(last).chain(rest.iter().copied()).find_map(|e| match e {
-        AgentEvent::ToolCall { title, .. } => Some(title.clone()),
+        AgentEvent::ToolCall { title, tool_kind, .. } => Some((title.clone(), tool_phase(tool_kind))),
         _ => None,
     });
-    let doing = match last {
-        AgentEvent::Text { .. } => "Writing the reply".to_owned(),
-        AgentEvent::Thought { .. } => "Thinking".to_owned(),
-        AgentEvent::ToolCall { .. } | AgentEvent::ToolUpdate { .. } => call().unwrap_or_else(|| "Working".to_owned()),
-        _ => "Waiting for the model".to_owned(),
+    if let Some(reply) = reply {
+        return Some((reply.chars().take(240).collect(), None));
+    }
+    let (words, phase) = match last {
+        AgentEvent::Text { .. } => ("Writing the reply".to_owned(), "writing"),
+        AgentEvent::Thought { .. } => ("Thinking".to_owned(), "thinking"),
+        AgentEvent::ToolCall { .. } | AgentEvent::ToolUpdate { .. } => call().unwrap_or_else(|| ("Working".to_owned(), "look")),
+        _ => ("Waiting for the model".to_owned(), "model"),
     };
-    Some(reply.unwrap_or(doing).chars().take(240).collect())
+    Some((words.chars().take(240).collect(), Some(phase)))
+}
+
+/// The colour family of a call, as the chat's live line groups them.
+fn tool_phase(tool_kind: &str) -> &'static str {
+    match tool_kind {
+        "execute" => "run",
+        "edit" | "delete" | "move" => "edit",
+        "fetch" | "mcp" => "net",
+        "subagent" | "skill" => "agent",
+        _ => "look",
+    }
 }
 
 #[cfg(test)]
@@ -3217,10 +3235,11 @@ mod note_tests {
     fn a_turn_reads_as_waiting_then_its_call_then_its_finished_reply() {
         let start = AgentEvent::TurnStart { turn: 1 };
         let call = AgentEvent::ToolCall { id: "t".into(), title: "Run cargo test".into(), tool_kind: "execute".into(), status: "pending".into(), content: vec![], detail: None };
-        assert_eq!(working_note(&events(vec![start.clone()])).as_deref(), Some("Waiting for the model"));
-        assert_eq!(working_note(&events(vec![start.clone(), call.clone()])).as_deref(), Some("Run cargo test"));
+        let note = |list: Vec<AgentEvent>| working_note(&events(list)).map(|(words, phase)| (words, phase));
+        assert_eq!(note(vec![start.clone()]), Some(("Waiting for the model".into(), Some("model"))));
+        assert_eq!(note(vec![start.clone(), call.clone()]), Some(("Run cargo test".into(), Some("run"))));
         let text = AgentEvent::Text { text: "Done  with\nthe change.".into() };
-        assert_eq!(working_note(&events(vec![start.clone(), text.clone()])).as_deref(), Some("Writing the reply"));
-        assert_eq!(working_note(&events(vec![start, text, call])).as_deref(), Some("Done with the change."));
+        assert_eq!(note(vec![start.clone(), text.clone()]), Some(("Writing the reply".into(), Some("writing"))));
+        assert_eq!(note(vec![start, text, call]), Some(("Done with the change.".into(), None)));
     }
 }

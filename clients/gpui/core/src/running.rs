@@ -287,6 +287,20 @@ pub enum ToolTone {
 }
 
 impl Phase {
+    /// The phase a wheeld's status names (`PaneStatus::Working`'s `phase`).
+    pub fn from_wire(name: &str) -> Option<Phase> {
+        Some(match name {
+            "model" => Phase::Model,
+            "thinking" => Phase::Thinking,
+            "writing" => Phase::Writing,
+            "run" => Phase::Tool(ToolTone::Run),
+            "look" => Phase::Tool(ToolTone::Look),
+            "edit" => Phase::Tool(ToolTone::Edit),
+            "net" => Phase::Tool(ToolTone::Net),
+            "agent" => Phase::Tool(ToolTone::Agent),
+            _ => return None,
+        })
+    }
     /// The line's colour: one hue per kind of work, so a glance says what the agent is doing.
     pub fn tint(self) -> u32 {
         match self {

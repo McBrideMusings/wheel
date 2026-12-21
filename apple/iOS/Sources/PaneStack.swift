@@ -63,3 +63,10 @@ struct StackPill<More: View>: View {
         .racksControl(Capsule())
     }
 }
+
+extension PhoneModel {
+    /// A page header's second line: the space, the session it is in and the machine it is on.
+    var pageSubtitle: String {
+        [activeSpace?.name, shownSession?.name, serverName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}

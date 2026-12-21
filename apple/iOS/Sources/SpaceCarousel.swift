@@ -221,7 +221,7 @@ struct SpaceCarousel: View {
         } else {
             VStack(spacing: 0) {
                 PageHeader(title: model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id,
-                           subtitle: pageSubtitle,
+                           subtitle: model.pageSubtitle,
                            kind: pane.kind,
                            back: back(from: pane.id)) {
                     StackPill(stack: stack(shown: pane)) {
@@ -291,11 +291,6 @@ struct SpaceCarousel: View {
         .accessibilityIdentifier("new pane")
     }
 
-    /// The header's second line: the space, the session it is in and the machine it is on.
-    private var pageSubtitle: String {
-        [model.activeSpace?.name, model.shownSession?.name, model.serverName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
     /// The panes button for the page showing `pane`: its tile in front, a sliver behind it per other pane.
     private func stack(shown pane: (id: String, kind: PaneKind)) -> PaneStackButton {
         let others = pages.panes.filter { $0.id != pane.id }
@@ -320,7 +315,7 @@ struct SpaceCarousel: View {
                 .overlay(SwipeArea.tint.allowsHitTesting(false))
         } else if case let .agent(agent, harness, _) = pane.kind, let chat = model.chats[agent] {
             AgentPane(model: model, pane: pane.id, agent: agent, harness: harness, chat: chat,
-                      back: back(from: pane.id), switcher: openPanes, settings: page ? { settingsShown = SettingsOpening(route: nil) } : nil,
+                      back: back(from: pane.id), stack: page ? stack(shown: pane) : nil, settings: page ? { settingsShown = SettingsOpening(route: nil) } : nil,
                       overview: page ? { openOverview() } : nil)
                 // Behind the page, so what scrolls sideways on its own fill (a code block) stays untinted.
                 .background(SwipeArea.tint)
@@ -602,17 +597,18 @@ struct PageHeader<Menu: View>: View {
     let title: String
     let subtitle: String
     var kind: PaneKind?
-    let back: () -> Void
+    let back: (() -> Void)?
     @ViewBuilder var menu: () -> Menu
 
     var body: some View {
         HStack(spacing: Racks.Space.gapSmall) {
-            Button(action: back) {
+            Button { back?() } label: {
                 Image(systemName: "chevron.left").font(.system(size: Racks.Chat.backIcon, weight: .semibold))
                     .frame(width: Racks.Chat.headerControl, height: Racks.Chat.headerControl)
                     .racksControl(Circle())
             }
             .buttonStyle(.plain)
+            .disabled(back == nil)
             .accessibilityLabel("Back")
             .accessibilityIdentifier("page back")
             HStack(spacing: Racks.Space.gapSmall) {
