@@ -74,4 +74,12 @@ import WheelKit
         c = canvasFocusCamera(CGRect(x: 990, y: 0, width: 10, height: 20), zoom: 1, bounds: bounds, in: view)
         #expect(c.x == -400)
     }
+
+    @Test func aTouchEventHasNoModifiersAndOneClickOnDown() {
+        let down = CanvasPointerEvent(kind: "down", point: CGPoint(x: 3, y: 4)).fields
+        #expect(down["modifiers"] == .array([]))
+        #expect(down["button"] == .number(0))
+        #expect(down["clicks"] == .number(1))
+        #expect(CanvasPointerEvent(kind: "drag", point: .zero).fields["clicks"] == nil)
+    }
 }

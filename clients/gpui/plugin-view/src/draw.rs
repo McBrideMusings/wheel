@@ -997,6 +997,9 @@ impl<C: PluginClient> Draw<'_, C> {
                     Some("grabActive") => gpui::CursorStyle::ClosedHand,
                     Some("zoomIn") => gpui::CursorStyle::DragCopy,
                     Some("zoomOut") => gpui::CursorStyle::DragLink,
+                    Some("columnResize") => gpui::CursorStyle::ResizeLeftRight,
+                    Some("rowResize") => gpui::CursorStyle::ResizeUpDown,
+                    Some("frameResize") => gpui::CursorStyle::ResizeUpLeftDownRight,
                     _ => return Err(el),
                 };
                 wrap().id(el_id(self.pane, &n.id, &format!("ptr{i}"))).cursor(style).child(el).into_any_element()

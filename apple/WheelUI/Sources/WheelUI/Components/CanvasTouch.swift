@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import WheelKit
 
 /// One pointer event a drawn Canvas raises: `kind` is `move`, `down`, `drag`, `up`, `wheel` or `magnify`.
 struct CanvasPointerEvent: Equatable {
@@ -13,6 +14,18 @@ struct CanvasPointerEvent: Equatable {
     var phase: String?
     /// An `up` whose press was taken away (a second finger landed, the system cancelled the touch, the Canvas left the page).
     var cancelled = false
+
+    /// What the script's `update` gets: the place and movement, `button` 0 (a finger is the left button), `modifiers` empty (a finger holds no key),
+    /// and on a `down` `clicks` 1 (the touch machine reports no double tap).
+    var fields: [String: JSONValue] {
+        var f: [String: JSONValue] = ["kind": .string(kind), "x": .number(point.x), "y": .number(point.y), "button": .number(0),
+                                      "dx": .number(dx), "dy": .number(dy), "modifiers": .array([])]
+        if kind == "down" { f["clicks"] = .number(1) }
+        if let magnification { f["magnification"] = .number(magnification) }
+        if let phase { f["phase"] = .string(phase) }
+        if cancelled { f["cancelled"] = .bool(true) }
+        return f
+    }
 }
 
 /// Turns the fingers on a drawn Canvas into its pointer events. One finger is a press: `down`, `drag`, `up`. A second

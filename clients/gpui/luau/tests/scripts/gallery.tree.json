@@ -43552,6 +43552,198 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : "pointerStyle"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "columnResize, rowResize, frameResize: the resize cursors (macOS)"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "action" : {
+                                      "type" : "act"
+                                    },
+                                    "child" : {
+                                      "component" : "Text",
+                                      "text" : "Resize cursor"
+                                    },
+                                    "component" : "Button",
+                                    "modifiers" : [
+                                      {
+                                        "pointerStyle" : "columnResize"
+                                      }
+                                    ],
+                                    "variant" : "borderless"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "pointerStyle"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "columnResize, rowResize, frameResize: the resize cursors (macOS)"
+                              },
+                              {
+                                "action" : {
+                                  "type" : "act"
+                                },
+                                "child" : {
+                                  "component" : "Text",
+                                  "text" : "Resize cursor"
+                                },
+                                "component" : "Button",
+                                "modifiers" : [
+                                  {
+                                    "pointerStyle" : "columnResize"
+                                  }
+                                ],
+                                "variant" : "borderless"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "safeAreaInset, ignoresSafeArea"
                                   }
                                 ],
@@ -44919,7 +45111,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "commands: a Canvas 2D command list a pane script records (paths, curves, arc, rect, roundRect, styles, globalAlpha, save\/restore, translate, scale, rotate, fillText, drawImage); no camera, controls, background or border, `height` points tall, as wide as it is offered; reports its size as canvas-size:<canvasKey>; pointerAction raises {kind, x, y, button, dx, dy}"
+                                    "text" : "commands: a Canvas 2D command list a pane script records (paths, curves, arc, rect, roundRect, styles, globalAlpha, save\/restore, translate, scale, rotate, fillText, drawImage); no camera, controls, background or border, `height` points tall, as wide as it is offered; reports its size as canvas-size:<canvasKey>; pointerAction raises {kind, x, y, button, modifiers, clicks (on down), dx, dy}"
                                   }
                                 ],
                                 "component" : "Column",
@@ -45405,7 +45597,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "commands: a Canvas 2D command list a pane script records (paths, curves, arc, rect, roundRect, styles, globalAlpha, save\/restore, translate, scale, rotate, fillText, drawImage); no camera, controls, background or border, `height` points tall, as wide as it is offered; reports its size as canvas-size:<canvasKey>; pointerAction raises {kind, x, y, button, dx, dy}"
+                                "text" : "commands: a Canvas 2D command list a pane script records (paths, curves, arc, rect, roundRect, styles, globalAlpha, save\/restore, translate, scale, rotate, fillText, drawImage); no camera, controls, background or border, `height` points tall, as wide as it is offered; reports its size as canvas-size:<canvasKey>; pointerAction raises {kind, x, y, button, modifiers, clicks (on down), dx, dy}"
                               },
                               {
                                 "canvasKey" : "gallery",
@@ -45933,7 +46125,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up|wheel|magnify, x, y, button, dx, dy} merged into msg, with magnification (the scale since the pinch began) and phase (began|changed|ended) on a magnify, and cancelled = true on an up whose press a second finger or the system took away; hover the box, click or tap to open it, drag or scroll to pan (two fingers on the phone), pinch to scale. On the phone a touch that starts on the Canvas never scrolls the page or changes pane"
+                                    "text" : "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up|wheel|magnify, x, y, button (0 left, 1 right, 2 middle), modifiers (command, shift, option, control held), clicks (on down), dx, dy} merged into msg, with magnification (the scale since the pinch began) and phase (began|changed|ended) on a magnify, and cancelled = true on an up whose press a second finger or the system took away; hover the box, click or tap to open it, drag or scroll to pan (two fingers on the phone), pinch to scale. On the phone a touch that starts on the Canvas never scrolls the page or changes pane"
                                   }
                                 ],
                                 "component" : "Column",
@@ -46025,6 +46217,12 @@
                                         "box",
                                         52,
                                         66
+                                      ],
+                                      [
+                                        "fillText",
+                                        "press the box with a button or a key held",
+                                        52,
+                                        86
                                       ]
                                     ],
                                     "component" : "Canvas",
@@ -46080,7 +46278,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up|wheel|magnify, x, y, button, dx, dy} merged into msg, with magnification (the scale since the pinch began) and phase (began|changed|ended) on a magnify, and cancelled = true on an up whose press a second finger or the system took away; hover the box, click or tap to open it, drag or scroll to pan (two fingers on the phone), pinch to scale. On the phone a touch that starts on the Canvas never scrolls the page or changes pane"
+                                "text" : "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up|wheel|magnify, x, y, button (0 left, 1 right, 2 middle), modifiers (command, shift, option, control held), clicks (on down), dx, dy} merged into msg, with magnification (the scale since the pinch began) and phase (began|changed|ended) on a magnify, and cancelled = true on an up whose press a second finger or the system took away; hover the box, click or tap to open it, drag or scroll to pan (two fingers on the phone), pinch to scale. On the phone a touch that starts on the Canvas never scrolls the page or changes pane"
                               },
                               {
                                 "canvasKey" : "pointer",
@@ -46152,6 +46350,12 @@
                                     "box",
                                     52,
                                     66
+                                  ],
+                                  [
+                                    "fillText",
+                                    "press the box with a button or a key held",
+                                    52,
+                                    86
                                   ]
                                 ],
                                 "component" : "Canvas",

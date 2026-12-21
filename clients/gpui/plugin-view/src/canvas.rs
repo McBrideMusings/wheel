@@ -226,7 +226,11 @@ pub struct CanvasView {
     pressed: bool,
     last: Option<(f32, f32)>,
     /// A move or drag step waiting for the next frame: kind, x, y, dx, dy.
-    pending: Option<(String, f32, f32, f32, f32)>,
+    pending: Option<(String, f32, f32, f32, f32, Json)>,
+    /// The button, modifiers and click count of the mouse event being sent; a queued move keeps the ones it had.
+    extra: Json,
+    /// The button held down, 0 left, 1 right, 2 middle.
+    held: u8,
     armed: bool,
     /// The scale of a pinch that began over the stage, 1 at its start.
     pinch: Option<f32>,
@@ -295,6 +299,34 @@ fn raise<C: PluginClient>(client: &gpui::WeakEntity<C>, pane: &str, id: &str, ke
         this.plugin_raise(&pane, &id, &key, &context, cx);
         cx.notify();
     }).ok();
+}
+
+/// A Canvas pointer event: the kind, the place, the movement, and the button, click count and modifiers `extra` holds.
+fn pointer_event(kind: &str, x: f32, y: f32, dx: f32, dy: f32, extra: &Json) -> Json {
+    let mut e = json!({"kind": kind, "x": x, "y": y, "button": 0, "dx": dx, "dy": dy});
+    if let (Some(into), Some(from)) = (e.as_object_mut(), extra.as_object()) {
+        into.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    e
+}
+
+fn button_number(b: gpui::MouseButton) -> Option<u8> {
+    match b {
+        gpui::MouseButton::Left => Some(0),
+        gpui::MouseButton::Right => Some(1),
+        gpui::MouseButton::Middle => Some(2),
+        _ => None,
+    }
+}
+
+/// The fields a pointer event adds: `button`, `modifiers` (command, shift, option, control held) and, on a press, `clicks`.
+fn mouse_extra(button: u8, clicks: usize, m: &gpui::Modifiers) -> Json {
+    let held: Vec<&str> = [(m.platform, "command"), (m.shift, "shift"), (m.alt, "option"), (m.control, "control")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n).collect();
+    let mut e = json!({"button": button, "modifiers": held});
+    if clicks > 0 {
+        e["clicks"] = json!(clicks);
+    }
+    e
 }
 
 fn local(e: Point<Pixels>, b: Bounds<Pixels>) -> (f32, f32) {
@@ -375,29 +407,30 @@ impl<C: PluginClient> Draw<'_, C> {
                 let send: Sender = {
                     let (state, client, pane, id, pointer) = (state.clone(), client.clone(), pane.clone(), id.clone(), pointer.clone());
                     Rc::new(move |kind, p, dx, dy, _window, cx| {
-                        let deliver = |k: &str, x: f32, y: f32, dx: f32, dy: f32, cx: &mut App| {
-                            raise(&client, &pane, &id, &pointer, json!({"kind": k, "x": x, "y": y, "button": 0, "dx": dx, "dy": dy}), cx);
+                        let deliver = |k: &str, x: f32, y: f32, dx: f32, dy: f32, extra: &Json, cx: &mut App| {
+                            raise(&client, &pane, &id, &pointer, pointer_event(k, x, y, dx, dy, extra), cx);
                         };
                         let mut s = state.borrow_mut();
+                        let extra = s.extra.clone();
                         if kind != "move" && kind != "drag" {
                             let waiting = s.pending.take();
                             drop(s);
-                            if let Some((k, x, y, dx, dy)) = waiting {
-                                deliver(&k, x, y, dx, dy, cx);
+                            if let Some((k, x, y, dx, dy, e)) = waiting {
+                                deliver(&k, x, y, dx, dy, &e, cx);
                             }
-                            deliver(kind, p.0, p.1, dx, dy, cx);
+                            deliver(kind, p.0, p.1, dx, dy, &extra, cx);
                             return;
                         }
                         let merged = match s.pending.take() {
-                            Some((k, _, _, wx, wy)) if k == kind => Some((kind.to_owned(), p.0, p.1, wx + dx, wy + dy)),
+                            Some((k, _, _, wx, wy, _)) if k == kind => Some((kind.to_owned(), p.0, p.1, wx + dx, wy + dy, extra.clone())),
                             Some(other) => {
-                                s.pending = Some((kind.to_owned(), p.0, p.1, dx, dy));
+                                s.pending = Some((kind.to_owned(), p.0, p.1, dx, dy, extra.clone()));
                                 drop(s);
-                                deliver(&other.0, other.1, other.2, other.3, other.4, cx);
+                                deliver(&other.0, other.1, other.2, other.3, other.4, &other.5, cx);
                                 s = state.borrow_mut();
                                 None
                             }
-                            None => Some((kind.to_owned(), p.0, p.1, dx, dy)),
+                            None => Some((kind.to_owned(), p.0, p.1, dx, dy, extra.clone())),
                         };
                         if let Some(m) = merged {
                             s.pending = Some(m);
@@ -412,8 +445,8 @@ impl<C: PluginClient> Draw<'_, C> {
                                     s.armed = false;
                                     s.pending.take()
                                 };
-                                if let Some((k, x, y, dx, dy)) = waiting {
-                                    cx.update(|cx| raise(&client, &pane, &id, &pointer, json!({"kind": k, "x": x, "y": y, "button": 0, "dx": dx, "dy": dy}), cx));
+                                if let Some((k, x, y, dx, dy, e)) = waiting {
+                                    cx.update(|cx| raise(&client, &pane, &id, &pointer, pointer_event(&k, x, y, dx, dy, &e), cx));
                                 }
                             }).detach();
                         }
@@ -422,14 +455,17 @@ impl<C: PluginClient> Draw<'_, C> {
                 {
                     let (state, send, hitbox) = (state.clone(), send.clone(), hitbox.clone());
                     window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Bubble || e.button != gpui::MouseButton::Left || !hitbox.is_hovered(window) {
+                        let Some(button) = button_number(e.button) else { return };
+                        if phase != DispatchPhase::Bubble || state.borrow().pressed || !hitbox.is_hovered(window) {
                             return;
                         }
                         let p = local(e.position, bounds);
                         {
                             let mut s = state.borrow_mut();
                             s.pressed = true;
+                            s.held = button;
                             s.last = Some(p);
+                            s.extra = mouse_extra(button, e.click_count, &e.modifiers);
                         }
                         send("down", p, 0., 0., window, cx);
                     });
@@ -442,6 +478,11 @@ impl<C: PluginClient> Draw<'_, C> {
                         }
                         let p = local(e.position, bounds);
                         let (pressed, last) = { let s = state.borrow(); (s.pressed, s.last) };
+                        {
+                            let mut s = state.borrow_mut();
+                            let held = if pressed { s.held } else { 0 };
+                            s.extra = mouse_extra(held, 0, &e.modifiers);
+                        }
                         if pressed {
                             let from = last.unwrap_or(p);
                             if p != from {
@@ -456,13 +497,14 @@ impl<C: PluginClient> Draw<'_, C> {
                 {
                     let (state, send) = (state.clone(), send.clone());
                     window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Bubble || e.button != gpui::MouseButton::Left || !state.borrow().pressed {
+                        if phase != DispatchPhase::Bubble || button_number(e.button) != Some(state.borrow().held) || !state.borrow().pressed {
                             return;
                         }
                         {
                             let mut s = state.borrow_mut();
                             s.pressed = false;
                             s.last = None;
+                            s.extra = mouse_extra(s.held, e.click_count, &e.modifiers);
                         }
                         send("up", local(e.position, bounds), 0., 0., window, cx);
                     });
@@ -493,8 +535,8 @@ impl<C: PluginClient> Draw<'_, C> {
                         s.pinch = if ended { None } else { Some(now) };
                         (s.pending.take(), now)
                     };
-                    if let Some((k, x, y, dx, dy)) = waiting {
-                        raise(&client, &pane, &id, &pointer, json!({"kind": k, "x": x, "y": y, "button": 0, "dx": dx, "dy": dy}), cx);
+                    if let Some((k, x, y, dx, dy, e)) = waiting {
+                        raise(&client, &pane, &id, &pointer, pointer_event(&k, x, y, dx, dy, &e), cx);
                     }
                     let (x, y) = local(e.position, bounds);
                     let step = if started { "began" } else if ended { "ended" } else { "changed" };
@@ -960,5 +1002,22 @@ mod tests {
         area.extend((0..600).map(|i| json!(["lineTo", i, i * 37 % 90])));
         area.push(json!(["lineTo", 600, 100]));
         assert_eq!(swept(area), Orientation::Horizontal);
+    }
+}
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::*;
+
+    #[test]
+    fn an_event_carries_button_clicks_and_modifiers() {
+        let m = gpui::Modifiers { shift: true, platform: true, ..Default::default() };
+        let e = pointer_event("down", 3., 4., 0., 0., &mouse_extra(1, 2, &m));
+        assert_eq!(e["button"], 1);
+        assert_eq!(e["clicks"], 2);
+        assert_eq!(e["modifiers"], json!(["command", "shift"]));
+        let plain = pointer_event("move", 1., 2., 0., 0., &mouse_extra(0, 0, &gpui::Modifiers::default()));
+        assert_eq!(plain["modifiers"], json!([]));
+        assert!(plain.get("clicks").is_none());
     }
 }
