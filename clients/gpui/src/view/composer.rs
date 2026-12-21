@@ -289,7 +289,7 @@ impl Client {
             "down" | "up" => picker.step(rows.len(), k.key == "down"),
             "escape" => picker.dismiss(&draft),
             "tab" | "enter" if k.key == "tab" || (!k.modifiers.shift && picker.chosen()) => {
-                self.set_draft(&agent, composer::accepted(prefix, &rows[at]));
+                self.set_draft(&agent, composer::accepted(&draft, prefix, &rows[at]));
             }
             _ => return false,
         }
@@ -301,7 +301,8 @@ impl Client {
         let (rows, _, prefix) = self.command_matches(agent, harness);
         if let (Some(command), Some(prefix)) = (rows.iter().find(|c| c.name == name), prefix) {
             self.press(format!("command {name}"));
-            self.set_draft(agent, composer::accepted(prefix, command));
+            let draft = self.drafts.get(agent).cloned().unwrap_or_default();
+            self.set_draft(agent, composer::accepted(&draft, prefix, command));
         }
     }
 
