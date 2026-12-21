@@ -53,17 +53,50 @@ pub struct Paint {
     pub corner: f32,
 }
 
-/// The most characters a frame may draw for the first time. The text system rasterizes a glyph
-/// on the main thread the first time any frame draws it (about 0.4 ms each), so a screen of
-/// hundreds of new glyphs (CJK text, emoji, box drawing) drew in one frame of 100-500 ms; a
-/// terminal draws the rest in the next frames instead.
+/// The most never-drawn non-ASCII characters a frame draws, give or take one segment: the first
+/// segment with new characters always draws whole, so a frame makes progress, and may hold more.
+/// The text system rasterizes a glyph on the main thread the first time its window draws it
+/// (about 0.4 ms each), so a screen of hundreds of new glyphs (CJK text, emoji, box drawing) drew
+/// in one frame of 100-500 ms; a terminal draws the rest in the next frames. ASCII is never held
+/// back: a screen of it has about 90 distinct characters, and a deferred segment leaves blank cells.
 pub const NEW_GLYPHS_PER_FRAME: usize = 32;
 
-/// The characters this window's text system has drawn in a face, which it keeps rasterized.
+/// A face as the set below keys it: the family interned, the size's bits, bold, italic.
+type Face = (u32, u32, bool, bool);
+
+/// The non-ASCII characters each window has drawn at each scale factor, per face. GPUI's glyph
+/// atlas belongs to a window's renderer, so a second window, or this one on a display with
+/// another scale factor, starts with none.
 #[derive(Default)]
-struct Drawn(std::collections::HashSet<(String, u32, bool, bool, char)>);
+struct Drawn {
+    families: std::collections::HashMap<String, u32>,
+    windows: std::collections::HashMap<(gpui::WindowId, u32), std::collections::HashSet<(Face, char)>>,
+    /// Set while a one-shot render (a saved snapshot) draws: nothing is deferred then.
+    everything: bool,
+}
 
 impl Global for Drawn {}
+
+/// Makes every terminal draw all its text in the next frame it draws, whatever it has not drawn
+/// before: a one-shot render to an image draws one frame and no follow-up comes.
+pub fn draw_everything(cx: &mut App, on: bool) {
+    cx.default_global::<Drawn>().everything = on;
+}
+
+/// The characters of `text` that `drawn` has not, once each. ASCII never counts, and a text
+/// with none allocates nothing.
+fn fresh_chars(drawn: &std::collections::HashSet<(Face, char)>, face: Face, text: &str) -> Vec<char> {
+    let mut fresh = Vec::new();
+    if text.is_ascii() {
+        return fresh;
+    }
+    for c in text.chars() {
+        if !c.is_ascii() && !c.is_whitespace() && !drawn.contains(&(face, c)) && !fresh.contains(&c) {
+            fresh.push(c);
+        }
+    }
+    fresh
+}
 
 /// What one frame has drawn for the first time so far, against `NEW_GLYPHS_PER_FRAME`.
 #[derive(Default)]
@@ -114,6 +147,14 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
     };
     let mut budget = Budget::default();
     let mut deferred = false;
+    let id = window.window_handle().window_id();
+    let scale = window.scale_factor().to_bits();
+    let (everything, family_id, mut drawn) = {
+        let d = cx.default_global::<Drawn>();
+        let next = d.families.len() as u32;
+        let family_id = *d.families.entry(p.family.clone()).or_insert(next);
+        (d.everything, family_id, d.windows.remove(&(id, scale)).unwrap_or_default())
+    };
     for (r, row) in frame.rows.iter().enumerate() {
         let y = y0 + ch * r as f32;
         let segments = vt::segments(row, frame.background, p.selection);
@@ -134,20 +175,18 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
             if s.text.trim().is_empty() && !s.underline && !s.strikethrough {
                 continue;
             }
-            let key = |c: char| (p.family.clone(), p.points.to_bits(), s.bold, s.italic, c);
-            let drawn = &cx.default_global::<Drawn>().0;
-            let mut fresh: Vec<char> = s.text.chars().filter(|c| !c.is_whitespace() && !drawn.contains(&key(*c))).collect();
-            fresh.sort_unstable();
-            fresh.dedup();
-            if !budget.admits(fresh.len()) {
+            let face = (family_id, p.points.to_bits(), s.bold, s.italic);
+            let fresh = fresh_chars(&drawn, face, &s.text);
+            if !everything && !budget.admits(fresh.len()) {
                 deferred = true;
                 continue;
             }
-            cx.default_global::<Drawn>().0.extend(fresh.into_iter().map(key));
+            drawn.extend(fresh.into_iter().map(|c| (face, c)));
             let line = shape(window, &s.text, colour(s), s);
             let _ = line.paint(point(x0 + cw * f32::from(s.col), y), ch, TextAlign::Left, None, window, cx);
         }
     }
+    cx.default_global::<Drawn>().windows.insert((id, scale), drawn);
     if deferred {
         window.request_animation_frame();
     }
@@ -190,6 +229,18 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_non_ascii_characters_not_yet_drawn_in_the_face_are_fresh() {
+        let mut drawn = std::collections::HashSet::new();
+        let face = (0, 13f32.to_bits(), false, false);
+        assert!(fresh_chars(&drawn, face, "plain ascii 80x24").is_empty());
+        assert_eq!(fresh_chars(&drawn, face, "a 你好你 ─"), vec!['你', '好', '─']);
+        drawn.insert((face, '你'));
+        assert_eq!(fresh_chars(&drawn, face, "你好"), vec!['好']);
+        assert_eq!(fresh_chars(&drawn, (0, 13f32.to_bits(), true, false), "你"), vec!['你'], "bold is another face");
+        assert_eq!(fresh_chars(&drawn, (1, 13f32.to_bits(), false, false), "你"), vec!['你'], "another family");
+    }
 
     #[test]
     fn a_frame_draws_at_most_the_budget_of_new_glyphs_after_its_first_segment() {

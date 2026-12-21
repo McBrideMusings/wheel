@@ -11354,6 +11354,8 @@ fn main() -> Result<()> {
     let app = gpui::Application::with_platform(gpui_platform::current_platform(true));
     wheel_gpui::handle_dock(&app);
     app.run(move |cx| {
+        // Every check image is one frame: no terminal holds text back for the next.
+        wheel_views::terminal::draw_everything(cx, true);
         wheel_gpui::init(cx);
         cx.spawn(async move |cx| {
             let result = if settings_only {

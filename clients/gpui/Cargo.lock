@@ -8550,6 +8550,7 @@ dependencies = [
  "wheel-chat",
  "wheel-gpui",
  "wheel-proto",
+ "wheel-views",
 ]
 
 [[package]]

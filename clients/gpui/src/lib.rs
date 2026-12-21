@@ -497,10 +497,14 @@ pub async fn answer_debug(window: view::ClientWindow, request: &debug::Request, 
                     _ => return Ok(("404 Not Found".to_owned(), debug::error("the Settings window is not open"))),
                 }
             }
+            // One frame is all a snapshot draws, so no terminal may hold text back for the next.
+            cx.update(|cx| wheel_views::terminal::draw_everything(cx, true));
             let frame = any.update(cx, |_, window, cx| {
                 window.draw(cx).clear();
                 window.render_to_image()
-            })?;
+            });
+            cx.update(|cx| wheel_views::terminal::draw_everything(cx, false));
+            let frame = frame?;
             let drawn: Result<(u32, u32, serde_json::Value)> = async {
                 let mut frame = frame?;
                 let panes = paste_native_panes(window, &mut frame, cx).await?;

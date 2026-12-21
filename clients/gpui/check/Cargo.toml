@@ -18,6 +18,7 @@ tungstenite = "0.30"
 wheel-proto = { path = "../../../proto" }
 # The library the chat's lines come from, to compare with what the client drew.
 wheel-chat = { path = "../../../chat" }
+wheel-views = { path = "../views" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false, features = ["test-support"] }
 gpui_platform = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", features = ["font-kit", "test-support"] }
