@@ -3,7 +3,7 @@
 -- gives the agent's directory, branch, changes and login; `statusline.info` gives the repo's name, root and GitHub
 -- address and the papercut count; `statusline.pr` the open pull request. What a click does is drawn as a chip.
 -- The pane's address is `footer:<agent pane>/<plugin>/<pane>`. Items that do not fit give way from the end, whole.
-local CHAR_W, DIGIT_W, ICON_W, GAP, MORE_W, CHIP_W = 6.2, 7.4, 18, 12, 14, 16
+local CHAR_W, DIGIT_W, ICON_W, GAP, MORE_W, CHIP_W = 6.2, 7.4, 18, 12, 14, 28
 local SIZE = 12
 local PAPERCUT_ICON = "sparkle"
 
@@ -23,19 +23,25 @@ local function label(icon, text, color)
     return ui.Row{ spacing = 4, children = kids }
 end
 
--- An item with an action is drawn as a chip: an outlined, rounded box around its button or link.
+-- An item with an action is drawn as a chip: an outlined, rounded box around its content and a small arrow that says
+-- it is a button.
+local function arrow()
+    return ui.Icon{ name = "arrow.up.right", modifiers = { { font = { size = 9 } }, { foregroundStyle = "secondary" } } }
+end
+
 local function chip(inner)
     return ui.Row{ spacing = 0, modifiers = { { padding = { 1, 7 } }, { overlay = { stroke = "separator", cornerRadius = 6 } } }, children = { inner } }
 end
 
 local function reveal_chip(icon, text, color, path, help)
+    local kids = { ui.Icon{ name = icon, modifiers = style(color) }, ui.Text{ text = text, modifiers = style(color) }, arrow() }
     return chip(ui.Button{ variant = "borderless", action = { reveal = { url = "file://" .. path } },
-        modifiers = { { help = help } }, child = label(icon, text, color) })
+        modifiers = { { help = help } }, child = ui.Row{ spacing = 4, children = kids } })
 end
 
 local function link_chip(icon, text, color, url, help)
     return chip(ui.Row{ spacing = 4, modifiers = { { help = help } }, children = { ui.Icon{ name = icon, modifiers = style(color) },
-        ui.Link{ title = text, destination = url, modifiers = { { font = { size = SIZE } } } } } })
+        ui.Link{ title = text, destination = url, modifiers = { { font = { size = SIZE } } } }, arrow() } })
 end
 
 -- The items, left to right (`info` and `pr_info` are the feeds' values, nil until they arrive): { key, text, icon, chip, view }.
@@ -48,13 +54,17 @@ local function items(v, info, pr_info)
         table.insert(out, { key = key .. ":" .. text, text = text, icon = icon, chip = is_chip == true, view = view })
     end
 
+    if v.account ~= nil then
+        add("profile", "person.crop.circle", v.account.name, ui.Row{ spacing = 0, modifiers = { { help = "The " .. agent.harness .. " login this pane runs under" } }, children = { label("person.crop.circle", v.account.name, "secondary") } })
+    end
+
     local root = info and info.root
     if root ~= nil then
         local name = info.name or root
         if info.repo ~= nil then
-            add("repo:link", "shippingbox", name, link_chip("shippingbox", name, "blue", info.repo, "Open " .. name .. " on GitHub"), true)
+            add("repo:link", "book.closed", name, link_chip("book.closed", name, "blue", info.repo, "Open " .. name .. " on GitHub"), true)
         else
-            add("repo", "shippingbox", name, reveal_chip("shippingbox", name, "blue", root, "Show " .. name .. " in Finder"), true)
+            add("repo", "book.closed", name, reveal_chip("book.closed", name, "blue", root, "Show " .. name .. " in Finder"), true)
         end
         -- Where in the repo the agent works, when that is not the top.
         if agent.directory ~= root and string.sub(agent.directory, 1, #root + 1) == root .. "/" then
@@ -66,9 +76,6 @@ local function items(v, info, pr_info)
         add("dir", "folder", dir, reveal_chip("folder", dir, "blue", agent.directory, "Show " .. dir .. " in Finder"), true)
     end
 
-    if v.account ~= nil then
-        add("profile", "person.crop.circle", v.account.name, ui.Row{ spacing = 0, modifiers = { { help = "The " .. agent.harness .. " login this pane runs under" } }, children = { label("person.crop.circle", v.account.name, "secondary") } })
-    end
 
     if agent.branch ~= nil then
         local pr = if pr_info ~= nil and type(pr_info.pr) == "table" then pr_info.pr else nil
