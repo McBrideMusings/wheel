@@ -335,30 +335,33 @@ final class CanvasPlayerCache {
 }
 
 /// Holds pointer moves and drag steps until the next display frame and sends one: the latest position, `dx` and `dy` summed. Any
-/// other kind (down, up, wheel) sends the waiting event first, so the script sees them in order.
+/// other kind (down, up, wheel, magnify) sends the waiting event first, so the script sees them in order.
 final class CanvasPointerCoalescer {
-    typealias Deliver = (String, CGPoint, Double, Double) -> Void
+    typealias Deliver = (CanvasPointerEvent) -> Void
     /// Runs `flush` once, a frame from now.
     var schedule: (@escaping () -> Void) -> Void = { flush in
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0, execute: flush)
     }
-    private var pending: (kind: String, p: CGPoint, dx: Double, dy: Double, deliver: Deliver)?
+    private var pending: (event: CanvasPointerEvent, deliver: Deliver)?
     private var armed = false
 
     init() {}
 
     /// `deliver` travels with the event, so it reaches the action that was current when the pointer moved.
-    func send(_ kind: String, _ p: CGPoint, dx: Double, dy: Double, deliver: @escaping Deliver) {
-        guard kind == "move" || kind == "drag" else {
+    func send(_ e: CanvasPointerEvent, deliver: @escaping Deliver) {
+        guard e.kind == "move" || e.kind == "drag" else {
             flush()
-            deliver(kind, p, dx, dy)
+            deliver(e)
             return
         }
-        if let w = pending, w.kind == kind {
-            pending = (kind, p, w.dx + dx, w.dy + dy, deliver)
+        if let w = pending, w.event.kind == e.kind {
+            var merged = e
+            merged.dx += w.event.dx
+            merged.dy += w.event.dy
+            pending = (merged, deliver)
         } else {
             flush()
-            pending = (kind, p, dx, dy, deliver)
+            pending = (e, deliver)
         }
         guard !armed else { return }
         armed = true
@@ -371,7 +374,7 @@ final class CanvasPointerCoalescer {
     func flush() {
         guard let w = pending else { return }
         pending = nil
-        w.deliver(w.kind, w.p, w.dx, w.dy)
+        w.deliver(w.event)
     }
 
     /// Drops what waits: the stage is gone, and nothing is left to receive it.
@@ -389,7 +392,9 @@ extension EnvironmentValues {
 
 /// A Canvas drawn from a recorded command list: `height` tall, as wide as it is offered, clipped to its rect, with no camera,
 /// controls, background or border. It reports its size as `canvas-size:<key>` and, with a `pointerAction`, raises it for pointer
-/// events with `{kind, x, y, button, dx, dy}`.
+/// events with `{kind, x, y, button, dx, dy}`, plus `magnification` and `phase` on a `magnify` and `cancelled` on a cancelled `up`.
+/// On the iPhone the fingers are read by `CanvasTouchGesture`, and a touch that starts on the stage never scrolls the page or
+/// changes pane.
 struct CanvasCommandStage: View {
     let commands: [JSONValue]
     let height: Double
@@ -402,6 +407,9 @@ struct CanvasCommandStage: View {
     @State private var stageFrame = CGRect.zero
     @State private var players = CanvasPlayerCache()
     @State private var coalescer = CanvasPointerCoalescer()
+    #if os(iOS)
+    @State private var touches = CanvasTouchState()
+    #endif
     @Environment(\.paneCanvasSizes) private var reportsSize
 
     init(commands: [JSONValue], height: Double, key: String, pointerAction: String?, fire: @escaping (String, [String: JSONValue]) -> Void) {
@@ -413,13 +421,22 @@ struct CanvasCommandStage: View {
     }
 
     /// Moves and drag steps wait for the next frame and merge (`CanvasPointerCoalescer`); every other kind sends what waits, then itself.
-    private func pointer(_ kind: String, _ p: CGPoint, dx: Double = 0, dy: Double = 0) {
+    private func pointer(_ e: CanvasPointerEvent) {
         guard let pointerAction else { return }
         let action = pointerAction
         let fire = fire
-        coalescer.send(kind, p, dx: dx, dy: dy) { kind, p, dx, dy in
-            fire(action, ["kind": .string(kind), "x": .number(p.x), "y": .number(p.y), "button": .number(0), "dx": .number(dx), "dy": .number(dy)])
+        coalescer.send(e) { e in
+            var fields: [String: JSONValue] = ["kind": .string(e.kind), "x": .number(e.point.x), "y": .number(e.point.y), "button": .number(0),
+                                               "dx": .number(e.dx), "dy": .number(e.dy)]
+            if let m = e.magnification { fields["magnification"] = .number(m) }
+            if let phase = e.phase { fields["phase"] = .string(phase) }
+            if e.cancelled { fields["cancelled"] = .bool(true) }
+            fire(action, fields)
         }
+    }
+
+    private func pointer(_ kind: String, _ p: CGPoint, dx: Double = 0, dy: Double = 0) {
+        pointer(CanvasPointerEvent(kind: kind, point: p, dx: dx, dy: dy))
     }
 
     private func report(_ size: CGSize) {
@@ -434,6 +451,11 @@ struct CanvasCommandStage: View {
             Canvas { ctx, _ in player.draw(&ctx) }
                 .frame(width: geo.size.width, height: geo.size.height)
                 .contentShape(Rectangle())
+                #if os(iOS)
+                // VoiceOver hands the fingers to a view only when it takes direct interaction.
+                .accessibilityAddTraits(pointerAction == nil ? [] : .allowsDirectInteraction)
+                .gesture(CanvasTouchGesture(state: touches, enabled: pointerAction != nil, origin: stageFrame.origin) { pointer($0) })
+                #else
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { v in
@@ -455,6 +477,7 @@ struct CanvasCommandStage: View {
                         },
                     including: pointerAction == nil ? .subviews : .all
                 )
+                #endif
                 #if os(macOS)
                 .onContinuousHover { phase in
                     guard pointerAction != nil, !pressed, case let .active(p) = phase else { return }
@@ -463,7 +486,14 @@ struct CanvasCommandStage: View {
                 #endif
                 .clipped()
                 .onAppear { report(geo.size) }
-                .onDisappear { coalescer.cancel() }
+                .onDisappear {
+                    #if os(iOS)
+                    // A press under way when the Canvas leaves the page still ends for the script.
+                    touches.machine.cancelled().forEach { pointer($0) }
+                    coalescer.flush()
+                    #endif
+                    coalescer.cancel()
+                }
                 .onChange(of: geo.size) { _, new in report(new) }
                 .background(GeometryReader { g in Color.clear.onAppear { stageFrame = g.frame(in: .global) }.onChange(of: g.frame(in: .global)) { _, f in stageFrame = f } })
                 #if os(macOS)
@@ -477,3 +507,92 @@ struct CanvasCommandStage: View {
         .frame(height: height)
     }
 }
+
+#if os(iOS)
+import UIKit
+
+/// What a stage's fingers are doing, kept across the stage's redraws.
+final class CanvasTouchState {
+    var machine = CanvasTouches()
+}
+
+/// Reads every finger on a drawn Canvas. SwiftUI hands it only the touches that begin on the stage, from the hosting
+/// view it puts every gesture on, so the scroll views that would take the touch (the page, the pane pager) are below
+/// that view, not around it: each one's recognisers wait for this one to fail, and it never fails a touch. It cancels
+/// no touches and prevents no other recogniser. The browser page's `PagerBlock` applies the same wait from a UIKit view.
+final class CanvasTouchRecognizer: UIGestureRecognizer {
+    var touchesState: CanvasTouchState?
+    var send: (CanvasPointerEvent) -> Void = { _ in }
+    /// Where the stage's top left is in the window.
+    var origin = CGPoint.zero
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    private func at(_ t: UITouch) -> CGPoint {
+        let p = t.location(in: nil)
+        return CGPoint(x: p.x - origin.x, y: p.y - origin.y)
+    }
+    private func run(_ events: [CanvasPointerEvent]) { events.forEach(send) }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let s = touchesState else { return }
+        for t in touches { run(s.machine.began(t.hash, at(t))) }
+        if state == .possible { state = .began }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let s = touchesState else { return }
+        for t in touches { run(s.machine.moved(t.hash, at(t))) }
+        state = .changed
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let s = touchesState else { return }
+        for t in touches { run(s.machine.ended(t.hash, at(t))) }
+        if s.machine.isEmpty { state = .ended }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let s = touchesState { run(s.machine.cancelled()) }
+        state = .cancelled
+    }
+
+    override func reset() {
+        // The recogniser can be reset with a press under way (its view left the window): the press still ends.
+        if let s = touchesState, s.machine.active { run(s.machine.cancelled()) }
+        super.reset()
+    }
+
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool { other.view is UIScrollView }
+}
+
+struct CanvasTouchGesture: UIGestureRecognizerRepresentable {
+    let state: CanvasTouchState
+    let enabled: Bool
+    /// The stage's top left in SwiftUI's global space, which on the phone is the window's.
+    let origin: CGPoint
+    let send: (CanvasPointerEvent) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> CanvasTouchRecognizer {
+        let r = CanvasTouchRecognizer(target: nil, action: nil)
+        update(r, context)
+        return r
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: CanvasTouchRecognizer, context: Context) { update(recognizer, context) }
+
+    private func update(_ r: CanvasTouchRecognizer, _ context: Context) {
+        r.touchesState = state
+        r.send = send
+        r.isEnabled = enabled
+        r.origin = origin
+    }
+}
+#endif

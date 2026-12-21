@@ -7149,8 +7149,18 @@ async fn canvas_in_gpui(connection: &mut Connection, layouts: &mut usize, window
         gpui_input(window.into(), mouse("down", pat(px, py), false), cx)?;
         gpui_input(window.into(), mouse("move", pat(px + 40., py + 25.), true), cx)?;
         gpui_input(window.into(), mouse("up", pat(px + 40., py + 25.), false), cx)?;
-        let panned = until!("a drag of (40, 25) should pan by (40, 25)", |s: &Value| s["ox"].as_f64() == Some(40.) && s["oy"].as_f64() == Some(25.) && s["press"].is_null());
-        out["pointer"] = json!({"canvas": pid, "open": panned["open"], "pan": [panned["ox"], panned["oy"]], "reported": reported, "picture": pointer_png});
+        until!("a drag of (40, 25) should pan by (40, 25)", |s: &Value| s["ox"].as_f64() == Some(40.) && s["oy"].as_f64() == Some(25.) && s["press"].is_null());
+        // A scroll over the stage is `wheel`: it pans by its deltas.
+        let over = pat(px + 40., py + 25.);
+        gpui_input(window.into(), gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent { position: over, delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(-10.), gpui::px(-5.))), modifiers: Default::default(), touch_phase: gpui::TouchPhase::Moved }), cx)?;
+        until!("a scroll of (-10, -5) should pan to (30, 20)", |s: &Value| s["ox"].as_f64() == Some(30.) && s["oy"].as_f64() == Some(20.));
+        // A pinch of +0.5 then +0.2 over the stage is `magnify`: the scale since it began ends at 1.7, and it began once.
+        for (delta, phase) in [(0.5f32, gpui::TouchPhase::Started), (0.2, gpui::TouchPhase::Moved), (0., gpui::TouchPhase::Ended)] {
+            gpui_input(window.into(), gpui::PlatformInput::Pinch(gpui::PinchEvent { position: over, delta, modifiers: Default::default(), phase }), cx)?;
+        }
+        let near = |v: &Value, want: f64| v.as_f64().is_some_and(|v| (v - want).abs() < 1e-4);
+        let panned = until!("a pinch of +0.5 then +0.2 should scale the box to 1.7 from a base of 1", |s: &Value| near(&s["scale"], 1.7) && near(&s["base"], 1.));
+        out["pointer"] = json!({"canvas": pid, "open": panned["open"], "pan": [panned["ox"], panned["oy"]], "scale": panned["scale"], "reported": reported, "picture": pointer_png});
         eprintln!("wheel-gpui: {name}'s Canvas in GPUI: {out}");
         Ok::<Value, anyhow::Error>(out)
     }.await;

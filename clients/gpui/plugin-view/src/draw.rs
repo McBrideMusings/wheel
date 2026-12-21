@@ -1369,7 +1369,7 @@ fn a11y_role(traits: &[&str]) -> Option<gpui::Role> {
 
 /// A MagnifyGesture's scale after a pinch step of `delta` from `was`: AppKit's `magnification` is the change to add
 /// to the current scale (0.1 is 10% of the original size more), so steps sum rather than multiply.
-fn magnified(was: f32, delta: f32) -> f32 {
+pub(crate) fn magnified(was: f32, delta: f32) -> f32 {
     was + delta
 }
 

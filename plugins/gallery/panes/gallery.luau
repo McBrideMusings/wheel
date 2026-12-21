@@ -852,13 +852,14 @@ local CANVAS_SCENE = {
 }
 
 -- ---- Canvas: a drawn Canvas a script steers with pointerAction: one box that lights on hover,
--- opens on a click and pans with a drag past a few points. `state.canvas` holds what the pointer did.
+-- opens on a click, pans with a drag past a few points or a scroll (two fingers on the phone) and
+-- scales with a pinch. `state.canvas` holds what the pointer did.
 local POINTER_BOX = { x = 40, y = 40, w = 120, h = 44 }
 local POINTER_SLOP = 3
 
 local function pointer_hit(c, x, y)
-    local bx, by = POINTER_BOX.x + c.ox, POINTER_BOX.y + c.oy
-    if x >= bx and x <= bx + POINTER_BOX.w and y >= by and y <= by + POINTER_BOX.h then return "box" end
+    local bx, by, k = POINTER_BOX.x + c.ox, POINTER_BOX.y + c.oy, c.scale or 1
+    if x >= bx and x <= bx + POINTER_BOX.w * k and y >= by and y <= by + POINTER_BOX.h * k then return "box" end
     return nil
 end
 
@@ -882,10 +883,18 @@ local function pointer(c, msg)
             end
             if p.moved then c.hover = nil end
         end
+    elseif msg.kind == "wheel" then
+        c.ox += msg.dx
+        c.oy += msg.dy
+    elseif msg.kind == "magnify" then
+        -- `magnification` is the scale since the pinch began, so the scale it began at is kept.
+        if msg.phase == "began" then c.base = c.scale or 1 end
+        c.scale = (c.base or 1) * msg.magnification
     elseif msg.kind == "up" then
         local p = c.press
         c.press = nil
-        if p and not p.moved then
+        -- A press a second finger or the system took away is not a click.
+        if p and not p.moved and not msg.cancelled then
             local id = pointer_hit(c, msg.x, msg.y)
             if id then c.open = id end
         end
@@ -900,6 +909,10 @@ local function pointer_canvas(c, events)
             -- The view is mounted, so the drawing runs again only when a state it read changes.
             events:get()
             ctx:translate(c.ox, c.oy)
+            local k = c.scale or 1
+            ctx:translate(POINTER_BOX.x, POINTER_BOX.y)
+            ctx:scale(k, k)
+            ctx:translate(-POINTER_BOX.x, -POINTER_BOX.y)
             local lit = c.hover == "box" or c.open == "box"
             ctx.fillStyle = if lit then "accentFill" else "fill"
             ctx.strokeStyle = if lit then "accent" else "muted"
@@ -972,7 +985,7 @@ local function own_class(data, state)
                 } }) },
             { "commands: a Canvas 2D command list a pane script records (paths, curves, arc, rect, roundRect, styles, globalAlpha, save/restore, translate, scale, rotate, fillText, drawImage); no camera, controls, background or border, `height` points tall, as wide as it is offered; reports its size as canvas-size:<canvasKey>; pointerAction raises {kind, x, y, button, dx, dy}",
                 put("Canvas", nil, { commands = CANVAS_COMMANDS, height = 240, canvasKey = "gallery" }) },
-            { "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up, x, y, button, dx, dy} merged into msg; hover the box, click to open it, drag to pan",
+            { "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up|wheel|magnify, x, y, button, dx, dy} merged into msg, with magnification (the scale since the pinch began) and phase (began|changed|ended) on a magnify, and cancelled = true on an up whose press a second finger or the system took away; hover the box, click or tap to open it, drag or scroll to pan (two fingers on the phone), pinch to scale. On the phone a touch that starts on the Canvas never scrolls the page or changes pane",
                 pointer_canvas(state.canvas, state.canvas_events) },
         } },
         { "Terminal", "Terminal", {
