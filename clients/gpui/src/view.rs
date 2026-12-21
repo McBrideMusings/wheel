@@ -425,6 +425,8 @@ pub struct Client {
     pub strip_artifacts: HashMap<Option<String>, String>,
     /// `chat.footer.artifact` per space (None: this machine's): the plugin pane that fills the line under an agent's composer.
     pub footer_artifacts: HashMap<Option<String>, String>,
+    /// `chat.footer.items` per space (`None`: the machine's), the items the footer draws and their order.
+    pub footer_items: HashMap<Option<String>, String>,
     /// The placeholder, hint and snippets around an agent's composer, resolved per space.
     pub composer_looks: HashMap<Option<String>, crate::composer::Look>,
     /// The placeholder each agent's composer input was last given.
@@ -724,7 +726,7 @@ impl Client {
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
-            status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
+            status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_clock: None, metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
@@ -917,6 +919,9 @@ impl Client {
                                     "status.dots" => self.status_dots = status::listed(&s.value),
                                     "chat.footer.artifact" => {
                                         self.footer_artifacts.insert(space.clone(), s.value.clone());
+                                    }
+                                    "chat.footer.items" => {
+                                        self.footer_items.insert(space.clone(), s.value.clone());
                                     }
                                     "strip.artifact" => {
                                         self.strip_artifacts.insert(space.clone(), s.value.clone());
@@ -2903,7 +2908,7 @@ impl Client {
         let error = refusal.or(note);
         let error = error.as_deref();
         let tasks = self.task_parts(&p.leaf.id, agent, cx);
-        let footer = FooterRow { page: footer_page, zone, height: footer_h };
+        let footer = FooterRow { page: footer_page, zone, height: footer_h, loading: agent.filter(|_| t.is_none_or(|t| t.footer.is_none())).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
         let chips_h = if typing { self.above_composer_height(agent) } else { 0. };
         let hint = agent.filter(|_| typing).and_then(|_| composer::hint_line(&look.hint));
         let snippets = agent.and_then(|a| composer::snippet_row(a, &p.leaf.id, &look.snippets, &self.controls, cx));
@@ -2928,6 +2933,10 @@ impl Client {
         // As tall as the row's buttons.
         let config: Vec<gpui::AnyElement> = agent.map(|a| {
             let mut config = Vec::new();
+            if row_model(t).is_none() && t.is_none_or(|t| t.config.is_empty()) {
+                // The session has not reported its config yet: a shimmer where the chip will be.
+                config.push(skeleton("config-skeleton", 0, 96., composer::ROW_BUTTON).into_any_element());
+            }
             if let Some(model) = row_model(t) {
                 let tile = Some(self.pane_tile(header::kind_tile("agent", Some(harness)), 14., 3., 0., cx));
                 let chip = config_control(&p.leaf.id, a, model, tile, t.is_some_and(|t| t.busy()), menu.as_deref(), self.menu_at, &self.controls, cx).h(px(composer::ROW_BUTTON));
@@ -3851,6 +3860,8 @@ struct FooterRow {
     /// The `[chat.footer]` command's lines, drawn in place of `page`.
     zone: Option<Vec<Vec<footer::ZoneRun>>>,
     height: f32,
+    /// The session has not sent its footer yet: shimmer lines stand in for it.
+    loading: Option<Vec<f32>>,
 }
 
 /// The size of the footer's text (`text_xs`) and the room around its pieces.
@@ -3867,7 +3878,7 @@ const CONTROL_TEXT: f32 = 13.;
 /// tooltip in the Swift client's words. It shows status only: the context and the config
 /// controls are the composer row's (design §8.1).
 fn footer_row(agent: &str, footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>) -> gpui::Div {
-    let FooterRow { page, zone, height } = footer;
+    let FooterRow { page, zone, height, loading } = footer;
     if let Some(lines) = zone {
         let left = div().flex_1().min_w_0().flex().flex_col().overflow_hidden().whitespace_nowrap().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
             .children(lines.iter().map(|runs| zone_line(runs)));
@@ -3875,6 +3886,32 @@ fn footer_row(agent: &str, footer: FooterRow, controls: &Rc<crate::view::scoped:
         return div().relative().flex_none().h(px(height)).mt(px(FOOTER_ABOVE)).flex().items_start().pt(px(3.)).child(left).child(recorded(agent, "footer:zone", controls));
     }
     div().relative().flex_none().h(px(height)).mt(px(FOOTER_ABOVE)).overflow_hidden().children(page).child(recorded(agent, "footer:page", controls))
+        .when_some(loading, |d, widths| d.child(div().absolute().top_0().left_0().h(px(FOOTER)).flex().items_center().gap(px(10.))
+            .children(widths.into_iter().enumerate().map(|(i, w)| skeleton("footer-skeleton", i, w, 10.)))))
+}
+
+impl Client {
+    /// One pill width per footer item `chat.footer.items` lists for `space` that draws before the session reports in: not the context
+    /// ring (the composer row's) and not background tasks (none yet).
+    fn footer_skeleton(&self, space: Option<&str>) -> Vec<f32> {
+        let items = self.footer_items.get(&space.map(str::to_owned)).or_else(|| self.footer_items.get(&None)).map_or("", String::as_str);
+        items.split(',').map(str::trim).filter_map(|id| match id {
+            "directory" => Some(110.),
+            "branch" => Some(72.),
+            "changes" => Some(44.),
+            "profile" => Some(64.),
+            "billing" => Some(48.),
+            _ => None,
+        }).collect()
+    }
+}
+
+/// A pill that pulses, standing where a control or line will be once its data arrives.
+fn skeleton(id: &'static str, ix: usize, w: f32, h: f32) -> gpui::AnyElement {
+    use gpui::{Animation, AnimationExt};
+    div().flex_none().w(px(w)).h(px(h)).rounded_full().bg(rgb(crate::racks::SURFACE_RAISED))
+        .with_animation((id, ix), Animation::new(std::time::Duration::from_millis(1400)).repeat(), |d, t| d.opacity(0.35 + 0.65 * ((t * std::f32::consts::TAU).sin() + 1.) / 2.))
+        .into_any_element()
 }
 
 /// One line a zone command printed, in its ANSI colours over the zone's own grey.
