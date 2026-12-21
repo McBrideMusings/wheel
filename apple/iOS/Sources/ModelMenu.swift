@@ -50,11 +50,13 @@ struct ModelButton: View {
         return choices.first { $0.value == current }?.name ?? current
     }
 
-    /// The current model's name up to any parenthesis: "Sonnet 5.5 (1M context)" is "Sonnet 5.5".
+    /// The current model's name up to any parenthesis: "Sonnet 5.5 (1M context)" is "Sonnet 5.5". A "Default (Opus 5.5)"
+    /// choice reads as the model it resolves to, "Opus 5.5".
     static func shortName(of config: [ConfigOption]) -> String? {
         guard let option = config.first(where: { $0.category == "model" }), case let .select(current, choices) = option.kind
         else { return nil }
         let name = choices.first { $0.value == current }?.name ?? current
+        if name.hasPrefix("Default ("), name.hasSuffix(")") { return String(name.dropFirst("Default (".count).dropLast()) }
         return name.components(separatedBy: " (").first ?? name
     }
 }

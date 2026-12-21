@@ -184,7 +184,7 @@ pub fn current_of(category: &str, options: &[ConfigOption]) -> Option<String> {
 /// The phone's model pill (`ModelMenu.swift`): the model's name up to any parenthesis ("Sonnet 5.5
 /// (1M context)" is "Sonnet 5.5"), and the effort it runs at.
 pub fn model_pill(options: &[ConfigOption]) -> (Option<String>, Option<String>) {
-    let name = current_of("model", options).map(|n| n.split(" (").next().unwrap_or(&n).to_owned());
+    let name = options.iter().find(|o| is_model(o)).map(|o| model_name(o).split(" (").next().unwrap_or_default().to_owned());
     (name, current_of("thought_level", options))
 }
 
@@ -217,6 +217,40 @@ pub fn locked_help(option: &ConfigOption) -> String {
     format!("{} can be changed when the turn ends. The agent takes it only at the start of a turn.", option.name)
 }
 
+/// Whether `option` is the model the agent runs: the one control the composer row keeps in view.
+pub fn is_model(option: &ConfigOption) -> bool {
+    option.category.as_deref() == Some("model")
+}
+
+/// The model chip's text: the current model's name, with a "Default (Opus 5.5)" choice read as the
+/// model it resolves to, "Opus 5.5".
+pub fn model_name(option: &ConfigOption) -> String {
+    let text = control_text(option);
+    text.strip_prefix("Default (").and_then(|rest| rest.strip_suffix(')')).map(str::to_owned).unwrap_or(text)
+}
+
+/// How the settings popover draws one control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Widget {
+    /// Ordered levels (a thinking or effort level) on a track with a stop per level.
+    Slider,
+    /// A few choices side by side, the current one filled.
+    Segments,
+    /// A control the client cannot change: its value as text with a lock.
+    Locked,
+}
+
+/// The widget for `option`: levels of a thought-level control are a slider, any other control
+/// with choices is segments, and one with no choices to offer is read-only.
+pub fn widget(option: &ConfigOption) -> Widget {
+    let choices = control_choices(option).len();
+    match (&option.kind, option.category.as_deref()) {
+        (_, _) if choices == 0 => Widget::Locked,
+        (wheel_proto::ConfigKind::Select { .. }, Some("thought_level")) if choices >= 3 => Widget::Slider,
+        _ => Widget::Segments,
+    }
+}
+
 /// The values a control's menu offers, (value, name); empty for one that cannot be set.
 pub fn control_choices(option: &ConfigOption) -> Vec<(String, String)> {
     match &option.kind {
@@ -230,6 +264,25 @@ pub fn control_choices(option: &ConfigOption) -> Vec<(String, String)> {
 mod tests {
     use super::*;
     use wheel_proto::{ConfigChoice, ConfigKind};
+
+    #[test]
+    fn the_model_chip_reads_a_default_choice_as_the_model_it_resolves_to() {
+        let select = |category: Option<&str>, current: &str, choices: &[(&str, &str)]| ConfigOption {
+            id: "x".into(), name: "x".into(), description: None, category: category.map(str::to_owned), next_turn: false,
+            kind: ConfigKind::Select { current: current.into(), choices: choices.iter().map(|(v, n)| ConfigChoice { value: (*v).into(), name: (*n).into(), description: None }).collect() },
+        };
+        let model = select(Some("model"), "default", &[("default", "Default (Opus 5.5)"), ("opus", "Opus 5.5")]);
+        assert!(is_model(&model));
+        assert_eq!(model_name(&model), "Opus 5.5");
+        assert_eq!(model_name(&select(Some("model"), "opus", &[("default", "Default (Opus 5.5)"), ("opus", "Opus 5.5")])), "Opus 5.5");
+        assert_eq!(model_pill(&[model.clone()]).0.as_deref(), Some("Opus 5.5"));
+        let levels = ["low", "medium", "high"].map(|l| (l, l));
+        assert_eq!(widget(&select(Some("thought_level"), "low", &levels)), Widget::Slider);
+        assert_eq!(widget(&select(Some("thought_level"), "low", &levels[..2])), Widget::Segments);
+        assert_eq!(widget(&select(Some("mode"), "a", &[("a", "a"), ("b", "b")])), Widget::Segments);
+        assert_eq!(widget(&select(None, "workspace", &[])), Widget::Locked);
+        assert!(!is_model(&select(Some("mode"), "a", &[])));
+    }
 
     #[test]
     fn a_next_turn_control_locks_only_while_a_turn_runs() {

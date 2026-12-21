@@ -58,8 +58,8 @@ const PANE_CHROME: f32 = 2. + 16.;
 /// The room across the composer that is neither draft nor button: the pane's chrome and the box's.
 const COMPOSER_CHROME: f32 = PANE_CHROME + wheel_views::composer::BOX_CHROME;
 /// The button row's room that its extras cannot take: the chrome, then the +, the keys, the
-/// microphone and the round button, each with its gap.
-pub(super) const BUTTON_ROW_CHROME: f32 = COMPOSER_CHROME + 3. * (ROW_BUTTON + ROW_GAP) + KEYS_HINT_W + ROW_GAP;
+/// settings button, the microphone and the round button, each with its gap.
+pub(super) const BUTTON_ROW_CHROME: f32 = COMPOSER_CHROME + 4. * (ROW_BUTTON + ROW_GAP) + KEYS_HINT_W + ROW_GAP;
 /// The prompt above the composer that names the model before dictation downloads it: five lines
 /// of `text_xs` and its padding, so the source and the folder show in a split pane.
 pub(super) const DICTATION_PROMPT: f32 = 84.;
@@ -666,6 +666,105 @@ impl Client {
 
 /// The id `Client::menu` holds while an agent's + menu is open, beside the config options' ids.
 pub(super) const PLUS_MENU: &str = "+";
+
+/// The id `Client::menu` holds while an agent's settings popover is open.
+pub(super) const SETTINGS_MENU: &str = "settings";
+
+/// The settings button after the model chip, and its popover while `open`: one row per control the
+/// agent offers besides the model (`options`), drawn as `footer::widget` says. The button is drawn
+/// for every agent, so the row is the same for all of them; an agent with nothing to set says so.
+#[allow(clippy::too_many_arguments)] // one call site; each argument is a distinct input of the button
+pub(super) fn settings_button(agent: &str, open: bool, options: &[&wheel_proto::ConfigOption], busy: bool, icon: Option<gpui::AnyElement>, lock: &dyn Fn() -> Option<gpui::AnyElement>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+    let a = agent.to_owned();
+    let mut button = div().id(gpui::ElementId::Name(format!("settings-{agent}").into())).tooltip(crate::tooltip::tip("Settings"))
+        .relative().flex_none().w(px(ROW_BUTTON)).h(px(ROW_BUTTON)).flex().items_center().justify_center().cursor_pointer().rounded_full()
+        .bg(rgb(if open { crate::racks::MENU_SELECTED } else { crate::racks::SURFACE_RAISED })).text_color(rgb(crate::racks::TEXT_PRIMARY))
+        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+            // The pane under the button closes any menu on a press; this press is the button's.
+            cx.stop_propagation();
+            this.press(format!("settings {a}"));
+            this.toggle_menu(&a, SETTINGS_MENU);
+            cx.notify();
+        }))
+        .child(icon.unwrap_or_else(|| div().child("⚙").into_any_element()))
+        .child(recorded(agent, SETTINGS_MENU, controls));
+    if open {
+        let mut panel = div().relative().flex().flex_col().w(px(320.)).rounded(px(12.)).bg(rgba(crate::racks::MENU_BG_RGBA)).border_1().border_color(rgb(crate::racks::MENU_BORDER)).px_3().py_1().text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY))
+            // Recorded as `menu:settings`, so the pane host's overlay lets it over a card's page view, as a config menu is.
+            .child(recorded(agent, &format!("menu:{SETTINGS_MENU}"), controls))
+            // A press inside the panel that no control takes leaves it open.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        if options.is_empty() {
+            panel = panel.child(div().py_3().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("This agent has no settings besides its model."));
+        }
+        for option in options {
+            let choices = footer::control_choices(option);
+            let current = footer::control_current(option);
+            let widget = footer::widget(option);
+            let locked = footer::locked(option, busy);
+            let body = match widget {
+                footer::Widget::Locked => div().flex().flex_1().items_center().gap_1().text_color(rgb(crate::racks::TEXT_TERTIARY)).children(lock()).child(footer::control_text(option)),
+                footer::Widget::Slider => slider(agent, option, &choices, &current, locked, controls, cx),
+                footer::Widget::Segments => segments(agent, option, &choices, &current, locked, controls, cx),
+            };
+            panel = panel.child(div().relative().flex().items_center().gap_3().min_h(px(40.)).py_1()
+                .child(div().flex_none().w(px(76.)).text_color(rgb(crate::racks::TEXT_SECONDARY)).child(option.name.clone()))
+                .child(body)
+                .child(recorded(agent, &format!("setting:{}", option.id), controls)));
+        }
+        button = button.child(div().absolute().top_0().left_0().child(deferred(anchored().anchor(Anchor::BottomLeft).snap_to_window().child(panel))));
+    }
+    button
+}
+
+/// One segment's press: pick `value` of `option` and keep the popover open.
+fn pick_listener(agent: &str, option: &str, value: &str, locked: bool, cx: &mut Context<Client>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let (agent, option, value) = (agent.to_owned(), option.to_owned(), value.to_owned());
+    let listener = cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+        cx.stop_propagation();
+        if !locked {
+            this.pick_setting(&agent, &option, &value);
+        }
+        cx.notify();
+    });
+    move |event, window, cx| listener(event, window, cx)
+}
+
+/// A few choices side by side, the current one filled.
+fn segments(agent: &str, option: &wheel_proto::ConfigOption, choices: &[(String, String)], current: &str, locked: bool, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
+    let mut row = div().flex().flex_1().flex_wrap().gap_px().p(px(2.)).rounded(px(8.)).bg(rgb(crate::racks::PANE_BG));
+    for (value, name) in choices {
+        let on = value == current;
+        row = row.child(div().id(gpui::ElementId::Name(format!("setting-{agent}-{}-{value}", option.id).into())).relative().flex_1().flex().justify_center().px_2().py_1().rounded(px(6.))
+            .when(on, |d| d.bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(crate::racks::TEXT_PRIMARY)))
+            .when(!on, |d| d.text_color(rgb(crate::racks::TEXT_SECONDARY)))
+            .when(!locked, |d| d.cursor_pointer())
+            .on_mouse_down(MouseButton::Left, pick_listener(agent, &option.id, value, locked, cx))
+            .child(name.clone())
+            .child(recorded(agent, &format!("{}:{value}", option.id), controls)));
+    }
+    row
+}
+
+/// Ordered levels on a track, one stop each, filled up to the current one.
+fn slider(agent: &str, option: &wheel_proto::ConfigOption, choices: &[(String, String)], current: &str, locked: bool, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
+    let n = choices.len().max(2) as f32;
+    let at = choices.iter().position(|(v, _)| v == current).unwrap_or(0) as f32;
+    // The track runs from the first stop's centre to the last's: half a column in from each side.
+    let track = div().absolute().top(px(5.)).left(gpui::relative(0.5 / n)).right(gpui::relative(0.5 / n)).h(px(4.)).rounded_full().bg(rgb(crate::racks::SURFACE_RAISED))
+        .child(div().h_full().w(gpui::relative(at / (n - 1.))).rounded_full().bg(rgb(crate::racks::ACCENT)));
+    let mut stops = div().relative().flex().flex_1().child(track);
+    for (value, name) in choices {
+        let on = value == current;
+        stops = stops.child(div().id(gpui::ElementId::Name(format!("setting-{agent}-{}-{value}", option.id).into())).relative().flex_1().flex().flex_col().items_center().gap_1()
+            .when(!locked, |d| d.cursor_pointer())
+            .on_mouse_down(MouseButton::Left, pick_listener(agent, &option.id, value, locked, cx))
+            .child(div().w(px(14.)).h(px(14.)).rounded_full().border_2().border_color(rgb(crate::racks::PANE_BG)).bg(rgb(if on { crate::racks::TEXT_PRIMARY } else { crate::racks::SURFACE_RAISED })))
+            .child(div().text_size(px(10.)).text_color(rgb(if on { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY })).child(name.clone()))
+            .child(recorded(agent, &format!("{}:{value}", option.id), controls)));
+    }
+    stops
+}
 
 /// The composer and its chips as one drop target: files dropped there attach to `agent`'s next
 /// message, and the box is outlined (`over`) while they are held over it. GPUI's own `on_drop`
