@@ -76,6 +76,9 @@ struct Drawn {
     everything: bool,
     /// The sweep of closed windows is registered.
     watching: bool,
+    /// Each window's new characters drawn so far this frame, across its terminals, and whether the
+    /// window's next frame is set to start it again.
+    frame_new: std::collections::HashMap<u64, (usize, bool)>,
 }
 
 impl Global for Drawn {}
@@ -93,15 +96,47 @@ impl Drawn {
 
     fn forget(&mut self, window: u64) {
         self.windows.retain(|(w, _), _| *w != window);
+        self.frame_new.remove(&window);
+    }
+
+    /// The say over `window`'s characters for one terminal's paint: the frame's count so far
+    /// carries over from the window's other terminals.
+    fn glyphs(&mut self, window: u64, scale: u32) -> Glyphs {
+        let new = self.frame_new.get(&window).map_or(0, |(n, _)| *n);
+        Glyphs { everything: self.everything, warm: self.take(window, scale), new, held: false }
+    }
+
+    /// Takes back what a paint used. True when the window's next frame must start its count again
+    /// and nothing has said so yet.
+    fn finish(&mut self, window: u64, scale: u32, glyphs: Glyphs) -> bool {
+        self.put(window, scale, glyphs.warm);
+        let entry = self.frame_new.entry(window).or_default();
+        entry.0 = glyphs.new;
+        let schedule = glyphs.new > 0 && !entry.1;
+        entry.1 |= schedule;
+        schedule
+    }
+
+    /// The window's next frame starts: its terminals may draw new characters again.
+    fn end_frame(&mut self, window: u64) {
+        self.frame_new.remove(&window);
     }
 }
 
 /// Draws the window's frame now with every terminal's text whole, for a render to an image: that
 /// draws one frame and no follow-up comes for the characters a terminal would hold back.
 pub fn draw_whole(window: &mut Window, cx: &mut App) {
-    cx.default_global::<Drawn>().everything = true;
-    window.draw(cx).clear();
-    cx.default_global::<Drawn>().everything = false;
+    whole(cx, |cx| window.draw(cx).clear());
+}
+
+/// Runs `draw` with the whole-text drawing on, and puts the flag back as it was, panic included.
+fn whole(cx: &mut App, draw: impl FnOnce(&mut App)) {
+    let before = std::mem::replace(&mut cx.default_global::<Drawn>().everything, true);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(cx)));
+    cx.default_global::<Drawn>().everything = before;
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 /// Turns the whole-text drawing on for every frame: the check binary, whose images are each one frame.
@@ -137,16 +172,17 @@ impl Glyphs {
             return false;
         }
         set.insert((face, c));
-        self.new += 1;
+        if !self.everything {
+            self.new += 1;
+        }
         true
     }
 
     /// Text that draws whatever the limit (composing text): its characters count as drawn.
     fn force(&mut self, family: &str, face: Face, text: &str) {
-        for c in text.chars() {
-            if !self.admit(family, face, c) {
+        for c in text.chars().filter(|c| !c.is_ascii() && !c.is_whitespace()) {
+            if self.warm.0.entry(family.to_owned()).or_default().insert((face, c)) && !self.everything {
                 self.new += 1;
-                self.warm.0.entry(family.to_owned()).or_default().insert((face, c));
             }
         }
     }
@@ -207,10 +243,7 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
     if watch {
         cx.on_window_closed(|cx, closed| cx.default_global::<Drawn>().forget(closed.as_u64())).detach();
     }
-    let mut glyphs = {
-        let d = cx.default_global::<Drawn>();
-        Glyphs { everything: d.everything, warm: d.take(id, scale), new: 0, held: false }
-    };
+    let mut glyphs = cx.default_global::<Drawn>().glyphs(id, scale);
     let family = p.family.as_str();
     let size_bits = p.points.to_bits();
     for (r, row) in frame.rows.iter().enumerate() {
@@ -286,7 +319,9 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
         let _ = line.paint(cursor_bounds.origin, ch, TextAlign::Left, None, window, cx);
     }
     let held = glyphs.held;
-    cx.default_global::<Drawn>().put(id, scale, glyphs.warm);
+    if cx.default_global::<Drawn>().finish(id, scale, glyphs) {
+        window.on_next_frame(move |_, cx| cx.default_global::<Drawn>().end_frame(id));
+    }
     if held {
         window.request_animation_frame();
     }
@@ -339,6 +374,44 @@ mod tests {
         let cjk: String = (0..200u32).map(|i| char::from_u32(0x4e00 + i).unwrap()).collect();
         assert_eq!(g.drawable("F", FACE, &cjk), None);
         assert!(!g.held);
+    }
+
+    #[test]
+    fn two_terminals_in_one_frame_share_the_windows_limit_and_the_next_frame_starts_over() {
+        let word = |from: u32| -> String { (from..from + 30).map(|i| char::from_u32(0x4e00 + i).unwrap()).collect() };
+        let mut d = Drawn::default();
+        let mut first = d.glyphs(1, 2);
+        assert_eq!(first.drawable("F", FACE, &word(0)), None, "30 of the 32 fit");
+        assert!(d.finish(1, 2, first), "the first paint asks for the frame's reset");
+        let mut second = d.glyphs(1, 2);
+        let shown = second.drawable("F", FACE, &word(100)).expect("the second terminal has only 2 left");
+        assert_eq!(shown.chars().filter(|c| !c.is_whitespace()).count(), 2);
+        assert!(second.held);
+        assert!(!d.finish(1, 2, second), "the reset is already asked for");
+        assert_eq!(d.frame_new[&1].0, NEW_GLYPHS_PER_FRAME);
+        d.end_frame(1);
+        let mut third = d.glyphs(1, 2);
+        assert!(third.drawable("F", FACE, &word(100)).is_none(), "next frame: the held rest draws, 28 of 32");
+        assert_eq!(d.glyphs(2, 2).new, 0, "another window has its own count");
+    }
+
+    #[gpui::test]
+    fn a_whole_draw_puts_the_flag_back_as_it_found_it(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let on = |cx: &mut App| cx.default_global::<Drawn>().everything;
+            assert!(!on(cx));
+            whole(cx, |cx| {
+                assert!(on(cx));
+                whole(cx, |cx| assert!(on(cx)));
+                assert!(on(cx), "a nested draw leaves it on");
+            });
+            assert!(!on(cx));
+            draw_everything(cx);
+            whole(cx, |_| {});
+            assert!(on(cx), "a check run's whole-text setting outlives a snapshot");
+            let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| whole(cx, |_| panic!("draw failed"))));
+            assert!(panicked.is_err() && on(cx), "a panicking draw restores it too");
+        });
     }
 
     #[test]

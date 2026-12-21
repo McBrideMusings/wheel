@@ -214,7 +214,7 @@ pub fn draw_alone(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: Str
             while woken.try_recv().is_ok() {}
             // Draw, size the window to the pane, and read what the pane still waits for.
             let state = any.update(cx, |_, window, cx| {
-                window.draw(cx).clear();
+                wheel_views::terminal::draw_whole(window, cx);
                 let decoded = wake.clone();
                 client.update(cx, |c, cx| {
                     let mut waiting = c.solo_waiting()?;
@@ -282,7 +282,7 @@ async fn picture(client: &gpui::Entity<Client>, any: gpui::AnyWindowHandle, pane
             if plugin {
                 return super::pane_image::plugin_png(&weak, &pane, cx).await.unwrap_or_else(|| Err("the window closed".into()));
             }
-            cx.update(|window, cx| window.draw(cx).clear()).ok();
+            cx.update(|window, cx| wheel_views::terminal::draw_whole(window, cx)).ok();
             weak.update_in(cx, |c, window, _| c.cut_pane(&pane, window)).unwrap_or_else(|e| Err(e.to_string()))
         })
     }).map_err(|e| e.to_string())?;
