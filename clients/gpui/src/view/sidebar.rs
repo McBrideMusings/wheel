@@ -1954,7 +1954,7 @@ impl Client {
             });
             // The tile is the pane: as big as the pane lets it, its name under it when there is room,
             // and a reason only for a pane that needs you or stopped.
-            let (tile_size, named, reasoned) = sidebar::preview_pane_fit(p.rect.h);
+            let (tile_size, named, reasoned) = sidebar::preview_pane_fit(p.rect.h, line_colour.is_some());
             let tile = div().relative().flex_none().child(self.pane_tile(header::tile(&p.leaf), tile_size, tile_size * 0.3, tile_size * 0.5, cx))
                 .children(badge.map(|c| div().absolute().top(px(-4.)).right(px(-4.)).w(px(9.)).h(px(9.)).rounded_full().bg(rgb(c)).border_2().border_color(rgb(racks::SURFACE_CONTROL))));
             let mut pane = div().absolute().left(px(p.rect.x)).top(px(p.rect.y)).w(px(p.rect.w)).h(px(p.rect.h)).p(px(6.)).rounded(px(6.)).bg(rgb(racks::SURFACE_CONTROL)).overflow_hidden()

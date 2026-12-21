@@ -59,11 +59,13 @@ pub const CHIP_NAME_MAX: f32 = 110.0;
 const CHIP_MORE_W: f32 = 34.0;
 
 /// How a pane of height `h` in the preview draws: its tile's size, whether its name fits under
-/// it, and whether a reason for a pane that needs you or stopped does.
-pub fn preview_pane_fit(h: f32) -> (f32, bool, bool) {
-    match h {
-        h if h >= 96. => (30., true, true),
-        h if h >= 62. => (28., true, false),
+/// it, and whether its reason does. A pane that needs you or stopped gives up its name before its
+/// reason, so the reason is never the part that is cut.
+pub fn preview_pane_fit(h: f32, pain: bool) -> (f32, bool, bool) {
+    match (pain, h) {
+        (_, h) if h >= 96. => (30., true, pain),
+        (true, h) if h >= 48. => (22., false, true),
+        (false, h) if h >= 62. => (28., true, false),
         _ => (22., false, false),
     }
 }
@@ -95,9 +97,10 @@ mod preview_chip_tests {
     use super::*;
     #[test]
     fn a_pane_shows_what_its_height_allows() {
-        assert_eq!(preview_pane_fit(150.), (30., true, true));
-        assert_eq!(preview_pane_fit(70.), (28., true, false));
-        assert_eq!(preview_pane_fit(40.), (22., false, false));
+        assert_eq!(preview_pane_fit(150., true), (30., true, true));
+        assert_eq!(preview_pane_fit(70., false), (28., true, false));
+        assert_eq!(preview_pane_fit(70., true), (22., false, true));
+        assert_eq!(preview_pane_fit(40., false), (22., false, false));
     }
     #[test]
     fn all_fit_or_a_more_chip_takes_room() {
