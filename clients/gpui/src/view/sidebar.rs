@@ -1952,20 +1952,24 @@ impl Client {
                 PaneStatus::Done => Some(racks::DONE),
                 PaneStatus::Idle => None,
             });
-            let tile = div().relative().flex_none().child(self.pane_tile(header::tile(&p.leaf), 18., 5., 9., cx))
+            // The tile is the pane: as big as the pane lets it, its name under it when there is room,
+            // and a reason only for a pane that needs you or stopped.
+            let (tile_size, named, reasoned) = sidebar::preview_pane_fit(p.rect.h);
+            let tile = div().relative().flex_none().child(self.pane_tile(header::tile(&p.leaf), tile_size, tile_size * 0.3, tile_size * 0.5, cx))
                 .children(badge.map(|c| div().absolute().top(px(-4.)).right(px(-4.)).w(px(9.)).h(px(9.)).rounded_full().bg(rgb(c)).border_2().border_color(rgb(racks::SURFACE_CONTROL))));
             let mut pane = div().absolute().left(px(p.rect.x)).top(px(p.rect.y)).w(px(p.rect.w)).h(px(p.rect.h)).p(px(6.)).rounded(px(6.)).bg(rgb(racks::SURFACE_CONTROL)).overflow_hidden()
-                .border_1().border_color(rgb(frame)).flex().flex_col().gap(px(3.))
-                .child(div().flex().items_center().gap(px(6.)).text_xs().font_weight(FontWeight::SEMIBOLD).child(tile)
-                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(preview_name(&p.leaf))));
+                .border_1().border_color(rgb(frame)).flex().flex_col().items_center().justify_center().gap(px(4.)).text_center().child(tile);
             if let Some(wash) = wash {
                 pane = pane.bg(gpui::rgba(wash));
             }
-            if let Some(line) = line {
-                pane = pane.child(div().text_xs().text_color(rgb(line_colour.unwrap_or(DIM))).overflow_hidden().child(line));
+            if named {
+                pane = pane.child(div().max_w_full().text_xs().text_color(rgb(DIM)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(preview_name(&p.leaf)));
+            }
+            if let (true, Some(colour), Some(line)) = (reasoned, line_colour, line) {
+                pane = pane.child(div().text_xs().text_color(rgb(colour)).max_h(px(30.)).overflow_hidden().child(line));
             }
             if let Some(n) = progress {
-                pane = pane.child(div().h(px(3.)).rounded_full().bg(rgb(racks::SURFACE_RAISED)).overflow_hidden().child(div().h_full().w(gpui::relative(f32::from(n.min(100)) / 100.)).bg(rgb(racks::WORKING))));
+                pane = pane.child(div().w(gpui::relative(0.7)).flex_none().h(px(3.)).rounded_full().bg(rgb(racks::SURFACE_RAISED)).overflow_hidden().child(div().h_full().w(gpui::relative(f32::from(n.min(100)) / 100.)).bg(rgb(racks::WORKING))));
             }
             grid = grid.child(pane);
         }

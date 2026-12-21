@@ -50,13 +50,23 @@ pub const DRAG_DISTANCE: f32 = 6.0;
 pub const PREVIEW_OPEN_MS: u64 = 250;
 pub const PREVIEW_CLOSE_MS: u64 = 100;
 pub const PREVIEW_W: f32 = 360.0;
-pub const PREVIEW_GRID_H: f32 = 210.0;
+pub const PREVIEW_GRID_H: f32 = 150.0;
 /// A chip for a backgrounded pane in the preview: its height, the gap between chips, the widest
 /// its name draws, and the `+N` chip's width.
 pub const CHIP_H: f32 = 22.0;
 pub const CHIP_GAP: f32 = 6.0;
 pub const CHIP_NAME_MAX: f32 = 110.0;
 const CHIP_MORE_W: f32 = 34.0;
+
+/// How a pane of height `h` in the preview draws: its tile's size, whether its name fits under
+/// it, and whether a reason for a pane that needs you or stopped does.
+pub fn preview_pane_fit(h: f32) -> (f32, bool, bool) {
+    match h {
+        h if h >= 96. => (30., true, true),
+        h if h >= 62. => (28., true, false),
+        _ => (22., false, false),
+    }
+}
 
 /// The card's height: its padding, the name line, the grid, and the chip row when the tray holds panes.
 pub fn preview_height(tray: bool) -> f32 {
@@ -83,6 +93,12 @@ pub fn chips_fit(widths: &[f32], avail: f32) -> usize {
 #[cfg(test)]
 mod preview_chip_tests {
     use super::*;
+    #[test]
+    fn a_pane_shows_what_its_height_allows() {
+        assert_eq!(preview_pane_fit(150.), (30., true, true));
+        assert_eq!(preview_pane_fit(70.), (28., true, false));
+        assert_eq!(preview_pane_fit(40.), (22., false, false));
+    }
     #[test]
     fn all_fit_or_a_more_chip_takes_room() {
         assert_eq!(chips_fit(&[80., 80.], 340.), 2);
