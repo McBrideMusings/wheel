@@ -7741,3 +7741,76 @@ async fn reading_wheel_spaces_and_an_agents_footer_at_once_never_stops_wheeld_an
     let _ = finished.send(());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `.wheel/agents` lists the agents found on the machine and `.wheel/agent`, what `.wheel/prompt.js`
+/// sends, opens one as a new chat pane right of the page's pane, with the prompt as its first
+/// message. An unknown agent, an empty prompt and a missing token open nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_opens_an_agent_chat_with_its_prompt_beside_its_own_pane() {
+    let dir = Scratch::new("page-agent");
+    let site = dir.0.join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::write(site.join("index.html"), "<p>prompt</p>").unwrap();
+    std::fs::write(
+        dir.0.join("wheel.toml"),
+        format!("[artifacts.site]\npath = {:?}\n", site.display().to_string()),
+    )
+    .unwrap();
+    let (url, addr) = start_daemon_at().await;
+    let (_, pane) = space(&url, &dir.0.to_string_lossy()).await;
+    let mut ws = connect(&url).await;
+    let set = client_op(
+        &mut ws,
+        9100,
+        ClientMsg::PaneSetKind {
+            files: None,
+            home: None,
+            req: Some(9100),
+            pane: pane.clone(),
+            kind: wheel_proto::NewPaneKind::Web,
+            artifact: Some("site".into()),
+            scope: None,
+            url: None,
+            plugin: None,
+        },
+    )
+    .await;
+    assert!(!matches!(set, ServerMsg::Error { .. }), "{set:?}");
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let target = |leaf: &str| format!("/artifacts/{pane}/.wheel/{leaf}");
+
+    let (status, script) = common::http(addr, "GET", &target("prompt.js"), &bearer, b"").await;
+    assert_eq!(status, 200);
+    assert!(script.contains("window.wheelPrompt"), "{script}");
+    let (status, _) = common::http(addr, "GET", &target("agents"), "", b"").await;
+    assert_ne!(status, 200, "the agent list needs the token");
+    let (status, listed) = common::http(addr, "GET", &target("agents"), &bearer, b"").await;
+    assert_eq!(status, 200, "{listed}");
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let names: Vec<&str> = listed.as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"claude"), "{listed}");
+
+    let ask = |agent: &str, prompt: &str| serde_json::json!({ "agent": agent, "prompt": prompt }).to_string();
+    let panes = |layout: &serde_json::Value| layout.to_string().matches("\"node\":\"pane\"").count();
+    let before = panes(&layout(&url).await);
+    let (status, _) = common::http(addr, "POST", &target("agent"), "", ask("claude", "hi").as_bytes()).await;
+    assert_ne!(status, 200, "opening a chat needs the token");
+    for (agent, prompt) in [("nosuch", "hi"), ("claude", "  ")] {
+        let (status, body) = common::http(addr, "POST", &target("agent"), &bearer, ask(agent, prompt).as_bytes()).await;
+        assert_eq!(status, 400, "{agent:?} {prompt:?}: {body}");
+    }
+    assert_eq!(panes(&layout(&url).await), before, "a refused request adds no pane");
+
+    let (status, body) = common::http(addr, "POST", &target("agent"), &bearer, ask("claude", "settle wh-ahm").as_bytes()).await;
+    assert_eq!(status, 200, "{body}");
+    let opened = serde_json::from_str::<serde_json::Value>(&body).unwrap()["pane"].as_str().unwrap().to_string();
+    let after = layout(&url).await;
+    assert_eq!(panes(&after), before + 1, "{after}");
+    let root = &after["spaces"][0]["root"];
+    assert_eq!(root["node"], "split", "{root}");
+    assert_eq!(root["axis"], "horizontal", "the chat opens beside the page, right of it (a left, b right): {root}");
+    assert_eq!(root["a"]["id"], pane.as_str(), "{root}");
+    assert_eq!(root["b"]["id"], opened.as_str(), "{root}");
+    assert!(root["b"]["agent"].is_string(), "the new pane runs an agent: {root}");
+    assert_eq!(root["b"]["pane_title"], "settle wh-ahm", "the prompt was its first message: {root}");
+}

@@ -71,7 +71,7 @@ impl AppState {
 
     /// The pane in a space that shows page `page`: the web pane itself, the plugin pane that
     /// embeds it, or the agent pane whose transcript holds it as a card.
-    fn page_host(&self, page: &str) -> Option<String> {
+    pub(crate) fn page_host(&self, page: &str) -> Option<String> {
         let shown = self.spaces.lock().unwrap().spaces.iter().any(|s| {
             matches!(crate::spaces::space_find(s, page), Some(PaneKind::Web { .. }))
         });
