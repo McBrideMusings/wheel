@@ -15,6 +15,25 @@ pub const SLOW_FRAME_MS: f64 = 20.;
 /// A space switch this long, press to the frame that draws the space, is noticed.
 pub const SLOW_SWITCH_MS: f64 = 100.;
 
+/// A WKWebView costs the main thread 25 to 55 ms to make, so a frame makes one native view and the next frame the next.
+#[derive(Default)]
+pub struct ViewBudget {
+    made: bool,
+    /// A view was refused its turn: another frame is due.
+    pub waiting: bool,
+}
+
+impl ViewBudget {
+    /// Whether this frame may make another view; a refusal asks for another frame.
+    pub fn take(&mut self) -> bool {
+        if std::mem::replace(&mut self.made, true) {
+            self.waiting = true;
+            return false;
+        }
+        true
+    }
+}
+
 /// Where a render spent its time: each named stage's ms since the one before it.
 pub struct Stages {
     last: Instant,
@@ -211,6 +230,18 @@ mod tests {
         assert_eq!(r["term_resizes_by_pane"], serde_json::json!({"p9": 1, "t2": 1}));
         assert_eq!(r["switches"].as_array().unwrap().len(), 1);
         assert_eq!(r["recording"], false);
+    }
+
+    #[test]
+    fn a_frame_makes_one_view_and_the_next_frame_the_next() {
+        let mut frame = ViewBudget::default();
+        assert!(frame.take());
+        assert!(!frame.waiting);
+        assert!(!frame.take() && !frame.take());
+        assert!(frame.waiting);
+        // The frame it asked for starts a fresh budget.
+        let mut next = ViewBudget::default();
+        assert!(next.take() && !next.waiting);
     }
 
     #[test]

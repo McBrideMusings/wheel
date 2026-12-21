@@ -822,6 +822,7 @@ impl Client {
                         }
                         // `pane_reload`: a web pane's page opens again, a browser reloads its page, a plugin pane runs its script from the top.
                         ServerMsg::PaneReload { pane } => {
+                            self.open_waiting_view(pane);
                             self.reload_embedded_page(pane);
                             if self.opened.contains_key(pane) {
                                 self.native.reload(pane);
@@ -884,6 +885,7 @@ impl Client {
                         // view's render. A pane it does not draw is refused, and when no window draws it
                         // the connection hands it to one window to draw alone (`alone.rs`).
                         ServerMsg::RenderPane { id, pane, full } => {
+                            self.open_waiting_view(pane);
                             let drawn = self.drawn_now.contains(pane);
                             let opened = self.opened.contains_key(pane);
                             if drawn && self.terms.panes.contains_key(pane) {
@@ -904,6 +906,7 @@ impl Client {
                         }
                         // `wheel pane eval|dom|shot --selector|record|observe|click|type|set|key|scroll` on a browser pane's page, or `open` to send it to a page; `observe|click|type|set|scroll` on a plugin pane's view.
                         ServerMsg::InspectPane { id, pane, action, arg } => {
+                            self.open_waiting_view(pane);
                             if self.opened.get(pane).map(String::as_str) == Some("browser") {
                                 self.native.inspect(*id, pane, action, arg.as_deref());
                             } else if self.plugins.contains_key(pane) {
@@ -2636,6 +2639,43 @@ impl Client {
     /// A view in a layer has every card above it cut out of it, and its own card's resize corner.
     /// The plugin panes and `agent/view` panes shown get their scripts here, as the pane host opened
     /// the views it was shown; each keeps running while its space is hidden.
+    /// What the native view of a browser or web pane is bound to: the pane's kind, and for an
+    /// artifact its scope, name and the pane's directory (its store and scheme handler). None for a pane with no such view.
+    fn native_view_kind(&self, leaf: &Leaf) -> Option<String> {
+        match leaf.kind.as_str() {
+            "web" => Some(format!("web:{}:{}:{}", leaf.scope.as_deref().unwrap_or("project"), leaf.label, self.space().and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default())),
+            "browser" => Some("browser".to_owned()),
+            _ => None,
+        }
+    }
+    /// Whether `leaf` has no native view yet, or one of another kind.
+    fn native_view_waits(&self, leaf: &Leaf) -> bool {
+        self.native_view_kind(leaf).is_some_and(|kind| self.opened.get(&leaf.id) != Some(&kind))
+    }
+    /// Make `leaf`'s native view now.
+    fn open_native_view(&mut self, leaf: &Leaf) {
+        let Some(kind) = self.native_view_kind(leaf) else { return };
+        let opening = std::time::Instant::now();
+        match leaf.kind.as_str() {
+            "browser" => self.native.open_browser(&leaf.id, leaf.url.as_deref().unwrap_or("about:blank"), self.daemon_is_remote()),
+            _ => {
+                let cwd = self.space().and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default().to_owned();
+                self.native.open_artifact(&leaf.id, &leaf.label, leaf.scope.as_deref().unwrap_or("project"), self.space_id.as_deref(), &cwd, &self.endpoint.daemon());
+            }
+        }
+        wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("pane {}: native {} view opened in {:.0} ms", leaf.id, leaf.kind, opening.elapsed().as_secs_f64() * 1000.));
+        self.opened.insert(leaf.id.clone(), kind);
+        // A view opened in place of another starts unplaced, so it is placed with the next frame.
+        self.placed.remove(&leaf.id);
+    }
+    /// A request that names `pane` finds its view made, though a frame makes only one: the pane's
+    /// view, when the space on screen holds it and it waits for its frame, is made now.
+    fn open_waiting_view(&mut self, pane: &str) {
+        let waiting = self.space().and_then(|s| s.shown().find(|l| l.id == pane)).filter(|l| self.native_view_waits(l)).cloned();
+        if let Some(leaf) = waiting {
+            self.open_native_view(&leaf);
+        }
+    }
     fn sync_native(&mut self, layers: &[Layer], cx: &mut Context<Self>) {
         self.native_panes.clear();
         self.pages.clear();
@@ -2647,8 +2687,7 @@ impl Client {
         let over_all: Vec<Rect> = self.tray_holes().into_iter().chain(self.edge_bar()).chain(self.toast_frames.borrow().iter().copied()).chain(self.sidebar_more_rect()).collect();
         let area = self.grid_area();
         // A WKWebView costs the main thread 26 to 52 ms to make, so a frame makes one and the next frame the next.
-        let mut view_made = false;
-        let mut view_waiting = false;
+        let mut views = metrics::ViewBudget::default();
         for (n, layer) in layers.iter().enumerate() {
             let over: Vec<[f64; 4]> = layers[n + 1..].iter().filter_map(|l| l.card.as_ref().map(|c| c.frame)).chain(layer.card.as_ref().map(|c| c.grip)).chain(over_all.iter().copied()).map(at).collect();
             for p in &layer.leaves {
@@ -2679,28 +2718,14 @@ impl Client {
                     self.files.places.insert(p.leaf.id.clone(), (rect, failed, holes, alpha));
                     continue;
                 }
-                let scope = p.leaf.scope.as_deref().unwrap_or("project");
-                let cwd = self.space().and_then(|s| s.pane_dir(&p.leaf.id)).unwrap_or_default().to_owned();
-                let kind = match p.leaf.kind.as_str() {
-                    // The view is bound to its artifact's scope, name and the pane's directory (its store and scheme handler).
-                    "web" => format!("web:{scope}:{}:{cwd}", p.leaf.label),
-                    "browser" => "browser".to_owned(),
-                    _ => continue,
-                };
-                if self.opened.get(&p.leaf.id) != Some(&kind) {
-                    if std::mem::replace(&mut view_made, true) {
-                        view_waiting = true;
+                if self.native_view_kind(&p.leaf).is_none() {
+                    continue;
+                }
+                if self.native_view_waits(&p.leaf) {
+                    if !views.take() {
                         continue;
                     }
-                    let opening = std::time::Instant::now();
-                    match p.leaf.kind.as_str() {
-                        "browser" => self.native.open_browser(&p.leaf.id, p.leaf.url.as_deref().unwrap_or("about:blank"), self.daemon_is_remote()),
-                        _ => self.native.open_artifact(&p.leaf.id, &p.leaf.label, scope, self.space_id.as_deref(), &cwd, &self.endpoint.daemon()),
-                    }
-                    wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("pane {}: native {} view opened at {:?} in {:.0} ms", p.leaf.id, p.leaf.kind, rect, opening.elapsed().as_secs_f64() * 1000.));
-                    self.opened.insert(p.leaf.id.clone(), kind);
-                    // A view opened in place of another starts unplaced, so it is placed below.
-                    self.placed.remove(&p.leaf.id);
+                    self.open_native_view(&p.leaf);
                 }
                 if self.placed.get(&p.leaf.id).is_none_or(|(r, f, h, a)| (*r, *f, *a) != (rect, failed, alpha) || *h != holes) {
                     self.native.place(&p.leaf.id, rect, failed, &holes, alpha);
@@ -2709,7 +2734,7 @@ impl Client {
                 self.native_panes.push(p.leaf.id.clone());
             }
         }
-        if view_waiting {
+        if views.waiting {
             self.redraw_in(0, cx);
         }
         // The view drawn over the grid area is its embeds' page, under what draws over every layer.
