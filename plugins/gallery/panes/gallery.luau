@@ -642,6 +642,12 @@ local function modifiers_class(state, data)
             put("Button", nil, { child = txt("Bordered"), action = act() }),
             put("Button", nil, { child = txt("Disabled"), variant = "borderless", action = act(), modifiers = { { padding = { 2, 5 } }, { disabled = true } } }),
         }, { justify = "start" })),
+        mrow("(no hoverEffect), frame maxWidth infinity", "a borderless Button that takes the width keeps its share of a Row under its hover fill", row({
+            put("Button", nil, { key = "hover-wide-1", child = txt("Share one"), variant = "borderless", action = act(),
+                modifiers = { { padding = 8 }, { frame = { maxWidth = "infinity", alignment = "leading" } }, { overlay = { stroke = "separator", cornerRadius = 8 } } } }),
+            put("Button", nil, { key = "hover-wide-2", child = txt("Share two"), variant = "borderless", action = act(),
+                modifiers = { { padding = 8 }, { frame = { maxWidth = "infinity", alignment = "leading" } }, { overlay = { stroke = "separator", cornerRadius = 8 } } } }),
+        }, { spacing = 8 })),
         mrow("hoverEffect", "none: no hover feedback; highlight: the fill on any view, where the list puts it", row({
             put("Button", nil, { key = "hover-none", child = txt("No hover"), variant = "borderless", action = act(), modifiers = { { padding = { 2, 5 } }, { hoverEffect = "none" } } }),
             mod("Highlighted text", { padding = { 2, 5 } }, { hoverEffect = "highlight" }),
@@ -706,7 +712,10 @@ local function system_class()
             { "value #RRGGBB", put("ColorPicker", nil, { title = "Tint", value = "#3478F6" }) },
         } },
         { "Popover", "popover", {
-            { "child 0 trigger, child 1 content", put("Popover", { txt("Open popover"), txt("Popover content") }) },
+            { "child 0 trigger, child 1 content; a press outside, Escape or another Popover opening closes it", row({
+                put("Popover", { txt("Open popover"), txt("Popover content") }, { key = "pop-a" }),
+                put("Popover", { txt("Open another"), txt("Other content") }, { key = "pop-b" }),
+            }, { justify = "start" }) },
         } },
         { "Alert", "alert", {
             { "presented false; not shown", put("Alert", nil, {

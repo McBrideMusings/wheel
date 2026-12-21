@@ -297,6 +297,11 @@ pub trait KeyActions: PluginClient {
                 true
             }
         };
+        // Escape closes an open Popover before the page hears it, as an AppKit popover takes its cancel.
+        if phase == KeyPhase::Down && k.key == "escape" && same_modifiers(&k.modifiers, &Modifiers::default()) && crate::host::close_popovers(host) {
+            cx.refresh_windows();
+            return true;
+        }
         let Some(taken) = route(host, k, phase).filter(|_| pressed) else { return false };
         match taken {
             Taken::Raise { id, key, context } => {
