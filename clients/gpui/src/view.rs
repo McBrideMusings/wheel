@@ -3568,11 +3568,15 @@ impl Render for Client {
         if self.images.unasked() {
             self.ask_images(cx);
         }
-        // Painted last, so a recording frame's time runs to the end of its paint.
-        if self.metrics.borrow().recording() {
-            let (metrics, space) = (self.metrics.clone(), self.space_id.clone());
-            root = root.child(gpui::canvas(|_, _, _| {}, move |_, _, _, _| metrics.borrow_mut().painted(frame_began, space.as_deref())).absolute().size_0());
-        }
+        // Painted last, so a frame's time runs to the end of its paint.
+        let built_ms = frame_began.elapsed().as_secs_f64() * 1000.;
+        let (metrics, space) = (self.metrics.clone(), self.space_id.clone());
+        root = root.child(gpui::canvas(|_, _, _| {}, move |_, _, _, _| {
+            let lines = metrics.borrow_mut().painted(frame_began, built_ms, space.as_deref());
+            for line in lines {
+                wheel_gpui_core::applog::warn(wheel_gpui_core::applog::area::UI, &line);
+            }
+        }).absolute().size_0());
         root
     }
 }
