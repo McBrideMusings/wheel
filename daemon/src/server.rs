@@ -2091,8 +2091,8 @@ async fn handle(
                 None
             }
             // A pane names the agent but it has not started (a restore keeps it until the login
-            // shell answers): the attach streams once it does.
-            Err(message) => match state.unstarted_pane_agent(&agent) {
+            // shell answers), or started just now: the attach streams once it runs.
+            Err(message) => match state.pane_named_agent(&agent) {
                 Some(name) => {
                     tracing::info!(%peer, agent = %name, "agent attach waits for the agent to start");
                     let task = attach_when_started(state.clone(), name.clone(), req, out.clone(), peer);
@@ -2160,7 +2160,7 @@ async fn handle(
         ClientMsg::AgentDetach { agent } => {
             let agent = match state.resolve_agent(&agent) {
                 Ok(found) => found.agent.name.clone(),
-                Err(_) => state.unstarted_pane_agent(&agent).unwrap_or(agent),
+                Err(_) => state.pane_named_agent(&agent).unwrap_or(agent),
             };
             if let Some(task) = forwards.remove(&format!("agent:{agent}")) {
                 task.abort();
@@ -4356,7 +4356,7 @@ fn attach_when_started(
         loop {
             match state.agent(&name) {
                 Ok(agent) => return stream_agent(agent, req, out, peer).await,
-                Err(message) if state.unstarted_pane_agent(&name).is_none() => {
+                Err(message) if state.pane_named_agent(&name).is_none() => {
                     let _ = out.send(failed(req, message)).await;
                     return;
                 }
@@ -4620,6 +4620,25 @@ mod tests {
             other => panic!("expected a change, got {other:?}"),
         }
         forward.abort();
+    }
+
+    /// An attach that found no agent asks whether a pane names it; an agent starting between the
+    /// two reads must still count as named, or the attach is refused and the pane draws blank.
+    #[tokio::test]
+    async fn a_pane_names_its_agent_whether_or_not_it_runs() {
+        let base = crate::test_support::scratch();
+        let state = AppState::new("/dev/null".into(), "t".into(), base.join("inst"), "/bin/false".into());
+        state.setting_set("agent.claude.command", "/usr/bin/true", None, true).unwrap();
+        let root: Node = serde_json::from_value(serde_json::json!({"node": "pane", "id": "p1", "kind": "agent", "agent": "w1", "harness": "claude"})).unwrap();
+        let space: wheel_proto::SpaceInfo = serde_json::from_value(serde_json::json!({"id": "s1", "name": "s", "cwd": "/", "root": root})).unwrap();
+        state.spaces.lock().unwrap().spaces.push(space);
+        assert_eq!(state.pane_named_agent("w1").as_deref(), Some("w1"));
+        state.spawn_agent("w1", ("p1", "claude"), &base.display().to_string(), AgentStart::default()).unwrap();
+        assert!(state.agent("w1").is_ok(), "the agent runs");
+        assert_eq!(state.pane_named_agent("w1").as_deref(), Some("w1"), "a running agent is still the pane's");
+        assert_eq!(state.pane_named_agent("p1").as_deref(), Some("w1"), "named by its pane's id");
+        assert_eq!(state.pane_named_agent("w2"), None, "no pane names w2");
+        state.end_agent("w1");
     }
 
     #[test]
