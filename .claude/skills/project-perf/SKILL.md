@@ -21,6 +21,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | chat | `bash .claude/skills/project-verify/tools/perf-chat.sh` | anything under `clients/gpui`; a daemon change to agents, files, links or artifacts |
 | live | `bash .claude/skills/project-verify/tools/perf-chat.sh --live` | every client deploy, against the installed app and running wheeld |
 | spaces | `bash .claude/skills/project-verify/tools/perf-spaces.sh` | anything under `clients/gpui`; a change to how spaces, the sidebar or a window draw |
+| heavy space | `bash .claude/skills/project-verify/tools/perf-heavyspace.sh` | a change to what a frame does when a space is first shown or shown again: native views, terminals, agent attach, pane bodies |
 | long chat | `bash .claude/skills/project-verify/tools/perf-longchat.sh` | anything under `clients/gpui` that changes how the transcript lays out, wraps or caches rows; a change to how a window resizes |
 | hidden turns | `bash .claude/skills/project-verify/tools/perf-hidden-turns.sh` | anything that animates or ticks in `clients/gpui`; a change to how a hidden space is hidden |
 | layout | `bash .claude/skills/project-verify/tools/grid-motion.sh` | anything under `clients/gpui`; a change to spaces or terminals |
@@ -84,6 +85,15 @@ The shown agent pane draws its body again on every frame its size changes, since
 bodies therefore grows with the frames the motion takes, and the check names the panes instead: any pane outside the
 shown space in `.bodies` fails it. Idle 4 s with the sidebar open draws 0 frames; eight switches cost the main thread
 64-70 ms.
+
+## heavy space
+
+`perf-heavyspace.sh`: a light space and a heavy one (4 agent panes of 120 replies, 3 terminals of 20,000 lines, 3 plugin panes, 4 browser panes), the light one on screen. It records the first switch to the heavy space and eight switches between the two (`POST /spacetap`), and prints the app log's slow-frame lines, which name the costliest stages of a slow render (`sync_native 90`). A WKWebView costs the main thread 25 to 55 ms to make, so a frame makes one native view and the next frame the next.
+
+| Measure | Limit | Now | Broken |
+| --- | --- | --- | --- |
+| first show of the heavy space, press to frame | 100 ms | 71 ms | 148-188 ms (every browser pane's view made in the switch frame) |
+| eight switches, press to frame | 100 ms | 3-13 ms | |
 
 ## long chat
 

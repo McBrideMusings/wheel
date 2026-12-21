@@ -138,6 +138,8 @@ pub struct Pages {
     me: Weak<Pages>,
     frames: UnboundedSender<Frame>,
     pages: RefCell<HashMap<String, Page>>,
+    /// The view [`Pages::warm`] made to start the web content process.
+    warm: RefCell<Option<Retained<WKWebView>>>,
     /// What the browsers logged, the last 200 lines, for the check's report.
     logs: RefCell<VecDeque<String>>,
     errors: RefCell<Vec<String>>,
@@ -422,6 +424,7 @@ impl Pages {
             me: me.clone(),
             frames,
             pages: RefCell::default(),
+            warm: RefCell::default(),
             logs: RefCell::default(),
             errors: RefCell::default(),
             waiting: RefCell::default(),
@@ -497,6 +500,18 @@ impl Pages {
 
     fn is_browser(&self, pane: &str) -> bool {
         self.pages.borrow().get(pane).is_some_and(|p| p.browser.is_some())
+    }
+
+    /// Launch the web content process: a view with a blank page, kept and shown nowhere, so the first
+    /// pane's view finds the process running. Does nothing once done.
+    pub fn warm(&self) {
+        if self.warm.borrow().is_some() {
+            return;
+        }
+        let configuration = unsafe { WKWebViewConfiguration::new(main_thread()) };
+        let view = platform::pane_view(&configuration);
+        unsafe { drop(view.loadHTMLString_baseURL(&NSString::from_str(""), None)) };
+        *self.warm.borrow_mut() = Some(view);
     }
 
     /// A browser on `url`, or a web pane on the plain URL `url`, in `slot`. Opening a browser

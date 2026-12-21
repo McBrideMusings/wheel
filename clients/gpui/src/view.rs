@@ -2633,7 +2633,7 @@ impl Client {
     /// A view in a layer has every card above it cut out of it, and its own card's resize corner.
     /// The plugin panes and `agent/view` panes shown get their scripts here, as the pane host opened
     /// the views it was shown; each keeps running while its space is hidden.
-    fn sync_native(&mut self, layers: &[Layer]) {
+    fn sync_native(&mut self, layers: &[Layer], cx: &mut Context<Self>) {
         self.native_panes.clear();
         self.pages.clear();
         self.files.places.clear();
@@ -2643,6 +2643,9 @@ impl Client {
         // The tray chip and its list, the edge bar and the toasts draw over every layer.
         let over_all: Vec<Rect> = self.tray_holes().into_iter().chain(self.edge_bar()).chain(self.toast_frames.borrow().iter().copied()).chain(self.sidebar_more_rect()).collect();
         let area = self.grid_area();
+        // A WKWebView costs the main thread 26 to 52 ms to make, so a frame makes one and the next frame the next.
+        let mut view_made = false;
+        let mut view_waiting = false;
         for (n, layer) in layers.iter().enumerate() {
             let over: Vec<[f64; 4]> = layers[n + 1..].iter().filter_map(|l| l.card.as_ref().map(|c| c.frame)).chain(layer.card.as_ref().map(|c| c.grip)).chain(over_all.iter().copied()).map(at).collect();
             for p in &layer.leaves {
@@ -2682,11 +2685,16 @@ impl Client {
                     _ => continue,
                 };
                 if self.opened.get(&p.leaf.id) != Some(&kind) {
+                    if std::mem::replace(&mut view_made, true) {
+                        view_waiting = true;
+                        continue;
+                    }
+                    let opening = std::time::Instant::now();
                     match p.leaf.kind.as_str() {
                         "browser" => self.native.open_browser(&p.leaf.id, p.leaf.url.as_deref().unwrap_or("about:blank"), self.daemon_is_remote()),
                         _ => self.native.open_artifact(&p.leaf.id, &p.leaf.label, scope, self.space_id.as_deref(), &cwd, &self.endpoint.daemon()),
                     }
-                    wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("pane {}: native {} view opened at {:?}", p.leaf.id, p.leaf.kind, rect));
+                    wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("pane {}: native {} view opened at {:?} in {:.0} ms", p.leaf.id, p.leaf.kind, rect, opening.elapsed().as_secs_f64() * 1000.));
                     self.opened.insert(p.leaf.id.clone(), kind);
                     // A view opened in place of another starts unplaced, so it is placed below.
                     self.placed.remove(&p.leaf.id);
@@ -2697,6 +2705,9 @@ impl Client {
                 }
                 self.native_panes.push(p.leaf.id.clone());
             }
+        }
+        if view_waiting {
+            self.redraw_in(0, cx);
         }
         // The view drawn over the grid area is its embeds' page, under what draws over every layer.
         if let Some(address) = self.view_drawn.clone() {
@@ -3228,6 +3239,7 @@ fn divider_element(d: &Divider, cx: &mut Context<Client>) -> gpui::Div {
 impl Render for Client {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_began = std::time::Instant::now();
+        let mut stages = metrics::Stages::begin(frame_began);
         let v = window.viewport_size();
         self.win.viewport = (f32::from(v.width), f32::from(v.height));
         self.win.fullscreen = window.is_fullscreen();
@@ -3276,6 +3288,7 @@ impl Render for Client {
         self.sync_mode();
         self.sync_view_badges();
         let view = self.sync_view_host();
+        stages.mark("shell");
         let space_held = self.space_id.as_deref().is_some_and(|s| self.quarantine.isolates_space(s));
         // A quarantined space opens none of its views and draws its card in place of its panes.
         let grid_off = self.grid_off();
@@ -3291,16 +3304,24 @@ impl Render for Client {
             let all: HashSet<&str> = self.spaces.iter().flat_map(|s| s.all()).map(|l| l.id.as_str()).collect();
             self.last_sizes.retain(|pane, _| all.contains(pane.as_str()));
         }
-        self.sync_native(&layers);
+        if self.spaces.iter().any(|s| s.all().any(|l| matches!(l.kind.as_str(), "browser" | "web"))) {
+            self.native.warm_web();
+        }
+        self.sync_native(&layers, cx);
+        stages.mark("sync_native");
         self.count_drawn_embeds();
+        stages.mark("count_embeds");
         self.recount_embeds_after_paint(window, cx);
+        stages.mark("recount_embeds");
         self.sync_terms(&layers, window);
+        stages.mark("sync_terms");
         self.sync_card_views();
         self.sync_agents(Self::agents_of(&leaves));
         let hosts = self.embed_hosts(&leaves);
         self.sync_agents(self.embed_agents(&hosts));
         self.sync_embed_slots(&hosts);
         self.restage_near_embeds(cx);
+        stages.mark("embeds");
         self.frames += 1;
         self.settle_selection();
         if let Some((agent, address, keys)) = self.links.pending.take() {
@@ -3309,6 +3330,7 @@ impl Render for Client {
         self.ask_probes();
         self.ask_images(cx);
         self.sync_columns();
+        stages.mark("sync_columns");
         self.fill_selection_texts(cx);
         // Taken before this frame clears what the last one drew: the card goes where its link was.
         let link_card = self.link_card(cx);
@@ -3321,6 +3343,7 @@ impl Render for Client {
         self.tick_files(cx);
         self.sync_files(window, cx);
         self.sync_files_native();
+        stages.mark("files");
         let mut root = div().relative().track_focus(&self.handle).when(self.links.hover.is_some(), |d| d.cursor_pointer())
             .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, cx| this.talk_modifiers(&e.modifiers, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
@@ -3410,7 +3433,8 @@ impl Render for Client {
         // While the grid moves or a pane is zoomed, panes slide past the grid's edge: they draw
         // clipped to it, in window coordinates inside a layer the grid's size.
         let clipped = moving || self.zoomed_here().is_some();
-        let mut grid = div().absolute().left_0().top_0().size_full();
+stages.mark("chrome");
+                let mut grid = div().absolute().left_0().top_0().size_full();
         let hot = self.card_hot_edge().and(self.card_drag.as_ref()).map(|d| d.pane.clone());
         for layer in &layers {
             // The card held over the grid's edge draws faded (PoppedWindow's opacity).
@@ -3439,6 +3463,7 @@ impl Render for Client {
         }
         // A window whose wheeld dropped keeps its last state, dimmed; input already waits on `Link::Up`.
         let grid = if self.link_opacity() < 1. { grid.opacity(self.link_opacity()) } else { grid };
+        stages.mark("panes");
         root = if clipped {
             let a = self.grid_area();
             let (w, h) = self.win.viewport;
@@ -3572,10 +3597,12 @@ impl Render for Client {
             self.ask_images(cx);
         }
         // Painted last, so a frame's time runs to the end of its paint.
+        stages.mark("overlays");
         let built_ms = frame_began.elapsed().as_secs_f64() * 1000.;
+        let worst = if built_ms > metrics::SLOW_FRAME_MS { stages.worst() } else { String::new() };
         let (metrics, space) = (self.metrics.clone(), self.space_id.clone());
         root = root.child(gpui::canvas(|_, _, _| {}, move |_, _, _, _| {
-            let lines = metrics.borrow_mut().painted(frame_began, built_ms, space.as_deref());
+            let lines = metrics.borrow_mut().painted(frame_began, built_ms, &worst, space.as_deref());
             for line in lines {
                 wheel_gpui_core::applog::warn(wheel_gpui_core::applog::area::UI, &line);
             }
