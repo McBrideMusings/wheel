@@ -821,6 +821,7 @@ impl Client {
                             return false;
                         }
                         // `pane_reload`: a web pane's page opens again, a browser reloads its page, a plugin pane runs its script from the top.
+                        ServerMsg::PaneReload { .. } if self.parked => return false,
                         ServerMsg::PaneReload { pane } => {
                             self.open_waiting_view(pane);
                             self.reload_embedded_page(pane);
@@ -2633,14 +2634,7 @@ impl Client {
         }
         self.send(&ClientMsg::PaneSetKind { files: None, home: None, req: None, pane: pane.to_owned(), kind: NewPaneKind::Web, artifact: Some(info.name.clone()), scope: Some(info.scope), url: None, plugin: None });
     }
-    /// Give every web pane and every terminal pane (with a daemon terminal) its own native view,
-    /// put each on its pane's body, hide the views of panes in other spaces, and close the views
-    /// of panes no space has any more.
-    /// A view in a layer has every card above it cut out of it, and its own card's resize corner.
-    /// The plugin panes and `agent/view` panes shown get their scripts here, as the pane host opened
-    /// the views it was shown; each keeps running while its space is hidden.
-    /// What the native view of a browser or web pane is bound to: the pane's kind, and for an
-    /// artifact its scope, name and the pane's directory (its store and scheme handler). None for a pane with no such view.
+    /// The kind of native view `leaf` is bound to: a browser, or an artifact with its scope, name and the pane's directory (its store and scheme handler); none for any other pane.
     fn native_view_kind(&self, leaf: &Leaf) -> Option<String> {
         match leaf.kind.as_str() {
             "web" => Some(format!("web:{}:{}:{}", leaf.scope.as_deref().unwrap_or("project"), leaf.label, self.space().and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default())),
@@ -2652,9 +2646,27 @@ impl Client {
     fn native_view_waits(&self, leaf: &Leaf) -> bool {
         self.native_view_kind(leaf).is_some_and(|kind| self.opened.get(&leaf.id) != Some(&kind))
     }
-    /// Make `leaf`'s native view now.
+    /// Whether this window may make the native view of `pane` now: not in a parked client, for a
+    /// quarantined pane or space, off the spaces grid, while the server is stopped from the menu or
+    /// on an incompatible link.
+    fn may_make_view(&self, pane: &str) -> bool {
+        ViewGate {
+            parked: self.parked,
+            pane_isolated: self.quarantine.isolates_pane(pane),
+            space_isolated: self.space_id.as_deref().is_some_and(|s| self.quarantine.isolates_space(s)),
+            grid_off: self.grid_off(),
+            server_stopped: !self.is_little() && self.server_stopped_notice(),
+            incompatible: matches!(self.link, Link::Incompatible { .. }),
+        }
+        .allows()
+    }
+    /// Make `leaf`'s native view now, when the window may: the one place a view is made, with the crash guard told which pane first.
     fn open_native_view(&mut self, leaf: &Leaf) {
         let Some(kind) = self.native_view_kind(leaf) else { return };
+        if !self.may_make_view(&leaf.id) {
+            return;
+        }
+        crate::crash_guard::mark_pane(&leaf.id);
         let opening = std::time::Instant::now();
         match leaf.kind.as_str() {
             "browser" => self.native.open_browser(&leaf.id, leaf.url.as_deref().unwrap_or("about:blank"), self.daemon_is_remote()),
@@ -2668,14 +2680,19 @@ impl Client {
         // A view opened in place of another starts unplaced, so it is placed with the next frame.
         self.placed.remove(&leaf.id);
     }
-    /// A request that names `pane` finds its view made, though a frame makes only one: the pane's
-    /// view, when the space on screen holds it and it waits for its frame, is made now.
+    /// Make the view of `pane`, when the space on screen holds it and it waits for its frame (a frame makes one view), so a request that names it finds it made.
     fn open_waiting_view(&mut self, pane: &str) {
         let waiting = self.space().and_then(|s| s.shown().find(|l| l.id == pane)).filter(|l| self.native_view_waits(l)).cloned();
         if let Some(leaf) = waiting {
             self.open_native_view(&leaf);
         }
     }
+    /// Give every web pane and every terminal pane (with a daemon terminal) its own native view,
+    /// put each on its pane's body, hide the views of panes in other spaces, and close the views
+    /// of panes no space has any more.
+    /// A view in a layer has every card above it cut out of it, and its own card's resize corner.
+    /// The plugin panes and `agent/view` panes shown get their scripts here, as the pane host opened
+    /// the views it was shown; each keeps running while its space is hidden.
     fn sync_native(&mut self, layers: &[Layer], cx: &mut Context<Self>) {
         self.native_panes.clear();
         self.pages.clear();
@@ -2726,6 +2743,9 @@ impl Client {
                         continue;
                     }
                     self.open_native_view(&p.leaf);
+                    if !self.opened.contains_key(&p.leaf.id) {
+                        continue;
+                    }
                 }
                 if self.placed.get(&p.leaf.id).is_none_or(|(r, f, h, a)| (*r, *f, *a) != (rect, failed, alpha) || *h != holes) {
                     self.native.place(&p.leaf.id, rect, failed, &holes, alpha);
@@ -4140,9 +4160,37 @@ fn context_ring(pane: &str, agent: &str, t: Option<&Transcript>, raw: bool, figu
 
 use wheel_views::chat::{Texts, blocks_el, user_bubble};
 
+/// What stops a window from making a native view.
+struct ViewGate {
+    parked: bool,
+    pane_isolated: bool,
+    space_isolated: bool,
+    grid_off: bool,
+    server_stopped: bool,
+    incompatible: bool,
+}
+
+impl ViewGate {
+    fn allows(&self) -> bool {
+        !(self.parked || self.pane_isolated || self.space_isolated || self.grid_off || self.server_stopped || self.incompatible)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_one_reason_stops_a_native_view() {
+        let open = || ViewGate { parked: false, pane_isolated: false, space_isolated: false, grid_off: false, server_stopped: false, incompatible: false };
+        assert!(open().allows());
+        assert!(!ViewGate { parked: true, ..open() }.allows());
+        assert!(!ViewGate { pane_isolated: true, ..open() }.allows());
+        assert!(!ViewGate { space_isolated: true, ..open() }.allows());
+        assert!(!ViewGate { grid_off: true, ..open() }.allows());
+        assert!(!ViewGate { server_stopped: true, ..open() }.allows());
+        assert!(!ViewGate { incompatible: true, ..open() }.allows());
+    }
 
     #[test]
     fn the_button_row_drops_the_ring_figure_before_the_stop_button_and_never_the_controls() {

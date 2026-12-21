@@ -81,7 +81,7 @@ if [ "$BROWSERS" -gt 0 ]; then
 fi
 sleep 1.2
 FIRST="$(app_post "/metrics?action=stop")"
-[ "$BROWSERS" -gt 0 ] && check "a web eval on the last browser pane, sent at the switch, finds its view ($EVAL)" test "${EVAL#*\"error\"}" = "$EVAL"
+[ "$BROWSERS" -gt 0 ] && check "a web eval on the last browser pane, sent at the switch, finds its view ($EVAL)" test "$EVAL" = '{"result":2}'
 BACK="$(hop "$LIGHT")"
 SWITCH="$(hop "$HEAVY" "$LIGHT" "$HEAVY" "$LIGHT" "$HEAVY" "$LIGHT" "$HEAVY" "$LIGHT")"
 field() { jq -r "$2" <<<"$1"; }
