@@ -358,6 +358,7 @@ impl Client {
         if self.title_menu.take().is_some() {
             self.agents_motion.borrow_mut().reset();
             self.agents_moving.set(false);
+            self.agents_ambient.set(false);
             self.sync_overlay();
         }
     }
@@ -779,6 +780,7 @@ impl Client {
         let (placed, moving) = self.agents_motion.borrow_mut().frame(now, &targets, total);
         let open = self.agents_motion.borrow().open_progress(now, total);
         self.agents_moving.set(moving);
+        self.agents_ambient.set(false);
         let content = rows.last().map_or(0., |(_, r)| r.y + r.h - frame.y) + 4.;
         let mut inner = div().relative().w_full().h(px(content));
         let here = self.server().to_owned();
@@ -840,7 +842,8 @@ impl Client {
                 }))));
         }
         drop(fades);
-        self.agents_moving.set(moving || animating);
+        self.agents_moving.set(moving);
+        self.agents_ambient.set(animating);
         div().absolute().left(px(frame.x)).top(px(frame.y - (1. - open) * OPEN_RISE)).w(px(frame.w)).h(px(frame.h)).opacity(open).rounded(px(12.)).bg(rgb(CARD_BG)).border_1().border_color(rgb(LINE)).shadow_lg().overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(div().id("agents-popover").size_full().overflow_y_scroll().on_scroll_wheel(cx.listener(|_, _, _, cx| cx.stop_propagation())).child(inner))
@@ -850,6 +853,10 @@ impl Client {
     /// one's 16 ms clock.
     pub(super) fn request_agents_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.agents_moving.get() {
+            // A shimmer or a fade-in alone needs `AMBIENT_FRAME`, not every display refresh.
+            if self.agents_ambient.get() {
+                wheel_views::status::request_ambient_frame(window, cx);
+            }
             return;
         }
         if !self.hidden {

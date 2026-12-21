@@ -6,6 +6,29 @@ use wheel_gpui_core::{racks, running::{Phase, shimmer}, transcript::now_secs};
 /// Points the status line is tall.
 pub const STATUS_LINE: f32 = 22.;
 
+/// How long an ambient animation (a shimmer, a stepping arc) waits between frames: about 12 a
+/// second, which the eye reads as moving and which costs a tenth of a frame per display refresh.
+pub const AMBIENT_FRAME: std::time::Duration = std::time::Duration::from_millis(80);
+
+thread_local! {
+    /// The views with an ambient frame already waiting, so a view painting several ambient parts asks once.
+    static WAITING: std::cell::RefCell<std::collections::HashSet<gpui::EntityId>> = Default::default();
+}
+
+/// Redraw the view being painted after `AMBIENT_FRAME`, instead of at the next display refresh as
+/// `Window::request_animation_frame` does: something that only shimmers needs no more.
+pub fn request_ambient_frame(window: &mut gpui::Window, cx: &mut gpui::App) {
+    let view = window.current_view();
+    if !WAITING.with(|w| w.borrow_mut().insert(view)) {
+        return;
+    }
+    window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(AMBIENT_FRAME).await;
+        WAITING.with(|w| w.borrow_mut().remove(&view));
+        cx.update(|_, cx| cx.notify(view)).ok();
+    }).detach();
+}
+
 /// `a` moved `by` (0 to 1) of the way to `b`, channel by channel.
 pub fn mix(a: u32, b: u32, by: f32) -> u32 {
     let ch = |shift: u32| {
@@ -31,13 +54,13 @@ pub fn shimmer_words(words: &str, base: u32, now: f64) -> gpui::Div {
 /// The status line: `arc`, then the turn's current work in words, a bright band sweeping across
 /// them in the colour of that kind of work, then how long the step (`since`) and the turn (`turn`)
 /// have run and how many background tasks run. `mark` rides on the words (a client's test hook).
-/// Every frame asks for the next one.
+/// It asks for an ambient frame (`AMBIENT_FRAME`) at a time.
 pub fn live_status(phase: Phase, words: &str, since: Option<f64>, turn: Option<f64>, tasks: Option<String>, arc: AnyElement, mark: AnyElement) -> gpui::Div {
     let now = now_secs();
     let tint = phase.tint();
     let base = mix(racks::TEXT_SECONDARY, tint, 0.55);
     let text = shimmer_words(words, base, now);
-    let probe = canvas(|_, _, _| (), |_, _, window, _| window.request_animation_frame()).absolute().top_0().left_0().size_full();
+    let probe = canvas(|_, _, _| (), |_, _, window, cx| request_ambient_frame(window, cx)).absolute().top_0().left_0().size_full();
     let length = |from: f64| wheel_chat::format_elapsed((now - from).max(0.));
     div()
         .h(px(STATUS_LINE))
@@ -53,11 +76,11 @@ pub fn live_status(phase: Phase, words: &str, since: Option<f64>, turn: Option<f
 }
 
 /// The 3/4 arc, 1.8 px wide, turning clockwise once a second in eight steps, drawn as a path; for
-/// a backend with no spinner of its own. It asks for a frame each time it paints.
+/// a backend with no spinner of its own. It asks for an ambient frame each time it paints.
 pub fn drawn_arc(color: u32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
-        move |bounds, _, window, _| {
+        move |bounds, _, window, cx| {
             let step = ((now_secs() * 8.).floor() % 8.) as f32;
             let start = step * std::f32::consts::FRAC_PI_4;
             let center = bounds.center();
@@ -69,7 +92,7 @@ pub fn drawn_arc(color: u32) -> impl IntoElement {
             if let Ok(path) = path.build() {
                 window.paint_path(path, rgb(color));
             }
-            window.request_animation_frame();
+            request_ambient_frame(window, cx);
         },
     )
     .w(px(12.))
