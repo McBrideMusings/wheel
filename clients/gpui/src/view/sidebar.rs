@@ -1560,8 +1560,7 @@ impl Client {
         let over_new = self.pane_is_over_new_space();
         let groups = crate::directory::groups();
         let mut bar = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(racks::WINDOW_BG))
-            .overflow_hidden()
-            .when(over_new, |d| d.border_2().border_color(rgb(ACCENT)));
+            .overflow_hidden();
         // A square control at `rect`, its face centred.
         let at = |rect: Rect, id: &'static str, tip: &'static str| div().id(id).tooltip(crate::tooltip::tip(tip)).absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h))
             .flex().items_center().justify_center().rounded(px(rect.w / 2.));
@@ -1735,7 +1734,7 @@ impl Client {
                 .group(group.clone())
                 .when(dimmed, |d| d.opacity(0.4))
                 .when(away && !dimmed, |d| d.opacity(super::little::AWAY_OPACITY))
-                .when(self.pane_is_over(&id), |d| d.border_2().border_color(rgb(ACCENT)))
+                .when(self.pane_is_over(&id), |d| d.child(drop_outline()))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     if this.rename.as_ref().is_some_and(|rn| rn.space == press_id && rn.pane.is_none()) {
                         cx.stop_propagation();
@@ -1820,7 +1819,8 @@ impl Client {
             }))
             .child(inner));
 
-        bar
+        // The drop outline is an overlay: a border would take layout space and shift the rows.
+        bar.when(over_new, |d| d.child(drop_outline()))
     }
 
     fn sidebar_session_name(&self, host: &str, session: &str) -> String {
@@ -1969,6 +1969,10 @@ impl Client {
     }
 }
 
+/// The accent outline of a pane drop, laid over its target without taking layout space.
+fn drop_outline() -> gpui::Div {
+    div().absolute().left_0().top_0().size_full().rounded_md().border_2().border_color(rgb(ACCENT))
+}
 fn describe_target(target: &SpaceDropTarget) -> String {
     match target {
         SpaceDropTarget::Sidebar { window, session: None, index } => format!("sidebar of {window} at {index}"),
