@@ -1,7 +1,7 @@
 //! A terminal's grid painted by GPUI from the client's own model of the term (ADR-0056): the
 //! backgrounds in runs, the text in segments, the cursor in its shape, and text an input method is
 //! composing at the cursor. The Mac's terminal panes and the iPhone's terminal pages paint with it.
-use gpui::{App, BorderStyle, Bounds, Font, Hsla, Pixels, StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, font, outline, point, px, size};
+use gpui::{App, BorderStyle, Bounds, Font, Global, Hsla, Pixels, StrikethroughStyle, TextAlign, TextRun, UnderlineStyle, Window, fill, font, outline, point, px, size};
 use wheel_gpui_core::terminal::{self as vt, CellMetrics, Frame, Look, PADDING_X, PADDING_Y, RgbColor};
 
 /// The face the terminal draws with when a space names none: Ghostty's own, bundled.
@@ -53,6 +53,39 @@ pub struct Paint {
     pub corner: f32,
 }
 
+/// The most characters a frame may draw for the first time. The text system rasterizes a glyph
+/// on the main thread the first time any frame draws it (about 0.4 ms each), so a screen of
+/// hundreds of new glyphs (CJK text, emoji, box drawing) drew in one frame of 100-500 ms; a
+/// terminal draws the rest in the next frames instead.
+pub const NEW_GLYPHS_PER_FRAME: usize = 32;
+
+/// The characters this window's text system has drawn in a face, which it keeps rasterized.
+#[derive(Default)]
+struct Drawn(std::collections::HashSet<(String, u32, bool, bool, char)>);
+
+impl Global for Drawn {}
+
+/// What one frame has drawn for the first time so far, against `NEW_GLYPHS_PER_FRAME`.
+#[derive(Default)]
+struct Budget {
+    new: usize,
+}
+
+impl Budget {
+    /// Whether a segment holding `fresh` characters never drawn before may draw in this frame. The
+    /// first segment with new characters always may, so a frame always makes progress.
+    fn admits(&mut self, fresh: usize) -> bool {
+        if fresh == 0 {
+            return true;
+        }
+        if self.new > 0 && self.new + fresh > NEW_GLYPHS_PER_FRAME {
+            return false;
+        }
+        self.new += fresh;
+        true
+    }
+}
+
 /// Paints `frame` into `bounds` and returns the cursor's cell, where an input method's window goes.
 pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Window, cx: &mut App) -> Bounds<Pixels> {
     let (cw, ch) = (px(p.cell.width as f32), px(p.cell.height as f32));
@@ -79,6 +112,8 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
         let c = rgb_hsla(s.fg);
         if s.faint { c.opacity(0.5) } else { c }
     };
+    let mut budget = Budget::default();
+    let mut deferred = false;
     for (r, row) in frame.rows.iter().enumerate() {
         let y = y0 + ch * r as f32;
         let segments = vt::segments(row, frame.background, p.selection);
@@ -99,9 +134,22 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
             if s.text.trim().is_empty() && !s.underline && !s.strikethrough {
                 continue;
             }
+            let key = |c: char| (p.family.clone(), p.points.to_bits(), s.bold, s.italic, c);
+            let drawn = &cx.default_global::<Drawn>().0;
+            let mut fresh: Vec<char> = s.text.chars().filter(|c| !c.is_whitespace() && !drawn.contains(&key(*c))).collect();
+            fresh.sort_unstable();
+            fresh.dedup();
+            if !budget.admits(fresh.len()) {
+                deferred = true;
+                continue;
+            }
+            cx.default_global::<Drawn>().0.extend(fresh.into_iter().map(key));
             let line = shape(window, &s.text, colour(s), s);
             let _ = line.paint(point(x0 + cw * f32::from(s.col), y), ch, TextAlign::Left, None, window, cx);
         }
+    }
+    if deferred {
+        window.request_animation_frame();
     }
     // The cursor last, over its cell.
     let cursor_colour = rgb_hsla(frame.cursor_color.unwrap_or(frame.foreground));
@@ -137,4 +185,23 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
         let _ = line.paint(cursor_bounds.origin, ch, TextAlign::Left, None, window, cx);
     }
     cursor_bounds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_draws_at_most_the_budget_of_new_glyphs_after_its_first_segment() {
+        let mut b = Budget::default();
+        assert!(b.admits(0));
+        // The first segment with new characters draws however many it holds.
+        assert!(b.admits(NEW_GLYPHS_PER_FRAME + 10));
+        assert!(b.admits(0), "a segment of drawn characters costs nothing");
+        assert!(!b.admits(1), "past the budget, new characters wait for the next frame");
+        let mut b = Budget::default();
+        assert!(b.admits(20));
+        assert!(b.admits(12));
+        assert!(!b.admits(1));
+    }
 }
