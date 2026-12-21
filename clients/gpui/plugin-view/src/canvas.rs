@@ -92,7 +92,7 @@ fn paint_segs(segs: &[Seg], origin: Point<Pixels>, fill: Option<gpui::Hsla>, str
         return;
     }
     if let Some(c) = fill
-        && let Some(p) = build(PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::non_zero())))
+        && let Some(p) = build(PathBuilder::fill().with_style(PathStyle::Fill(fill_options(segs))))
     {
         window.paint_path(p, c);
     }
@@ -112,6 +112,33 @@ fn paint_segs(segs: &[Seg], origin: Point<Pixels>, fill: Option<gpui::Hsla>, str
             window.paint_path(p, c);
         }
     }
+}
+
+// Fill cost grows with the edges the sweep line crosses at once, so sweep the way that crosses fewer: top to bottom, a row of bars (a waveform) is quadratic.
+fn fill_options(segs: &[Seg]) -> FillOptions {
+    let (mut min, mut max) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    // The length of all edges along x and along y; over the path's extent, that is how many a sweep line crosses on average.
+    let (mut run, mut rise) = (0., 0.);
+    let (mut at, mut start) = ((0., 0.), (0., 0.));
+    for s in segs {
+        let (to, drawn) = match *s {
+            Seg::Move(x, y) => {
+                start = (x, y);
+                ((x, y), false)
+            }
+            Seg::Line(x, y) | Seg::Quad(_, _, x, y) | Seg::Cubic(_, _, _, _, x, y) => ((x, y), true),
+            Seg::Close => (start, true),
+        };
+        if drawn {
+            run += f64::abs(to.0 - at.0);
+            rise += f64::abs(to.1 - at.1);
+        }
+        at = to;
+        min = (min.0.min(to.0), min.1.min(to.1));
+        max = (max.0.max(to.0), max.1.max(to.1));
+    }
+    let along = if run * (max.1 - min.1) < rise * (max.0 - min.0) { lyon::tessellation::Orientation::Horizontal } else { lyon::tessellation::Orientation::Vertical };
+    FillOptions::non_zero().with_sweep_orientation(along)
 }
 
 fn lyon_tessellation_cap() -> lyon::tessellation::LineCap {
@@ -938,6 +965,44 @@ fn tooltip(h: &cv::Hit, p: (f32, f32), size: (f32, f32)) -> gpui::AnyElement {
     let y = if p.1 + 16. > size.1 - 70. { (p.1 - 70.).max(4.) } else { p.1 + 16. };
     div().absolute().left(px(x)).top(px(y)).max_w(px(320.)).px(px(9.)).py(px(5.)).bg(rgba(0x2a2a2af2)).rounded(px(6.))
         .border_1().border_color(rgba(LINE)).shadow_md().child(col).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lyon::tessellation::Orientation;
+
+    /// The orientation chosen for the one path `commands` fill, replayed as a script's Canvas is.
+    fn swept(commands: Vec<Json>) -> Orientation {
+        let mut list = vec![json!(["beginPath"])];
+        list.extend(commands);
+        list.push(json!(["fill"]));
+        match cv::replay(&cv::commands(&list)).first() {
+            Some(Paint::Fill(segs, _)) => fill_options(segs).sweep_orientation,
+            _ => panic!("no fill"),
+        }
+    }
+
+    #[test]
+    fn a_fill_is_swept_the_way_that_crosses_fewer_edges() {
+        // The audio player's waveform, at full width and at a thumbnail's, where its bars overlap.
+        for width in [1000., 112.] {
+            let step = width / 600.;
+            let bars = (0..600).map(|i| {
+                let h = 10. + f64::from(i * 37 % 150);
+                json!(["rect", f64::from(i) * step, 90. - h / 2., f64::max(step - 0.6, 1.), h])
+            });
+            assert_eq!(swept(bars.collect()), Orientation::Horizontal, "{width} wide");
+        }
+        // Rows of long bars that start at different places.
+        let rows = (0..100).map(|i| json!(["rect", f64::from(i % 7) * 150., f64::from(i) * 2., 400., 1.5]));
+        assert_eq!(swept(rows.collect()), Orientation::Vertical);
+        // One jagged area shape.
+        let mut area = vec![json!(["moveTo", 0, 100])];
+        area.extend((0..600).map(|i| json!(["lineTo", i, i * 37 % 90])));
+        area.push(json!(["lineTo", 600, 100]));
+        assert_eq!(swept(area), Orientation::Horizontal);
+    }
 }
 
 #[cfg(test)]
