@@ -212,6 +212,15 @@ public final class ChatLinkResolver {
         return (rewritten, reads)
     }
 
+    /// `path` as a reply wrote it, made absolute: the file wheeld found, else `path` under the
+    /// chat pane's directory.
+    public func absolutePath(_ path: String, agent: String) -> String {
+        let place = locate(agent)
+        if case let .found(found) = file(path, place: place) { return found }
+        guard let cwd = place?.cwd, !cwd.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("~") else { return path }
+        return (cwd as NSString).appendingPathComponent(path)
+    }
+
     private func probe(_ path: String, place: Place) {
         let key = Self.key(path, place.cwd)
         if files[key] == .missing, let at = missingAt[key], Date().timeIntervalSince(at) > Self.recheckAfter {
