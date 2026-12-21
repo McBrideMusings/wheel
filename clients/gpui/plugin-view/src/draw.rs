@@ -158,6 +158,8 @@ pub struct Env {
     pub ideal: bool,
     /// A `controlSize` around it: `regular`, `small` or `mini`.
     pub control: ControlSize,
+    /// A `tint` around it: the fill of a primary Button.
+    pub tint: Option<u32>,
 }
 
 /// One draw of one pane's tree.
@@ -258,7 +260,7 @@ pub trait DrawActions: PluginClient {
         host.viewport.set(h);
         host.drew.frames.set(host.drew.frames.get() + 1);
         let d = Draw::new(self, pane, host, w);
-        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular };
+        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular, tint: None };
         let mut page = div().flex().flex_col().w(px(w)).text_size(px(BODY)).line_height(gpui::relative(1.23)).text_color(rgba(env.color));
         if let Some(error) = host.pane.error() {
             page = page.child(div().p_2().text_color(rgba(pane_color("red").unwrap())).child(error.to_owned()));
@@ -356,6 +358,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 "font" => if let Some((size, _)) = font_of(arg) { inner.size = size },
                 "disabled" if arg.as_bool() == Some(true) => inner.disabled = true,
                 "textFieldStyle" => if let Some(style) = arg.as_str() { inner.plain_fields = style == "plain" },
+                "tint" => if let Some(c) = arg.as_str().and_then(pane_color) { inner.tint = Some(c) },
                 "controlSize" => inner.control = match arg.as_str() { Some("small") => ControlSize::Small, Some("mini") => ControlSize::Mini, _ => ControlSize::Regular },
                 _ => {}
             }
@@ -591,7 +594,7 @@ impl<C: PluginClient> Draw<'_, C> {
         // SwiftUI's macOS default button, `keyboardShortcut(.defaultAction)`, draws in the accent as a primary one does.
         let variant = n.string("variant").or_else(|| crate::keys::is_default_button(n).then_some("primary"));
         b = match variant {
-            Some("primary") => b.px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgb(ACCENT)).text_color(rgb(0xffffff)),
+            Some("primary") => b.px(px(8.)).py(px(3.)).rounded(px(5.)).bg(inner.tint.map_or(rgb(ACCENT), rgba)).text_color(rgb(0xffffff)),
             Some("borderless") => b.text_color(rgb(ACCENT)),
             _ => b.px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgba(0xffffff2e)),
         };
@@ -869,7 +872,8 @@ impl<C: PluginClient> Draw<'_, C> {
             "overlay" => match arg.get("stroke").and_then(color) {
                 Some(c) => {
                     let r = arg.get("cornerRadius").and_then(Json::as_f64).unwrap_or(0.) as f32;
-                    wrap().relative().child(el).child(div().absolute().inset_0().rounded(px(r)).border_1().border_color(rgba(c))).into_any_element()
+                    let w = arg.get("lineWidth").and_then(Json::as_f64).filter(|w| *w > 0.).unwrap_or(1.) as f32;
+                    wrap().relative().child(el).child(div().absolute().inset_0().rounded(px(r)).border(px(w)).border_color(rgba(c))).into_any_element()
                 }
                 None => return Err(el),
             },
@@ -953,6 +957,15 @@ impl<C: PluginClient> Draw<'_, C> {
                 el
             }
             "lineLimit" => match arg.as_f64().filter(|f| *f >= 1.) { Some(l) => wrap().line_clamp(l as usize).text_ellipsis().child(el).into_any_element(), None => return Err(el) },
+            "truncationMode" => {
+                let d = wrap().min_w_0().overflow_hidden().whitespace_nowrap();
+                match arg.as_str() {
+                    Some("head") => d.text_ellipsis_start().child(el).into_any_element(),
+                    Some("middle") => d.text_ellipsis_middle().child(el).into_any_element(),
+                    Some("tail") => d.text_ellipsis().child(el).into_any_element(),
+                    _ => return Err(el),
+                }
+            }
             "fixedSize" => wrap().flex_none().whitespace_nowrap().child(el).into_any_element(),
             "help" => match arg.as_str() {
                 Some(t) => wrap().id(el_id(self.pane, &n.id, &format!("help{i}"))).child(el).tooltip(crate::tooltip::tip(t)).into_any_element(),
@@ -990,7 +1003,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 Some("trailing") => wrap().text_right().child(el).into_any_element(),
                 _ => return Err(el),
             },
-            "monospacedDigit" | "truncationMode" | "textCase" | "textSelection" | "tracking" | "layoutPriority" | "animation" => el,
+            "monospacedDigit" | "textCase" | "textSelection" | "tracking" | "layoutPriority" | "animation" => el,
             _ => return Err(el),
         })
     }
@@ -1982,7 +1995,7 @@ mod tests {
             let seen = seen.clone();
             gpui::canvas(move |b, _, _| { seen.borrow_mut().insert(name, (f32::from(b.size.width), f32::from(b.size.height))); }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
         }
-        const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular };
+        const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular, tint: None };
         /// The Image as `Draw` builds it, `resizable` then `scaledToFit`, in a frame of `d`, in its node's wrapper.
         fn picture(seen: &Seen, name: &'static str, natural: (f32, f32), d: serde_json::Value) -> gpui::Div {
             let naturals = Rc::new(RefCell::new(HashMap::new()));
@@ -2028,7 +2041,7 @@ mod tests {
                 let probe = gpui::canvas(move |b, _, _| { *seen.borrow_mut() = Some(b); }, |_, _, _, _| {}).absolute().top_0().left_0().size_full();
                 let image = Proportioned { id: "small".into(), key: None, child: Some(div().size_full().relative().child(probe).into_any_element()),
                     natural: Natural::Known((100., 50.)), ratio: None, mode: ContentMode::Stretch, naturals: Rc::default() };
-                const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular };
+                const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular, tint: None };
                 let framed = frame(serde_json::json!({"width": 300, "height": 150, "alignment": "center"}).as_object().unwrap(), image.into_any_element(), ENV, false, false, false);
                 div().size_full().flex().flex_col().items_start().child(framed)
             }
@@ -2113,7 +2126,7 @@ mod tests {
     #[test]
     fn a_lazy_list_keeps_its_rows_by_id_and_splices_the_rest() {
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let mut l = LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing: 0., env: Env { color: 0, size: 0., disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular }, revision: None };
+        let mut l = LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing: 0., env: Env { color: 0, size: 0., disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular, tint: None }, revision: None };
         l.sync(ids(&["a", "b", "c"]), (1, 0));
         assert_eq!(l.state.item_count(), 3);
         l.sync(ids(&["a", "x", "y", "c"]), (2, 0));

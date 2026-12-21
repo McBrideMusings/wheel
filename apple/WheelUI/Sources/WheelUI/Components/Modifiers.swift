@@ -436,7 +436,7 @@ struct PaneModifiers: ViewModifier {
         case "overlay":
             if let d = arg.dictionaryValue, let c = paneColor(d["stroke"]?.stringValue) {
                 let r = d["cornerRadius"]?.numberValue ?? 0
-                return AnyView(v.overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(c)))
+                return AnyView(v.overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(c, lineWidth: max(0.5, d["lineWidth"]?.numberValue ?? 1))))
             }
         case "clipShape":
             // SwiftUI clips drawing only: the same shape bounds touches, so a clipped-off part takes none.

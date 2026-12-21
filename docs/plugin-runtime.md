@@ -210,6 +210,8 @@ The fixture `tools/fixtures/plugins/embed` shows a list of this space's terminal
 ### Moving a view
 
 The modifiers `foregroundStyle`, `background`, `tint` and an `overlay`'s `stroke` take a colour name (`red`, `secondary`, `separator`...) or a CSS colour as a Canvas `fillStyle` does: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)` and `rgba(r, g, b, a)` (a 0 to 1). A string that is neither draws the warning mark. One parser per client reads them: `pane_color` in `clients/gpui/plugin-view/src/draw.rs` (over `css_rgba` in `clients/gpui/luau/src/canvas.rs`) and `paneColor` in `Modifiers.swift` (over `canvasRGBA`).
+`overlay = {stroke, cornerRadius?, lineWidth?}` strokes `lineWidth` points wide (1 when absent) on both clients. `truncationMode = "head" | "middle" | "tail"` cuts a one-line Text at that place on the Mac. `tint` colours the fill of a `variant = "primary"` Button on the Mac as on the iPhone.
+
 
 `Slider{label?, value, min, max, step?, on_change?, onEditingChanged?}`: `step` snaps every value the thumb takes to `min` plus a whole number of steps. `on_change` is raised on every movement; `onEditingChanged = <table>` is raised with `editing = true` and the value when a press lands and with `editing = false` and the value the thumb stopped at when it ends, once each per drag. An empty or absent `label` takes no room. The modifier `controlSize = "mini" | "small" | "regular"` sizes the track and thumb (and every other control inside the view, as SwiftUI's `controlSize`); the iPhone draws it as UIKit's sliders allow.
 
