@@ -283,6 +283,10 @@ struct PaneModifiers: ViewModifier {
         var view = AnyView(content)
         for (i, entry) in list.enumerated() {
             guard let d = entry.dictionaryValue, let (name, arg) = d.first else { continue }
+            if name == "dropDestination", let d = arg.dictionaryValue, d["for"]?.stringValue == "files" {
+                view = AnyView(view.modifier(PaneDropDestination(node: node, tree: tree, index: i)))
+                continue
+            }
             if name == "fileImporter", let d = arg.dictionaryValue {
                 view = AnyView(view.modifier(PaneFileImporter(
                     presented: d["presented"]?.boolValue ?? false,
@@ -876,6 +880,41 @@ struct PaneFileImporter: ViewModifier {
         var fields: [String: JSONValue] = ["paths": .array(stored)]
         if let failure { fields["error"] = .string(failure) }
         tree.raise(node, keyPath, fields)
+    }
+}
+
+/// SwiftUI's `dropDestination(for: URL.self)` for files: a drag over it raises the `isTargeted` table with `targeted`; a drop sends each
+/// file through `paneUploadFile` and raises `action` with `paths` (and `error`) and the drop's `x`, `y` in the view's points.
+struct PaneDropDestination: ViewModifier {
+    let node: ViewNode
+    let tree: ViewTree
+    let index: Int
+    @Environment(\.paneUploadFile) private var upload
+
+    func body(content: Content) -> some View {
+        content.dropDestination(for: URL.self) { urls, location in
+            Task { await send(urls, at: location) }
+            return !urls.isEmpty
+        } isTargeted: { over in
+            tree.raise(node, "modifiers.\(index).dropDestination.isTargeted", ["targeted": .bool(over)])
+        }
+    }
+
+    @MainActor private func send(_ urls: [URL], at: CGPoint) async {
+        var stored: [JSONValue] = []
+        var failure: String?
+        for url in urls {
+            do {
+                guard let upload else { throw NSError(domain: "wheel", code: 1, userInfo: [NSLocalizedDescriptionKey: "this client cannot send files to wheeld"]) }
+                stored.append(.string(try await upload(url)))
+            } catch {
+                failure = "\(url.lastPathComponent): \(error.localizedDescription)"
+                break
+            }
+        }
+        var fields: [String: JSONValue] = ["paths": .array(stored), "x": .number(at.x), "y": .number(at.y)]
+        if let failure { fields["error"] = .string(failure) }
+        tree.raise(node, "modifiers.\(index).dropDestination.action", fields)
     }
 }
 

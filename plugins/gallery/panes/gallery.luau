@@ -685,6 +685,7 @@ local function modifiers_class(state, data)
         mrow("pointerStyle", "link: the pointing hand (macOS)", put("Button", nil, { child = txt("Pointing hand"), variant = "borderless", action = act(), modifiers = { { pointerStyle = "link" } } })),
         mrow("pointerStyle", "columnResize, rowResize, frameResize: the resize cursors (macOS)", put("Button", nil, { child = txt("Resize cursor"), variant = "borderless", action = act(), modifiers = { { pointerStyle = "columnResize" } } })),
         mrow("fileImporter", "presented opens the picker; the action gets paths on wheeld's machine (empty on cancel)", put("Button", nil, { child = txt("Choose files…"), action = act(), modifiers = { { fileImporter = { presented = false, allowsMultipleSelection = true, allowedContentTypes = { "movie", "audio" }, action = act() } } } })),
+        mrow("dropDestination", "files dropped on the view: action gets paths (on wheeld's machine), x and y; isTargeted gets targeted", put("Column", { txt("Drop files here") }, { align = "center", modifiers = { { frame = { maxWidth = "infinity", minHeight = 48 } }, { background = "#ffffff1f" }, { clipShape = { cornerRadius = 6 } }, { dropDestination = { ["for"] = "files", action = act(), isTargeted = act() } } } })),
         mrow("safeAreaInset, ignoresSafeArea", "a bar pinned to the foot of the page; on the iPhone its background runs under the home indicator, on the Mac it sits at the pane's foot", col({ txt("Page content ends above the bar") }, {
             align = "start",
             modifiers = {
