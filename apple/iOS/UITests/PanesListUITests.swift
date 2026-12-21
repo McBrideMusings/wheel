@@ -40,6 +40,7 @@ final class PanesListUITests: XCTestCase {
         // then idle, with the backgrounded agent hidden behind a button.
         app.panesOpener.tap()
         XCTAssertTrue(any("panes list").waitForExistence(timeout: 5), "the title pill opens the list")
+        XCTAssertTrue(app.buttons["new pane"].isEnabled, "the list's + makes a pane while the server answers")
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane row '"))
         XCTAssertTrue(waitUntil { rows.count == 3 }, "a row for each of the three panes, have \(rows.count)")
         XCTAssertEqual(rows.element(boundBy: 0).value as? String, "shown", "the first pane is the one shown")

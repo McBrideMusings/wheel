@@ -56,8 +56,9 @@ final class OverviewUITests: XCTestCase {
         XCTAssertTrue(app.pageTitle.waitForExistence(timeout: 5), "and shows that terminal's page")
         sync("other-space")
 
-        // A page that is not a chat has the button too.
-        app.buttons["overview button"].firstMatch.tap()
+        // A page that is not a chat holds Overview in its ⋯.
+        app.paneMenu.tap()
+        app.buttons["Overview"].firstMatch.tap()
         XCTAssertTrue(overview.waitForExistence(timeout: 5), "a terminal page opens the overview")
 
         // ⋯ acts on the pane of the space swiped to, not the space the phone shows.
