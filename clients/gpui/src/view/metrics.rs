@@ -4,8 +4,16 @@
 //! its paint: a window never shown has no display link whose gaps could be timed. Pane bodies
 //! and terminal resizes are the window's own counts (`Bodies::draws`, `Terms::sent_grids`) taken
 //! at start and read against now, so recording costs nothing on the paths it counts.
+//!
+//! Recording or not, a frame over `SLOW_FRAME_MS` and a space switch over `SLOW_SWITCH_MS` each
+//! come back from `painted` as a line for the app log, at most one frame line a second.
 use std::collections::HashMap;
 use std::time::Instant;
+
+/// A frame this long (render to the end of paint) is a dropped frame at 60 Hz.
+pub const SLOW_FRAME_MS: f64 = 20.;
+/// A space switch this long, press to the frame that draws the space, is noticed.
+pub const SLOW_SWITCH_MS: f64 = 100.;
 
 #[derive(Default)]
 pub struct Metrics {
@@ -26,6 +34,9 @@ pub struct Metrics {
     pressed: Option<(String, Instant)>,
     /// Each press's time to the first frame that draws its space, in ms.
     switches: Vec<u64>,
+    /// When a slow frame was last logged, and how many came since without a line.
+    last_slow: Option<Instant>,
+    unlogged_slow: u32,
 }
 
 /// This thread's CPU time in ms: the caller is the main thread.
@@ -68,28 +79,44 @@ impl Metrics {
 
     /// A press on `space`'s row: the frame that first draws it ends the switch.
     pub fn pressed(&mut self, space: &str) {
-        if self.recording {
-            self.pressed = Some((space.to_owned(), Instant::now()));
-        }
+        self.pressed = Some((space.to_owned(), Instant::now()));
     }
 
-    /// A frame begun at `began`, showing `space`, finished painting now.
-    pub fn painted(&mut self, began: Instant, space: Option<&str>) {
-        if !self.recording {
-            return;
-        }
+    /// A frame begun at `began` whose render returned after `built_ms`, showing `space`,
+    /// finished painting now. The lines the app log should take: a slow frame (once a second)
+    /// and a slow space switch.
+    pub fn painted(&mut self, began: Instant, built_ms: f64, space: Option<&str>) -> Vec<String> {
         let now = Instant::now();
         let ms = ms_between(began, now);
-        self.frames.push(ms);
-        if ms > 34. {
-            self.long.push((self.started.map_or(0., |s| ms_between(s, now)), ms));
+        let mut lines = vec![];
+        if self.recording {
+            self.frames.push(ms);
+            if ms > 34. {
+                self.long.push((self.started.map_or(0., |s| ms_between(s, now)), ms));
+            }
+        }
+        if ms > SLOW_FRAME_MS {
+            if self.last_slow.is_none_or(|at| now.saturating_duration_since(at).as_secs_f64() >= 1.) {
+                let more = std::mem::take(&mut self.unlogged_slow);
+                lines.push(format!("slow frame: {ms:.0} ms (render {built_ms:.0}, layout and paint {:.0}) in space {}{}", ms - built_ms, space.unwrap_or("none"), if more > 0 { format!(", {more} more since the last line") } else { String::new() }));
+                self.last_slow = Some(now);
+            } else {
+                self.unlogged_slow += 1;
+            }
         }
         if let Some((target, at)) = &self.pressed
             && space == Some(target.as_str())
         {
-            self.switches.push(ms_between(*at, now).round() as u64);
+            let switch = ms_between(*at, now);
+            if self.recording {
+                self.switches.push(switch.round() as u64);
+            }
+            if switch > SLOW_SWITCH_MS {
+                lines.push(format!("slow switch: {switch:.0} ms from the press on space {target} to the frame that draws it (this frame {ms:.0})"));
+            }
             self.pressed = None;
         }
+        lines
     }
 
     /// The report: `bodies` and `resizes` are the window's counts now, read while recording.
@@ -145,8 +172,8 @@ mod tests {
         m.start(before, HashMap::from([("t1".to_owned(), 3)]));
         m.pressed("s2");
         let began = Instant::now();
-        m.painted(began, Some("s1"));
-        m.painted(began, Some("s2"));
+        m.painted(began, 0., Some("s1"));
+        m.painted(began, 0., Some("s2"));
         m.stop(HashMap::from([("p1".to_owned(), 7), ("p2".to_owned(), 2), ("p3".to_owned(), 1)]), HashMap::from([("t1".to_owned(), 4), ("t2".to_owned(), 1)]));
         // Counted after stop: the report reads the counts stop took.
         let later = HashMap::from([("p1".to_owned(), 99)]);
@@ -158,5 +185,19 @@ mod tests {
         assert_eq!(r["term_resizes_by_pane"], serde_json::json!({"p9": 1, "t2": 1}));
         assert_eq!(r["switches"].as_array().unwrap().len(), 1);
         assert_eq!(r["recording"], false);
+    }
+
+    #[test]
+    fn a_slow_frame_and_a_slow_switch_make_log_lines_with_no_recording() {
+        let mut m = Metrics::default();
+        let long_ago = Instant::now() - std::time::Duration::from_millis(150);
+        m.pressed = Some(("s2".to_owned(), long_ago));
+        // Pressed 150 ms ago and drawn now: a slow frame and a slow switch.
+        let lines = m.painted(long_ago, 30., Some("s2"));
+        assert!(lines[0].starts_with("slow frame: ") && lines[0].contains("space s2"), "{lines:?}");
+        assert!(lines[1].starts_with("slow switch: ") && lines[1].contains("space s2"), "{lines:?}");
+        // A second slow frame within the second is counted, not logged; a fast one never is.
+        assert!(m.painted(long_ago, 30., Some("s2")).is_empty());
+        assert!(m.painted(Instant::now(), 0., Some("s2")).is_empty());
     }
 }
