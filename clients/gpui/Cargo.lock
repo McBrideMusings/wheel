@@ -8678,6 +8678,7 @@ dependencies = [
  "gpui",
  "gpui-component",
  "serde_json",
+ "unicode-width",
  "wheel-chat",
  "wheel-diagrams",
  "wheel-gpui-core",

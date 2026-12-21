@@ -53,69 +53,122 @@ pub struct Paint {
     pub corner: f32,
 }
 
-/// The most never-drawn non-ASCII characters a frame draws, give or take one segment: the first
-/// segment with new characters always draws whole, so a frame makes progress, and may hold more.
-/// The text system rasterizes a glyph on the main thread the first time its window draws it
-/// (about 0.4 ms each), so a screen of hundreds of new glyphs (CJK text, emoji, box drawing) drew
-/// in one frame of 100-500 ms; a terminal draws the rest in the next frames. ASCII is never held
-/// back: a screen of it has about 90 distinct characters, and a deferred segment leaves blank cells.
+/// The most characters a frame draws for the first time. Only non-ASCII characters count (CJK,
+/// emoji, box drawing): the text system rasterizes a glyph on the main thread the first time its
+/// window draws it (about 0.4 ms each), so a screen of hundreds of new ones drew in one frame of
+/// 100-500 ms. A character over the limit draws as a blank cell until a later frame; the ASCII and
+/// the already drawn characters beside it draw at once, so no line goes blank.
 pub const NEW_GLYPHS_PER_FRAME: usize = 32;
 
-/// A face as the set below keys it: the family interned, the size's bits, bold, italic.
-type Face = (u32, u32, bool, bool);
+/// A face as the set below keys it: the size's bits, bold, italic.
+type Face = (u32, bool, bool);
 
-/// The non-ASCII characters each window has drawn at each scale factor, per face. GPUI's glyph
-/// atlas belongs to a window's renderer, so a second window, or this one on a display with
-/// another scale factor, starts with none.
+/// The non-ASCII characters one window has drawn at one scale factor, by font family and face.
+/// GPUI's glyph atlas belongs to a window's renderer, so a second window, or this one on a display
+/// with another scale factor, starts with none.
+#[derive(Default)]
+struct Warm(std::collections::HashMap<String, std::collections::HashSet<(Face, char)>>);
+
 #[derive(Default)]
 struct Drawn {
-    families: std::collections::HashMap<String, u32>,
-    windows: std::collections::HashMap<(gpui::WindowId, u32), std::collections::HashSet<(Face, char)>>,
-    /// Set while a one-shot render (a saved snapshot) draws: nothing is deferred then.
+    windows: std::collections::HashMap<(u64, u32), Warm>,
+    /// Set while a one-shot render draws its single frame: nothing waits for a next one.
     everything: bool,
+    /// The sweep of closed windows is registered.
+    watching: bool,
 }
 
 impl Global for Drawn {}
 
-/// Makes every terminal draw all its text in the next frame it draws, whatever it has not drawn
-/// before: a one-shot render to an image draws one frame and no follow-up comes.
-pub fn draw_everything(cx: &mut App, on: bool) {
-    cx.default_global::<Drawn>().everything = on;
+impl Drawn {
+    /// `window`'s set at `scale`, taken for a paint; the window's sets at other scales are gone.
+    fn take(&mut self, window: u64, scale: u32) -> Warm {
+        self.windows.retain(|(w, s), _| *w != window || *s == scale);
+        self.windows.remove(&(window, scale)).unwrap_or_default()
+    }
+
+    fn put(&mut self, window: u64, scale: u32, warm: Warm) {
+        self.windows.insert((window, scale), warm);
+    }
+
+    fn forget(&mut self, window: u64) {
+        self.windows.retain(|(w, _), _| *w != window);
+    }
 }
 
-/// The characters of `text` that `drawn` has not, once each. ASCII never counts, and a text
-/// with none allocates nothing.
-fn fresh_chars(drawn: &std::collections::HashSet<(Face, char)>, face: Face, text: &str) -> Vec<char> {
-    let mut fresh = Vec::new();
-    if text.is_ascii() {
-        return fresh;
-    }
-    for c in text.chars() {
-        if !c.is_ascii() && !c.is_whitespace() && !drawn.contains(&(face, c)) && !fresh.contains(&c) {
-            fresh.push(c);
-        }
-    }
-    fresh
+/// Draws the window's frame now with every terminal's text whole, for a render to an image: that
+/// draws one frame and no follow-up comes for the characters a terminal would hold back.
+pub fn draw_whole(window: &mut Window, cx: &mut App) {
+    cx.default_global::<Drawn>().everything = true;
+    window.draw(cx).clear();
+    cx.default_global::<Drawn>().everything = false;
 }
 
-/// What one frame has drawn for the first time so far, against `NEW_GLYPHS_PER_FRAME`.
-#[derive(Default)]
-struct Budget {
+/// Turns the whole-text drawing on for every frame: the check binary, whose images are each one frame.
+pub fn draw_everything(cx: &mut App) {
+    cx.default_global::<Drawn>().everything = true;
+}
+
+/// One frame's say over the characters it has not drawn before, against `NEW_GLYPHS_PER_FRAME`.
+struct Glyphs {
+    warm: Warm,
     new: usize,
+    everything: bool,
+    /// Some character waited: the window draws another frame.
+    held: bool,
 }
 
-impl Budget {
-    /// Whether a segment holding `fresh` characters never drawn before may draw in this frame. The
-    /// first segment with new characters always may, so a frame always makes progress.
-    fn admits(&mut self, fresh: usize) -> bool {
-        if fresh == 0 {
+impl Glyphs {
+    /// Whether `c` may draw in this frame: ASCII, space and a character drawn before always; a new
+    /// one while the frame's limit holds, and then it counts as drawn.
+    fn admit(&mut self, family: &str, face: Face, c: char) -> bool {
+        if c.is_ascii() || c.is_whitespace() {
             return true;
         }
-        if self.new > 0 && self.new + fresh > NEW_GLYPHS_PER_FRAME {
+        if !self.warm.0.contains_key(family) {
+            self.warm.0.insert(family.to_owned(), Default::default());
+        }
+        let set = self.warm.0.get_mut(family).expect("inserted above");
+        if set.contains(&(face, c)) {
+            return true;
+        }
+        if !self.everything && self.new >= NEW_GLYPHS_PER_FRAME {
+            self.held = true;
             return false;
         }
-        self.new += fresh;
+        set.insert((face, c));
+        self.new += 1;
         true
+    }
+
+    /// Text that draws whatever the limit (composing text): its characters count as drawn.
+    fn force(&mut self, family: &str, face: Face, text: &str) {
+        for c in text.chars() {
+            if !self.admit(family, face, c) {
+                self.new += 1;
+                self.warm.0.entry(family.to_owned()).or_default().insert((face, c));
+            }
+        }
+    }
+
+    /// `text` with each character that must wait made blank: a space where it took a cell, nothing
+    /// where it took none. None when every character may draw, which allocates nothing.
+    fn drawable(&mut self, family: &str, face: Face, text: &str) -> Option<String> {
+        if text.is_ascii() {
+            return None;
+        }
+        let mut out: Option<String> = None;
+        for (i, c) in text.char_indices() {
+            if !self.admit(family, face, c) {
+                let out = out.get_or_insert_with(|| text[..i].to_owned());
+                if unicode_width::UnicodeWidthChar::width(c) != Some(0) {
+                    out.push(' ');
+                }
+            } else if let Some(out) = out.as_mut() {
+                out.push(c);
+            }
+        }
+        out
     }
 }
 
@@ -145,16 +198,21 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
         let c = rgb_hsla(s.fg);
         if s.faint { c.opacity(0.5) } else { c }
     };
-    let mut budget = Budget::default();
-    let mut deferred = false;
-    let id = window.window_handle().window_id();
+    let id = window.window_handle().window_id().as_u64();
     let scale = window.scale_factor().to_bits();
-    let (everything, family_id, mut drawn) = {
+    let watch = {
         let d = cx.default_global::<Drawn>();
-        let next = d.families.len() as u32;
-        let family_id = *d.families.entry(p.family.clone()).or_insert(next);
-        (d.everything, family_id, d.windows.remove(&(id, scale)).unwrap_or_default())
+        !std::mem::replace(&mut d.watching, true)
     };
+    if watch {
+        cx.on_window_closed(|cx, closed| cx.default_global::<Drawn>().forget(closed.as_u64())).detach();
+    }
+    let mut glyphs = {
+        let d = cx.default_global::<Drawn>();
+        Glyphs { everything: d.everything, warm: d.take(id, scale), new: 0, held: false }
+    };
+    let family = p.family.as_str();
+    let size_bits = p.points.to_bits();
     for (r, row) in frame.rows.iter().enumerate() {
         let y = y0 + ch * r as f32;
         let segments = vt::segments(row, frame.background, p.selection);
@@ -175,20 +233,23 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
             if s.text.trim().is_empty() && !s.underline && !s.strikethrough {
                 continue;
             }
-            let face = (family_id, p.points.to_bits(), s.bold, s.italic);
-            let fresh = fresh_chars(&drawn, face, &s.text);
-            if !everything && !budget.admits(fresh.len()) {
-                deferred = true;
+            let face = (size_bits, s.bold, s.italic);
+            let text = if s.wide {
+                // A wide cell is a segment of its own: it draws whole or waits whole.
+                if !s.text.chars().all(|c| glyphs.admit(family, face, c)) {
+                    continue;
+                }
+                None
+            } else {
+                glyphs.drawable(family, face, &s.text)
+            };
+            let shown = text.as_deref().unwrap_or(&s.text);
+            if shown.trim().is_empty() && !s.underline && !s.strikethrough {
                 continue;
             }
-            drawn.extend(fresh.into_iter().map(|c| (face, c)));
-            let line = shape(window, &s.text, colour(s), s);
+            let line = shape(window, shown, colour(s), s);
             let _ = line.paint(point(x0 + cw * f32::from(s.col), y), ch, TextAlign::Left, None, window, cx);
         }
-    }
-    cx.default_global::<Drawn>().windows.insert((id, scale), drawn);
-    if deferred {
-        window.request_animation_frame();
     }
     // The cursor last, over its cell.
     let cursor_colour = rgb_hsla(frame.cursor_color.unwrap_or(frame.foreground));
@@ -207,7 +268,7 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
                 (true, _) => {
                     window.paint_quad(fill(cursor_bounds, cursor_colour));
                     // The glyph under a block cursor draws in the page's colour.
-                    if let Some(c) = cells.filter(|c| !c.text.is_empty() && !c.invisible) {
+                    if let Some(c) = cells.filter(|c| !c.text.is_empty() && !c.invisible && c.text.chars().all(|ch| glyphs.admit(family, (size_bits, c.bold, c.italic), ch))) {
                         let s = vt::Segment { col, cells: if wide { 2 } else { 1 }, text: c.text.clone(), fg: frame.background, bg: None, bold: c.bold, italic: c.italic, faint: false, underline: false, strikethrough: false, wide };
                         let line = shape(window, &s.text, rgb_hsla(frame.background), &s);
                         let _ = line.paint(cursor_bounds.origin, ch, TextAlign::Left, None, window, cx);
@@ -218,10 +279,16 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
     }
     // Text an input method is composing sits at the cursor, underlined, over the page.
     if let Some(text) = p.marked.as_deref().filter(|t| !t.is_empty()) {
+        glyphs.force(family, (size_bits, false, false), text);
         let s = vt::Segment { col: 0, cells: 0, text: text.to_owned(), fg: frame.foreground, bg: None, bold: false, italic: false, faint: false, underline: true, strikethrough: false, wide: true };
         let line = shape(window, text, rgb_hsla(frame.foreground), &s);
         window.paint_quad(fill(Bounds { origin: cursor_bounds.origin, size: size(line.width().max(cw), ch) }, rgb_hsla(frame.background)));
         let _ = line.paint(cursor_bounds.origin, ch, TextAlign::Left, None, window, cx);
+    }
+    let held = glyphs.held;
+    cx.default_global::<Drawn>().put(id, scale, glyphs.warm);
+    if held {
+        window.request_animation_frame();
     }
     cursor_bounds
 }
@@ -230,29 +297,64 @@ pub fn paint(bounds: Bounds<Pixels>, frame: &Frame, p: &Paint, window: &mut Wind
 mod tests {
     use super::*;
 
+    fn glyphs(everything: bool) -> Glyphs {
+        Glyphs { warm: Warm::default(), new: 0, everything, held: false }
+    }
+    const FACE: Face = (13, false, false);
+
     #[test]
-    fn only_non_ascii_characters_not_yet_drawn_in_the_face_are_fresh() {
-        let mut drawn = std::collections::HashSet::new();
-        let face = (0, 13f32.to_bits(), false, false);
-        assert!(fresh_chars(&drawn, face, "plain ascii 80x24").is_empty());
-        assert_eq!(fresh_chars(&drawn, face, "a 你好你 ─"), vec!['你', '好', '─']);
-        drawn.insert((face, '你'));
-        assert_eq!(fresh_chars(&drawn, face, "你好"), vec!['好']);
-        assert_eq!(fresh_chars(&drawn, (0, 13f32.to_bits(), true, false), "你"), vec!['你'], "bold is another face");
-        assert_eq!(fresh_chars(&drawn, (1, 13f32.to_bits(), false, false), "你"), vec!['你'], "another family");
+    fn ascii_and_drawn_characters_never_wait_and_new_ones_stop_at_the_limit() {
+        let mut g = glyphs(false);
+        assert_eq!(g.drawable("F", FACE, "plain ascii 80x24"), None);
+        let cjk: String = (0..NEW_GLYPHS_PER_FRAME as u32 + 3).map(|i| char::from_u32(0x4e00 + i).unwrap()).collect();
+        let text = format!("ls {cjk} $");
+        let shown = g.drawable("F", FACE, &text).expect("three characters wait");
+        assert!(g.held);
+        assert_eq!(g.new, NEW_GLYPHS_PER_FRAME);
+        assert!(shown.starts_with("ls ") && shown.ends_with("   $"), "the neighbours draw and the held three are blank cells: {shown:?}");
+        assert_eq!(shown.chars().count(), text.chars().count(), "no cell moves");
+        // The next frame draws the rest; what drew before needs no room.
+        g.new = 0;
+        g.held = false;
+        assert_eq!(g.drawable("F", FACE, &text), None);
+        assert!(!g.held);
     }
 
     #[test]
-    fn a_frame_draws_at_most_the_budget_of_new_glyphs_after_its_first_segment() {
-        let mut b = Budget::default();
-        assert!(b.admits(0));
-        // The first segment with new characters draws however many it holds.
-        assert!(b.admits(NEW_GLYPHS_PER_FRAME + 10));
-        assert!(b.admits(0), "a segment of drawn characters costs nothing");
-        assert!(!b.admits(1), "past the budget, new characters wait for the next frame");
-        let mut b = Budget::default();
-        assert!(b.admits(20));
-        assert!(b.admits(12));
-        assert!(!b.admits(1));
+    fn a_held_combining_mark_takes_no_cell_and_bold_is_another_face() {
+        let mut g = glyphs(false);
+        g.new = NEW_GLYPHS_PER_FRAME;
+        assert_eq!(g.drawable("F", FACE, "e\u{301}x").as_deref(), Some("ex"));
+        g.new = 0;
+        assert_eq!(g.drawable("F", FACE, "你").as_deref(), None);
+        g.new = NEW_GLYPHS_PER_FRAME;
+        assert_eq!(g.drawable("F", FACE, "你"), None);
+        assert_eq!(g.drawable("F", (13, true, false), "你").as_deref(), Some(" "), "bold rasterizes it again");
+        assert_eq!(g.drawable("G", FACE, "你").as_deref(), Some(" "), "another family too");
+    }
+
+    #[test]
+    fn a_one_shot_render_holds_nothing_back() {
+        let mut g = glyphs(true);
+        let cjk: String = (0..200u32).map(|i| char::from_u32(0x4e00 + i).unwrap()).collect();
+        assert_eq!(g.drawable("F", FACE, &cjk), None);
+        assert!(!g.held);
+    }
+
+    #[test]
+    fn a_windows_set_is_its_own_per_scale_and_goes_with_the_window() {
+        let (a, b) = (1, 2);
+        let mut d = Drawn::default();
+        let mut w = d.take(a, 2);
+        w.0.entry("F".to_owned()).or_default().insert((FACE, '你'));
+        d.put(a, 2, w);
+        assert!(d.take(b, 2).0.is_empty(), "a second window starts with nothing drawn");
+        assert!(d.take(a, 1).0.is_empty(), "so does the same window at another scale");
+        assert!(d.windows.keys().all(|(_, s)| *s == 1), "the scale it left is dropped: {:?}", d.windows.keys().collect::<Vec<_>>());
+        let mut d = Drawn::default();
+        d.put(a, 2, Warm::default());
+        d.put(b, 2, Warm::default());
+        d.forget(a);
+        assert_eq!(d.windows.keys().map(|(w, _)| *w).collect::<Vec<_>>(), vec![b]);
     }
 }

@@ -14,3 +14,4 @@ wheel-plugin-view = { path = "../plugin-view" }
 wheel-chat = { path = "../../../chat" }
 wheel-diagrams = { path = "../../../diagrams" }
 serde_json = "1"
+unicode-width = "0.2"

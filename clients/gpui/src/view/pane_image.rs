@@ -324,10 +324,11 @@ impl Client {
     /// does not show (covered, minimized, on another desktop), and a shot waiting for one never ends.
     pub fn start_pane_shots(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for pane in std::mem::take(&mut self.pane_images.window_shots) {
-            // After this render, drawn the way the debug snapshot is: a hidden window has no display
-            // link to call a next-frame callback, and render_to_image needs a current frame.
+            // After this render, drawn the way the debug snapshot is, every terminal's text whole: a hidden
+            // window has no display link to call a next-frame callback, and render_to_image needs a
+            // current frame.
             cx.spawn_in(window, async move |this, cx| {
-                cx.update(|window, cx| window.draw(cx).clear()).ok();
+                cx.update(|window, cx| wheel_views::terminal::draw_whole(window, cx)).ok();
                 this.update_in(cx, |this, window, cx| {
                     let result = this.cut_pane(&pane, window);
                     this.pane_images.ready.push((pane, result));
@@ -339,7 +340,7 @@ impl Client {
         }
         for (id, pane) in std::mem::take(&mut self.pane_images.wheeld_shots) {
             cx.spawn_in(window, async move |this, cx| {
-                cx.update(|window, cx| window.draw(cx).clear()).ok();
+                cx.update(|window, cx| wheel_views::terminal::draw_whole(window, cx)).ok();
                 this.update_in(cx, |this, window, _| {
                     let result = this.cut_pane(&pane, window);
                     this.answer_render(id, result);
@@ -401,7 +402,7 @@ pub(super) async fn plugin_png(this: &gpui::WeakEntity<Client>, pane: &str, cx: 
 /// Plugin pane `pane`'s page as a bitmap, drawn now and cut from the window, each embed's native
 /// view drawn in. None when the client is gone.
 async fn plugin_image(this: &gpui::WeakEntity<Client>, pane: &str, cx: &mut gpui::AsyncWindowContext) -> Option<Result<image::RgbaImage, String>> {
-    cx.update(|window, cx| window.draw(cx).clear()).ok();
+    cx.update(|window, cx| wheel_views::terminal::draw_whole(window, cx)).ok();
     let cut = this.update_in(cx, |this, window, _| this.cut_plugin(pane, window)).ok()?;
     Some(match cut {
         Ok((page, at, scale)) => {
@@ -428,7 +429,7 @@ async fn frame_of(this: &gpui::WeakEntity<Client>, pane: &str, cx: &mut gpui::As
             Err(message) => Err(message),
         });
     }
-    cx.update(|window, cx| window.draw(cx).clear()).ok();
+    cx.update(|window, cx| wheel_views::terminal::draw_whole(window, cx)).ok();
     this.update_in(cx, |this, window, _| this.cut_pane_image(pane, window)).ok()
 }
 
