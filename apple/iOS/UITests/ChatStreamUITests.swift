@@ -19,7 +19,7 @@ final class ChatStreamUITests: XCTestCase {
         app.launch()
         allowNotifications()
         app.openSpace()
-        XCTAssertTrue(app.buttons["agent-header"].waitForExistence(timeout: 40), "the chat shows once paired")
+        XCTAssertTrue(app.pageTitle.waitForExistence(timeout: 40), "the chat shows once paired")
         sync("ready")
 
         let stop = app.buttons["composer stop"]

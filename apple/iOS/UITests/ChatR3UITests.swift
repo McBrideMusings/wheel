@@ -20,21 +20,20 @@ final class ChatR3UITests: XCTestCase {
         allowNotifications()
         app.openSpace()
 
-        // The header (§4.2): a 44pt round back button, the centred title pill and the pill with the overview button and •••.
-        let back = app.buttons["agent back"], header = app.buttons["agent-header"]
-        let ring = app.buttons["context ring"], overview = app.buttons["overview button"], more = app.buttons["agent more"]
+        // The header: a 44pt round back button, the left-aligned tile and name, and the pill with the panes stack and •••.
+        let back = app.buttons["page back"], header = app.pageTitle
+        let ring = app.buttons["context ring"], stack = app.buttons["panes button"], more = app.buttons["agent more"]
         XCTAssertTrue(header.waitForExistence(timeout: 20), "the chat has its header")
-        XCTAssertTrue(back.exists && overview.exists && more.exists, "back, overview and ••• are in the header")
+        XCTAssertTrue(back.exists && stack.exists && more.exists, "back, the panes stack and ••• are in the header")
         XCTAssertEqual(back.frame.width, 44, accuracy: 0.5, "the back button is 44 wide")
         XCTAssertEqual(back.frame.height, 44, accuracy: 0.5, "the back button is 44 tall")
-        XCTAssertEqual(header.frame.height, 44, accuracy: 0.5, "the title pill is 44 tall")
-        XCTAssertLessThan(back.frame.maxX, header.frame.minX, "back sits left of the title pill")
-        XCTAssertLessThan(header.frame.maxX, overview.frame.minX, "the overview button sits right of the title pill")
-        XCTAssertLessThan(abs(back.frame.midY - overview.frame.midY), 1, "the header's controls share a line")
-        // The pill's label is "<title>, <space> · <harness>".
+        XCTAssertLessThan(back.frame.maxX, header.frame.minX, "back sits left of the title")
+        XCTAssertLessThan(header.frame.maxX, stack.frame.minX, "the panes stack sits right of the title")
+        XCTAssertLessThan(abs(back.frame.midY - stack.frame.midY), 1, "the header's controls share a line")
+        // The title's label holds the name and `space · session · machine`.
         let title = String(header.label.split(separator: ",").first ?? "")
         XCTAssertFalse(title.isEmpty, "the pill names the session: \(header.label)")
-        XCTAssertTrue(header.label.contains(" · "), "the pill's second line is the space and harness: \(header.label)")
+        XCTAssertTrue(header.label.contains(" · "), "the second line is space, session and machine: \(header.label)")
 
         // Idle and empty (§4.6): the placeholder names the session, and the action button is Voice.
         let field = app.textViews.firstMatch
@@ -123,8 +122,8 @@ final class ChatR3UITests: XCTestCase {
         shot("usage")
         app.swipeDown(velocity: .fast)
         XCTAssertTrue(waitGone(app.descendants(matching: .any)["agent-card"]), "the card closes")
-        header.tap()
-        XCTAssertTrue(waitUntil { !self.app.buttons["agent-header"].isHittable }, "the title pill opens the panes list")
+        stack.tap()
+        XCTAssertTrue(waitUntil { !stack.isHittable }, "the panes stack opens the panes list")
         sync("done")
     }
 

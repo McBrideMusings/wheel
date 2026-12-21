@@ -10,10 +10,10 @@ struct AgentPane: View {
     let agent: String
     let harness: String
     @ObservedObject var chat: AgentChat
-    /// The header's back button and title pill: the spaces and sessions, and the space's panes.
+    /// The header's back button (the spaces and sessions) and panes stack.
     /// Nil where the chat is embedded in another pane, which has no carousel to go back to.
     var back: (() -> Void)?
-    var switcher: (() -> Void)?
+    var stack: PaneStackButton?
     /// Opens Settings from the header's ⋯, which then holds the pane's actions; nil where the chat is embedded.
     var settings: (() -> Void)?
     /// Opens the session overview; nil where the chat is embedded in another pane.
@@ -35,7 +35,7 @@ struct AgentPane: View {
         let tray = model.trays[pane]
         VStack(spacing: 0) {
             AgentHeader(model: model, pane: pane, agent: agent, harness: harness, chat: chat,
-                        back: back, switcher: switcher, voice: openVoice, settings: settings, overview: overview)
+                        back: back, stack: stack, voice: openVoice, settings: settings, overview: overview)
             TranscriptView(
                 chat: chat,
                 empty: "Give this agent a task.",

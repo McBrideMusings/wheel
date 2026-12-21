@@ -14,27 +14,6 @@ struct HeaderPillIcon: View {
     }
 }
 
-/// A page header's right pill: the button that opens the overview, then the page's ⋯.
-struct HeaderPill<More: View>: View {
-    /// Nil disables the button.
-    let overview: (() -> Void)?
-    @ViewBuilder let more: () -> More
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Button { overview?() } label: { HeaderPillIcon(symbol: "square.on.square") }
-                .buttonStyle(.plain)
-                .disabled(overview == nil)
-                .accessibilityLabel("Overview")
-                .accessibilityIdentifier("overview button")
-            more()
-        }
-        .padding(.leading, Racks.Chat.headerPillLeading).padding(.trailing, Racks.Chat.headerPillTrailing)
-        .frame(height: Racks.Chat.headerControl)
-        .racksControl(Capsule())
-    }
-}
-
 /// The shown session as a carousel: one page per space, one rect per pane of that space. A tap on a rect shows the pane.
 struct SessionOverview: View {
     let model: PhoneModel
