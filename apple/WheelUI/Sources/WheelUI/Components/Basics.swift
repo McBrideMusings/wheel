@@ -11,7 +11,13 @@ struct PaneNodeView: View {
     let tree: ViewTree
     var body: some View {
         ViewPerf.bodies += 1
-        return view.paneModified(node, tree: tree).paneHover(node)
+        return modified.paneHover(node)
+    }
+
+    /// A borderless Button applies its modifiers inside its label itself (`PaneButton.holdsModifiers`).
+    @ViewBuilder
+    private var modified: some View {
+        if PaneButton.holdsModifiers(node) { view } else { view.paneModified(node, tree: tree) }
     }
 
     @ViewBuilder
@@ -394,10 +400,10 @@ struct PaneButton: View {
         let button = Button {
             if tree.activate(node, links: links) { copies += 1 }
         } label: {
-            if let c = node.parts.first {
-                PaneNodeView(node: c, tree: tree)
-                    .opacity(copied ? 0 : 1)
-                    .overlay { if copied { Image(systemName: "checkmark").accessibilityLabel("Copied") } }
+            if PaneButton.holdsModifiers(node) {
+                label.paneModified(node, tree: tree).contentShape(Rectangle())
+            } else {
+                label
             }
         }
         .task(id: copies) {
@@ -409,8 +415,24 @@ struct PaneButton: View {
         switch node.props["variant"]?.stringValue {
         case "primary": button.buttonStyle(.borderedProminent)
         case "borderless": button.buttonStyle(.borderless)
+            // `disabled` inside the label leaves the Button itself pressable.
+            .disabled((node.props["modifiers"]?.arrayValue ?? []).contains { $0.dictionaryValue?["disabled"]?.boolValue == true })
         default: button
         }
+    }
+
+    @ViewBuilder private var label: some View {
+        if let c = node.parts.first {
+            PaneNodeView(node: c, tree: tree)
+                .opacity(copied ? 0 : 1)
+                .overlay { if copied { Image(systemName: "checkmark").accessibilityLabel("Copied") } }
+        }
+    }
+
+    /// A borderless Button takes a tap only on its label, so its frame and padding go inside the label,
+    /// under a rectangular hit shape: it takes a tap anywhere its hover fill lights.
+    static func holdsModifiers(_ node: ViewNode) -> Bool {
+        node.component == "Button" && node.props["variant"]?.stringValue == "borderless"
     }
 }
 

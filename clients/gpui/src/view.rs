@@ -61,6 +61,8 @@ mod running;
 mod settings;
 pub mod server;
 mod sidebar;
+pub(crate) mod sidebar_view;
+pub(crate) mod term_feed;
 mod switcher;
 mod title;
 mod toasts;
@@ -453,11 +455,17 @@ pub struct Client {
     card_last: Rc<RefCell<HashMap<String, CardPlace>>>,
     /// Each agent pane's body, drawn as a cached view of its own.
     bodies: body::Bodies,
+    /// The sidebar's cached view, made on its first frame.
+    sidebar_view: Option<sidebar_view::Sidebar>,
+    /// The view a terminal's output notifies instead of the client, made on the first frame.
+    pub(crate) term_feed: Option<gpui::Entity<term_feed::TermFeed>>,
     /// In a hidden window, the timer that draws the grid motion's next frame.
     motion_clock: Option<gpui::Task<()>>,
     /// The agents list's rows in motion (`agent_motion`), and whether the last frame left any moving.
     agents_motion: RefCell<wheel_gpui_core::agent_motion::AgentsMotion>,
     agents_moving: std::cell::Cell<bool>,
+    /// The agents list animates only in place (a shimmer, a fade): it asks for ambient frames.
+    agents_ambient: std::cell::Cell<bool>,
     agents_clock: Option<gpui::Task<()>>,
     /// Each agent card's pill words as last drawn and when they last changed, for the fade-in.
     note_fades: RefCell<HashMap<String, (std::time::Instant, String)>>,
@@ -730,7 +738,7 @@ impl Client {
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
-            status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
+            status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
@@ -2912,7 +2920,7 @@ impl Client {
         let error = refusal.or(note);
         let error = error.as_deref();
         let tasks = self.task_parts(&p.leaf.id, agent, cx);
-        let footer = FooterRow { page: footer_page, zone, height: footer_h, loading: agent.filter(|_| t.is_none_or(|t| t.footer.is_none())).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
+        let footer = FooterRow { page: footer_page, zone, height: footer_h, loading: agent.filter(|a| t.is_none_or(|t| t.footer.is_none()) && self.footer_texts(a).is_empty()).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
         let chips_h = if typing { self.above_composer_height(agent) } else { 0. };
         let hint = agent.filter(|_| typing).and_then(|_| composer::hint_line(&look.hint));
         let snippets = agent.and_then(|a| composer::snippet_row(a, &p.leaf.id, &look.snippets, &self.controls, cx));
@@ -2977,7 +2985,10 @@ impl Client {
         let body = match (page, placed) {
             (Some((w, h)), _) => self.draw_page(pane, w, h, window, cx),
             (None, Some(p)) => {
+                // The bodies it makes (its status line's page) are its own, kept while it replays; else the next replay drops them.
+                self.bodies.drawing(pane);
                 let (body, composer_h) = self.agent_body(&p, window, cx);
+                self.bodies.drew();
                 self.bodies.composer_h.insert(pane.to_owned(), composer_h);
                 body
             }
@@ -3382,6 +3393,7 @@ impl Render for Client {
         self.controls.clear(scoped::SHELL);
         self.bodies.begin_frame();
         let little = self.is_little();
+        root = root.child(self.term_feed.get_or_insert_with(|| cx.new(|_| term_feed::TermFeed)).clone());
         if little {
             root = root.child(self.little_strip(cx));
         } else {
@@ -3458,7 +3470,7 @@ impl Render for Client {
             root = root.children(self.tray_elements(cx));
         }
         if !little && self.sidebar_shown() && self.session_id.is_some() && !matches!(self.link, Link::Incompatible { .. }) {
-            root = root.child(self.sidebar_element(cx)).child(self.sidebar_resize_strip(cx));
+            root = root.child(self.sidebar_cached(cx)).child(self.sidebar_resize_strip(cx));
         }
         root = root.children(self.preview_card(cx)).children(self.pane_menu_overlay(cx)).children(self.message_menu_overlay(cx)).children(self.link_menu_overlay(cx)).children(self.title_overlays(cx)).children(self.space_menu_overlay(cx)).children(self.sidebar_more_menu(cx)).children(self.space_drop_outline()).children(self.drag_chip()).children(self.space_drag_capture(cx));
         self.request_agents_frame(window, cx);
@@ -3563,11 +3575,15 @@ impl Render for Client {
         if self.images.unasked() {
             self.ask_images(cx);
         }
-        // Painted last, so a recording frame's time runs to the end of its paint.
-        if self.metrics.borrow().recording() {
-            let (metrics, space) = (self.metrics.clone(), self.space_id.clone());
-            root = root.child(gpui::canvas(|_, _, _| {}, move |_, _, _, _| metrics.borrow_mut().painted(frame_began, space.as_deref())).absolute().size_0());
-        }
+        // Painted last, so a frame's time runs to the end of its paint.
+        let built_ms = frame_began.elapsed().as_secs_f64() * 1000.;
+        let (metrics, space) = (self.metrics.clone(), self.space_id.clone());
+        root = root.child(gpui::canvas(|_, _, _| {}, move |_, _, _, _| {
+            let lines = metrics.borrow_mut().painted(frame_began, built_ms, space.as_deref());
+            for line in lines {
+                wheel_gpui_core::applog::warn(wheel_gpui_core::applog::area::UI, &line);
+            }
+        }).absolute().size_0());
         root
     }
 }
@@ -3864,7 +3880,7 @@ struct FooterRow {
     /// The `[chat.footer]` command's lines, drawn in place of `page`.
     zone: Option<Vec<Vec<footer::ZoneRun>>>,
     height: f32,
-    /// The session has not sent its footer yet: shimmer lines stand in for it.
+    /// The session has not sent its footer yet and the page has nothing drawn from an earlier one: shimmer lines stand in for it.
     loading: Option<Vec<f32>>,
 }
 

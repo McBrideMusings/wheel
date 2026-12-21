@@ -79,6 +79,7 @@ pub fn forget_window(id: &str) {
 /// opened or closed, so its owner's tab, row and grid change.
 pub fn refresh_windows(cx: &mut App) {
     cx.defer(|cx| {
+        view::sidebar_view::dirty_all(cx);
         let handles: Vec<view::ClientWindow> = HANDLES.with(|h| h.borrow().values().copied().collect());
         for handle in handles {
             let _ = handle.update(cx, |_, _, cx| cx.notify());
@@ -837,7 +838,12 @@ fn term_events(cx: &mut App, client: &gpui::Entity<view::Client>, batch: Vec<(St
         if let Some(text) = client.terms.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        cx.notify();
+        // The window draws a frame for the new output; notifying the client would draw every agent body too.
+        // A pane drawn alone wakes its drawing loop only through the client's notify.
+        match client.term_feed.clone().filter(|_| !client.is_solo()) {
+            Some(feed) => feed.update(cx, |_, cx| cx.notify()),
+            None => cx.notify(),
+        }
     });
 }
 

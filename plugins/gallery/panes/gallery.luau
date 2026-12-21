@@ -648,6 +648,11 @@ local function modifiers_class(state, data)
             put("Button", nil, { key = "hover-wide-2", child = txt("Share two"), variant = "borderless", action = act(),
                 modifiers = { { padding = 8 }, { frame = { maxWidth = "infinity", alignment = "leading" } }, { overlay = { stroke = "separator", cornerRadius = 8 } } } }),
         }, { spacing = 8 })),
+        mrow("(no hoverEffect), frame and padding", "a borderless Button takes a click anywhere its hover lights, its frame and padding included", row({
+            put("Button", nil, { key = "hit-icon", child = put("Icon", nil, { name = "chevron.left" }), variant = "borderless", action = act(),
+                modifiers = { { frame = { width = 64, height = 48, alignment = "center" } }, { help = "Back" }, { accessibilityLabel = "Back" } } }),
+            put("Button", nil, { key = "hit-text", child = txt("Padded"), variant = "borderless", action = act(), modifiers = { { padding = 16 } } }),
+        }, { justify = "start" })),
         mrow("hoverEffect", "none: no hover feedback; highlight: the fill on any view, where the list puts it", row({
             put("Button", nil, { key = "hover-none", child = txt("No hover"), variant = "borderless", action = act(), modifiers = { { padding = { 2, 5 } }, { hoverEffect = "none" } } }),
             mod("Highlighted text", { padding = { 2, 5 } }, { hoverEffect = "highlight" }),

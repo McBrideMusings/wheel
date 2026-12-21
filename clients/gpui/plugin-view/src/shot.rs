@@ -15,6 +15,7 @@ struct Shot {
     symbols: Symbols,
     images: ImageState,
     size: (f32, f32),
+    raised: Rc<std::cell::RefCell<Vec<wheel_luau::pane::Effect>>>,
 }
 
 impl PluginClient for Shot {
@@ -35,7 +36,11 @@ impl PluginClient for Shot {
     fn images(&self) -> &ImageState {
         &self.images
     }
-    fn drain_plugin(&mut self, _pane: &str) {}
+    fn drain_plugin(&mut self, pane: &str) {
+        if let Some(host) = self.plugins.get_mut(pane) {
+            self.raised.borrow_mut().extend(host.pane.take_effects());
+        }
+    }
     fn flush_plugin_copies(&mut self, _cx: &mut gpui::App) {}
     fn focus_pane(&mut self, _key: &str) {}
     fn keyboard_pane(&self) -> Option<&str> {
@@ -67,6 +72,16 @@ pub fn host_of(node: &wheel_luau::PaneNode) -> PluginHost<()> {
 /// Draws `host`'s page `w` by `h` points in dark appearance, text in `font` where the page names none, and
 /// writes the picture to `out` when given. Returns every node as it drew: its id and its bounds in points.
 pub fn draw(host: PluginHost<()>, w: f32, h: f32, font: &str, out: Option<&Path>) -> Result<Vec<Control>, String> {
+    run(host, w, h, font, out, None).map(|(drawn, _)| drawn)
+}
+
+/// Draws `host`'s page as [`draw`] does, then clicks the left button at `at`, in points from the
+/// page's top left. Returns what the click raised: a Button's copy, a script's action.
+pub fn click(host: PluginHost<()>, w: f32, h: f32, font: &str, at: (f32, f32)) -> Result<Vec<wheel_luau::pane::Effect>, String> {
+    run(host, w, h, font, None, Some(at)).map(|(_, raised)| raised)
+}
+
+fn run(host: PluginHost<()>, w: f32, h: f32, font: &str, out: Option<&Path>, at: Option<(f32, f32)>) -> Result<(Vec<Control>, Vec<wheel_luau::pane::Effect>), String> {
     let mut cx = HeadlessAppContext::with_platform(Arc::new(gpui_wgpu::CosmicTextSystem::new(font)), Arc::new(()), || {
         match gpui_wgpu::WgpuHeadlessRenderer::new() {
             Ok(r) => Some(Box::new(r) as Box<dyn PlatformHeadlessRenderer>),
@@ -81,7 +96,8 @@ pub fn draw(host: PluginHost<()>, w: f32, h: f32, font: &str, out: Option<&Path>
         gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
     });
     let controls: Rc<Scoped<Control>> = Rc::default();
-    let shot = Shot { plugins: PluginHosts::default(), controls: controls.clone(), symbols: Default::default(), images: ImageState::default(), size: (w, h) };
+    let raised: Rc<std::cell::RefCell<Vec<wheel_luau::pane::Effect>>> = Rc::default();
+    let shot = Shot { plugins: PluginHosts::default(), controls: controls.clone(), symbols: Default::default(), images: ImageState::default(), size: (w, h), raised: raised.clone() };
     let window = cx
         .open_window(size(px(w), px(h)), move |window, cx| {
             let mut shot = shot;
@@ -102,5 +118,19 @@ pub fn draw(host: PluginHost<()>, w: f32, h: f32, font: &str, out: Option<&Path>
         println!("{}: {}x{}", out.display(), img.width(), img.height());
     }
     let drawn = controls.borrow().iter().filter(|c| c.agent == PANE).cloned().collect();
-    Ok(drawn)
+    if let Some((x, y)) = at {
+        let position = gpui::point(px(x), px(y));
+        let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::default());
+        let events = [
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers }),
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button, position, modifiers, click_count: 1 }),
+        ];
+        for event in events {
+            cx.update_window(window.into(), |_, window, cx| { window.dispatch_event(event, cx); }).map_err(|e| format!("click: {e}"))?;
+            cx.run_until_parked();
+        }
+    }
+    let raised = std::mem::take(&mut *raised.borrow_mut());
+    Ok((drawn, raised))
 }
