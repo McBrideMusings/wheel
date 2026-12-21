@@ -208,7 +208,7 @@ impl<C: PluginClient> Draw<'_, C> {
         n.parts().get(i).and_then(|id| self.tree.node(id))
     }
 
-    fn embedded(&self, n: &ViewNode, key: &str) -> Option<&ViewNode> {
+    pub(crate) fn embedded(&self, n: &ViewNode, key: &str) -> Option<&ViewNode> {
         n.embedded.get(key).and_then(|r| self.tree.node(&r.id))
     }
 

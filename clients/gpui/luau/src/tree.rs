@@ -416,7 +416,7 @@ impl ViewTree {
 
     /// Whether node `n` takes the height it is offered, as its SwiftUI view does: a List or Table
     /// with no frame, a `frame` whose maxHeight is infinity, or a node holding one. A fixed height
-    /// or a numeric maxHeight stops it.
+    /// or a numeric maxHeight stops it. A `safeAreaInset` takes the whole height.
     pub fn fills(&self, n: &ViewNode) -> bool {
         let frames: Vec<&Map<String, Json>> = n.modifiers().filter_map(|m| m.get("frame").and_then(Json::as_object)).collect();
         if frames.iter().any(|f| f.contains_key("height") || f.get("maxHeight").is_some_and(Json::is_number))
@@ -427,7 +427,7 @@ impl ViewTree {
         if frames.iter().any(|f| f.get("maxHeight").and_then(Json::as_str) == Some("infinity")) {
             return true;
         }
-        if n.takes_height_itself() && frames.is_empty() {
+        if n.takes_height_itself() && frames.is_empty() || n.modifiers().any(|m| m.contains_key("safeAreaInset")) {
             return true;
         }
         n.parts().iter().filter_map(|id| self.nodes.get(*id)).any(|c| self.fills(c))
@@ -453,6 +453,10 @@ impl ViewTree {
         for m in n.modifiers() {
             if m.get("containerRelativeFrame").and_then(relative_axes).is_some_and(|(_, v)| v) {
                 on = false;
+            }
+            // A bar pinned to an edge has the view take the whole of what it is offered, as SwiftUI's `safeAreaInset` does.
+            if m.contains_key("safeAreaInset") {
+                on = true;
             }
             let Some(f) = m.get("frame").and_then(Json::as_object) else { continue };
             if f.contains_key("height") || f.get("maxHeight").is_some_and(Json::is_number) {

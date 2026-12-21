@@ -365,7 +365,7 @@ fn set_leaf_status(tree: &mut Tree, f: &dyn Fn(&mut Leaf)) {
 /// The layout in a `status` reply or a `spaces` broadcast.
 pub fn parse_layout(message: &ServerMsg) -> Option<Layout> {
     match message {
-        ServerMsg::Status { spaces, sessions, .. } | ServerMsg::Spaces { spaces, sessions } => Some(Layout::new(spaces, sessions)),
+        ServerMsg::Status { spaces, sessions, .. } | ServerMsg::Spaces { spaces, sessions, .. } => Some(Layout::new(spaces, sessions)),
         _ => None,
     }
 }

@@ -91,3 +91,21 @@ fn a_borderless_button_takes_a_click_across_its_padding_and_frame() {
     assert_eq!(copied((x + w / 2., y + h / 2.)), Some("hit".into()), "a click on the label missed");
     assert_eq!(copied((x + w + 40., y + h / 2.)), None, "a click beside the button took it");
 }
+
+/// `safeAreaInset` on the page's root pins its content to the foot of a 400 x 300 pane and the page ends above it; the Mac
+/// has no device inset, so `ignoresSafeArea` on the bar's background changes nothing, and neither draws a warning mark.
+#[test]
+fn a_safe_area_inset_bar_sits_at_the_foot_of_the_pane() {
+    let bar = json!({"component": "Row", "key": "bar", "children": [{"component": "Text", "text": "bar"}],
+        "modifiers": [{"padding": 10}, {"frame": {"maxWidth": "infinity"}}, {"background": "gray"}, {"ignoresSafeArea": {"edges": ["bottom"]}}]});
+    let page = json!({"component": "Column", "key": "page", "children": [{"component": "Text", "key": "body", "text": "body"}],
+        "modifiers": [{"safeAreaInset": {"edge": "bottom", "content": bar}}]});
+    let node = wheel_luau::PaneNode::from_json(page).expect("a view tree");
+    let drawn = shot::draw(shot::host_of(&node), 400., 300., "DejaVu Sans", None).expect("drawn");
+    let find = |suffix: &str| drawn.iter().rfind(|c| c.id.ends_with(suffix)).unwrap_or_else(|| panic!("{suffix} was not drawn")).bounds;
+    let (bar, body) = (find("safeAreaInset.content"), find("=body"));
+    let foot = f32::from(bar.origin.y + bar.size.height);
+    assert!((foot - 300.).abs() < 1., "the bar ends at {foot}, not at the pane's foot 300");
+    assert!(f32::from(body.origin.y + body.size.height) <= f32::from(bar.origin.y) + 0.5, "the page's content runs under the bar");
+    assert!(!drawn.iter().any(|c| c.id.contains("⚠︎")), "a warning mark drew");
+}

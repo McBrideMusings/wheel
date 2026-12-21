@@ -201,6 +201,8 @@ pub struct CanvasView {
     /// A move or drag step waiting for the next frame: kind, x, y, dx, dy.
     pending: Option<(String, f32, f32, f32, f32)>,
     armed: bool,
+    /// The scale of a pinch that began over the stage, 1 at its start.
+    pinch: Option<f32>,
     // The scene's camera and pointer.
     cam: Camera,
     drag: Option<(Camera, f32, f32)>,
@@ -438,12 +440,38 @@ impl<C: PluginClient> Draw<'_, C> {
                         send("up", local(e.position, bounds), 0., 0., window, cx);
                     });
                 }
+                let over = hitbox.clone();
                 window.on_mouse_event(move |e: &ScrollWheelEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
                         return;
                     }
                     let (dx, dy) = scroll_delta(e);
                     send("wheel", local(e.position, bounds), dx, dy, window, cx);
+                    cx.stop_propagation();
+                });
+                // A pinch belongs to the stage it began over: `magnify` with the scale since it began and its phase.
+                let (state, client, pane, id, pointer, hitbox) = (state.clone(), client.clone(), pane.clone(), id.clone(), pointer.clone(), over);
+                window.on_mouse_event(move |e: &gpui::PinchEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    let started = matches!(e.phase, gpui::TouchPhase::Started);
+                    let ended = matches!(e.phase, gpui::TouchPhase::Ended);
+                    let (waiting, now) = {
+                        let mut s = state.borrow_mut();
+                        if s.pinch.is_none() && !(started && hitbox.is_hovered(window)) {
+                            return;
+                        }
+                        let now = crate::draw::magnified(if started { 1. } else { s.pinch.unwrap_or(1.) }, e.delta);
+                        s.pinch = if ended { None } else { Some(now) };
+                        (s.pending.take(), now)
+                    };
+                    if let Some((k, x, y, dx, dy)) = waiting {
+                        raise(&client, &pane, &id, &pointer, json!({"kind": k, "x": x, "y": y, "button": 0, "dx": dx, "dy": dy}), cx);
+                    }
+                    let (x, y) = local(e.position, bounds);
+                    let step = if started { "began" } else if ended { "ended" } else { "changed" };
+                    raise(&client, &pane, &id, &pointer, json!({"kind": "magnify", "x": x, "y": y, "button": 0, "dx": 0, "dy": 0, "magnification": now, "phase": step}), cx);
                     cx.stop_propagation();
                 });
             },

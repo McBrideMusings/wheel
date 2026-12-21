@@ -2,9 +2,14 @@
 //! backgrounded pane, which puts the pane back in the grid; its pop-out button pops it out.
 use super::*;
 use crate::tooltip::tip;
+use gpui::{Animation, AnimationExt};
 use crate::tray::{self, Drag, Place};
 use serde_json::{Value, json};
 use wheel_proto::PaneSite;
+
+/// The corners the chip and the list draw (`rounded(9)`, `rounded_md`).
+const CHIP_RADIUS: f64 = 9.;
+const LIST_RADIUS: f64 = 6.;
 
 impl Client {
     /// The panes in the shown space's tray, in the order wheeld lists them; none while the grid
@@ -40,6 +45,13 @@ impl Client {
     /// What the chip and its list cover, cut out of every native view so they draw over terminals and pages.
     pub(super) fn tray_holes(&self) -> Vec<Rect> {
         self.tray_chip_rect().into_iter().chain(self.tray_list_rect()).collect()
+    }
+    /// The corner radius of each of `holes` (window rects): the chip's and the list's own, so the
+    /// view under a rounded corner shows there and not the window behind it; the rest are square.
+    pub(super) fn tray_hole_radii(&self, holes: &[[f64; 4]]) -> Vec<f64> {
+        let at = |r: Option<Rect>| r.map(|r| [f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h)]);
+        let (chip, list) = (at(self.tray_chip_rect()), at(self.tray_list_rect()));
+        holes.iter().map(|h| if Some(*h) == chip { CHIP_RADIUS } else if Some(*h) == list { LIST_RADIUS } else { 0. }).collect()
     }
     /// A pane in the tray needs the person: the chip carries the orange badge, and the pane stays in the tray.
     pub fn tray_needs_you(&self) -> bool {
@@ -112,7 +124,7 @@ impl Client {
         }
     }
     /// The chip and, while open, the list, over the grid and its cards.
-    pub(super) fn tray_elements(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    pub(super) fn tray_elements(&self, window: &Window, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let Some(chip) = self.tray_chip_rect() else { return vec![] };
         let panes = self.tray_panes();
         let needs_you = self.tray_needs_you();
@@ -139,19 +151,33 @@ impl Client {
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
         for leaf in &panes {
             let (row_pane, pop_pane) = (leaf.id.clone(), leaf.id.clone());
-            let kind = self.symbol(tray::icon(&leaf.kind), 12., crate::racks::TEXT_SECONDARY).unwrap_or_else(|| div().into_any_element());
+            let tile = self.pane_tile(header::tile(leaf), tray::TILE, 5., 8., cx);
             let pop = self.symbol("rectangle.on.rectangle", 11., crate::racks::TEXT_SECONDARY).unwrap_or_else(|| div().text_xs().child("⧉").into_any_element());
-            card = card.child(div().id(gpui::ElementId::Name(format!("tray-row-{}", leaf.id).into())).h(px(tray::ROW)).flex_none().pl_3().pr(px(tray::POP_INSET)).flex().items_center().gap_2()
+            let title = tray::title(leaf);
+            // A name wider than its room scrolls to its end and back.
+            let overflow = title::text_width(window, &title, f32::from(window.text_style().font_size.to_pixels(window.rem_size()))) - tray::NAME_W;
+            let name = div().absolute().left_0().top_0().h_full().flex().items_center().whitespace_nowrap().child(title);
+            let name = if overflow > 0. {
+                name.with_animation(gpui::ElementId::Name(format!("tray-name-{}", leaf.id).into()), Animation::new(std::time::Duration::from_millis(tray::marquee_cycle_ms(overflow))).repeat(),
+                    move |d, t| d.left(px(-tray::marquee_offset(t, overflow)))).into_any_element()
+            } else {
+                name.into_any_element()
+            };
+            // The pop-out button's name shows over the row's, inside the list, where a tooltip would be cut off by the native view under it.
+            let group = format!("tray-pop-group-{}", leaf.id);
+            let hint = div().absolute().left_0().top_0().size_full().flex().items_center().bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(crate::racks::TEXT_SECONDARY)).opacity(0.)
+                .group_hover(group.clone(), |s| s.opacity(1.)).child("Pop out");
+            card = card.child(div().id(gpui::ElementId::Name(format!("tray-row-{}", leaf.id).into())).h(px(tray::ROW)).flex_none().pl(px(12.)).pr(px(tray::POP_INSET)).flex().items_center().gap_2()
                 .hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED))).cursor_pointer()
                 // A row and its button act on release, as a button does.
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.tray_choose(&row_pane, PaneSite::Grid);
                     cx.notify();
                 }))
-                .child(div().w(px(18.)).flex_none().flex().justify_center().child(kind))
-                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(tray::title(leaf)))
-                .child(div().id(gpui::ElementId::Name(format!("tray-pop-{}", leaf.id).into())).w(px(tray::POP)).h(px(tray::POP)).flex_none().rounded_sm().flex().items_center().justify_center()
-                    .hover(|s| s.bg(rgb(crate::racks::SURFACE_SELECTED))).tooltip(tip("Pop out")).child(pop)
+                .child(tile)
+                .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().child(name).child(hint))
+                .child(div().id(gpui::ElementId::Name(format!("tray-pop-{}", leaf.id).into())).group(group).w(px(tray::POP)).h(px(tray::POP)).flex_none().rounded_sm().flex().items_center().justify_center()
+                    .hover(|s| s.bg(rgb(crate::racks::SURFACE_SELECTED))).child(pop)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.tray_choose(&pop_pane, PaneSite::Popped);
@@ -169,7 +195,7 @@ impl Client {
         let rows: Vec<Value> = self.tray_panes().iter().enumerate().map(|(i, l)| {
             let row = list.map(|r| Rect { x: r.x, y: r.y + tray::PAD + i as f32 * tray::ROW, w: r.w, h: tray::ROW });
             let pop = row.map(|r| Rect { x: r.x + r.w - tray::POP_INSET - tray::POP, y: r.y + (tray::ROW - tray::POP) / 2., w: tray::POP, h: tray::POP });
-            json!({"pane": l.id, "title": tray::title(l), "icon": tray::icon(&l.kind), "frame": row.map(at), "pop": pop.map(at)})
+            json!({"pane": l.id, "title": tray::title(l), "icon": tray::icon(&l.kind), "tile": header::tile(l).name(), "frame": row.map(at), "pop": pop.map(at)})
         }).collect();
         json!({"chip": self.tray_chip_rect().map(at), "open": list.is_some(), "badge": self.tray_needs_you(), "place": tray::edge_name(place.edge), "anchor": tray::anchor_name(place.anchor), "offset": place.offset,
             "list": list.map(at), "rows": rows, "dragging": self.tray_drag.as_ref().map(|d| d.moved), "moving": self.tray_move})

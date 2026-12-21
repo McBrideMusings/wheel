@@ -275,6 +275,9 @@ pub struct AppState {
     /// How many times the layout has been written, reported by `status`: the one thing a program
     /// can compare to tell a coalesced save from a save per change.
     pub(crate) saves: AtomicU64,
+    /// The layout's number, raised under the spaces lock each time the layout is broadcast, so a
+    /// connection's writer can tell which of two layouts is the newer.
+    pub(crate) layout_rev: AtomicU64,
     /// Client messages handled since start, keyed `<client> <op>` (client `mac`, `local` or
     /// `device`), reported by `status`.
     pub(crate) requests: Mutex<std::collections::BTreeMap<String, u64>>,
@@ -361,6 +364,33 @@ pub struct AppState {
     /// The usage journal, the apps' log lines, and the shipper that sends them and `wheeld.log`
     /// to the log store.
     pub(crate) logship: crate::logship::Logship,
+}
+
+/// Keeps the layouts one connection is sent in order. A `status` is built over several awaits and
+/// a `spaces` broadcast travels another channel, so either can reach the writer holding a layout
+/// older than one already written, and the client replaces its layout with each it receives. A
+/// `status` behind `current`'s layout takes that one; a `spaces` older than `written` is not
+/// sent (false). `written` is the number of the newest layout sent.
+fn newest_layout(msg: &mut ServerMsg, written: &mut u64, now: u64, current: impl FnOnce() -> (crate::spaces::Spaces, u64)) -> bool {
+    match msg {
+        ServerMsg::Status { spaces, sessions, layout_rev, .. } => {
+            // `now` is the layout's number read without its lock, so a status that is current copies no layout.
+            if now != *layout_rev {
+                let (held, rev) = current();
+                (*spaces, *sessions, *layout_rev) = (held.spaces, held.sessions, rev);
+            }
+            *written = (*written).max(*layout_rev);
+            true
+        }
+        ServerMsg::Spaces { rev, .. } => {
+            if *rev < *written {
+                return false;
+            }
+            *written = *rev;
+            true
+        }
+        _ => true,
+    }
 }
 
 impl AppState {
@@ -504,6 +534,7 @@ impl AppState {
             layout_final: AtomicBool::new(false),
             switching_views: Mutex::new(Default::default()),
             saves: AtomicU64::new(0),
+            layout_rev: AtomicU64::new(0),
             requests: Mutex::default(),
             instance_dir,
             machine_file,
@@ -1273,7 +1304,7 @@ impl AppState {
             .map(|h| h.term.info())
             .collect();
         terms.sort_by(|a, b| a.id.cmp(&b.id));
-        let Spaces { spaces, sessions } = self.listing();
+        let (Spaces { spaces, sessions }, layout_rev) = self.listing_at();
         let dirs: Vec<std::path::PathBuf> = spaces.iter().map(|s| s.dir().into()).collect();
         // Reading a project folder can stall on a guarded or synced volume.
         let scanner = self.clone();
@@ -1309,6 +1340,7 @@ impl AppState {
             spaces,
             sessions,
             layout_saves: self.saves.load(Ordering::SeqCst),
+            layout_rev,
             requests,
             watches: self.watches(),
             refreshes: self.refreshes().await,
@@ -1667,8 +1699,13 @@ async fn connection(
         state.devices_changed();
     }
     let to_device = device.is_some();
+    let writer_state = state.clone();
     let writer = tokio::spawn(async move {
+        let mut written = 0;
         while let Some(mut msg) = out_rx.recv().await {
+            if !newest_layout(&mut msg, &mut written, writer_state.layout_rev.load(Ordering::SeqCst), || writer_state.listing_at()) {
+                continue;
+            }
             // The tailnet login link admits whoever follows it, so only this machine is told it.
             if let (true, ServerMsg::Status { tailnet, .. } | ServerMsg::Remote { tailnet, .. }) = (to_device, &mut msg) {
                 tailnet.login_url = None;
@@ -4655,6 +4692,35 @@ mod tests {
         // An ask after those builds finished gets a new one.
         state.status(None).await;
         assert_eq!(state.status_builds.load(Ordering::SeqCst), builds + 1);
+    }
+
+    /// A status built before a layout change is sent with the layout as it is now, and a layout
+    /// older than one already sent is not sent, so a client never goes back to an older layout.
+    #[tokio::test]
+    async fn a_connection_is_never_sent_an_older_layout_after_a_newer_one() {
+        let base = crate::test_support::scratch();
+        let state = AppState::new(String::new(), "t".into(), base.join("inst"), PathBuf::new());
+        let ids = |m: &ServerMsg| match m {
+            ServerMsg::Status { spaces, .. } | ServerMsg::Spaces { spaces, .. } => spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+            _ => vec![],
+        };
+        let mut events = state.global.subscribe();
+        let mut stale = state.status(None).await;
+        let made = state.space_create(Some(base.display().to_string()), None, true, None, None).unwrap();
+        let mut newer = loop {
+            match events.recv().await.unwrap() {
+                m @ ServerMsg::Spaces { .. } => break m,
+                _ => {}
+            }
+        };
+        let mut older = ServerMsg::Spaces { spaces: vec![], sessions: vec![], rev: 0 };
+        let mut written = 0;
+        assert!(newest_layout(&mut newer, &mut written, state.layout_rev.load(Ordering::SeqCst), || state.listing_at()));
+        assert!(!ids(&stale).contains(&made.id), "the status was built before the space");
+        assert!(newest_layout(&mut stale, &mut written, state.layout_rev.load(Ordering::SeqCst), || state.listing_at()));
+        assert!(ids(&stale).contains(&made.id), "the status sent after the newer layout lacks {}: {:?}", made.id, ids(&stale));
+        assert!(!newest_layout(&mut older, &mut written, state.layout_rev.load(Ordering::SeqCst), || state.listing_at()), "a layout older than the one sent went out");
+        assert_eq!(written, 1);
     }
 
     /// A folder reached through a symlink is held and reported as its real path, so a client

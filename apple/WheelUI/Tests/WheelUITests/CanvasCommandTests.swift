@@ -188,14 +188,14 @@ private func close(_ a: (Double, Double, Double, Double)?, _ b: (Double, Double,
     private struct Sender {
         let c: CanvasPointerCoalescer, into: CanvasPointerCoalescer.Deliver
         init(_ c: CanvasPointerCoalescer, _ into: @escaping CanvasPointerCoalescer.Deliver) { self.c = c; self.into = into }
-        func send(_ k: String, _ p: CGPoint, dx: Double, dy: Double) { c.send(k, p, dx: dx, dy: dy, deliver: into) }
+        func send(_ k: String, _ p: CGPoint, dx: Double, dy: Double) { c.send(CanvasPointerEvent(kind: k, point: p, dx: dx, dy: dy), deliver: into) }
     }
     private struct Event: Equatable { var kind: String; var x: Double; var y: Double; var dx: Double; var dy: Double }
 
     private func make() -> (Sender, () -> [Event], () -> Void, () -> Int) {
         let c = CanvasPointerCoalescer()
         var got: [Event] = []
-        let into: CanvasPointerCoalescer.Deliver = { k, p, dx, dy in got.append(Event(kind: k, x: p.x, y: p.y, dx: dx, dy: dy)) }
+        let into: CanvasPointerCoalescer.Deliver = { e in got.append(Event(kind: e.kind, x: e.point.x, y: e.point.y, dx: e.dx, dy: e.dy)) }
         var frames: [() -> Void] = []
         c.schedule = { frames.append($0) }
         return (Sender(c, into), { got }, { let f = frames; frames = []; f.forEach { $0() } }, { frames.count })
@@ -229,6 +229,73 @@ private func close(_ a: (Double, Double, Double, Double)?, _ b: (Double, Double,
         c.send("move", CGPoint(x: 9, y: 9), dx: 0, dy: 0)
         frame()
         #expect(got().last == Event(kind: "move", x: 9, y: 9, dx: 0, dy: 0))
+    }
+}
+
+@Suite struct CanvasTouchesTests {
+    private func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x, y: y) }
+
+    @Test func oneFingerIsDownDragUp() {
+        var t = CanvasTouches()
+        #expect(t.began(1, pt(10, 10)) == [CanvasPointerEvent(kind: "down", point: pt(10, 10))])
+        #expect(t.moved(1, pt(14, 7)) == [CanvasPointerEvent(kind: "drag", point: pt(14, 7), dx: 4, dy: -3)])
+        #expect(t.moved(1, pt(14, 7)).isEmpty)
+        #expect(t.ended(1, pt(14, 7)) == [CanvasPointerEvent(kind: "up", point: pt(14, 7))])
+        #expect(t.isEmpty && !t.active)
+    }
+
+    @Test func aSecondFingerCancelsThePressAndPansByTheMiddle() {
+        var t = CanvasTouches()
+        _ = t.began(1, pt(100, 100))
+        #expect(t.began(2, pt(200, 100)) == [
+            CanvasPointerEvent(kind: "up", point: pt(100, 100), cancelled: true),
+            CanvasPointerEvent(kind: "magnify", point: pt(150, 100), magnification: 1, phase: "began"),
+        ])
+        // Both fingers go down 20: the middle moves 10 with each, and they stay as far apart.
+        #expect(t.moved(1, pt(100, 120)).filter { $0.kind == "wheel" } == [CanvasPointerEvent(kind: "wheel", point: pt(150, 110), dx: 0, dy: 10)])
+        let second = t.moved(2, pt(200, 120))
+        #expect(second.first == CanvasPointerEvent(kind: "wheel", point: pt(150, 120), dx: 0, dy: 10))
+        #expect(second.last == CanvasPointerEvent(kind: "magnify", point: pt(150, 120), magnification: 1, phase: "changed"))
+    }
+
+    @Test func aPinchReportsTheScaleSinceItBeganAtTheMiddle() {
+        var t = CanvasTouches()
+        _ = t.began(1, pt(100, 100))
+        _ = t.began(2, pt(200, 100))
+        _ = t.moved(1, pt(50, 100))
+        let out = t.moved(2, pt(250, 100))
+        #expect(out.last == CanvasPointerEvent(kind: "magnify", point: pt(150, 100), magnification: 2, phase: "changed"))
+        #expect(t.ended(2, pt(250, 100)) == [CanvasPointerEvent(kind: "magnify", point: pt(150, 100), magnification: 2, phase: "ended")])
+    }
+
+    @Test func aFingerLeftBehindSendsNothingUntilEveryFingerLifts() {
+        var t = CanvasTouches()
+        _ = t.began(1, pt(0, 0))
+        _ = t.began(2, pt(100, 0))
+        _ = t.ended(2, pt(100, 0))
+        #expect(t.moved(1, pt(30, 30)).isEmpty)
+        #expect(t.began(3, pt(5, 5)).isEmpty)
+        #expect(t.ended(1, pt(30, 30)).isEmpty)
+        #expect(t.began(4, pt(9, 9)) == [CanvasPointerEvent(kind: "down", point: pt(9, 9))])
+    }
+
+    @Test func aThirdFingerIsIgnored() {
+        var t = CanvasTouches()
+        _ = t.began(1, pt(0, 0))
+        _ = t.began(2, pt(100, 0))
+        #expect(t.began(3, pt(50, 50)).isEmpty)
+        #expect(t.moved(3, pt(60, 60)).isEmpty)
+        #expect(t.ended(3, pt(60, 60)).isEmpty)
+        #expect(t.active)
+    }
+
+    @Test func aCancelledPressSendsACancelledUpAndTheNextTouchIsADown() {
+        var t = CanvasTouches()
+        _ = t.began(1, pt(10, 10))
+        _ = t.moved(1, pt(20, 10))
+        #expect(t.cancelled() == [CanvasPointerEvent(kind: "up", point: pt(20, 10), cancelled: true)])
+        #expect(t.cancelled().isEmpty)
+        #expect(t.began(2, pt(1, 1)) == [CanvasPointerEvent(kind: "down", point: pt(1, 1))])
     }
 }
 

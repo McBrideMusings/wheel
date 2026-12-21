@@ -15,6 +15,55 @@ pub const SLOW_FRAME_MS: f64 = 20.;
 /// A space switch this long, press to the frame that draws the space, is noticed.
 pub const SLOW_SWITCH_MS: f64 = 100.;
 
+/// A WKWebView costs the main thread 25 to 55 ms to make, so a frame makes one native view and the next frame the next.
+#[derive(Default)]
+pub struct ViewBudget {
+    made: bool,
+    /// A view was refused its turn: another frame is due.
+    pub waiting: bool,
+}
+
+impl ViewBudget {
+    /// Whether this frame may make another view. A view the window may not make (`allowed` false)
+    /// takes no turn and waits for nothing; one that is allowed but comes second asks for another frame.
+    pub fn take(&mut self, allowed: bool) -> bool {
+        if !allowed {
+            return false;
+        }
+        if std::mem::replace(&mut self.made, true) {
+            self.waiting = true;
+            return false;
+        }
+        true
+    }
+}
+
+/// Where a render spent its time: each named stage's ms since the one before it.
+pub struct Stages {
+    last: Instant,
+    parts: Vec<(&'static str, f64)>,
+}
+
+impl Stages {
+    pub fn begin(at: Instant) -> Self {
+        Stages { last: at, parts: vec![] }
+    }
+
+    /// Ends the stage `name`, which began where the last one ended.
+    pub fn mark(&mut self, name: &'static str) {
+        let now = Instant::now();
+        self.parts.push((name, ms_between(self.last, now)));
+        self.last = now;
+    }
+
+    /// The costliest stages (at least 2 ms, at most three), largest first, as `name ms`.
+    pub fn worst(&self) -> String {
+        let mut parts: Vec<_> = self.parts.iter().filter(|(_, ms)| *ms >= 2.).collect();
+        parts.sort_by(|a, b| b.1.total_cmp(&a.1));
+        parts.iter().take(3).map(|(name, ms)| format!("{name} {ms:.0}")).collect::<Vec<_>>().join(", ")
+    }
+}
+
 #[derive(Default)]
 pub struct Metrics {
     recording: bool,
@@ -85,7 +134,7 @@ impl Metrics {
     /// A frame begun at `began` whose render returned after `built_ms`, showing `space`,
     /// finished painting now. The lines the app log should take: a slow frame (once a second)
     /// and a slow space switch.
-    pub fn painted(&mut self, began: Instant, built_ms: f64, space: Option<&str>) -> Vec<String> {
+    pub fn painted(&mut self, began: Instant, built_ms: f64, stages: &str, space: Option<&str>) -> Vec<String> {
         let now = Instant::now();
         let ms = ms_between(began, now);
         let mut lines = vec![];
@@ -98,7 +147,7 @@ impl Metrics {
         if ms > SLOW_FRAME_MS {
             if self.last_slow.is_none_or(|at| now.saturating_duration_since(at).as_secs_f64() >= 1.) {
                 let more = std::mem::take(&mut self.unlogged_slow);
-                lines.push(format!("slow frame: {ms:.0} ms (render {built_ms:.0}, layout and paint {:.0}) in space {}{}", ms - built_ms, space.unwrap_or("none"), if more > 0 { format!(", {more} more since the last line") } else { String::new() }));
+                lines.push(format!("slow frame: {ms:.0} ms (render {built_ms:.0}{}, layout and paint {:.0}) in space {}{}", if stages.is_empty() { String::new() } else { format!(": {stages}") }, ms - built_ms, space.unwrap_or("none"), if more > 0 { format!(", {more} more since the last line") } else { String::new() }));
                 self.last_slow = Some(now);
             } else {
                 self.unlogged_slow += 1;
@@ -172,8 +221,8 @@ mod tests {
         m.start(before, HashMap::from([("t1".to_owned(), 3)]));
         m.pressed("s2");
         let began = Instant::now();
-        m.painted(began, 0., Some("s1"));
-        m.painted(began, 0., Some("s2"));
+        m.painted(began, 0., "", Some("s1"));
+        m.painted(began, 0., "", Some("s2"));
         m.stop(HashMap::from([("p1".to_owned(), 7), ("p2".to_owned(), 2), ("p3".to_owned(), 1)]), HashMap::from([("t1".to_owned(), 4), ("t2".to_owned(), 1)]));
         // Counted after stop: the report reads the counts stop took.
         let later = HashMap::from([("p1".to_owned(), 99)]);
@@ -188,16 +237,46 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_makes_one_view_and_the_next_frame_the_next() {
+        let mut frame = ViewBudget::default();
+        assert!(frame.take(true));
+        assert!(!frame.waiting);
+        assert!(!frame.take(true) && !frame.take(true));
+        assert!(frame.waiting);
+        // The frame it asked for starts a fresh budget.
+        let mut next = ViewBudget::default();
+        assert!(next.take(true) && !next.waiting);
+    }
+
+    #[test]
+    fn a_view_the_window_may_not_make_spends_no_turn_and_asks_for_no_frame() {
+        let mut frame = ViewBudget::default();
+        assert!(!frame.take(false) && !frame.take(false));
+        assert!(!frame.waiting);
+        // The turn is still there for a view that may be made.
+        assert!(frame.take(true));
+        assert!(!frame.waiting);
+    }
+
+    #[test]
+    fn stages_name_the_costliest_ones_over_two_ms() {
+        let mut st = Stages::begin(Instant::now());
+        st.parts = vec![("shell", 1.), ("sync_native", 90.), ("panes", 14.), ("chrome", 3.), ("files", 2.5)];
+        assert_eq!(st.worst(), "sync_native 90, panes 14, chrome 3");
+        assert_eq!(Stages::begin(Instant::now()).worst(), "");
+    }
+
+    #[test]
     fn a_slow_frame_and_a_slow_switch_make_log_lines_with_no_recording() {
         let mut m = Metrics::default();
         let long_ago = Instant::now() - std::time::Duration::from_millis(150);
         m.pressed = Some(("s2".to_owned(), long_ago));
         // Pressed 150 ms ago and drawn now: a slow frame and a slow switch.
-        let lines = m.painted(long_ago, 30., Some("s2"));
-        assert!(lines[0].starts_with("slow frame: ") && lines[0].contains("space s2"), "{lines:?}");
+        let lines = m.painted(long_ago, 30., "sync_columns 25", Some("s2"));
+        assert!(lines[0].starts_with("slow frame: ") && lines[0].contains("space s2") && lines[0].contains("render 30: sync_columns 25"), "{lines:?}");
         assert!(lines[1].starts_with("slow switch: ") && lines[1].contains("space s2"), "{lines:?}");
         // A second slow frame within the second is counted, not logged; a fast one never is.
-        assert!(m.painted(long_ago, 30., Some("s2")).is_empty());
-        assert!(m.painted(Instant::now(), 0., Some("s2")).is_empty());
+        assert!(m.painted(long_ago, 30., "sync_columns 25", Some("s2")).is_empty());
+        assert!(m.painted(Instant::now(), 0., "", Some("s2")).is_empty());
     }
 }

@@ -17,10 +17,12 @@ import GameController
 // effect on iOS, drawn here on macOS, where SwiftUI has none) or "none" (no hover feedback, the default one included: see
 // `paneHover`); pointerStyle: "link", "grabIdle", "grabActive", "zoomIn" or "zoomOut" (the cursor SwiftUI's PointerStyle names, macOS); onHover: a table raised with `hovering` each time the
 // pointer enters or leaves the view; animation: {curve (linear, easeIn, easeOut, easeInOut), duration, delay, value} animates
-// what the modifiers before it change when `value` changes, as SwiftUI's `animation(_:value:)`.
+// what the modifiers before it change when `value` changes, as SwiftUI's `animation(_:value:)`; safeAreaInset: {edge (top, bottom,
+// leading, trailing), spacing?, content: a component} pins the component to that edge and the page's content ends beside it;
+// ignoresSafeArea: {edges: one name or a list, as SwiftUI's Edge.Set} lets the view run under the device's safe area.
 // A name this does not map draws a visible marker, never nothing.
 
-/// The colour a modifier's colour name means.
+/// The colour a modifier's colour name means, or a CSS colour (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`) as a Canvas takes it.
 func paneColor(_ name: String?) -> Color? {
     switch name {
     case "primary": return .primary
@@ -58,7 +60,9 @@ func paneColor(_ name: String?) -> Color? {
     case "textBackground": return Color(uiColor: .systemBackground)
     case "tertiary": return Color(uiColor: .tertiaryLabel)
     #endif
-    default: return nil
+    default:
+        guard let name, let c = canvasRGBA(name) else { return nil }
+        return Color(.sRGB, red: c.0, green: c.1, blue: c.2, opacity: c.3)
     }
 }
 
@@ -168,6 +172,52 @@ struct PaneRelativeFrame {
         self.spacing = spacing
         self.alignment = paneAlignment(d["alignment"]?.stringValue ?? "center")
     }
+}
+
+/// A `safeAreaInset` modifier's argument: `{edge, spacing?, content}`; the content is the embedded node.
+struct PaneSafeAreaInset {
+    enum Edge { case vertical(VerticalEdge), horizontal(HorizontalEdge) }
+    let edge: Edge
+    let spacing: CGFloat?
+
+    init?(_ arg: JSONValue) {
+        guard let d = arg.dictionaryValue else { return nil }
+        switch d["edge"]?.stringValue {
+        case "top": edge = .vertical(.top)
+        case "bottom": edge = .vertical(.bottom)
+        case "leading": edge = .horizontal(.leading)
+        case "trailing": edge = .horizontal(.trailing)
+        default: return nil
+        }
+        spacing = d["spacing"]?.numberValue.map { CGFloat($0) }
+    }
+}
+
+/// An `edges` value, one of `"top"`, `"bottom"`, `"leading"`, `"trailing"`, `"horizontal"`, `"vertical"`, `"all"` or a list of
+/// them, as SwiftUI's `Edge.Set`; nil when it names none or another word.
+func paneEdges(_ v: JSONValue?) -> SwiftUI.Edge.Set? {
+    var names: [String] = []
+    if let one = v?.stringValue {
+        names = [one]
+    } else if let list = v?.arrayValue {
+        names = list.compactMap(\.stringValue)
+        if names.count != list.count { return nil }
+    }
+    if names.isEmpty { return nil }
+    var set: SwiftUI.Edge.Set = []
+    for n in names {
+        switch n {
+        case "top": set.insert(.top)
+        case "bottom": set.insert(.bottom)
+        case "leading": set.insert(.leading)
+        case "trailing": set.insert(.trailing)
+        case "horizontal": set.insert(.horizontal)
+        case "vertical": set.insert(.vertical)
+        case "all": set.insert(.all)
+        default: return nil
+        }
+    }
+    return set
 }
 
 /// An `axes` value, `"horizontal"`, `"vertical"` or a list of them, as SwiftUI's `Axis.Set`; nil when it names no axis or
@@ -319,6 +369,18 @@ struct PaneModifiers: ViewModifier {
                 let keyPath = "modifiers.\(i).onExitCommand"
                 view = AnyView(view.onExitCommand { tree.raise(node, keyPath) })
                 #endif
+                continue
+            }
+            if name == "safeAreaInset", let inset = PaneSafeAreaInset(arg), let content = node.embedded["modifiers.\(i).safeAreaInset.content"] {
+                let bar = PaneNodeView(node: content, tree: tree)
+                switch inset.edge {
+                case let .vertical(edge): view = AnyView(view.safeAreaInset(edge: edge, spacing: inset.spacing) { bar })
+                case let .horizontal(edge): view = AnyView(view.safeAreaInset(edge: edge, spacing: inset.spacing) { bar })
+                }
+                continue
+            }
+            if name == "ignoresSafeArea", let edges = paneEdges(arg.dictionaryValue?["edges"]) {
+                view = AnyView(view.ignoresSafeArea(.container, edges: edges))
                 continue
             }
             if name == "keyboardShortcut", let shortcut = paneShortcut(arg) {

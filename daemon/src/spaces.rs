@@ -962,7 +962,15 @@ impl AppState {
     /// status. The saved layout and the broadcast leave them out, since they change without the
     /// layout changing.
     pub fn listing(&self) -> Spaces {
-        let mut spaces = self.spaces();
+        self.listing_at().0
+    }
+
+    /// [`AppState::listing`] with the layout's number, both read under one lock.
+    pub fn listing_at(&self) -> (Spaces, u64) {
+        let (mut spaces, rev) = {
+            let held = self.spaces.lock().unwrap();
+            (held.clone(), self.layout_rev.load(Ordering::SeqCst))
+        };
         for space in &mut spaces.spaces {
             each_space_kind_mut(space, &mut |kind| {
                 if let PaneKind::Agent {
@@ -1003,7 +1011,7 @@ impl AppState {
                 }
             });
         }
-        self.with_statuses(spaces)
+        (self.with_statuses(spaces), rev)
     }
 
     /// The permissions `running` is in now: the mode a person may have changed since the start.
@@ -1195,6 +1203,7 @@ impl AppState {
         let _ = self.global.send(ServerMsg::Spaces {
             spaces: spaces.spaces.clone(),
             sessions: spaces.sessions.clone(),
+            rev: self.layout_rev.fetch_add(1, Ordering::SeqCst) + 1,
         });
         self.publish_builtin_feeds(spaces);
     }
