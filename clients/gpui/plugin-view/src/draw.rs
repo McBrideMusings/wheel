@@ -350,19 +350,22 @@ impl<C: PluginClient> Draw<'_, C> {
             .children(self.container_probe(n, env, cx));
         // A disabled node and everything in it ignores the pointer, as SwiftUI's `disabled` does.
         let wrapped = if inner.disabled && !env.disabled { wrapped.child(div().id(el_id(self.pane, &n.id, "disabled")).absolute().inset_0().occlude()) } else { wrapped };
-        if lit { self.highlight(n, "hover", outer(div().flex().flex_col().items_start()), false).child(wrapped).into_any_element() } else { wrapped.into_any_element() }
+        if lit { self.highlight(n, "hover", outer(div().flex().flex_col().items_start()), false, cx).child(wrapped).into_any_element() } else { wrapped.into_any_element() }
     }
 
     /// `d` as WheelUI's `HoverHighlight` draws node `n`'s hover: a rounded fill while the pointer
-    /// is over it (GPUI's own `hover` style, read from the pointer on every paint, so a pointer that
-    /// left the element or the window never leaves it lit) or a check holds one there (`hover_held`),
-    /// never while `disabled`. Each node lit by a check is noted in the host's `lit`.
-    fn highlight(&self, n: &ViewNode, tag: &str, d: gpui::Div, disabled: bool) -> gpui::Stateful<gpui::Div> {
+    /// is over it (GPUI's own `hover` style, read from the pointer on every paint) or a check holds
+    /// one there (`hover_held`), never while `disabled`. The pointer entering or leaving repaints the
+    /// view, which GPUI does not do for a cached one. No hover state is kept here: a node id names
+    /// a different node once the script's list changes, so a kept flag stays lit on the wrong one.
+    /// Each node lit by a check is noted in the host's `lit`.
+    fn highlight(&self, n: &ViewNode, tag: &str, d: gpui::Div, disabled: bool, cx: &mut Context<C>) -> gpui::Stateful<gpui::Div> {
         let lit = !disabled && self.tree.hover_held.as_deref() == Some(n.id.as_str());
         if lit {
             self.host.lit.borrow_mut().insert(n.id.clone());
         }
         d.id(el_id(self.pane, &n.id, tag)).rounded(px(6.)).when(lit, |d| d.bg(rgba(HIGHLIGHT))).when(!disabled, |d| d.hover(|s| s.bg(rgba(HIGHLIGHT))))
+            .on_hover(cx.listener(|_, _: &bool, _, cx| cx.notify()))
     }
 
     /// A `Text{markdown = true}`: its inline runs, as WheelUI reads them with
@@ -888,7 +891,7 @@ impl<C: PluginClient> Draw<'_, C> {
             }
             "hoverEffect" => match arg.as_str() {
                 Some("none") => el,
-                Some("highlight") => self.highlight(n, &format!("hl{i}"), wrap(), env.disabled).child(el).into_any_element(),
+                Some("highlight") => self.highlight(n, &format!("hl{i}"), wrap(), env.disabled, cx).child(el).into_any_element(),
                 _ => return Err(el),
             },
             // zoomIn and zoomOut ride on the two cursor styles Wheel draws nowhere else (`DragCopy`, `DragLink`), which the
