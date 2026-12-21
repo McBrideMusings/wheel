@@ -2695,6 +2695,8 @@ impl Client {
                     self.placed.remove(&p.leaf.id);
                 }
                 if self.placed.get(&p.leaf.id).is_none_or(|(r, f, h, a)| (*r, *f, *a) != (rect, failed, alpha) || *h != holes) {
+                    // Before `place`, which cuts with them.
+                    self.native.hole_radii(&p.leaf.id, &self.tray_hole_radii(&holes));
                     self.native.place(&p.leaf.id, rect, failed, &holes, alpha);
                     self.placed.insert(p.leaf.id.clone(), (rect, failed, holes.clone(), alpha));
                 }
@@ -3467,7 +3469,7 @@ impl Render for Client {
             self.tray_drag = None;
         }
         if !space_held && !grid_off {
-            root = root.children(self.tray_elements(cx));
+            root = root.children(self.tray_elements(window, cx));
         }
         if !little && self.sidebar_shown() && self.session_id.is_some() && !matches!(self.link, Link::Incompatible { .. }) {
             root = root.child(self.sidebar_cached(cx)).child(self.sidebar_resize_strip(cx));
