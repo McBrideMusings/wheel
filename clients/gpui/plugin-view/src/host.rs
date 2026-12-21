@@ -418,6 +418,14 @@ pub fn fits_shows(tree: &wheel_luau::tree::ViewTree, fits: &HashMap<String, Fit>
 }
 
 /// Whether node `id` is node `of` or lies inside it: a child's id adds `/<name>`, a component inside a property's `@<path>`.
+/// Closes every open Popover of `h`; its Modal sheets stay as they are.
+pub fn close_popovers<N>(h: &mut PluginHost<N>) -> bool {
+    let tree = &h.pane.tree;
+    let before = h.open.len();
+    h.open.retain(|id| tree.node(id).is_none_or(|n| n.component != "Popover"));
+    h.open.len() != before
+}
+
 pub fn inside(id: &str, of: &str) -> bool {
     id == of || id.strip_prefix(of).is_some_and(|rest| rest.starts_with('/') || rest.starts_with('@'))
 }
@@ -489,9 +497,20 @@ pub trait HostActions: PluginClient {
     }
 
     /// Opens or closes Modal sheet or Popover `id`, which SwiftUI keeps in the view's own state.
+    /// Opening a Popover closes the pane's other Popovers, as an AppKit transient popover does.
     fn plugin_toggle_open(&mut self, pane: &str, id: &str) {
         if let Some(h) = self.plugins_mut().get_mut(pane) && !h.open.remove(id) {
+            if h.pane.tree.node(id).is_some_and(|n| n.component == "Popover") {
+                close_popovers(h);
+            }
             h.open.insert(id.to_owned());
+        }
+    }
+
+    /// Closes Popover `id` if it is open: a press outside it, as an AppKit transient popover closes.
+    fn plugin_close_popover(&mut self, pane: &str, id: &str) {
+        if let Some(h) = self.plugins_mut().get_mut(pane) {
+            h.open.remove(id);
         }
     }
 

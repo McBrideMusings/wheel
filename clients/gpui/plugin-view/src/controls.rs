@@ -635,7 +635,16 @@ impl<C: PluginClient> Draw<'_, C> {
             cx.notify();
         })));
         if self.host.open.contains(&n.id) && let Some(content) = self.part(n, 1) {
+            // A press outside the card closes it, except on its own title, whose click closes it.
+            let (pane, id) = (self.pane.to_owned(), n.id.clone());
             let card = div().id(el_id(self.pane, &n.id, "popover-card")).occlude().p(px(12.)).rounded(px(10.)).bg(rgb(0x323232)).border_1().border_color(rgba(0xffffff1f)).shadow_lg()
+                .on_mouse_down_out(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    let on_title = this.controls().borrow().iter().rev().find(|c| c.agent == pane && c.id == id).is_some_and(|c| c.bounds.contains(&e.position));
+                    if !on_title {
+                        this.plugin_close_popover(&pane, &id);
+                        cx.notify();
+                    }
+                }))
                 .flex().flex_col().items_start().child(div().relative().child(self.node(content, Env { in_row: false, ..inner }, cx)).children(self.measure(&n.id, cx))).child(recorded(self.pane, &format!("{}#popover", n.id), self.controls));
             let edge = n.string("arrowEdge").unwrap_or("bottom");
             let at = div().absolute();
