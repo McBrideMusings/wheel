@@ -264,6 +264,12 @@ local function inputs_class()
         { "Slider", "Slider", {
             { "min 0, max 10, value 4", put("Slider", nil, { label = "Volume", value = 4, min = 0, max = 10 }) },
             { "two in a Column: dragging one moves only that one", col({ put("Slider", nil, { label = "Bass", value = 2, min = 0, max = 10 }), put("Slider", nil, { label = "Treble", value = 8, min = 0, max = 10 }) }) },
+            { "step 5 snaps the value to 0, 5, 10 ... 100; onEditingChanged = {type} is raised with editing = true when a press lands and editing = false with the value the thumb stopped at when it ends", put("Slider", nil, { value = 50, min = 0, max = 100, step = 5, onEditingChanged = { type = "slider_edit" } }) },
+            { "controlSize mini, small and regular (modifier): a smaller track and thumb; no label takes no room", col({
+                put("Slider", nil, { value = 5, min = 0, max = 10, modifiers = { { controlSize = "mini" } } }),
+                put("Slider", nil, { value = 5, min = 0, max = 10, modifiers = { { controlSize = "small" } } }),
+                put("Slider", nil, { value = 5, min = 0, max = 10, modifiers = { { controlSize = "regular" } } }),
+            }) },
         } },
         { "DateTimeInput", "DatePicker", {
             { "date", put("DateTimeInput", nil, { label = "Due", value = "2026-11-06", enableDate = true, enableTime = false }) },

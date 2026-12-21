@@ -27,7 +27,7 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "contextMenu", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
+    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "contextMenu", "controlSize", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
     "gesture", "help", "highPriorityGesture", "hoverEffect", "ignoresSafeArea", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
     "onKeyPress", "onTapGesture", "opacity",
     "overlay", "padding", "pointerStyle", "resizable", "safeAreaInset", "scaledToFill", "scaledToFit", "simultaneousGesture", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
@@ -132,6 +132,14 @@ pub fn padding(arg: &Json) -> Option<[f32; 4]> {
     }
 }
 
+/// A `controlSize`: how large a control draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlSize {
+    Regular,
+    Small,
+    Mini,
+}
+
 /// What a node's children inherit from it, as SwiftUI's environment carries it: the parts a GPUI
 /// div cannot pass down itself.
 #[derive(Clone, Copy)]
@@ -148,6 +156,8 @@ pub struct Env {
     pub plain_fields: bool,
     /// Laid out with nothing proposed, as a ViewThatFits measures its children: a frame takes its ideal size.
     pub ideal: bool,
+    /// A `controlSize` around it: `regular`, `small` or `mini`.
+    pub control: ControlSize,
 }
 
 /// One draw of one pane's tree.
@@ -248,7 +258,7 @@ pub trait DrawActions: PluginClient {
         host.viewport.set(h);
         host.drew.frames.set(host.drew.frames.get() + 1);
         let d = Draw::new(self, pane, host, w);
-        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
+        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular };
         let mut page = div().flex().flex_col().w(px(w)).text_size(px(BODY)).line_height(gpui::relative(1.23)).text_color(rgba(env.color));
         if let Some(error) = host.pane.error() {
             page = page.child(div().p_2().text_color(rgba(pane_color("red").unwrap())).child(error.to_owned()));
@@ -346,6 +356,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 "font" => if let Some((size, _)) = font_of(arg) { inner.size = size },
                 "disabled" if arg.as_bool() == Some(true) => inner.disabled = true,
                 "textFieldStyle" => if let Some(style) = arg.as_str() { inner.plain_fields = style == "plain" },
+                "controlSize" => inner.control = match arg.as_str() { Some("small") => ControlSize::Small, Some("mini") => ControlSize::Mini, _ => ControlSize::Regular },
                 _ => {}
             }
         }
@@ -867,6 +878,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 (None, Some([tl, tr, bl, br])) => wrap().rounded_tl(px(tl)).rounded_tr(px(tr)).rounded_bl(px(bl)).rounded_br(px(br)).overflow_hidden().child(el).into_any_element(),
                 (None, None) => return Err(el),
             },
+            "controlSize" => el,
             "disabled" => if arg.as_bool() == Some(true) { wrap().opacity(0.4).child(el).into_any_element() } else { el },
             "opacity" => match arg.as_f64() { Some(o) => wrap().opacity(o as f32).child(el).into_any_element(), None => return Err(el) },
             "offset" => {
@@ -1970,7 +1982,7 @@ mod tests {
             let seen = seen.clone();
             gpui::canvas(move |b, _, _| { seen.borrow_mut().insert(name, (f32::from(b.size.width), f32::from(b.size.height))); }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
         }
-        const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
+        const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular };
         /// The Image as `Draw` builds it, `resizable` then `scaledToFit`, in a frame of `d`, in its node's wrapper.
         fn picture(seen: &Seen, name: &'static str, natural: (f32, f32), d: serde_json::Value) -> gpui::Div {
             let naturals = Rc::new(RefCell::new(HashMap::new()));
@@ -2016,7 +2028,7 @@ mod tests {
                 let probe = gpui::canvas(move |b, _, _| { *seen.borrow_mut() = Some(b); }, |_, _, _, _| {}).absolute().top_0().left_0().size_full();
                 let image = Proportioned { id: "small".into(), key: None, child: Some(div().size_full().relative().child(probe).into_any_element()),
                     natural: Natural::Known((100., 50.)), ratio: None, mode: ContentMode::Stretch, naturals: Rc::default() };
-                const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
+                const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular };
                 let framed = frame(serde_json::json!({"width": 300, "height": 150, "alignment": "center"}).as_object().unwrap(), image.into_any_element(), ENV, false, false, false);
                 div().size_full().flex().flex_col().items_start().child(framed)
             }
@@ -2101,7 +2113,7 @@ mod tests {
     #[test]
     fn a_lazy_list_keeps_its_rows_by_id_and_splices_the_rest() {
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let mut l = LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing: 0., env: Env { color: 0, size: 0., disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false }, revision: None };
+        let mut l = LazyList { state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(OVERDRAW)), ids: vec![], target: None, spacing: 0., env: Env { color: 0, size: 0., disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular }, revision: None };
         l.sync(ids(&["a", "b", "c"]), (1, 0));
         assert_eq!(l.state.item_count(), 3);
         l.sync(ids(&["a", "x", "y", "c"]), (2, 0));

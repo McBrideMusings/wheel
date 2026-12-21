@@ -405,6 +405,13 @@ struct PaneModifiers: ViewModifier {
             if let f = paneFont(arg) { return AnyView(v.font(f)) }
         case "fontWeight": return AnyView(v.fontWeight(fontWeight(arg.stringValue)))
         case "monospacedDigit": if arg.boolValue != false { return AnyView(v.monospacedDigit()) } else { return v }
+        case "controlSize":
+            switch arg.stringValue {
+            case "mini": return AnyView(v.controlSize(.mini))
+            case "small": return AnyView(v.controlSize(.small))
+            case "regular": return AnyView(v.controlSize(.regular))
+            default: break
+            }
         case "tint": if let c = paneColor(arg.stringValue) { return AnyView(v.tint(c)) }
         case "foregroundStyle":
             if let c = paneColor(arg.stringValue) { return AnyView(v.foregroundStyle(c)) }

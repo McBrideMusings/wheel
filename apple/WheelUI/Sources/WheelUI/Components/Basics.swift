@@ -578,13 +578,21 @@ struct PaneChoicePicker: View {
     }
 }
 
-// MARK: Slider — `label`, `value`, `min`, `max`
+// MARK: Slider — `label`, `value`, `min`, `max`, `step`, `onEditingChanged` (raised with `editing` and `value`)
 struct PaneSlider: View {
     let node: ViewNode
     let tree: ViewTree
     var body: some View {
         let lo = node.props["min"]?.numberValue ?? 0, hi = node.props["max"]?.numberValue ?? 100
         let binding = Binding<Double>(get: { node.value?.numberValue ?? lo }, set: { tree.change(node, .number($0)) })
-        Slider(value: binding, in: lo...hi) { Text(node.props["label"]?.text ?? "") }
+        let label = node.props["label"]?.text ?? ""
+        let editing: (Bool) -> Void = { on in
+            tree.raise(node, "onEditingChanged", ["editing": .bool(on), "value": .number(node.value?.numberValue ?? lo)])
+        }
+        if let step = node.props["step"]?.numberValue, step > 0 {
+            Slider(value: binding, in: lo...hi, step: step, onEditingChanged: editing) { if !label.isEmpty { Text(label) } }
+        } else {
+            Slider(value: binding, in: lo...hi, onEditingChanged: editing) { if !label.isEmpty { Text(label) } }
+        }
     }
 }

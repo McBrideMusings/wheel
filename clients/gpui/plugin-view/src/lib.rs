@@ -21,7 +21,7 @@ pub mod tooltip;
 
 pub use canvas::CanvasView;
 pub use date::DateActions;
-pub use draw::{COMPONENTS, Draw, DrawActions, Env, MODIFIERS, el_id, pane_color};
+pub use draw::{COMPONENTS, ControlSize, Draw, DrawActions, Env, MODIFIERS, el_id, pane_color};
 pub use embeds::{Overlay, embed_key};
 pub use host::{Entry, Fit, HostActions, Pick, PluginHost, PluginHosts, ScrollMetrics, ScrollTo, fits_shows, inside, takes_focus};
 pub use images::{ImageState, Load};
@@ -34,7 +34,7 @@ use gpui::{App, Bounds, Context, Pixels};
 /// What every drawing module reads.
 #[allow(unused_imports)]
 pub(crate) mod prelude {
-    pub use crate::draw::{ACCENT, BODY, Draw, Env, SECONDARY, el_id, greedy, pane_color, tall};
+    pub use crate::draw::{ACCENT, BODY, ControlSize, Draw, Env, SECONDARY, el_id, greedy, pane_color, tall};
     pub use crate::host::{HostActions, PluginHost};
     pub use crate::{DateActions, DrawActions, KeyActions};
     pub use crate::{Control, PluginClient, recorded};

@@ -5,7 +5,7 @@
 //! PasteButton and the Unsupported placeholder, with the defaults `SystemControls.swift`,
 //! `Basics.swift` and `Table.swift` give them. Canvas and the embeds, VideoStream among them, draw elsewhere.
 use crate::host::{Entry, Fit, Pick};
-use crate::draw::{ACCENT, BODY, Draw, Env, SECONDARY, el_id, greedy, pane_color, tall};
+use crate::draw::{ACCENT, BODY, ControlSize, Draw, Env, SECONDARY, el_id, greedy, pane_color, tall};
 use crate::prelude::*;
 use gpui::{AvailableSpace, GlobalElementId, InspectorElementId, LayoutId, Size, Style};
 use serde_json::{Value as Json, json};
@@ -323,7 +323,7 @@ impl<C: PluginClient> Draw<'_, C> {
             "ChoicePicker" => self.choice(n, inner, outer, cx),
             "CheckBox" => self.check_box(n, inner, cx),
             "Stepper" => self.stepper(n, inner, cx),
-            "Slider" => self.slider(n, outer, cx),
+            "Slider" => self.slider(n, inner, outer, cx),
             "ColorPicker" => {
                 let swatch = n.value().and_then(Json::as_str).and_then(hex).unwrap_or((ACCENT << 8) | 0xff);
                 let mut well = div().id(el_id(self.pane, &n.id, "well")).relative().w(px(44.)).h(px(22.)).p(px(3.)).rounded(px(5.)).bg(rgba(CONTROL_BG))
@@ -513,7 +513,7 @@ impl<C: PluginClient> Draw<'_, C> {
         let selects = !n.action("selectAction").is_empty();
         let selected: Vec<&str> = n.props.get("selected").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).collect();
         let first = cols.first().and_then(|c| c.get("key")).and_then(Json::as_str).unwrap_or("");
-        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: true, in_form: false, plain_fields: false, ideal: false };
+        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: true, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular };
         let mut out = vec![];
         for ix in range {
             let Some(line) = lines.get(ix) else { break };
@@ -692,29 +692,45 @@ impl<C: PluginClient> Draw<'_, C> {
         div().flex().flex_row().items_center().gap(px(6.)).child(Self::label(n.string("title").unwrap_or("").to_owned())).child(arrows).into_any_element()
     }
 
-    fn slider(&self, n: &ViewNode, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
+    fn slider(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
+        // The track and thumb sizes `controlSize` gives, as AppKit's regular, small and mini sliders.
+        let (track_h, knob_d) = match inner.control { ControlSize::Regular => (4., 16.), ControlSize::Small => (3., 12.), ControlSize::Mini => (2., 9.) };
         let lo = n.number("min").unwrap_or(0.);
         let hi = n.number("max").unwrap_or(100.);
         let value = n.value().and_then(Json::as_f64).unwrap_or(lo);
         let frac = if hi > lo { ((value - lo) / (hi - lo)).clamp(0., 1.) as f32 } else { 0. };
         let track_id = format!("{}#track", n.id);
-        let knob = div().absolute().top(px(-6.)).left(gpui::relative(frac)).ml(px(-8.)).size(px(16.)).rounded_full().bg(rgb(0xe6e6e6)).shadow_sm();
-        let track = div().relative().h(px(4.)).rounded(px(2.)).bg(rgba(0xffffff1a)).child(div().h_full().rounded(px(2.)).bg(rgb(ACCENT)).w(gpui::relative(frac))).child(knob);
+        let knob = div().absolute().top(px((track_h - knob_d) / 2.)).left(gpui::relative(frac)).ml(px(-knob_d / 2.)).size(px(knob_d)).rounded_full().bg(rgb(0xe6e6e6)).shadow_sm();
+        let track = div().relative().h(px(track_h)).rounded(px(track_h / 2.)).bg(rgba(0xffffff1a)).child(div().h_full().rounded(px(track_h / 2.)).bg(rgb(ACCENT)).w(gpui::relative(frac))).child(knob);
+        let step = n.number("step").filter(|s| *s > 0.);
         let (pane, id, tid) = (self.pane.to_owned(), n.id.clone(), track_id.clone());
-        let set = move |this: &mut C, x: Pixels, cx: &mut Context<C>| {
-            let bounds = this.controls().borrow().iter().rev().find(|c| c.agent == pane && c.id == tid).map(|c| c.bounds);
-            if let Some(b) = bounds.filter(|b| b.size.width > px(0.)) {
-                let f = ((x - b.origin.x) / b.size.width).clamp(0., 1.) as f64;
-                this.plugin_set(&pane, &id, json!(lo + f * (hi - lo)), cx);
-                cx.notify();
+        let set = move |this: &mut C, x: Pixels, cx: &mut Context<C>| -> Option<f64> {
+            let bounds = this.controls().borrow().iter().rev().find(|c| c.agent == pane && c.id == tid).map(|c| c.bounds)?;
+            if bounds.size.width <= px(0.) {
+                return None;
             }
+            let f = ((x - bounds.origin.x) / bounds.size.width).clamp(0., 1.) as f64;
+            let raw = lo + f * (hi - lo);
+            let v = snap(raw, lo, hi, step);
+            this.plugin_set(&pane, &id, json!(v), cx);
+            this.plugin_slide_move(&pane, &id, v);
+            cx.notify();
+            Some(v)
         };
         let set = Rc::new(set);
         let (down, moved) = (set.clone(), set);
         let (drag_pane, drag_id) = (self.pane.to_owned(), n.id.clone());
+        let (begin_pane, begin_id) = (self.pane.to_owned(), n.id.clone());
+        let (up_pane, up_id, out_pane, out_id) = (self.pane.to_owned(), n.id.clone(), self.pane.to_owned(), n.id.clone());
         // A drag keeps tracking outside the slider until the button comes up, as AppKit's does.
         let area = div().id(el_id(self.pane, &n.id, "slider")).flex_1().min_w(px(60.)).py(px(8.)).child(track.child(recorded(self.pane, &track_id, self.controls)))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| down(this, e.position.x, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                if let Some(v) = down(this, e.position.x, cx) {
+                    this.plugin_slide_begin(&begin_pane, &begin_id, v, cx);
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| this.plugin_slide_end(&up_pane, &up_id, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| this.plugin_slide_end(&out_pane, &out_id, cx)))
             .on_drag(SliderDrag { pane: self.pane.to_owned(), id: n.id.clone() }, |_, _, _, cx| cx.new(|_| gpui::Empty))
             // Every Slider hears every slider drag; only the one pressed moves.
             .on_drag_move(cx.listener(move |this, e: &gpui::DragMoveEvent<SliderDrag>, _, cx| {
@@ -723,7 +739,10 @@ impl<C: PluginClient> Draw<'_, C> {
                     moved(this, e.event.position.x, cx);
                 }
             }));
-        greedy(div().flex().flex_row().items_center().gap(px(8.)), outer).child(Self::label(n.string("label").unwrap_or("").to_owned())).child(area).into_any_element()
+        let label = n.string("label").unwrap_or("");
+        let row = greedy(div().flex().flex_row().items_center().gap(px(8.)), outer);
+        let row = if label.is_empty() { row } else { row.child(Self::label(label.to_owned())) };
+        row.child(area).into_any_element()
     }
 
     /// HSplitView or VSplitView as NSSplitView draws SwiftUI's: the parts in equal shares until a
@@ -993,7 +1012,7 @@ impl<C: PluginClient> Draw<'_, C> {
 
     /// What draws over the page: presented Modals, opened sheets, and Alerts and dialogs.
     pub fn overlays(&self, cx: &mut Context<C>) -> Option<gpui::AnyElement> {
-        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false };
+        let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular };
         if !page_overlaid(self.tree, self.host) {
             return None;
         }
@@ -1155,6 +1174,11 @@ impl Render for ColGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().px(px(8.)).py(px(3.)).rounded(px(4.)).bg(rgba(0x3a3a3cf0)).text_size(px(12.)).text_color(rgba(0xffffffd9)).child(self.0.clone())
     }
+}
+
+/// A slider's value at `raw`: the nearest `lo` plus a whole number of `step`s, never past `hi`.
+fn snap(raw: f64, lo: f64, hi: f64, step: Option<f64>) -> f64 {
+    step.map_or(raw, |s| (lo + ((raw - lo) / s).round() * s).min(hi))
 }
 
 /// The Slider a drag moves: its pane and its node. The drag keeps tracking outside the slider.
@@ -1355,5 +1379,20 @@ mod tests {
         assert_eq!(ColLayout::default().moved(&shown, "x", "b"), ColLayout::default());
         let l = ColLayout::default().sized("b", 120.).moved(&shown, "d", "a");
         assert_eq!(ColLayout::from_json(&l.json()), l);
+    }
+}
+
+#[cfg(test)]
+mod slider_tests {
+    use super::snap;
+
+    #[test]
+    fn a_step_snaps_to_whole_steps_from_the_minimum() {
+        assert_eq!(snap(47.4, 0., 100., Some(5.)), 45.);
+        assert_eq!(snap(48., 0., 100., Some(5.)), 50.);
+        assert_eq!(snap(99., 0., 100., Some(5.)), 100.);
+        assert_eq!(snap(7., 2., 10., Some(3.)), 8.);
+        assert_eq!(snap(9.9, 2., 10., Some(3.)), 10.);
+        assert_eq!(snap(3.3, 0., 10., None), 3.3);
     }
 }
