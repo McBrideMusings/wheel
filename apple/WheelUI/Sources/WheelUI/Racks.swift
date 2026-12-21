@@ -195,26 +195,8 @@ public enum Racks {
         public static let fadeOpacity = 0.55
     }
 
-    /// The pane pill's sizes (HANDOFF.md §4.1, docs/racks-redesign/ios-mockups/PanePill.dc.html).
+    /// The floating shadow the browser toolbar draws.
     public enum Pill {
-        public static let height: CGFloat = 36
-        public static let itemWidth: CGFloat = 40
-        public static let itemHeight: CGFloat = 28
-        public static let itemGap: CGFloat = 2
-        public static let inset: CGFloat = 3
-        /// Between the capsule and the round + to its right.
-        public static let plusGap: CGFloat = 8
-        public static let dot: CGFloat = 6
-        public static let dotRight: CGFloat = 7
-        public static let dotTop: CGFloat = 4
-        /// From the pill's bottom edge to the bottom of the screen.
-        public static let bottom: CGFloat = 30
-        /// Above the pill, between it and the page.
-        public static let top: CGFloat = 8
-        public static let letters: CGFloat = 10
-        public static let terminal: CGFloat = 11
-        public static let symbol: CGFloat = 14
-        public static let plus: CGFloat = 14
         public static let shadowRadius: CGFloat = 12
         public static let shadowY: CGFloat = 8
         public static let shadowOpacity: Double = 0.35

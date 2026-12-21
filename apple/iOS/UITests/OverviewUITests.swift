@@ -53,7 +53,7 @@ final class OverviewUITests: XCTestCase {
         shot("second-space")
         otherRect.tap()
         XCTAssertTrue(waitGone(overview), "a tap on a rect closes the overview")
-        XCTAssertTrue(app.buttons["page title"].firstMatch.waitForExistence(timeout: 5), "and shows that terminal's page")
+        XCTAssertTrue(app.pageTitle.waitForExistence(timeout: 5), "and shows that terminal's page")
         sync("other-space")
 
         // A page that is not a chat has the button too.

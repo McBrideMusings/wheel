@@ -19,7 +19,7 @@ struct SpaceCarousel: View {
     @State private var overviewOpen = false
     /// The gear's Settings while it is open, a new sheet each time, so its opening page is its own.
     @State private var settingsShown: SettingsOpening?
-    /// The on-screen keyboard is up: the pane pill hides (HANDOFF.md §4.1).
+    /// The on-screen keyboard is up over a text field.
     @State private var keyboardUp = false
     /// The pane on screen, set once a page change has closed the last page's keyboard: its picker may take it.
     @State private var keysPane: String?
@@ -37,22 +37,19 @@ struct SpaceCarousel: View {
             // out inside the safe area. A pinned pane's sheet ends the pages above it instead.
             let browser = shownBrowser(pages: pages)
             let bleed = browser != nil && model.activeSpace.flatMap { model.sheet(in: $0.id) } == nil
-            // A browser page has no pane pill, so its toolbar is the only bottom bar, as in Safari. Its neighbours in the
-            // pager still keep room for the pill.
-            let pillShown = showsPill(pages: pages) && browser == nil
-            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, bottom: KeyboardWatch.homeInset,
-                                  pill: showsPill(pages: pages))
-            let tucked = browser?.collapsed == true
+            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, bottom: KeyboardWatch.homeInset)
             VStack(spacing: 0) {
                 // The sheet lies over the pages, so moving it moves none. Its header never leaves the screen, so while a
                 // pane is pinned the pages end above it and it covers no control.
                 ZStack(alignment: .bottom) {
                     VStack(spacing: 0) {
                         if panesOpen {
-                            PageHeader(title: "Panes", subtitle: model.activeSpace?.name ?? "", back: {
+                            PageHeader(title: "Panes", subtitle: model.activeSpace?.name ?? "", kind: nil, back: {
                                 Log.info("panes list: back")
                                 panesOpen = false
-                            })
+                            }) {
+                                newPaneMenu
+                            }
                             ViewStrip(views: spaceViews, shown: nil) { viewShown = $0.address }
                             PanesList(model: model, panes: panes, shown: shownPane(pages: pages)) { id in
                                 Log.info("panes list: open \(id)")
@@ -78,7 +75,6 @@ struct SpaceCarousel: View {
                                     BackgroundedPage(model: model, tray: pages.tray, open: $openTray, back: goHome) { paneView($0, frame) }
                                         // The backgrounded panes' list is a page like any other; a pane open in it frames itself.
                                         .padding(.top, openTray == nil ? frame.keptTop : 0)
-                                        .padding(.bottom, openTray == nil ? frame.keptBottom : 0)
                                         .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
                                         .tag(Optional(Pages.trayID))
                                 }
@@ -108,26 +104,8 @@ struct SpaceCarousel: View {
                         PinSheetView(model: model, space: space, sheet: sheet, pane: pane) { kindView($0, page: false) }
                     }
                 }
-                // The pill's place under the pages; the pill itself is the overlay below.
-                if pillShown, !bleed {
-                    Color.clear.frame(height: Racks.Pill.top + Racks.Pill.height + Racks.Pill.bottom)
-                }
             }
-            // The pill sits a fixed distance from the screen's bottom edge, whatever the safe area says, and never
-            // rides up with a rising keyboard in the moment before the keyboard's notice hides it.
-            .ignoresSafeArea(.container, edges: bleed ? .vertical : (pillShown ? .bottom : []))
-            .overlay(alignment: .bottom) {
-                if pillShown {
-                    pill(pages: pages)
-                        .opacity(tucked ? 0 : 1)
-                        .allowsHitTesting(!tucked)
-                        .accessibilityHidden(tucked)
-                        .animation(.snappy(duration: 0.28), value: tucked)
-                        .padding(.bottom, Racks.Pill.bottom)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                        .ignoresSafeArea([.container, .keyboard], edges: .bottom)
-                }
-            }
+            .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
             .overlay {
                 if let view = spaceViews.first(where: { $0.address == viewShown }), let space = model.activeSpace {
                     ViewWindow(model: model, space: space.id, views: spaceViews, shown: view,
@@ -240,17 +218,16 @@ struct SpaceCarousel: View {
         } else if case .agent = pane.kind, model.mirror(pane.id) == nil {
             kindView(pane)
                 .padding(.top, frame.keptTop)
-                .padding(.bottom, frame.keptBottom)
         } else {
             VStack(spacing: 0) {
                 PageHeader(title: model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id,
-                           subtitle: model.activeSpace?.name ?? "",
+                           subtitle: pageSubtitle,
                            kind: pane.kind,
-                           back: back(from: pane.id),
-                           switcher: openPanes) {
-                    HeaderPill(overview: openOverview) {
+                           back: back(from: pane.id)) {
+                    StackPill(stack: stack(shown: pane)) {
                         PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
-                            EmptyView()
+                            Button("Overview", systemImage: "square.grid.2x2", action: openOverview)
+                            Divider()
                         } label: {
                             HeaderPillIcon(symbol: "ellipsis")
                         }
@@ -259,7 +236,6 @@ struct SpaceCarousel: View {
                 kindView(pane)
             }
             .padding(.top, frame.keptTop)
-            .padding(.bottom, frame.keptBottom)
         }
     }
 
@@ -290,6 +266,41 @@ struct SpaceCarousel: View {
     private func openOverview() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         overviewOpen = true
+    }
+
+    /// The panes list's round +: a pane of the chosen kind beside the shown one.
+    private var newPaneMenu: some View {
+        Menu {
+            ForEach(AgentInfo.pickable(model.agents), id: \.name) { agent in
+                Button { newPane(.agent(agent.name)) } label: { PaneTile.agent(agent.name).label(agent.name.capitalized) }
+            }
+            Button { newPane(.terminal) } label: { PaneTile.terminal.label("Terminal") }
+                .accessibilityIdentifier("new pane terminal")
+            Button { newPane(.browser) } label: { PaneTile.browser.label("Browser") }
+                .accessibilityIdentifier("new pane browser")
+            Button { newPane(.empty) } label: { PaneTile(.empty).label("Empty") }
+                .accessibilityIdentifier("new pane empty")
+        } label: {
+            Image(systemName: "plus").font(.system(size: Racks.Chat.moreIcon, weight: .semibold))
+                .foregroundStyle(Racks.Tone.textPrimary.color)
+                .frame(width: Racks.Chat.headerControl, height: Racks.Chat.headerControl)
+                .racksControl(Circle())
+        }
+        .disabled(!model.isConnected)
+        .accessibilityLabel("New pane")
+        .accessibilityIdentifier("new pane")
+    }
+
+    /// The header's second line: the space, the session it is in and the machine it is on.
+    private var pageSubtitle: String {
+        [model.activeSpace?.name, model.shownSession?.name, model.serverName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// The panes button for the page showing `pane`: its tile in front, a sliver behind it per other pane.
+    private func stack(shown pane: (id: String, kind: PaneKind)) -> PaneStackButton {
+        let others = pages.panes.filter { $0.id != pane.id }
+        let waiting = others.contains { if case .needsYou = model.paneStatus($0.id) { true } else { false } }
+        return PaneStackButton(kind: pane.kind, behind: others.count, needsYou: waiting, action: openPanes)
     }
 
     private func openPanes() {
@@ -415,48 +426,7 @@ struct SpaceCarousel: View {
 
     private func go(_ id: String) { withAnimation { page = id } }
 
-    /// The pill shows over a space's pages, never over the panes list or while the keyboard is up.
-    private func showsPill(pages: Pages) -> Bool {
-        showsPages && !panesOpen && !keyboardUp && !pages.pageIDs.isEmpty
-    }
-
-    /// The pane pill: one item per page, the tray's
-    /// page last, and a + whose menu makes a pane beside the shown one.
-    private func pill(pages: Pages) -> some View {
-        let space = model.activeSpace
-        let needs = { (id: String) in if case .needsYou = model.paneStatus(id) { true } else { false } }
-        var items = pages.panes.map { pane in
-            PillItem(id: pane.id,
-                     glyph: .pane(PaneTile(pane.kind)),
-                     label: space.map { model.pageName(pane.id, in: $0) } ?? pane.id,
-                     needsYou: needs(pane.id))
-        }
-        if !pages.tray.isEmpty {
-            items.append(PillItem(id: Pages.trayID, glyph: .symbol("tray"), label: "Backgrounded panes", needsYou: trayNeedsYou(pages.tray)))
-        }
-        let shown = pages.pageIDs.contains(page ?? "") ? page : pages.pageIDs.first
-        return PanePill(items: items, selected: shown, canAdd: model.isConnected) { id in
-            Log.info("pane pill: tap \(id)")
-            // Set without an animation: an animated jump in the paged TabView can come to rest a page past the target.
-            page = id
-        } menu: {
-            ForEach(AgentInfo.pickable(model.agents), id: \.name) { agent in
-                Button { newPane(.agent(agent.name)) } label: { PaneTile.agent(agent.name).label(agent.name.capitalized) }
-            }
-            Button { newPane(.terminal) } label: { PaneTile.terminal.label("Terminal") }
-                .accessibilityIdentifier("new pane terminal")
-            Button { newPane(.browser) } label: { PaneTile.browser.label("Browser") }
-                .accessibilityIdentifier("new pane browser")
-            Button { newPane(.empty) } label: { PaneTile(.empty).label("Empty") }
-                .accessibilityIdentifier("new pane empty")
-        }
-        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rect in
-            let screen = KeyboardWatch.screenSize
-            Log.info("pane pill at \(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))x\(Int(rect.height)) on a \(Int(screen.width))x\(Int(screen.height)) screen, \(items.count) items")
-        }
-    }
-
-    /// The pane a new pane from the pill goes beside: the one on screen, else the space's focus.
+    /// The pane a new pane from the panes list goes beside: the one on screen, else the space's focus.
     private var besidePane: String? { shownPane(pages: pages) ?? model.activeSpace?.focus }
 
     private func newPane(_ kind: PhoneModel.NewPane) {
@@ -627,13 +597,12 @@ struct SpaceCarousel: View {
 }
 
 /// The one header a page that is neither an agent chat nor a browser draws, laid out as the chat's (HANDOFF.md §4.2): a round back button,
-/// a pill with the pane's icon, its name over the space (a tap opens the panes list), and the menu it is given.
+/// the pane's icon with its name over a second line, both left-aligned plain text with no tap action, and the pill it is given.
 struct PageHeader<Menu: View>: View {
     let title: String
     let subtitle: String
     var kind: PaneKind?
     let back: () -> Void
-    var switcher: (() -> Void)?
     @ViewBuilder var menu: () -> Menu
 
     var body: some View {
@@ -646,27 +615,21 @@ struct PageHeader<Menu: View>: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Back")
             .accessibilityIdentifier("page back")
-            Button { switcher?() } label: {
-                HStack(spacing: Racks.Space.gapSmall) {
-                    if let kind { PaneIcon(kind: kind) }
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(title).racksFont(.headerTitle).foregroundStyle(Racks.Tone.textPrimary.color)
-                        if !subtitle.isEmpty {
-                            Text(subtitle).racksFont(.headerSubtitle).foregroundStyle(Racks.Tone.textSecondary.color)
-                        }
+            HStack(spacing: Racks.Space.gapSmall) {
+                if let kind { PaneIcon(kind: kind) }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).racksFont(.headerTitle).foregroundStyle(Racks.Tone.textPrimary.color)
+                    if !subtitle.isEmpty {
+                        Text(subtitle).racksFont(.headerSubtitle).foregroundStyle(Racks.Tone.textSecondary.color)
                     }
-                    .lineLimit(1)
-                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, Racks.Space.gapLarge)
-                .frame(maxWidth: .infinity, minHeight: Racks.Chat.headerControl)
-                .racksControl(Capsule())
+                .lineLimit(1)
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .disabled(switcher == nil)
+            .frame(maxWidth: .infinity, minHeight: Racks.Chat.headerControl, alignment: .leading)
+            .padding(.leading, Racks.Space.gapSmall)
+            .accessibilityElement(children: .combine)
             .accessibilityIdentifier("page title")
-            .accessibilityLabel(subtitle.isEmpty ? title : "\(title), \(subtitle)")
-            .accessibilityHint(switcher == nil ? "" : "Shows the space's panes")
             menu()
         }
         .padding(.horizontal, Racks.Chat.headerSide)
@@ -687,7 +650,7 @@ struct PageMore: View {
 
 extension PageHeader where Menu == EmptyView {
     init(title: String, subtitle: String, back: @escaping () -> Void) {
-        self.init(title: title, subtitle: subtitle, kind: nil, back: back, switcher: nil) { EmptyView() }
+        self.init(title: title, subtitle: subtitle, kind: nil, back: back) { EmptyView() }
     }
 }
 
@@ -1021,7 +984,7 @@ enum SwipeArea {
     static let tint = Color.primary.opacity(0.08)
 }
 
-/// Keeps `up` true while an on-screen keyboard covers part of the screen, for the pane pill to hide (HANDOFF.md §4.1).
+/// Keeps `up` true while an on-screen keyboard covers part of the screen, for the browser toolbar to give way.
 private struct KeyboardWatch: ViewModifier {
     @Binding var up: Bool
 
@@ -1031,13 +994,12 @@ private struct KeyboardWatch: ViewModifier {
                 let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
                 let responder = FirstResponder.find()
                 Log.info("keyboard up, top \(Int(frame.minY.rounded())), for \(responder.map { String(describing: type(of: $0)) } ?? "none")")
-                // Only a text field's keyboard counts: an opening menu takes first responder and posts this notice too,
-                // and hiding the pill then would close the + menu. A hardware keyboard reports a frame below the screen.
+                // Only a text field's keyboard counts: an opening menu takes first responder and posts this notice too. A hardware keyboard reports a frame below the screen.
                 // A field on a web page answers as its `WKWebView`, which takes no key input itself.
                 up = (responder is UIKeyInput || responder is WKWebView) && Self.coversScreen(frame)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in up = false }
-            .onChange(of: up) { _, up in Log.info("pane pill \(up ? "hidden: keyboard up" : "shown")") }
+            .onChange(of: up) { _, up in Log.info("keyboard \(up ? "up over a text field" : "down")") }
     }
 
     /// The home indicator's inset. The window's, because a view's safe area also holds the keyboard's height.
@@ -1080,12 +1042,10 @@ private struct PageFrame {
     let bleed: Bool
     let top: CGFloat
     let bottom: CGFloat
-    let pill: Bool
 
     /// The browser toolbar rides on the home indicator's edge when the page fills the screen.
     var browserLift: CGFloat { bleed ? max(bottom, Racks.Browser.gap) : Racks.Browser.gap }
     var keptTop: CGFloat { bleed ? top : 0 }
-    var keptBottom: CGFloat { bleed && pill ? Racks.Pill.top + Racks.Pill.height + Racks.Pill.bottom : 0 }
 }
 
 /// The browser toolbar's round ⋯.
