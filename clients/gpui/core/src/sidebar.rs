@@ -345,6 +345,27 @@ pub fn bar_rect(list: &DropCard, bar: usize) -> Option<Rect> {
     Some(Rect { x: first.x, y: y - 1.0, w: first.w, h: 3.0 })
 }
 
+/// Where a session's divider dropped at `y` goes among the host's `labels` (top to bottom): the
+/// bar goes above the first divider whose middle is below `y`, else after the last.
+pub fn session_index_above(labels: &[Label], y: f32) -> usize {
+    labels.iter().position(|l| y < l.rect.y + l.rect.h / 2.0).unwrap_or(labels.len())
+}
+
+/// Where the bar is drawn for a session dropped at `index`: over the top edge of that session's
+/// divider, or under the last session's last tab (its divider when it lists none).
+pub fn session_bar_rect(labels: &[Label], lists: &[DropCard], index: usize) -> Option<Rect> {
+    let first = labels.first()?;
+    let y = match labels.get(index) {
+        Some(l) => l.rect.y - 1.0,
+        None => {
+            let last = labels.last()?;
+            let tab_end = lists.iter().find(|c| c.session == last.session).and_then(|c| c.rows.last()).map(|r| r.y + r.h);
+            tab_end.unwrap_or(last.rect.y + last.rect.h) + 1.0
+        }
+    };
+    Some(Rect { x: first.rect.x, y: y - 1.0, w: first.rect.w, h: 3.0 })
+}
+
 /// A space held by its row (SpaceDrag): nothing moves until it is released.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpaceDrag {
@@ -1042,6 +1063,12 @@ mod tests {
         assert_eq!(bar_index(1, &held, "s2"), None);
         assert_eq!(bar_index(2, &held, "s2"), None);
         assert_eq!(bar_index(0, &held, "s2"), Some(0));
+        let label = |session: &str, y: f32| Label { host: "h".into(), session: session.into(), rect: Rect { x: 0., y, w: 100., h: 20. } };
+        let labels = [label("a", 0.), label("b", 100.), label("c", 200.)];
+        assert_eq!(session_index_above(&labels, 5.), 0);
+        assert_eq!(session_index_above(&labels, 115.), 2);
+        assert_eq!(session_index_above(&labels, 400.), 3);
+        assert_eq!(session_bar_rect(&labels, &[], 3).map(|r| r.y), Some(220.));
         assert_eq!(bar_index(4, &held, "s2"), Some(4));
         assert_eq!(move_index(4, &held, "s2"), 3);
         assert_eq!(move_index(0, &held, "s2"), 0);

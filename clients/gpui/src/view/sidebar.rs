@@ -393,6 +393,41 @@ impl Client {
         self.show_space_anywhere(space);
         self.space_press = Some((space.to_owned(), x, y));
     }
+    /// A press on a session's divider, which may become a session drag.
+    pub fn session_press_down(&mut self, session: &str, x: f32, y: f32) {
+        if self.session_drag.is_none() && self.space_drag.is_none() {
+            self.session_press = Some((session.to_owned(), x, y));
+        }
+    }
+    /// This window's host's session dividers, top to bottom, as drawn.
+    fn session_labels(&self) -> Vec<sidebar::Label> {
+        let here = self.server().to_owned();
+        self.sidebar_layout().labels.into_iter().filter(|l| l.host == here).collect()
+    }
+    /// The slot a session dragged to height `y` would take, counted in the list as it stands.
+    fn move_session_drag(&mut self, y: f32) {
+        let index = sidebar::session_index_above(&self.session_labels(), y);
+        if let Some((_, at)) = &mut self.session_drag {
+            *at = Some(index);
+        }
+    }
+    /// Release: the session takes the slot the pointer is over.
+    pub fn end_session_drag(&mut self) {
+        let Some((session, Some(index))) = self.session_drag.take() else { return };
+        let held: Vec<String> = self.sessions.iter().map(|s| s.id.clone()).collect();
+        if sidebar::bar_index(index, &held, &session).is_none() {
+            return;
+        }
+        let index = sidebar::move_index(index, &held, &session);
+        self.log(format!("session drag {session}: dropped at {index}"));
+        self.send_layout(|req| ClientMsg::SessionReorder { req: Some(req), session, index });
+    }
+    /// The bar's slot while a session is dragged, none where the drop changes nothing.
+    fn session_drag_bar(&self) -> Option<usize> {
+        let (session, index) = self.session_drag.as_ref()?;
+        let held: Vec<String> = self.sessions.iter().map(|s| s.id.clone()).collect();
+        sidebar::bar_index((*index)?, &held, session)
+    }
     /// A press on a pane's header, which may become a pane drag.
     pub fn pane_press_down(&mut self, pane: &str, label: &str, x: f32, y: f32, grab: (f32, f32)) {
         if self.pane_drag.is_none() {
@@ -406,6 +441,19 @@ impl Client {
         if !pressed {
             self.space_press = None;
             self.pane_press = None;
+            self.session_press = None;
+        }
+        if let Some((session, px0, py0)) = self.session_press.clone()
+            && self.session_drag.is_none()
+            && self.win.sidebar_filter.is_none()
+            && ((x - px0).powi(2) + (y - py0).powi(2)).sqrt() >= sidebar::DRAG_DISTANCE
+        {
+            self.session_press = None;
+            self.log(format!("session drag {session}: started"));
+            self.session_drag = Some((session, None));
+        }
+        if self.session_drag.is_some() {
+            self.move_session_drag(y);
         }
         if let Some((space, px0, py0)) = self.space_press.clone()
             && self.space_drag.is_none()
@@ -426,7 +474,7 @@ impl Client {
         if self.pane_drag.is_some() {
             self.move_pane_drag(x, y);
         }
-        let over = if self.sidebar_shown() && self.space_drag.is_none() && self.pane_drag.is_none() && self.space_menu.is_none() && self.rename.is_none() {
+        let over = if self.sidebar_shown() && self.space_drag.is_none() && self.session_drag.is_none() && self.pane_drag.is_none() && self.space_menu.is_none() && self.rename.is_none() {
             sidebar::space_at(&self.sidebar_rows(), self.sidebar_rect(), x, y).map(|r| r.id.clone())
         } else {
             None
@@ -437,6 +485,8 @@ impl Client {
     pub fn pointer_up(&mut self, cx: &mut App) {
         self.space_press = None;
         self.pane_press = None;
+        self.session_press = None;
+        self.end_session_drag();
         if self.space_drag.as_ref().is_some_and(|d| d.by_pointer) {
             self.end_space_drag(cx);
         }
@@ -699,6 +749,8 @@ impl Client {
     }
     pub fn cancel_space_drag(&mut self, escape: bool) {
         self.space_press = None;
+        self.session_press = None;
+        self.session_drag = None;
         self.space_drag_world = None;
         if let Some(drag) = self.space_drag.take() {
             self.log(format!("space drag {}: cancelled{}", drag.space, if escape { " by escape" } else { "" }));
@@ -1685,7 +1737,13 @@ impl Client {
             let button = |id: String, at: Rect, tip: &'static str| div().id(gpui::SharedString::from(id)).tooltip(crate::tooltip::tip(tip)).absolute().left(px(at.x - rect.x)).top(px(at.y - rect.y)).w(px(at.w)).h(px(at.h))
                 .flex().items_center().justify_center().rounded(px(at.w / 2.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)));
             let (new_at, fold_at) = ((label.host.clone(), label.session.clone()), (label.host.clone(), label.session.clone()));
+            let (press_session, here) = (label.session.clone(), label.host == self.server());
+            let lifted = self.session_drag.as_ref().is_some_and(|(s, _)| *s == label.session);
             inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).group(hover.clone())
+                .when(lifted, |d| d.opacity(0.4))
+                .when(here, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    this.session_press_down(&press_session, f32::from(e.position.x), f32::from(e.position.y));
+                })))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.open_space_menu(&key, f32::from(e.position.x), f32::from(e.position.y));
@@ -1809,6 +1867,9 @@ impl Client {
         }
 
         if let Some(bar_rect) = insertion.and_then(|(session, i)| sidebar::bar_rect(placed.lists.iter().find(|l| l.session == session)?, i)) {
+            inner = inner.child(div().absolute().left(px(bar_rect.x - r.x)).top(px(bar_rect.y - r.y)).w(px(bar_rect.w)).h(px(bar_rect.h)).rounded_full().bg(rgb(ACCENT)));
+        }
+        if let Some(bar_rect) = self.session_drag_bar().and_then(|i| sidebar::session_bar_rect(&placed.labels.iter().filter(|l| l.host == self.server()).cloned().collect::<Vec<_>>(), &placed.lists, i)) {
             inner = inner.child(div().absolute().left(px(bar_rect.x - r.x)).top(px(bar_rect.y - r.y)).w(px(bar_rect.w)).h(px(bar_rect.h)).rounded_full().bg(rgb(ACCENT)));
         }
         bar = bar.child(div().absolute().left_0().top(px(sidebar::TOP_H)).w(px(r.w)).h(px(list_h)).overflow_hidden()

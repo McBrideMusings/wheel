@@ -650,6 +650,9 @@ pub struct Client {
     /// The drag every window draws changed here: the other windows redraw.
     space_hover_changed: bool,
     space_press: Option<(String, f32, f32)>,
+    /// A press on a session's divider, which may become a session drag, and the drag: the session and the slot it would take.
+    session_press: Option<(String, f32, f32)>,
+    session_drag: Option<(String, Option<usize>)>,
     /// A pane held by its header, and the press that may become one: (pane, label, x, y, grab).
     pub pane_drag: Option<crate::sidebar::PaneDrag>,
     pub pane_out: sidebar::PaneOut,
@@ -737,7 +740,7 @@ impl Client {
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
+            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, preview_asked: 0, space_for_new_session: None,
             name_edit: None, pending_show: None, pending_pane: None, pump: None, term_pump: None,
         }
     }
@@ -2330,7 +2333,7 @@ impl Client {
             self.close_tray();
             return true;
         }
-        if k.key == "escape" && (self.space_drag.is_some() || self.pane_drag.is_some() || self.space_menu.is_some()) {
+        if k.key == "escape" && (self.session_drag.is_some() || self.space_drag.is_some() || self.pane_drag.is_some() || self.space_menu.is_some()) {
             self.cancel_space_drag(true);
             self.cancel_pane_drag();
             self.close_space_menu();
@@ -2737,7 +2740,7 @@ impl Client {
             cx.notify();
         }
         let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
-        let had = self.space_press.is_some() || self.pane_press.is_some() || self.space_drag.is_some() || self.pane_drag.is_some() || self.hover.is_some();
+        let had = self.session_press.is_some() || self.session_drag.is_some() || self.space_press.is_some() || self.pane_press.is_some() || self.space_drag.is_some() || self.pane_drag.is_some() || self.hover.is_some();
         self.pointer_moved(x, y, e.pressed_button.is_some());
         // A drag that just started measures the windows it may land on, then aims again.
         if self.space_drag.as_ref().is_some_and(|d| d.by_pointer) && self.space_drag_world.is_none() {
