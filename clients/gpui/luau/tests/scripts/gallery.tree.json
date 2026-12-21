@@ -14479,6 +14479,1592 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
+                                    "text" : "horizontal, wider than the pane: each part keeps its own width and the List scrolls sideways"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 1"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell1",
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 2"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell2",
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 3"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell3",
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 4"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell4",
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 5"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell5",
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 6"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell6",
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 7"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell7",
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 8"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell8",
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 9"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell9",
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 10"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell10",
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 11"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell11",
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "noop"
+                                        },
+                                        "child" : {
+                                          "children" : [
+                                            {
+                                              "align" : "start",
+                                              "children" : [
+                                                {
+                                                  "component" : "Text",
+                                                  "text" : "cell 12"
+                                                },
+                                                {
+                                                  "component" : "Text",
+                                                  "modifiers" : [
+                                                    {
+                                                      "font" : {
+                                                        "size" : 12
+                                                      }
+                                                    },
+                                                    {
+                                                      "foregroundStyle" : "secondary"
+                                                    }
+                                                  ],
+                                                  "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                                }
+                                              ],
+                                              "component" : "Column",
+                                              "modifiers" : [
+                                                {
+                                                  "padding" : 6
+                                                },
+                                                {
+                                                  "frame" : {
+                                                    "alignment" : "topLeading",
+                                                    "width" : 160
+                                                  }
+                                                }
+                                              ],
+                                              "spacing" : 2
+                                            }
+                                          ],
+                                          "component" : "ZStack",
+                                          "modifiers" : [
+                                            {
+                                              "overlay" : {
+                                                "cornerRadius" : 8,
+                                                "lineWidth" : 1,
+                                                "stroke" : "separator"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "component" : "Button",
+                                        "key" : "cell12",
+                                        "variant" : "borderless"
+                                      }
+                                    ],
+                                    "component" : "List",
+                                    "direction" : "horizontal",
+                                    "spacing" : 6
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "horizontal, wider than the pane: each part keeps its own width and the List scrolls sideways"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 1"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell1",
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 2"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell2",
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 3"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell3",
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 4"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell4",
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 5"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell5",
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 6"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell6",
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 7"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell7",
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 8"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell8",
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 9"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell9",
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 10"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell10",
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 11"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell11",
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "noop"
+                                    },
+                                    "child" : {
+                                      "children" : [
+                                        {
+                                          "align" : "start",
+                                          "children" : [
+                                            {
+                                              "component" : "Text",
+                                              "text" : "cell 12"
+                                            },
+                                            {
+                                              "component" : "Text",
+                                              "modifiers" : [
+                                                {
+                                                  "font" : {
+                                                    "size" : 12
+                                                  }
+                                                },
+                                                {
+                                                  "foregroundStyle" : "secondary"
+                                                }
+                                              ],
+                                              "text" : "a card 160 pt wide whose text wraps onto a second line"
+                                            }
+                                          ],
+                                          "component" : "Column",
+                                          "modifiers" : [
+                                            {
+                                              "padding" : 6
+                                            },
+                                            {
+                                              "frame" : {
+                                                "alignment" : "topLeading",
+                                                "width" : 160
+                                              }
+                                            }
+                                          ],
+                                          "spacing" : 2
+                                        }
+                                      ],
+                                      "component" : "ZStack",
+                                      "modifiers" : [
+                                        {
+                                          "overlay" : {
+                                            "cornerRadius" : 8,
+                                            "lineWidth" : 1,
+                                            "stroke" : "separator"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "component" : "Button",
+                                    "key" : "cell12",
+                                    "variant" : "borderless"
+                                  }
+                                ],
+                                "component" : "List",
+                                "direction" : "horizontal",
+                                "spacing" : 6
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
                                     "text" : "in a Column with a frame height: the List takes the height the Column's other children leave and scrolls, so the footer stays at the bottom"
                                   }
                                 ],
@@ -18144,6 +19730,243 @@
                                 ],
                                 "component" : "Row",
                                 "justify" : "start"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "Spacer"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "Spacer"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "in a Row: pushes what follows to the far end"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "left"
+                                      },
+                                      {
+                                        "component" : "Spacer"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "right"
+                                      }
+                                    ],
+                                    "component" : "Row"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "Spacer"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "Spacer"
+                                  }
+                                ],
+                                "component" : "Row",
+                                "justify" : "start"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "in a Row: pushes what follows to the far end"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "text" : "left"
+                                  },
+                                  {
+                                    "component" : "Spacer"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "right"
+                                  }
+                                ],
+                                "component" : "Row"
                               }
                             ],
                             "component" : "Column",
@@ -23802,7 +25625,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "child 0 trigger, child 1 content"
+                                    "text" : "child 0 trigger, child 1 content; a press outside, Escape or another Popover opening closes it"
                                   }
                                 ],
                                 "component" : "Column",
@@ -23827,15 +25650,36 @@
                                   {
                                     "children" : [
                                       {
-                                        "component" : "Text",
-                                        "text" : "Open popover"
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "text" : "Open popover"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "Popover content"
+                                          }
+                                        ],
+                                        "component" : "Popover",
+                                        "key" : "pop-a"
                                       },
                                       {
-                                        "component" : "Text",
-                                        "text" : "Popover content"
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "text" : "Open another"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "Other content"
+                                          }
+                                        ],
+                                        "component" : "Popover",
+                                        "key" : "pop-b"
                                       }
                                     ],
-                                    "component" : "Popover"
+                                    "component" : "Row",
+                                    "justify" : "start"
                                   }
                                 ],
                                 "component" : "Column",
@@ -23909,20 +25753,41 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "child 0 trigger, child 1 content"
+                                "text" : "child 0 trigger, child 1 content; a press outside, Escape or another Popover opening closes it"
                               },
                               {
                                 "children" : [
                                   {
-                                    "component" : "Text",
-                                    "text" : "Open popover"
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "Open popover"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "Popover content"
+                                      }
+                                    ],
+                                    "component" : "Popover",
+                                    "key" : "pop-a"
                                   },
                                   {
-                                    "component" : "Text",
-                                    "text" : "Popover content"
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "Open another"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "Other content"
+                                      }
+                                    ],
+                                    "component" : "Popover",
+                                    "key" : "pop-b"
                                   }
                                 ],
-                                "component" : "Popover"
+                                "component" : "Row",
+                                "justify" : "start"
                               }
                             ],
                             "component" : "Column",
@@ -37956,6 +39821,554 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : "(no hoverEffect), frame maxWidth infinity"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "a borderless Button that takes the width keeps its share of a Row under its hover fill"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "action" : {
+                                          "type" : "act"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Share one"
+                                        },
+                                        "component" : "Button",
+                                        "key" : "hover-wide-1",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "frame" : {
+                                              "alignment" : "leading",
+                                              "maxWidth" : "infinity"
+                                            }
+                                          },
+                                          {
+                                            "overlay" : {
+                                              "cornerRadius" : 8,
+                                              "stroke" : "separator"
+                                            }
+                                          }
+                                        ],
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "act"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Share two"
+                                        },
+                                        "component" : "Button",
+                                        "key" : "hover-wide-2",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "frame" : {
+                                              "alignment" : "leading",
+                                              "maxWidth" : "infinity"
+                                            }
+                                          },
+                                          {
+                                            "overlay" : {
+                                              "cornerRadius" : 8,
+                                              "stroke" : "separator"
+                                            }
+                                          }
+                                        ],
+                                        "variant" : "borderless"
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "spacing" : 8
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "(no hoverEffect), frame maxWidth infinity"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "a borderless Button that takes the width keeps its share of a Row under its hover fill"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "action" : {
+                                      "type" : "act"
+                                    },
+                                    "child" : {
+                                      "component" : "Text",
+                                      "text" : "Share one"
+                                    },
+                                    "component" : "Button",
+                                    "key" : "hover-wide-1",
+                                    "modifiers" : [
+                                      {
+                                        "padding" : 8
+                                      },
+                                      {
+                                        "frame" : {
+                                          "alignment" : "leading",
+                                          "maxWidth" : "infinity"
+                                        }
+                                      },
+                                      {
+                                        "overlay" : {
+                                          "cornerRadius" : 8,
+                                          "stroke" : "separator"
+                                        }
+                                      }
+                                    ],
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "act"
+                                    },
+                                    "child" : {
+                                      "component" : "Text",
+                                      "text" : "Share two"
+                                    },
+                                    "component" : "Button",
+                                    "key" : "hover-wide-2",
+                                    "modifiers" : [
+                                      {
+                                        "padding" : 8
+                                      },
+                                      {
+                                        "frame" : {
+                                          "alignment" : "leading",
+                                          "maxWidth" : "infinity"
+                                        }
+                                      },
+                                      {
+                                        "overlay" : {
+                                          "cornerRadius" : 8,
+                                          "stroke" : "separator"
+                                        }
+                                      }
+                                    ],
+                                    "variant" : "borderless"
+                                  }
+                                ],
+                                "component" : "Row",
+                                "spacing" : 8
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "(no hoverEffect), frame and padding"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "a borderless Button takes a click anywhere its hover lights, its frame and padding included"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "action" : {
+                                          "type" : "act"
+                                        },
+                                        "child" : {
+                                          "component" : "Icon",
+                                          "name" : "chevron.left"
+                                        },
+                                        "component" : "Button",
+                                        "key" : "hit-icon",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "alignment" : "center",
+                                              "height" : 48,
+                                              "width" : 64
+                                            }
+                                          },
+                                          {
+                                            "help" : "Back"
+                                          },
+                                          {
+                                            "accessibilityLabel" : "Back"
+                                          }
+                                        ],
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "act"
+                                        },
+                                        "child" : {
+                                          "component" : "Text",
+                                          "text" : "Padded"
+                                        },
+                                        "component" : "Button",
+                                        "key" : "hit-text",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 16
+                                          }
+                                        ],
+                                        "variant" : "borderless"
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "(no hoverEffect), frame and padding"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "a borderless Button takes a click anywhere its hover lights, its frame and padding included"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "action" : {
+                                      "type" : "act"
+                                    },
+                                    "child" : {
+                                      "component" : "Icon",
+                                      "name" : "chevron.left"
+                                    },
+                                    "component" : "Button",
+                                    "key" : "hit-icon",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "alignment" : "center",
+                                          "height" : 48,
+                                          "width" : 64
+                                        }
+                                      },
+                                      {
+                                        "help" : "Back"
+                                      },
+                                      {
+                                        "accessibilityLabel" : "Back"
+                                      }
+                                    ],
+                                    "variant" : "borderless"
+                                  },
+                                  {
+                                    "action" : {
+                                      "type" : "act"
+                                    },
+                                    "child" : {
+                                      "component" : "Text",
+                                      "text" : "Padded"
+                                    },
+                                    "component" : "Button",
+                                    "key" : "hit-text",
+                                    "modifiers" : [
+                                      {
+                                        "padding" : 16
+                                      }
+                                    ],
+                                    "variant" : "borderless"
+                                  }
+                                ],
+                                "component" : "Row",
+                                "justify" : "start"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "hoverEffect"
                                   }
                                 ],
@@ -38352,6 +40765,272 @@
                                   }
                                 ],
                                 "variant" : "borderless"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "safeAreaInset, ignoresSafeArea"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "a bar pinned to the foot of the page; on the iPhone its background runs under the home indicator, on the Mac it sits at the pane's foot"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "align" : "start",
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "Page content ends above the bar"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "modifiers" : [
+                                      {
+                                        "safeAreaInset" : {
+                                          "content" : {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "text" : "Bar at the foot"
+                                              }
+                                            ],
+                                            "component" : "Row",
+                                            "modifiers" : [
+                                              {
+                                                "padding" : 8
+                                              },
+                                              {
+                                                "frame" : {
+                                                  "maxWidth" : "infinity"
+                                                }
+                                              },
+                                              {
+                                                "background" : "gray"
+                                              },
+                                              {
+                                                "ignoresSafeArea" : {
+                                                  "edges" : [
+                                                    "bottom"
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          "edge" : "bottom"
+                                        }
+                                      },
+                                      {
+                                        "frame" : {
+                                          "alignment" : "topLeading",
+                                          "height" : 90,
+                                          "maxWidth" : "infinity"
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "safeAreaInset, ignoresSafeArea"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "a bar pinned to the foot of the page; on the iPhone its background runs under the home indicator, on the Mac it sits at the pane's foot"
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "text" : "Page content ends above the bar"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "safeAreaInset" : {
+                                      "content" : {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "text" : "Bar at the foot"
+                                          }
+                                        ],
+                                        "component" : "Row",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "frame" : {
+                                              "maxWidth" : "infinity"
+                                            }
+                                          },
+                                          {
+                                            "background" : "gray"
+                                          },
+                                          {
+                                            "ignoresSafeArea" : {
+                                              "edges" : [
+                                                "bottom"
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      "edge" : "bottom"
+                                    }
+                                  },
+                                  {
+                                    "frame" : {
+                                      "alignment" : "topLeading",
+                                      "height" : 90,
+                                      "maxWidth" : "infinity"
+                                    }
+                                  }
+                                ]
                               }
                             ],
                             "component" : "Column",
@@ -40511,7 +43190,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up, x, y, button, dx, dy} merged into msg; hover the box, click to open it, drag to pan"
+                                    "text" : "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up|wheel|magnify, x, y, button, dx, dy} merged into msg, with magnification (the scale since the pinch began) and phase (began|changed|ended) on a magnify, and cancelled = true on an up whose press a second finger or the system took away; hover the box, click or tap to open it, drag or scroll to pan (two fingers on the phone), pinch to scale. On the phone a touch that starts on the Canvas never scrolls the page or changes pane"
                                   }
                                 ],
                                 "component" : "Column",
@@ -40540,6 +43219,21 @@
                                         "translate",
                                         0,
                                         0
+                                      ],
+                                      [
+                                        "translate",
+                                        40,
+                                        40
+                                      ],
+                                      [
+                                        "scale",
+                                        1,
+                                        1
+                                      ],
+                                      [
+                                        "translate",
+                                        -40,
+                                        -40
                                       ],
                                       [
                                         "set",
@@ -40643,7 +43337,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up, x, y, button, dx, dy} merged into msg; hover the box, click to open it, drag to pan"
+                                "text" : "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up|wheel|magnify, x, y, button, dx, dy} merged into msg, with magnification (the scale since the pinch began) and phase (began|changed|ended) on a magnify, and cancelled = true on an up whose press a second finger or the system took away; hover the box, click or tap to open it, drag or scroll to pan (two fingers on the phone), pinch to scale. On the phone a touch that starts on the Canvas never scrolls the page or changes pane"
                               },
                               {
                                 "canvasKey" : "pointer",
@@ -40652,6 +43346,21 @@
                                     "translate",
                                     0,
                                     0
+                                  ],
+                                  [
+                                    "translate",
+                                    40,
+                                    40
+                                  ],
+                                  [
+                                    "scale",
+                                    1,
+                                    1
+                                  ],
+                                  [
+                                    "translate",
+                                    -40,
+                                    -40
                                   ],
                                   [
                                     "set",
@@ -43268,6 +45977,244 @@
                                 "component" : "VideoStream",
                                 "height" : 120,
                                 "input" : false,
+                                "stream" : "gallery.demo"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "clipShape: the picture itself takes the rounded corners; after padding and a background it reads as a device's screen in its bezel"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "VideoStream",
+                                    "height" : 120,
+                                    "input" : false,
+                                    "modifiers" : [
+                                      {
+                                        "clipShape" : {
+                                          "cornerRadius" : 24
+                                        }
+                                      },
+                                      {
+                                        "frame" : {
+                                          "width" : 213
+                                        }
+                                      },
+                                      {
+                                        "padding" : 8
+                                      },
+                                      {
+                                        "background" : "black"
+                                      },
+                                      {
+                                        "clipShape" : {
+                                          "cornerRadius" : 32
+                                        }
+                                      }
+                                    ],
+                                    "stream" : "gallery.demo"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "clipShape: the picture itself takes the rounded corners; after padding and a background it reads as a device's screen in its bezel"
+                              },
+                              {
+                                "component" : "VideoStream",
+                                "height" : 120,
+                                "input" : false,
+                                "modifiers" : [
+                                  {
+                                    "clipShape" : {
+                                      "cornerRadius" : 24
+                                    }
+                                  },
+                                  {
+                                    "frame" : {
+                                      "width" : 213
+                                    }
+                                  },
+                                  {
+                                    "padding" : 8
+                                  },
+                                  {
+                                    "background" : "black"
+                                  },
+                                  {
+                                    "clipShape" : {
+                                      "cornerRadius" : 32
+                                    }
+                                  }
+                                ],
                                 "stream" : "gallery.demo"
                               }
                             ],

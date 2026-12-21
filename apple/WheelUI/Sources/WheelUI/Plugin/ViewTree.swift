@@ -290,6 +290,8 @@ public final class ViewTree {
         let scrolls = n.component == "Table" || (n.component == "List" && n.props["direction"]?.stringValue != "horizontal")
             || (["WebView", "VideoStream"].contains(n.component) && n.props["height"] == nil)
         if scrolls, frames.isEmpty { return true }
+        // A bar pinned to an edge by `safeAreaInset` has the view take the whole of what the pane offers.
+        if (n.props["modifiers"]?.arrayValue ?? []).contains(where: { $0.dictionaryValue?["safeAreaInset"] != nil }) { return true }
         return n.parts.contains(where: fills)
     }
 

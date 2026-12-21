@@ -38,6 +38,10 @@ struct SpaceCarousel: View {
             let browser = shownBrowser(pages: pages)
             let bleed = browser != nil && model.activeSpace.flatMap { model.sheet(in: $0.id) } == nil
             let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, bottom: KeyboardWatch.homeInset)
+            // A plugin page runs under the home indicator, so a bar its script pins to the foot (`safeAreaInset`) can fill that
+            // strip; a pinned pane's sheet ends the pages above it, and with one showing the pages stop short of the indicator.
+            let pluginFoot = !bleed && model.activeSpace.flatMap { model.sheet(in: $0.id) } == nil && panes.contains { model.pluginPanes[$0.id] != nil }
+            let pagesBleed: Edge.Set = bleed ? .vertical : pluginFoot ? .bottom : []
             VStack(spacing: 0) {
                 // The sheet lies over the pages, so moving it moves none. Its header never leaves the screen, so while a
                 // pane is pinned the pages end above it and it covers no control.
@@ -68,7 +72,7 @@ struct SpaceCarousel: View {
                                 ForEach(panes, id: \.id) { pane in
                                     paneView(pane, frame)
                                         // Each page of the pager keeps its own safe area, so each gives it up.
-                                        .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
+                                        .ignoresSafeArea(.container, edges: bleed ? .vertical : model.pluginPanes[pane.id] != nil && pluginFoot ? .bottom : [])
                                         .tag(Optional(pane.id))
                                 }
                                 if !pages.tray.isEmpty {
@@ -80,7 +84,7 @@ struct SpaceCarousel: View {
                                 }
                             }
                             .tabViewStyle(.page(indexDisplayMode: .never))
-                            .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
+                            .ignoresSafeArea(.container, edges: pagesBleed)
                             .background { pagesProbe(pages: pages) }
                         }
                     }
@@ -105,7 +109,7 @@ struct SpaceCarousel: View {
                     }
                 }
             }
-            .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
+            .ignoresSafeArea(.container, edges: pagesBleed)
             .overlay {
                 if let view = spaceViews.first(where: { $0.address == viewShown }), let space = model.activeSpace {
                     ViewWindow(model: model, space: space.id, views: spaceViews, shown: view,

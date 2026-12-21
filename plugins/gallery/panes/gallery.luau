@@ -658,6 +658,13 @@ local function modifiers_class(state, data)
             mod("Highlighted text", { padding = { 2, 5 } }, { hoverEffect = "highlight" }),
         }, { justify = "start" })),
         mrow("pointerStyle", "link: the pointing hand (macOS)", put("Button", nil, { child = txt("Pointing hand"), variant = "borderless", action = act(), modifiers = { { pointerStyle = "link" } } })),
+        mrow("safeAreaInset, ignoresSafeArea", "a bar pinned to the foot of the page; on the iPhone its background runs under the home indicator, on the Mac it sits at the pane's foot", col({ txt("Page content ends above the bar") }, {
+            align = "start",
+            modifiers = {
+                { safeAreaInset = { edge = "bottom", content = row({ txt("Bar at the foot") }, { modifiers = { { padding = 8 }, { frame = { maxWidth = "infinity" } }, { background = "gray" }, { ignoresSafeArea = { edges = { "bottom" } } } } }) } },
+                { frame = { maxWidth = "infinity", height = 90, alignment = "topLeading" } },
+            },
+        })),
         mrow("(unknown name)", "draws a red marker", mod("bad modifier", { frobnicate = 1 })),
     }
     return boxed("Modifiers", "A modifiers list on any component; each entry is a SwiftUI modifier by its SwiftUI name.", mrows)

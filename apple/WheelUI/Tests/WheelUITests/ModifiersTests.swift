@@ -56,4 +56,13 @@ import WheelKit
         #expect(paneAnimation(try value(#"{"curve": "bouncy"}"#)) == nil)
         #expect(paneAnimation(try value("1")) == nil)
     }
+
+    @Test func aSafeAreaInsetNamesAnEdgeAndIgnoresSafeAreaTakesEdges() throws {
+        #expect(PaneSafeAreaInset(try value(#"{"edge": "bottom", "spacing": 4, "content": "x"}"#))?.spacing == 4)
+        #expect(PaneSafeAreaInset(try value(#"{"edge": "middle"}"#)) == nil)
+        #expect(paneEdges(try value(#"["bottom"]"#)) == .bottom)
+        #expect(paneEdges(try value(#""vertical""#)) == .vertical)
+        #expect(paneEdges(try value(#"["top", "sideways"]"#)) == nil)
+        #expect(paneEdges(try value("[]")) == nil)
+    }
 }

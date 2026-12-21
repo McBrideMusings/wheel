@@ -28,10 +28,15 @@ pub const COMPONENTS: &[&str] = &[
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
     "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "contextMenu", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
-    "gesture", "help", "highPriorityGesture", "hoverEffect", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
+    "gesture", "help", "highPriorityGesture", "hoverEffect", "ignoresSafeArea", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
     "onKeyPress", "onTapGesture", "opacity",
-    "overlay", "padding", "pointerStyle", "resizable", "scaledToFill", "scaledToFit", "simultaneousGesture", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
+    "overlay", "padding", "pointerStyle", "resizable", "safeAreaInset", "scaledToFill", "scaledToFit", "simultaneousGesture", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
 ];
+
+/// An `edges` name `ignoresSafeArea` takes, as SwiftUI's `Edge.Set` names them.
+fn safe_area_edge(e: &str) -> bool {
+    matches!(e, "top" | "bottom" | "leading" | "trailing" | "horizontal" | "vertical" | "all")
+}
 
 /// A colour name a modifier may give (`paneColor`, Modifiers.swift), as RGBA in the dark
 /// appearance the app draws in; None for any other name, which shows the warning marker.
@@ -685,6 +690,9 @@ impl<C: PluginClient> Draw<'_, C> {
                 wide &= !h;
                 fills &= !v;
             }
+            if name == "safeAreaInset" {
+                fills = true;
+            }
             if name == "frame" && let Some(d) = arg.as_object() {
                 if d.contains_key("width") {
                     wide = false;
@@ -818,6 +826,27 @@ impl<C: PluginClient> Draw<'_, C> {
                         }).ok();
                     });
                 })).into_any_element()
+            }
+            // The Mac has no device safe area: the view fills what is left beside the pinned component, which takes the edge.
+            "ignoresSafeArea" => match arg.get("edges") {
+                Some(Json::String(e)) if safe_area_edge(e) => el,
+                Some(Json::Array(list)) if !list.is_empty() && list.iter().all(|e| e.as_str().is_some_and(safe_area_edge)) => el,
+                _ => return Err(el),
+            },
+            "safeAreaInset" => {
+                let edge = arg.get("edge").and_then(Json::as_str).filter(|e| matches!(*e, "top" | "bottom" | "leading" | "trailing"));
+                let bar = self.embedded(n, &format!("modifiers.{i}.safeAreaInset.content"));
+                match (edge, bar) {
+                    (Some(edge), Some(bar)) => {
+                        let gap = px(arg.get("spacing").and_then(Json::as_f64).unwrap_or(0.) as f32);
+                        let bar = div().flex_none().child(self.node(bar, Env { in_row: false, ..env }, cx));
+                        let body = div().flex_1().min_w_0().min_h_0().child(el);
+                        let d = if matches!(edge, "top" | "bottom") { div().flex().flex_col() } else { div().flex().flex_row() }.gap(gap);
+                        let d = if matches!(edge, "top" | "leading") { d.child(bar).child(body) } else { d.child(body).child(bar) };
+                        tall(greedy(d, Env { in_row: false, ..env }), env).into_any_element()
+                    }
+                    _ => return Err(el),
+                }
             }
             "overlay" => match arg.get("stroke").and_then(color) {
                 Some(c) => {
