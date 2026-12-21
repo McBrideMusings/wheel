@@ -16,9 +16,15 @@ every = 60
 output = "json"
 timeout = 30
 
+# Opens a folder in a files pane beside the agent pane `pane`.
+[commands.actions.open]
+run = 'wheel pane open "$ARG_PANE" right --dir "$ARG_DIR"'
+timeout = 10
+
 [[pane]]
 id = "footer"
 title = "Status line"
 description = "The line under an agent's composer: directory, branch, pull request, changes, papercuts and login."
 script = "footer.luau"
 reads = ["wheel.agent.footer", "statusline.info", "statusline.pr"]
+actions = ["statusline.open"]

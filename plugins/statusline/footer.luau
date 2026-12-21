@@ -46,7 +46,7 @@ end
 
 -- The items, left to right (`info` and `pr_info` are the feeds' values, nil until they arrive): { key, text, icon, chip, view }.
 -- `text` and `icon` size the item; `chip` adds the box's padding; `view` is what draws.
-local function items(v, info, pr_info)
+local function items(v, info, pr_info, pane)
     local agent = v.agent
     local out = {}
     -- The key carries what the view was built from: a keyed row is built once, so a changed view needs a new key.
@@ -55,7 +55,13 @@ local function items(v, info, pr_info)
     end
 
     if v.account ~= nil then
-        add("profile", "person.crop.circle", v.account.name, ui.Row{ spacing = 0, modifiers = { { help = "The " .. agent.harness .. " login this pane runs under" } }, children = { label("person.crop.circle", v.account.name, "secondary") } })
+        local name = v.account.name
+        local inner = if v.home ~= nil
+            then chip(ui.Button{ variant = "borderless", action = { type = "open", dir = v.home, pane = pane },
+                modifiers = { { help = "Open " .. v.home .. " in Wheel" } },
+                child = ui.Row{ spacing = 4, children = { ui.Icon{ name = "person.crop.circle", modifiers = style("secondary") }, ui.Text{ text = name, modifiers = style("secondary") }, arrow() } } })
+            else label("person.crop.circle", name, "secondary")
+        add("profile", "person.crop.circle", name, inner, v.home ~= nil)
     end
 
     local root = info and info.root
@@ -124,7 +130,11 @@ local function init(previous)
 end
 
 local function update(state, msg)
-    if msg.type == "geometry" then state.width:set(msg.width) end
+    if msg.type == "geometry" then
+        state.width:set(msg.width)
+    elseif msg.type == "open" then
+        wheel.action("statusline.open", { pane = msg.pane, dir = msg.dir })
+    end
 end
 
 local function view(state, data)
@@ -150,7 +160,7 @@ local function view(state, data)
     local rows = ui.computed(function()
         local v = value:get()
         if v == nil or v.agent == nil then return {} end
-        local all = items(v, info:get(), pr:get())
+        local all = items(v, info:get(), pr:get(), pane)
         local room = state.width:get()
         if room <= 0 then return all end
         local out, used = {}, 0
