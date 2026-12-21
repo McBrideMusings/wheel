@@ -180,9 +180,7 @@ pub struct PluginHost<N> {
     pub keys_down: std::collections::HashSet<String>,
     /// Where each ZStack layer over the first last drew, by node id: cut out of the native embeds under it.
     pub overlays: HashMap<String, crate::embeds::Overlay>,
-    /// The nodes with a hover highlight the pointer is over, and those the last draw lit (by the
-    /// pointer or the script's held hover), as WheelUI's `PaneHoverProbe.lit`.
-    pub hovered: HashSet<String>,
+    /// The nodes the last draw lit with the script's held hover, as WheelUI's `PaneHoverProbe.lit`.
     pub lit: RefCell<std::collections::BTreeSet<String>>,
     pub drew: Drew,
 }
@@ -379,7 +377,6 @@ impl<N: Native> PluginHost<N> {
         self.cols.retain(|id, _| tree.node(id).is_some());
         self.dates.retain(|id, _| tree.node(id).is_some_and(|n| n.component == "DateTimeInput"));
         self.anchors.retain(|id, _| tree.node(id).is_some());
-        self.hovered.retain(|id| tree.node(id).is_some());
         self.fits.borrow_mut().retain(|id, _| tree.node(id).is_some());
         self.naturals.borrow_mut().retain(|key, _| key.rsplit_once('#').is_some_and(|(id, _)| tree.node(id).is_some()));
         self.geometries.borrow_mut().retain(|key, _| key.rsplit_once('#').is_some_and(|(id, _)| tree.node(id).is_some()));

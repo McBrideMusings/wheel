@@ -1,7 +1,7 @@
 """Prints JSON for the directory in $PARAM_TARGET. With the argument `pr`: {pr: {number, url} | null}, the open pull
-request of the branch (a network call, so its own feed). Without: {repo, papercuts}.
+request of the branch (a network call, so its own feed). Without: {root, name, repo, papercuts}.
 
-`repo` is the https address of the GitHub repo when origin is one, else null. `papercuts` counts the
+`root` is the checkout's top folder and `name` the repo's name (the GitHub repo's, else the folder's). `repo` is the https address of the GitHub repo when origin is one, else null. `papercuts` counts the
 entries in the repo's `.claude/papercuts.md` (each starts with an ISO timestamp line).
 """
 import json
@@ -28,7 +28,7 @@ def github_repo(remote):
 
 
 root = run("git", "rev-parse", "--show-toplevel")
-out = {"repo": None, "papercuts": 0}
+out = {"root": None, "name": None, "repo": None, "papercuts": 0}
 if len(sys.argv) > 1 and sys.argv[1] == "pr":
     out = {"pr": None}
     if root and github_repo(run("git", "remote", "get-url", "origin")) and shutil.which("gh"):
@@ -37,7 +37,9 @@ if len(sys.argv) > 1 and sys.argv[1] == "pr":
         if pr.get("state") == "OPEN":
             out["pr"] = {"number": pr["number"], "url": pr["url"]}
 elif root:
+    out["root"] = root
     out["repo"] = github_repo(run("git", "remote", "get-url", "origin"))
+    out["name"] = out["repo"].rsplit("/", 1)[1] if out["repo"] else os.path.basename(root)
     log = os.path.join(root, ".claude", "papercuts.md")
     if os.path.isfile(log):
         with open(log, encoding="utf-8", errors="replace") as f:

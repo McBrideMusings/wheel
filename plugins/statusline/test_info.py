@@ -9,10 +9,10 @@ with tempfile.TemporaryDirectory() as d:
         f.write("# Papercuts\n\n2026-10-12T01:30:04Z - hook - p\n\nx\n\n2026-10-12T01:30:10Z - hook - p\n\ny\n")
     env = dict(os.environ, PARAM_TARGET=d, PATH="/usr/bin:/bin")
     got = json.loads(subprocess.run([sys.executable, os.path.join(HERE, "info.py")], env=env, capture_output=True, text=True, check=True).stdout)
-    assert got == {"repo": "https://github.com/o/r", "papercuts": 2}, got
+    assert got == {"root": os.path.realpath(d), "name": "r", "repo": "https://github.com/o/r", "papercuts": 2}, got
     env["PARAM_TARGET"] = tempfile.gettempdir()
     got = json.loads(subprocess.run([sys.executable, os.path.join(HERE, "info.py")], env=env, capture_output=True, text=True, check=True).stdout)
-    assert got == {"repo": None, "papercuts": 0}, got
+    assert got == {"root": None, "name": None, "repo": None, "papercuts": 0}, got
     env["PARAM_TARGET"] = d
     got = json.loads(subprocess.run([sys.executable, os.path.join(HERE, "info.py"), "pr"], env=env, capture_output=True, text=True, check=True).stdout)
     assert got == {"pr": None}, got

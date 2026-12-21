@@ -1,9 +1,11 @@
--- The line under an agent's composer, laid out like a Claude Code status line: the directory, the branch (or its open
--- pull request), the lines changed, the papercuts logged and the login. `wheel.agent.footer` gives the agent's
--- directory, branch, changes and login; `statusline.info` gives the GitHub address, the PR and the papercut count.
+-- The line under an agent's composer, laid out like a Claude Code status line: the repo, the folder in it the agent works
+-- in, the branch (or its open pull request), the lines changed, the papercuts logged and the login. `wheel.agent.footer`
+-- gives the agent's directory, branch, changes and login; `statusline.info` gives the repo's name, root and GitHub
+-- address and the papercut count; `statusline.pr` the open pull request. What a click does is drawn as a chip.
 -- The pane's address is `footer:<agent pane>/<plugin>/<pane>`. Items that do not fit give way from the end, whole.
-local CHAR_W, ICON_W, GAP, MORE_W = 6.2, 16, 10, 14
+local CHAR_W, ICON_W, GAP, MORE_W, CHIP_W = 6.2, 18, 12, 14, 16
 local SIZE = 12
+local PAPERCUT_ICON = "bandage"
 
 local function with_tilde(path, home)
     if home ~= nil and home ~= "" and string.sub(path, 1, #home) == home then
@@ -21,36 +23,65 @@ local function label(icon, text, color)
     return ui.Row{ spacing = 4, children = kids }
 end
 
--- The items, left to right (`info` and `pr_info` are the feeds' values, nil until they arrive): { key, text, view }. `text` sizes the item; `view` is what draws.
+-- An item with an action is drawn as a chip: an outlined, rounded box around its button or link.
+local function chip(inner)
+    return ui.Row{ spacing = 0, modifiers = { { padding = { 1, 7 } }, { overlay = { stroke = "separator", cornerRadius = 6 } } }, children = { inner } }
+end
+
+local function reveal_chip(icon, text, color, path, help)
+    return chip(ui.Button{ variant = "borderless", action = { reveal = { url = "file://" .. path } },
+        modifiers = { { help = help } }, child = label(icon, text, color) })
+end
+
+local function link_chip(icon, text, color, url, help)
+    return chip(ui.Row{ spacing = 4, modifiers = { { help = help } }, children = { ui.Icon{ name = icon, modifiers = style(color) },
+        ui.Link{ title = text, destination = url, modifiers = { { font = { size = SIZE } } } } } })
+end
+
+-- The items, left to right (`info` and `pr_info` are the feeds' values, nil until they arrive): { key, text, icon, chip, view }.
+-- `text` and `icon` size the item; `chip` adds the box's padding; `view` is what draws.
 local function items(v, info, pr_info)
     local agent = v.agent
     local out = {}
-    local function add(key, icon, text, color, view)
-        table.insert(out, { key = key .. ":" .. text, text = text, icon = icon, view = view or label(icon, text, color) })
+    -- The key carries what the view was built from: a keyed row is built once, so a changed view needs a new key.
+    local function add(key, icon, text, view, is_chip)
+        table.insert(out, { key = key .. ":" .. text, text = text, icon = icon, chip = is_chip == true, view = view })
     end
 
-    local dir = with_tilde(agent.directory, v.home_dir)
-    add("directory", "folder", dir, "blue", ui.Button{ variant = "borderless", action = { reveal = { url = "file://" .. agent.directory } },
-        modifiers = { { help = "Show " .. dir .. " in Finder" } }, child = label("folder", dir, "blue") })
+    local root = info and info.root
+    if root ~= nil then
+        local name = info.name or root
+        if info.repo ~= nil then
+            add("repo:link", "shippingbox", name, link_chip("shippingbox", name, "blue", info.repo, "Open " .. name .. " on GitHub"), true)
+        else
+            add("repo", "shippingbox", name, reveal_chip("shippingbox", name, "blue", root, "Show " .. name .. " in Finder"), true)
+        end
+        -- Where in the repo the agent works, when that is not the top.
+        if agent.directory ~= root and string.sub(agent.directory, 1, #root + 1) == root .. "/" then
+            local sub = string.sub(agent.directory, #root + 2)
+            add("dir", "folder", sub, reveal_chip("folder", sub, "blue", agent.directory, "Show " .. sub .. " in Finder"), true)
+        end
+    else
+        local dir = with_tilde(agent.directory, v.home_dir)
+        add("dir", "folder", dir, reveal_chip("folder", dir, "blue", agent.directory, "Show " .. dir .. " in Finder"), true)
+    end
 
     if agent.branch ~= nil then
         local pr = if pr_info ~= nil and type(pr_info.pr) == "table" then pr_info.pr else nil
-        local text = if pr then "#" .. pr.number else agent.branch
+        local text = if pr then "#" .. pr.number .. " " .. agent.branch else agent.branch
         local icon = if pr then "arrow.triangle.pull" else "arrow.triangle.branch"
         local url = if pr then pr.url elseif info and info.repo then info.repo .. "/tree/" .. agent.branch else nil
-        local view = label(icon, text, "green")
         if url ~= nil then
-            local link = ui.Link{ title = text, destination = url, modifiers = { { font = { size = SIZE } }, { help = if pr then agent.branch .. " · open the pull request" else "Open " .. agent.branch .. " on GitHub" } } }
-            view = ui.Row{ spacing = 4, children = { ui.Icon{ name = icon, modifiers = style("green") }, link } }
-            if pr then text = "#" .. pr.number .. " " .. agent.branch end
+            local help = if pr then "Open the pull request" else "Open " .. agent.branch .. " on GitHub"
+            add("branch:link", icon, text, link_chip(icon, text, "green", url, help), true)
+        else
+            add("branch", icon, text, label(icon, text, "green"))
         end
-        -- The key says whether the item is a link: a keyed row is built once, so a link that arrives later needs a new key.
-        add(if url ~= nil then "branch:link" else "branch", icon, text, "green", view)
     end
 
     local added, removed = agent.added or 0, agent.removed or 0
     if agent.branch ~= nil and added + removed > 0 then
-        add("changes", nil, "+" .. added .. " −" .. removed, "green", ui.Row{ spacing = 5, modifiers = { { help = "Lines added and removed against HEAD, untracked files not counted" } }, children = {
+        add("changes", nil, "+" .. added .. " −" .. removed, ui.Row{ spacing = 5, modifiers = { { help = "Lines added and removed against HEAD, untracked files not counted" } }, children = {
             ui.Text{ text = "+" .. added, modifiers = style("green") },
             ui.Text{ text = "−" .. removed, modifiers = style("red") },
         } })
@@ -59,17 +90,17 @@ local function items(v, info, pr_info)
     local cuts = info and info.papercuts or 0
     if cuts > 0 then
         local text = tostring(cuts)
-        add("papercuts", "bandage", text, "orange", ui.Row{ spacing = 0, modifiers = { { help = text .. (if cuts == 1 then " papercut" else " papercuts") .. " logged in this repo" } }, children = { label("bandage", text, "orange") } })
+        add("papercuts", PAPERCUT_ICON, text, ui.Row{ spacing = 0, modifiers = { { help = text .. (if cuts == 1 then " papercut" else " papercuts") .. " logged in this repo" } }, children = { label(PAPERCUT_ICON, text, "orange") } })
     end
 
     if v.account ~= nil then
-        add("profile", "person.crop.circle", v.account.name, "secondary", ui.Row{ spacing = 0, modifiers = { { help = "The " .. agent.harness .. " login this pane runs under" } }, children = { label("person.crop.circle", v.account.name, "secondary") } })
+        add("profile", "person.crop.circle", v.account.name, ui.Row{ spacing = 0, modifiers = { { help = "The " .. agent.harness .. " login this pane runs under" } }, children = { label("person.crop.circle", v.account.name, "secondary") } })
     end
     return out
 end
 
 local function width_of(e)
-    return #e.text * CHAR_W + (if e.icon ~= nil then ICON_W else 0)
+    return #e.text * CHAR_W + (if e.icon ~= nil then ICON_W else 0) + (if e.chip then CHIP_W else 0)
 end
 
 local function init(previous)
