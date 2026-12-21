@@ -68,3 +68,26 @@ fn a_wide_borderless_button_fills_its_share_of_a_row() {
         .collect();
     assert!(widths.iter().all(|w| (w - 194.).abs() < 1.), "cards are {widths:?} wide, not 194");
 }
+
+/// A borderless Button takes a click anywhere its hover lights: in the corner of its padding and frame,
+/// far from its label, as well as on the label. A click beside it takes nothing.
+#[test]
+fn a_borderless_button_takes_a_click_across_its_padding_and_frame() {
+    let button = json!({"component": "Button", "key": "b", "variant": "borderless", "action": {"copy": {"text": "hit"}},
+        "child": {"component": "Text", "text": "i"},
+        "modifiers": [{"padding": 12}, {"frame": {"width": 120, "height": 60, "alignment": "center"}}]});
+    let page = json!({"component": "Column", "align": "start", "children": [button], "modifiers": [{"padding": 20}]});
+    let node = wheel_luau::PaneNode::from_json(page).expect("a view tree");
+    let drawn = shot::draw(shot::host_of(&node), 400., 200., "DejaVu Sans", None).expect("drawn");
+    let b = drawn.iter().rfind(|c| c.id == "root/=b").expect("root/=b was not drawn").bounds;
+    let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+    assert!((w - 120.).abs() < 1. && (h - 60.).abs() < 1., "the button is {w}x{h}, not 120x60");
+    let copied = |at| match shot::click(shot::host_of(&node), 400., 200., "DejaVu Sans", at).expect("clicked").as_slice() {
+        [wheel_luau::pane::Effect::Copy(t)] => Some(t.clone()),
+        [] => None,
+        other => panic!("a click raised {} effects", other.len()),
+    };
+    assert_eq!(copied((x + 3., y + 3.)), Some("hit".into()), "a click in the frame's corner missed");
+    assert_eq!(copied((x + w / 2., y + h / 2.)), Some("hit".into()), "a click on the label missed");
+    assert_eq!(copied((x + w + 40., y + h / 2.)), None, "a click beside the button took it");
+}
