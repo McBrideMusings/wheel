@@ -86,9 +86,9 @@ const AGENT_HEADING_GAP: f32 = 4.0;
 const AGENT_GROUP_GAP: f32 = 18.0;
 
 /// The agent list as a menu: a heading per state (`wheel_chat::agent_groups`), then a card per
-/// agent whose `icon` is the harness it runs and `detail` its space and machine. `note` is what
-/// `last` knows of a working agent.
-pub fn agent_rows(list: &[wheel_gpui_core::agent_list::ServerAgent], groups: &[crate::directory::Group], last: impl Fn(&wheel_gpui_core::agent_list::ServerAgent) -> Option<String>) -> Vec<MenuRow> {
+/// agent whose `icon` is the harness it runs and `detail` its space and machine. `note` is what a
+/// working agent is doing, as its wheeld's status says.
+pub fn agent_rows(list: &[wheel_gpui_core::agent_list::ServerAgent], groups: &[crate::directory::Group]) -> Vec<MenuRow> {
     let row = |id: String, title: String| MenuRow { note: None, mark: None, id, title, enabled: false, checked: false, divided: false, heading: None, icon: None, detail: None };
     if list.is_empty() {
         return vec![row("no-agents".into(), "No agents".into())];
@@ -110,7 +110,7 @@ pub fn agent_rows(list: &[wheel_gpui_core::agent_list::ServerAgent], groups: &[c
                 icon: Some(a.row.harness.clone()),
                 detail: Some(card.subtitle),
                 mark: Some(wheel_chat::card_mark(wheel_chat::CardState::ALL[a.row.rank()])),
-                note: a.row.working().then(|| last(a)).flatten(),
+                note: a.row.note(),
                 ..row(card.id, card.title)
             })
         });
@@ -369,10 +369,7 @@ impl Client {
                 MenuRow { note: None, mark: None, id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None, icon: None, detail: None },
                 MenuRow { note: None, mark: None, id: "rename-window".into(), title: "Rename Window…".into(), enabled: true, checked: false, divided: false, heading: None, icon: None, detail: None },
             ],
-            // Only this window's wheeld has its agents' transcripts here: their ids are its own.
-            TitleMenu::Agents => agent_rows(&crate::directory::agents(), &crate::directory::groups(), |a| {
-                (a.server == self.server()).then(|| self.transcripts.get(&a.row.agent).and_then(wheel_gpui_core::agent_list::last_message)).flatten()
-            }),
+            TitleMenu::Agents => agent_rows(&crate::directory::agents(), &crate::directory::groups()),
             // Spaces first, every view after, the pinned ones marked.
             TitleMenu::Mode => {
                 let pinned = self.pinned_modes();

@@ -4646,6 +4646,11 @@ pub enum PaneStatus {
     Working {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         progress: Option<u8>,
+        /// What an agent pane's agent is doing, in one line: its latest reply this turn, else the
+        /// call it runs, thinking, or waiting for the model. A space carries its first working
+        /// pane's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// A turn ended after the last time any client showed the pane; showing it makes it `idle`.
     Done,
@@ -6426,18 +6431,18 @@ mod tests {
     fn a_space_takes_the_highest_status_and_adds_up_what_waits() {
         use PaneStatus::*;
         let status = PaneStatus::of_space([
-            Working { progress: None },
+            Working { progress: None, note: None },
             NeedsYou {
                 waiting: 2,
                 reason: None,
             },
-            Working { progress: None },
+            Working { progress: None, note: None },
             Idle,
             NeedsYou {
                 waiting: 1,
                 reason: Some("Bash: make".into()),
             },
-            Working { progress: None },
+            Working { progress: None, note: None },
         ]);
         assert_eq!(
             status,
@@ -6447,7 +6452,7 @@ mod tests {
             })
         );
         assert_eq!(
-            PaneStatus::of_space([Idle, Working { progress: None }, Stopped { reason: Some("exit 1".into()) }, Stopped { reason: None }]),
+            PaneStatus::of_space([Idle, Working { progress: None, note: None }, Stopped { reason: Some("exit 1".into()) }, Stopped { reason: None }]),
             Some(Stopped { reason: Some("exit 1".into()) })
         );
         assert_eq!(
@@ -6465,12 +6470,12 @@ mod tests {
         assert_eq!(serde_json::from_value::<Before>(serde_json::json!({"kind": "stopped", "reason": "exit 1"})).unwrap(), Before::Stopped);
         // And one built before `progress` reads a working pane with progress as plain `working`.
         assert_eq!(serde_json::from_value::<Before>(serde_json::json!({"kind": "working", "progress": 40})).unwrap(), Before::Working);
-        assert_eq!(serde_json::to_value(Working { progress: None }).unwrap(), serde_json::json!({"kind": "working"}));
+        assert_eq!(serde_json::to_value(Working { progress: None, note: None }).unwrap(), serde_json::json!({"kind": "working"}));
         assert_eq!(
-            PaneStatus::of_space([Working { progress: Some(40) }, Working { progress: Some(90) }]),
-            Some(Working { progress: Some(40) })
+            PaneStatus::of_space([Working { progress: Some(40), note: None }, Working { progress: Some(90), note: None }]),
+            Some(Working { progress: Some(40), note: None })
         );
-        assert_eq!(PaneStatus::of_space([Idle, Working { progress: None }]), Some(Working { progress: None }));
+        assert_eq!(PaneStatus::of_space([Idle, Working { progress: None, note: None }]), Some(Working { progress: None, note: None }));
         assert_eq!(PaneStatus::of_space([]), None);
         assert_eq!(
             serde_json::to_value(NeedsYou {

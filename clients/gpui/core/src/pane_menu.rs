@@ -309,7 +309,7 @@ mod tests {
         let mut space = crate::layout::Space { id: "s1".into(), name: "wheel".into(), dirs: Default::default(), root: crate::layout::Tree::Pane(idle), status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false, muted: false };
         assert_eq!(close_space_question(&space), None);
         let mut working = leaf("agent", None);
-        working.status = Some(wheel_proto::PaneStatus::Working { progress: None });
+        working.status = Some(wheel_proto::PaneStatus::Working { progress: None, note: None });
         space.root = crate::layout::Tree::Pane(working);
         assert_eq!(close_space_question(&space).as_deref(), Some("Close wheel? 1 agent is working. Closing ends it and every terminal in it."));
     }

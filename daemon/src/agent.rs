@@ -220,6 +220,8 @@ struct Inner {
     /// remaining events are dropped, and it ends without a `turn_end`.
     unsent: Option<u64>,
     state: AgentState,
+    /// What the agent is doing now, in one line (`working_note`), as the pane status carries it.
+    note: Option<String>,
     /// The controls the running agent offers, as it last named them. Empty until an agent opens;
     /// a new agent process replaces the list wholesale, since the options are the agent's, not the
     /// conversation's.
@@ -464,6 +466,7 @@ impl Agent {
                 },
                 unsent: None,
                 state: AgentState::Starting,
+                note: None,
                 config: Vec::new(),
                 switching: false,
                 notice: None,
@@ -1245,6 +1248,11 @@ impl Agent {
         inner.running.is_some() || inner.self_started
     }
 
+    /// What the agent is doing now, in one line.
+    pub fn note(&self) -> Option<String> {
+        self.inner.lock().unwrap().note.clone()
+    }
+
     /// How many background tasks the agent has running.
     pub fn background(&self) -> u32 {
         self.tasks.lock().unwrap().len() as u32
@@ -1717,6 +1725,13 @@ impl Agent {
         let event = StampedEvent::now(event);
         Self::record(inner, event.clone());
         let _ = self.tx.send(event);
+        let note = working_note(&inner.events);
+        if note != inner.note {
+            inner.note = note;
+            // A status is recomputed on a footer message, and the footer is unchanged: the note is
+            // read when the status is built.
+            let _ = self.global.send(ServerMsg::AgentFooter { agent: self.name.clone(), footer: inner.footer.clone() });
+        }
     }
 
     /// Add an event to the stored transcript only. A merged chunk keeps the first chunk's stamp,
@@ -2878,6 +2893,7 @@ mod tests {
                 footer: AgentFooter::default(),
                 unsent: None,
                 state: AgentState::Ready,
+                note: None,
                 config: Vec::new(),
                 switching: false,
                 notice: None,
@@ -3162,5 +3178,49 @@ mod tests {
         };
         assert_eq!(current("mode"), "plan");
         assert_eq!(current("model"), "sonnet");
+    }
+}
+
+/// What the agent is doing in its running turn, in one line: its latest finished reply, else the
+/// call it runs, "Thinking", "Writing the reply" or "Waiting for the model". A reply still
+/// streaming is not read, so the line changes once per step and not once per chunk.
+fn working_note(events: &VecDeque<StampedEvent>) -> Option<String> {
+    let mut turn = events.iter().rev().map(|e| &e.event).take_while(|e| !matches!(e, AgentEvent::TurnStart { .. }));
+    let Some(last) = turn.next() else { return events.back().map(|_| "Waiting for the model".to_owned()) };
+    let rest: Vec<&AgentEvent> = turn.collect();
+    let reply = rest.iter().find_map(|e| match e {
+        AgentEvent::Text { text } => Some(text.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()),
+        _ => None,
+    });
+    let call = || std::iter::once(last).chain(rest.iter().copied()).find_map(|e| match e {
+        AgentEvent::ToolCall { title, .. } => Some(title.clone()),
+        _ => None,
+    });
+    let doing = match last {
+        AgentEvent::Text { .. } => "Writing the reply".to_owned(),
+        AgentEvent::Thought { .. } => "Thinking".to_owned(),
+        AgentEvent::ToolCall { .. } | AgentEvent::ToolUpdate { .. } => call().unwrap_or_else(|| "Working".to_owned()),
+        _ => "Waiting for the model".to_owned(),
+    };
+    Some(reply.unwrap_or(doing).chars().take(240).collect())
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    fn events(list: Vec<AgentEvent>) -> VecDeque<StampedEvent> {
+        list.into_iter().map(StampedEvent::unstamped).collect()
+    }
+
+    #[test]
+    fn a_turn_reads_as_waiting_then_its_call_then_its_finished_reply() {
+        let start = AgentEvent::TurnStart { turn: 1 };
+        let call = AgentEvent::ToolCall { id: "t".into(), title: "Run cargo test".into(), tool_kind: "execute".into(), status: "pending".into(), content: vec![], detail: None };
+        assert_eq!(working_note(&events(vec![start.clone()])).as_deref(), Some("Waiting for the model"));
+        assert_eq!(working_note(&events(vec![start.clone(), call.clone()])).as_deref(), Some("Run cargo test"));
+        let text = AgentEvent::Text { text: "Done  with\nthe change.".into() };
+        assert_eq!(working_note(&events(vec![start.clone(), text.clone()])).as_deref(), Some("Writing the reply"));
+        assert_eq!(working_note(&events(vec![start, text, call])).as_deref(), Some("Done with the change."));
     }
 }

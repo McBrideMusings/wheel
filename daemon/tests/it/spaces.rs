@@ -4853,7 +4853,7 @@ async fn a_terminal_pane_follows_what_its_agent_reports() {
     };
     // A reason is kept for a waiting agent, cut to one line, and dropped for any other status.
     for (reported, why, shown) in [
-        (ReportedStatus::Working, Some("not waiting"), PaneStatus::Working { progress: None }),
+        (ReportedStatus::Working, Some("not waiting"), PaneStatus::Working { progress: None, note: None }),
         (
             ReportedStatus::NeedsYou,
             Some("Bash: make\ntest "),
@@ -4924,7 +4924,7 @@ async fn a_terminal_pane_follows_what_its_agent_reports() {
     typed(b"\r").await;
     assert_eq!(
         layout(&mut ws).await.0[0].status,
-        Some(PaneStatus::Working { progress: None }),
+        Some(PaneStatus::Working { progress: None, note: None }),
         "answering the prompt is working again"
     );
     ok(&mut ws, report_why(ReportedStatus::NeedsYou, Some("Bash: make"))).await;
@@ -9292,7 +9292,7 @@ async fn any_program_in_a_terminal_reports_its_status_in_band() {
     // shows the pane, so the finished turn reads done until one does, as a hook report's does.
     let s = script("work-idle.sh", format!("{}sleep 1\n{}sleep 30\n", report("state=working:app=build"), report("state=idle:app=build")));
     typed(&mut ws, &format!("sh {s}\r")).await;
-    until(&mut ws, &pane, Some(PaneStatus::Working { progress: None }), "working").await;
+    until(&mut ws, &pane, Some(PaneStatus::Working { progress: None, note: None }), "working").await;
     until(&mut ws, &pane, Some(PaneStatus::Done), "idle after working, unseen").await;
     ok(&mut ws, view(Some(&pane))).await;
     until(&mut ws, &pane, Some(PaneStatus::Idle), "idle once shown").await;
@@ -9303,12 +9303,12 @@ async fn any_program_in_a_terminal_reports_its_status_in_band() {
     // Case 3: working clears when its program exits, with no last report and no prompt mark.
     let s = script("work-exit.sh", format!("{}sleep 1\n", report("state=working")));
     typed(&mut ws, &format!("sh {s}\r")).await;
-    until(&mut ws, &pane, Some(PaneStatus::Working { progress: None }), "working").await;
+    until(&mut ws, &pane, Some(PaneStatus::Working { progress: None, note: None }), "working").await;
     until(&mut ws, &pane, None, "working clears on exit").await;
     // ... and when a new shell prompt begins (OSC 133 A), the program still running.
     let s = script("work-prompt.sh", format!("{}sleep 1\nprintf '\\033]133;A\\007'\nsleep 30\n", report("state=working")));
     typed(&mut ws, &format!("sh {s}\r")).await;
-    until(&mut ws, &pane, Some(PaneStatus::Working { progress: None }), "working").await;
+    until(&mut ws, &pane, Some(PaneStatus::Working { progress: None, note: None }), "working").await;
     until(&mut ws, &pane, None, "working clears at a prompt mark").await;
     typed(&mut ws, "\x03").await;
 
@@ -9341,7 +9341,7 @@ async fn any_program_in_a_terminal_reports_its_status_in_band() {
     // Case 5: OSC 9;4 progress, read once a full reset has ended the OSC 7501 reports above.
     let s = script("progress.sh", "printf '\\033c\\033]9;4;1;40\\007'\nsleep 30\n".into());
     typed(&mut ws, &format!("sh {s}\r")).await;
-    until(&mut ws, &pane, Some(PaneStatus::Working { progress: Some(40) }), "progress").await;
+    until(&mut ws, &pane, Some(PaneStatus::Working { progress: Some(40), note: None }), "progress").await;
     typed(&mut ws, "\x03").await;
     until(&mut ws, &pane, None, "progress clears when its program is interrupted").await;
     let _ = std::fs::remove_dir_all(&dir);

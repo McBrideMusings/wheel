@@ -52,6 +52,7 @@ pub(crate) fn pane_status(
     state: Option<&AgentState>,
     waiting: u32,
     background: u32,
+    note: Option<String>,
 ) -> Option<PaneStatus> {
     if waiting > 0 {
         return Some(PaneStatus::NeedsYou {
@@ -65,9 +66,9 @@ pub(crate) fn pane_status(
             reason: message.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned),
         },
         AgentState::Busy { .. } | AgentState::Starting | AgentState::Switching => {
-            PaneStatus::Working { progress: None }
+            PaneStatus::Working { progress: None, note }
         }
-        AgentState::Ready if background > 0 => PaneStatus::Working { progress: None },
+        AgentState::Ready if background > 0 => PaneStatus::Working { progress: None, note },
         AgentState::Ready | AgentState::Unknown(_) => PaneStatus::Idle,
     })
 }
@@ -96,7 +97,7 @@ impl AppState {
                         let state = found.as_ref().map(|s| s.state());
                         let background = found.as_ref().map_or(0, |s| s.background());
                         // An agent that is not running has no state, and no status until it is.
-                        pane_status(state.as_ref(), waiting(agent), background)
+                        pane_status(state.as_ref(), waiting(agent), background, found.as_ref().and_then(|s| s.note()))
                     }
                     // A refresh command's request names the web pane, not an agent.
                     PaneKind::Web { .. } => Some(waiting(pane))
@@ -113,7 +114,7 @@ impl AppState {
                                 waiting: 1,
                                 reason: reported.reason.clone(),
                             },
-                            ReportedStatus::Working => PaneStatus::Working { progress: None },
+                            ReportedStatus::Working => PaneStatus::Working { progress: None, note: None },
                             ReportedStatus::Idle => PaneStatus::Idle,
                         });
                         let program = self.terms.lock().unwrap().get(term).and_then(|h| h.term.program_status());
@@ -356,22 +357,22 @@ mod tests {
 
     #[test]
     fn a_ready_agent_with_background_tasks_is_working() {
-        assert_eq!(pane_status(Some(&AgentState::Ready), 0, 0), Some(PaneStatus::Idle));
-        assert_eq!(pane_status(Some(&AgentState::Ready), 0, 2), Some(PaneStatus::Working { progress: None }));
+        assert_eq!(pane_status(Some(&AgentState::Ready), 0, 0, None), Some(PaneStatus::Idle));
+        assert_eq!(pane_status(Some(&AgentState::Ready), 0, 2, None), Some(PaneStatus::Working { progress: None, note: None }));
     }
 
     #[test]
     fn a_stopped_agent_gives_its_messages_first_line_as_the_reason() {
         let failed = AgentState::Failed { message: "\n  spawn failed: no such file\nat line 2".into() };
-        assert_eq!(pane_status(Some(&failed), 0, 0), Some(PaneStatus::Stopped { reason: Some("spawn failed: no such file".into()) }));
+        assert_eq!(pane_status(Some(&failed), 0, 0, None), Some(PaneStatus::Stopped { reason: Some("spawn failed: no such file".into()) }));
         let gave_up = AgentState::GaveUp { tries: 3, message: " \n".into() };
-        assert_eq!(pane_status(Some(&gave_up), 0, 0), Some(PaneStatus::Stopped { reason: None }));
+        assert_eq!(pane_status(Some(&gave_up), 0, 0, None), Some(PaneStatus::Stopped { reason: None }));
     }
 
     #[test]
     fn a_request_waiting_outranks_background_tasks() {
         assert!(matches!(
-            pane_status(Some(&AgentState::Ready), 1, 2),
+            pane_status(Some(&AgentState::Ready), 1, 2, None),
             Some(PaneStatus::NeedsYou { waiting: 1, .. })
         ));
     }
