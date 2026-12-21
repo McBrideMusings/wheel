@@ -14,6 +14,9 @@ import WheelKit
         #expect(paneColor("secondary") != nil)
         #expect(paneColor("separator") != nil)
         #expect(paneColor("nonsense") == nil)
+        #expect(paneColor("#1c1f26") != nil)
+        #expect(paneColor("rgba(255,255,255,0.6)") != nil)
+        #expect(paneColor("#12") == nil)
         #expect(paneColor(nil) == nil)
     }
 

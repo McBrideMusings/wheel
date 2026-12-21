@@ -22,7 +22,7 @@ import GameController
 // ignoresSafeArea: {edges: one name or a list, as SwiftUI's Edge.Set} lets the view run under the device's safe area.
 // A name this does not map draws a visible marker, never nothing.
 
-/// The colour a modifier's colour name means.
+/// The colour a modifier's colour name means, or a CSS colour (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`) as a Canvas takes it.
 func paneColor(_ name: String?) -> Color? {
     switch name {
     case "primary": return .primary
@@ -60,7 +60,9 @@ func paneColor(_ name: String?) -> Color? {
     case "textBackground": return Color(uiColor: .systemBackground)
     case "tertiary": return Color(uiColor: .tertiaryLabel)
     #endif
-    default: return nil
+    default:
+        guard let name, let c = canvasRGBA(name) else { return nil }
+        return Color(.sRGB, red: c.0, green: c.1, blue: c.2, opacity: c.3)
     }
 }
 

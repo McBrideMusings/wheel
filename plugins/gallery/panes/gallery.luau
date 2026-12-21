@@ -496,7 +496,11 @@ local function modifiers_class(state, data)
         mrow("multilineTextAlignment", "leading, center, trailing", mod("Right-aligned across a wide frame", { multilineTextAlignment = "trailing" }, { frame = { maxWidth = "infinity", alignment = "trailing" } })),
         mrow("textSelection", "true", mod("Select this text", { textSelection = true })),
         mrow("foregroundStyle", "primary, secondary, tertiary, red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray, black, white, tint", row(colours, { justify = "start" })),
-        mrow("background", "a colour name, or separator, windowBackground, controlBackground, textBackground", mod("controlBackground", { padding = 8 }, { background = "controlBackground" })),
+        mrow("background", "a colour name, or separator, windowBackground, controlBackground, textBackground, or a CSS colour", mod("controlBackground", { padding = 8 }, { background = "controlBackground" })),
+        mrow("CSS colours", "foregroundStyle, background, tint and overlay stroke take #rgb, #rgba, #rrggbb, #rrggbbaa, rgb() and rgba() beside the names", row({
+            mod("#1c1f26", { padding = 8 }, { foregroundStyle = "rgba(255,255,255,0.6)" }, { background = "#1c1f26" }),
+            mod("stroke #ffcc00", { padding = 8 }, { overlay = { stroke = "#ffcc00", cornerRadius = 6 } }),
+        }, { justify = "start" })),
         mrow("padding", "n, [vertical, horizontal], [top, right, bottom, left], {horizontal, vertical, top, ...}", col({
             mod("padding 12", { padding = 12 }, { overlay = { stroke = "separator" } }),
             mod("[4, 16]", { padding = { 4, 16 } }, { overlay = { stroke = "separator" } }),

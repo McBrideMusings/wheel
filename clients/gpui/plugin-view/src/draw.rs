@@ -38,7 +38,7 @@ fn safe_area_edge(e: &str) -> bool {
     matches!(e, "top" | "bottom" | "leading" | "trailing" | "horizontal" | "vertical" | "all")
 }
 
-/// A colour name a modifier may give (`paneColor`, Modifiers.swift), as RGBA in the dark
+/// A colour a modifier may give: a name, or a CSS colour (`#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`), (`paneColor`, Modifiers.swift), as RGBA in the dark
 /// appearance the app draws in; None for any other name, which shows the warning marker.
 pub fn pane_color(name: &str) -> Option<u32> {
     let rgb = |c: u32| (c << 8) | 0xff;
@@ -52,7 +52,14 @@ pub fn pane_color(name: &str) -> Option<u32> {
         "separator" => 0xffffff1a,
         "windowBackground" => rgb(0x323232),
         "controlBackground" | "textBackground" => rgb(0x1e1e1e),
-        other => rgb(crate::symbols::tint(Some(other))?),
+        other => match crate::symbols::tint(Some(other)) {
+            Some(c) => rgb(c),
+            None => {
+                let [r, g, b, a] = wheel_luau::canvas::css_rgba(other)?;
+                let byte = |v: f64| (v * 255.).round() as u32;
+                (byte(r) << 24) | (byte(g) << 16) | (byte(b) << 8) | byte(a)
+            }
+        },
     })
 }
 
@@ -2130,8 +2137,11 @@ mod tests {
     fn colours_are_the_named_ones() {
         assert_eq!(pane_color("blue"), Some(0x0a84ffff));
         assert!(pane_color("controlBackground").is_some() && pane_color("brown").is_some());
-        assert_eq!(pane_color("#ff0000"), None);
+        assert_eq!(pane_color("#1c1f26"), Some(0x1c1f26ff));
+        assert_eq!(pane_color("rgba(255,255,255,0.6)"), Some(0xffffff99));
+        assert_eq!(pane_color("#ff000080"), Some(0xff000080));
         assert_eq!(pane_color("fg"), None);
+        assert_eq!(pane_color("#12"), None);
     }
 
     #[test]

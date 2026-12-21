@@ -32670,7 +32670,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "a colour name, or separator, windowBackground, controlBackground, textBackground"
+                                    "text" : "a colour name, or separator, windowBackground, controlBackground, textBackground, or a CSS colour"
                                   }
                                 ],
                                 "component" : "Column",
@@ -32760,7 +32760,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "a colour name, or separator, windowBackground, controlBackground, textBackground"
+                                "text" : "a colour name, or separator, windowBackground, controlBackground, textBackground, or a CSS colour"
                               },
                               {
                                 "component" : "Text",
@@ -32773,6 +32773,238 @@
                                   }
                                 ],
                                 "text" : "controlBackground"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "CSS colours"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "foregroundStyle, background, tint and overlay stroke take #rgb, #rgba, #rrggbb, #rrggbbaa, rgb() and rgba() beside the names"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "foregroundStyle" : "rgba(255,255,255,0.6)"
+                                          },
+                                          {
+                                            "background" : "#1c1f26"
+                                          }
+                                        ],
+                                        "text" : "#1c1f26"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "padding" : 8
+                                          },
+                                          {
+                                            "overlay" : {
+                                              "cornerRadius" : 6,
+                                              "stroke" : "#ffcc00"
+                                            }
+                                          }
+                                        ],
+                                        "text" : "stroke #ffcc00"
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "justify" : "start"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "CSS colours"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "foregroundStyle, background, tint and overlay stroke take #rgb, #rgba, #rrggbb, #rrggbbaa, rgb() and rgba() beside the names"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "padding" : 8
+                                      },
+                                      {
+                                        "foregroundStyle" : "rgba(255,255,255,0.6)"
+                                      },
+                                      {
+                                        "background" : "#1c1f26"
+                                      }
+                                    ],
+                                    "text" : "#1c1f26"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "padding" : 8
+                                      },
+                                      {
+                                        "overlay" : {
+                                          "cornerRadius" : 6,
+                                          "stroke" : "#ffcc00"
+                                        }
+                                      }
+                                    ],
+                                    "text" : "stroke #ffcc00"
+                                  }
+                                ],
+                                "component" : "Row",
+                                "justify" : "start"
                               }
                             ],
                             "component" : "Column",
