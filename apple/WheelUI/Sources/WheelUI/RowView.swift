@@ -469,7 +469,8 @@ struct AgentText: View {
         return true
     }
 
-    /// The link action the Mac's pointer handler runs for a click on one of this reply's links.
+    /// The link action a click on one of this reply's links runs: from the Mac's pointer handler, or
+    /// from the phone's `LinkTarget`.
     private func registerOpener() {
         chat.selection.linkOpeners[id] = { url in
             guard !open(url) else { return }
@@ -547,7 +548,8 @@ struct AgentText: View {
             ChatImageFull(image: image)
         }
         #if !os(macOS)
-        // No pointer to hover with: a long press on any reply opens the message menu.
+        // No pointer to hover with: a long press on a reply opens the message menu, except over a
+        // file or web link, where `LinkTarget` opens the link's.
         .contextMenu { MessageMenuItems(chat: chat, row: id) }
         #endif
     }
