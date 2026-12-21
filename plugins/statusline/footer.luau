@@ -2,7 +2,7 @@
 -- pull request), the lines changed, the papercuts logged and the login. `wheel.agent.footer` gives the agent's
 -- directory, branch, changes and login; `statusline.info` gives the GitHub address, the PR and the papercut count.
 -- The pane's address is `footer:<agent pane>/<plugin>/<pane>`. Items that do not fit give way from the end, whole.
-local CHAR_W, ICON_W, GAP, MORE_W = 6.2, 16, 12, 14
+local CHAR_W, ICON_W, GAP, MORE_W = 6.2, 16, 10, 14
 local SIZE = 12
 
 local function with_tilde(path, home)
@@ -58,8 +58,8 @@ local function items(v, info, pr_info)
 
     local cuts = info and info.papercuts or 0
     if cuts > 0 then
-        local text = cuts .. (if cuts == 1 then " papercut" else " papercuts")
-        add("papercuts", "bandage", text, "orange", ui.Row{ spacing = 0, modifiers = { { help = "Papercuts logged in this repo" } }, children = { label("bandage", text, "orange") } })
+        local text = tostring(cuts)
+        add("papercuts", "bandage", text, "orange", ui.Row{ spacing = 0, modifiers = { { help = text .. (if cuts == 1 then " papercut" else " papercuts") .. " logged in this repo" } }, children = { label("bandage", text, "orange") } })
     end
 
     if v.account ~= nil then
