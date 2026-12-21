@@ -1,0 +1,10 @@
+[plugin]
+id = "touch"
+version = "0.1.0"
+
+[[pane]]
+id = "main"
+title = "Touch"
+script = "main.luau"
+reads = []
+actions = []

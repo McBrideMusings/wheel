@@ -291,7 +291,14 @@ fn markers(n: &ViewNode) -> Vec<(String, f64, f64)> {
 /// An artifact embed's words while it has no page: "Opening <name>", or wheeld's refusal, in the
 /// footnote style `ArtifactEmbedView` draws them in.
 fn opening(text: String) -> gpui::Div {
-    div().size_full().p(px(8.)).flex().items_center().justify_center().text_center().text_size(px(10.)).text_color(rgba(SECONDARY)).child(text)
+    over(div().p(px(8.)).flex().items_center().justify_center().text_center().text_size(px(10.)).text_color(rgba(SECONDARY)).child(text))
+}
+
+/// `words` laid over the embed's frame, taking no room of their own. An embed is as wide as it is
+/// offered whatever it says: words that set its ideal width made a ViewThatFits holding it pick
+/// another child, whose embed said something else, on every frame.
+fn over(words: gpui::Div) -> gpui::Div {
+    div().size_full().relative().child(words.absolute().inset_0())
 }
 
 /// What a `component` embed naming pane `pane` shows among `leaves` (a pane holding neither a term
@@ -323,8 +330,8 @@ pub(super) fn note(text: &str) -> gpui::Div {
     if text.is_empty() {
         return div().size_full();
     }
-    div().size_full().p(px(8.)).flex().items_center().justify_center().text_center().text_size(px(12.)).text_color(rgba(SECONDARY))
-        .rounded(px(6.)).border_1().border_dashed().border_color(rgba(NOTE_BORDER)).child(text.to_owned())
+    over(div().p(px(8.)).flex().items_center().justify_center().text_center().text_size(px(12.)).text_color(rgba(SECONDARY))
+        .rounded(px(6.)).border_1().border_dashed().border_color(rgba(NOTE_BORDER)).child(text.to_owned()))
 }
 
 impl Client {
@@ -932,7 +939,7 @@ impl Client {
                 let layers: Vec<&Overlay> = host.overlays.values().filter(|o| o.drawn.get() == Some(self.frames)).collect();
                 let holes: Vec<[f64; 4]> = page.map_or(&[][..], |p| &p.2).iter().copied().chain(layers.iter().map(|o| o.bounds.get().map(f64::from))).collect();
                 // Cards cut square; a layer's cut has the corners it draws, so the picture shows in them.
-                let mut radii = vec![0.; page.map_or(0, |p| p.2.len())];
+                let mut radii = self.tray_hole_radii(page.map_or(&[][..], |p| &p.2));
                 radii.extend(layers.iter().map(|o| f64::from(o.radius.get())));
                 let clip = host.native.embeds.get(&n.id).and_then(|e| e.clip.get());
                 let placement = place_embed(bounds, body.map(|b| clipped(b, clip)), &holes, hidden, page.map_or(1., |p| p.3));

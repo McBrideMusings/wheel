@@ -4965,12 +4965,12 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     pump(&mut connection, 200, &mut layouts, window, cx).await?;
     let title = title_state(cx)?;
     draw(window, None, cx)?;
-    // Spaces mode: the session pill, a tab per space of the session, new space, More, the palette.
+    // Spaces mode: the session pill, a tab per space of the session, new space, More, Agents (the sidebar is closed), the palette, Settings.
     let order = row_ids(&title);
     let tab_ids: Vec<String> = window.update(cx, |c, _, _| c.session_spaces().iter().map(|s| format!("tab-{}", s.id)).collect())?;
     let mut want = vec!["sidebar".to_owned(), "host".to_owned()];
     want.extend(tab_ids);
-    want.extend(["new-space", "more", "palette"].map(str::to_owned));
+    want.extend(["new-space", "more", "agents", "palette", "settings"].map(str::to_owned));
     ensure!(order == want, "the Spaces row's order: {order:?}, want {want:?} ({title})");
     let shown_tab = window.update(cx, |c, _, _| c.space_id().map(|s| format!("tab-{s}")))?.unwrap_or_default();
     ensure!(chip_of(&title, &shown_tab)["active"] == true, "the shown space's tab is not marked: {}", chip_of(&title, &shown_tab));
@@ -5010,7 +5010,7 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     ensure!(text_of(&drawn, "Board 0").is_some(), "the board view's script drew nothing: {drawn}");
     let row = title_state(cx)?;
     // Not pinned, the board view shows lit in More's slot with the arrow on its corner.
-    ensure!(row_ids(&row) == ["view-board/main", "more-arrow", "palette"] && chip_of(&row, "view-board/main")["active"] == true
+    ensure!(row_ids(&row) == ["view-board/main", "more-arrow", "agents", "palette", "settings"] && chip_of(&row, "view-board/main")["active"] == true
         && chip_of(&row, "view-board/main")["frame"] == chip_of(&title, "more")["frame"], "the row in the board view: {}", row["row"]);
     // Its Map embed gets a shown native slot, as a drawn plugin pane's does.
     let map = |p: &Value| p["embeds"].as_object().into_iter().flatten().find(|(_, v)| v["component"] == "Map").map(|(_, v)| v["slot"]["hidden"].clone());
@@ -5031,7 +5031,7 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     draw(window, Some(output.join("client-mode-view-error.png")), cx)?;
     let broke = preview(cx)?;
     ensure!(broke["error"].as_str().is_some_and(|e| e.contains("board broke")) && text_of(&broke, "Board 1").is_some(), "the broken view lost its last render or its error: {broke}");
-    ensure!(row_ids(&title_state(cx)?) == ["view-board/main", "more-arrow", "palette"], "the row moved when the view broke: {}", title_state(cx)?["row"]);
+    ensure!(row_ids(&title_state(cx)?) == ["view-board/main", "more-arrow", "agents", "palette", "settings"], "the row moved when the view broke: {}", title_state(cx)?["row"]);
     // The lit button returns to Spaces and the view's script ends.
     click_chip(window, Hit::View("board/main".into()), cx).await?;
     ensure!(title_state(cx)?["mode"] == "spaces" && preview(cx)?.is_null() && row_ids(&title_state(cx)?) == order, "the lit board button did not take the view back to Spaces: {}", title_state(cx)?["mode"]);
@@ -7149,8 +7149,18 @@ async fn canvas_in_gpui(connection: &mut Connection, layouts: &mut usize, window
         gpui_input(window.into(), mouse("down", pat(px, py), false), cx)?;
         gpui_input(window.into(), mouse("move", pat(px + 40., py + 25.), true), cx)?;
         gpui_input(window.into(), mouse("up", pat(px + 40., py + 25.), false), cx)?;
-        let panned = until!("a drag of (40, 25) should pan by (40, 25)", |s: &Value| s["ox"].as_f64() == Some(40.) && s["oy"].as_f64() == Some(25.) && s["press"].is_null());
-        out["pointer"] = json!({"canvas": pid, "open": panned["open"], "pan": [panned["ox"], panned["oy"]], "reported": reported, "picture": pointer_png});
+        until!("a drag of (40, 25) should pan by (40, 25)", |s: &Value| s["ox"].as_f64() == Some(40.) && s["oy"].as_f64() == Some(25.) && s["press"].is_null());
+        // A scroll over the stage is `wheel`: it pans by its deltas.
+        let over = pat(px + 40., py + 25.);
+        gpui_input(window.into(), gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent { position: over, delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(-10.), gpui::px(-5.))), modifiers: Default::default(), touch_phase: gpui::TouchPhase::Moved }), cx)?;
+        until!("a scroll of (-10, -5) should pan to (30, 20)", |s: &Value| s["ox"].as_f64() == Some(30.) && s["oy"].as_f64() == Some(20.));
+        // A pinch of +0.5 then +0.2 over the stage is `magnify`: the scale since it began ends at 1.7, and it began once.
+        for (delta, phase) in [(0.5f32, gpui::TouchPhase::Started), (0.2, gpui::TouchPhase::Moved), (0., gpui::TouchPhase::Ended)] {
+            gpui_input(window.into(), gpui::PlatformInput::Pinch(gpui::PinchEvent { position: over, delta, modifiers: Default::default(), phase }), cx)?;
+        }
+        let near = |v: &Value, want: f64| v.as_f64().is_some_and(|v| (v - want).abs() < 1e-4);
+        let panned = until!("a pinch of +0.5 then +0.2 should scale the box to 1.7 from a base of 1", |s: &Value| near(&s["scale"], 1.7) && near(&s["base"], 1.));
+        out["pointer"] = json!({"canvas": pid, "open": panned["open"], "pan": [panned["ox"], panned["oy"]], "scale": panned["scale"], "reported": reported, "picture": pointer_png});
         eprintln!("wheel-gpui: {name}'s Canvas in GPUI: {out}");
         Ok::<Value, anyhow::Error>(out)
     }.await;

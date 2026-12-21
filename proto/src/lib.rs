@@ -2760,6 +2760,9 @@ pub enum ServerMsg {
         /// each — there is nothing else a program could compare.
         #[serde(default)]
         layout_saves: u64,
+        /// The number of the layout in `spaces` and `sessions`, as in `spaces`'s `rev`.
+        #[serde(default)]
+        layout_rev: u64,
         /// How many client messages this daemon has handled since it started, keyed
         /// `<client> <op>`: client `mac` (the Mac app), `local` (the CLI and other local
         /// connections) or `device` (a paired device: a phone, or a Mac attached remotely). A
@@ -3134,6 +3137,10 @@ pub enum ServerMsg {
         spaces: Vec<SpaceInfo>,
         #[serde(default)]
         sessions: Vec<SessionInfo>,
+        /// The layout's number: wheeld raises it on every change, so of two layouts the higher is
+        /// the newer. 0 from a wheeld that does not number them.
+        #[serde(default)]
+        rev: u64,
     },
     /// Sent to every connection after a request to show a space or a pane in it (`wheel space
     /// focus`, `wheel pane focus`, or `focus` on an op that makes one). It is a request, not a
