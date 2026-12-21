@@ -264,6 +264,12 @@ local function inputs_class()
         { "Slider", "Slider", {
             { "min 0, max 10, value 4", put("Slider", nil, { label = "Volume", value = 4, min = 0, max = 10 }) },
             { "two in a Column: dragging one moves only that one", col({ put("Slider", nil, { label = "Bass", value = 2, min = 0, max = 10 }), put("Slider", nil, { label = "Treble", value = 8, min = 0, max = 10 }) }) },
+            { "step 5 snaps the value to 0, 5, 10 ... 100; onEditingChanged = {type} is raised with editing = true when a press lands and editing = false with the value the thumb stopped at when it ends", put("Slider", nil, { value = 50, min = 0, max = 100, step = 5, onEditingChanged = { type = "slider_edit" } }) },
+            { "controlSize mini, small and regular (modifier): a smaller track and thumb; no label takes no room", col({
+                put("Slider", nil, { value = 5, min = 0, max = 10, modifiers = { { controlSize = "mini" } } }),
+                put("Slider", nil, { value = 5, min = 0, max = 10, modifiers = { { controlSize = "small" } } }),
+                put("Slider", nil, { value = 5, min = 0, max = 10, modifiers = { { controlSize = "regular" } } }),
+            }) },
         } },
         { "DateTimeInput", "DatePicker", {
             { "date", put("DateTimeInput", nil, { label = "Due", value = "2026-11-06", enableDate = true, enableTime = false }) },
@@ -497,6 +503,9 @@ local function modifiers_class(state, data)
         mrow("textSelection", "true", mod("Select this text", { textSelection = true })),
         mrow("foregroundStyle", "primary, secondary, tertiary, red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray, black, white, tint", row(colours, { justify = "start" })),
         mrow("background", "a colour name, or separator, windowBackground, controlBackground, textBackground, or a CSS colour", mod("controlBackground", { padding = 8 }, { background = "controlBackground" })),
+        mrow("overlay lineWidth", "overlay = {stroke, cornerRadius?, lineWidth?}: the stroke is lineWidth points wide (1 when absent)", mod("lineWidth 3", { padding = 8 }, { overlay = { stroke = "blue", cornerRadius = 8, lineWidth = 3 } })),
+        mrow("truncationMode", "head, middle or tail (a one-line Text cut where it stops fitting; the Mac cuts there, the iPhone follows lineLimit)", mod("A very long clip name that will not fit in this frame.mov", { lineLimit = 1 }, { truncationMode = "middle" }, { frame = { width = 160 } })),
+        mrow("tint on a primary Button", "tint colours the fill of a variant primary Button", put("Button", nil, { child = txt("Export"), action = act(), variant = "primary", modifiers = { { tint = "red" } } })),
         mrow("CSS colours", "foregroundStyle, background, tint and overlay stroke take #rgb, #rgba, #rrggbb, #rrggbbaa, rgb() and rgba() beside the names", row({
             mod("#1c1f26", { padding = 8 }, { foregroundStyle = "rgba(255,255,255,0.6)" }, { background = "#1c1f26" }),
             mod("stroke #ffcc00", { padding = 8 }, { overlay = { stroke = "#ffcc00", cornerRadius = 6 } }),

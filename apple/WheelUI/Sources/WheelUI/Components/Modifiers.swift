@@ -405,6 +405,13 @@ struct PaneModifiers: ViewModifier {
             if let f = paneFont(arg) { return AnyView(v.font(f)) }
         case "fontWeight": return AnyView(v.fontWeight(fontWeight(arg.stringValue)))
         case "monospacedDigit": if arg.boolValue != false { return AnyView(v.monospacedDigit()) } else { return v }
+        case "controlSize":
+            switch arg.stringValue {
+            case "mini": return AnyView(v.controlSize(.mini))
+            case "small": return AnyView(v.controlSize(.small))
+            case "regular": return AnyView(v.controlSize(.regular))
+            default: break
+            }
         case "tint": if let c = paneColor(arg.stringValue) { return AnyView(v.tint(c)) }
         case "foregroundStyle":
             if let c = paneColor(arg.stringValue) { return AnyView(v.foregroundStyle(c)) }
@@ -429,7 +436,7 @@ struct PaneModifiers: ViewModifier {
         case "overlay":
             if let d = arg.dictionaryValue, let c = paneColor(d["stroke"]?.stringValue) {
                 let r = d["cornerRadius"]?.numberValue ?? 0
-                return AnyView(v.overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(c)))
+                return AnyView(v.overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(c, lineWidth: max(0.5, d["lineWidth"]?.numberValue ?? 1))))
             }
         case "clipShape":
             // SwiftUI clips drawing only: the same shape bounds touches, so a clipped-off part takes none.

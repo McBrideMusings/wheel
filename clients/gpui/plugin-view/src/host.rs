@@ -3,7 +3,7 @@
 use crate::{Native, PluginClient};
 use gpui::{App, Context, prelude::*, px};
 use gpui_component::input::InputState;
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -162,6 +162,8 @@ pub struct PluginHost<N> {
     /// The pane's height, which a scene Canvas with `minHeight` and `reserve` sizes itself from.
     pub viewport: std::cell::Cell<f32>,
     /// Each Canvas's camera, pointer, replayed commands and reported size, by node id.
+    /// Each Slider a press is dragging, by node id, with the value its thumb last took.
+    pub sliding: RefCell<HashMap<String, f64>>,
     pub canvases: RefCell<HashMap<String, Rc<RefCell<crate::canvas::CanvasView>>>>,
     /// Each Terminal, AgentChat, WebView and Map embed's state, by node id (the platform's own), and the embed or
     /// DateTimeInput holding the keyboard while the pane has it.
@@ -453,6 +455,32 @@ pub trait HostActions: PluginClient {
     /// Whether a control took the click that just went up the page of plugin pane `pane`.
     fn plugin_taken_by_control(&self, pane: &str) -> bool {
         self.plugins().get(pane).is_some_and(|h| h.taken.get())
+    }
+
+    /// A press lands on Slider `id` of pane `pane` and its thumb takes `value`: the script hears `onEditingChanged` with `editing = true`.
+    fn plugin_slide_begin(&mut self, pane: &str, id: &str, value: f64, cx: &mut App) {
+        let Some(host) = self.plugins().get(pane) else { return };
+        if host.sliding.borrow_mut().insert(id.to_owned(), value).is_none() {
+            self.plugin_raise(pane, id, "onEditingChanged", &json!({"editing": true, "value": value}), cx);
+        }
+    }
+
+    /// The thumb of Slider `id` moves to `value` under a press.
+    fn plugin_slide_move(&self, pane: &str, id: &str, value: f64) {
+        if let Some(h) = self.plugins().get(pane) {
+            if let Some(v) = h.sliding.borrow_mut().get_mut(id) {
+                *v = value;
+            }
+        }
+    }
+
+    /// The press on Slider `id` ends: `onEditingChanged` with `editing = false` and the value the thumb stopped at, once per press.
+    fn plugin_slide_end(&mut self, pane: &str, id: &str, cx: &mut App) {
+        let Some(host) = self.plugins().get(pane) else { return };
+        let ended = host.sliding.borrow_mut().remove(id);
+        if let Some(value) = ended {
+            self.plugin_raise(pane, id, "onEditingChanged", &json!({"editing": false, "value": value}), cx);
+        }
     }
 
     /// Presses node `id` of previewed pane `pane` as its button would.
