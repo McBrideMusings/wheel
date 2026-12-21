@@ -2977,7 +2977,10 @@ impl Client {
         let body = match (page, placed) {
             (Some((w, h)), _) => self.draw_page(pane, w, h, window, cx),
             (None, Some(p)) => {
+                // The bodies it makes (its status line's page) are its own, kept while it replays; else the next replay drops them.
+                self.bodies.drawing(pane);
                 let (body, composer_h) = self.agent_body(&p, window, cx);
+                self.bodies.drew();
                 self.bodies.composer_h.insert(pane.to_owned(), composer_h);
                 body
             }
