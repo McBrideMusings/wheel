@@ -439,6 +439,10 @@ local function nav_class()
                     { key = "cut", title = "Cut", systemImage = "scissors", child = txt("Cut pane, held by selection") },
                 } }) },
         } },
+        { "LazyVGrid", "LazyVGrid", {
+            { "columns = {{adaptive = {minimum = 100}}}: as many equal columns of at least 100 as the width holds, wrapped (four to a row at 460 pt wide, two at 250)", put("LazyVGrid", { txt("1"), txt("2"), txt("3"), txt("4"), txt("5"), txt("6"), txt("7"), txt("8"), txt("9"), txt("10") }, { spacing = 8, columns = { { adaptive = { minimum = 100 } } } }) },
+            { "three flexible entries always draw three equal columns", put("LazyVGrid", { txt("a"), txt("b"), txt("c"), txt("d") }, { spacing = 8, columns = { { flexible = {} }, { flexible = {} }, { flexible = {} } } }) },
+        } },
         { "Modal", "sheet", {
             { "button opens content in a sheet with a title bar and Done (`title`); the sheet is as large as its content, here padding 20 and frame minWidth 380, minHeight 420, and is the container of a view with containerRelativeFrame inside it, which takes its share of the sheet's width (the half-width bar)",
                 put("Modal", nil, {

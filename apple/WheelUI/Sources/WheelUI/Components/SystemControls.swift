@@ -133,6 +133,32 @@ struct PaneGridView: View {
     }
 }
 
+// MARK: LazyVGrid(columns:spacing:) { children } — `columns`: a list of {adaptive = {minimum, maximum?}}, {flexible = {minimum?, maximum?}} or {fixed = n}.
+struct PaneLazyVGridView: View {
+    let node: ViewNode
+    let tree: ViewTree
+    var body: some View {
+        let spacing = node.number("spacing").map { CGFloat($0) }
+        LazyVGrid(columns: items(spacing), spacing: spacing) { kids(node, tree) }
+    }
+
+    private func items(_ spacing: CGFloat?) -> [GridItem] {
+        let entries = (node.props["columns"]?.arrayValue ?? []).compactMap { $0.dictionaryValue }
+        let made: [GridItem] = entries.compactMap { e in
+            if let a = e["adaptive"]?.dictionaryValue, let min = a["minimum"]?.numberValue {
+                return GridItem(.adaptive(minimum: CGFloat(min), maximum: a["maximum"]?.numberValue.map { CGFloat($0) } ?? .infinity), spacing: spacing)
+            }
+            if let f = e["fixed"]?.numberValue { return GridItem(.fixed(CGFloat(f)), spacing: spacing) }
+            if let f = e["flexible"] {
+                let d = f.dictionaryValue ?? [:]
+                return GridItem(.flexible(minimum: CGFloat(d["minimum"]?.numberValue ?? 10), maximum: d["maximum"]?.numberValue.map { CGFloat($0) } ?? .infinity), spacing: spacing)
+            }
+            return nil
+        }
+        return made.isEmpty ? [GridItem(.flexible())] : made
+    }
+}
+
 /// The alignment a name asks for, the same for `frame`, Grid and ZStack; `leading` when absent or unknown.
 func paneAlignment(_ name: String?) -> Alignment {
     switch name {

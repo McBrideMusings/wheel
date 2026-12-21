@@ -19,7 +19,7 @@ const HIGHLIGHT: u32 = 0xffffff29;
 /// (`plugins/gallery/panes/gallery.luau`) shows each one; the test below holds the two together.
 pub const COMPONENTS: &[&str] = &[
     "AgentChat", "Alert", "AudioPlayer", "Button", "Canvas", "Card", "Chart", "CheckBox", "ChoicePicker", "ColorPicker", "Column",
-    "ConfirmationDialog", "DateTimeInput", "Divider", "Form", "Gauge", "Grid", "GridRow", "HSplitView", "Icon", "Image", "LabeledContent",
+    "ConfirmationDialog", "DateTimeInput", "Divider", "Form", "Gauge", "Grid", "GridRow", "HSplitView", "Icon", "Image", "LabeledContent", "LazyVGrid",
     "Link", "List", "Map", "Menu", "Modal", "NavigationSplitView", "NavigationStack", "PasteButton", "Popover", "ProgressView", "Row",
     "Section", "ShareLink", "Slider", "Spacer", "Stepper", "Table", "Tabs", "Terminal", "Text", "TextField", "Toolbar", "Unsupported", "VSplitView",
     "Video", "VideoStream", "ViewThatFits", "WebView", "ZStack",

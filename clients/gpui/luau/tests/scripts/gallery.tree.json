@@ -22706,6 +22706,575 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : "LazyVGrid"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "LazyVGrid"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "columns = {{adaptive = {minimum = 100}}}: as many equal columns of at least 100 as the width holds, wrapped (four to a row at 460 pt wide, two at 250)"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "1"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "2"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "3"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "4"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "5"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "6"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "7"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "8"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "9"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "10"
+                                      }
+                                    ],
+                                    "columns" : [
+                                      {
+                                        "adaptive" : {
+                                          "minimum" : 100
+                                        }
+                                      }
+                                    ],
+                                    "component" : "LazyVGrid",
+                                    "spacing" : 8
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "LazyVGrid"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "LazyVGrid"
+                                  }
+                                ],
+                                "component" : "Row",
+                                "justify" : "start"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "columns = {{adaptive = {minimum = 100}}}: as many equal columns of at least 100 as the width holds, wrapped (four to a row at 460 pt wide, two at 250)"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "text" : "1"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "2"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "3"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "4"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "5"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "6"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "7"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "8"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "9"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "10"
+                                  }
+                                ],
+                                "columns" : [
+                                  {
+                                    "adaptive" : {
+                                      "minimum" : 100
+                                    }
+                                  }
+                                ],
+                                "component" : "LazyVGrid",
+                                "spacing" : 8
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "three flexible entries always draw three equal columns"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "a"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "b"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "c"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "text" : "d"
+                                      }
+                                    ],
+                                    "columns" : [
+                                      {
+                                        "flexible" : [
+
+                                        ]
+                                      },
+                                      {
+                                        "flexible" : [
+
+                                        ]
+                                      },
+                                      {
+                                        "flexible" : [
+
+                                        ]
+                                      }
+                                    ],
+                                    "component" : "LazyVGrid",
+                                    "spacing" : 8
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "three flexible entries always draw three equal columns"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "text" : "a"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "b"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "c"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "text" : "d"
+                                  }
+                                ],
+                                "columns" : [
+                                  {
+                                    "flexible" : [
+
+                                    ]
+                                  },
+                                  {
+                                    "flexible" : [
+
+                                    ]
+                                  },
+                                  {
+                                    "flexible" : [
+
+                                    ]
+                                  }
+                                ],
+                                "component" : "LazyVGrid",
+                                "spacing" : 8
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "Modal"
                                   }
                                 ],

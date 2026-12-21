@@ -259,6 +259,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 r.into_any_element()
             }
             "Grid" => self.grid(n, inner, cx),
+            "LazyVGrid" => self.lazy_grid(n, inner, outer, cx),
             // A GridRow outside a Grid lays its parts out in a row, as SwiftUI's does.
             "GridRow" => div().flex().flex_row().items_center().gap(px(8.)).children(self.kids(n.parts()).into_iter().map(|k| self.node(k, row(inner), cx))).into_any_element(),
             "ZStack" => {
@@ -622,6 +623,21 @@ impl<C: PluginClient> Draw<'_, C> {
             }
         }
         g.into_any_element()
+    }
+
+    /// LazyVGrid as SwiftUI's: the children in equal columns, wrapped. An `adaptive` first entry fits as many columns of at
+    /// least its `minimum` as the width holds (the width this grid last drew at, else the page's); otherwise one column per entry.
+    fn lazy_grid(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
+        let spacing = n.number("spacing").unwrap_or(8.);
+        let entries = n.props.get("columns").and_then(Json::as_array).cloned().unwrap_or_default();
+        let grid_id = format!("{}#grid", n.id);
+        let avail = self.controls.borrow().iter().rev().find(|c| c.agent == self.pane && c.id == grid_id).map(|c| f64::from(f32::from(c.bounds.size.width))).filter(|w| *w > 0.).unwrap_or(f64::from(self.width));
+        let cols = lazy_columns(&entries, avail, spacing);
+        let mut g = greedy(div().relative().grid().grid_cols(cols).gap(px(spacing as f32)), outer);
+        for k in self.kids(n.parts()) {
+            g = g.child(div().min_w_0().child(self.node(k, Env { in_row: false, ..inner }, cx)));
+        }
+        g.child(recorded(self.pane, &grid_id, self.controls)).into_any_element()
     }
 
     // MARK: Popover
@@ -1189,6 +1205,16 @@ impl Render for ColGhost {
     }
 }
 
+/// How many columns a LazyVGrid's `columns` make in `avail` points: as many as an `adaptive` entry's `minimum` fits with `spacing`
+/// between, else one per entry (at least one).
+fn lazy_columns(entries: &[Json], avail: f64, spacing: f64) -> u16 {
+    let adaptive = entries.first().and_then(|e| e.get("adaptive")).and_then(|a| a.get("minimum")).and_then(Json::as_f64).filter(|m| *m > 0.);
+    match adaptive {
+        Some(min) => (((avail + spacing) / (min + spacing)).floor() as u16).max(1),
+        None => (entries.len() as u16).max(1),
+    }
+}
+
 /// A slider's value at `raw`: the nearest `lo` plus a whole number of `step`s, never past `hi`.
 fn snap(raw: f64, lo: f64, hi: f64, step: Option<f64>) -> f64 {
     step.map_or(raw, |s| (lo + ((raw - lo) / s).round() * s).min(hi))
@@ -1397,7 +1423,18 @@ mod tests {
 
 #[cfg(test)]
 mod slider_tests {
-    use super::snap;
+    use super::{lazy_columns, snap};
+
+    #[test]
+    fn a_lazy_grid_fits_adaptive_columns_to_the_width() {
+        let adaptive = [serde_json::json!({"adaptive": {"minimum": 100}})];
+        assert_eq!(lazy_columns(&adaptive, 460., 8.), 4);
+        assert_eq!(lazy_columns(&adaptive, 250., 8.), 2);
+        assert_eq!(lazy_columns(&adaptive, 50., 8.), 1);
+        let flexible = [serde_json::json!({"flexible": {}}), serde_json::json!({"flexible": {}}), serde_json::json!({"flexible": {}})];
+        assert_eq!(lazy_columns(&flexible, 250., 8.), 3);
+        assert_eq!(lazy_columns(&flexible, 4000., 8.), 3);
+    }
 
     #[test]
     fn a_step_snaps_to_whole_steps_from_the_minimum() {
