@@ -338,7 +338,7 @@ impl Record {
                 reason: self.msg.clone().or_else(|| self.kind.map(str::to_owned)),
             },
             State::Error => PaneStatus::Stopped { reason: self.msg.clone() },
-            State::Working => PaneStatus::Working { progress: self.progress, note: None },
+            State::Working => PaneStatus::Working { progress: self.progress, note: None, phase: None },
             State::Done => PaneStatus::Done,
             State::Idle => PaneStatus::Idle,
         }
@@ -616,7 +616,7 @@ mod tests {
         );
         // Each report replaces its record whole.
         r.apply(parse("state=done:id=eu").unwrap(), Some(10));
-        assert_eq!(r.status(), Some(PaneStatus::Working { progress: None, note: None }));
+        assert_eq!(r.status(), Some(PaneStatus::Working { progress: None, note: None, phase: None }));
         // The program ends: working goes, done stays until seen.
         assert_eq!(r.end_programs(|owner| owner == Some(10)), 1);
         assert_eq!(r.status(), Some(PaneStatus::Done));
@@ -647,9 +647,9 @@ mod tests {
     fn progress_maps_until_a_report_and_again_after_reset() {
         let mut r = Records::default();
         assert!(r.progress(1, Some(40), None));
-        assert_eq!(r.status(), Some(PaneStatus::Working { progress: Some(40), note: None }));
+        assert_eq!(r.status(), Some(PaneStatus::Working { progress: Some(40), note: None, phase: None }));
         assert!(r.progress(3, None, None));
-        assert_eq!(r.status(), Some(PaneStatus::Working { progress: None, note: None }));
+        assert_eq!(r.status(), Some(PaneStatus::Working { progress: None, note: None, phase: None }));
         assert!(r.progress(0, None, None));
         assert_eq!(r.status(), None);
         r.apply(parse(&format!("state=blocked:kind=question:msg={}", b64("Name?"))).unwrap(), None);

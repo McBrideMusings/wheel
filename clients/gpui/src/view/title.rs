@@ -68,6 +68,8 @@ pub struct MenuRow {
     pub mark: Option<wheel_chat::CardMark>,
     /// An agent card's last message, under its subtitle.
     pub note: Option<String>,
+    /// The kind of work `note` says the agent is doing right now; none when it is its own reply.
+    pub note_phase: Option<wheel_gpui_core::running::Phase>,
 }
 
 /// The agents' popover: its width, a heading's height, a card's, a card's with a last message, and
@@ -89,7 +91,7 @@ const AGENT_GROUP_GAP: f32 = 18.0;
 /// agent whose `icon` is the harness it runs and `detail` its space and machine. `note` is what a
 /// working agent is doing, as its wheeld's status says.
 pub fn agent_rows(list: &[wheel_gpui_core::agent_list::ServerAgent], groups: &[crate::directory::Group]) -> Vec<MenuRow> {
-    let row = |id: String, title: String| MenuRow { note: None, mark: None, id, title, enabled: false, checked: false, divided: false, heading: None, icon: None, detail: None };
+    let row = |id: String, title: String| MenuRow { note: None, note_phase: None, mark: None, id, title, enabled: false, checked: false, divided: false, heading: None, icon: None, detail: None };
     if list.is_empty() {
         return vec![row("no-agents".into(), "No agents".into())];
     }
@@ -110,7 +112,8 @@ pub fn agent_rows(list: &[wheel_gpui_core::agent_list::ServerAgent], groups: &[c
                 icon: Some(a.row.harness.clone()),
                 detail: Some(card.subtitle),
                 mark: Some(wheel_chat::card_mark(wheel_chat::CardState::ALL[a.row.rank()])),
-                note: a.row.note(),
+                note: a.row.note().map(|(words, _)| words),
+                note_phase: a.row.note().and_then(|(_, phase)| phase),
                 ..row(card.id, card.title)
             })
         });
@@ -131,7 +134,7 @@ pub struct Shown<'a> {
 /// sessions (`session:<server>:<id>`, disabled while it is down), a New Session row per server,
 /// Rename and Close for the session shown, then Add Remote Host….
 pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<MenuRow> {
-    let row = |id: String, title: String, enabled: bool, checked: bool, divided: bool| MenuRow { note: None, mark: None, id, title, enabled, checked, divided, heading: None, icon: None, detail: None };
+    let row = |id: String, title: String, enabled: bool, checked: bool, divided: bool| MenuRow { note: None, note_phase: None, mark: None, id, title, enabled, checked, divided, heading: None, icon: None, detail: None };
     let mut rows = vec![];
     if groups.len() <= 1 {
         rows.extend(shown.sessions.iter().map(|s| row(format!("session:{}", s.id), s.name.clone(), true, Some(s.id.as_str()) == shown.session, false)));
@@ -140,7 +143,7 @@ pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<Me
         for g in groups {
             let own = g.key == shown.server;
             let up = if own { shown.up } else { g.up };
-            rows.push(MenuRow { note: None, mark: None, id: format!("server:{}", g.key), title: g.name.clone(), enabled: false, checked: false, divided: !rows.is_empty(), heading: Some((g.icon().to_owned(), g.color.clone().filter(|_| up))), icon: None, detail: None });
+            rows.push(MenuRow { note: None, note_phase: None, mark: None, id: format!("server:{}", g.key), title: g.name.clone(), enabled: false, checked: false, divided: !rows.is_empty(), heading: Some((g.icon().to_owned(), g.color.clone().filter(|_| up))), icon: None, detail: None });
             let sessions: Vec<(String, String)> = if own { shown.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect() } else { g.sessions.clone() };
             rows.extend(sessions.into_iter().map(|(id, name)| row(format!("session:{}:{id}", g.key), name, up, own && Some(id.as_str()) == shown.session, false)));
         }
@@ -366,8 +369,8 @@ impl Client {
             TitleMenu::Switcher => vec![],
             TitleMenu::Session => session_rows(&crate::directory::groups(), &Shown { server: self.server(), session: self.session_id.as_deref(), up: self.link == Link::Up, sessions: &self.sessions }),
             TitleMenu::Title => vec![
-                MenuRow { note: None, mark: None, id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None, icon: None, detail: None },
-                MenuRow { note: None, mark: None, id: "rename-window".into(), title: "Rename Window…".into(), enabled: true, checked: false, divided: false, heading: None, icon: None, detail: None },
+                MenuRow { note: None, note_phase: None, mark: None, id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None, icon: None, detail: None },
+                MenuRow { note: None, note_phase: None, mark: None, id: "rename-window".into(), title: "Rename Window…".into(), enabled: true, checked: false, divided: false, heading: None, icon: None, detail: None },
             ],
             TitleMenu::Agents => agent_rows(&crate::directory::agents(), &crate::directory::groups()),
             // Spaces first, every view after, the pinned ones marked.
@@ -375,7 +378,7 @@ impl Client {
                 let pinned = self.pinned_modes();
                 self.modes_offered().into_iter().map(|(id, title, icon)| {
                     let detail = if id == "spaces" { Some("default".to_owned()) } else { pinned.contains(&id).then(|| "pinned".to_owned()) };
-                    MenuRow { note: None, mark: None, checked: self.win.mode == id, divided: false, id: format!("mode:{id}"), title, enabled: true, heading: None, icon: Some(icon), detail }
+                    MenuRow { note: None, note_phase: None, mark: None, checked: self.win.mode == id, divided: false, id: format!("mode:{id}"), title, enabled: true, heading: None, icon: Some(icon), detail }
                 }).collect()
             }
         }
@@ -779,6 +782,10 @@ impl Client {
         let content = rows.last().map_or(0., |(_, r)| r.y + r.h - frame.y) + 4.;
         let mut inner = div().relative().w_full().h(px(content));
         let here = self.server().to_owned();
+        // A pill that says what the agent does right now shimmers, and any pill fades in when its words change; both ask for frames.
+        let mut animating = false;
+        let mut fades = self.note_fades.borrow_mut();
+        fades.retain(|id, _| rows.iter().any(|(row, _)| &row.id == id));
         for ((row, r), at_y) in rows.into_iter().zip(placed) {
             let at = div().absolute().left(px(r.x - frame.x)).top(px(at_y.y)).w(px(r.w)).h(px(r.h)).opacity(at_y.alpha);
             let Some(harness) = row.icon.clone() else {
@@ -813,15 +820,27 @@ impl Client {
                         .children(row.detail.clone().map(|d| text(11.5, DIM, d))))
                     .children(mark))
                 // The pill is as wide as its message, up to the card's edge.
-                .children(row.note.clone().map(|note| div().w_full().pl(px(30.)).mt(px(4.)).flex()
-                    .child(div().min_w(px(0.)).h(px(20.)).px(px(8.)).rounded_full().bg(rgb(racks::SURFACE_SELECTED))
-                        .whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(11.5)).line_height(px(20.)).text_color(rgb(DIM)).child(note))))
+                .children(row.note.clone().map(|note| {
+                    let (since, _) = fades.entry(row.id.clone()).and_modify(|(since, shown)| if *shown != note { *since = now; shown.clone_from(&note) }).or_insert((now - total, note.clone())).clone();
+                    let fade = crate::motion::progress(now.saturating_duration_since(since).as_secs_f32(), total.as_secs_f32());
+                    animating |= fade < 1. || row.note_phase.is_some();
+                    let words: String = if note.chars().count() > 38 { note.chars().take(37).chain(std::iter::once('…')).collect() } else { note.clone() };
+                    let pill = div().min_w(px(0.)).h(px(20.)).px(px(8.)).rounded_full().bg(rgb(racks::SURFACE_SELECTED)).opacity(fade)
+                        .whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(11.5)).line_height(px(20.)).text_color(rgb(DIM));
+                    let pill = match row.note_phase {
+                        Some(phase) => pill.child(wheel_views::status::shimmer_words(&words, wheel_views::status::mix(racks::TEXT_SECONDARY, phase.tint(), 0.55), wheel_gpui_core::transcript::now_secs())),
+                        None => pill.child(note),
+                    };
+                    div().w_full().pl(px(30.)).mt(px(4.)).flex().child(pill)
+                }))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     this.run_title_menu(&id);
                     cx.stop_propagation();
                     cx.notify();
                 }))));
         }
+        drop(fades);
+        self.agents_moving.set(moving || animating);
         div().absolute().left(px(frame.x)).top(px(frame.y - (1. - open) * OPEN_RISE)).w(px(frame.w)).h(px(frame.h)).opacity(open).rounded(px(12.)).bg(rgb(CARD_BG)).border_1().border_color(rgb(LINE)).shadow_lg().overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(div().id("agents-popover").size_full().overflow_y_scroll().on_scroll_wheel(cx.listener(|_, _, _, cx| cx.stop_propagation())).child(inner))
@@ -1143,7 +1162,7 @@ impl Client {
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
             "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "marks": c.marks.iter().map(|t| t.name()).collect::<Vec<_>>(), "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
             "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Agents => "agents", TitleMenu::Switcher => "switcher" },
-                "moving": self.agents_moving.get(), "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"note": r.note, "id": r.id, "title": r.title, "icon": r.icon, "detail": r.detail, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "card_mark": r.mark.map(|m| format!("{m:?}")), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
+                "moving": self.agents_moving.get(), "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"note": r.note, "note_phase": r.note_phase.map(|p| format!("{p:?}")), "id": r.id, "title": r.title, "icon": r.icon, "detail": r.detail, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "card_mark": r.mark.map(|m| format!("{m:?}")), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
             "mode": self.win.mode,
             "pinned": self.win.pinned,
             "place": crate::windows::with(|r| r.places.get(&self.window_id).cloned()),

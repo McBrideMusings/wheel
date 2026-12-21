@@ -4651,6 +4651,11 @@ pub enum PaneStatus {
         /// pane's.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        /// The kind of work `note` names while it says what the agent is doing right now:
+        /// `model`, `thinking`, `writing`, or a call's `run`, `look`, `edit`, `net` or `agent`.
+        /// None when `note` is the agent's own reply.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<String>,
     },
     /// A turn ended after the last time any client showed the pane; showing it makes it `idle`.
     Done,
@@ -6431,18 +6436,18 @@ mod tests {
     fn a_space_takes_the_highest_status_and_adds_up_what_waits() {
         use PaneStatus::*;
         let status = PaneStatus::of_space([
-            Working { progress: None, note: None },
+            Working { progress: None, note: None, phase: None },
             NeedsYou {
                 waiting: 2,
                 reason: None,
             },
-            Working { progress: None, note: None },
+            Working { progress: None, note: None, phase: None },
             Idle,
             NeedsYou {
                 waiting: 1,
                 reason: Some("Bash: make".into()),
             },
-            Working { progress: None, note: None },
+            Working { progress: None, note: None, phase: None },
         ]);
         assert_eq!(
             status,
@@ -6452,7 +6457,7 @@ mod tests {
             })
         );
         assert_eq!(
-            PaneStatus::of_space([Idle, Working { progress: None, note: None }, Stopped { reason: Some("exit 1".into()) }, Stopped { reason: None }]),
+            PaneStatus::of_space([Idle, Working { progress: None, note: None, phase: None }, Stopped { reason: Some("exit 1".into()) }, Stopped { reason: None }]),
             Some(Stopped { reason: Some("exit 1".into()) })
         );
         assert_eq!(
@@ -6470,12 +6475,12 @@ mod tests {
         assert_eq!(serde_json::from_value::<Before>(serde_json::json!({"kind": "stopped", "reason": "exit 1"})).unwrap(), Before::Stopped);
         // And one built before `progress` reads a working pane with progress as plain `working`.
         assert_eq!(serde_json::from_value::<Before>(serde_json::json!({"kind": "working", "progress": 40})).unwrap(), Before::Working);
-        assert_eq!(serde_json::to_value(Working { progress: None, note: None }).unwrap(), serde_json::json!({"kind": "working"}));
+        assert_eq!(serde_json::to_value(Working { progress: None, note: None, phase: None }).unwrap(), serde_json::json!({"kind": "working"}));
         assert_eq!(
-            PaneStatus::of_space([Working { progress: Some(40), note: None }, Working { progress: Some(90), note: None }]),
-            Some(Working { progress: Some(40), note: None })
+            PaneStatus::of_space([Working { progress: Some(40), note: None, phase: None }, Working { progress: Some(90), note: None, phase: None }]),
+            Some(Working { progress: Some(40), note: None, phase: None })
         );
-        assert_eq!(PaneStatus::of_space([Idle, Working { progress: None, note: None }]), Some(Working { progress: None, note: None }));
+        assert_eq!(PaneStatus::of_space([Idle, Working { progress: None, note: None, phase: None }]), Some(Working { progress: None, note: None, phase: None }));
         assert_eq!(PaneStatus::of_space([]), None);
         assert_eq!(
             serde_json::to_value(NeedsYou {

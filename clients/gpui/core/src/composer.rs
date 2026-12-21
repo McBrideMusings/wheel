@@ -21,11 +21,17 @@ pub fn prefix(harness: &str) -> Option<char> {
     }
 }
 
-/// The query when `draft` is a command being typed: it starts with `prefix` and the rest holds no
-/// whitespace yet. None once the name is finished or the draft is something else.
+/// Where the command being typed starts in `draft`: the last `prefix` that opens the draft or
+/// follows whitespace, when no whitespace comes after it. None once the name is finished or the
+/// draft ends in no such word.
+fn command_start(draft: &str, prefix: char) -> Option<usize> {
+    let word = draft.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+    draft[word..].starts_with(prefix).then_some(word)
+}
+
+/// The query when `draft` ends in a command being typed (see `command_start`).
 pub fn query(draft: &str, prefix: char) -> Option<&str> {
-    let rest = draft.strip_prefix(prefix)?;
-    (!rest.chars().any(char::is_whitespace)).then_some(rest)
+    command_start(draft, prefix).map(|at| &draft[at + prefix.len_utf8()..])
 }
 
 /// The commands the list offers for `harness`. Claude's are the ones its session says it accepts
@@ -143,9 +149,11 @@ impl Picker {
     }
 }
 
-/// The draft a command picked from the list leaves: the prefix, the name and a space.
-pub fn accepted(prefix: char, command: &Command) -> String {
-    format!("{prefix}{} ", command.name)
+/// The draft a command picked from the list leaves: the typed command word replaced by the
+/// prefix, the name and a space, the text before it kept.
+pub fn accepted(draft: &str, prefix: char, command: &Command) -> String {
+    let at = command_start(draft, prefix).unwrap_or(draft.len());
+    format!("{}{prefix}{} ", &draft[..at], command.name)
 }
 
 /// The message Esc or Up in an empty composer takes back: the running turn's while it has said
@@ -672,6 +680,10 @@ mod tests {
         assert_eq!(query("/co", '/'), Some("co"));
         assert_eq!(query("/compact now", '/'), None);
         assert_eq!(query("hello", '/'), None);
+        assert_eq!(query("run the /co", '/'), Some("co"));
+        assert_eq!(query("run\n/", '/'), Some(""));
+        assert_eq!(query("run the /compact ", '/'), None);
+        assert_eq!(query("a/b", '/'), None, "a slash inside a word opens nothing");
         assert_eq!(prefix("claude"), Some('/'));
         assert_eq!(prefix("codex"), Some('$'));
         assert_eq!(prefix("pi"), None);
@@ -717,7 +729,8 @@ mod tests {
         assert!(p.matches("/c", Some('/'), &list).is_empty());
         assert_eq!(p.matches("/co", Some('/'), &list).len(), 1, "a changed draft opens the list again");
         assert!(p.matches("/", None, &list).is_empty(), "a harness with no prefix opens no list");
-        assert_eq!(accepted('/', &list[1]), "/compact ");
+        assert_eq!(accepted("/co", '/', &list[1]), "/compact ");
+        assert_eq!(accepted("run the /co", '/', &list[1]), "run the /compact ");
     }
 
     #[test]
