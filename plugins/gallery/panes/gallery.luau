@@ -433,6 +433,11 @@ local function nav_class()
                 { title = "Two", child = txt("Second pane") },
                 { title = "Three", child = txt("Third pane") },
             } }) },
+            { "systemImage per tab shows the icon beside the title; selection = a tab's key (its title when it has no key) and on_change = {type} make the choice the script's: pressing a tab raises on_change with value = that key and the tab shown is the one selection names",
+                put("Tabs", nil, { selection = "cut", on_change = { type = "tab" }, tabs = {
+                    { key = "media", title = "Media", systemImage = "film", child = txt("Media pane") },
+                    { key = "cut", title = "Cut", systemImage = "scissors", child = txt("Cut pane, held by selection") },
+                } }) },
         } },
         { "Modal", "sheet", {
             { "button opens content in a sheet with a title bar and Done (`title`); the sheet is as large as its content, here padding 20 and frame minWidth 380, minHeight 420, and is the container of a view with containerRelativeFrame inside it, which takes its share of the sheet's width (the half-width bar)",

@@ -1,5 +1,6 @@
 import AVKit
 import SwiftUI
+import WheelKit
 
 // The 18 basic components, drawn as SwiftUI draws them. Each view draws one `ViewNode` and observes only that
 // node. A control that holds a value shows the node's `value` and writes through `ViewTree.change`; one that raises an action
@@ -294,11 +295,32 @@ struct PaneList: View {
 struct PaneTabs: View {
     let node: ViewNode
     let tree: ViewTree
+    @State private var held = 0
+
+    private var tabs: [[String: JSONValue]] { (node.props["tabs"]?.arrayValue ?? []).map { $0.dictionaryValue ?? [:] } }
+    private func key(_ i: Int) -> String { tabs[i]["key"]?.stringValue ?? tabs[i]["title"]?.stringValue ?? "\(i)" }
+    /// The tab's content: its own `child`, else the node at the same place among the parts.
+    private func content(_ i: Int) -> ViewNode? { node.embedded["tabs.\(i).child"] ?? (i < node.parts.count ? node.parts[i] : nil) }
+
     var body: some View {
-        let titles = (node.props["tabs"]?.arrayValue ?? []).compactMap { $0.dictionaryValue?["title"]?.stringValue }
-        TabView {
-            ForEach(Array(node.parts.enumerated()), id: \.element.id) { i, k in
-                PaneNodeView(node: k, tree: tree).tabItem { Text(i < titles.count ? titles[i] : "") }
+        let chosen = Binding<Int>(
+            get: {
+                guard let sel = node.props["selection"]?.stringValue else { return held }
+                return tabs.indices.first { key($0) == sel } ?? 0
+            },
+            set: { i in
+                held = i
+                guard tabs.indices.contains(i) else { return }
+                tree.raise(node, "on_change", ["value": .string(key(i))])
+            })
+        TabView(selection: chosen) {
+            ForEach(tabs.indices, id: \.self) { i in
+                Group { if let c = content(i) { PaneNodeView(node: c, tree: tree) } }
+                    .tabItem {
+                        if let image = tabs[i]["systemImage"]?.stringValue { Label(tabs[i]["title"]?.stringValue ?? "", systemImage: image) }
+                        else { Text(tabs[i]["title"]?.stringValue ?? "") }
+                    }
+                    .tag(i)
             }
         }
     }

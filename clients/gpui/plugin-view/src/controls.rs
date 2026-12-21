@@ -933,14 +933,27 @@ impl<C: PluginClient> Draw<'_, C> {
 
     fn tabs(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let titles: Vec<String> = n.props.get("tabs").and_then(Json::as_array).into_iter().flatten().map(|t| t.get("title").map(json_text).unwrap_or_default()).collect();
-        let at = self.host.tabs.get(&n.id).copied().unwrap_or(0).min(titles.len().saturating_sub(1));
+        let tab_key = |i: usize| -> String {
+            n.props.get("tabs").and_then(|t| t.get(i)).and_then(|t| t.get("key").or_else(|| t.get("title"))).map(json_text).unwrap_or_default()
+        };
+        let icons: Vec<Option<String>> = n.props.get("tabs").and_then(Json::as_array).into_iter().flatten().map(|t| t.get("systemImage").and_then(Json::as_str).map(str::to_owned)).collect();
+        // A `selection` makes the choice the script's; without it the host holds it.
+        let selection = n.string("selection").map(str::to_owned);
+        let at = match &selection {
+            Some(sel) => (0..titles.len()).find(|i| tab_key(*i) == *sel).unwrap_or(0),
+            None => self.host.tabs.get(&n.id).copied().unwrap_or(0).min(titles.len().saturating_sub(1)),
+        };
         let mut bar = div().flex().flex_row().p(px(2.)).rounded(px(6.)).bg(rgba(0xffffff14));
         for (i, t) in titles.iter().enumerate() {
-            let (pane, id) = (self.pane.to_owned(), n.id.clone());
-            bar = bar.child(div().id(el_id(self.pane, &n.id, &format!("tab{i}"))).px(px(10.)).py(px(2.)).rounded(px(5.)).when(i == at, |d| d.bg(rgba(0xffffff33))).cursor_pointer().child(Self::label(t.clone()))
+            let (pane, id, picked, scripted) = (self.pane.to_owned(), n.id.clone(), tab_key(i), selection.is_some());
+            let icon = icons.get(i).cloned().flatten().and_then(|name| self.symbol(&name, 12., inner.color >> 8));
+            let label = div().flex().flex_row().items_center().gap(px(4.)).children(icon).child(Self::label(t.clone()));
+            bar = bar.child(div().id(el_id(self.pane, &n.id, &format!("tab{i}"))).px(px(10.)).py(px(2.)).rounded(px(5.)).when(i == at, |d| d.bg(rgba(0xffffff33))).cursor_pointer().child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.plugin_taken(&pane);
-                    if let Some(h) = this.plugins_mut().get_mut(&pane) {
+                    if scripted {
+                        this.plugin_raise(&pane, &id, "on_change", &json!({"value": picked}), cx);
+                    } else if let Some(h) = this.plugins_mut().get_mut(&pane) {
                         h.tabs.insert(id.clone(), i);
                     }
                     cx.notify();
