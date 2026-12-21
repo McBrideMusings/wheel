@@ -1560,7 +1560,7 @@ impl Client {
         let over_new = self.pane_is_over_new_space();
         let groups = crate::directory::groups();
         let mut bar = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(racks::WINDOW_BG))
-            .border_r_1().border_color(rgb(racks::LINE_SEPARATOR)).overflow_hidden()
+            .overflow_hidden()
             .when(over_new, |d| d.border_2().border_color(rgb(ACCENT)));
         // A square control at `rect`, its face centred.
         let at = |rect: Rect, id: &'static str, tip: &'static str| div().id(id).tooltip(crate::tooltip::tip(tip)).absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h))
