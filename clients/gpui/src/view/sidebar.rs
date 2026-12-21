@@ -1601,7 +1601,7 @@ impl Client {
         let dragged = self.space_drag.as_ref().map(|d| d.space.clone());
         let over_new = self.pane_is_over_new_space();
         let groups = crate::directory::groups();
-        let mut bar = div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(racks::WINDOW_BG))
+        let mut bar = div().relative().size_full().bg(rgb(racks::WINDOW_BG))
             .overflow_hidden();
         // A square control at `rect`, its face centred.
         let at = |rect: Rect, id: &'static str, tip: &'static str| div().id(id).tooltip(crate::tooltip::tip(tip)).absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h))
