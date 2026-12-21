@@ -132,8 +132,38 @@ pub fn list_rect(chip: Rect, edge: Dir, rows: usize, area: Rect) -> Rect {
 /// What every list and title calls a pane whose type is not chosen yet.
 pub const NEW_PANE: &str = "New pane";
 
-/// The name a tray row shows for a pane: its agent or page, never a status.
+/// The width a row's name has: the list less its border, the row's left padding, the tile, the
+/// gaps either side of the name and the pop-out button with its inset.
+pub const NAME_W: f32 = LIST_W - 2. - 12. - TILE - 8. - 8. - POP - POP_INSET;
+/// A row's pane tile.
+pub const TILE: f32 = 18.;
+/// How fast a name too long for its room scrolls, in points a second.
+const MARQUEE_SPEED: f32 = 40.;
+
+/// How far left a name `overflow` points too wide is shifted at `t` (0 to 1) through one cycle of
+/// its marquee: held at the start, scrolled to its end, held there, then scrolled back.
+pub fn marquee_offset(t: f32, overflow: f32) -> f32 {
+    let t = t.rem_euclid(1.);
+    let along = match t {
+        t if t < 0.2 => 0.,
+        t if t < 0.6 => (t - 0.2) / 0.4,
+        t if t < 0.8 => 1.,
+        t => 1. - (t - 0.8) / 0.2,
+    };
+    overflow.max(0.) * along
+}
+
+/// How long one marquee cycle of a name `overflow` points too wide lasts, in milliseconds.
+pub fn marquee_cycle_ms(overflow: f32) -> u64 {
+    ((overflow.max(0.) / MARQUEE_SPEED / 0.4 * 1000.) as u64).max(3000)
+}
+
+/// The name a tray row shows for a pane: the name a person or an agent gave it, else the title its
+/// program set, else its agent or page, never a status.
 pub fn title(leaf: &Leaf) -> String {
+    if let Some(named) = leaf.name.as_deref().or(leaf.title.as_deref()).map(str::trim).filter(|n| !n.is_empty()) {
+        return named.to_owned();
+    }
     match leaf.kind.as_str() {
         "empty" => NEW_PANE.into(),
         "terminal" => leaf.harness.as_deref().map_or_else(|| "Terminal".into(), crate::settings::agent_title),
@@ -199,6 +229,25 @@ mod tests {
     const WITH_SIDEBAR: Rect = Rect { x: 236., y: 40., w: 772., h: 600. };
     fn place(edge: Dir, anchor: Anchor, offset: f32) -> Place {
         Place { edge, anchor, offset }
+    }
+
+    #[test]
+    fn a_row_shows_the_pane_name_then_its_title_then_its_kind() {
+        let mut l = leaf("terminal");
+        assert_eq!(title(&l), "Terminal");
+        l.title = Some("vim notes.md".into());
+        assert_eq!(title(&l), "vim notes.md");
+        l.name = Some("Notes".into());
+        assert_eq!(title(&l), "Notes");
+    }
+
+    #[test]
+    fn a_long_name_holds_scrolls_holds_and_comes_back() {
+        assert_eq!(marquee_offset(0.1, 100.), 0.);
+        for (t, want) in [(0.4, 50.), (0.7, 100.), (0.9, 50.)] {
+            assert!((marquee_offset(t, 100.) - want).abs() < 0.01, "t {t}");
+        }
+        assert_eq!(marquee_offset(0.5, -5.), 0.);
     }
 
     #[test]

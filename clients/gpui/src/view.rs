@@ -821,7 +821,9 @@ impl Client {
                             return false;
                         }
                         // `pane_reload`: a web pane's page opens again, a browser reloads its page, a plugin pane runs its script from the top.
+                        ServerMsg::PaneReload { .. } if self.parked => return false,
                         ServerMsg::PaneReload { pane } => {
+                            self.open_waiting_view(pane);
                             self.reload_embedded_page(pane);
                             if self.opened.contains_key(pane) {
                                 self.native.reload(pane);
@@ -884,6 +886,7 @@ impl Client {
                         // view's render. A pane it does not draw is refused, and when no window draws it
                         // the connection hands it to one window to draw alone (`alone.rs`).
                         ServerMsg::RenderPane { id, pane, full } => {
+                            self.open_waiting_view(pane);
                             let drawn = self.drawn_now.contains(pane);
                             let opened = self.opened.contains_key(pane);
                             if drawn && self.terms.panes.contains_key(pane) {
@@ -904,6 +907,7 @@ impl Client {
                         }
                         // `wheel pane eval|dom|shot --selector|record|observe|click|type|set|key|scroll` on a browser pane's page, or `open` to send it to a page; `observe|click|type|set|scroll` on a plugin pane's view.
                         ServerMsg::InspectPane { id, pane, action, arg } => {
+                            self.open_waiting_view(pane);
                             if self.opened.get(pane).map(String::as_str) == Some("browser") {
                                 self.native.inspect(*id, pane, action, arg.as_deref());
                             } else if self.plugins.contains_key(pane) {
@@ -2630,13 +2634,66 @@ impl Client {
         }
         self.send(&ClientMsg::PaneSetKind { files: None, home: None, req: None, pane: pane.to_owned(), kind: NewPaneKind::Web, artifact: Some(info.name.clone()), scope: Some(info.scope), url: None, plugin: None });
     }
+    /// The kind of native view `leaf` is bound to: a browser, or an artifact with its scope, name and the pane's directory (its store and scheme handler); none for any other pane.
+    fn native_view_kind(&self, leaf: &Leaf) -> Option<String> {
+        match leaf.kind.as_str() {
+            "web" => Some(format!("web:{}:{}:{}", leaf.scope.as_deref().unwrap_or("project"), leaf.label, self.space().and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default())),
+            "browser" => Some("browser".to_owned()),
+            _ => None,
+        }
+    }
+    /// Whether `leaf` has no native view yet, or one of another kind.
+    fn native_view_waits(&self, leaf: &Leaf) -> bool {
+        self.native_view_kind(leaf).is_some_and(|kind| self.opened.get(&leaf.id) != Some(&kind))
+    }
+    /// Whether this window may make the native view of `pane` now: not in a parked client, for a
+    /// quarantined pane or space, off the spaces grid, while the server is stopped from the menu or
+    /// on an incompatible link.
+    fn may_make_view(&self, pane: &str) -> bool {
+        ViewGate {
+            parked: self.parked,
+            pane_isolated: self.quarantine.isolates_pane(pane),
+            space_isolated: self.space_id.as_deref().is_some_and(|s| self.quarantine.isolates_space(s)),
+            grid_off: self.grid_off(),
+            server_stopped: !self.is_little() && self.server_stopped_notice(),
+            incompatible: matches!(self.link, Link::Incompatible { .. }),
+        }
+        .allows()
+    }
+    /// Make `leaf`'s native view now, when the window may: the one place a view is made, with the crash guard told which pane first.
+    fn open_native_view(&mut self, leaf: &Leaf) {
+        let Some(kind) = self.native_view_kind(leaf) else { return };
+        if !self.may_make_view(&leaf.id) {
+            return;
+        }
+        crate::crash_guard::mark_pane(&leaf.id);
+        let opening = std::time::Instant::now();
+        match leaf.kind.as_str() {
+            "browser" => self.native.open_browser(&leaf.id, leaf.url.as_deref().unwrap_or("about:blank"), self.daemon_is_remote()),
+            _ => {
+                let cwd = self.space().and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default().to_owned();
+                self.native.open_artifact(&leaf.id, &leaf.label, leaf.scope.as_deref().unwrap_or("project"), self.space_id.as_deref(), &cwd, &self.endpoint.daemon());
+            }
+        }
+        wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("pane {}: native {} view opened in {:.0} ms", leaf.id, leaf.kind, opening.elapsed().as_secs_f64() * 1000.));
+        self.opened.insert(leaf.id.clone(), kind);
+        // A view opened in place of another starts unplaced, so it is placed with the next frame.
+        self.placed.remove(&leaf.id);
+    }
+    /// Make the view of `pane`, when the space on screen holds it and it waits for its frame (a frame makes one view), so a request that names it finds it made.
+    fn open_waiting_view(&mut self, pane: &str) {
+        let waiting = self.space().and_then(|s| s.shown().find(|l| l.id == pane)).filter(|l| self.native_view_waits(l)).cloned();
+        if let Some(leaf) = waiting {
+            self.open_native_view(&leaf);
+        }
+    }
     /// Give every web pane and every terminal pane (with a daemon terminal) its own native view,
     /// put each on its pane's body, hide the views of panes in other spaces, and close the views
     /// of panes no space has any more.
     /// A view in a layer has every card above it cut out of it, and its own card's resize corner.
     /// The plugin panes and `agent/view` panes shown get their scripts here, as the pane host opened
     /// the views it was shown; each keeps running while its space is hidden.
-    fn sync_native(&mut self, layers: &[Layer]) {
+    fn sync_native(&mut self, layers: &[Layer], cx: &mut Context<Self>) {
         self.native_panes.clear();
         self.pages.clear();
         self.files.places.clear();
@@ -2646,6 +2703,8 @@ impl Client {
         // The tray chip and its list, the edge bar and the toasts draw over every layer.
         let over_all: Vec<Rect> = self.tray_holes().into_iter().chain(self.edge_bar()).chain(self.toast_frames.borrow().iter().copied()).chain(self.sidebar_more_rect()).collect();
         let area = self.grid_area();
+        // A WKWebView costs the main thread 26 to 52 ms to make, so a frame makes one and the next frame the next.
+        let mut views = metrics::ViewBudget::default();
         for (n, layer) in layers.iter().enumerate() {
             let over: Vec<[f64; 4]> = layers[n + 1..].iter().filter_map(|l| l.card.as_ref().map(|c| c.frame)).chain(layer.card.as_ref().map(|c| c.grip)).chain(over_all.iter().copied()).map(at).collect();
             for p in &layer.leaves {
@@ -2676,30 +2735,29 @@ impl Client {
                     self.files.places.insert(p.leaf.id.clone(), (rect, failed, holes, alpha));
                     continue;
                 }
-                let scope = p.leaf.scope.as_deref().unwrap_or("project");
-                let cwd = self.space().and_then(|s| s.pane_dir(&p.leaf.id)).unwrap_or_default().to_owned();
-                let kind = match p.leaf.kind.as_str() {
-                    // The view is bound to its artifact's scope, name and the pane's directory (its store and scheme handler).
-                    "web" => format!("web:{scope}:{}:{cwd}", p.leaf.label),
-                    "browser" => "browser".to_owned(),
-                    _ => continue,
-                };
-                if self.opened.get(&p.leaf.id) != Some(&kind) {
-                    match p.leaf.kind.as_str() {
-                        "browser" => self.native.open_browser(&p.leaf.id, p.leaf.url.as_deref().unwrap_or("about:blank"), self.daemon_is_remote()),
-                        _ => self.native.open_artifact(&p.leaf.id, &p.leaf.label, scope, self.space_id.as_deref(), &cwd, &self.endpoint.daemon()),
+                if self.native_view_kind(&p.leaf).is_none() {
+                    continue;
+                }
+                if self.native_view_waits(&p.leaf) {
+                    if !views.take(self.may_make_view(&p.leaf.id)) {
+                        continue;
                     }
-                    wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("pane {}: native {} view opened at {:?}", p.leaf.id, p.leaf.kind, rect));
-                    self.opened.insert(p.leaf.id.clone(), kind);
-                    // A view opened in place of another starts unplaced, so it is placed below.
-                    self.placed.remove(&p.leaf.id);
+                    self.open_native_view(&p.leaf);
+                    if !self.opened.contains_key(&p.leaf.id) {
+                        continue;
+                    }
                 }
                 if self.placed.get(&p.leaf.id).is_none_or(|(r, f, h, a)| (*r, *f, *a) != (rect, failed, alpha) || *h != holes) {
+                    // Before `place`, which cuts with them.
+                    self.native.hole_radii(&p.leaf.id, &self.tray_hole_radii(&holes));
                     self.native.place(&p.leaf.id, rect, failed, &holes, alpha);
                     self.placed.insert(p.leaf.id.clone(), (rect, failed, holes.clone(), alpha));
                 }
                 self.native_panes.push(p.leaf.id.clone());
             }
+        }
+        if views.waiting {
+            self.redraw_in(0, cx);
         }
         // The view drawn over the grid area is its embeds' page, under what draws over every layer.
         if let Some(address) = self.view_drawn.clone() {
@@ -3231,6 +3289,7 @@ fn divider_element(d: &Divider, cx: &mut Context<Client>) -> gpui::Div {
 impl Render for Client {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_began = std::time::Instant::now();
+        let mut stages = metrics::Stages::begin(frame_began);
         let v = window.viewport_size();
         self.win.viewport = (f32::from(v.width), f32::from(v.height));
         self.win.fullscreen = window.is_fullscreen();
@@ -3279,6 +3338,7 @@ impl Render for Client {
         self.sync_mode();
         self.sync_view_badges();
         let view = self.sync_view_host();
+        stages.mark("shell");
         let space_held = self.space_id.as_deref().is_some_and(|s| self.quarantine.isolates_space(s));
         // A quarantined space opens none of its views and draws its card in place of its panes.
         let grid_off = self.grid_off();
@@ -3294,16 +3354,24 @@ impl Render for Client {
             let all: HashSet<&str> = self.spaces.iter().flat_map(|s| s.all()).map(|l| l.id.as_str()).collect();
             self.last_sizes.retain(|pane, _| all.contains(pane.as_str()));
         }
-        self.sync_native(&layers);
+        if self.spaces.iter().any(|s| s.all().any(|l| matches!(l.kind.as_str(), "browser" | "web"))) {
+            self.native.warm_web();
+        }
+        self.sync_native(&layers, cx);
+        stages.mark("sync_native");
         self.count_drawn_embeds();
+        stages.mark("count_embeds");
         self.recount_embeds_after_paint(window, cx);
+        stages.mark("recount_embeds");
         self.sync_terms(&layers, window);
+        stages.mark("sync_terms");
         self.sync_card_views();
         self.sync_agents(Self::agents_of(&leaves));
         let hosts = self.embed_hosts(&leaves);
         self.sync_agents(self.embed_agents(&hosts));
         self.sync_embed_slots(&hosts);
         self.restage_near_embeds(cx);
+        stages.mark("embeds");
         self.frames += 1;
         self.settle_selection();
         if let Some((agent, address, keys)) = self.links.pending.take() {
@@ -3312,6 +3380,7 @@ impl Render for Client {
         self.ask_probes();
         self.ask_images(cx);
         self.sync_columns();
+        stages.mark("sync_columns");
         self.fill_selection_texts(cx);
         // Taken before this frame clears what the last one drew: the card goes where its link was.
         let link_card = self.link_card(cx);
@@ -3324,6 +3393,7 @@ impl Render for Client {
         self.tick_files(cx);
         self.sync_files(window, cx);
         self.sync_files_native();
+        stages.mark("files");
         let mut root = div().relative().track_focus(&self.handle).when(self.links.hover.is_some(), |d| d.cursor_pointer())
             .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, cx| this.talk_modifiers(&e.modifiers, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
@@ -3414,7 +3484,8 @@ impl Render for Client {
         // While the grid moves or a pane is zoomed, panes slide past the grid's edge: they draw
         // clipped to it, in window coordinates inside a layer the grid's size.
         let clipped = moving || self.zoomed_here().is_some();
-        let mut grid = div().absolute().left_0().top_0().size_full();
+stages.mark("chrome");
+                let mut grid = div().absolute().left_0().top_0().size_full();
         let hot = self.card_hot_edge().and(self.card_drag.as_ref()).map(|d| d.pane.clone());
         for layer in &layers {
             // The card held over the grid's edge draws faded (PoppedWindow's opacity).
@@ -3443,6 +3514,7 @@ impl Render for Client {
         }
         // A window whose wheeld dropped keeps its last state, dimmed; input already waits on `Link::Up`.
         let grid = if self.link_opacity() < 1. { grid.opacity(self.link_opacity()) } else { grid };
+        stages.mark("panes");
         root = if clipped {
             let a = self.grid_area();
             let (w, h) = self.win.viewport;
@@ -3467,7 +3539,7 @@ impl Render for Client {
             self.tray_drag = None;
         }
         if !space_held && !grid_off {
-            root = root.children(self.tray_elements(cx));
+            root = root.children(self.tray_elements(window, cx));
         }
         if !little && self.sidebar_shown() && self.session_id.is_some() && !matches!(self.link, Link::Incompatible { .. }) {
             root = root.child(self.sidebar_cached(cx)).child(self.sidebar_resize_strip(cx));
@@ -3576,10 +3648,12 @@ impl Render for Client {
             self.ask_images(cx);
         }
         // Painted last, so a frame's time runs to the end of its paint.
+        stages.mark("overlays");
         let built_ms = frame_began.elapsed().as_secs_f64() * 1000.;
+        let worst = if built_ms > metrics::SLOW_FRAME_MS { stages.worst() } else { String::new() };
         let (metrics, space) = (self.metrics.clone(), self.space_id.clone());
         root = root.child(gpui::canvas(|_, _, _| {}, move |_, _, _, _| {
-            let lines = metrics.borrow_mut().painted(frame_began, built_ms, space.as_deref());
+            let lines = metrics.borrow_mut().painted(frame_began, built_ms, &worst, space.as_deref());
             for line in lines {
                 wheel_gpui_core::applog::warn(wheel_gpui_core::applog::area::UI, &line);
             }
@@ -4088,9 +4162,37 @@ fn context_ring(pane: &str, agent: &str, t: Option<&Transcript>, raw: bool, figu
 
 use wheel_views::chat::{Texts, blocks_el, user_bubble};
 
+/// What stops a window from making a native view.
+struct ViewGate {
+    parked: bool,
+    pane_isolated: bool,
+    space_isolated: bool,
+    grid_off: bool,
+    server_stopped: bool,
+    incompatible: bool,
+}
+
+impl ViewGate {
+    fn allows(&self) -> bool {
+        !(self.parked || self.pane_isolated || self.space_isolated || self.grid_off || self.server_stopped || self.incompatible)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_one_reason_stops_a_native_view() {
+        let open = || ViewGate { parked: false, pane_isolated: false, space_isolated: false, grid_off: false, server_stopped: false, incompatible: false };
+        assert!(open().allows());
+        assert!(!ViewGate { parked: true, ..open() }.allows());
+        assert!(!ViewGate { pane_isolated: true, ..open() }.allows());
+        assert!(!ViewGate { space_isolated: true, ..open() }.allows());
+        assert!(!ViewGate { grid_off: true, ..open() }.allows());
+        assert!(!ViewGate { server_stopped: true, ..open() }.allows());
+        assert!(!ViewGate { incompatible: true, ..open() }.allows());
+    }
 
     #[test]
     fn the_button_row_drops_the_ring_figure_before_the_stop_button_and_never_the_controls() {
