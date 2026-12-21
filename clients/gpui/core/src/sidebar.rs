@@ -51,6 +51,50 @@ pub const PREVIEW_OPEN_MS: u64 = 250;
 pub const PREVIEW_CLOSE_MS: u64 = 100;
 pub const PREVIEW_W: f32 = 360.0;
 pub const PREVIEW_GRID_H: f32 = 210.0;
+/// A chip for a backgrounded pane in the preview: its height, the gap between chips, the widest
+/// its name draws, and the `+N` chip's width.
+pub const CHIP_H: f32 = 22.0;
+pub const CHIP_GAP: f32 = 6.0;
+pub const CHIP_NAME_MAX: f32 = 110.0;
+const CHIP_MORE_W: f32 = 34.0;
+
+/// The card's height: its padding, the name line, the grid, and the chip row when the tray holds panes.
+pub fn preview_height(tray: bool) -> f32 {
+    let rows = if tray { 3. } else { 2. };
+    20. + 16. + PREVIEW_GRID_H + if tray { CHIP_H } else { 0. } + (rows - 1.) * 8. + 2.
+}
+
+/// A chip's width for `name`: the 15 pt tile, its gap, the name at about 6.3 pt a letter (cut at
+/// `CHIP_NAME_MAX`) and the padding.
+pub fn chip_width(name: &str) -> f32 {
+    15. + 6. + (name.chars().count() as f32 * 6.3).min(CHIP_NAME_MAX) + 12.
+}
+
+/// How many of the chips with these `widths` fit one row of `avail` points; when some are left
+/// out the `+N` chip takes room too.
+pub fn chips_fit(widths: &[f32], avail: f32) -> usize {
+    let row = |n: usize| widths[..n].iter().sum::<f32>() + CHIP_GAP * n.saturating_sub(1) as f32;
+    if row(widths.len()) <= avail {
+        return widths.len();
+    }
+    (0..widths.len()).rev().find(|&n| row(n) + if n > 0 { CHIP_GAP } else { 0. } + CHIP_MORE_W <= avail).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod preview_chip_tests {
+    use super::*;
+    #[test]
+    fn all_fit_or_a_more_chip_takes_room() {
+        assert_eq!(chips_fit(&[80., 80.], 340.), 2);
+        let w = [100.; 5]; // 5 chips need 524, so four would fit at 4*100+3*6 = 418 but not with +N
+        let n = chips_fit(&w, 340.);
+        assert!(n < 5 && widths_row(&w, n) + CHIP_GAP + CHIP_MORE_W <= 340.);
+        assert_eq!(chips_fit(&[400.], 340.), 0);
+    }
+    fn widths_row(w: &[f32], n: usize) -> f32 {
+        w[..n].iter().sum::<f32>() + CHIP_GAP * n.saturating_sub(1) as f32
+    }
+}
 
 /// One tab as drawn: a space of a session.
 #[derive(Clone, Debug, PartialEq)]

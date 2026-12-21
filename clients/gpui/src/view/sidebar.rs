@@ -1361,21 +1361,12 @@ impl Client {
                 self.redraw_in(left + sidebar::PREVIEW_CLOSE_MS - now, cx);
             }
         }
-        if let Some(space) = self.preview.clone()
-            && now >= self.preview_asked + 2000
-        {
-            self.preview_asked = now;
-            self.request_procs(&space);
-            self.redraw_in(2000, cx);
-        }
     }
     pub fn open_preview(&mut self, space: &str) {
         if !self.spaces.iter().any(|s| s.id == space) {
             return;
         }
         self.preview = Some(space.to_owned());
-        self.preview_asked = now_ms();
-        self.request_procs(space);
         self.log(format!("preview: opened {space}"));
         self.sync_sidebar_overlay();
     }
@@ -1391,9 +1382,8 @@ impl Client {
     pub fn preview_rect(&self) -> Option<Rect> {
         let space = self.preview.as_ref()?;
         let row = self.sidebar_rows().into_iter().find(|r| &r.id == space)?;
-        let procs = self.procs.by_space.get(space).map(Vec::len).unwrap_or(0);
-        let lines = procs.clamp(1, 4) + usize::from(procs > 4);
-        let h = 28. + sidebar::PREVIEW_GRID_H + 20. + lines as f32 * 18. + 30.;
+        let tray = self.spaces.iter().find(|s| &s.id == space).is_some_and(|s| !s.backgrounded.is_empty());
+        let h = sidebar::preview_height(tray);
         let y = row.rect.y.min(self.win.viewport.1 - BOTTOM - h).max(HEADER);
         Some(Rect { x: self.win.sidebar_width + sidebar::GAP, y, w: sidebar::PREVIEW_W, h })
     }
@@ -1925,48 +1915,86 @@ impl Client {
         let run = space.clone();
         Some(self.menu_overlay(drawn, Rc::new(move |this, id, cx| this.run_space_menu(id, &run, cx)), Rc::new(|this, sub| this.show_menu_sub(sub)), cx))
     }
-    /// The hover preview: the space's grid as the panes look, each with its kind, its mark and
-    /// its last line, then the processes its panes started (SpacePreviewView).
-    pub fn preview_card(&self) -> Option<gpui::Div> {
+    /// The hover preview: the space's grid, each pane with its tile, name and what it asks of the
+    /// person (a pane that needs you or stopped is tinted and says why), then one row of chips
+    /// for the panes in the tray, cut to what fits with a `+N` chip (SpacePreviewView).
+    pub fn preview_card(&self, cx: &App) -> Option<gpui::Div> {
+        use crate::racks;
         let space = self.preview.clone()?;
         let r = self.preview_rect()?;
         let info = self.spaces.iter().find(|s| s.id == space)?;
-        let mut grid = div().relative().w(px(r.w - 20.)).h(px(sidebar::PREVIEW_GRID_H));
+        let inner = r.w - 20.;
+        let mut grid = div().relative().w(px(inner)).h(px(sidebar::PREVIEW_GRID_H));
         let (mut leaves, mut dividers) = (vec![], vec![]);
-        place(&info.root, Rect { x: 0., y: 0., w: r.w - 20., h: sidebar::PREVIEW_GRID_H }, &HashMap::new(), &mut leaves, &mut dividers);
+        place(&info.root, Rect { x: 0., y: 0., w: inner, h: sidebar::PREVIEW_GRID_H }, &HashMap::new(), &mut leaves, &mut dividers);
+        let count = leaves.len();
         for p in leaves {
-            let title = match p.leaf.kind.as_str() {
-                "agent" => p.leaf.harness.clone().unwrap_or_else(|| "agent".into()),
-                "terminal" => "terminal".into(),
-                other => other.to_owned(),
-            };
             let focused = self.focus.current.as_deref() == Some(p.leaf.id.as_str());
-            let mut pane = div().absolute().left(px(p.rect.x)).top(px(p.rect.y)).w(px(p.rect.w)).h(px(p.rect.h)).p(px(6.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CONTROL)).overflow_hidden()
-                .border_1().border_color(rgb(if focused { ACCENT } else { CARD_BORDER })).flex().flex_col().gap(px(4.))
-                .child(div().flex().items_center().gap(px(5.)).text_xs().font_weight(FontWeight::SEMIBOLD).child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(title))
-                    .child(div().w(px(12.)).h(px(12.)).flex_none().children(p.leaf.status.as_ref().and_then(|s| status::dot(s, &self.status_dots, gpui::ElementId::Name(format!("preview-dot-{}", p.leaf.id).into()))))));
-            if let Some(last) = self.last_line(&p.leaf) {
-                pane = pane.child(div().text_xs().text_color(rgb(DIM)).overflow_hidden().child(last));
+            let (frame, wash) = match &p.leaf.status {
+                Some(PaneStatus::NeedsYou { .. }) => (racks::NEEDS_YOU, Some(0xFF9F0A14)),
+                Some(PaneStatus::Stopped { .. }) => (racks::STOPPED, Some(0xFF696114)),
+                _ if focused => (ACCENT, None),
+                _ => (CARD_BORDER, None),
+            };
+            let (line, line_colour) = match &p.leaf.status {
+                Some(PaneStatus::NeedsYou { reason, .. }) => (Some(reason.clone().unwrap_or_else(|| "Needs you".into())), Some(racks::NEEDS_YOU)),
+                Some(PaneStatus::Stopped { reason }) => (Some(reason.clone().unwrap_or_else(|| "Stopped".into())), Some(racks::STOPPED)),
+                _ => (self.last_line(&p.leaf), None),
+            };
+            let progress = match &p.leaf.status {
+                Some(PaneStatus::Working { progress: Some(n), .. }) => Some(*n),
+                _ => None,
+            };
+            let badge = p.leaf.status.as_ref().filter(|st| self.status_dots.contains(status::rank(st))).and_then(|st| match st {
+                PaneStatus::NeedsYou { .. } => Some(racks::NEEDS_YOU),
+                PaneStatus::Stopped { .. } => Some(racks::STOPPED),
+                PaneStatus::Working { .. } => Some(racks::WORKING),
+                PaneStatus::Done => Some(racks::DONE),
+                PaneStatus::Idle => None,
+            });
+            let tile = div().relative().flex_none().child(self.pane_tile(header::tile(&p.leaf), 18., 5., 9., cx))
+                .children(badge.map(|c| div().absolute().top(px(-4.)).right(px(-4.)).w(px(9.)).h(px(9.)).rounded_full().bg(rgb(c)).border_2().border_color(rgb(racks::SURFACE_CONTROL))));
+            let mut pane = div().absolute().left(px(p.rect.x)).top(px(p.rect.y)).w(px(p.rect.w)).h(px(p.rect.h)).p(px(6.)).rounded(px(6.)).bg(rgb(racks::SURFACE_CONTROL)).overflow_hidden()
+                .border_1().border_color(rgb(frame)).flex().flex_col().gap(px(3.))
+                .child(div().flex().items_center().gap(px(6.)).text_xs().font_weight(FontWeight::SEMIBOLD).child(tile)
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(preview_name(&p.leaf))));
+            if let Some(wash) = wash {
+                pane = pane.bg(gpui::rgba(wash));
+            }
+            if let Some(line) = line {
+                pane = pane.child(div().text_xs().text_color(rgb(line_colour.unwrap_or(DIM))).overflow_hidden().child(line));
+            }
+            if let Some(n) = progress {
+                pane = pane.child(div().h(px(3.)).rounded_full().bg(rgb(racks::SURFACE_RAISED)).overflow_hidden().child(div().h_full().w(gpui::relative(f32::from(n.min(100)) / 100.)).bg(rgb(racks::WORKING))));
             }
             grid = grid.child(pane);
         }
-        let procs = self.procs.by_space.get(&space).cloned().unwrap_or_default();
-        let mut list = div().flex().flex_col().gap(px(2.)).text_xs();
-        if procs.is_empty() {
-            list = list.child(div().text_color(rgb(DIM)).child("No processes running"));
-        } else {
-            for p in procs.iter().take(4) {
-                list = list.child(div().flex().gap(px(6.)).child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(p.name.clone())).child(div().text_color(rgb(DIM)).child(format!("{:.0}%", p.cpu))));
-            }
-            if procs.len() > 4 {
-                list = list.child(div().text_color(rgb(DIM)).child(format!("+{} more", procs.len() - 4)));
-            }
+        let tray: Vec<&Leaf> = info.backgrounded.iter().flat_map(leaves_of).collect();
+        let widths: Vec<f32> = tray.iter().map(|l| sidebar::chip_width(&preview_name(l))).collect();
+        let shown = sidebar::chips_fit(&widths, inner);
+        let mut chips = div().flex().items_center().gap(px(sidebar::CHIP_GAP)).overflow_hidden();
+        for l in tray.iter().take(shown) {
+            chips = chips.child(div().flex_none().flex().items_center().gap(px(6.)).h(px(sidebar::CHIP_H)).pl(px(3.)).pr(px(9.)).rounded_full().bg(rgb(racks::SURFACE_CONTROL)).border_1().border_color(rgb(CARD_BORDER)).text_xs().text_color(rgb(DIM))
+                .child(self.pane_tile(header::tile(l), 15., 4., 8., cx))
+                .child(div().max_w(px(sidebar::CHIP_NAME_MAX)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(preview_name(l))));
+        }
+        if shown < tray.len() {
+            chips = chips.child(div().flex_none().flex().items_center().h(px(sidebar::CHIP_H)).px(px(9.)).rounded_full().bg(rgb(racks::SURFACE_CONTROL)).border_1().border_color(rgb(CARD_BORDER)).text_xs().text_color(rgb(DIM)).child(format!("+{}", tray.len() - shown)));
         }
         Some(div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).p(px(10.)).rounded_lg().bg(rgb(CARD_BG)).border_1().border_color(rgb(CARD_BORDER)).flex().flex_col().gap(px(8.))
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().child(info.name.clone()))
+            .child(div().flex().items_baseline().gap(px(6.))
+                .child(div().flex_1().min_w(px(0.)).text_sm().font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(info.name.clone()))
+                .child(div().flex_none().text_xs().text_color(rgb(racks::TEXT_TERTIARY)).child(format!("{count} {}", if count == 1 { "pane" } else { "panes" }))))
             .child(grid)
-            .child(list))
+            .children((!tray.is_empty()).then_some(chips)))
     }
+}
+
+/// What a pane is called in the preview: the name a person or agent gave it, else the title its
+/// program set, else its harness or kind.
+fn preview_name(leaf: &Leaf) -> String {
+    leaf.name.clone().filter(|n| !n.is_empty()).or_else(|| leaf.title.clone().filter(|t| !t.is_empty()))
+        .or_else(|| leaf.harness.clone()).unwrap_or_else(|| leaf.kind.clone())
 }
 
 /// The accent outline of a pane drop, laid over its target without taking layout space.
