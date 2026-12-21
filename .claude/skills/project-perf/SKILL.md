@@ -24,6 +24,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | heavy space | `bash .claude/skills/project-verify/tools/perf-heavyspace.sh` | a change to what a frame does when a space is first shown or shown again: native views, terminals, agent attach, pane bodies |
 | long chat | `bash .claude/skills/project-verify/tools/perf-longchat.sh` | anything under `clients/gpui` that changes how the transcript lays out, wraps or caches rows; a change to how a window resizes |
 | hidden turns | `bash .claude/skills/project-verify/tools/perf-hidden-turns.sh` | anything that animates or ticks in `clients/gpui`; a change to how a hidden space is hidden |
+| terminal print | `bash .claude/skills/project-verify/tools/perf-terminal-output.sh` | anything that notifies the `Client` from a stream or a timer; how a terminal's output redraws the window |
 | layout | `bash .claude/skills/project-verify/tools/grid-motion.sh` | anything under `clients/gpui`; a change to spaces or terminals |
 | build | `bash .claude/skills/project-verify/tools/perf-build.sh` | a test that runs cargo, a change to `Cargo.toml`, `.cargo/config.toml` or a build script |
 | transcript links | `python3 clients/gpui/tools/check.py` (its `chat_links` step; `target/check/links-cost.json`) | `clients/gpui/src/chat_links.rs`, `clients/gpui/src/view/links.rs`, or how the GPUI transcript caches and measures rows |

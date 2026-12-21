@@ -838,7 +838,12 @@ fn term_events(cx: &mut App, client: &gpui::Entity<view::Client>, batch: Vec<(St
         if let Some(text) = client.terms.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        cx.notify();
+        // The window draws a frame for the new output; notifying the client would draw every agent body too.
+        // A pane drawn alone wakes its drawing loop only through the client's notify.
+        match client.term_feed.clone().filter(|_| !client.is_solo()) {
+            Some(feed) => feed.update(cx, |_, cx| cx.notify()),
+            None => cx.notify(),
+        }
     });
 }
 
