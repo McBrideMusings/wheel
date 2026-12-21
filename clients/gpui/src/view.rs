@@ -3699,7 +3699,6 @@ fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, em
                 muted: composer.muted,
                 plus: attach.plus.map(IntoElement::into_any_element),
                 config: composer.config.into_iter().map(IntoElement::into_any_element).collect(),
-                hint: Some(composer::KEYS_HINT),
                 ring: composer.ring.map(IntoElement::into_any_element),
                 mic: composer.mic.map(IntoElement::into_any_element),
                 round: composer.stop.map(IntoElement::into_any_element),
