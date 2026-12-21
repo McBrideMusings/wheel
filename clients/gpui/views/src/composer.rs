@@ -87,8 +87,6 @@ pub struct ComposerBox {
     pub plus: Option<AnyElement>,
     /// The agent's config chips after the +.
     pub config: Vec<AnyElement>,
-    /// Words before the ring (the Mac's keys).
-    pub hint: Option<&'static str>,
     pub ring: Option<AnyElement>,
     pub mic: Option<AnyElement>,
     /// The round button; while a request waits it is None and its slot stays.
@@ -136,7 +134,7 @@ pub fn composer_box(b: ComposerBox) -> gpui::Div {
                 )
                 .children(b.error.map(|e| div().flex_none().w(px(b.fit.error_w)).text_xs().text_color(rgb(if b.muted { racks::TEXT_SECONDARY } else { racks::STOPPED })).child(e))),
         )
-        // The + and the config chips at the start, then the hint, the ring, the microphone and the round button at the end.
+        // The + and the config chips at the start, then the ring, the microphone and the round button at the end.
         .child(
             div()
                 .flex_none()
@@ -147,7 +145,6 @@ pub fn composer_box(b: ComposerBox) -> gpui::Div {
                 .children(b.plus)
                 .children(b.config)
                 .child(div().flex_1())
-                .when_some(b.hint, |d, hint| d.child(div().flex_none().mr(px(4.)).text_size(px(11.5)).text_color(rgb(racks::TEXT_TERTIARY)).child(hint)))
                 .children(b.ring)
                 .children(b.mic)
                 .child(b.round.unwrap_or_else(|| div().id("round-slot").flex_none().size(px(b.hands.composer_button())).into_any_element())),

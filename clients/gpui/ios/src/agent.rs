@@ -291,7 +291,6 @@ impl Phone {
             muted: false,
             plus: None,
             config: pill.into_iter().collect(),
-            hint: None,
             ring,
             mic: None,
             round: (!asking).then(|| wheel_views::composer::round_button(key, state, icon, Hands::Touch, press).into_any_element()),

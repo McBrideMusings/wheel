@@ -50,16 +50,13 @@ pub(super) fn snippet_row(agent: &str, pane: &str, snippets: &[composer::Snippet
 }
 
 pub(super) use wheel_views::composer::{ComposerFit, ROW_BUTTON, ROW_GAP};
-/// The keys the button row names before the microphone (HANDOFF.md §7.3), and the room it keeps.
-pub(super) const KEYS_HINT: &str = "⏎ send · ⌘. stop";
-const KEYS_HINT_W: f32 = 92.;
 /// The pane's 1 px border and `p_2` around the composer box.
 const PANE_CHROME: f32 = 2. + 16.;
 /// The room across the composer that is neither draft nor button: the pane's chrome and the box's.
 const COMPOSER_CHROME: f32 = PANE_CHROME + wheel_views::composer::BOX_CHROME;
-/// The button row's room that its extras cannot take: the chrome, then the +, the keys, the
+/// The button row's room that its extras cannot take: the chrome, then the +, the
 /// settings button, the microphone and the round button, each with its gap.
-pub(super) const BUTTON_ROW_CHROME: f32 = COMPOSER_CHROME + 4. * (ROW_BUTTON + ROW_GAP) + KEYS_HINT_W + ROW_GAP;
+pub(super) const BUTTON_ROW_CHROME: f32 = COMPOSER_CHROME + 4. * (ROW_BUTTON + ROW_GAP) + ROW_GAP;
 /// The prompt above the composer that names the model before dictation downloads it: five lines
 /// of `text_xs` and its padding, so the source and the folder show in a split pane.
 pub(super) const DICTATION_PROMPT: f32 = 84.;
