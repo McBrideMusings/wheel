@@ -5439,7 +5439,7 @@ async fn a_pane_and_its_space_follow_the_agent_through_a_permission_request() {
         },
     )
     .await;
-    status_until(&mut watcher, &pane, Some(Working { progress: None, note: None }), &mut seen).await;
+    status_until(&mut watcher, &pane, Some(Working { progress: None, note: None, phase: None }), &mut seen).await;
     // No client shows the pane, so the finished turn is done, not idle.
     status_until(&mut watcher, &pane, Some(wheel_proto::PaneStatus::Done), &mut seen).await;
 

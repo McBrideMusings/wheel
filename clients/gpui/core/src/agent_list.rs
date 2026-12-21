@@ -34,9 +34,9 @@ impl AgentRow {
     }
     /// The rank's words, as a tile in the panes list shows them.
     /// What a working agent is doing, as its wheeld's status says.
-    pub fn note(&self) -> Option<String> {
+    pub fn note(&self) -> Option<(String, Option<crate::running::Phase>)> {
         match &self.status {
-            Some(PaneStatus::Working { note, .. }) => note.clone(),
+            Some(PaneStatus::Working { note: Some(note), phase, .. }) => Some((note.clone(), phase.as_deref().and_then(crate::running::Phase::from_wire))),
             _ => None,
         }
     }
@@ -142,7 +142,7 @@ mod tests {
             root: Tree::Pane(leaf("p1", "agent", Some("w1"), Some("claude"), Some(PaneStatus::Idle))),
             backgrounded: vec![
                 Tree::Pane(leaf("p2", "agent", Some("w2"), Some("codex"), Some(PaneStatus::NeedsYou { waiting: 1, reason: None }))),
-                Tree::Pane(leaf("p3", "terminal", None, Some("claude"), Some(PaneStatus::Working { progress: None, note: None }))),
+                Tree::Pane(leaf("p3", "terminal", None, Some("claude"), Some(PaneStatus::Working { progress: None, note: None, phase: None }))),
                 Tree::Pane(leaf("p4", "terminal", None, None, None)),
             ],
             dirs: Default::default(),
@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn every_server_merges_needing_you_first_in_server_order() {
         let mac = [
-            one("s1", leaf("p1", "agent", Some("w1"), Some("claude"), Some(PaneStatus::Working { progress: None, note: None }))),
+            one("s1", leaf("p1", "agent", Some("w1"), Some("claude"), Some(PaneStatus::Working { progress: None, note: None, phase: None }))),
             one("s2", leaf("p2", "agent", Some("w2"), Some("claude"), Some(PaneStatus::NeedsYou { waiting: 1, reason: None }))),
         ];
         let mut named = leaf("p9", "agent", Some("w9"), Some("codex"), Some(PaneStatus::NeedsYou { waiting: 1, reason: None }));
