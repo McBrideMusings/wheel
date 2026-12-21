@@ -1660,10 +1660,23 @@ impl Client {
             self.set_config(agent, option, value);
         }
     }
+    /// Pick value `value` of a setting in the open settings popover: the popover stays open, so
+    /// the person can change another setting, and the value in force needs no request.
+    fn pick_setting(&mut self, agent: &str, option: &str, value: &str) {
+        self.press(format!("setting {option} {value}"));
+        let current = self.transcripts.get(agent).and_then(|t| t.config.iter().find(|o| o.id == option)).map(footer::control_current);
+        if current.as_deref() != Some(value) {
+            self.send(&ClientMsg::AgentConfigSet { req: None, agent: agent.to_owned(), config: option.to_owned(), value: value.to_owned() });
+        }
+    }
     /// A key while a config menu or the + menu is open: Up and Down move along its rows, Return
     /// picks the one they are on. Other keys are not the menu's.
     fn menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let Some((agent, option)) = self.menu.clone() else { return false };
+        // The settings popover has no rows to walk: its controls take the pointer only.
+        if option == composer::SETTINGS_MENU {
+            return false;
+        }
         let plus = (option == composer::PLUS_MENU).then(|| self.plus_items(&agent));
         let choices = self.menu_option().map(footer::control_choices);
         let rows = match (&plus, &choices) {
@@ -2913,7 +2926,20 @@ impl Client {
             self.guarded(&format!("mic-{a}"), button)
         });
         // As tall as the row's buttons.
-        let config: Vec<_> = agent.filter(|_| extras.config).map(|a| row_config(t).into_iter().map(|o| { let c = config_control(&p.leaf.id, a, o, t.is_some_and(|t| t.busy()), menu.as_deref(), self.menu_at, &self.controls, cx).h(px(composer::ROW_BUTTON)); self.guarded(&format!("config-{a}-{}", o.id), c) }).collect()).unwrap_or_default();
+        let config: Vec<gpui::AnyElement> = agent.map(|a| {
+            let mut config = Vec::new();
+            if let Some(model) = row_model(t) {
+                let tile = Some(self.pane_tile(header::kind_tile("agent", Some(harness)), 14., 3., 0., cx));
+                let chip = config_control(&p.leaf.id, a, model, tile, t.is_some_and(|t| t.busy()), menu.as_deref(), self.menu_at, &self.controls, cx).h(px(composer::ROW_BUTTON));
+                config.push(self.guarded(&format!("config-{a}-{}", model.id), chip).into_any_element());
+            }
+            let icon = title::symbol(&self.symbols, "sliders-horizontal", 15., crate::racks::TEXT_PRIMARY);
+            let symbols = self.symbols.clone();
+            let lock = move || title::symbol(&symbols, "lock", 12., crate::racks::TEXT_TERTIARY);
+            let button = composer::settings_button(a, menu.as_deref() == Some(composer::SETTINGS_MENU), &row_settings(t), t.is_some_and(|t| t.busy()), icon, &lock, &self.controls, cx);
+            config.push(self.guarded(&format!("settings-{a}"), button).into_any_element());
+            config
+        }).unwrap_or_default();
         // The pill in the voiced pane carries the agent's config controls (its model chip).
         let (voice, config) = match (slot, agent) {
             (crate::voice::Slot::Pill, Some(a)) => (Some(self.voice_pill(a, None, config, voice_prompt_h > 0., cx)), vec![]),
@@ -3618,7 +3644,7 @@ struct Composer<'a> {
     fit: composer::ComposerFit,
     input: Option<gpui::Entity<InputState>>,
     error: Option<&'a str>,
-    /// The agent's config controls, the model last (`row_config`, `config_control`), and its
+    /// The agent's config controls, the model chip first then the settings button (`row_model`, `row_settings`, `config_control`), and its
     /// context ring, after the draft (`context_ring`).
     config: Vec<gpui::AnyElement>,
     ring: Option<gpui::Stateful<gpui::Div>>,
@@ -3883,17 +3909,19 @@ pub(crate) fn styled_line(runs: &[footer::ZoneRun]) -> StyledText {
     StyledText::new(text).with_highlights(highlights)
 }
 
-/// The config options the composer row carries, in the agent's order but the one it files under
-/// `model` last, beside the ring, as the phone's `ModelMenu` picks it: the mode chip then the model.
-fn row_config(t: Option<&Transcript>) -> Vec<&wheel_proto::ConfigOption> {
-    let mut config: Vec<_> = t.map(|t| t.config.iter().collect()).unwrap_or_default();
-    config.sort_by_key(|o| o.category.as_deref() == Some("model"));
-    config
+/// The option the composer row keeps in view, the agent's model.
+fn row_model(t: Option<&Transcript>) -> Option<&wheel_proto::ConfigOption> {
+    t?.config.iter().find(|o| footer::is_model(o))
+}
+
+/// The options behind the settings button: everything the agent offers besides its model, in the agent's order.
+fn row_settings(t: Option<&Transcript>) -> Vec<&wheel_proto::ConfigOption> {
+    t.map(|t| t.config.iter().filter(|o| !footer::is_model(o)).collect()).unwrap_or_default()
 }
 
 /// One config control: its current choice in a chip that opens the menu of its choices when
 /// `menu` names it, the row `menu_at` lit for the arrow keys and Return.
-fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, busy: bool, menu: Option<&str>, menu_at: usize, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, tile: Option<gpui::Div>, busy: bool, menu: Option<&str>, menu_at: usize, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     let choices = footer::control_choices(option);
     // The agent takes this option only when a turn starts and one is running: the chip stays where it is, disabled, until
     // the turn ends, and the server refuses a set meanwhile.
@@ -3901,8 +3929,9 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, b
     let settable = !choices.is_empty() && !locked;
     let help = if locked { footer::locked_help(option) } else { footer::control_help(option) };
     let (agent_id, option_id) = (agent.to_owned(), option.id.clone());
-    let mut control = div().id(gpui::ElementId::Name(format!("control-{pane}-{}", option.id).into())).tooltip(crate::tooltip::tip(&help)).relative().flex().flex_none().items_center().px(px(CONTROL_PAD / 2.)).rounded_full().bg(rgb(crate::racks::SURFACE_RAISED)).text_size(px(CONTROL_TEXT)).text_color(rgb(if settable { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY }))
-        .child(footer::control_text(option))
+    let mut control = div().id(gpui::ElementId::Name(format!("control-{pane}-{}", option.id).into())).tooltip(crate::tooltip::tip(&help)).relative().flex().flex_none().items_center().px(px(CONTROL_PAD / 2.)).gap_1p5().rounded_full().bg(rgb(crate::racks::SURFACE_RAISED)).text_size(px(CONTROL_TEXT)).text_color(rgb(if settable { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY }))
+        .children(tile)
+        .child(if footer::is_model(option) { footer::model_name(option) } else { footer::control_text(option) })
         .child(recorded(agent, &option.id, controls));
     if settable {
         control = control.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -3955,32 +3984,29 @@ fn context_text(t: Option<&Transcript>, raw: bool) -> String {
 /// Which of the composer row's extras show and the room they take, each with its gap.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Extras {
-    config: bool,
     figure: bool,
     w: f32,
 }
 
 /// The extras for a button row with `room` left beside its buttons: the ring always, its figure
-/// (`figure_w` wide) and the config controls (`config_w`, one text width each) while they fit;
-/// the figure goes first, then the controls together, so the stop button stays in the box.
-fn composer_extras(room: f32, config_w: &[f32], figure_w: f32) -> Extras {
+/// (`figure_w` wide) while it fits, so the stop button stays in the box. The model chip and the
+/// settings button are never dropped: the chip's width is taken off `room` and the settings
+/// button is counted in `composer::BUTTON_ROW_CHROME`.
+fn composer_extras(room: f32, figure_w: f32) -> Extras {
     let ring = RING + ROW_GAP;
-    let figure = METER_GAP + figure_w;
-    let config: f32 = config_w.iter().map(|w| w + CONTROL_PAD + ROW_GAP).sum();
-    for (config_on, figure_on) in [(true, true), (true, false), (false, false)] {
-        let w = ring + if figure_on { figure } else { 0. } + if config_on { config } else { 0. };
-        if room >= w || !config_on {
-            return Extras { config: config_on && !config_w.is_empty(), figure: figure_on, w };
-        }
-    }
-    unreachable!()
+    let with_figure = ring + METER_GAP + figure_w;
+    if room >= with_figure { Extras { figure: true, w: with_figure } } else { Extras { figure: false, w: ring } }
 }
 
 /// `composer_extras` for transcript `t` in a pane `pane_w` wide.
 fn composer_extras_for(window: &Window, t: Option<&Transcript>, raw: bool, pane_w: f32) -> Extras {
     let measure = |text: &str| title::text_width(window, text, FOOTER_TEXT).ceil();
-    let config: Vec<f32> = row_config(t).into_iter().map(|o| title::text_width(window, &footer::control_text(o), CONTROL_TEXT).ceil()).collect();
-    composer_extras(pane_w - composer::BUTTON_ROW_CHROME, &config, measure(&context_text(t, raw)))
+    composer_extras(pane_w - composer::BUTTON_ROW_CHROME - model_chip_w(window, t), measure(&context_text(t, raw)))
+}
+
+/// The model chip's width: its name, the harness tile and the chip's padding.
+fn model_chip_w(window: &Window, t: Option<&Transcript>) -> f32 {
+    row_model(t).map_or(0., |o| title::text_width(window, &footer::model_name(o), CONTROL_TEXT).ceil() + CONTROL_PAD + 14. + 6. + ROW_GAP)
 }
 
 /// The context ring in the composer row: the share of the window in use as an arc from the top,
@@ -4016,15 +4042,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_button_row_drops_the_ring_figure_then_the_config_controls_before_the_stop_button() {
-        let all = composer_extras(400., &[50., 60.], 30.);
-        assert_eq!((all.config, all.figure), (true, true));
-        assert_eq!(all.w, RING + ROW_GAP + METER_GAP + 30. + 50. + 60. + 2. * (CONTROL_PAD + ROW_GAP));
-        let tight = composer_extras(all.w - 1., &[50., 60.], 30.);
-        assert_eq!((tight.config, tight.figure), (true, false));
-        let narrow = composer_extras(60., &[50., 60.], 30.);
-        assert_eq!((narrow.config, narrow.figure, narrow.w), (false, false, RING + ROW_GAP));
-        let none = composer_extras(400., &[], 30.);
-        assert_eq!((none.config, none.figure, none.w), (false, true, RING + ROW_GAP + METER_GAP + 30.));
+    fn the_button_row_drops_the_ring_figure_before_the_stop_button_and_never_the_controls() {
+        let all = composer_extras(400., 30.);
+        assert!(all.figure);
+        assert_eq!(all.w, RING + ROW_GAP + METER_GAP + 30.);
+        let tight = composer_extras(all.w - 1., 30.);
+        assert_eq!((tight.figure, tight.w), (false, RING + ROW_GAP));
     }
 }

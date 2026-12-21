@@ -2314,8 +2314,7 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
 async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
-    // The composer row carries the config controls, the mode chip then the model, and the context
-    // ring (design §8.1): the ring reads three turns answered, 10,000 tokens each of a 200,000
+    // The composer row carries the model chip, the settings button and the context ring (design §8.1): the ring reads three turns answered, 10,000 tokens each of a 200,000
     // window. The status line under it shows status only: the directory and the agent's home. A click on the ring
     // reads the raw figures; a click on a control opens its menu; picking a value asks wheeld
     // and the control follows the agent's own list.
@@ -2323,12 +2322,12 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
     let context_text = window.update(cx, |c, _, _| c.context_text(&agent_name))?.unwrap_or_default();
     ensure!(context_text.ends_with('%') && context_text != "0%", "the context ring after three turns reads {context_text:?}");
     let bounds = |cx: &mut AsyncApp, id: &str| window.update(cx, |c, _, _| c.control_bounds(&agent_name, id));
-    let (composer_b, model_b, ring_b, mode_b) = (bounds(cx, "composer")?, bounds(cx, "model")?, bounds(cx, "context")?, bounds(cx, "mode")?);
+    let (composer_b, model_b, ring_b, settings_b) = (bounds(cx, "composer")?, bounds(cx, "model")?, bounds(cx, "context")?, bounds(cx, "settings")?);
     let inside = |b: Option<(f32, f32, f32, f32)>, outer: (f32, f32, f32, f32)| b.is_some_and(|b| b.0 >= outer.0 && b.1 >= outer.1 && b.0 + b.2 <= outer.0 + outer.2 + 0.5 && b.1 + b.3 <= outer.1 + outer.3 + 0.5);
     let composer_b = composer_b.ok_or_else(|| anyhow::anyhow!("the composer was not drawn"))?;
-    ensure!(inside(model_b, composer_b) && inside(ring_b, composer_b) && inside(mode_b, composer_b), "the mode {mode_b:?}, the model {model_b:?} and the ring {ring_b:?} are not in the composer row {composer_b:?}");
-    ensure!(model_b.zip(ring_b).is_some_and(|(m, r)| m.0 + m.2 <= r.0), "the model {model_b:?} is not left of the ring {ring_b:?}");
-    ensure!(mode_b.zip(model_b).is_some_and(|(m, o)| m.0 + m.2 <= o.0 && (m.1 - o.1).abs() < 0.5), "the mode {mode_b:?} is not beside the model {model_b:?}, left of it");
+    ensure!(inside(model_b, composer_b) && inside(ring_b, composer_b) && inside(settings_b, composer_b), "the settings {settings_b:?}, the model {model_b:?} and the ring {ring_b:?} are not in the composer row {composer_b:?}");
+    ensure!(settings_b.zip(ring_b).is_some_and(|(m, r)| m.0 + m.2 <= r.0), "the settings button {settings_b:?} is not left of the ring {ring_b:?}");
+    ensure!(model_b.zip(settings_b).is_some_and(|(m, o)| m.0 + m.2 <= o.0 && (m.1 - o.1).abs() < 0.5), "the model {model_b:?} is not beside the settings button {settings_b:?}, left of it");
     // The draft has the first row to itself; the buttons sit on the row under it.
     let draft_b = bounds(cx, "draft")?.ok_or_else(|| anyhow::anyhow!("the draft was not drawn"))?;
     ensure!([model_b, ring_b].iter().all(|b| b.is_some_and(|b| b.1 >= draft_b.1 + draft_b.3)), "the model {model_b:?} or the ring {ring_b:?} is not under the draft {draft_b:?}");
@@ -2404,6 +2403,37 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
     ensure!(model_keyed.as_deref() == Some("sonnet"), "after Return on row 1 the model is {model_keyed:?}, wanted sonnet");
     ensure!(window.update(cx, |c, _, _| c.open_menu())?.is_none(), "the menu stayed open after Return");
     draw(window, None, cx)?;
+    // The settings popover holds every control but the model, and stays open while one is set.
+    let settings = window.update(cx, |c, _, _| c.control_bounds(&agent_name, "settings"))?.ok_or_else(|| anyhow::anyhow!("the settings button was not drawn"))?;
+    press(&native, settings);
+    tick(cx, 200).await;
+    draw(window, None, cx)?;
+    let opened = window.update(cx, |c, _, _| c.open_menu())?;
+    ensure!(opened == Some((agent_name.clone(), "settings".into())), "after a click on the settings button the open menu is {opened:?}");
+    draw(window, Some(output.join("client-settings-popover.png")), cx)?;
+    let (mode_id, other) = window.update(cx, |c, _, _| {
+        let o = c.transcripts.get(&agent_name).and_then(|t| t.config.iter().find(|o| o.id == "mode"))?;
+        let current = wheel_gpui::footer::control_current(o);
+        let other = wheel_gpui::footer::control_choices(o).into_iter().map(|(v, _)| v).find(|v| *v != current)?;
+        Some((o.id.clone(), other))
+    })?.ok_or_else(|| anyhow::anyhow!("the agent offers no second mode to pick"))?;
+    ensure!(window.update(cx, |c, _, _| c.control_bounds(&agent_name, "model:haiku"))?.is_none(), "the settings popover lists the model");
+    let segment = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("{mode_id}:{other}")))?.ok_or_else(|| anyhow::anyhow!("the popover drew no {mode_id}:{other} segment"))?;
+    press(&native, segment);
+    let mut mode_now = None;
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        mode_now = window.update(cx, |c, _, _| c.transcripts.get(&agent_name).and_then(|t| t.config.iter().find(|o| o.id == mode_id)).map(wheel_gpui::footer::control_current))?;
+        if mode_now.as_deref() == Some(other.as_str()) {
+            break;
+        }
+    }
+    ensure!(mode_now.as_deref() == Some(other.as_str()), "the mode after a click on its segment is {mode_now:?}, wanted {other}");
+    draw(window, None, cx)?;
+    ensure!(window.update(cx, |c, _, _| c.open_menu())?.is_some(), "the settings popover closed after a pick");
+    press(&native, settings);
+    tick(cx, 200).await;
+    ensure!(window.update(cx, |c, _, _| c.open_menu())?.is_none(), "a second click on the settings button left the popover open");
     // Tooltips: resting the pointer on the meter, a control and the pane's status dot shows the
     // Swift client's words for each.
     let any: gpui::AnyWindowHandle = window.into();
