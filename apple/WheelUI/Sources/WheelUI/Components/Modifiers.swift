@@ -15,7 +15,7 @@ import GameController
 // cornerRadius}; clipShape: {cornerRadius} or {topLeadingRadius, topTrailingRadius, bottomLeadingRadius, bottomTrailingRadius} (each absent one 0); textFieldStyle: automatic, plain or roundedBorder; opacity; lineLimit; truncationMode (head, middle, tail); multilineTextAlignment; textSelection; textCase; tracking; help;
 // disabled, accessibilityLabel; accessibilityAddTraits: one trait name or a list, SwiftUI's; hoverEffect: "highlight" (a rounded fill while the pointer is over an enabled control: SwiftUI's own
 // effect on iOS, drawn here on macOS, where SwiftUI has none) or "none" (no hover feedback, the default one included: see
-// `paneHover`); pointerStyle: "link", "grabIdle", "grabActive", "zoomIn" or "zoomOut" (the cursor SwiftUI's PointerStyle names, macOS); onHover: a table raised with `hovering` each time the
+// `paneHover`); pointerStyle: "link", "grabIdle", "grabActive", "zoomIn", "zoomOut", "columnResize", "rowResize" or "frameResize" (the cursor SwiftUI's PointerStyle names, macOS); onHover: a table raised with `hovering` each time the
 // pointer enters or leaves the view; animation: {curve (linear, easeIn, easeOut, easeInOut), duration, delay, value} animates
 // what the modifiers before it change when `value` changes, as SwiftUI's `animation(_:value:)`; safeAreaInset: {edge (top, bottom,
 // leading, trailing), spacing?, content: a component} pins the component to that edge and the page's content ends beside it;
@@ -518,13 +518,16 @@ struct PaneModifiers: ViewModifier {
                 case "grabActive": return .grabActive
                 case "zoomIn": return .zoomIn
                 case "zoomOut": return .zoomOut
+                case "columnResize": return .columnResize
+                case "rowResize": return .rowResize
+                case "frameResize": return .frameResize(position: .bottomTrailing)
                 default: return nil
                 }
             }()
             if let style { return AnyView(v.pointerStyle(style)) }
             #else
             // The phone has no pointer: a known style is a no-op there.
-            if ["link", "grabIdle", "grabActive", "zoomIn", "zoomOut"].contains(arg.stringValue ?? "") { return v }
+            if ["link", "grabIdle", "grabActive", "zoomIn", "zoomOut", "columnResize", "rowResize", "frameResize"].contains(arg.stringValue ?? "") { return v }
             #endif
         default: break
         }

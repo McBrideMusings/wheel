@@ -683,6 +683,7 @@ local function modifiers_class(state, data)
             mod("Highlighted text", { padding = { 2, 5 } }, { hoverEffect = "highlight" }),
         }, { justify = "start" })),
         mrow("pointerStyle", "link: the pointing hand (macOS)", put("Button", nil, { child = txt("Pointing hand"), variant = "borderless", action = act(), modifiers = { { pointerStyle = "link" } } })),
+        mrow("pointerStyle", "columnResize, rowResize, frameResize: the resize cursors (macOS)", put("Button", nil, { child = txt("Resize cursor"), variant = "borderless", action = act(), modifiers = { { pointerStyle = "columnResize" } } })),
         mrow("safeAreaInset, ignoresSafeArea", "a bar pinned to the foot of the page; on the iPhone its background runs under the home indicator, on the Mac it sits at the pane's foot", col({ txt("Page content ends above the bar") }, {
             align = "start",
             modifiers = {
@@ -905,6 +906,7 @@ local function pointer(c, msg)
         c.hover = pointer_hit(c, msg.x, msg.y)
     elseif msg.kind == "down" then
         c.press = { x = msg.x, y = msg.y, moved = false }
+        c.pressed = "button " .. tostring(msg.button) .. ", clicks " .. tostring(msg.clicks) .. ", keys " .. table.concat(msg.modifiers or {}, "+")
         c.hover = pointer_hit(c, msg.x, msg.y)
     elseif msg.kind == "drag" then
         local p = c.press
@@ -961,6 +963,7 @@ local function pointer_canvas(c, events)
             ctx.fillStyle = "fg"
             ctx.font = "12px sans-serif"
             ctx:fillText(if c.open == "box" then "box (open)" else "box", POINTER_BOX.x + 12, POINTER_BOX.y + 26)
+            ctx:fillText(c.pressed or "press the box with a button or a key held", POINTER_BOX.x + 12, POINTER_BOX.y + 46)
         end,
     }
 end
@@ -1020,9 +1023,9 @@ local function own_class(data, state)
                     { id = "b", rect = { 240, 96, 140, 44 }, tip = { "Node B: a long label cut to its box" } },
                     { id = "c", circle = { 200, 42, 14 }, tip = { { { t = "circle", mono = true, bold = true } } } },
                 } }) },
-            { "commands: a Canvas 2D command list a pane script records (paths, curves, arc, rect, roundRect, styles, globalAlpha, save/restore, translate, scale, rotate, fillText, drawImage); no camera, controls, background or border, `height` points tall, as wide as it is offered; reports its size as canvas-size:<canvasKey>; pointerAction raises {kind, x, y, button, dx, dy}",
+            { "commands: a Canvas 2D command list a pane script records (paths, curves, arc, rect, roundRect, styles, globalAlpha, save/restore, translate, scale, rotate, fillText, drawImage); no camera, controls, background or border, `height` points tall, as wide as it is offered; reports its size as canvas-size:<canvasKey>; pointerAction raises {kind, x, y, button, modifiers, clicks (on down), dx, dy}",
                 put("Canvas", nil, { commands = CANVAS_COMMANDS, height = 240, canvasKey = "gallery" }) },
-            { "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up|wheel|magnify, x, y, button, dx, dy} merged into msg, with magnification (the scale since the pinch began) and phase (began|changed|ended) on a magnify, and cancelled = true on an up whose press a second finger or the system took away; hover the box, click or tap to open it, drag or scroll to pan (two fingers on the phone), pinch to scale. On the phone a touch that starts on the Canvas never scrolls the page or changes pane",
+            { "draw: ui.Canvas{key, height, draw = function(ctx, w, h), on_pointer = msg}; the script draws at the size the client reports and gets {kind = move|down|drag|up|wheel|magnify, x, y, button (0 left, 1 right, 2 middle), modifiers (command, shift, option, control held), clicks (on down), dx, dy} merged into msg, with magnification (the scale since the pinch began) and phase (began|changed|ended) on a magnify, and cancelled = true on an up whose press a second finger or the system took away; hover the box, click or tap to open it, drag or scroll to pan (two fingers on the phone), pinch to scale. On the phone a touch that starts on the Canvas never scrolls the page or changes pane",
                 pointer_canvas(state.canvas, state.canvas_events) },
         } },
         { "Terminal", "Terminal", {
