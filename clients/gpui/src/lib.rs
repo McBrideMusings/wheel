@@ -79,6 +79,7 @@ pub fn forget_window(id: &str) {
 /// opened or closed, so its owner's tab, row and grid change.
 pub fn refresh_windows(cx: &mut App) {
     cx.defer(|cx| {
+        view::sidebar_view::dirty_all(cx);
         let handles: Vec<view::ClientWindow> = HANDLES.with(|h| h.borrow().values().copied().collect());
         for handle in handles {
             let _ = handle.update(cx, |_, _, cx| cx.notify());
