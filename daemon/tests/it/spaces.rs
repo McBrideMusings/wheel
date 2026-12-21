@@ -8608,7 +8608,7 @@ async fn a_plugin_pane_embeds_an_artifact_served_as_a_web_panes_page() {
     let (status, body) = http_get(&addr, &format!("/artifacts/{id}/"), &bearer).await;
     assert_eq!(status, 200);
     assert!(body.ends_with("<p>embedded</p>"), "{body}");
-    for asset in ["wheel.css", "lightbox.js", "links.js", "client.js"] {
+    for asset in ["wheel.css", "lightbox.js", "links.js", "prompt.js", "client.js"] {
         let (status, _) = http_get(&addr, &format!("/artifacts/{id}/.wheel/{asset}"), &bearer).await;
         assert_eq!(status, 200, ".wheel/{asset}");
     }

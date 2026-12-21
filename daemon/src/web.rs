@@ -900,6 +900,10 @@ const LIGHTBOX_JS: &str = include_str!("page_lightbox.js");
 /// folder opens in a new browser pane (`page_open.rs`).
 const LINKS_JS: &str = include_str!("page_links.js");
 
+/// What a page asks for with `<script src=".wheel/prompt.js">`: Copy and per-agent buttons under
+/// each `data-prompt` element (`page_agent.rs`).
+const PROMPT_JS: &str = include_str!("page_prompt.js");
+
 /// Wheel's default design system for artifact pages, served at `.wheel/wheel.css`.
 const WHEEL_CSS: &str = include_str!("wheel.css");
 
@@ -944,6 +948,65 @@ async fn page_links(
     headers: HeaderMap,
 ) -> Response {
     page_asset(&state, listener, &pane, &headers, "links.js", "text/javascript", LINKS_JS)
+}
+
+async fn page_prompt(
+    State(state): State<Arc<AppState>>,
+    Extension(listener): Extension<Listener>,
+    UrlPath(pane): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    page_asset(&state, listener, &pane, &headers, "prompt.js", "text/javascript", PROMPT_JS)
+}
+
+/// `GET /artifacts/<pane>/.wheel/agents`: the agents whose program is found on this machine.
+async fn page_agents(
+    State(state): State<Arc<AppState>>,
+    Extension(listener): Extension<Listener>,
+    UrlPath(pane): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let via = format!("artifacts {pane}/.wheel/agents");
+    if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
+        return r.into_response();
+    }
+    axum::Json(state.page_agents()).into_response()
+}
+
+/// `POST /artifacts/<pane>/.wheel/agent`: a page asks for `{agent, prompt}` to open as a chat pane
+/// right of its own (`page_agent.rs`). The reply names the pane.
+async fn page_agent(
+    State(state): State<Arc<AppState>>,
+    Extension(listener): Extension<Listener>,
+    UrlPath(pane): UrlPath<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let via = format!("artifacts {pane}/.wheel/agent");
+    if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
+        return r.into_response();
+    }
+    if body.len() > crate::page::MAX_VALUE {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "the request is over 1 MiB").into_response();
+    }
+    let req: crate::page_agent::PageAgent = match serde_json::from_slice(&body) {
+        Ok(req) => req,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, format!("the body is not {{agent, prompt}}: {e}"))
+                .into_response()
+        }
+    };
+    let agent = req.agent.clone();
+    match state.page_agent(&pane, req).await {
+        Ok(opened) => {
+            tracing::info!(via, %agent, pane = %opened, "agent chat opened for a page");
+            axum::Json(serde_json::json!({ "pane": opened })).into_response()
+        }
+        Err(why) => {
+            tracing::warn!(via, %agent, %why, "agent chat refused");
+            (StatusCode::BAD_REQUEST, why).into_response()
+        }
+    }
 }
 
 async fn page_css(
@@ -1292,6 +1355,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/artifacts/{pane}/.wheel/wheel.css", get(page_css))
         .route("/artifacts/{pane}/.wheel/lightbox.js", get(page_lightbox))
         .route("/artifacts/{pane}/.wheel/links.js", get(page_links))
+        .route("/artifacts/{pane}/.wheel/prompt.js", get(page_prompt))
+        .route("/artifacts/{pane}/.wheel/agents", get(page_agents))
+        .route("/artifacts/{pane}/.wheel/agent", post(page_agent))
         .route("/artifacts/{pane}/.wheel/open", post(page_open))
         .route("/artifacts/{pane}/.wheel/events", get(page_events))
         .route("/artifacts/{pane}/.wheel/state/{key}", put(page_state))
