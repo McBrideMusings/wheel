@@ -504,12 +504,25 @@ pub(crate) fn project_plugins(space_dir: &str) -> PathBuf {
     Path::new(space_dir).join(".wheel").join("plugins")
 }
 
+/// The project plugin folders of a space whose directory is `space_dir`, nearest first: its own,
+/// then the one beside each `wheel.toml` above it ([`crate::spaces::project_files`]).
+pub(crate) fn project_plugin_dirs(space_dir: &str) -> Vec<PathBuf> {
+    crate::spaces::project_files(space_dir)
+        .iter()
+        .filter_map(|file| Some(project_plugins(file.parent()?.to_str()?)))
+        .collect()
+}
+
 /// Every package for a space whose directory is `space_dir` (None: no project), project then
-/// machine then built-in.
+/// machine then built-in. A project package whose id a nearer project folder has is left out.
 pub(crate) fn discover(space_dir: Option<&str>, machine_dir: &Path) -> Vec<Package> {
-    let mut all = Vec::new();
-    if let Some(dir) = space_dir {
-        all.extend(scan(&project_plugins(dir), PluginScope::Project));
+    let mut all: Vec<Package> = Vec::new();
+    for dir in space_dir.map(project_plugin_dirs).unwrap_or_default() {
+        for package in scan(&dir, PluginScope::Project) {
+            if !all.iter().any(|p| p.info.id == package.info.id) {
+                all.push(package);
+            }
+        }
     }
     all.extend(scan(machine_dir, PluginScope::Machine));
     all.extend(builtin_packages());
@@ -1265,7 +1278,7 @@ impl AppState {
             .iter()
             .map(|s| s.dir())
             .collect();
-        let mut wanted: Vec<PathBuf> = cwds.iter().map(|cwd| project_plugins(cwd)).collect();
+        let mut wanted: Vec<PathBuf> = cwds.iter().flat_map(|cwd| project_plugin_dirs(cwd)).collect();
         if !wanted.is_empty() {
             wanted.push(self.machine_plugins());
         }

@@ -18,7 +18,6 @@ use tokio::task::JoinHandle;
 use wheel_proto::{ServerMsg, SettingInfo};
 
 use crate::server::AppState;
-use crate::settings::FILE;
 use crate::spaces::Spaces;
 
 /// The running watch: the directories it covers, and the task that owns its watchers.
@@ -62,7 +61,9 @@ impl AppState {
         }
         let machine = self.machine_file();
         let mut files = vec![machine.clone()];
-        files.extend(now.iter().map(|(_, cwd)| Path::new(cwd).join(FILE)));
+        files.extend(now.iter().flat_map(|(_, cwd)| crate::spaces::project_files(cwd)));
+        files.sort();
+        files.dedup();
         let (mut watchers, mut rx) = match watch_paths(&files) {
             Ok(w) => w,
             Err(e) => {
@@ -183,7 +184,7 @@ impl AppState {
     fn settings_broken(&self, scope: Option<&str>, machine: &Path) -> Option<String> {
         let mut files = vec![machine.to_path_buf()];
         if let Ok(Some((_, cwd))) = self.settings_space(scope) {
-            files.push(Path::new(&cwd).join(FILE));
+            files.extend(crate::spaces::project_files(&cwd));
         }
         files.iter().find_map(|path| {
             let text = match std::fs::read_to_string(path) {
