@@ -2917,7 +2917,7 @@ impl Client {
         let error = refusal.or(note);
         let error = error.as_deref();
         let tasks = self.task_parts(&p.leaf.id, agent, cx);
-        let footer = FooterRow { page: footer_page, zone, height: footer_h, loading: agent.filter(|_| t.is_none_or(|t| t.footer.is_none())).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
+        let footer = FooterRow { page: footer_page, zone, height: footer_h, loading: agent.filter(|a| t.is_none_or(|t| t.footer.is_none()) && self.footer_texts(a).is_empty()).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
         let chips_h = if typing { self.above_composer_height(agent) } else { 0. };
         let hint = agent.filter(|_| typing).and_then(|_| composer::hint_line(&look.hint));
         let snippets = agent.and_then(|a| composer::snippet_row(a, &p.leaf.id, &look.snippets, &self.controls, cx));
@@ -3876,7 +3876,7 @@ struct FooterRow {
     /// The `[chat.footer]` command's lines, drawn in place of `page`.
     zone: Option<Vec<Vec<footer::ZoneRun>>>,
     height: f32,
-    /// The session has not sent its footer yet: shimmer lines stand in for it.
+    /// The session has not sent its footer yet and the page has nothing drawn from an earlier one: shimmer lines stand in for it.
     loading: Option<Vec<f32>>,
 }
 
