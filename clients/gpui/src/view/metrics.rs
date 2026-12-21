@@ -24,8 +24,12 @@ pub struct ViewBudget {
 }
 
 impl ViewBudget {
-    /// Whether this frame may make another view; a refusal asks for another frame.
-    pub fn take(&mut self) -> bool {
+    /// Whether this frame may make another view. A view the window may not make (`allowed` false)
+    /// takes no turn and waits for nothing; one that is allowed but comes second asks for another frame.
+    pub fn take(&mut self, allowed: bool) -> bool {
+        if !allowed {
+            return false;
+        }
         if std::mem::replace(&mut self.made, true) {
             self.waiting = true;
             return false;
@@ -235,13 +239,23 @@ mod tests {
     #[test]
     fn a_frame_makes_one_view_and_the_next_frame_the_next() {
         let mut frame = ViewBudget::default();
-        assert!(frame.take());
+        assert!(frame.take(true));
         assert!(!frame.waiting);
-        assert!(!frame.take() && !frame.take());
+        assert!(!frame.take(true) && !frame.take(true));
         assert!(frame.waiting);
         // The frame it asked for starts a fresh budget.
         let mut next = ViewBudget::default();
-        assert!(next.take() && !next.waiting);
+        assert!(next.take(true) && !next.waiting);
+    }
+
+    #[test]
+    fn a_view_the_window_may_not_make_spends_no_turn_and_asks_for_no_frame() {
+        let mut frame = ViewBudget::default();
+        assert!(!frame.take(false) && !frame.take(false));
+        assert!(!frame.waiting);
+        // The turn is still there for a view that may be made.
+        assert!(frame.take(true));
+        assert!(!frame.waiting);
     }
 
     #[test]

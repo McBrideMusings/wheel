@@ -2739,7 +2739,7 @@ impl Client {
                     continue;
                 }
                 if self.native_view_waits(&p.leaf) {
-                    if !views.take() {
+                    if !views.take(self.may_make_view(&p.leaf.id)) {
                         continue;
                     }
                     self.open_native_view(&p.leaf);
