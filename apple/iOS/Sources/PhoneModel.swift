@@ -355,6 +355,15 @@ final class PhoneModel {
         daemonHTTP().map { Uploads(client: $0.client, daemon: $0.url, token: $0.token) }
     }
 
+    /// Sends the file at `url` (one the document picker handed over) to this Mac as `pane`'s upload and returns the path it was stored at.
+    func uploadPaneFile(_ url: URL, pane: String) async throws -> String {
+        guard let uploads = uploads() else { throw UploadFailed("not connected to the Mac") }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let data = try Data(contentsOf: url)
+        return try await uploads.upload(data, name: url.lastPathComponent, pane: pane).path
+    }
+
     /// The client that answers the daemon's renders with their bytes, with this device's current credential.
     private func renders() -> Renders? {
         daemonHTTP().map { Renders(client: $0.client, daemon: $0.url, token: $0.token) }

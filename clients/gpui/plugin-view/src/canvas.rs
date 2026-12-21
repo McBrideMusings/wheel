@@ -92,7 +92,7 @@ fn paint_segs(segs: &[Seg], origin: Point<Pixels>, fill: Option<gpui::Hsla>, str
         return;
     }
     if let Some(c) = fill
-        && let Some(p) = build(PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::non_zero())))
+        && let Some(p) = build(PathBuilder::fill().with_style(PathStyle::Fill(fill_options(segs))))
     {
         window.paint_path(p, c);
     }
@@ -112,6 +112,33 @@ fn paint_segs(segs: &[Seg], origin: Point<Pixels>, fill: Option<gpui::Hsla>, str
             window.paint_path(p, c);
         }
     }
+}
+
+// Fill cost grows with the edges the sweep line crosses at once, so sweep the way that crosses fewer: top to bottom, a row of bars (a waveform) is quadratic.
+fn fill_options(segs: &[Seg]) -> FillOptions {
+    let (mut min, mut max) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    // The length of all edges along x and along y; over the path's extent, that is how many a sweep line crosses on average.
+    let (mut run, mut rise) = (0., 0.);
+    let (mut at, mut start) = ((0., 0.), (0., 0.));
+    for s in segs {
+        let (to, drawn) = match *s {
+            Seg::Move(x, y) => {
+                start = (x, y);
+                ((x, y), false)
+            }
+            Seg::Line(x, y) | Seg::Quad(_, _, x, y) | Seg::Cubic(_, _, _, _, x, y) => ((x, y), true),
+            Seg::Close => (start, true),
+        };
+        if drawn {
+            run += f64::abs(to.0 - at.0);
+            rise += f64::abs(to.1 - at.1);
+        }
+        at = to;
+        min = (min.0.min(to.0), min.1.min(to.1));
+        max = (max.0.max(to.0), max.1.max(to.1));
+    }
+    let along = if run * (max.1 - min.1) < rise * (max.0 - min.0) { lyon::tessellation::Orientation::Horizontal } else { lyon::tessellation::Orientation::Vertical };
+    FillOptions::non_zero().with_sweep_orientation(along)
 }
 
 fn lyon_tessellation_cap() -> lyon::tessellation::LineCap {
@@ -199,7 +226,11 @@ pub struct CanvasView {
     pressed: bool,
     last: Option<(f32, f32)>,
     /// A move or drag step waiting for the next frame: kind, x, y, dx, dy.
-    pending: Option<(String, f32, f32, f32, f32)>,
+    pending: Option<(String, f32, f32, f32, f32, Json)>,
+    /// The button, modifiers and click count of the mouse event being sent; a queued move keeps the ones it had.
+    extra: Json,
+    /// The button held down, 0 left, 1 right, 2 middle.
+    held: u8,
     armed: bool,
     /// The scale of a pinch that began over the stage, 1 at its start.
     pinch: Option<f32>,
@@ -268,6 +299,34 @@ fn raise<C: PluginClient>(client: &gpui::WeakEntity<C>, pane: &str, id: &str, ke
         this.plugin_raise(&pane, &id, &key, &context, cx);
         cx.notify();
     }).ok();
+}
+
+/// A Canvas pointer event: the kind, the place, the movement, and the button, click count and modifiers `extra` holds.
+fn pointer_event(kind: &str, x: f32, y: f32, dx: f32, dy: f32, extra: &Json) -> Json {
+    let mut e = json!({"kind": kind, "x": x, "y": y, "button": 0, "dx": dx, "dy": dy});
+    if let (Some(into), Some(from)) = (e.as_object_mut(), extra.as_object()) {
+        into.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    e
+}
+
+fn button_number(b: gpui::MouseButton) -> Option<u8> {
+    match b {
+        gpui::MouseButton::Left => Some(0),
+        gpui::MouseButton::Right => Some(1),
+        gpui::MouseButton::Middle => Some(2),
+        _ => None,
+    }
+}
+
+/// The fields a pointer event adds: `button`, `modifiers` (command, shift, option, control held) and, on a press, `clicks`.
+fn mouse_extra(button: u8, clicks: usize, m: &gpui::Modifiers) -> Json {
+    let held: Vec<&str> = [(m.platform, "command"), (m.shift, "shift"), (m.alt, "option"), (m.control, "control")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n).collect();
+    let mut e = json!({"button": button, "modifiers": held});
+    if clicks > 0 {
+        e["clicks"] = json!(clicks);
+    }
+    e
 }
 
 fn local(e: Point<Pixels>, b: Bounds<Pixels>) -> (f32, f32) {
@@ -348,29 +407,30 @@ impl<C: PluginClient> Draw<'_, C> {
                 let send: Sender = {
                     let (state, client, pane, id, pointer) = (state.clone(), client.clone(), pane.clone(), id.clone(), pointer.clone());
                     Rc::new(move |kind, p, dx, dy, _window, cx| {
-                        let deliver = |k: &str, x: f32, y: f32, dx: f32, dy: f32, cx: &mut App| {
-                            raise(&client, &pane, &id, &pointer, json!({"kind": k, "x": x, "y": y, "button": 0, "dx": dx, "dy": dy}), cx);
+                        let deliver = |k: &str, x: f32, y: f32, dx: f32, dy: f32, extra: &Json, cx: &mut App| {
+                            raise(&client, &pane, &id, &pointer, pointer_event(k, x, y, dx, dy, extra), cx);
                         };
                         let mut s = state.borrow_mut();
+                        let extra = s.extra.clone();
                         if kind != "move" && kind != "drag" {
                             let waiting = s.pending.take();
                             drop(s);
-                            if let Some((k, x, y, dx, dy)) = waiting {
-                                deliver(&k, x, y, dx, dy, cx);
+                            if let Some((k, x, y, dx, dy, e)) = waiting {
+                                deliver(&k, x, y, dx, dy, &e, cx);
                             }
-                            deliver(kind, p.0, p.1, dx, dy, cx);
+                            deliver(kind, p.0, p.1, dx, dy, &extra, cx);
                             return;
                         }
                         let merged = match s.pending.take() {
-                            Some((k, _, _, wx, wy)) if k == kind => Some((kind.to_owned(), p.0, p.1, wx + dx, wy + dy)),
+                            Some((k, _, _, wx, wy, _)) if k == kind => Some((kind.to_owned(), p.0, p.1, wx + dx, wy + dy, extra.clone())),
                             Some(other) => {
-                                s.pending = Some((kind.to_owned(), p.0, p.1, dx, dy));
+                                s.pending = Some((kind.to_owned(), p.0, p.1, dx, dy, extra.clone()));
                                 drop(s);
-                                deliver(&other.0, other.1, other.2, other.3, other.4, cx);
+                                deliver(&other.0, other.1, other.2, other.3, other.4, &other.5, cx);
                                 s = state.borrow_mut();
                                 None
                             }
-                            None => Some((kind.to_owned(), p.0, p.1, dx, dy)),
+                            None => Some((kind.to_owned(), p.0, p.1, dx, dy, extra.clone())),
                         };
                         if let Some(m) = merged {
                             s.pending = Some(m);
@@ -385,8 +445,8 @@ impl<C: PluginClient> Draw<'_, C> {
                                     s.armed = false;
                                     s.pending.take()
                                 };
-                                if let Some((k, x, y, dx, dy)) = waiting {
-                                    cx.update(|cx| raise(&client, &pane, &id, &pointer, json!({"kind": k, "x": x, "y": y, "button": 0, "dx": dx, "dy": dy}), cx));
+                                if let Some((k, x, y, dx, dy, e)) = waiting {
+                                    cx.update(|cx| raise(&client, &pane, &id, &pointer, pointer_event(&k, x, y, dx, dy, &e), cx));
                                 }
                             }).detach();
                         }
@@ -395,14 +455,17 @@ impl<C: PluginClient> Draw<'_, C> {
                 {
                     let (state, send, hitbox) = (state.clone(), send.clone(), hitbox.clone());
                     window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Bubble || e.button != gpui::MouseButton::Left || !hitbox.is_hovered(window) {
+                        let Some(button) = button_number(e.button) else { return };
+                        if phase != DispatchPhase::Bubble || state.borrow().pressed || !hitbox.is_hovered(window) {
                             return;
                         }
                         let p = local(e.position, bounds);
                         {
                             let mut s = state.borrow_mut();
                             s.pressed = true;
+                            s.held = button;
                             s.last = Some(p);
+                            s.extra = mouse_extra(button, e.click_count, &e.modifiers);
                         }
                         send("down", p, 0., 0., window, cx);
                     });
@@ -415,6 +478,11 @@ impl<C: PluginClient> Draw<'_, C> {
                         }
                         let p = local(e.position, bounds);
                         let (pressed, last) = { let s = state.borrow(); (s.pressed, s.last) };
+                        {
+                            let mut s = state.borrow_mut();
+                            let held = if pressed { s.held } else { 0 };
+                            s.extra = mouse_extra(held, 0, &e.modifiers);
+                        }
                         if pressed {
                             let from = last.unwrap_or(p);
                             if p != from {
@@ -429,13 +497,14 @@ impl<C: PluginClient> Draw<'_, C> {
                 {
                     let (state, send) = (state.clone(), send.clone());
                     window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Bubble || e.button != gpui::MouseButton::Left || !state.borrow().pressed {
+                        if phase != DispatchPhase::Bubble || button_number(e.button) != Some(state.borrow().held) || !state.borrow().pressed {
                             return;
                         }
                         {
                             let mut s = state.borrow_mut();
                             s.pressed = false;
                             s.last = None;
+                            s.extra = mouse_extra(s.held, e.click_count, &e.modifiers);
                         }
                         send("up", local(e.position, bounds), 0., 0., window, cx);
                     });
@@ -466,8 +535,8 @@ impl<C: PluginClient> Draw<'_, C> {
                         s.pinch = if ended { None } else { Some(now) };
                         (s.pending.take(), now)
                     };
-                    if let Some((k, x, y, dx, dy)) = waiting {
-                        raise(&client, &pane, &id, &pointer, json!({"kind": k, "x": x, "y": y, "button": 0, "dx": dx, "dy": dy}), cx);
+                    if let Some((k, x, y, dx, dy, e)) = waiting {
+                        raise(&client, &pane, &id, &pointer, pointer_event(&k, x, y, dx, dy, &e), cx);
                     }
                     let (x, y) = local(e.position, bounds);
                     let step = if started { "began" } else if ended { "ended" } else { "changed" };
@@ -896,4 +965,59 @@ fn tooltip(h: &cv::Hit, p: (f32, f32), size: (f32, f32)) -> gpui::AnyElement {
     let y = if p.1 + 16. > size.1 - 70. { (p.1 - 70.).max(4.) } else { p.1 + 16. };
     div().absolute().left(px(x)).top(px(y)).max_w(px(320.)).px(px(9.)).py(px(5.)).bg(rgba(0x2a2a2af2)).rounded(px(6.))
         .border_1().border_color(rgba(LINE)).shadow_md().child(col).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lyon::tessellation::Orientation;
+
+    /// The orientation chosen for the one path `commands` fill, replayed as a script's Canvas is.
+    fn swept(commands: Vec<Json>) -> Orientation {
+        let mut list = vec![json!(["beginPath"])];
+        list.extend(commands);
+        list.push(json!(["fill"]));
+        match cv::replay(&cv::commands(&list)).first() {
+            Some(Paint::Fill(segs, _)) => fill_options(segs).sweep_orientation,
+            _ => panic!("no fill"),
+        }
+    }
+
+    #[test]
+    fn a_fill_is_swept_the_way_that_crosses_fewer_edges() {
+        // The audio player's waveform, at full width and at a thumbnail's, where its bars overlap.
+        for width in [1000., 112.] {
+            let step = width / 600.;
+            let bars = (0..600).map(|i| {
+                let h = 10. + f64::from(i * 37 % 150);
+                json!(["rect", f64::from(i) * step, 90. - h / 2., f64::max(step - 0.6, 1.), h])
+            });
+            assert_eq!(swept(bars.collect()), Orientation::Horizontal, "{width} wide");
+        }
+        // Rows of long bars that start at different places.
+        let rows = (0..100).map(|i| json!(["rect", f64::from(i % 7) * 150., f64::from(i) * 2., 400., 1.5]));
+        assert_eq!(swept(rows.collect()), Orientation::Vertical);
+        // One jagged area shape.
+        let mut area = vec![json!(["moveTo", 0, 100])];
+        area.extend((0..600).map(|i| json!(["lineTo", i, i * 37 % 90])));
+        area.push(json!(["lineTo", 600, 100]));
+        assert_eq!(swept(area), Orientation::Horizontal);
+    }
+}
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::*;
+
+    #[test]
+    fn an_event_carries_button_clicks_and_modifiers() {
+        let m = gpui::Modifiers { shift: true, platform: true, ..Default::default() };
+        let e = pointer_event("down", 3., 4., 0., 0., &mouse_extra(1, 2, &m));
+        assert_eq!(e["button"], 1);
+        assert_eq!(e["clicks"], 2);
+        assert_eq!(e["modifiers"], json!(["command", "shift"]));
+        let plain = pointer_event("move", 1., 2., 0., 0., &mouse_extra(0, 0, &gpui::Modifiers::default()));
+        assert_eq!(plain["modifiers"], json!([]));
+        assert!(plain.get("clicks").is_none());
+    }
 }

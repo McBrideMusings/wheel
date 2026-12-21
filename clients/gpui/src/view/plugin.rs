@@ -92,6 +92,13 @@ impl wheel_plugin_view::PluginClient for Client {
     fn plugin_share(&mut self, pane: &str, id: &str) {
         Client::plugin_share(self, pane, id)
     }
+    fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, cx: &mut Context<Self>) {
+        Client::plugin_pick_files(self, pane, id, key, multiple, cx)
+    }
+    fn plugin_drop_target(&mut self, pane: &str, id: &str, i: usize, wrapper: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let key = drop_key(pane, id, i);
+        super::composer::drop_target(Some(&key), false, |c, key, paths, at, cx| c.plugin_dropped(key, paths, at, cx), wrapper.child(el), cx).into_any_element()
+    }
 }
 
 /// `entries` as AppKit's menu items, numbered as [`flatten`] numbers their picks.
@@ -835,6 +842,63 @@ impl Client {
         }
     }
 
+    /// A `fileImporter` presented on node `id`: the Mac's open panel (files only). When wheeld runs on another machine each pick is
+    /// uploaded to it, so the `paths` the script gets are paths there; on this machine they are the picks. Cancelling raises `paths = {}`,
+    /// and an upload that failed raises the paths that made it with `error`.
+    pub fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, cx: &mut Context<Self>) {
+        self.log(format!("plugin file importer pane={pane} node={id} multiple={multiple}"));
+        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple, prompt: None });
+        let (pane, id, key) = (pane.to_owned(), id.to_owned(), key.to_owned());
+        let endpoint = self.endpoint.clone();
+        cx.spawn(async move |this, cx| {
+            let picked = match chosen.await {
+                Ok(Ok(Some(paths))) => paths,
+                _ => vec![],
+            };
+            let (stored, error) = stored_paths(&endpoint, &pane, picked).await;
+            let _ = this.update(cx, |this, cx| {
+                this.plugin_raise_files(&pane, &id, &key, stored, error, serde_json::json!({}), cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Raises `key` on node `id` with `paths` (and `error` when a file did not arrive), `extra` fields added.
+    #[allow(clippy::too_many_arguments)]
+    fn plugin_raise_files(&mut self, pane: &str, id: &str, key: &str, paths: Vec<String>, error: Option<String>, mut context: Json, cx: &mut Context<Self>) {
+        if let Some(why) = &error {
+            self.log(format!("plugin files pane={pane} node={id}: {why}"));
+        }
+        context["paths"] = serde_json::json!(paths);
+        if let Some(why) = error {
+            context["error"] = Json::String(why);
+        }
+        self.plugin_raise(pane, id, key, &context, cx);
+        cx.notify();
+    }
+
+    /// A drag of files entered or left a `dropDestination`: its `isTargeted` action, if it names one, gets `targeted`.
+    pub(super) fn plugin_drop_targeted(&mut self, key: &str, targeted: bool, cx: &mut Context<Self>) {
+        let Some((pane, id, i)) = parse_drop_key(key) else { return };
+        self.plugin_raise(&pane, &id, &format!("modifiers.{i}.dropDestination.isTargeted"), &serde_json::json!({"targeted": targeted}), cx);
+    }
+
+    /// Files dropped on a `dropDestination`: sent to wheeld's machine as a file importer's picks are, then its `action` gets
+    /// `paths` and the drop's `x` and `y` in the node's points.
+    pub(super) fn plugin_dropped(&mut self, key: &str, paths: &[std::path::PathBuf], at: (f32, f32), cx: &mut Context<Self>) {
+        let Some((pane, id, i)) = parse_drop_key(key) else { return };
+        self.plugin_drop_targeted(key, false, cx);
+        self.log(format!("plugin file drop pane={pane} node={id} files={}", paths.len()));
+        let (endpoint, picked, action) = (self.endpoint.clone(), paths.to_vec(), format!("modifiers.{i}.dropDestination.action"));
+        cx.spawn(async move |this, cx| {
+            let (stored, error) = stored_paths(&endpoint, &pane, picked).await;
+            let _ = this.update(cx, |this, cx| {
+                this.plugin_raise_files(&pane, &id, &action, stored, error, serde_json::json!({"x": at.0, "y": at.1}), cx);
+            });
+        })
+        .detach();
+    }
+
     /// A press on ShareLink `id`: the share picker opens under where the link was drawn, with its
     /// `item`. SwiftUI's ShareLink drops `subject` and `message` on the Mac, so they go nowhere here either.
     pub fn plugin_share(&mut self, pane: &str, id: &str) {
@@ -1130,5 +1194,56 @@ mod tests {
             assert!(reply["perf"][k].is_number(), "perf.{k}: {}", reply["perf"]);
         }
         assert!(reply["state"].is_string() && reply["components"].is_array() && reply["feeds"].is_object(), "{reply}");
+    }
+}
+
+/// `picked` as paths on the machine wheeld runs on: this Mac's own paths when wheeld is here, else each file uploaded to
+/// wheeld as `pane`'s upload, stopping at the first that fails (the ones that arrived, and why the rest did not).
+async fn stored_paths(endpoint: &crate::daemon::Endpoint, pane: &str, picked: Vec<std::path::PathBuf>) -> (Vec<String>, Option<String>) {
+    if picked.is_empty() || endpoint.remote.is_none() {
+        return (picked.iter().map(|p| p.to_string_lossy().into_owned()).collect(), None);
+    }
+    let (done, answer) = futures::channel::oneshot::channel();
+    let (target, ep) = (pane.to_owned(), endpoint.clone());
+    std::thread::spawn(move || {
+        let mut stored = vec![];
+        let mut error = None;
+        for path in &picked {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            match crate::composer::upload(&ep, path, format!("/uploads/{target}/{}", wheel_proto::hosts::query_value(&name))) {
+                Ok(at) => stored.push(at),
+                Err(why) => {
+                    error = Some(format!("{name}: {why}"));
+                    break;
+                }
+            }
+        }
+        let _ = done.send((stored, error));
+    });
+    answer.await.unwrap_or_default()
+}
+
+/// The key a drop target is held under in `Client::file_drag`: `plugin:<pane>:<node>:<modifier index>`.
+fn drop_key(pane: &str, id: &str, i: usize) -> String {
+    format!("plugin:{pane}:{id}:{i}")
+}
+
+/// The pane, node and modifier a [`drop_key`] names.
+fn parse_drop_key(key: &str) -> Option<(String, String, usize)> {
+    let (rest, i) = key.strip_prefix("plugin:")?.rsplit_once(':')?;
+    let (pane, id) = rest.split_once(':')?;
+    Some((pane.to_owned(), id.to_owned(), i.parse().ok()?))
+}
+
+#[cfg(test)]
+mod drop_key_tests {
+    use super::*;
+
+    #[test]
+    fn a_drop_key_names_its_pane_node_and_modifier() {
+        let key = drop_key("p12", "root/=a:b@child/Column0", 3);
+        assert_eq!(parse_drop_key(&key), Some(("p12".into(), "root/=a:b@child/Column0".into(), 3)));
+        assert_eq!(parse_drop_key("term:p1"), None);
+        assert_eq!(parse_drop_key("agent7"), None);
     }
 }

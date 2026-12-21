@@ -426,11 +426,7 @@ struct CanvasCommandStage: View {
         let action = pointerAction
         let fire = fire
         coalescer.send(e) { e in
-            var fields: [String: JSONValue] = ["kind": .string(e.kind), "x": .number(e.point.x), "y": .number(e.point.y), "button": .number(0),
-                                               "dx": .number(e.dx), "dy": .number(e.dy)]
-            if let m = e.magnification { fields["magnification"] = .number(m) }
-            if let phase = e.phase { fields["phase"] = .string(phase) }
-            if e.cancelled { fields["cancelled"] = .bool(true) }
+            let fields = e.fields
             fire(action, fields)
         }
     }

@@ -528,6 +528,20 @@ impl Client {
         self.attachments.get(agent).is_some_and(|t| !t.is_empty())
     }
 
+    /// Changes the files a drag holds over a drop target, telling a plugin `dropDestination` the drag entered or left it.
+    pub(super) fn set_file_drag(&mut self, held: Option<(String, Vec<PathBuf>)>, cx: &mut Context<Self>) {
+        let (was, now) = (self.file_drag.as_ref().map(|(k, _)| k.clone()), held.as_ref().map(|(k, _)| k.clone()));
+        self.file_drag = held;
+        if was != now {
+            if let Some(old) = was.filter(|k| k.starts_with("plugin:")) {
+                self.plugin_drop_targeted(&old, false, cx);
+            }
+            if let Some(new) = now.filter(|k| k.starts_with("plugin:")) {
+                self.plugin_drop_targeted(&new, true, cx);
+            }
+        }
+    }
+
     /// Attach files and folders to `agent`'s next message, where they are.
     pub fn attach_paths(&mut self, agent: &str, paths: &[PathBuf], cx: &mut Context<Self>) {
         let tray = self.attachments.entry(agent.to_owned()).or_default();
@@ -770,7 +784,7 @@ fn slider(agent: &str, option: &wheel_proto::ConfigOption, choices: &[(String, S
 /// sends no mouse move: the drop is found by where the pointer is instead. The drag's moves name
 /// the files (`Client::file_drag`), and the release over the box's hitbox attaches them.
 /// `key` names the target in `file_drag` (an agent id, or `term:<pane>`); `on_drop` takes the files.
-pub(super) fn drop_target(agent: Option<&str>, over: bool, on_drop: fn(&mut Client, &str, &[PathBuf], &mut Context<Client>), el: gpui::Div, cx: &mut Context<Client>) -> gpui::Div {
+pub(super) fn drop_target(agent: Option<&str>, over: bool, on_drop: fn(&mut Client, &str, &[PathBuf], (f32, f32), &mut Context<Client>), el: gpui::Div, cx: &mut Context<Client>) -> gpui::Div {
     let Some(agent) = agent.map(str::to_owned) else { return el };
     let (moved, released, weak) = (agent.clone(), agent, cx.entity().downgrade());
     el.relative()
@@ -778,20 +792,21 @@ pub(super) fn drop_target(agent: Option<&str>, over: bool, on_drop: fn(&mut Clie
             let held = e.bounds.contains(&e.event.position).then(|| (moved.clone(), e.drag(cx).paths().to_vec()));
             let was_here = this.file_drag.as_ref().is_some_and(|(a, _)| *a == moved);
             if (held.is_some() || was_here) && this.file_drag != held {
-                this.file_drag = held;
+                this.set_file_drag(held, cx);
                 cx.notify();
             }
         }))
         .child(canvas(|bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal), move |_, hitbox, window, _| {
             let (agent, weak) = (released.clone(), weak.clone());
-            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
                 if phase != gpui::DispatchPhase::Bubble || !cx.has_active_drag() || !hitbox.should_handle_scroll(window) {
                     return;
                 }
+                let at = (f32::from(e.position.x - hitbox.bounds.origin.x), f32::from(e.position.y - hitbox.bounds.origin.y));
                 let Some(client) = weak.upgrade() else { return };
                 let dropped = client.update(cx, |c, cx| {
                     let Some((_, paths)) = c.file_drag.take_if(|(a, _)| *a == agent) else { return false };
-                    on_drop(c, &agent, &paths, cx);
+                    on_drop(c, &agent, &paths, at, cx);
                     cx.notify();
                     true
                 });

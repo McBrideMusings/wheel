@@ -52,6 +52,11 @@ impl PluginClient for Shot {
     fn frames(&self) -> u64 {
         0
     }
+    /// A check's picker: it records the ask as an `Action` named `pick-files`, as the Mac's open panel would be opened.
+    fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, _cx: &mut Context<Self>) {
+        let args = serde_json::json!({"pane": pane, "node": id, "key": key, "multiple": multiple});
+        self.raised.borrow_mut().push(wheel_luau::pane::Effect::Action { name: "pick-files".into(), args });
+    }
 }
 
 impl Render for Shot {
@@ -79,6 +84,11 @@ pub fn draw(host: PluginHost<()>, w: f32, h: f32, font: &str, out: Option<&Path>
 /// page's top left. Returns what the click raised: a Button's copy, a script's action.
 pub fn click(host: PluginHost<()>, w: f32, h: f32, font: &str, at: (f32, f32)) -> Result<Vec<wheel_luau::pane::Effect>, String> {
     run(host, w, h, font, None, Some(at)).map(|(_, raised)| raised)
+}
+
+/// Draws `host`'s page as [`draw`] does and returns what drawing it raised: a presented `fileImporter` is a `pick-files` `Action`.
+pub fn drawn_effects(host: PluginHost<()>, w: f32, h: f32, font: &str) -> Result<Vec<wheel_luau::pane::Effect>, String> {
+    run(host, w, h, font, None, None).map(|(_, raised)| raised)
 }
 
 fn run(host: PluginHost<()>, w: f32, h: f32, font: &str, out: Option<&Path>, at: Option<(f32, f32)>) -> Result<(Vec<Control>, Vec<wheel_luau::pane::Effect>), String> {

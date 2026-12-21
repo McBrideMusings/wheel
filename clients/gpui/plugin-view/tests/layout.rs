@@ -109,3 +109,24 @@ fn a_safe_area_inset_bar_sits_at_the_foot_of_the_pane() {
     assert!(f32::from(body.origin.y + body.size.height) <= f32::from(bar.origin.y) + 0.5, "the page's content runs under the bar");
     assert!(!drawn.iter().any(|c| c.id.contains("⚠︎")), "a warning mark drew");
 }
+
+/// A `fileImporter` whose `presented` is true opens the picker once however many frames draw it, with the key path of its action and
+/// whether several files may be picked; one that is not presented opens nothing.
+#[test]
+fn a_presented_file_importer_opens_the_picker_once() {
+    let page = |presented: bool| {
+        let node = json!({"component": "Button", "key": "b", "child": {"component": "Text", "text": "Choose"}, "action": {"type": "open"},
+            "modifiers": [{"fileImporter": {"presented": presented, "allowsMultipleSelection": true, "action": {"type": "picked"}}}]});
+        wheel_luau::PaneNode::from_json(node).expect("a view tree")
+    };
+    let asks = |presented| shot::drawn_effects(shot::host_of(&page(presented)), 300., 100., "DejaVu Sans").expect("drawn");
+    match asks(true).as_slice() {
+        [wheel_luau::pane::Effect::Action { name, args }] => {
+            assert_eq!(name, "pick-files");
+            assert_eq!(args["key"], "modifiers.0.fileImporter.action");
+            assert_eq!(args["multiple"], true);
+        }
+        other => panic!("{} asks, not one", other.len()),
+    }
+    assert!(asks(false).is_empty());
+}

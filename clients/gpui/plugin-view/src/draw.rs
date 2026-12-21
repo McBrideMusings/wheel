@@ -27,7 +27,7 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "contextMenu", "controlSize", "disabled", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
+    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "contextMenu", "controlSize", "disabled", "dropDestination", "fileImporter", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
     "gesture", "help", "highPriorityGesture", "hoverEffect", "ignoresSafeArea", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
     "onKeyPress", "onTapGesture", "opacity",
     "overlay", "padding", "pointerStyle", "resizable", "safeAreaInset", "scaledToFill", "scaledToFit", "simultaneousGesture", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
@@ -976,6 +976,28 @@ impl<C: PluginClient> Draw<'_, C> {
                 Some(t) => wrap().id(el_id(self.pane, &n.id, &format!("help{i}"))).child(el).tooltip(crate::tooltip::tip(t)).into_any_element(),
                 None => return Err(el),
             },
+            // Files from Finder dropped on the view; `for` is `"files"`, the one kind a drop takes.
+            "dropDestination" if arg.get("for").and_then(Json::as_str) == Some("files") => {
+                let (pane, id) = (self.pane.to_owned(), n.id.clone());
+                let client = cx.entity();
+                client.update(cx, |this, cx| this.plugin_drop_target(&pane, &id, i, wrap(), el, cx))
+            }
+            // The picker opens on the draw that first reads `presented` true; the script puts it back to false from the action.
+            "fileImporter" if arg.is_object() => {
+                let (pane, id) = (self.pane.to_owned(), n.id.clone());
+                if arg.get("presented").and_then(Json::as_bool) == Some(true) {
+                    if self.host.importing.borrow_mut().insert(id.clone()) {
+                        let (key, multiple) = (format!("modifiers.{i}.fileImporter.action"), arg.get("allowsMultipleSelection").and_then(Json::as_bool) == Some(true));
+                        let client = cx.entity().downgrade();
+                        cx.defer(move |cx| {
+                            client.update(cx, |this, cx| this.plugin_pick_files(&pane, &id, &key, multiple, cx)).ok();
+                        });
+                    }
+                } else {
+                    self.host.importing.borrow_mut().remove(&id);
+                }
+                el
+            }
             "onHover" if arg.is_object() => {
                 let (pane, id, key) = (self.pane.to_owned(), n.id.clone(), format!("modifiers.{i}.onHover"));
                 wrap().id(el_id(self.pane, &n.id, &format!("onhover{i}"))).child(el).on_hover(cx.listener(move |this, over: &bool, _, cx| {
@@ -997,6 +1019,9 @@ impl<C: PluginClient> Draw<'_, C> {
                     Some("grabActive") => gpui::CursorStyle::ClosedHand,
                     Some("zoomIn") => gpui::CursorStyle::DragCopy,
                     Some("zoomOut") => gpui::CursorStyle::DragLink,
+                    Some("columnResize") => gpui::CursorStyle::ResizeLeftRight,
+                    Some("rowResize") => gpui::CursorStyle::ResizeUpDown,
+                    Some("frameResize") => gpui::CursorStyle::ResizeUpLeftDownRight,
                     _ => return Err(el),
                 };
                 wrap().id(el_id(self.pane, &n.id, &format!("ptr{i}"))).cursor(style).child(el).into_any_element()

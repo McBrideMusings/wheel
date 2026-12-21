@@ -790,6 +790,7 @@ private struct PluginPage: View {
     var body: some View {
         PluginPaneView(pane: plugin)
             .environment(\.paneEmbed, { embed in AnyView(PluginEmbed(model: model, host: pane, embed: embed)) })
+            .environment(\.paneUploadFile, { url in try await model.uploadPaneFile(url, pane: pane) })
             .environment(\.paneVideoStream, { stream, input in model.videoStreams.view(pane: pane, stream: stream, input: input) })
             .environment(\.chatLinks, model.links)
             .overlay(alignment: .top) {

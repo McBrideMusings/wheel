@@ -3299,8 +3299,8 @@ impl Render for Client {
         }
         // A file drag that left the window (GPUI's `FileDropEvent::Exited` sends no mouse event)
         // leaves no files held over a composer.
-        if !cx.has_active_drag() {
-            self.file_drag = None;
+        if !cx.has_active_drag() && self.file_drag.is_some() {
+            self.set_file_drag(None, cx);
         }
         // Voice mode ends once its pane is gone; off screen it floats (`voice_float`) and goes on.
         if self.voice.as_ref().is_some_and(|s| !self.spaces.iter().any(|sp| sp.all().any(|l| l.id == s.pane))) {
@@ -3784,7 +3784,7 @@ fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, em
         .children(card)
         .children(list)
         .when_some(composer.voice, |d, pill| d.child(div().flex_none().mt(px(COMPOSER_ABOVE)).child(pill)))
-        .when(!composer.hidden && !composer_is_pill, |d| d.child(composer::drop_target(agent, attach.over, |c, a, p, cx| c.attach_paths(a, p, cx), div().flex_none().flex().flex_col()
+        .when(!composer.hidden && !composer_is_pill, |d| d.child(composer::drop_target(agent, attach.over, |c, a, p, _, cx| c.attach_paths(a, p, cx), div().flex_none().flex().flex_col()
             .children(attach.hint)
             .children(attach.snippets)
             .children(attach.chips)
