@@ -94,6 +94,11 @@ fn text_style(name: &str) -> Option<(f32, f32)> {
     })
 }
 
+/// The red mark an unknown component, icon or modifier name draws, naming it.
+fn warning_mark(name: &str) -> gpui::AnyElement {
+    div().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(format!("⚠︎ {name}")).into_any_element()
+}
+
 /// A Material icon name WheelUI maps to an SF Symbol; any other name is an SF Symbol's own.
 fn symbol_name(name: &str) -> &str {
     match name {
@@ -475,7 +480,7 @@ impl<C: PluginClient> Draw<'_, C> {
             "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" => C::draw_embed(self, n, outer, cx),
             "Icon" => {
                 let name = symbol_name(n.string("name").unwrap_or(""));
-                self.symbol(name, inner.size, inner.color >> 8).unwrap_or_else(|| div().into_any_element())
+                self.symbol(name, inner.size, inner.color >> 8).unwrap_or_else(|| warning_mark(n.string("name").unwrap_or("")))
             }
             "Image" => {
                 // SwiftUI's Image: its own pixel size, or with `resizable` the size it is offered, which `aspectRatio`,
@@ -538,7 +543,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 }
                 card.into_any_element()
             }
-            _ => self.control(n, inner, outer, cx).unwrap_or_else(|| div().into_any_element()),
+            _ => self.control(n, inner, outer, cx).unwrap_or_else(|| if COMPONENTS.contains(&n.component.as_str()) { div().into_any_element() } else { warning_mark(&n.component) }),
         }
     }
 
@@ -2299,7 +2304,7 @@ mod tests {
         assert!(unshown.is_empty(), "the gallery shows no {unshown:?}");
         let unshown: Vec<&&str> = MODIFIERS.iter().filter(|m| !mods.contains(**m)).collect();
         assert!(unshown.is_empty(), "the gallery shows no {unshown:?} modifier");
-        let unknown: Vec<&String> = comps.iter().filter(|c| !COMPONENTS.contains(&c.as_str())).collect();
+        let unknown: Vec<&String> = comps.iter().filter(|c| !COMPONENTS.contains(&c.as_str()) && c.as_str() != "Nope").collect();
         assert!(unknown.is_empty(), "the gallery names {unknown:?}, which COMPONENTS does not list");
         let unknown: Vec<&String> = mods.iter().filter(|m| !MODIFIERS.contains(&m.as_str()) && !MARKED.contains(&m.as_str())).collect();
         assert!(unknown.is_empty(), "the gallery names modifiers {unknown:?}, which MODIFIERS does not list");

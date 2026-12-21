@@ -160,7 +160,16 @@ struct PaneIcon: View {
                                    "play": "play.fill", "pause": "pause.fill", "refresh": "arrow.clockwise", "send": "paperplane", "share": "square.and.arrow.up"]
     var body: some View {
         let name = node.props["name"]?.stringValue ?? ""
-        Image(systemName: Self.material[name] ?? name)
+        let symbol = Self.material[name] ?? name
+        if Self.exists(symbol) { Image(systemName: symbol) } else { PaneWarningMark(name: name) }
+    }
+
+    private static func exists(_ symbol: String) -> Bool {
+        #if os(macOS)
+        NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil
+        #else
+        UIImage(systemName: symbol) != nil
+        #endif
     }
 }
 
