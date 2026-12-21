@@ -64,8 +64,6 @@ const BACKOFF_AFTER: u32 = 3;
 /// The longest the timer waits between runs of a command that keeps failing the same way.
 const BACKOFF_MAX: u64 = 300;
 
-/// Seconds to wait before the next tick: `every` until `BACKOFF_AFTER` alike failures, then doubled
-/// for each further one, up to `BACKOFF_MAX` (never less than `every`).
 /// Where an artifact's refresh command runs: in the folder of the project file holding its entry,
 /// so a parent folder's command runs where it was written, and in the pane's project `cwd` for a
 /// machine entry, which serves every project.
@@ -76,6 +74,8 @@ pub(crate) fn runs_in(scope: ArtifactScope, entry: &Path, cwd: &str) -> PathBuf 
     }
 }
 
+/// Seconds to wait before the next tick: `every` until `BACKOFF_AFTER` alike failures, then doubled
+/// for each further one, up to `BACKOFF_MAX` (never less than `every`).
 fn wait_secs(every: u64, streak: u32) -> u64 {
     if streak < BACKOFF_AFTER {
         return every;

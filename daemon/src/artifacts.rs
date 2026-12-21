@@ -2182,8 +2182,6 @@ mod tests {
         )
     }
 
-    /// Two entries naming one folder in the default root: reaping the first deletes only its
-    /// entry, and the folder goes with the last of them.
     #[test]
     fn a_pane_reads_every_wheel_toml_above_it_and_the_nearest_wins_a_name() {
         let (_tmp, dir) = folder();
@@ -2257,6 +2255,8 @@ mod tests {
         assert_eq!(crate::refresh::runs_in(m.scope, Path::new(&m.entry), &cwd), Path::new(&cwd));
     }
 
+    /// Two entries naming one folder in the default root: reaping the first deletes only its
+    /// entry, and the folder goes with the last of them.
     #[test]
     fn a_shared_default_folder_goes_with_the_last_entry_reaped() {
         let (_tmp, dir) = folder();
