@@ -887,6 +887,7 @@ async fn a_restored_pane_runs_its_still_running_command_again_and_a_hand_made_on
             command: command.clone(),
             focus: false,
             site: None,
+            exec: false,
         },
     )
     .await;
@@ -931,6 +932,7 @@ async fn a_command_that_ended_is_dropped_and_a_restore_does_not_run_it() {
             command: command.clone(),
             focus: false,
             site: None,
+            exec: false,
         },
     )
     .await;
@@ -6488,6 +6490,7 @@ async fn link_patterns_resolve_per_layer_skip_a_bad_entry_and_run_beside_a_pane(
             command: "echo shown-$((40+2))".into(),
             focus: true,
             site: None,
+            exec: false,
         },
     )
     .await
@@ -6508,6 +6511,7 @@ async fn link_patterns_resolve_per_layer_skip_a_bad_entry_and_run_beside_a_pane(
             command: "  ".into(),
             focus: true,
             site: None,
+            exec: false,
         },
     )
     .await;
@@ -7392,6 +7396,7 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
             command: "true".into(),
             focus: false,
             site: None,
+            exec: false,
         },
     )
     .await;
@@ -8042,6 +8047,7 @@ async fn pane_open_and_pane_run_create_a_pane_popped_out_or_backgrounded() {
         command: "true".into(),
         focus: false,
         site: Some(Backgrounded),
+        exec: false,
     };
     let tray = created(&mut ws, run).await;
     let (spaces, _) = layout(&mut ws).await;
@@ -9386,4 +9392,99 @@ async fn an_empty_pane_takes_the_folder_it_is_set_to_and_a_terminal_refuses_it()
     ok(&mut ws, terminal(&pane)).await;
     let refused = call(&mut ws, ClientMsg::PaneSetDir { req: Some(5), pane, dir: "/tmp".into() }).await;
     assert!(matches!(refused, ServerMsg::Error { .. }), "a terminal's folder is where its shell is: {refused:?}");
+}
+
+/// What `pane_exit` says about `pane`, waiting up to `wait_ms` for its process to end.
+async fn exit_of(ws: &mut Ws, pane: &str, wait_ms: Option<u64>) -> wheel_proto::PaneExit {
+    match call(ws, ClientMsg::PaneExit { req: Some(77), pane: pane.into(), wait_ms }).await {
+        ServerMsg::PaneExit { exit, .. } => exit,
+        other => panic!("pane_exit answered {other:?}"),
+    }
+}
+
+/// An `exec` pane's command is its terminal's process: `pane_exit` says it runs, then how it
+/// ended, a code or a signal, and says `gone` for a pane that is not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exec_pane_reports_how_its_process_ended() {
+    use wheel_proto::{PaneExit, TermEnd, TermEndHow};
+    let (url, _daemon) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space("/tmp")).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let a = first_pane(&spaces[0].root);
+    let run = |req: u64, command: &str| ClientMsg::PaneRun {
+        req: Some(req),
+        pane: a.clone(),
+        command: command.into(),
+        focus: false,
+        site: Some(wheel_proto::PaneSite::Backgrounded),
+        exec: true,
+    };
+    let slow = created(&mut ws, run(2, "sleep 30")).await;
+    assert_eq!(exit_of(&mut ws, &slow, None).await, PaneExit::Running);
+    // A wait that times out says it still runs.
+    assert_eq!(exit_of(&mut ws, &slow, Some(200)).await, PaneExit::Running);
+
+    let failed = created(&mut ws, run(3, "echo out; exit 3")).await;
+    assert_eq!(
+        exit_of(&mut ws, &failed, Some(10_000)).await,
+        PaneExit::Ended(TermEnd { how: TermEndHow::Exited, code: Some(3), signal: None })
+    );
+    let killed = created(&mut ws, run(4, "kill -TERM $$")).await;
+    match exit_of(&mut ws, &killed, Some(10_000)).await {
+        PaneExit::Ended(TermEnd { how: TermEndHow::Signaled, code: None, signal: Some(name) }) => {
+            assert_eq!(name, "Terminated")
+        }
+        other => panic!("{other:?}"),
+    }
+    // The end is kept with the pane, and a read after it answers at once.
+    assert!(matches!(exit_of(&mut ws, &failed, None).await, PaneExit::Ended(_)));
+    ok(&mut ws, ClientMsg::PaneClose { req: Some(5), pane: slow.clone(), force: true }).await;
+    assert_eq!(exit_of(&mut ws, &slow, None).await, PaneExit::Gone);
+    assert_eq!(exit_of(&mut ws, "p999999", None).await, PaneExit::Gone);
+}
+
+/// A restart of wheeld never runs an `exec` pane's command again: the pane comes back as a plain
+/// shell and `pane_exit` says the command was lost, with no code; one that had ended keeps its code.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_never_runs_an_exec_pane_again() {
+    use wheel_proto::{PaneExit, TermEnd, TermEndHow};
+    let dir = std::env::temp_dir().join(format!("wheel-exec-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state_file = dir.join("spaces.json");
+    let marker = dir.join("marker");
+    let (url, first_daemon) = start_daemon(Some(state_file.clone())).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(dir.to_str().unwrap())).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let a = first_pane(&spaces[0].root);
+    let run = |req: u64, command: String| ClientMsg::PaneRun {
+        req: Some(req),
+        pane: a.clone(),
+        command,
+        focus: false,
+        site: Some(wheel_proto::PaneSite::Backgrounded),
+        exec: true,
+    };
+    let running = created(&mut ws, run(2, format!("echo ran >> '{}'; sleep 30", marker.display()))).await;
+    let done = created(&mut ws, run(3, "exit 5".into())).await;
+    lines_when(&marker, 1).await;
+    exit_of(&mut ws, &done, Some(10_000)).await;
+    drop(ws);
+    first_daemon.abort();
+
+    let (url, _) = start_daemon(Some(state_file)).await;
+    let mut ws = connect(&url).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(lines_when(&marker, 1).await, ["ran"]);
+    assert_eq!(
+        exit_of(&mut ws, &running, None).await,
+        PaneExit::Ended(TermEnd { how: TermEndHow::Lost, code: None, signal: None })
+    );
+    assert_eq!(
+        exit_of(&mut ws, &done, None).await,
+        PaneExit::Ended(TermEnd { how: TermEndHow::Exited, code: Some(5), signal: None })
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

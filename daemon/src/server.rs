@@ -340,6 +340,8 @@ pub struct AppState {
     /// the restore kept before its pane is in a space; it holds whether a loop asking the login
     /// shell again is scheduled.
     pub(crate) starting_kept_agents: tokio::sync::Mutex<bool>,
+    /// Woken when a terminal's process ends or the layout changes, for a `pane_exit` that waits.
+    pub(crate) term_ended: tokio::sync::Notify,
     /// Conversations a switch is moving an agent into now, by id and the agent's name, so two
     /// switches to one id cannot both pass the check that no other agent is in it.
     pub(crate) switching_into: Mutex<std::collections::HashMap<String, String>>,
@@ -532,6 +534,7 @@ impl AppState {
             turn_ended: Mutex::new(Default::default()),
             saved_mid_turn: Mutex::new(Vec::new()),
             starting_kept_agents: tokio::sync::Mutex::new(false),
+            term_ended: tokio::sync::Notify::new(),
             switching_into: Mutex::new(Default::default()),
             statuses: Mutex::new(Default::default()),
             reports: Mutex::new(Default::default()),
@@ -668,7 +671,22 @@ impl AppState {
     }
 
     /// How to start a terminal for `seat` (its space and pane), running `shell` or the login shell.
-    fn term_launch(&self, shell: Option<String>, seat: Option<Seat>, picked: &BTreeMap<String, String>) -> Launch {
+    fn term_launch(&self, shell: Option<String>, seat: Option<Seat>, picked: &BTreeMap<String, String>, exec: Option<&str>) -> Launch {
+        let mut launch = self.shell_launch(shell, seat, picked);
+        // The command is the terminal's process, run by the shell the pane would have had.
+        if let Some(command) = exec {
+            let shell = launch
+                .program
+                .clone()
+                .or_else(|| std::env::var("SHELL").ok().filter(|s| !s.is_empty()))
+                .unwrap_or_else(|| "/bin/sh".into());
+            launch.program = Some(shell);
+            launch.args = vec!["-c".into(), command.into()];
+        }
+        launch
+    }
+
+    fn shell_launch(&self, shell: Option<String>, seat: Option<Seat>, picked: &BTreeMap<String, String>) -> Launch {
         match self.control.lock().unwrap().as_ref() {
             Some(control) => crate::shell::launch(
                 shell,
@@ -799,12 +817,13 @@ impl AppState {
         owner: Owner,
         seat: Option<(Seat<'_>, &str)>,
         picked: &BTreeMap<String, String>,
+        exec: Option<&str>,
     ) -> Result<Arc<Term>, String> {
         let id = format!("t{}", self.next_id.fetch_add(1, Ordering::SeqCst));
         if let Some((pane, dir)) = seat {
             self.pane_brief(pane, dir);
         }
-        let launch = self.term_launch(shell, seat.map(|(pane, _)| pane), picked);
+        let launch = self.term_launch(shell, seat.map(|(pane, _)| pane), picked, exec);
         let callbacks = self.term_callbacks(&id);
         let spawned = {
             let (id, cwd) = (id.clone(), cwd.clone());
@@ -934,6 +953,7 @@ impl AppState {
                     due.store(false, Ordering::SeqCst);
                     if let Some(state) = me.upgrade() {
                         state.refresh_statuses();
+                        state.record_term_ends();
                     }
                 });
             }
@@ -2547,7 +2567,7 @@ async fn handle(
         } => {
             let cwd = cwd.unwrap_or_else(|| std::env::var("HOME").unwrap_or_else(|_| "/".into()));
             match state
-                .open_term(cwd, None, (cols, rows), Owner::Client, None, &BTreeMap::new())
+                .open_term(cwd, None, (cols, rows), Owner::Client, None, &BTreeMap::new(), None)
                 .await
             {
                 Ok(term) => Some(ServerMsg::TermOpened {
@@ -2668,12 +2688,21 @@ async fn handle(
             command,
             focus,
             site,
+            exec,
         } => {
-            let ran = state.pane_run(&pane, &command, site).await;
+            let ran = state.pane_run(&pane, &command, site, exec).await;
             if let (true, Ok(new)) = (focus, &ran) {
                 state.show_pane(new);
             }
             created(req, ran)
+        }
+        ClientMsg::PaneExit { req, pane, wait_ms } => {
+            let exit = state.pane_exit(&pane, wait_ms.map(std::time::Duration::from_millis)).await;
+            match (req, exit) {
+                (Some(req), Ok(exit)) => Some(ServerMsg::PaneExit { req, pane, exit }),
+                (req, Err(e)) => Some(failed(req, e)),
+                (None, Ok(_)) => None,
+            }
         }
         ClientMsg::AgentHomes { req, agent, path } => req.map(|req| {
             let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());

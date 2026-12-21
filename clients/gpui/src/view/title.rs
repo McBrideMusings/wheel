@@ -289,7 +289,7 @@ impl Client {
             Hit::Processes => self.toggle_processes(),
             Hit::Palette => self.open_command_palette(crate::command_palette::Mode::Root),
             Hit::Pin => self.set_pinned(!self.win.pinned),
-            Hit::NewSpace => self.open_new_space_palette(),
+            Hit::NewSpace => self.create_space_here(),
             Hit::Settings => self.open_settings(),
         }
     }

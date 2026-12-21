@@ -862,7 +862,7 @@ impl Client {
         let dir = self.focused_dir();
         self.create_space_in(dir.as_deref());
     }
-    fn create_space_in(&mut self, dir: Option<&str>) {
+    pub(super) fn create_space_in(&mut self, dir: Option<&str>) {
         self.send(&ClientMsg::SpaceCreate { req: None, cwd: dir.map(str::to_owned), name: None, focus: true, background: false, pane: None, session: self.session_id.clone() });
     }
     /// Tell the pane host where the window-wide overlay is, so the native views leave it a hole and

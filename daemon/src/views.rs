@@ -275,6 +275,7 @@ impl AppState {
                 Owner::Pane,
                 Some((pane, &dir)),
                 &picked,
+                None,
             )
             .await?;
         tracing::info!(%pane, agent = %name, harness = kind.name(), %conversation, "switching to the terminal view: stopping the agent");
@@ -302,6 +303,7 @@ impl AppState {
             env: picked,
             command: None,
             program: None,
+            exec: None,
             extra: Extra::default(),
         };
         // The agent is gone, so the pane becomes the terminal before anything else can fail: a

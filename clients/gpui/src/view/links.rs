@@ -416,7 +416,7 @@ impl Client {
             Target::Run(command) => {
                 if let Some((_, pane, _)) = place {
                     record["opened"] = json!("run");
-                    self.send_layout(|req| ClientMsg::PaneRun { req: Some(req), pane, command, focus: false, site: None });
+                    self.send_layout(|req| ClientMsg::PaneRun { req: Some(req), pane, command, focus: false, site: None, exec: false });
                 }
             }
             Target::Copy(text) => {

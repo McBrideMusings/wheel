@@ -1136,6 +1136,7 @@ impl AppState {
     /// Save and broadcast the layout. Called with the spaces lock held, so clients see changes in
     /// the order they happened.
     pub(crate) fn changed(&self, spaces: &mut Spaces) {
+        self.term_ended.notify_waiters();
         self.close_lost_mirrors(spaces);
         spaces.spaces.iter_mut().for_each(sync_frames);
         self.save_state(spaces);
@@ -2175,30 +2176,7 @@ impl AppState {
             }
             (NewPaneKind::Files, _) => return Err("a files pane is set with pane_set_files".into()),
             (NewPaneKind::Empty, _) => PaneKind::empty(),
-            (NewPaneKind::Terminal, _) => {
-                let cwd = self.pane_dir(pane)?;
-                let shell = self.shell_in(&cwd);
-                self.record_recent(&cwd);
-                PaneKind::Terminal {
-                    term: self
-                        .open_term(
-                            cwd.clone(),
-                            shell,
-                            (PANE_COLS, PANE_ROWS),
-                            Owner::Pane,
-                            Some((pane, &cwd)),
-                            &Default::default(),
-                        )
-                        .await?
-                        .id
-                        .clone(),
-                    agent: None,
-                    env: Default::default(),
-                    command: None,
-                    program: None,
-                    extra: Extra::default(),
-                }
-            }
+            (NewPaneKind::Terminal, _) => self.new_terminal_kind(pane, None).await?,
         };
         let shown = self.install(pane, new, watching);
         if shown.is_ok() && kind == NewPaneKind::Plugin {
@@ -2206,6 +2184,34 @@ impl AppState {
             self.sync_plugin_watch_now().await;
         }
         shown
+    }
+
+    /// A terminal pane's kind with a new terminal in the pane's directory: its shell, or with
+    /// `exec` that command as the terminal's process.
+    async fn new_terminal_kind(&self, pane: &str, exec: Option<&str>) -> Result<PaneKind, String> {
+        let cwd = self.pane_dir(pane)?;
+        let shell = self.shell_in(&cwd);
+        self.record_recent(&cwd);
+        let term = self
+            .open_term(
+                cwd.clone(),
+                shell,
+                (PANE_COLS, PANE_ROWS),
+                Owner::Pane,
+                Some((pane, &cwd)),
+                &Default::default(),
+                exec,
+            )
+            .await?;
+        Ok(PaneKind::Terminal {
+            term: term.id.clone(),
+            agent: None,
+            env: Default::default(),
+            command: None,
+            program: None,
+            exec: exec.map(|command| Box::new(wheel_proto::TermExec { command: command.into(), end: None })),
+            extra: Extra::default(),
+        })
     }
 
     /// Make `pane` a Files pane on `target`, a folder or one file, a relative path read against
@@ -2465,12 +2471,14 @@ impl AppState {
 
     /// Run `command` in a new terminal pane split right of `pane`, in its space's directory, and
     /// return that pane. Typed into the pane's shell, so the shell stays open and
-    /// shows the output; a pane that cannot start a terminal is closed again.
+    /// shows the output; with `exec` it is instead the terminal's process (ADR-0078), which a
+    /// restart never runs again. A pane that cannot start a terminal is closed again.
     pub async fn pane_run(
         &self,
         pane: &str,
         command: &str,
         site: Option<PaneSite>,
+        exec: bool,
     ) -> Result<String, String> {
         if command.trim().is_empty() {
             return Err("there is no command to run".into());
@@ -2479,10 +2487,16 @@ impl AppState {
         let new = self
             .pane_split(pane, (!apart).then_some(Dir::Right), site)?
             .0;
-        let started = self
-            .pane_set_kind(&new, NewPaneKind::Terminal, None, None, None, None)
-            .await
-            .and_then(|_| self.start_command(&new, command, true));
+        let started = if exec {
+            match self.new_terminal_kind(&new, Some(command)).await {
+                Ok(kind) => self.install(&new, kind, None).map(|_| ()),
+                Err(e) => Err(e),
+            }
+        } else {
+            self.pane_set_kind(&new, NewPaneKind::Terminal, None, None, None, None)
+                .await
+                .and_then(|_| self.start_command(&new, command, true))
+        };
         if let Err(e) = started {
             let _ = self.pane_close(&new);
             return Err(e);
@@ -3308,9 +3322,15 @@ impl AppState {
                             term: id,
                             agent,
                             command,
+                            exec,
                             ..
                         } = slot
                         {
+                            // The exec process does not outlive the daemon and is never started
+                            // again: the pane is a plain shell, and its record says it was lost.
+                            if let Some(exec) = exec.as_mut().filter(|e| e.end.is_none()) {
+                                exec.end = Some(wheel_proto::TermEnd { how: wheel_proto::TermEndHow::Lost, code: None, signal: None });
+                            }
                             respawned += 1;
                             *id = shell.term.id.clone();
                             *leaf_cwd = Some(shell.dir);
@@ -3408,9 +3428,79 @@ impl AppState {
             loop {
                 tokio::time::sleep(TERMINAL_SAMPLE).await;
                 let Some(state) = me.upgrade() else { return };
-                let _ = tokio::task::spawn_blocking(move || state.sample_terminals()).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    state.sample_terminals();
+                    state.record_term_ends();
+                })
+                .await;
             }
         });
+    }
+
+    /// Write into each `exec` pane whose process has ended how it ended, so the layout keeps it
+    /// across a re-exec and a restart, and wake the callers of `pane_exit` that wait.
+    pub(crate) fn record_term_ends(&self) {
+        {
+            let mut spaces = self.spaces.lock().unwrap();
+            let held = self.terms.lock().unwrap();
+            let mut recorded = false;
+            for space in &mut spaces.spaces {
+                for tree in space.trees_mut() {
+                    each_leaf_mut(tree, &mut |leaf| {
+                        let Node::Pane { kind: PaneKind::Terminal { term, exec: Some(exec), .. }, .. } = leaf else {
+                            return;
+                        };
+                        if exec.end.is_some() {
+                            return;
+                        }
+                        if let Some(end) = held.get(term.as_str()).and_then(|h| h.term.end()) {
+                            tracing::info!(%term, ?end, "exec pane's process ended");
+                            exec.end = Some(end);
+                            recorded = true;
+                        }
+                    });
+                }
+            }
+            drop(held);
+            if recorded {
+                self.changed(&mut spaces);
+            }
+        }
+        self.term_ended.notify_waiters();
+    }
+
+    /// How terminal pane `pane`'s process ended, or that it runs, or that the pane is gone. With
+    /// `wait`, waits that long for it to end first.
+    pub async fn pane_exit(&self, pane: &str, wait: Option<std::time::Duration>) -> Result<wheel_proto::PaneExit, String> {
+        let deadline = wait.map(|w| tokio::time::Instant::now() + w);
+        loop {
+            let notified = self.term_ended.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let now = self.pane_exit_now(pane)?;
+            let Some(deadline) = deadline.filter(|_| now == wheel_proto::PaneExit::Running) else {
+                return Ok(now);
+            };
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return Ok(now);
+            }
+        }
+    }
+
+    fn pane_exit_now(&self, pane: &str) -> Result<wheel_proto::PaneExit, String> {
+        use wheel_proto::PaneExit;
+        let spaces = self.spaces.lock().unwrap();
+        let Ok(index) = spaces.holding(pane) else {
+            return Ok(PaneExit::Gone);
+        };
+        let Some(PaneKind::Terminal { term, exec, .. }) = space_find(&spaces.spaces[index], pane) else {
+            return Err(format!("pane {pane} is not a terminal"));
+        };
+        let end = exec
+            .as_ref()
+            .and_then(|e| e.end.clone())
+            .or_else(|| self.terms.lock().unwrap().get(term.as_str()).and_then(|h| h.term.end()));
+        Ok(end.map_or(PaneExit::Running, PaneExit::Ended))
     }
 
     /// Record, in each terminal pane, the directory its shell is in and the coding agent running

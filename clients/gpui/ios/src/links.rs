@@ -195,7 +195,7 @@ impl Phone {
             Target::Space(name) => self.show_space(place.server, &name),
             Target::Run(command) => {
                 let req = self.req();
-                self.remotes[place.server].send(&ClientMsg::PaneRun { req: Some(req), pane: place.pane.clone(), command, focus: false, site: None });
+                self.remotes[place.server].send(&ClientMsg::PaneRun { req: Some(req), pane: place.pane.clone(), command, focus: false, site: None, exec: false });
                 "run beside"
             }
             Target::Copy(text) => {
