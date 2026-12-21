@@ -451,7 +451,7 @@ pub(super) struct Elsewhere {
 /// A card for a conversation another pane is in: an accent tint and outline, always pressable,
 /// since pressing it shows that pane rather than resuming here.
 fn open_base() -> gpui::Div {
-    row_base(false, true, true).py(px(7.)).bg(rgba((crate::racks::ACCENT << 8) | 0x1A)).border_1().border_color(rgba((crate::racks::ACCENT << 8) | 0x66))
+    row_base(false, false, true).cursor_pointer().py(px(7.)).bg(rgba((crate::racks::ACCENT << 8) | 0x1A)).border_1().border_color(rgba((crate::racks::ACCENT << 8) | 0x66))
         .hover(|s| s.bg(rgba((crate::racks::ACCENT << 8) | 0x2E)))
 }
 
