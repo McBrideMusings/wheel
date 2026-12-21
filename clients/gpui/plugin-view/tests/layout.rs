@@ -30,3 +30,41 @@ fn a_horizontal_lists_parts_keep_their_width() {
     let steps: Vec<f32> = lefts.windows(2).map(|w| w[1] - w[0]).collect();
     assert!(steps.iter().all(|s| (s - 166.).abs() < 1.), "cells start {steps:?} apart, not 166");
 }
+
+/// Escape, or opening another Popover, closes every open Popover of the pane and leaves a presented Modal sheet open.
+#[test]
+fn closing_popovers_keeps_a_modal() {
+    let pop = |k: &str| json!({"component": "Popover", "key": k, "children": [{"component": "Text", "text": "t"}, {"component": "Text", "text": "c"}]});
+    let page = json!({"component": "Column", "children": [pop("a"), pop("b"),
+        {"component": "Modal", "key": "m", "children": [{"component": "Text", "text": "sheet"}]}]});
+    let mut host = shot::host_of(&wheel_luau::PaneNode::from_json(page).expect("a view tree"));
+    host.open.extend(["root/=a".to_owned(), "root/=b".to_owned(), "root/=m".to_owned()]);
+    assert!(wheel_plugin_view::host::close_popovers(&mut host));
+    assert_eq!(host.open.iter().collect::<Vec<_>>(), vec!["root/=m"]);
+    assert!(!wheel_plugin_view::host::close_popovers(&mut host), "nothing left to close");
+}
+
+/// Four borderless Buttons in an 800 pt Row, each framed maxWidth infinity under its outline, as a row of stat cards is:
+/// each takes an equal share, (800 - 3 × 8) / 4 = 194 wide, so its outline spans the share. The hover highlight a
+/// borderless Button gets wraps the Button and must pass the width on, not hug the Button's label.
+#[test]
+fn a_wide_borderless_button_fills_its_share_of_a_row() {
+    let cards: Vec<_> = (1..=4)
+        .map(|i| {
+            json!({"component": "Button", "key": format!("card{i}"), "variant": "borderless", "action": {"type": "x"},
+                "child": {"component": "Text", "text": format!("{i}")},
+                "modifiers": [{"padding": 8}, {"frame": {"maxWidth": "infinity", "alignment": "leading"}}, {"overlay": {"stroke": "separator", "cornerRadius": 8}}]})
+        })
+        .collect();
+    let page = json!({"component": "Row", "spacing": 8, "children": cards, "modifiers": [{"frame": {"maxWidth": "infinity"}}]});
+    let node = wheel_luau::PaneNode::from_json(page).expect("a view tree");
+    let drawn = shot::draw(shot::host_of(&node), 800., 200., "DejaVu Sans", None).expect("drawn");
+    let widths: Vec<f32> = (1..=4)
+        .map(|i| {
+            let id = format!("root/=card{i}");
+            let c = drawn.iter().rfind(|c| c.id == id).unwrap_or_else(|| panic!("{id} was not drawn"));
+            f32::from(c.bounds.size.width)
+        })
+        .collect();
+    assert!(widths.iter().all(|w| (w - 194.).abs() < 1.), "cards are {widths:?} wide, not 194");
+}
