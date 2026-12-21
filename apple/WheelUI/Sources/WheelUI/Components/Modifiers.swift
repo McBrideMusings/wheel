@@ -283,6 +283,14 @@ struct PaneModifiers: ViewModifier {
         var view = AnyView(content)
         for (i, entry) in list.enumerated() {
             guard let d = entry.dictionaryValue, let (name, arg) = d.first else { continue }
+            if name == "fileImporter", let d = arg.dictionaryValue {
+                view = AnyView(view.modifier(PaneFileImporter(
+                    presented: d["presented"]?.boolValue ?? false,
+                    types: paneContentTypes(d["allowedContentTypes"]?.arrayValue?.compactMap(\.stringValue) ?? []),
+                    multiple: d["allowsMultipleSelection"]?.boolValue ?? false,
+                    node: node, tree: tree, keyPath: "modifiers.\(i).fileImporter.action")))
+                continue
+            }
             if name == "onHover" {
                 let keyPath = "modifiers.\(i).onHover"
                 view = AnyView(view.onHover { over in tree.raise(node, keyPath, ["hovering": .bool(over)]) })
@@ -814,4 +822,64 @@ struct PaneFocus: ViewModifier {
             isFocused = v
         }
     }
+}
+
+
+import UniformTypeIdentifiers
+
+/// What `fileImporter`'s `allowedContentTypes` names: `movie`, `audio`, `image`, `text`, `pdf`, `data` or `item`, else a type identifier
+/// (`public.mpeg-4`) or a file extension (`wav`); everything (`item`) when none is given or none is known.
+func paneContentTypes(_ names: [String]) -> [UTType] {
+    let known: [String: UTType] = ["movie": .movie, "audio": .audio, "image": .image, "text": .text, "pdf": .pdf, "data": .data, "item": .item]
+    let types = names.compactMap { known[$0] ?? UTType($0) ?? UTType(filenameExtension: $0) }
+    return types.isEmpty ? [.item] : types
+}
+
+/// SwiftUI's `fileImporter`: the document picker opens when the script's `presented` turns true, the picks go to wheeld through
+/// `paneUploadFile` (the host's upload to the machine wheeld runs on), and the action is raised with their `paths`, empty when the
+/// picker was cancelled, plus `error` when an upload failed.
+struct PaneFileImporter: ViewModifier {
+    let presented: Bool
+    let types: [UTType]
+    let multiple: Bool
+    let node: ViewNode
+    let tree: ViewTree
+    let keyPath: String
+    @Environment(\.paneUploadFile) private var upload
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: presented, initial: true) { _, now in shown = now }
+            .fileImporter(isPresented: $shown, allowedContentTypes: types, allowsMultipleSelection: multiple) { result in
+                switch result {
+                case .success(let urls): Task { await send(urls) }
+                case .failure(let e): tree.raise(node, keyPath, ["paths": .array([]), "error": .string(e.localizedDescription)])
+                }
+            } onCancellation: {
+                tree.raise(node, keyPath, ["paths": .array([])])
+            }
+    }
+
+    @MainActor private func send(_ urls: [URL]) async {
+        var stored: [JSONValue] = []
+        var failure: String?
+        for url in urls {
+            do {
+                guard let upload else { throw NSError(domain: "wheel", code: 1, userInfo: [NSLocalizedDescriptionKey: "this client cannot send files to wheeld"]) }
+                stored.append(.string(try await upload(url)))
+            } catch {
+                failure = "\(url.lastPathComponent): \(error.localizedDescription)"
+                break
+            }
+        }
+        var fields: [String: JSONValue] = ["paths": .array(stored)]
+        if let failure { fields["error"] = .string(failure) }
+        tree.raise(node, keyPath, fields)
+    }
+}
+
+public extension EnvironmentValues {
+    /// The hosting client's upload of one picked file to the machine wheeld runs on; it answers the path there. nil: this client sends none.
+    @Entry var paneUploadFile: (@Sendable (URL) async throws -> String)? = nil
 }

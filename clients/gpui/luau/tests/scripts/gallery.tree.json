@@ -43744,6 +43744,216 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : "fileImporter"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "presented opens the picker; the action gets paths on wheeld's machine (empty on cancel)"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "action" : {
+                                      "type" : "act"
+                                    },
+                                    "child" : {
+                                      "component" : "Text",
+                                      "text" : "Choose files…"
+                                    },
+                                    "component" : "Button",
+                                    "modifiers" : [
+                                      {
+                                        "fileImporter" : {
+                                          "action" : {
+                                            "type" : "act"
+                                          },
+                                          "allowedContentTypes" : [
+                                            "movie",
+                                            "audio"
+                                          ],
+                                          "allowsMultipleSelection" : true,
+                                          "presented" : false
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "fileImporter"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "presented opens the picker; the action gets paths on wheeld's machine (empty on cancel)"
+                              },
+                              {
+                                "action" : {
+                                  "type" : "act"
+                                },
+                                "child" : {
+                                  "component" : "Text",
+                                  "text" : "Choose files…"
+                                },
+                                "component" : "Button",
+                                "modifiers" : [
+                                  {
+                                    "fileImporter" : {
+                                      "action" : {
+                                        "type" : "act"
+                                      },
+                                      "allowedContentTypes" : [
+                                        "movie",
+                                        "audio"
+                                      ],
+                                      "allowsMultipleSelection" : true,
+                                      "presented" : false
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "safeAreaInset, ignoresSafeArea"
                                   }
                                 ],

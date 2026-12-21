@@ -92,6 +92,9 @@ impl wheel_plugin_view::PluginClient for Client {
     fn plugin_share(&mut self, pane: &str, id: &str) {
         Client::plugin_share(self, pane, id)
     }
+    fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, cx: &mut Context<Self>) {
+        Client::plugin_pick_files(self, pane, id, key, multiple, cx)
+    }
 }
 
 /// `entries` as AppKit's menu items, numbered as [`flatten`] numbers their picks.
@@ -833,6 +836,56 @@ impl Client {
         if let Some((pane, id)) = self.plugin_panels.color_for.clone() {
             self.plugin_set(&pane, &id, Json::String(hex), cx);
         }
+    }
+
+    /// A `fileImporter` presented on node `id`: the Mac's open panel (files only). When wheeld runs on another machine each pick is
+    /// uploaded to it, so the `paths` the script gets are paths there; on this machine they are the picks. Cancelling raises `paths = {}`,
+    /// and an upload that failed raises the paths that made it with `error`.
+    pub fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, cx: &mut Context<Self>) {
+        self.log(format!("plugin file importer pane={pane} node={id} multiple={multiple}"));
+        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple, prompt: None });
+        let (pane, id, key) = (pane.to_owned(), id.to_owned(), key.to_owned());
+        let endpoint = self.endpoint.clone();
+        cx.spawn(async move |this, cx| {
+            let picked = match chosen.await {
+                Ok(Ok(Some(paths))) => paths,
+                _ => vec![],
+            };
+            let (stored, error) = if picked.is_empty() || endpoint.remote.is_none() {
+                (picked.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(), None)
+            } else {
+                let (done, answer) = futures::channel::oneshot::channel();
+                let (target, ep) = (pane.clone(), endpoint.clone());
+                std::thread::spawn(move || {
+                    let mut stored = vec![];
+                    let mut error = None;
+                    for path in &picked {
+                        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        match crate::composer::upload(&ep, path, format!("/uploads/{target}/{}", wheel_proto::hosts::query_value(&name))) {
+                            Ok(at) => stored.push(at),
+                            Err(why) => {
+                                error = Some(format!("{name}: {why}"));
+                                break;
+                            }
+                        }
+                    }
+                    let _ = done.send((stored, error));
+                });
+                answer.await.unwrap_or_default()
+            };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(why) = &error {
+                    this.log(format!("plugin file importer upload pane={pane}: {why}"));
+                }
+                let mut context = serde_json::json!({"paths": stored});
+                if let Some(why) = error {
+                    context["error"] = serde_json::Value::String(why);
+                }
+                this.plugin_raise(&pane, &id, &key, &context, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// A press on ShareLink `id`: the share picker opens under where the link was drawn, with its

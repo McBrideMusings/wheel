@@ -123,4 +123,7 @@ pub trait PluginClient: Sized + 'static {
     fn plugin_color_open(&mut self, _pane: &str, _id: &str, _cx: &mut Context<Self>) {}
     /// A click on ShareLink `id`.
     fn plugin_share(&mut self, _pane: &str, _id: &str) {}
+
+    /// Node `id`'s `fileImporter` was presented: open the file picker, put each pick on wheeld's machine, and raise `key` with `{paths}` (empty when cancelled; `error` when an upload failed).
+    fn plugin_pick_files(&mut self, _pane: &str, _id: &str, _key: &str, _multiple: bool, _cx: &mut Context<Self>) {}
 }

@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import Foundation
 import SwiftUI
 import Testing
@@ -67,5 +68,11 @@ import WheelKit
         #expect(paneEdges(try value(#""vertical""#)) == .vertical)
         #expect(paneEdges(try value(#"["top", "sideways"]"#)) == nil)
         #expect(paneEdges(try value("[]")) == nil)
+    }
+
+    @Test func fileImporterTypesNameKindsIdentifiersAndExtensions() {
+        #expect(paneContentTypes(["movie", "wav"]) == [.movie, UTType(filenameExtension: "wav")!])
+        #expect(paneContentTypes(["public.mpeg-4"]) == [UTType("public.mpeg-4")!])
+        #expect(paneContentTypes([]) == [.item])
     }
 }
