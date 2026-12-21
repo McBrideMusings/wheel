@@ -371,12 +371,13 @@ pub struct AppState {
 /// older than one already written, and the client replaces its layout with each it receives. A
 /// `status` behind `current`'s layout takes that one; a `spaces` older than `written` is not
 /// sent (false). `written` is the number of the newest layout sent.
-fn newest_layout(msg: &mut ServerMsg, written: &mut u64, current: impl FnOnce() -> (crate::spaces::Spaces, u64)) -> bool {
+fn newest_layout(msg: &mut ServerMsg, written: &mut u64, now: u64, current: impl FnOnce() -> (crate::spaces::Spaces, u64)) -> bool {
     match msg {
         ServerMsg::Status { spaces, sessions, layout_rev, .. } => {
-            let (now, rev) = current();
-            if rev != *layout_rev {
-                (*spaces, *sessions, *layout_rev) = (now.spaces, now.sessions, rev);
+            // `now` is the layout's number read without its lock, so a status that is current copies no layout.
+            if now != *layout_rev {
+                let (held, rev) = current();
+                (*spaces, *sessions, *layout_rev) = (held.spaces, held.sessions, rev);
             }
             *written = (*written).max(*layout_rev);
             true
@@ -1702,7 +1703,7 @@ async fn connection(
     let writer = tokio::spawn(async move {
         let mut written = 0;
         while let Some(mut msg) = out_rx.recv().await {
-            if !newest_layout(&mut msg, &mut written, || writer_state.listing_at()) {
+            if !newest_layout(&mut msg, &mut written, writer_state.layout_rev.load(Ordering::SeqCst), || writer_state.listing_at()) {
                 continue;
             }
             // The tailnet login link admits whoever follows it, so only this machine is told it.
@@ -4714,11 +4715,11 @@ mod tests {
         };
         let mut older = ServerMsg::Spaces { spaces: vec![], sessions: vec![], rev: 0 };
         let mut written = 0;
-        assert!(newest_layout(&mut newer, &mut written, || state.listing_at()));
+        assert!(newest_layout(&mut newer, &mut written, state.layout_rev.load(Ordering::SeqCst), || state.listing_at()));
         assert!(!ids(&stale).contains(&made.id), "the status was built before the space");
-        assert!(newest_layout(&mut stale, &mut written, || state.listing_at()));
+        assert!(newest_layout(&mut stale, &mut written, state.layout_rev.load(Ordering::SeqCst), || state.listing_at()));
         assert!(ids(&stale).contains(&made.id), "the status sent after the newer layout lacks {}: {:?}", made.id, ids(&stale));
-        assert!(!newest_layout(&mut older, &mut written, || state.listing_at()), "a layout older than the one sent went out");
+        assert!(!newest_layout(&mut older, &mut written, state.layout_rev.load(Ordering::SeqCst), || state.listing_at()), "a layout older than the one sent went out");
         assert_eq!(written, 1);
     }
 
