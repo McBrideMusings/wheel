@@ -4,14 +4,13 @@
 //! either file changes, so an edit by a person, an editor or an agent shows without a Reload, and
 //! again whenever a group starts, emits a line or stops (ADR-0030).
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use serde_json::json;
 use tokio::task::JoinHandle;
 use wheel_proto::{ArtifactRef, ArtifactScope};
 
 use crate::server::AppState;
-use crate::settings::FILE;
 
 /// The built-in whose page lists and runs the `[streams]` groups.
 const STREAMS: &str = "streams";
@@ -43,11 +42,10 @@ impl AppState {
             return;
         }
         let name = artifact.name().to_string();
-        let (machine, project) = (self.machine_file.clone(), Path::new(cwd).join(FILE));
-        let (mut watchers, mut rx) = match crate::web::watch_files(&[
-            machine.clone(),
-            project.clone(),
-        ]) {
+        let (machine, projects) = (self.machine_file.clone(), crate::spaces::project_files(cwd));
+        let project = projects[0].clone();
+        let files: Vec<PathBuf> = std::iter::once(machine.clone()).chain(projects).collect();
+        let (mut watchers, mut rx) = match crate::web::watch_files(&files) {
             Ok(watch) => watch,
             Err(e) => {
                 tracing::warn!(%pane, page = %name, error = %e, "could not watch the wheel.toml files; the list updates only on Reload");

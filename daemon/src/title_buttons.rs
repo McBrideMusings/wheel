@@ -13,7 +13,6 @@ use serde::Deserialize;
 use wheel_proto::{ServerMsg, SettingOrigin, SpaceInfo, TitleButtonInfo, TitleSide};
 
 use crate::server::AppState;
-use crate::settings::FILE;
 
 /// How often the loop looks again for a `wheel.toml` folder it could not watch.
 const WATCH_RETRY: Duration = Duration::from_secs(5);
@@ -160,10 +159,15 @@ pub(crate) fn merge(machine: Vec<Entry>, project: Vec<Entry>) -> Vec<Entry> {
 
 /// The merged entries for the space whose directory is `cwd`.
 pub(crate) fn resolve(machine_file: &Path, cwd: &str) -> Vec<Entry> {
-    merge(
-        read(machine_file, SettingOrigin::Machine),
-        read(&Path::new(cwd).join(FILE), SettingOrigin::Project),
-    )
+    over(read(machine_file, SettingOrigin::Machine), cwd)
+}
+
+/// `machine` with each of the project's files at `cwd` laid over it, farthest first.
+fn over(machine: Vec<Entry>, cwd: &str) -> Vec<Entry> {
+    crate::spaces::project_files(cwd)
+        .iter()
+        .rev()
+        .fold(machine, |out, file| merge(out, read(file, SettingOrigin::Project)))
 }
 
 /// An entry as a client draws it, with the state last printed laid over it.
@@ -229,8 +233,7 @@ fn resolve_all(
     spaces
         .iter()
         .map(|(id, cwd)| {
-            let project = read(&Path::new(cwd).join(FILE), SettingOrigin::Project);
-            (id.clone(), cwd.clone(), merge(machine.clone(), project))
+            (id.clone(), cwd.clone(), over(machine.clone(), cwd))
         })
         .collect()
 }
@@ -446,7 +449,7 @@ impl AppState {
     fn title_button_files(&self) -> Vec<PathBuf> {
         let mut files = vec![self.machine_file()];
         let spaces = self.spaces.lock().unwrap();
-        files.extend(spaces.spaces.iter().map(|s| Path::new(&s.dir()).join(FILE)));
+        files.extend(spaces.spaces.iter().flat_map(|s| crate::spaces::project_files(&s.dir())));
         files.sort();
         files.dedup();
         files

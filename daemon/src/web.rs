@@ -259,6 +259,24 @@ impl AppState {
         Ok(self.panes_root().join(pane))
     }
 
+    /// How a watch of `artifact`'s own folder follows its entry: every file its scope reads, and
+    /// the folder the entry resolved through them names now.
+    fn entry_follow(&self, artifact: &ArtifactRef, cwd: &str) -> Follow {
+        let (scope, space, name, machine_file) = (
+            artifact.scope(),
+            cwd.to_string(),
+            artifact.name().to_string(),
+            self.machine_file.clone(),
+        );
+        Follow {
+            files: self.artifact_registries(scope, cwd),
+            read: Arc::new(move || {
+                let entry = crate::artifacts::find(scope, &space, &machine_file, &name).ok()??;
+                Some(entry.watch_dir()?.display().to_string())
+            }),
+        }
+    }
+
     /// Show artifact `artifact` in web pane `pane`, whose space's directory is `cwd`: make the
     /// pane's data directory, watch both of the pane's roots from now on, replacing any earlier
     /// watch of that pane, and start refreshing if the artifact's entry declares a command. A
@@ -277,13 +295,13 @@ impl AppState {
         if let Ok(Some(post)) = &entry {
             if let Some(renderer) = &post.renderer {
                 post_dir = post.watch_dir();
-                let registry = self.artifact_registry(artifact.scope(), cwd);
+                let scope = artifact.scope();
                 let (machine_file, space, name) = (
                     self.machine_file.clone(),
                     cwd.to_string(),
                     artifact.name().to_string(),
                 );
-                let none = no_renderer_dir(&registry);
+                let none = no_renderer_dir(&self.artifact_registry(scope, cwd));
                 let dir = match self.renderer_located(renderer, cwd) {
                     Ok(located) => located.root,
                     Err(why) => {
@@ -291,22 +309,20 @@ impl AppState {
                         none.clone()
                     }
                 };
-                // The renderer is looked up in both scopes, so both files are watched.
+                // The renderer is looked up in both scopes, so every file of both is watched.
                 let files = wheel_proto::SCOPE_ORDER
-                    .map(|scope| crate::artifacts::registry(scope, cwd, &self.machine_file))
-                    .to_vec();
+                    .into_iter()
+                    .flat_map(|scope| self.artifact_registries(scope, cwd))
+                    .collect();
                 let follow = Follow {
                     files,
                     read: Arc::new(move || {
-                        let renderer = crate::artifacts::entry(&registry, &name).ok()??.renderer?;
+                        let renderer =
+                            crate::artifacts::find(scope, &space, &machine_file, &name).ok()??.renderer?;
                         // A file caught mid-save does not parse; keep the watch where it is
                         // rather than moving it to the waiting folder and back.
                         if wheel_proto::SCOPE_ORDER.into_iter().any(|scope| {
-                            crate::artifacts::entry(
-                                &crate::artifacts::registry(scope, &space, &machine_file),
-                                &renderer,
-                            )
-                            .is_err()
+                            crate::artifacts::find(scope, &space, &machine_file, &renderer).is_err()
                         }) {
                             return None;
                         }
@@ -330,17 +346,7 @@ impl AppState {
         match entry.map(|e| e.filter(|e| e.renderer.is_none())) {
             Ok(Some(entry)) => match entry.watch_dir() {
                 Some(dir) => {
-                    let (registry, name) = (
-                        self.artifact_registry(artifact.scope(), cwd),
-                        artifact.name().to_string(),
-                    );
-                    let follow = Follow {
-                        files: vec![registry.clone()],
-                        read: Arc::new(move || {
-                            let entry = crate::artifacts::entry(&registry, &name).ok()??;
-                            Some(entry.watch_dir()?.display().to_string())
-                        }),
-                    };
+                    let follow = self.entry_follow(artifact, cwd);
                     watches.extend(self.spawn_watch(
                         pane,
                         artifact,
@@ -368,18 +374,7 @@ impl AppState {
                 }
                 let (watched, follow) = match post_dir.as_deref() {
                     Some(post) => {
-                        let (registry, name) = (
-                            self.artifact_registry(artifact.scope(), cwd),
-                            artifact.name().to_string(),
-                        );
-                        let follow = Follow {
-                            files: vec![registry.clone()],
-                            read: Arc::new(move || {
-                                let entry = crate::artifacts::entry(&registry, &name).ok()??;
-                                Some(entry.watch_dir()?.display().to_string())
-                            }),
-                        };
-                        (post, Some(follow))
+                        (post, Some(self.entry_follow(artifact, cwd)))
                     }
                     None => (dir.as_path(), None),
                 };

@@ -24,7 +24,6 @@ use wheel_proto::{
 use crate::pty::{Attachment, TermEvent};
 use crate::server::AppState;
 use crate::spaces::StartOptions;
-use crate::settings::FILE;
 use crate::stream_time;
 
 /// How long wheeld holds a line after it arrives before emitting it, so a line stated earlier
@@ -670,15 +669,16 @@ impl AppState {
         }
     }
 
-    /// The groups of `space`'s `[streams]`: the project's over this machine's, group by group.
+    /// The groups of `space`'s `[streams]`: the project's files over this machine's, nearest
+    /// last, group by group.
     pub(crate) fn stream_ls(&self, space: Option<&str>) -> Result<Vec<StreamGroupInfo>, String> {
         let space_id = self.settings_space_id(space)?;
         let cwd = self.stream_space(&space_id)?.1;
         let mut found: BTreeMap<String, (SettingOrigin, Vec<StreamSourceInfo>)> = BTreeMap::new();
-        for (path, origin) in [
-            (self.machine_file(), SettingOrigin::Machine),
-            (Path::new(&cwd).join(FILE), SettingOrigin::Project),
-        ] {
+        let projects = crate::spaces::project_files(&cwd).into_iter().rev();
+        let layers = std::iter::once((self.machine_file(), SettingOrigin::Machine))
+            .chain(projects.map(|f| (f, SettingOrigin::Project)));
+        for (path, origin) in layers {
             for (group, sources) in groups(&path) {
                 found.insert(group, (origin, sources));
             }

@@ -20,7 +20,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use wheel_proto::{ArtifactRef, RefreshInfo, RunInfo, TimerState};
+use wheel_proto::{ArtifactRef, ArtifactScope, RefreshInfo, RunInfo, TimerState};
 
 use crate::artifacts::Entry;
 use crate::server::AppState;
@@ -66,6 +66,16 @@ const BACKOFF_MAX: u64 = 300;
 
 /// Seconds to wait before the next tick: `every` until `BACKOFF_AFTER` alike failures, then doubled
 /// for each further one, up to `BACKOFF_MAX` (never less than `every`).
+/// Where an artifact's refresh command runs: in the folder of the project file holding its entry,
+/// so a parent folder's command runs where it was written, and in the pane's project `cwd` for a
+/// machine entry, which serves every project.
+pub(crate) fn runs_in(scope: ArtifactScope, entry: &Path, cwd: &str) -> PathBuf {
+    match scope {
+        ArtifactScope::Project => entry.parent().map_or_else(|| cwd.into(), Path::to_path_buf),
+        ArtifactScope::Machine => cwd.into(),
+    }
+}
+
 fn wait_secs(every: u64, streak: u32) -> u64 {
     if streak < BACKOFF_AFTER {
         return every;
@@ -89,8 +99,11 @@ fn backoff_secs(seen: &Seen) -> Option<u64> {
 pub(crate) struct Refresh {
     pane: String,
     artifact: ArtifactRef,
-    /// The space's directory: the command's working directory.
+    /// The pane's project: `WHEEL_SPACE_DIR`.
     cwd: String,
+    /// The command's working directory: the folder of the project file holding the entry, so a
+    /// parent folder's command runs where it was written; the pane's project for a machine entry.
+    runs_in: PathBuf,
     /// The `wheel.toml` holding the artifact's entry, read afresh every run: the command, the
     /// interval and the folder all come from it as it is now.
     entry: PathBuf,
@@ -300,7 +313,7 @@ impl Refresh {
         let child = tokio::process::Command::new("/bin/sh")
             .arg("-c")
             .arg(command)
-            .current_dir(&self.cwd)
+            .current_dir(&self.runs_in)
             .envs(crate::shell::command_env(
                 self.control.as_ref(),
                 &self.instance_dir,
@@ -724,8 +737,7 @@ impl AppState {
     ) {
         // The folder the pane serves from, and nothing else: an artifact whose page is not anywhere
         // serves nothing, so its command never runs either.
-        let entry = self.artifact_registry(artifact.scope(), cwd);
-        let (Entry { command, every, .. }, dir) = match self.artifact_entry(artifact, cwd).and_then(
+        let (Entry { command, every, file: entry, .. }, dir) = match self.artifact_entry(artifact, cwd).and_then(
             |found| {
                 let found = found.ok_or("no entry for it")?;
                 let dir = found.locate()?.root;
@@ -743,10 +755,12 @@ impl AppState {
             self.stop_refresh(pane);
             return;
         };
+        let runs_in = runs_in(artifact.scope(), &entry, cwd);
         let refresh = Arc::new(Refresh {
             pane: pane.to_string(),
             artifact: artifact.clone(),
             cwd: cwd.to_string(),
+            runs_in,
             entry,
             data,
             warden: self.warden.clone(),

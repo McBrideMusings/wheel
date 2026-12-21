@@ -1092,6 +1092,22 @@ struct Layer {
     problems: BTreeMap<&'static str, String>,
 }
 
+/// What the project at `cwd` sets: each of its files ([`crate::spaces::project_files`]) laid over
+/// the one above it, so the nearest file's value for a key wins, and the problem of the file whose
+/// value would have won is the one reported.
+fn project_layer(cwd: &str) -> Layer {
+    let mut out = Layer::default();
+    for path in crate::spaces::project_files(cwd).iter().rev() {
+        let layer = file(path);
+        for (key, value) in layer.sets {
+            out.problems.remove(key);
+            out.sets.insert(key, value);
+        }
+        out.problems.extend(layer.problems);
+    }
+    out
+}
+
 /// What one `wheel.toml` sets. A file that is not there sets nothing, which is not a problem. A
 /// file that cannot be read or parsed, and a value the key does not take, each set nothing and are
 /// reported as a problem on every key they could have set: the layer below is in force, and a
@@ -1270,7 +1286,7 @@ impl AppState {
         let machine_path = self.machine_file();
         let machine = file(&machine_path);
         let project = match &resolved {
-            Some((_, cwd)) => file(&Path::new(cwd).join(FILE)),
+            Some((_, cwd)) => project_layer(cwd),
             None => Layer::default(),
         };
         let project_path = resolved
@@ -1333,12 +1349,12 @@ impl AppState {
         Ok((resolved.map(|(id, _)| id), settings))
     }
 
-    /// The shell a new terminal in the directory `cwd` starts: that directory's `wheel.toml` over
+    /// The shell a new terminal in the directory `cwd` starts: that directory's project files over
     /// the machine's, `None` when neither sets one and the login shell is meant. Takes the
     /// directory rather than a space so a restore, which opens terminals before its spaces are
     /// installed, resolves it the same way a new pane does.
     pub(crate) fn shell_in(&self, cwd: &str) -> Option<String> {
-        let project = file(&Path::new(cwd).join(FILE));
+        let project = project_layer(cwd);
         let machine = file(&self.machine_file());
         project
             .sets
