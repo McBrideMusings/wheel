@@ -3,9 +3,9 @@
 -- gives the agent's directory, branch, changes and login; `statusline.info` gives the repo's name, root and GitHub
 -- address and the papercut count; `statusline.pr` the open pull request. What a click does is drawn as a chip.
 -- The pane's address is `footer:<agent pane>/<plugin>/<pane>`. Items that do not fit give way from the end, whole.
-local CHAR_W, ICON_W, GAP, MORE_W, CHIP_W = 6.2, 18, 12, 14, 16
+local CHAR_W, DIGIT_W, ICON_W, GAP, MORE_W, CHIP_W = 6.2, 7.4, 18, 12, 14, 16
 local SIZE = 12
-local PAPERCUT_ICON = "bandage"
+local PAPERCUT_ICON = "sparkle"
 
 local function with_tilde(path, home)
     if home ~= nil and home ~= "" and string.sub(path, 1, #home) == home then
@@ -66,6 +66,10 @@ local function items(v, info, pr_info)
         add("dir", "folder", dir, reveal_chip("folder", dir, "blue", agent.directory, "Show " .. dir .. " in Finder"), true)
     end
 
+    if v.account ~= nil then
+        add("profile", "person.crop.circle", v.account.name, ui.Row{ spacing = 0, modifiers = { { help = "The " .. agent.harness .. " login this pane runs under" } }, children = { label("person.crop.circle", v.account.name, "secondary") } })
+    end
+
     if agent.branch ~= nil then
         local pr = if pr_info ~= nil and type(pr_info.pr) == "table" then pr_info.pr else nil
         local text = if pr then "#" .. pr.number .. " " .. agent.branch else agent.branch
@@ -79,6 +83,12 @@ local function items(v, info, pr_info)
         end
     end
 
+    local cuts = info and info.papercuts or 0
+    if cuts > 0 then
+        local text = tostring(cuts)
+        add("papercuts", PAPERCUT_ICON, text, ui.Row{ spacing = 0, modifiers = { { help = text .. (if cuts == 1 then " papercut" else " papercuts") .. " logged in this repo" } }, children = { label(PAPERCUT_ICON, text, "orange") } })
+    end
+
     local added, removed = agent.added or 0, agent.removed or 0
     if agent.branch ~= nil and added + removed > 0 then
         add("changes", nil, "+" .. added .. " −" .. removed, ui.Row{ spacing = 5, modifiers = { { help = "Lines added and removed against HEAD, untracked files not counted" } }, children = {
@@ -87,20 +97,17 @@ local function items(v, info, pr_info)
         } })
     end
 
-    local cuts = info and info.papercuts or 0
-    if cuts > 0 then
-        local text = tostring(cuts)
-        add("papercuts", PAPERCUT_ICON, text, ui.Row{ spacing = 0, modifiers = { { help = text .. (if cuts == 1 then " papercut" else " papercuts") .. " logged in this repo" } }, children = { label(PAPERCUT_ICON, text, "orange") } })
-    end
-
-    if v.account ~= nil then
-        add("profile", "person.crop.circle", v.account.name, ui.Row{ spacing = 0, modifiers = { { help = "The " .. agent.harness .. " login this pane runs under" } }, children = { label("person.crop.circle", v.account.name, "secondary") } })
-    end
     return out
 end
 
+-- The text's width at 12 pt: digits are wider than the average letter.
+local function text_width(text)
+    local digits = #string.gsub(text, "%D", "")
+    return (#text - digits) * CHAR_W + digits * DIGIT_W
+end
+
 local function width_of(e)
-    return #e.text * CHAR_W + (if e.icon ~= nil then ICON_W else 0) + (if e.chip then CHIP_W else 0)
+    return text_width(e.text) + (if e.icon ~= nil then ICON_W else 0) + (if e.chip then CHIP_W else 0)
 end
 
 local function init(previous)
