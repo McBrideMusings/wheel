@@ -22,13 +22,11 @@ final class LivenessUITests: XCTestCase {
 
         openMenu(shot: "answering")
         for title in Self.asksWheeld + Self.phonesOwn { XCTAssertTrue(app.buttons[title].isEnabled, "\(title) is on") }
-        XCTAssertTrue(app.buttons["new pane"].exists)
-        // A tap outside closes the menu.
+                // A tap outside closes the menu.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).tap()
 
         sync("freeze")
         XCTAssertTrue(app.descendants(matching: .any)["server unreachable"].waitForExistence(timeout: 30), "the page says so")
-        XCTAssertFalse(app.buttons["new pane"].isEnabled, "the pill's + is off")
         openMenu(shot: "silent")
         for title in Self.asksWheeld { XCTAssertFalse(app.buttons[title].isEnabled, "\(title) is off") }
         for title in Self.phonesOwn { XCTAssertTrue(app.buttons[title].isEnabled, "\(title) stays on") }

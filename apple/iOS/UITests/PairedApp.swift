@@ -23,9 +23,16 @@ extension XCUIApplication {
         buttons.matching(NSPredicate(format: "identifier IN {'agent back', 'page back'}")).firstMatch
     }
 
-    /// The shown page's title pill, which opens the panes list: a chat's, or any other page's.
+    /// The shown page's title: a chat's pill, or the name and its second line on any other page.
     var pageTitle: XCUIElement {
-        buttons.matching(NSPredicate(format: "identifier IN {'agent-header', 'page title'}")).firstMatch
+        descendants(matching: .any).matching(NSPredicate(format: "identifier IN {'agent-header', 'page title'}")).firstMatch
+    }
+
+    /// What opens the panes list from the shown page: a chat's title pill, or any other page's panes stack. The pager keeps
+    /// its neighbours' headers in the tree, so the one on screen is the hittable one.
+    var panesOpener: XCUIElement {
+        let all = buttons.matching(NSPredicate(format: "identifier IN {'agent-header', 'panes button'}"))
+        return all.allElementsBoundByIndex.first { $0.isHittable } ?? all.firstMatch
     }
 
     /// The shown page's ⋯: the pager keeps its neighbours' headers in the tree, so the one on screen is the hittable one.

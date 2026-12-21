@@ -27,8 +27,8 @@ final class PanesListUITests: XCTestCase {
         app.openSpace()
 
         // Case 1: the list is closed; the page's title pill opens it.
-        let panes = app.pageTitle
-        XCTAssertTrue(panes.waitForExistence(timeout: 10), "the page's title pill shows")
+        let panes = app.panesOpener
+        XCTAssertTrue(panes.waitForExistence(timeout: 10), "the page's panes opener shows")
         XCTAssertFalse(any("panes list").exists, "the list is closed")
         shot("quiet")
         sync("quiet")
@@ -38,8 +38,9 @@ final class PanesListUITests: XCTestCase {
 
         // Case 2: the button swaps the page for the list: the space's panes, then its agents, needs you, then working,
         // then idle, with the backgrounded agent hidden behind a button.
-        panes.tap()
+        app.panesOpener.tap()
         XCTAssertTrue(any("panes list").waitForExistence(timeout: 5), "the title pill opens the list")
+        XCTAssertTrue(app.buttons["new pane"].isEnabled, "the list's + makes a pane while the server answers")
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane row '"))
         XCTAssertTrue(waitUntil { rows.count == 3 }, "a row for each of the three panes, have \(rows.count)")
         XCTAssertEqual(rows.element(boundBy: 0).value as? String, "shown", "the first pane is the one shown")
@@ -106,7 +107,7 @@ final class PanesListUITests: XCTestCase {
         sync("open-backgrounded")
 
         // A row opens its pane and closes the list: the popped-out one is on its page.
-        panes.tap()
+        app.panesOpener.tap()
         XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane row '")).element(boundBy: 2).tap()
         XCTAssertTrue(waitUntil { !self.any("panes list").exists }, "a row tap closes the list")
@@ -114,7 +115,7 @@ final class PanesListUITests: XCTestCase {
         sync("open-popped")
 
         // A tile opens the pane too: the grid agent that replied.
-        panes.tap()
+        app.panesOpener.tap()
         XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
         tile(replied).buttons["agentrow \(replied)"].tap()
         XCTAssertTrue(waitUntil { !self.any("panes list").exists }, "a tile tap closes the list")
@@ -123,7 +124,7 @@ final class PanesListUITests: XCTestCase {
         sync("open-tile")
 
         // The list's own header back closes it.
-        panes.tap()
+        app.panesOpener.tap()
         XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
         app.pageBack.tap()
         XCTAssertTrue(waitUntil { !self.any("panes list").exists }, "the list's back closes it")
@@ -140,7 +141,7 @@ final class PanesListUITests: XCTestCase {
         sync("open-alpha")
 
         // The script stopped the working turn: alpha's list has its one agent idle, no spinner.
-        panes.tap()
+        app.panesOpener.tap()
         XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
         XCTAssertTrue(waitUntil { tiles.count == 1 }, "alpha's list has one tile, have \(tiles.count)")
         XCTAssertTrue(waitUntil { !self.app.descendants(matching: .any)["working spinner"].exists }, "no tile spins")

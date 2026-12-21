@@ -49,7 +49,7 @@ if step keyboard; then
   echo "keyboard up, innerHeight visualViewport.height offsetTop scrollY: $now"
   cat "$SHOTS/keyboard-frames.txt"
   plog "keyboard up, top"
-  check "the web field's keyboard hid the pane pill" poll 10 plog "pane pill hidden: keyboard up"
+  check "the web field's keyboard was seen up over a text field" poll 10 plog "keyboard up over a text field"
   grep "keyboard up, top" "$PLOG"
   top="$(grep -o 'keyboard up, top [0-9]*' "$PLOG" | tail -1 | awk '{print $4}')"
   webtop="$(awk '/^web/{print $2}' "$SHOTS/keyboard-frames.txt")"
@@ -60,7 +60,7 @@ if step keyboard; then
   band="$(echo "$now" | awk -v top="$top" -v webtop="$webtop" -v bar="$bar" '{printf "%d", top - webtop - bar - $2 - $3}')"
   check "the page reaches the keyboard: band of $band pt (at most 2)" test "$band" -le 2 -a "$band" -ge -2
   peval 'document.activeElement.blur()' >/dev/null
-  check "closing the keyboard brought the pane pill back" poll 10 plog "pane pill shown"
+  check "closing the keyboard was seen down" poll 10 plog "keyboard down"
   ack keyboard
 fi
 ios_ui_finish keyboard

@@ -63,6 +63,13 @@ final class CarouselUITests: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 5), "Back shows the list again")
         sync("tray-back")
 
+        // The backgrounded terminal draws the shared page header: its tile and name left-aligned, the panes stack and ⋯.
+        app.buttons["tray row \(tray[1])"].tap()
+        XCTAssertTrue(app.buttons["panes button"].waitForExistence(timeout: 5), "a terminal's page has the panes stack")
+        shot("last-page-terminal-open")
+        app.pageBack.tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "Back shows the list again")
+
         // The tray's mark carries the needs-you badge while a backgrounded pane needs the person.
         expectPages("grid grid popped popped [tray!]")
         shot("last-page-needs-you")
