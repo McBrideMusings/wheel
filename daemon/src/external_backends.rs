@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use wheel_proto::PluginScope;
 
+#[cfg(test)]
 use crate::settings::FILE;
 
 /// Where wheeld connects. Its `Debug` never prints the token.
@@ -168,12 +169,13 @@ pub(crate) fn read(path: &Path, scope: PluginScope) -> Vec<External> {
     out
 }
 
-/// This machine's entries, then the project's at `cwd`: a project entry replaces the machine's
-/// with the same `id`.
+/// This machine's entries, then those of each of the project's files at `cwd`, farthest first: a
+/// nearer entry replaces a farther one with the same `id`.
 pub(crate) fn resolve(machine_file: &Path, cwd: Option<&str>) -> Vec<External> {
     let mut out = read(machine_file, PluginScope::Machine);
     let Some(cwd) = cwd else { return out };
-    for entry in read(&Path::new(cwd).join(FILE), PluginScope::Project) {
+    let projects = crate::spaces::project_files(cwd).into_iter().rev();
+    for entry in projects.flat_map(|file| read(&file, PluginScope::Project)) {
         match out.iter().position(|e| e.id == entry.id) {
             Some(at) => out[at] = entry,
             None => out.push(entry),

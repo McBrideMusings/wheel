@@ -65,10 +65,11 @@ terminal or agent, a pane id showing it works too. `wheel <command> --help` list
   (`--wait` blocks until the key is written: post a question, wait for the answer);
   `wheel artifact data <pane> <file|->` pushes a JSON value into the running page (its
   `wheel.onData(fn)`), no reload. A page loads the helper with `<script src=".wheel/client.js">`.
-  wheeld serves three more under `.wheel/`, each loaded only by a page that names it:
+  wheeld serves four more under `.wheel/`, each loaded only by a page that names it:
   `<link rel="stylesheet" href=".wheel/wheel.css">` (Wheel's page design system),
   `<script src=".wheel/lightbox.js">` (a clicked image at least 48 px each way opens in the full window, except one with `data-no-lightbox` or inside a link or button) and
-  `<script src=".wheel/links.js">` (a link to a file in the page's folder opens in a new browser pane).
+  `<script src=".wheel/links.js">` (a link to a file in the page's folder opens in a new browser pane) and
+  `<script src=".wheel/prompt.js">` (under each element with `data-prompt="<prompt>"`: a Copy button and an "Open in <agent>" button per agent found on this machine, which opens a chat pane right of the page's pane started with the prompt).
 - `wheel config ls | get | set | unset | watch`: settings, for the machine or one space.
 - `wheel guidance show | path [--agent <name>]`: the text an agent is given and the path of the person's own guidance file for every agent or one agent (made empty if missing).
 - `[[hook]]` in wheel.toml runs a shell command on agent events: `on` names any of `turn_start`, `turn_end`, `fail`,

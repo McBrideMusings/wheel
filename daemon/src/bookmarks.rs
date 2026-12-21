@@ -7,7 +7,6 @@ use serde::Deserialize;
 use wheel_proto::{BookmarkInfo, SettingOrigin};
 
 use crate::server::AppState;
-use crate::settings::FILE;
 
 #[derive(Deserialize)]
 struct Raw {
@@ -66,13 +65,15 @@ pub(crate) fn merge(machine: Vec<BookmarkInfo>, project: Vec<BookmarkInfo>) -> V
 }
 
 impl AppState {
-    /// The bookmarks for browser pane `pane`: this machine's file, then its project's.
+    /// The bookmarks for browser pane `pane`: this machine's file, then its project's files,
+    /// farthest first.
     pub(crate) fn bookmarks(&self, pane: &str) -> Result<Vec<BookmarkInfo>, String> {
         let project = self.pane_project(pane)?;
-        Ok(merge(
-            read(&self.machine_file(), SettingOrigin::Machine),
-            read(&Path::new(&project).join(FILE), SettingOrigin::Project),
-        ))
+        let machine = read(&self.machine_file(), SettingOrigin::Machine);
+        Ok(crate::spaces::project_files(&project)
+            .iter()
+            .rev()
+            .fold(machine, |out, file| merge(out, read(file, SettingOrigin::Project))))
     }
 }
 

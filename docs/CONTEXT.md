@@ -14,7 +14,7 @@ A named split tree of panes. A space holds no directory; each pane has its own. 
 _Avoid_: tab, workspace
 
 **Project**:
-The nearest folder with a `wheel.toml` above a pane's directory, else the git root above it, else the folder itself. An artifact, plugin or title button opened in a pane shows that pane's project.
+The nearest folder with a `wheel.toml` above a pane's directory, else the git root above it, else the folder itself. An artifact, plugin or title button opened in a pane shows that pane's project, configured by its own `wheel.toml` and every one in a folder above it, over the machine's, the nearest winning a name (ADR-0079).
 _Avoid_: workspace
 
 **Window**:
@@ -64,7 +64,7 @@ An artifact whose page is HTML or Markdown on disk and which runs no process of 
 _Avoid_: plain artifact
 
 **Scope**:
-Which `wheel.toml` holds an artifact's entry: `project` (the space's) or `machine` (this machine's, `~/.wheel/wheel.toml`).
+Which `wheel.toml` holds an artifact's entry: `project` (the pane's project's, or one in a folder above it) or `machine` (this machine's, `~/.wheel/wheel.toml`).
 _Avoid_: repo, local, shared
 
 **Refresh**:

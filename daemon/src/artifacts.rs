@@ -30,7 +30,8 @@ const PAGE: &str = "index.html";
 const RESERVED: &str = crate::web::DATA;
 
 /// The keys an entry has; anything else is reported as a problem rather than ignored.
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 12] = [
+    "enabled",
     "path",
     "url",
     "title",
@@ -151,8 +152,8 @@ pub(crate) struct Located {
     pub(crate) data: Option<PathBuf>,
 }
 
-/// The `wheel.toml` a scope's entries are in: the space's, whose directory is `cwd`, or this
-/// machine's (`machine_file`).
+/// The `wheel.toml` a scope's new entries are written to: the space's, whose directory is `cwd`,
+/// or this machine's (`machine_file`).
 pub(crate) fn registry(scope: ArtifactScope, cwd: &str, machine_file: &Path) -> PathBuf {
     match scope {
         ArtifactScope::Project => Path::new(cwd).join(FILE),
@@ -160,13 +161,70 @@ pub(crate) fn registry(scope: ArtifactScope, cwd: &str, machine_file: &Path) -> 
     }
 }
 
-/// The directory a scope's `wheel.toml` may be written inside: the space's own for a project
-/// file, none for the machine's, which keeps writing through any link.
-fn inside_of(scope: ArtifactScope, cwd: &str) -> Option<&Path> {
+/// Every `wheel.toml` a scope's entries are read from, nearest first: for `project`, the space's
+/// and each one in a folder above it ([`crate::spaces::project_files`]); for `machine`, this
+/// machine's alone.
+pub(crate) fn registries(scope: ArtifactScope, cwd: &str, machine_file: &Path) -> Vec<PathBuf> {
     match scope {
-        ArtifactScope::Project => Some(Path::new(cwd)),
+        ArtifactScope::Project => crate::spaces::project_files(cwd),
+        ArtifactScope::Machine => vec![machine_file.to_path_buf()],
+    }
+}
+
+/// The files `registries` names, as a person reads them in a message.
+fn named(files: &[PathBuf]) -> String {
+    files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(" or ")
+}
+
+/// The directory a scope's `wheel.toml` at `file` may be written inside: the folder holding it for
+/// a project file, none for the machine's, which keeps writing through any link.
+fn inside_of(scope: ArtifactScope, file: &Path) -> Option<&Path> {
+    match scope {
+        ArtifactScope::Project => file.parent(),
         ArtifactScope::Machine => None,
     }
+}
+
+/// Whether an entry only hides the one of its name in a file farther up: `enabled = false`.
+fn hides(value: &toml::Value) -> bool {
+    value.get("enabled").and_then(toml::Value::as_bool) == Some(false)
+}
+
+/// Entry `name` as `scope` resolves it for the space at `cwd`: from the nearest of its
+/// [`registries`] that names it, or None when none does or that one hides it.
+pub(crate) fn find(
+    scope: ArtifactScope,
+    cwd: &str,
+    machine_file: &Path,
+    name: &str,
+) -> Result<Option<Entry>, String> {
+    for file in registries(scope, cwd, machine_file) {
+        if let Some(value) = entries(&file)?.remove(name) {
+            return Ok((!hides(&value)).then(|| Entry::read(&file, value)));
+        }
+    }
+    Ok(None)
+}
+
+/// Every entry `scope` shows for the space at `cwd`, with the file it is in, nearest file first:
+/// a name a nearer file holds is not taken again from one farther up, and an entry that hides
+/// its name is not shown.
+fn visible(
+    scope: ArtifactScope,
+    cwd: &str,
+    machine_file: &Path,
+) -> Result<Vec<(PathBuf, String, toml::Value)>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for file in registries(scope, cwd, machine_file) {
+        let by_name: BTreeMap<String, toml::Value> = entries(&file)?.into_iter().collect();
+        for (name, value) in by_name {
+            if seen.insert(name.clone()) && !hides(&value) {
+                out.push((file.clone(), name, value));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Every entry in `file`, by name. A file that is not there holds none. One that cannot be read, is
@@ -277,6 +335,8 @@ impl Entry {
                     Ok(()) => e.webhook = Some(url.trim().to_string()),
                     Err(why) => e.problems.push(why),
                 },
+                ("enabled", toml::Value::Boolean(_)) => {}
+                ("enabled", _) => e.problems.push("enabled is not true or false".into()),
                 ("title", toml::Value::String(title)) => e.title = Some(title.clone()),
                 ("description", toml::Value::String(text)) if text.trim().contains('\n') => {
                     e.problems.push("description is more than one line".into())
@@ -491,7 +551,7 @@ pub(crate) fn renderer_located_in(
     let mut found = None;
     for scope in SCOPE_ORDER {
         ArtifactRef::new(scope, name).map_err(|_| missing())?;
-        if let Some(e) = entry(&registry(scope, cwd, machine_file), name).map_err(|_| missing())? {
+        if let Some(e) = find(scope, cwd, machine_file, name).map_err(|_| missing())? {
             found = Some(e);
             break;
         }
@@ -555,22 +615,25 @@ impl AppState {
             .ok_or(format!("no space {id}"))
     }
 
-    /// The `wheel.toml` `scope`'s entries are in, for a space whose directory is `cwd`.
+    /// The `wheel.toml` `scope`'s new entries are written to, for a space whose directory is `cwd`.
     pub(crate) fn artifact_registry(&self, scope: ArtifactScope, cwd: &str) -> PathBuf {
         registry(scope, cwd, &self.machine_file)
     }
 
-    /// The entry `artifact` names for a space whose directory is `cwd`, or None when its scope's
-    /// `wheel.toml` has none of that name.
+    /// Every `wheel.toml` `scope`'s entries are read from for a space whose directory is `cwd`,
+    /// nearest first.
+    pub(crate) fn artifact_registries(&self, scope: ArtifactScope, cwd: &str) -> Vec<PathBuf> {
+        registries(scope, cwd, &self.machine_file)
+    }
+
+    /// The entry `artifact` names for a space whose directory is `cwd`, or None when none of its
+    /// scope's `wheel.toml` files shows one of that name.
     pub(crate) fn artifact_entry(
         &self,
         artifact: &ArtifactRef,
         cwd: &str,
     ) -> Result<Option<Entry>, String> {
-        entry(
-            &self.artifact_registry(artifact.scope(), cwd),
-            artifact.name(),
-        )
+        find(artifact.scope(), cwd, &self.machine_file, artifact.name())
     }
 
     /// Where `artifact`'s page really is, for a space whose directory is `cwd`, or why there is
@@ -593,7 +656,7 @@ impl AppState {
                 "no {} artifact {}: {} has no entry for it",
                 artifact.scope().name(),
                 artifact.name(),
-                self.artifact_registry(artifact.scope(), cwd).display()
+                named(&self.artifact_registries(artifact.scope(), cwd))
             )),
         }
     }
@@ -648,7 +711,7 @@ impl AppState {
             if self.artifact_entry(&artifact, cwd)?.is_some() {
                 return Ok(artifact);
             }
-            looked.push(self.artifact_registry(scope, cwd).display().to_string());
+            looked.push(named(&self.artifact_registries(scope, cwd)));
         }
         let hint = if for_pane {
             ". Give --scope to name one that does not exist yet"
@@ -901,7 +964,7 @@ impl AppState {
             };
             self.write_entry(
                 &file,
-                inside_of(scope, &cwd),
+                inside_of(scope, &file),
                 name,
                 &declared.table(&written_path(&file, &dir), name),
             )
@@ -912,7 +975,7 @@ impl AppState {
         }
         if ends_with_pane.is_some() || expires_at.is_some() {
             if let Err(e) = self.remember_lifetime_dir(&cwd) {
-                let _ = self.delete_entry(&file, inside_of(scope, &cwd), name);
+                let _ = self.delete_entry(&file, inside_of(scope, &file), name);
                 remove_made(&made_parents);
                 return Err(e);
             }
@@ -948,7 +1011,7 @@ impl AppState {
         }
         self.write_entry(
             &file,
-            inside_of(scope, &cwd),
+            inside_of(scope, &file),
             name,
             &declared.table("", name),
         )?;
@@ -1062,7 +1125,7 @@ impl AppState {
                 file.display()
             ));
         }
-        self.write_entry(&file, inside_of(scope, &cwd), &name, &table)?;
+        self.write_entry(&file, inside_of(scope, &file), &name, &table)?;
         tracing::info!(scope = scope.name(), %name, path = %path.display(), entry = %file.display(), "artifact added");
         let entry = entry(&file, &name)?.ok_or("the entry just written is not there")?;
         Ok(self.artifact_info(&artifact, entry, &cwd))
@@ -1080,7 +1143,7 @@ impl AppState {
         let was = self.artifact_show(name, scope, place)?;
         let file = PathBuf::from(&was.entry);
         let cwd = self.artifact_space(place)?;
-        self.delete_entry(&file, inside_of(was.scope, &cwd), name)?;
+        self.delete_entry(&file, inside_of(was.scope, &file), name)?;
         tracing::info!(scope = was.scope.name(), %name, entry = %file.display(), dir = %was.dir, "artifact removed");
         self.announce_gone(was.scope, &cwd, name);
         Ok(was)
@@ -1170,10 +1233,10 @@ impl AppState {
     ) -> Result<ArtifactInfo, String> {
         let cwd = self.artifact_space(place)?;
         let artifact = ArtifactRef::new(to, name)?;
-        let source = self.artifact_registry(from, &cwd);
-        let target = self.artifact_registry(to, &cwd);
-        let old = entry(&source, name)?
+        let old = find(from, &cwd, &self.machine_file, name)?
             .ok_or_else(|| format!("{name} went before it could be promoted; nothing changed"))?;
+        let source = old.file.clone();
+        let target = if from == to { source.clone() } else { self.artifact_registry(to, &cwd) };
         let declared_of = |keep: bool| Declared {
             url: old.url.clone(),
             title: old.title.clone(),
@@ -1201,9 +1264,9 @@ impl AppState {
         }
         if from == to {
             let before = table_in(&source, &declared_of(true));
-            self.delete_entry(&source, inside_of(from, &cwd), name)?;
-            if let Err(e) = self.write_entry(&target, inside_of(to, &cwd), name, &promoted) {
-                let _ = self.write_entry(&source, inside_of(from, &cwd), name, &before);
+            self.delete_entry(&source, inside_of(from, &source), name)?;
+            if let Err(e) = self.write_entry(&target, inside_of(to, &target), name, &promoted) {
+                let _ = self.write_entry(&source, inside_of(from, &source), name, &before);
                 return Err(e);
             }
         } else {
@@ -1214,9 +1277,9 @@ impl AppState {
                     target.display()
                 ));
             }
-            self.write_entry(&target, inside_of(to, &cwd), name, &promoted)?;
-            if let Err(e) = self.delete_entry(&source, inside_of(from, &cwd), name) {
-                let _ = self.delete_entry(&target, inside_of(to, &cwd), name);
+            self.write_entry(&target, inside_of(to, &target), name, &promoted)?;
+            if let Err(e) = self.delete_entry(&source, inside_of(from, &source), name) {
+                let _ = self.delete_entry(&target, inside_of(to, &target), name);
                 return Err(e);
             }
             self.announce_gone(from, &cwd, name);
@@ -1310,11 +1373,10 @@ impl AppState {
     pub(crate) fn artifact_owning(&self, cwd: &str, real: &Path) -> Option<(ArtifactScope, String, String)> {
         let mut best: Option<(usize, ArtifactScope, String, String)> = None;
         for scope in SCOPE_ORDER {
-            let file = self.artifact_registry(scope, cwd);
-            let Ok(all) = entries(&file) else {
+            let Ok(all) = visible(scope, cwd, &self.machine_file) else {
                 continue;
             };
-            for (name, value) in all {
+            for (file, name, value) in all {
                 let entry = Entry::read(&file, value);
                 let Ok(Located { root, page, .. }) = entry.locate() else {
                     continue;
@@ -1531,7 +1593,7 @@ impl AppState {
             tracing::debug!(scope = scope.name(), %name, dir = %root.display(), "artifact is out of time but not in the default folder; left alone");
             return;
         }
-        if let Err(e) = self.delete_entry(file, inside_of(scope, cwd), name) {
+        if let Err(e) = self.delete_entry(file, inside_of(scope, file), name) {
             tracing::warn!(scope = scope.name(), %name, error = %e, "cannot delete an artifact out of time");
             return;
         }
@@ -1569,7 +1631,7 @@ impl AppState {
             format!(
                 "no {} artifact {name}: {} has no entry for it",
                 artifact.scope().name(),
-                self.artifact_registry(artifact.scope(), &cwd).display()
+                named(&self.artifact_registries(artifact.scope(), &cwd))
             )
         })?;
         let mut info = self.artifact_info(&artifact, entry, &cwd);
@@ -1597,9 +1659,9 @@ impl AppState {
         let mut all = Vec::new();
         let mut resolves = BTreeMap::new();
         for scope in SCOPE_ORDER {
-            let file = self.artifact_registry(scope, cwd);
-            let by_name: BTreeMap<String, toml::Value> = entries(&file)?.into_iter().collect();
-            for (name, value) in by_name {
+            let mut shown = visible(scope, cwd, &self.machine_file)?;
+            shown.sort_by(|a, b| a.1.cmp(&b.1));
+            for (file, name, value) in shown {
                 // An entry whose name no reference can hold is not an artifact: no pane could
                 // name it.
                 let Ok(artifact) = ArtifactRef::new(scope, &name) else {
@@ -2118,6 +2180,79 @@ mod tests {
             dir.join("inst"),
             "/bin/false".into(),
         )
+    }
+
+    #[test]
+    fn a_pane_reads_every_wheel_toml_above_it_and_the_nearest_wins_a_name() {
+        let (_tmp, dir) = folder();
+        let state = state_in(&dir);
+        let grand = dir.join("grand");
+        let parent = grand.join("parent");
+        let child = parent.join("child");
+        for d in [&grand, &parent, &child] {
+            std::fs::create_dir_all(d.join("pages")).unwrap();
+            std::fs::write(d.join("pages").join(PAGE), "hi").unwrap();
+        }
+        let page = |title: &str| format!("path = \"pages\"\ntitle = \"{title}\"\n");
+        std::fs::create_dir_all(dir.join("inst")).unwrap();
+        std::fs::write(
+            dir.join("inst").join(FILE),
+            format!("[artifacts.m-only]\npath = \"{}\"\n", grand.join("pages").display()),
+        )
+        .unwrap();
+        std::fs::write(
+            grand.join(FILE),
+            format!(
+                "[artifacts.g-only]\n{}[artifacts.clash]\n{}[artifacts.hid]\n{}",
+                page("grand"),
+                page("grand clash"),
+                page("grand hid")
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            parent.join(FILE),
+            format!(
+                "[artifacts.p-only]\n{}command = \"./tool state\"\n[artifacts.clash]\n{}",
+                page("parent"),
+                page("parent clash")
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            child.join(FILE),
+            format!("[artifacts.c-only]\n{}[artifacts.hid]\nenabled = false\n", page("child")),
+        )
+        .unwrap();
+        let place = Place { dir: Some(child.to_str().unwrap()), ..Place::default() };
+        let cwd = state.artifact_space(place).unwrap();
+
+        let (all, resolves) = state.artifact_ls(place).unwrap();
+        let listed: Vec<(&str, ArtifactScope)> = all.iter().map(|a| (a.name.as_str(), a.scope)).collect();
+        for name in ["c-only", "p-only", "g-only", "clash"] {
+            assert!(listed.contains(&(name, ArtifactScope::Project)), "{name} is listed: {listed:?}");
+        }
+        assert!(listed.contains(&("m-only", ArtifactScope::Machine)), "the machine's is listed: {listed:?}");
+        assert_eq!(listed.iter().filter(|(n, _)| *n == "clash").count(), 1, "a clash lists once");
+        assert!(!resolves.contains_key("hid"), "enabled = false hides the grandparent's entry");
+        assert!(state.artifact_show("hid", None, place).is_err());
+
+        let clash = state.artifact_show("clash", None, place).unwrap();
+        assert_eq!((clash.title.as_str(), clash.entry.as_str()), ("parent clash", parent.join(FILE).to_str().unwrap()));
+
+        let p = state.artifact_show("p-only", None, place).unwrap();
+        let real = |d: &Path| d.canonicalize().unwrap().display().to_string();
+        assert_eq!(p.dir, real(&parent.join("pages")), "a parent's path is read from the parent's folder");
+        assert_eq!(
+            crate::refresh::runs_in(p.scope, Path::new(&p.entry), &cwd),
+            parent,
+            "a parent's command runs in the parent's folder"
+        );
+        let c = state.artifact_show("c-only", None, place).unwrap();
+        assert_eq!(c.dir, real(&child.join("pages")));
+        assert_eq!(crate::refresh::runs_in(c.scope, Path::new(&c.entry), &cwd), child);
+        let m = state.artifact_show("m-only", None, place).unwrap();
+        assert_eq!(crate::refresh::runs_in(m.scope, Path::new(&m.entry), &cwd), Path::new(&cwd));
     }
 
     /// Two entries naming one folder in the default root: reaping the first deletes only its

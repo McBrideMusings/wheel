@@ -230,16 +230,18 @@ fn maildir_write(maildir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
 
 impl AppState {
     /// The hooks that take the events of an agent in a space open on `cwd` (none for an agent in
-    /// no space): this machine's, then the project's.
+    /// no space): this machine's, then each of the project's files, farthest first. A hook runs in
+    /// the folder of the file that writes it.
     pub(crate) fn hooks_for(&self, cwd: Option<&str>) -> Vec<Hook> {
         let machine = self.machine_file();
         let mut hooks = hooks_in(&machine, machine.parent().unwrap_or(Path::new("/")));
-        if let Some(cwd) = cwd {
-            let project = Path::new(cwd).join(crate::settings::FILE);
+        let projects = cwd.map(crate::spaces::project_files).unwrap_or_default();
+        for project in projects.into_iter().rev() {
             if project != machine {
-                // The agents in a space can write its project's file, so only the machine's may
+                let dir = project.parent().unwrap_or(Path::new("/"));
+                // The agents in a space can write its project's files, so only the machine's may
                 // answer their permission requests.
-                hooks.extend(hooks_in(&project, Path::new(cwd)).into_iter().map(|mut hook| {
+                hooks.extend(hooks_in(&project, dir).into_iter().map(|mut hook| {
                     if hook.decide {
                         tracing::warn!(path = %project.display(), hook = %hook.run, "decide = true is taken only from this machine's wheel.toml; the project's hook runs without deciding");
                         hook.decide = false;

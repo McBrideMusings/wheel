@@ -259,6 +259,24 @@ impl AppState {
         Ok(self.panes_root().join(pane))
     }
 
+    /// How a watch of `artifact`'s own folder follows its entry: every file its scope reads, and
+    /// the folder the entry resolved through them names now.
+    fn entry_follow(&self, artifact: &ArtifactRef, cwd: &str) -> Follow {
+        let (scope, space, name, machine_file) = (
+            artifact.scope(),
+            cwd.to_string(),
+            artifact.name().to_string(),
+            self.machine_file.clone(),
+        );
+        Follow {
+            files: self.artifact_registries(scope, cwd),
+            read: Arc::new(move || {
+                let entry = crate::artifacts::find(scope, &space, &machine_file, &name).ok()??;
+                Some(entry.watch_dir()?.display().to_string())
+            }),
+        }
+    }
+
     /// Show artifact `artifact` in web pane `pane`, whose space's directory is `cwd`: make the
     /// pane's data directory, watch both of the pane's roots from now on, replacing any earlier
     /// watch of that pane, and start refreshing if the artifact's entry declares a command. A
@@ -277,13 +295,13 @@ impl AppState {
         if let Ok(Some(post)) = &entry {
             if let Some(renderer) = &post.renderer {
                 post_dir = post.watch_dir();
-                let registry = self.artifact_registry(artifact.scope(), cwd);
+                let scope = artifact.scope();
                 let (machine_file, space, name) = (
                     self.machine_file.clone(),
                     cwd.to_string(),
                     artifact.name().to_string(),
                 );
-                let none = no_renderer_dir(&registry);
+                let none = no_renderer_dir(&self.artifact_registry(scope, cwd));
                 let dir = match self.renderer_located(renderer, cwd) {
                     Ok(located) => located.root,
                     Err(why) => {
@@ -291,22 +309,20 @@ impl AppState {
                         none.clone()
                     }
                 };
-                // The renderer is looked up in both scopes, so both files are watched.
+                // The renderer is looked up in both scopes, so every file of both is watched.
                 let files = wheel_proto::SCOPE_ORDER
-                    .map(|scope| crate::artifacts::registry(scope, cwd, &self.machine_file))
-                    .to_vec();
+                    .into_iter()
+                    .flat_map(|scope| self.artifact_registries(scope, cwd))
+                    .collect();
                 let follow = Follow {
                     files,
                     read: Arc::new(move || {
-                        let renderer = crate::artifacts::entry(&registry, &name).ok()??.renderer?;
+                        let renderer =
+                            crate::artifacts::find(scope, &space, &machine_file, &name).ok()??.renderer?;
                         // A file caught mid-save does not parse; keep the watch where it is
                         // rather than moving it to the waiting folder and back.
                         if wheel_proto::SCOPE_ORDER.into_iter().any(|scope| {
-                            crate::artifacts::entry(
-                                &crate::artifacts::registry(scope, &space, &machine_file),
-                                &renderer,
-                            )
-                            .is_err()
+                            crate::artifacts::find(scope, &space, &machine_file, &renderer).is_err()
                         }) {
                             return None;
                         }
@@ -330,17 +346,7 @@ impl AppState {
         match entry.map(|e| e.filter(|e| e.renderer.is_none())) {
             Ok(Some(entry)) => match entry.watch_dir() {
                 Some(dir) => {
-                    let (registry, name) = (
-                        self.artifact_registry(artifact.scope(), cwd),
-                        artifact.name().to_string(),
-                    );
-                    let follow = Follow {
-                        files: vec![registry.clone()],
-                        read: Arc::new(move || {
-                            let entry = crate::artifacts::entry(&registry, &name).ok()??;
-                            Some(entry.watch_dir()?.display().to_string())
-                        }),
-                    };
+                    let follow = self.entry_follow(artifact, cwd);
                     watches.extend(self.spawn_watch(
                         pane,
                         artifact,
@@ -368,18 +374,7 @@ impl AppState {
                 }
                 let (watched, follow) = match post_dir.as_deref() {
                     Some(post) => {
-                        let (registry, name) = (
-                            self.artifact_registry(artifact.scope(), cwd),
-                            artifact.name().to_string(),
-                        );
-                        let follow = Follow {
-                            files: vec![registry.clone()],
-                            read: Arc::new(move || {
-                                let entry = crate::artifacts::entry(&registry, &name).ok()??;
-                                Some(entry.watch_dir()?.display().to_string())
-                            }),
-                        };
-                        (post, Some(follow))
+                        (post, Some(self.entry_follow(artifact, cwd)))
                     }
                     None => (dir.as_path(), None),
                 };
@@ -905,6 +900,10 @@ const LIGHTBOX_JS: &str = include_str!("page_lightbox.js");
 /// folder opens in a new browser pane (`page_open.rs`).
 const LINKS_JS: &str = include_str!("page_links.js");
 
+/// What a page asks for with `<script src=".wheel/prompt.js">`: Copy and per-agent buttons under
+/// each `data-prompt` element (`page_agent.rs`).
+const PROMPT_JS: &str = include_str!("page_prompt.js");
+
 /// Wheel's default design system for artifact pages, served at `.wheel/wheel.css`.
 const WHEEL_CSS: &str = include_str!("wheel.css");
 
@@ -949,6 +948,65 @@ async fn page_links(
     headers: HeaderMap,
 ) -> Response {
     page_asset(&state, listener, &pane, &headers, "links.js", "text/javascript", LINKS_JS)
+}
+
+async fn page_prompt(
+    State(state): State<Arc<AppState>>,
+    Extension(listener): Extension<Listener>,
+    UrlPath(pane): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    page_asset(&state, listener, &pane, &headers, "prompt.js", "text/javascript", PROMPT_JS)
+}
+
+/// `GET /artifacts/<pane>/.wheel/agents`: the agents whose program is found on this machine.
+async fn page_agents(
+    State(state): State<Arc<AppState>>,
+    Extension(listener): Extension<Listener>,
+    UrlPath(pane): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let via = format!("artifacts {pane}/.wheel/agents");
+    if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
+        return r.into_response();
+    }
+    axum::Json(state.page_agents()).into_response()
+}
+
+/// `POST /artifacts/<pane>/.wheel/agent`: a page asks for `{agent, prompt}` to open as a chat pane
+/// right of its own (`page_agent.rs`). The reply names the pane.
+async fn page_agent(
+    State(state): State<Arc<AppState>>,
+    Extension(listener): Extension<Listener>,
+    UrlPath(pane): UrlPath<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let via = format!("artifacts {pane}/.wheel/agent");
+    if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
+        return r.into_response();
+    }
+    if body.len() > crate::page::MAX_VALUE {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "the request is over 1 MiB").into_response();
+    }
+    let req: crate::page_agent::PageAgent = match serde_json::from_slice(&body) {
+        Ok(req) => req,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, format!("the body is not {{agent, prompt}}: {e}"))
+                .into_response()
+        }
+    };
+    let agent = req.agent.clone();
+    match state.page_agent(&pane, req).await {
+        Ok(opened) => {
+            tracing::info!(via, %agent, pane = %opened, "agent chat opened for a page");
+            axum::Json(serde_json::json!({ "pane": opened })).into_response()
+        }
+        Err(why) => {
+            tracing::warn!(via, %agent, %why, "agent chat refused");
+            (StatusCode::BAD_REQUEST, why).into_response()
+        }
+    }
 }
 
 async fn page_css(
@@ -1297,6 +1355,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/artifacts/{pane}/.wheel/wheel.css", get(page_css))
         .route("/artifacts/{pane}/.wheel/lightbox.js", get(page_lightbox))
         .route("/artifacts/{pane}/.wheel/links.js", get(page_links))
+        .route("/artifacts/{pane}/.wheel/prompt.js", get(page_prompt))
+        .route("/artifacts/{pane}/.wheel/agents", get(page_agents))
+        .route("/artifacts/{pane}/.wheel/agent", post(page_agent))
         .route("/artifacts/{pane}/.wheel/open", post(page_open))
         .route("/artifacts/{pane}/.wheel/events", get(page_events))
         .route("/artifacts/{pane}/.wheel/state/{key}", put(page_state))

@@ -346,7 +346,12 @@ impl<C: PluginClient> Draw<'_, C> {
             let d = if wide { greedy(d, env) } else { d };
             if fills { tall(d, env) } else { d }
         };
-        let wrapped = outer(div().relative().flex().flex_col().items_start()).child(modified).child(recorded(self.pane, &n.id, self.controls))
+        // Inside the hover highlight, itself a column, the node stretches across it rather than along the parent's row.
+        let place = if lit { Env { in_row: false, ..env } } else { env };
+        let wrapped = div().relative().flex().flex_col().items_start();
+        let wrapped = if wide { greedy(wrapped, place) } else { wrapped };
+        let wrapped = if fills { tall(wrapped, place) } else { wrapped };
+        let wrapped = wrapped.child(modified).child(recorded(self.pane, &n.id, self.controls))
             .children(self.container_probe(n, env, cx));
         // A disabled node and everything in it ignores the pointer, as SwiftUI's `disabled` does.
         let wrapped = if inner.disabled && !env.disabled { wrapped.child(div().id(el_id(self.pane, &n.id, "disabled")).absolute().inset_0().occlude()) } else { wrapped };

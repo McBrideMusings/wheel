@@ -531,6 +531,24 @@ pub(crate) fn project_root(dir: &str) -> String {
         .to_string()
 }
 
+/// The `wheel.toml` files that configure the project at `dir`, nearest first: `dir`'s own, where a
+/// project write goes whether or not it exists yet, then each one in a folder above it. The
+/// machine's file is never among them. Every reader that lays a project's file over the machine's
+/// reads these, farthest first, so a parent folder's entries apply below it and the nearest file
+/// wins a name.
+pub(crate) fn project_files(dir: &str) -> Vec<PathBuf> {
+    let own = Path::new(dir).join(crate::settings::FILE);
+    let resolved = resolve_existing(Path::new(dir));
+    let machine = MACHINE_FOLDERS.lock().unwrap().clone();
+    let above = resolved
+        .ancestors()
+        .skip(1)
+        .filter(|d| !machine.iter().any(|m| m == d))
+        .map(|d| d.join(crate::settings::FILE))
+        .filter(|f| f.is_file());
+    std::iter::once(own).chain(above).collect()
+}
+
 /// The project a request reads. The space holds no directory: a request about the space as a whole
 /// reads the project of its first pane's folder (home when it has none), and a request about one
 /// pane reads that pane's.
@@ -3999,6 +4017,22 @@ fn save(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_projects_files_are_its_own_then_every_one_above_it_but_the_machines() {
+        let root = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("wheel-files-{}", std::process::id()));
+        let child = root.join("grand/parent/child");
+        std::fs::create_dir_all(child.join("deeper")).unwrap();
+        for d in [root.join("grand"), root.join("grand/parent")] {
+            std::fs::write(d.join("wheel.toml"), "").unwrap();
+        }
+        let files = |d: &std::path::Path| super::project_files(&d.display().to_string());
+        let want = |dirs: &[&str]| dirs.iter().map(|d| root.join(d).join("wheel.toml")).collect::<Vec<_>>();
+        assert_eq!(files(&child), want(&["grand/parent/child", "grand/parent", "grand"]), "its own first, existing or not");
+        super::note_machine_folder(&root.join("grand"));
+        assert_eq!(files(&child), want(&["grand/parent/child", "grand/parent"]), "the machine's folder is never a project's");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn a_project_is_the_nearest_wheel_toml_else_the_git_root_else_the_folder() {
         let root = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("wheel-project-{}", std::process::id()));
