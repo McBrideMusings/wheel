@@ -3,7 +3,8 @@
 //! edited. The library decides which rows fold into which line and what each line says; this
 //! file only draws them, with GPUI. A line opens and closes through the client (`LineCtx::toggle`).
 use crate::chat::Texts;
-use gpui::{App, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, Styled as _, div, px, rgb, rgba};
+use gpui::{
+    rems,App, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, Styled as _, div, px, rgb, rgba};
 use std::{collections::HashSet, rc::Rc};
 use wheel_chat::{ChatLayout, ChatRow, ItemKind, LayoutItem, RowKind};
 use wheel_gpui_core::{
@@ -119,12 +120,12 @@ pub fn counts_el(added: u32, removed: u32) -> gpui::Div {
 }
 
 pub fn chevron(open: bool) -> gpui::Div {
-    div().flex_none().text_size(px(12.)).text_color(rgb(racks::TEXT_TERTIARY)).child(if open { "\u{2304}" } else { "\u{203A}" })
+    div().flex_none().text_size(rems(0.75)).text_color(rgb(racks::TEXT_TERTIARY)).child(if open { "\u{2304}" } else { "\u{203A}" })
 }
 
 /// The lines a changed file shows under its row, removed and added, in the tints the diff uses.
 pub fn diff_lines(changes: &[wheel_chat::DiffLine]) -> gpui::Div {
-    let mut col = div().flex().flex_col().rounded(px(6.)).overflow_hidden().font_family("Menlo").text_size(px(12.));
+    let mut col = div().flex().flex_col().rounded(px(6.)).overflow_hidden().font_family("Menlo").text_size(rems(0.75));
     for line in changes {
         let (mark, tint) = if line.added { ("+ ", 0x34C75924) } else { ("- ", 0xFF453A24) };
         col = col.child(div().w_full().bg(rgba(tint)).text_color(rgb(racks::TEXT_PRIMARY)).child(format!("{mark}{}", line.text)));
@@ -166,8 +167,8 @@ impl LineCtx<'_> {
         let info = ToolRow::new(title, kind, status, content, detail.as_deref());
         let open = self.chat_open(&key_tool(row.id as i64));
         // HANDOFF.md §4.4: grey glyph, grey text and ›, no background, dots or colour coding.
-        let mut line = self.disclosure(ix, key_tool(row.id as i64)).h(px(TOOL_ROW)).flex().gap(px(10.)).items_center().text_size(px(14.)).text_color(rgb(racks::TEXT_SECONDARY))
-            .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(px(12.)).child(info.glyph))
+        let mut line = self.disclosure(ix, key_tool(row.id as i64)).h(rems(TOOL_ROW / 16.)).flex().gap(px(10.)).items_center().text_size(rems(0.875)).text_color(rgb(racks::TEXT_SECONDARY))
+            .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(rems(0.75)).child(info.glyph))
             // One line, cut with … at the pane's edge, as ToolViews.swift limits it; the figures after it keep their room.
             .child(div().min_w_0().truncate().child(texts.inline("tool", &(self.linked)(&info.label), racks::TEXT_SECONDARY)));
         if let (Some(a), Some(r)) = (info.added, info.removed) {
@@ -200,7 +201,7 @@ impl LineCtx<'_> {
     fn tool_detail(&self, input: &str, row: ChatRow) -> gpui::Div {
         let caption = |text: &str| div().text_xs().text_color(rgb(racks::TEXT_TERTIARY)).child(text.to_owned());
         let mut card = div().ml(px(20.)).mt_1().p(px(10.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).bg(rgb(racks::SURFACE_CARD))
-            .child(div().flex().flex_col().gap(px(3.)).child(caption("Input")).child(div().font_family("Menlo").text_size(px(12.)).text_color(rgb(racks::TEXT_PRIMARY)).child(input.to_owned())));
+            .child(div().flex().flex_col().gap(px(3.)).child(caption("Input")).child(div().font_family("Menlo").text_size(rems(0.75)).text_color(rgb(racks::TEXT_PRIMARY)).child(input.to_owned())));
         let RowKind::Tool { content, .. } = &row.kind else { return card };
         if content.is_empty() {
             return card;
@@ -208,7 +209,7 @@ impl LineCtx<'_> {
         let mut output = div().flex().flex_col().gap(px(8.)).child(caption("Output"));
         for part in content {
             if let wheel_chat::ToolPart::Text { text } = part {
-                output = output.child(div().text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY)).child(text.clone()));
+                output = output.child(div().text_size(rems(0.8125)).text_color(rgb(racks::TEXT_SECONDARY)).child(text.clone()));
             }
         }
         for file in wheel_chat::edits::edits_summary(vec![row.clone()], 50, true).files {
@@ -228,8 +229,8 @@ impl LineCtx<'_> {
         let open = self.chat_open(&key_tool(row.id as i64));
         let streaming = row.open && live;
         let words = wheel_chat::words::thought_words(row.chat_row(), now_secs());
-        let line = self.disclosure(ix, key_tool(row.id as i64)).h(px(TOOL_ROW)).flex().gap(px(10.)).items_center().text_size(px(14.)).text_color(rgb(racks::TEXT_SECONDARY))
-            .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(px(12.)).child("\u{25CC}"))
+        let line = self.disclosure(ix, key_tool(row.id as i64)).h(rems(TOOL_ROW / 16.)).flex().gap(px(10.)).items_center().text_size(rems(0.875)).text_color(rgb(racks::TEXT_SECONDARY))
+            .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(rems(0.75)).child("\u{25CC}"))
             .child(div().min_w_0().truncate().child(words))
             .child(chevron(open || streaming));
         let mut el = div().flex().flex_col().child(line);
@@ -253,8 +254,8 @@ impl LineCtx<'_> {
             ItemKind::Work => wheel_chat::words::work_line_words(rows.clone(), item.turn, column.layout.work_summary),
             _ => wheel_chat::words::run_line_words(rows.clone()),
         };
-        let mut head = self.disclosure(ix, key).h(px(TOOL_ROW)).flex().gap(px(10.)).items_center().text_size(px(14.)).text_color(rgb(racks::TEXT_SECONDARY))
-            .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(px(12.)).child(if running { "\u{25CC}" } else { "\u{2692}" }))
+        let mut head = self.disclosure(ix, key).h(rems(TOOL_ROW / 16.)).flex().gap(px(10.)).items_center().text_size(rems(0.875)).text_color(rgb(racks::TEXT_SECONDARY))
+            .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(rems(0.75)).child(if running { "\u{25CC}" } else { "\u{2692}" }))
             .child(div().min_w_0().truncate().child(words));
         if !running {
             let total = wheel_chat::edits::edit_totals(rows.clone());
@@ -298,8 +299,8 @@ impl LineCtx<'_> {
         let key = key_fold(rows[0].id);
         let open = self.chat_open(&key);
         let total = wheel_chat::edits::edit_totals(rows.clone());
-        let mut head = self.disclosure(host, key).h(px(TOOL_ROW)).flex().gap(px(10.)).items_center().text_size(px(14.)).text_color(rgb(racks::TEXT_SECONDARY))
-            .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(px(12.)).child("\u{2692}"))
+        let mut head = self.disclosure(host, key).h(rems(TOOL_ROW / 16.)).flex().gap(px(10.)).items_center().text_size(rems(0.875)).text_color(rgb(racks::TEXT_SECONDARY))
+            .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(rems(0.75)).child("\u{2692}"))
             .child(div().min_w_0().truncate().child(words.to_owned()));
         if total.added + total.removed > 0 {
             head = head.child(counts_el(total.added, total.removed));
@@ -329,8 +330,8 @@ impl LineCtx<'_> {
         let listed_all = self.chat_open(&key_all(card_id));
         let card = wheel_chat::edits::edits_summary(rows, column.layout.edits_shown, listed_all);
         let any_open = card.files.iter().any(|f| self.chat_open(&key_diff(card_id, &f.path)));
-        let link = |text: String| div().text_size(px(14.)).text_color(rgb(racks::ACCENT)).child(text);
-        let mut header = div().flex().items_center().gap(px(8.)).text_size(px(14.))
+        let link = |text: String| div().text_size(rems(0.875)).text_color(rgb(racks::ACCENT)).child(text);
+        let mut header = div().flex().items_center().gap(px(8.)).text_size(rems(0.875))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(card.title.clone()))
             .child(counts_el(card.added, card.removed))
             .child(div().flex_1());
@@ -347,7 +348,7 @@ impl LineCtx<'_> {
             let key = key_diff(card_id, &file.path);
             let open = self.chat_open(&key);
             let row = self.disclosure(ix, key).flex().items_center().gap(px(8.))
-                .child(div().min_w_0().flex_1().truncate().font_family("Menlo").text_size(px(12.)).text_color(rgb(racks::ACCENT)).child(file.path.clone()))
+                .child(div().min_w_0().flex_1().truncate().font_family("Menlo").text_size(rems(0.75)).text_color(rgb(racks::ACCENT)).child(file.path.clone()))
                 .child(counts_el(file.added, file.removed))
                 .child(chevron(open));
             el = el.child(row);

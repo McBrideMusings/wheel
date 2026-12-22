@@ -759,6 +759,45 @@ pub fn chat_font_size(value: &str) -> Option<f32> {
     value.trim().parse::<f32>().ok().filter(|s| (10. ..=22.).contains(s))
 }
 
+/// How the transcript's text is set: `chat.font.size`, `chat.line_height`,
+/// `chat.paragraph_spacing` and `chat.font.family`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChatType {
+    pub size: f32,
+    pub line_height: f64,
+    pub paragraph_spacing: f64,
+    /// The face by the name the Mac loads it under.
+    pub family: &'static str,
+}
+
+impl Default for ChatType {
+    fn default() -> Self {
+        ChatType { size: CHAT_FONT_SIZE, line_height: wheel_chat::METRICS.line_height, paragraph_spacing: wheel_chat::METRICS.paragraph_spacing, family: ".SystemUIFont" }
+    }
+}
+
+impl ChatType {
+    /// Take one setting's value; false when `key` is not one of these or the value is not one wheeld accepts.
+    pub fn apply(&mut self, key: &str, value: &str) -> bool {
+        let number = |low: f64, high: f64| value.trim().parse::<f64>().ok().filter(|v| (low..=high).contains(v));
+        match key {
+            "chat.font.size" => chat_font_size(value).map(|v| self.size = v),
+            "chat.line_height" => number(1.1, 2.0).map(|v| self.line_height = v),
+            "chat.paragraph_spacing" => number(0., 24.).map(|v| self.paragraph_spacing = v),
+            "chat.font.family" => match value {
+                // The Mac loads no rounded face with a bold by name, so rounded draws as the system's.
+                "system" | "rounded" => Some(".SystemUIFont"),
+                "serif" => Some("Charter"),
+                "mono" => Some("Menlo"),
+                _ => None,
+            }
+            .map(|v| self.family = v),
+            _ => None,
+        }
+        .is_some()
+    }
+}
+
 /// The rem size that draws the transcript's body text at `size` points; everything else in it
 /// (tool lines, times, headings, gaps) is in rems too and keeps its proportion to the body.
 pub fn chat_rem(size: f32) -> f32 {
@@ -786,6 +825,17 @@ mod tests {
         // The default draws as the window's own rem did before the setting was read.
         assert_eq!(chat_rem(CHAT_FONT_SIZE), 16.);
         assert_eq!(chat_rem(21.) * 0.875, 21.);
+    }
+    #[test]
+    fn chat_type_takes_each_setting_and_refuses_what_wheeld_would() {
+        let mut t = super::ChatType::default();
+        for (key, value) in [("chat.font.size", "18"), ("chat.line_height", "1.2"), ("chat.paragraph_spacing", "4"), ("chat.font.family", "serif")] {
+            assert!(t.apply(key, value), "{key}");
+        }
+        assert_eq!(t, super::ChatType { size: 18., line_height: 1.2, paragraph_spacing: 4., family: "Charter" });
+        assert!(!t.apply("chat.line_height", "3"));
+        assert!(!t.apply("chat.font.family", "papyrus"));
+        assert!(!t.apply("chat.density", "compact"));
     }
     #[test]
     fn the_inbox_block_stays_out_of_the_person_s_words() {

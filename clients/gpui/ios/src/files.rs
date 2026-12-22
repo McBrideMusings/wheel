@@ -758,6 +758,7 @@ impl Phone {
             charts: &self.charts,
             chart: 0,
             open_link: Self::link_opener(cx),
+            look: Default::default(),
             symbols: &self.symbols,
             raster: crate::symbols::symbol,
         };

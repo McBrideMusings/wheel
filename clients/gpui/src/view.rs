@@ -411,8 +411,8 @@ pub struct Client {
     pending_up: bool,
     /// The transcripts' links: settings, file probes, the click waiting for a frame.
     pub links: links::LinkState,
-    /// `chat.font.size` as resolved for each space (`None`: the machine's), in points.
-    pub chat_fonts: HashMap<Option<String>, f32>,
+    /// The `chat.*` text settings as resolved for each space (`None`: the machine's).
+    pub chat_types: HashMap<Option<String>, ChatType>,
     /// The `chat.tools.*`, `chat.work.*`, `chat.thinking` and `chat.edits.*` values as resolved for
     /// each space (`None`: the machine's), by key; `wheel_chat` reads them.
     pub chat_layouts: HashMap<Option<String>, HashMap<String, String>>,
@@ -748,7 +748,7 @@ impl Client {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, prebuild_armed: false, made_ahead: HashSet::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
-            drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
+            drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
@@ -962,10 +962,8 @@ impl Client {
                                     key if chat_lines::is_layout_key(key) => {
                                         self.chat_layouts.entry(space.clone()).or_default().insert(key.to_owned(), s.value.clone());
                                     }
-                                    "chat.font.size" => {
-                                        if let Some(size) = crate::transcript::chat_font_size(&s.value) {
-                                            self.chat_fonts.insert(space.clone(), size);
-                                        }
+                                    "chat.font.size" | "chat.font.family" | "chat.line_height" | "chat.paragraph_spacing" => {
+                                        self.chat_types.entry(space.clone()).or_default().apply(&s.key, &s.value);
                                     }
                                     key => {
                                         // `agent.<name>.home` changes the home the footer shows; the
@@ -1980,10 +1978,10 @@ impl Client {
         let top = column.state.logical_scroll_top();
         Some((top.item_ix.saturating_sub(self.earlier_len(agent)), f32::from(top.offset_in_item), column.state.is_following_tail()))
     }
-    /// The size `agent`'s transcript draws at: its space's `chat.font.size`, else the machine's.
-    pub(super) fn chat_font(&self, agent: &str) -> f32 {
+    /// How `agent`'s transcript sets its text: its space's `chat.*` settings, else the machine's.
+    pub(super) fn chat_type(&self, agent: &str) -> ChatType {
         let space = self.agent_place(agent).map(|p| p.0);
-        self.chat_fonts.get(&space).or_else(|| self.chat_fonts.get(&None)).copied().unwrap_or(crate::transcript::CHAT_FONT_SIZE)
+        self.chat_types.get(&space).or_else(|| self.chat_types.get(&None)).copied().unwrap_or_default()
     }
     /// Tell each agent's column which of its rows changed since the last frame, so the list lays
     /// out those rows again and keeps the measured heights of the rest. A transcript replaced from
@@ -2006,7 +2004,7 @@ impl Client {
             // transcript's, `e` items further down the list.
             let earlier = self.earlier_shape(&agent);
             let e = earlier.0;
-            let font = self.chat_font(&agent);
+            let font = self.chat_type(&agent);
             let layout = self.chat_layout(&agent);
             let generation = self.links.generation_in(&self.agent_place(&agent).map(|p| p.2).unwrap_or_default());
             let Some(t) = self.transcripts.get_mut(&agent) else { continue };
@@ -2038,7 +2036,7 @@ impl Client {
                 from = 0;
                 self.links.remeasured.set(self.links.remeasured.get() + 1);
             }
-            // Another text size changes every row's height, the earlier conversations' too.
+            // Another size, face or spacing changes every row's height, the earlier conversations' too.
             if column.font != font {
                 column.font = font;
                 column.state.remeasure_items(0..e);
@@ -2971,7 +2969,7 @@ impl Client {
         let t = agent.and_then(|a| self.transcripts.get(a));
         let column = agent.and_then(|a| self.columns.get(a).map(|c| (a.to_owned(), c.state.clone(), c.font))).map(|(a, state, font)| {
             let pane = p.leaf.id.clone();
-            rem::RemScope::new(px(crate::transcript::chat_rem(font))).size_full()
+            rem::RemScope::new(px(crate::transcript::chat_rem(font.size))).size_full().font_family(font.family).line_height(gpui::relative(font.line_height as f32))
                 .child(list(state, cx.processor(move |this, ix, _, cx| {
                     // The list lays its rows out after the body returned; they record into its pane.
                     this.enter_scope(&pane);
@@ -3786,8 +3784,8 @@ struct Column {
     links: (u64, u64),
     /// The earlier conversations' items as last laid out (`Client::earlier_shape`).
     earlier: (usize, u64),
-    /// The `chat.font.size` the rows were measured at (`Client::chat_font`).
-    font: f32,
+    /// The text settings the rows were measured with (`Client::chat_type`).
+    font: ChatType,
     /// What the shared chat library laid the transcript's rows out into.
     lines: chat_lines::Lines,
 }
@@ -3921,7 +3919,7 @@ impl Client {
         let kept = (live && !self.texts_kept(agent, ix)).then(Vec::new);
         let dir = self.agent_place(agent).map(|p| p.2).unwrap_or_default();
         let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
-        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir, open_link: Self::link_opener(cx), body: crate::racks::TEXT_REPLY, symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir, open_link: Self::link_opener(cx), body: crate::racks::TEXT_REPLY, look: self.chat_type(&key), symbols: &self.symbols, raster: crate::appkit::images::symbol };
         // What the shared chat library laid this row out into: on its own, the first row of a
         // work line, and/or the last of a turn that ends with an edits card. A row folded into an
         // earlier line draws nothing.
@@ -4246,6 +4244,7 @@ fn context_ring(pane: &str, agent: &str, t: Option<&Transcript>, raw: bool, figu
 }
 
 
+use wheel_gpui_core::transcript::ChatType;
 use wheel_views::chat::{Texts, blocks_el, user_bubble};
 
 /// What stops a window from making a native view.

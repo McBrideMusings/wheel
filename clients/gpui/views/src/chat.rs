@@ -5,11 +5,14 @@
 //! the client through `Texts::open_link`.
 use crate::{charts, diagrams};
 use gpui::{
+    rems,
     App, ClipboardItem, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, StrikethroughStyle,
     Styled as _, StyledImage as _, StyledText, TextLayout, UnderlineStyle, Window, canvas, div, prelude::FluentBuilder as _, px, relative, rgb, IntoElement as _,
 };
 use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
+use wheel_chat::metrics::ChatMetrics;
 use wheel_gpui_core::{
+    transcript::ChatType,
     chat_links::{Held, Target},
     markdown::{self, Block, Mark, Run, Text},
     racks,
@@ -121,6 +124,8 @@ pub struct Texts<'a> {
     pub open_link: OpenLink,
     /// The colour of body text: a reply is muted against its bold, a file preview is not.
     pub body: u32,
+    /// The `chat.*` text settings the row draws with.
+    pub look: ChatType,
     /// SF Symbols drawn so far, and the platform's raster for them.
     pub symbols: &'a Symbols,
     pub raster: Raster,
@@ -307,8 +312,8 @@ struct Spacing {
     text: bool,
 }
 
-fn spacing_of(block: &Block) -> Spacing {
-    let m = &METRICS;
+fn spacing_of(block: &Block, look: ChatType) -> Spacing {
+    let m = ChatMetrics { line_height: look.line_height, paragraph_spacing: look.paragraph_spacing, ..METRICS };
     let lead = line_spacing(m.size, m.line_height) as f32;
     let body = block_gap(m.paragraph_spacing, m.size, m.line_height) as f32;
     match block {
@@ -333,11 +338,12 @@ fn is_suggestions(block: &Block) -> bool {
 
 /// A reply's blocks in a column, spaced and set at the line height WheelUI's `ChatRich` gives them.
 pub fn blocks_el(blocks: &[Block], texts: &mut Texts, highlights: &Highlights, cx: &mut App) -> gpui::Div {
-    let half = line_spacing(METRICS.size, METRICS.line_height) as f32 / 2.;
-    let mut col = div().flex().flex_col().line_height(relative(METRICS.line_height as f32)).text_color(rgb(racks::TEXT_PRIMARY));
+    let look = texts.look;
+    let half = line_spacing(METRICS.size, look.line_height) as f32 / 2.;
+    let mut col = div().flex().flex_col().line_height(relative(look.line_height as f32)).text_color(rgb(racks::TEXT_PRIMARY));
     let mut above: Option<Spacing> = None;
     for block in blocks.iter().filter(|b| !is_suggestions(b)) {
-        let here = spacing_of(block);
+        let here = spacing_of(block, look);
         let gap = above.as_ref().map_or(0., |a| gap_between(a, &here, half));
         col = col.child(block_el(block, texts, highlights, cx).mt(px(gap)));
         above = Some(here);
@@ -355,16 +361,16 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
                 2 => 1.125,
                 _ => 1.,
             };
-            div().font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_STRONG)).text_size(px(METRICS.size as f32 * scale)).child(texts.inline("heading", t, racks::TEXT_STRONG))
+            div().font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_STRONG)).text_size(rems(METRICS.size as f32 / 16. * scale)).child(texts.inline("heading", t, racks::TEXT_STRONG))
         }
         Block::List(items) => {
-            let size = METRICS.size as f32;
+            let size = texts.look.size;
             let mut list = div().flex().flex_col();
             for item in items {
                 // The item's text two ems in, a bullet just inside its edge (`ChatListMarker.inset`).
                 // The marker sits on the item's first line, a line box tall.
                 let marker = if item.marker == "•" {
-                    div().h(px(size * METRICS.line_height as f32)).flex().items_center().child(div().size(px(size * 0.4)).rounded_full().bg(rgb(texts.body)))
+                    div().h(px(size * texts.look.line_height as f32)).flex().items_center().child(div().size(px(size * 0.4)).rounded_full().bg(rgb(texts.body)))
                 } else {
                     div().text_color(rgb(texts.body)).child(item.marker.clone())
                 };
@@ -554,9 +560,9 @@ mod tests {
         let p = Block::Paragraph(Text::default());
         let code = Block::Code { language: None, code: String::new(), open: false };
         // Two paragraphs sit `chat.paragraph_spacing` apart past their line boxes.
-        assert!((gap_between(&spacing_of(&p), &spacing_of(&p), half) - METRICS.paragraph_spacing as f32).abs() < 0.01);
+        assert!((gap_between(&spacing_of(&p, ChatType::default()), &spacing_of(&p, ChatType::default()), half) - METRICS.paragraph_spacing as f32).abs() < 0.01);
         // A code block sits `code.block.spacing` under the text's glyphs.
-        assert!((gap_between(&spacing_of(&p), &spacing_of(&code), half) - (METRICS.code_block_spacing as f32 - half)).abs() < 0.01);
+        assert!((gap_between(&spacing_of(&p, ChatType::default()), &spacing_of(&code, ChatType::default()), half) - (METRICS.code_block_spacing as f32 - half)).abs() < 0.01);
     }
 
     #[test]
