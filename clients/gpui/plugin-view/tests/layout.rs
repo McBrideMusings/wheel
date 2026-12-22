@@ -162,9 +162,11 @@ fn a_dragged_payload_reaches_the_drop_destination() {
         _ => None,
     }).collect::<Vec<_>>();
     let over = seen((target.0, target.1));
-    let kinds: Vec<_> = over.iter().map(|a| (a["type"].as_str().unwrap_or("").to_owned(), a["targeted"].as_bool())).collect();
+    let mut kinds: Vec<_> = over.iter().map(|a| (a["type"].as_str().unwrap_or("").to_owned(), a["targeted"].as_bool())).collect();
+    // "over" repeats as the payload's place in the target changes.
+    kinds.dedup_by(|a, b| a == b && a.1 == Some(true));
     assert_eq!(kinds, vec![("over".into(), Some(true)), ("over".into(), Some(false)), ("dropped".into(), None)], "{over:?}");
-    let drop = &over[2];
+    let drop = over.last().expect("a drop");
     assert_eq!(drop["payload"]["item"].as_f64(), Some(3.));
     let (x, y) = (drop["x"].as_f64().unwrap() as f32, drop["y"].as_f64().unwrap() as f32);
     assert!((x - 60.).abs() < 2. && (y - 40.).abs() < 2., "the drop was at {x}, {y} in the 120x80 target, not its centre");

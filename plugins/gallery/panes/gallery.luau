@@ -540,7 +540,7 @@ local function modifiers_class(state, data)
                 { frame = { maxWidth = "infinity", maxHeight = "infinity" } }, { background = "controlBackground" },
                 { aspectRatio = { ratio = 2, contentMode = "fit" } }, { frame = { width = 120, height = 120 } }, { overlay = { stroke = "separator" } },
             } })),
-        mrow("onGeometryChange", "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told",
+        mrow("onGeometryChange", "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told. A size the view takes because of its own report arrives a frame later",
             col({ secondary(ui.computed(function()
                 local g = state.geometry:get()
                 return string.format("onGeometryChange: %g x %g", g.width, g.height)
