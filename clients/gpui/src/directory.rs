@@ -139,6 +139,8 @@ struct Entry {
     pending: Vec<(u64, String)>,
     /// `server_update` requests in flight: req, the window that asked.
     updating: Vec<(u64, String)>,
+    /// The source a remote Restart Server set out to replace; answering on it again is a rollback.
+    updating_from: Option<String>,
     next_req: u64,
     /// Feeds of this server that pane scripts on other servers read (`wheel.remote`).
     relays: Vec<Relay>,
@@ -368,7 +370,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
     let group = Group { key, id: String::new(), name, color: None, platform: String::new(), icon: String::new(), up: false, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, relays: vec![], relay_actions: vec![], _pump: pump }));
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: pump }));
     crate::refresh_windows(cx);
 }
 
@@ -377,7 +379,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
     let mut handed: Vec<(Reader, Handed)> = vec![];
     let mut made: Option<(String, String)> = None;
     let mut failed: Option<(String, String)> = None;
-    let mut laid_out = false;
+    let shown = crate::window_shows(cx, key);
     let changed = ENTRIES.with(|e| {
         let mut entries = e.borrow_mut();
         let Some(entry) = entries.iter_mut().find(|e| e.group.key == key) else { return false };
@@ -428,7 +430,8 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     entry.group.source = host.source.clone();
                     let updates = entry.endpoint.manages() && message.offer().is_some_and(|o| o.has("server_update"));
                     entry.group.update = host.staged.as_ref().filter(|_| updates).map(|staged| *staged != host.source);
-                    if entry.group.update == Some(true) {
+                    // Not `staged`: the rollback points it back at the old version before wheeld answers.
+                    if entry.updating_from.as_deref() == Some(host.source.as_str()) {
                         entry.group.restart.kept_old_version();
                     }
                 }
@@ -445,7 +448,10 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     entry.layout_sessions = layout.sessions;
                     entry.spaces = layout.spaces;
                     entry.group.tabs = tabs(&entry.layout_sessions, &entry.spaces);
-                    laid_out = true;
+                    // With no window on this server, its layout answering is all there is to wait for.
+                    if !shown {
+                        entry.group.restart.resumed(now_ms());
+                    }
                 }
                 if let ServerMsg::StatusChanged { space, pane, status, space_status } = message.as_ref() {
                     layout::apply_status(&mut entry.spaces, space, pane.as_deref(), status.clone(), space_status.clone());
@@ -482,6 +488,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
             layout::clear_statuses(&mut entry.spaces);
             entry.group.tabs = tabs(&entry.layout_sessions, &entry.spaces);
         }
+        forget_asker(&mut entry.group);
         before != entry.group
     });
     if let Some((window, session)) = made {
@@ -489,14 +496,6 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
     }
     if let Some((window, message)) = failed {
         tell(cx, &window, message);
-    }
-    // With no window on this server, its layout answering is all there is to wait for.
-    if laid_out && !crate::window_shows(cx, key) {
-        ENTRIES.with(|e| {
-            if let Some(entry) = e.borrow_mut().iter_mut().find(|e| e.group.key == key) {
-                entry.group.restart.resumed(now_ms());
-            }
-        });
     }
     if changed {
         settle(cx, key.to_owned());
@@ -785,6 +784,7 @@ fn restart_step(cx: &mut App, server: String, step: impl FnOnce(&mut Group)) {
         let Some(entry) = entries.iter_mut().find(|e| e.group.key == server) else { return false };
         let before = entry.group.restart;
         step(&mut entry.group);
+        forget_asker(&mut entry.group);
         if entry.group.restart != before {
             log(format!("server {server}: restart {:?} {:?}", entry.group.restart.phase(), entry.group.restart.step()));
         }
@@ -793,6 +793,13 @@ fn restart_step(cx: &mut App, server: String, step: impl FnOnce(&mut Group)) {
     if changed {
         crate::refresh_windows(cx);
         settle(cx, server);
+    }
+}
+
+/// A restart that is over is no window's to show any more.
+fn forget_asker(group: &mut Group) {
+    if !group.restart.shown() {
+        group.asked = None;
     }
 }
 
@@ -806,9 +813,6 @@ fn settle(cx: &mut App, server: String) {
         cx.update(|cx| {
             restart_step(cx, server, |group| {
                 group.restart.tick(now_ms());
-                if !group.restart.shown() {
-                    group.asked = None;
-                }
             })
         });
     })
@@ -824,6 +828,7 @@ fn update(cx: &mut App, window: String, server: String) {
         entry.next_req += 1;
         entry.out.send(daemon::frame(&ClientMsg::ServerUpdate { req: Some(req) })).ok()?;
         entry.updating.push((req, window.clone()));
+        entry.updating_from = (entry.group.update == Some(true)).then(|| entry.group.source.clone());
         entry.group.restart.begin(now_ms(), true, true);
         entry.group.asked = Some(window.clone());
         Some(req)
@@ -1006,7 +1011,7 @@ fn tell(cx: &mut App, window: &str, text: String) {
 #[cfg(test)]
 pub fn seed(group: Group, endpoint: Endpoint, spaces: Vec<layout::Space>) {
     let (out, _) = Outbox::detached();
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces, layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces, layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
 }
 
 #[cfg(test)]
@@ -1025,7 +1030,7 @@ mod relay_tests {
         let (out, sent) = Outbox::detached();
         let group = Group { key: "b".into(), id: "b".into(), name: "mac".into(), color: None, platform: String::new(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
         let endpoint = Endpoint::remote("wss://b/ws", "b", "t", "");
-        ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
+        ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
         sent
     }
 
@@ -1043,6 +1048,27 @@ mod relay_tests {
         let mut handed = vec![];
         ENTRIES.with(|e| relay_message(e.borrow_mut().iter_mut().find(|e| e.group.key == "b").unwrap(), &msg, &mut handed));
         handed
+    }
+
+    #[gpui::test]
+    fn a_restart_no_window_shows_ends_on_the_layout_and_tells_a_rollback(cx: &mut gpui::TestAppContext) {
+        let _sent = server_b();
+        cx.update(|cx| {
+            ENTRIES.with(|e| {
+                let group = &mut e.borrow_mut()[0].group;
+                (group.source, group.update) = ("old".into(), Some(true));
+            });
+            update(cx, "w1".into(), "b".into());
+            on_event(cx, "b", Event::Down("gone".into()));
+            on_event(cx, "b", Event::Up(Box::new(Endpoint::remote("wss://b/ws", "b", "t", ""))));
+            let spaces = serde_json::from_value(json!({"ev": "spaces", "spaces": [], "sessions": []})).unwrap();
+            on_event(cx, "b", Event::Message(Box::new(spaces)));
+            assert_eq!(groups()[0].restart.phase(), crate::restart::Phase::Back);
+            // The rollback points `staged` back at the old version, so only the source tells.
+            let status = serde_json::from_value(json!({"ev": "status", "version": "", "uptime_secs": 0, "log_path": "", "terms": [], "perms": [], "spaces": [], "host": {"exe": "", "folders": [], "id": "b", "name": "mac", "source": "old", "staged": "old"}})).unwrap();
+            on_event(cx, "b", Event::Message(Box::new(status)));
+            assert!(groups()[0].restart.kept_old());
+        });
     }
 
     #[test]

@@ -210,7 +210,8 @@ fn checklist(r: &Restarting) -> Toast {
     if r.restart.phase() != Phase::Back {
         toast.steps = r.restart.steps().to_vec();
     }
-    if r.restart.phase() == Phase::Failed && r.can_retry {
+    // A rolled-back update has no newer version left to run.
+    if r.restart.phase() == Phase::Failed && !r.restart.kept_old() && r.can_retry {
         toast.actions = vec![Action { id: "retry", title: "Retry", act: Act::RetryRestart(r.server.clone()) }];
     }
     toast
