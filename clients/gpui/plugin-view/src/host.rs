@@ -166,6 +166,8 @@ pub struct PluginHost<N> {
     pub sliding: RefCell<HashMap<String, f64>>,
     /// Each node whose `fileImporter` is open (its `presented` was true when last drawn), so a page that stays presented opens the picker once.
     pub importing: RefCell<HashSet<String>>,
+    /// Each node whose `dropDestination` a dragged payload is over, by node id.
+    pub targeted: RefCell<HashSet<String>>,
     pub canvases: RefCell<HashMap<String, Rc<RefCell<crate::canvas::CanvasView>>>>,
     /// Each Terminal, AgentChat, WebView and Map embed's state, by node id (the platform's own), and the embed or
     /// DateTimeInput holding the keyboard while the pane has it.

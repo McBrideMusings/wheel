@@ -91,7 +91,17 @@ pub fn drawn_effects(host: PluginHost<()>, w: f32, h: f32, font: &str) -> Result
     run(host, w, h, font, None, None).map(|(_, raised)| raised)
 }
 
+/// Draws `host`'s page as [`draw`] does, then drags with the left button from `from` to `to`, in points from the page's top left, in
+/// several moves, and returns what that raised.
+pub fn drag(host: PluginHost<()>, w: f32, h: f32, font: &str, from: (f32, f32), to: (f32, f32)) -> Result<Vec<wheel_luau::pane::Effect>, String> {
+    run_with(host, w, h, font, None, vec![], Some((from, to))).map(|(_, raised)| raised)
+}
+
 fn run(host: PluginHost<()>, w: f32, h: f32, font: &str, out: Option<&Path>, at: Option<(f32, f32)>) -> Result<(Vec<Control>, Vec<wheel_luau::pane::Effect>), String> {
+    run_with(host, w, h, font, out, at.into_iter().collect(), None)
+}
+
+fn run_with(host: PluginHost<()>, w: f32, h: f32, font: &str, out: Option<&Path>, clicks: Vec<(f32, f32)>, drag: Option<((f32, f32), (f32, f32))>) -> Result<(Vec<Control>, Vec<wheel_luau::pane::Effect>), String> {
     let mut cx = HeadlessAppContext::with_platform(Arc::new(gpui_wgpu::CosmicTextSystem::new(font)), Arc::new(()), || {
         match gpui_wgpu::WgpuHeadlessRenderer::new() {
             Ok(r) => Some(Box::new(r) as Box<dyn PlatformHeadlessRenderer>),
@@ -128,7 +138,25 @@ fn run(host: PluginHost<()>, w: f32, h: f32, font: &str, out: Option<&Path>, at:
         println!("{}: {}x{}", out.display(), img.width(), img.height());
     }
     let drawn = controls.borrow().iter().filter(|c| c.agent == PANE).cloned().collect();
-    if let Some((x, y)) = at {
+    if let Some((from, to)) = drag {
+        let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::default());
+        let at = |p: (f32, f32)| gpui::point(px(p.0), px(p.1));
+        let mut events = vec![
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at(from), pressed_button: None, modifiers }),
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button, position: at(from), modifiers, click_count: 1, first_mouse: false }),
+        ];
+        for step in 1..=5 {
+            let t = step as f32 / 5.;
+            let p = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            events.push(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at(p), pressed_button: Some(button), modifiers }));
+        }
+        events.push(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button, position: at(to), modifiers, click_count: 1 }));
+        for event in events {
+            cx.update_window(window.into(), |_, window, cx| { window.dispatch_event(event, cx); }).map_err(|e| format!("drag: {e}"))?;
+            cx.run_until_parked();
+        }
+    }
+    for (x, y) in clicks {
         let position = gpui::point(px(x), px(y));
         let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::default());
         let events = [

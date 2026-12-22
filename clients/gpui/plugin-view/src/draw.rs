@@ -27,7 +27,7 @@ pub const COMPONENTS: &[&str] = &[
 
 /// Every modifier name `Draw::modifier` applies; any other draws the warning marker.
 pub const MODIFIERS: &[&str] = &[
-    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "contextMenu", "controlSize", "disabled", "dropDestination", "fileImporter", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
+    "accessibilityAddTraits", "accessibilityLabel", "animation", "aspectRatio", "background", "clipShape", "containerRelativeFrame", "contextMenu", "controlSize", "disabled", "draggable", "dropDestination", "fileImporter", "fixedSize", "focusable", "focused", "font", "fontWeight", "foregroundStyle", "frame",
     "gesture", "help", "highPriorityGesture", "hoverEffect", "ignoresSafeArea", "keyboardShortcut", "layoutPriority", "lineLimit", "monospacedDigit", "multilineTextAlignment", "offset", "onExitCommand", "onGeometryChange", "onHover",
     "onKeyPress", "onTapGesture", "opacity",
     "overlay", "padding", "pointerStyle", "resizable", "safeAreaInset", "scaledToFill", "scaledToFit", "simultaneousGesture", "textCase", "textFieldStyle", "textSelection", "tint", "tracking", "truncationMode",
@@ -976,6 +976,42 @@ impl<C: PluginClient> Draw<'_, C> {
                 Some(t) => wrap().id(el_id(self.pane, &n.id, &format!("help{i}"))).child(el).tooltip(crate::tooltip::tip(t)).into_any_element(),
                 None => return Err(el),
             },
+            // A node that can be picked up and dropped on a `dropDestination {for = "payload"}`: `payload` is what the target's action gets.
+            // The drag image is a chip with `payload.label`; the Mac draws no `preview` node there.
+            "draggable" if arg.is_object() => {
+                let payload = Payload { value: arg.get("payload").cloned().unwrap_or(Json::Null), label: arg.get("payload").and_then(|p| p.get("label")).and_then(Json::as_str).unwrap_or("").to_owned() };
+                wrap().id(el_id(self.pane, &n.id, &format!("drag{i}"))).on_drag(payload, |p, _, _, cx| cx.new(|_| Ghost(p.label.clone()))).child(el).into_any_element()
+            }
+            // A payload dragged over the view raises `isTargeted` with `targeted`; dropped on it, `action` gets `payload`, `x` and `y` in the view's points.
+            "dropDestination" if arg.get("for").and_then(Json::as_str) == Some("payload") => {
+                let (pane, id, base) = (self.pane.to_owned(), n.id.clone(), format!("modifiers.{i}.dropDestination"));
+                let spot = format!("{}#drop{i}", n.id);
+                let (moved, dropped) = ((pane.clone(), id.clone(), base.clone()), (pane.clone(), id.clone(), base, spot.clone()));
+                wrap().relative().id(el_id(self.pane, &n.id, &format!("drop{i}")))
+                    .on_drag_move::<Payload>(cx.listener(move |this, e: &gpui::DragMoveEvent<Payload>, _, cx| {
+                        let (pane, id, base) = &moved;
+                        let inside = e.bounds.contains(&e.event.position);
+                        let changed = this.plugins().get(pane).is_some_and(|h| if inside { h.targeted.borrow_mut().insert(id.clone()) } else { h.targeted.borrow_mut().remove(id) });
+                        if changed {
+                            this.plugin_raise(pane, id, &format!("{base}.isTargeted"), &serde_json::json!({"targeted": inside}), cx);
+                            cx.notify();
+                        }
+                    }))
+                    .on_drop(cx.listener(move |this, p: &Payload, window, cx| {
+                        let (pane, id, base, spot) = &dropped;
+                        let at = this.controls().borrow().iter().rev().find(|c| c.agent == *pane && c.id == *spot).map_or(gpui::point(px(0.), px(0.)), |c| c.bounds.origin);
+                        let m = window.mouse_position();
+                        if this.plugins().get(pane).is_some_and(|h| h.targeted.borrow_mut().remove(id)) {
+                            this.plugin_raise(pane, id, &format!("{base}.isTargeted"), &serde_json::json!({"targeted": false}), cx);
+                        }
+                        let context = serde_json::json!({"payload": p.value, "x": f32::from(m.x - at.x), "y": f32::from(m.y - at.y)});
+                        this.plugin_raise(pane, id, &format!("{base}.action"), &context, cx);
+                        cx.notify();
+                    }))
+                    .child(el)
+                    .child(crate::scoped::recorded(self.pane, &spot, self.controls))
+                    .into_any_element()
+            }
             // Files from Finder dropped on the view; `for` is `"files"`, the one kind a drop takes.
             "dropDestination" if arg.get("for").and_then(Json::as_str) == Some("files") => {
                 let (pane, id) = (self.pane.to_owned(), n.id.clone());
@@ -2388,5 +2424,21 @@ mod rounding_tests {
         assert_eq!(rounding(serde_json::json!([{"foregroundStyle": "black"}, {"clipShape": {"topLeadingRadius": 4}}])), Some([4., 0., 0., 0.]));
         assert_eq!(rounding(serde_json::json!([{"padding": 8}, {"clipShape": {"cornerRadius": 16}}])), None);
         assert_eq!(rounding(serde_json::json!([])), None);
+    }
+}
+
+/// What a `draggable` node carries while it is dragged: the script's `payload` and the chip's text.
+#[derive(Clone)]
+struct Payload {
+    value: Json,
+    label: String,
+}
+
+/// The drag image of a `draggable`: a chip with its payload's `label`.
+struct Ghost(String);
+
+impl gpui::Render for Ghost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().px_2().py_1().rounded_md().bg(rgba(0x000000b3)).text_color(rgb(0xffffff)).text_size(px(12.)).child(if self.0.is_empty() { "⠿".to_owned() } else { self.0.clone() })
     }
 }

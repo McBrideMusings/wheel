@@ -130,3 +130,43 @@ fn a_presented_file_importer_opens_the_picker_once() {
     }
     assert!(asks(false).is_empty());
 }
+
+/// A `draggable` dropped on a `dropDestination {for = "payload"}` raises the target's `isTargeted` as the drag enters and its `action`,
+/// with the payload and the place in the target, when it is released there; released anywhere else it raises nothing.
+#[test]
+fn a_dragged_payload_reaches_the_drop_destination() {
+    const SCRIPT: &str = r#"
+        return {
+            update = function(state, msg) wheel.action("seen", msg) end,
+            view = function()
+                return ui.Row{ spacing = 20, align = "start",
+                    ui.Column{ key = "tile", modifiers = { { frame = { width = 80, height = 40 } }, { draggable = { payload = { item = 3, label = "clip" } } } }, ui.Text{ text = "tile" } },
+                    ui.Column{ key = "target", modifiers = { { frame = { width = 120, height = 80 } },
+                        { dropDestination = { ["for"] = "payload", action = { type = "dropped" }, isTargeted = { type = "over" } } } }, ui.Text{ text = "target" } } }
+            end,
+        }
+    "#;
+    let host = || {
+        let mut host = wheel_plugin_view::PluginHost::<()>::default();
+        host.pane.load(SCRIPT, Default::default(), "pane");
+        host
+    };
+    let drawn = shot::draw(host(), 400., 200., "DejaVu Sans", None).expect("drawn");
+    let centre = |id: &str| {
+        let b = drawn.iter().rfind(|c| c.id == id).unwrap_or_else(|| panic!("{id} was not drawn")).bounds;
+        (f32::from(b.origin.x + b.size.width / 2.), f32::from(b.origin.y + b.size.height / 2.), b)
+    };
+    let (tile, target) = (centre("root/=tile"), centre("root/=target"));
+    let seen = |to: (f32, f32)| shot::drag(host(), 400., 200., "DejaVu Sans", (tile.0, tile.1), to).expect("dragged").into_iter().filter_map(|e| match e {
+        wheel_luau::pane::Effect::Action { name, args } if name == "seen" => Some(args),
+        _ => None,
+    }).collect::<Vec<_>>();
+    let over = seen((target.0, target.1));
+    let kinds: Vec<_> = over.iter().map(|a| (a["type"].as_str().unwrap_or("").to_owned(), a["targeted"].as_bool())).collect();
+    assert_eq!(kinds, vec![("over".into(), Some(true)), ("over".into(), Some(false)), ("dropped".into(), None)], "{over:?}");
+    let drop = &over[2];
+    assert_eq!(drop["payload"]["item"].as_f64(), Some(3.));
+    let (x, y) = (drop["x"].as_f64().unwrap() as f32, drop["y"].as_f64().unwrap() as f32);
+    assert!((x - 60.).abs() < 2. && (y - 40.).abs() < 2., "the drop was at {x}, {y} in the 120x80 target, not its centre");
+    assert!(seen((tile.0, 190.)).is_empty(), "a release outside any target raised something");
+}
