@@ -859,17 +859,7 @@ impl Client {
             }
             return;
         }
-        if !self.hidden {
-            window.request_animation_frame();
-        } else if self.agents_clock.is_none() {
-            self.agents_clock = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
-                let _ = this.update(cx, |client, cx| {
-                    client.agents_clock = None;
-                    cx.notify();
-                });
-            }));
-        }
+        self.next_frame(window, cx, |client| &mut client.agents_clock);
     }
 
     /// Whether the window shows the Server stopped notice in place of its grid: Stop Server ran

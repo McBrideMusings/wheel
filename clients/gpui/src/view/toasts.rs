@@ -3,7 +3,9 @@
 //! the models are `crate::toasts`, `crate::pairing` and `crate::crash_guard`.
 use super::*;
 use super::settings::{BOX, DIM, LINE, PANEL, TEXT, button, checkbox, click, now_ms};
-use crate::{pairing::{self, Pairing}, toasts::{Act, Dismiss, LIMIT, Level, Toast, hidden, stack}};
+use crate::{pairing::{self, Pairing}, toast_motion::{Frame, Item}, toasts::{Act, Dismiss, LIMIT, Level, Toast, hidden, stack}};
+
+type Widths = Rc<RefCell<HashMap<String, f32>>>;
 
 impl Client {
     // MARK: Notices
@@ -390,7 +392,7 @@ impl Client {
 
     /// The notices, bottom right over the window. They overlay the grid, so one coming or going
     /// moves nothing under it.
-    pub(super) fn toast_stack(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn toast_stack(&mut self, width: f32, height: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         // Each toast's frame, known only once it is laid out, is kept for the native views' holes.
         // A change draws the window again, after this frame (a refresh during prepaint does nothing),
         // so the next frame cuts it.
@@ -419,10 +421,39 @@ impl Client {
             column = column.child(div().id("toast.more").bg(rgb(crate::racks::SURFACE_CARD)).rounded_full().shadow_lg().child(pill_base(label, more.level.colour()))
                 .on_mouse_down(MouseButton::Left, click(cx, |this| this.toggle_toasts_all())));
         }
-        for toast in list.into_iter().take(shown) {
-            column = column.child(toast_view(toast, width, cx));
+        let now = now_ms();
+        let widths = self.toast_widths.clone();
+        self.toast_motion.sync(now, &list[..shown.min(list.len())], |slot| widths.borrow().get(slot).copied());
+        for item in &self.toast_motion.items {
+            let frame = self.toast_motion.frame(item, now);
+            // A notice part of the way in or out takes that part of its row, so the ones above
+            // move with it instead of jumping.
+            let height = self.toast_frame_of(&item.slot).unwrap_or(UNDRAWN);
+            let room = if self.reduce_motion { 0. } else { (1. - frame.shown) * (height + GAP) };
+            column = column.child(toast_view(item, frame, width, self.reduce_motion, self.toast_widths.clone(), cx).mt(px(-room)));
+        }
+        self.toast_widths.borrow_mut().retain(|slot, _| self.toast_motion.items.iter().any(|i| &i.slot == slot));
+        if self.toast_motion.moving(now) {
+            self.next_frame(window, cx, |client| &mut client.toast_clock);
         }
         column
+    }
+
+    /// How tall the notice in `slot` last drew.
+    fn toast_frame_of(&self, slot: &str) -> Option<f32> {
+        let at = self.toast_motion.items.iter().position(|i| i.slot == slot)?;
+        let frames = self.toast_frames.borrow();
+        // The count pill, when there is one, is the column's first child.
+        frames.get(at + frames.len().saturating_sub(self.toast_motion.items.len())).map(|r| r.h)
+    }
+
+    /// What `/state` reports of the notices on their way in, out or over.
+    pub(super) fn toast_motion_json(&self) -> serde_json::Value {
+        let now = now_ms();
+        self.toast_motion.items.iter().map(|item| {
+            let frame = self.toast_motion.frame(item, now);
+            serde_json::json!({"slot": item.slot, "text": item.toast.text, "was": item.was.as_ref().map(|(t, _)| &t.text), "shown": frame.shown, "rolled": frame.rolled, "leaving": frame.leaving})
+        }).collect()
     }
 
     /// The pill on top of the stack: open every notice past the limit, or fold them back.
@@ -522,35 +553,47 @@ impl Client {
     }
 }
 
-/// One notice: a short one with at most one button as a pill, else a card with the message, its
-/// buttons and Copy, and the close button.
-fn toast_view(toast: Toast, width: f32, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
-    let tint = toast.level.colour();
-    let badge = div().w(px(18.)).h(px(18.)).rounded_full().bg(rgb(tint)).flex_none().flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(crate::racks::BG_LIST)).child(toast.level.symbol());
-    let mut actions = div().flex().gap(px(6.)).items_center();
-    for action in &toast.actions {
-        let act = action.act.clone();
-        actions = actions.child(pill_base(action.title.to_owned(), tint).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-            this.run_toast_action(&act, cx);
-            cx.stop_propagation();
-            cx.notify();
-        })));
-    }
-    let copied = toast.text.clone();
-    let copy = pill_base("Copy".into(), tint)
-        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-            this.log(format!("toast: copied {} characters", copied.chars().count()));
-            cx.stop_propagation();
-        }));
-    let close = {
-        let t = toast.clone();
-        div().w(px(22.)).h(px(22.)).rounded_full().flex_none().cursor_pointer().bg(rgba(crate::racks::FILL_RGBA)).flex().items_center().justify_center().text_xs().child("×")
-            .on_mouse_down(MouseButton::Left, click(cx, move |this| this.dismiss_toast(&t)))
-    };
-    let id = toast.id.clone();
-    let base = div().id(gpui::ElementId::Name(format!("toast.{id}").into())).max_w(px(460f32.min(width - 28.))).bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).text_color(rgb(crate::racks::TEXT_PRIMARY)).shadow_lg()
+/// How far a notice slides as it arrives and leaves, and how far a pill's line rolls.
+const SLIDE: f32 = 52.;
+const ROLL: f32 = 24.;
+/// The column's gap, and the height a notice takes before it has been drawn once.
+const GAP: f32 = 8.;
+const UNDRAWN: f32 = 38.;
+
+/// One notice where its motion has it: a short one with at most one button as a pill, else a card
+/// with the message, its buttons and Copy, and the close button.
+fn toast_view(item: &Item, frame: Frame, width: f32, reduce: bool, widths: Widths, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+    let toast = &item.toast;
+    let live = !frame.leaving;
+    let base = div().id(gpui::ElementId::Name(format!("toast.{}", item.slot).into())).relative().max_w(px(460f32.min(width - 28.))).bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).text_color(rgb(crate::racks::TEXT_PRIMARY)).shadow_lg()
+        .opacity(frame.shown)
+        .top(px(if reduce { 0. } else { (1. - frame.shown) * SLIDE }))
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
+    if toast.compact() {
+        let slot = item.slot.clone();
+        let measured = widths.clone();
+        // The faces keep their own width, so the one in flow measures the pill the new line needs.
+        let mut pill = div().flex().overflow_hidden().rounded_full().on_children_prepainted(move |bounds, _, _| {
+            if let Some(face) = bounds.first() {
+                measured.borrow_mut().insert(slot.clone(), face.size.width.as_f32());
+            }
+        });
+        let rolling = frame.rolled < 1.;
+        let shift = |by: f32| px(if reduce { 0. } else { by });
+        pill = pill.child(pill_face(toast, live, cx).flex_none().relative().top(shift((1. - frame.rolled) * ROLL)).opacity(frame.rolled));
+        if let Some((was, from)) = item.was.as_ref().filter(|_| rolling) {
+            pill = pill.child(pill_face(was, false, cx).absolute().left_0().top(shift(-frame.rolled * ROLL)).opacity(1. - frame.rolled));
+            let to = widths.borrow().get(&item.slot).copied();
+            if let (Some(from), Some(to)) = (from, to) {
+                pill = pill.w(px(if reduce { from.max(to) } else { from + (to - from) * frame.rolled }));
+            }
+        }
+        return base.rounded_full().flex().child(pill);
+    }
+    let tint = toast.level.colour();
+    let badge = badge(toast);
+    let actions = actions(toast, live, cx);
+    let copy = copy_button(toast, live, cx);
     if let Some((from, deadline)) = toast.countdown {
         // The bar empties from the left as the deadline nears; the seconds left say the same.
         let now = now_ms().clamp(from, deadline);
@@ -562,45 +605,77 @@ fn toast_view(toast: Toast, width: f32, cx: &mut Context<Client>) -> gpui::State
                 .child(div().w_full().h(px(4.)).rounded_full().bg(rgba(crate::racks::FILL_RGBA)).child(div().h_full().w(gpui::relative(fraction)).rounded_full().bg(rgb(tint))))
                 .child(actions.child(copy)));
     }
-    if !toast.steps.is_empty() {
-        let mut lines = div().flex().flex_col();
-        for (words, mark) in &toast.steps {
-            use crate::restart::Mark;
-            let glyph = match mark {
-                Mark::Done => div().text_color(rgb(crate::racks::DONE)).child("✓").into_any_element(),
-                Mark::Now => wheel_views::status::drawn_arc(crate::racks::NEEDS_YOU).into_any_element(),
-                Mark::Failed => div().text_color(rgb(crate::racks::NEEDS_YOU)).child("✕").into_any_element(),
-                Mark::Next => div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("○").into_any_element(),
-            };
-            let colour = match mark {
-                Mark::Done => crate::racks::TEXT_SECONDARY,
-                Mark::Next => crate::racks::TEXT_TERTIARY,
-                Mark::Now | Mark::Failed => crate::racks::TEXT_PRIMARY,
-            };
-            lines = lines.child(div().h(px(22.)).flex().items_center().gap(px(8.)).text_color(rgb(colour))
-                .child(div().w(px(16.)).flex().justify_center().child(glyph)).child(*words));
-        }
-        let mut column = div().flex_1().min_w(px(0.)).flex().flex_col().gap_2().child(div().child(toast.text.clone())).child(lines);
-        if !toast.actions.is_empty() {
-            column = column.child(actions);
-        }
-        return base.w(px(320f32.min(width - 28.))).rounded_lg().px(px(12.)).py(px(10.)).flex().items_start().gap(px(10.))
-            // While it runs the steps say where it is; a mark by the title would read as finished.
-            .when(!toast.steps.iter().any(|(_, mark)| *mark == crate::restart::Mark::Now), |card| card.child(badge)).child(column);
+    // A card takes its full width so the message wraps inside it.
+    let mut row = base.w(px(460f32.min(width - 28.))).rounded_lg().pl(px(12.)).pr(px(8.)).py(px(10.)).flex().items_start().gap(px(10.)).child(badge)
+        .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_2().child(div().child(toast.text.clone())).child(actions.child(copy)));
+    if toast.closable {
+        row = row.child(close(toast, live, cx));
     }
-    if toast.compact() {
-        let mut row = base.rounded_full().pl(px(12.)).pr(px(7.)).py(px(7.)).flex().items_center().gap(px(10.)).child(badge).child(div().whitespace_nowrap().overflow_hidden().child(toast.text.clone())).child(actions).child(copy);
-        if toast.closable {
-            row = row.child(close);
-        }
-        row
+    row
+}
+
+fn badge(toast: &Toast) -> gpui::Div {
+    div().w(px(18.)).h(px(18.)).rounded_full().bg(rgb(toast.level.colour())).flex_none().flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(crate::racks::BG_LIST)).child(toast.level.symbol())
+}
+
+fn actions(toast: &Toast, live: bool, cx: &mut Context<Client>) -> gpui::Div {
+    let mut row = div().flex().gap(px(6.)).items_center();
+    for action in &toast.actions {
+        let act = action.act.clone();
+        row = row.child(pill_base(action.title.to_owned(), toast.level.colour()).when(live, |pill| pill.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+            this.run_toast_action(&act, cx);
+            cx.stop_propagation();
+            cx.notify();
+        }))));
+    }
+    row
+}
+
+fn copy_button(toast: &Toast, live: bool, cx: &mut Context<Client>) -> gpui::Div {
+    let copied = toast.text.clone();
+    pill_base("Copy".into(), toast.level.colour()).when(live, |pill| pill.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+        this.log(format!("toast: copied {} characters", copied.chars().count()));
+        cx.stop_propagation();
+    })))
+}
+
+fn close(toast: &Toast, live: bool, cx: &mut Context<Client>) -> gpui::Div {
+    let t = toast.clone();
+    div().w(px(22.)).h(px(22.)).rounded_full().flex_none().cursor_pointer().bg(rgba(crate::racks::FILL_RGBA)).flex().items_center().justify_center().text_xs().child("×")
+        .when(live, |x| x.on_mouse_down(MouseButton::Left, click(cx, move |this| this.dismiss_toast(&t))))
+}
+
+/// A pill's one line. A restart under way leads with a spinner and ends with a dot per step.
+fn pill_face(toast: &Toast, live: bool, cx: &mut Context<Client>) -> gpui::Div {
+    use crate::restart::Mark;
+    let running = toast.steps.iter().any(|(_, mark)| *mark == Mark::Now);
+    let mark = if running {
+        div().w(px(18.)).flex_none().flex().justify_center().child(wheel_views::status::drawn_arc(crate::racks::NEEDS_YOU))
     } else {
-        // A card takes its full width so the message wraps inside it.
-        let mut row = base.w(px(460f32.min(width - 28.))).rounded_lg().pl(px(12.)).pr(px(8.)).py(px(10.)).flex().items_start().gap(px(10.)).child(badge)
-            .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_2().child(div().child(toast.text.clone())).child(actions.child(copy)));
-        if toast.closable {
-            row = row.child(close);
-        }
-        row
+        badge(toast)
+    };
+    let mut row = div().h(px(36.)).flex().items_center().gap(px(10.)).pl(px(12.)).pr(px(7.)).child(mark).child(div().whitespace_nowrap().child(toast.text.clone()));
+    if !toast.steps.is_empty() {
+        row = row.child(div().flex().gap(px(4.)).children(toast.steps.iter().map(|(_, mark)| {
+            let colour = match mark {
+                Mark::Done => crate::racks::DONE,
+                Mark::Now | Mark::Failed => crate::racks::NEEDS_YOU,
+                Mark::Next => crate::racks::TEXT_TERTIARY,
+            };
+            div().w(px(5.)).h(px(5.)).rounded_full().bg(rgb(colour))
+        })));
     }
+    if !toast.actions.is_empty() {
+        row = row.child(actions(toast, live, cx));
+    }
+    if toast.copy {
+        row = row.child(copy_button(toast, live, cx));
+    }
+    if toast.closable {
+        row = row.child(close(toast, live, cx));
+    } else {
+        row = row.pr(px(14.));
+    }
+    row
 }

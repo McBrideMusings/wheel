@@ -361,12 +361,13 @@ impl Client {
                 if path == "/pane/close" { self.ask_close_pane(&pane) } else { self.focus_pane(&pane) }
                 None
             }
-            // What the menu bar's Stop Server and Start Server do.
+            // What the menu bar's Stop Server and Start Server do, and the notice's Restart Server.
             "/server" => {
                 match q("action").as_deref() {
                     Some("stop") => super::server::stop(self.spaces.len()),
                     Some("start") => super::server::start(),
-                    _ => return refuse(BAD, "action=stop|start"),
+                    Some("restart") => self.restart_server(),
+                    _ => return refuse(BAD, "action=stop|start|restart"),
                 }
                 None
             }
@@ -1197,6 +1198,7 @@ impl Client {
         out["window_server"] = json!(self.server());
         out["restart"] = json!({"phase": format!("{:?}", self.restart.phase()), "paused": self.paused(), "step": self.restart.step().map(|s| format!("{s:?}")), "steps": self.restart.steps().map(|(words, mark)| format!("{words}: {mark:?}"))});
         out["main_menu"] = crate::appkit::main_menu();
+        out["toast_motion"] = self.toast_motion_json();
         out["toasts_hidden"] = json!(crate::toasts::hidden(&self.toasts()).map(|h| json!({"count": h.count, "label": h.label(), "level": h.level.name()})));
         out["toasts_all"] = json!(self.toasts_all);
         out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "restarting": g.restart.blocks(), "restart": format!("{:?}", g.restart.phase()), "update": g.update, "failed": g.failed, "behind": g.behind, "mark": self.host_mark(g).map(|m| m.words()), "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());

@@ -319,6 +319,10 @@ pub struct Client {
     tray_store: Rc<RefCell<crate::tray::Store>>,
     /// Where each toast drew in the last frame, so they are cut out of every native view.
     pub(super) toast_frames: Rc<RefCell<Vec<Rect>>>,
+    /// Each notice on its way in, out or over, how wide each pill drew, and a hidden window's clock.
+    toast_motion: crate::toast_motion::Stack,
+    toast_widths: Rc<RefCell<HashMap<String, f32>>>,
+    toast_clock: Option<gpui::Task<()>>,
     /// Where every pane's header puts each control, shared by every window.
     header_layout: Rc<RefCell<crate::pane_header::Store>>,
     tray_open: Option<String>,
@@ -742,7 +746,7 @@ impl Client {
         let popped_frames = crate::popped::Frames::shared((!hidden).then(|| crate::popped::Frames::default_file(&endpoint.ws)));
         Self {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
-            popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
+            popped_frames, card_drag: None, toast_frames: Rc::default(), toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, prebuild_armed: false, made_ahead: HashSet::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
@@ -1009,8 +1013,15 @@ impl Client {
                         }
                         _ => {}
                     }
+                    let mut again = vec![];
                     for (agent, t) in &mut self.transcripts {
                         t.on_message(&message, agent);
+                        if t.take_reattach() {
+                            again.push(agent.clone());
+                        }
+                    }
+                    for agent in again {
+                        self.send(&ClientMsg::AgentAttach { req: None, agent });
                     }
                     if let ServerMsg::Agent { agent, event } = &*message
                         && matches!(&event.event, wheel_proto::AgentEvent::TurnEnd { stop_reason, .. } if stop_reason == "end_turn")
@@ -1035,9 +1046,14 @@ impl Client {
                     self.awaiting_layout = true;
                     self.placed.clear();
                     self.attached.clear();
-                    self.transcripts.clear();
-                    // Each column holds lines laid out from its transcript's rows, so it goes with it.
-                    self.columns.clear();
+                    // A restart keeps the conversations on screen, darkened, until they attach again.
+                    if self.server_restart().blocks() {
+                        self.transcripts.values_mut().for_each(crate::transcript::Transcript::hold);
+                    } else {
+                        self.transcripts.clear();
+                        // Each column holds lines laid out from its transcript's rows, so it goes with it.
+                        self.columns.clear();
+                    }
                     // The layout we hold is the old daemon's: its terminal ids mean nothing to the
                     // new one. Nothing opens until the layout that follows this event arrives.
                     self.spaces.clear();
@@ -3421,7 +3437,10 @@ impl Render for Client {
         self.sync_card_views();
         self.sync_agents(Self::agents_of(&leaves));
         let hosts = self.embed_hosts(&leaves);
-        self.sync_agents(self.embed_agents(&hosts));
+        let embedded = self.embed_agents(&hosts);
+        let drawn: Vec<String> = Self::agents_of(&leaves).into_iter().chain(embedded.iter().cloned()).collect();
+        self.sync_agents(embedded);
+        self.tell_reconnected(&drawn);
         self.sync_embed_slots(&hosts);
         self.restage_near_embeds(cx);
         stages.mark("embeds");
@@ -3684,7 +3703,7 @@ stages.mark("chrome");
         if let Some(pill) = self.voice_float(w, h, cx) {
             root = root.child(pill);
         }
-        root = root.child(self.toast_stack(w, h, cx));
+        root = root.child(self.toast_stack(w, h, window, cx));
         if let Some(card) = link_card {
             root = root.child(card);
         }

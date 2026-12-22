@@ -105,9 +105,17 @@ pub struct Toast {
     pub closable: bool,
     /// A bar that empties from `from` to `deadline` (unix ms): the rollback's countdown.
     pub countdown: Option<(u64, u64)>,
-    /// A restart's checklist, drawn under the text.
+    /// A restart's three steps, drawn as dots after the text.
     pub steps: Vec<(&'static str, Mark)>,
+    /// The Copy button.
+    pub copy: bool,
+    /// The notice this one turns into rather than sits beside: the update offer and this window's
+    /// restart share one.
+    pub shared: Option<&'static str>,
 }
+
+/// The slot of this window's server: its update offer, then its restart.
+const OWN_SERVER: &str = "own-server";
 
 impl Toast {
     pub fn posted(id: String, level: Level, text: String, pane: Option<String>) -> Self {
@@ -115,11 +123,20 @@ impl Toast {
     }
     /// A notice about nothing in particular: no pane, no buttons, no countdown.
     fn notice(id: &str, level: Level, text: impl Into<String>, dismiss: Dismiss, closable: bool) -> Self {
-        Toast { id: id.into(), level, text: text.into(), actions: vec![], pane: None, dismiss, closable, countdown: None, steps: vec![] }
+        Toast { id: id.into(), level, text: text.into(), actions: vec![], pane: None, dismiss, closable, countdown: None, steps: vec![], copy: true, shared: None }
     }
-    /// A short message with at most one button sits on one line, as a pill.
+    /// A short message with at most one button sits on one line, as a pill; a restart and the
+    /// update offer before it always do.
     pub fn compact(&self) -> bool {
-        self.steps.is_empty() && self.text.chars().count() <= 60 && self.actions.len() <= 1
+        !self.copy || (self.countdown.is_none() && self.text.chars().count() <= 60 && self.actions.len() <= 1)
+    }
+    /// What keeps a notice one object on screen while it changes.
+    pub fn slot(&self) -> &str {
+        self.shared.unwrap_or(&self.id)
+    }
+    /// What the pill shows; a change rolls it over.
+    pub fn face(&self) -> (&str, Level, &[Action], &[(&'static str, Mark)], bool) {
+        (&self.text, self.level, &self.actions, &self.steps, self.closable)
     }
 }
 
@@ -195,18 +212,22 @@ pub struct Restarting {
     pub can_retry: bool,
 }
 
-fn checklist(r: &Restarting) -> Toast {
+fn restart_notice(r: &Restarting) -> Toast {
     let of = |own: &str, named: &str| r.name.as_ref().map_or_else(|| own.to_owned(), |name| named.replace("{}", name));
     let (level, text) = match r.restart.phase() {
         Phase::Back => (Level::Notice, of("Server restarted", "{} restarted")),
         Phase::Failed if r.restart.kept_old() => (Level::Warning, of("Server kept its old version", "{} kept its old version")),
         Phase::Failed if !r.restart.blocks() => (Level::Warning, of("Server did not restart", "{} did not restart")),
         Phase::Failed => (Level::Warning, of("Server did not come back", "{} did not come back")),
-        _ => (Level::Notice, of("Restarting server", "Restarting {}")),
+        _ => {
+            let step = r.restart.steps().into_iter().find(|(_, mark)| *mark == Mark::Now).map_or("Restarting server", |(words, _)| words);
+            (Level::Notice, of(step, &format!("{{}}: {step}")))
+        }
     };
     // A failure with the server answering can be closed; the panes under a server that is gone stay dark.
     let closable = r.restart.phase() == Phase::Failed && !r.restart.blocks();
     let mut toast = Toast::notice(&format!("restart:{}", r.server), level, text, Dismiss::Restart(r.server.clone()), closable);
+    (toast.copy, toast.shared) = (false, r.name.is_none().then_some(OWN_SERVER));
     if r.restart.phase() != Phase::Back {
         toast.steps = r.restart.steps().to_vec();
     }
@@ -232,13 +253,15 @@ pub fn stack(sources: &Sources, posted: &[Toast], pane_exists: impl Fn(&str) -> 
         });
     }
     let restarting = sources.restarts.iter().any(|r| r.name.is_none());
-    list.extend(sources.restarts.iter().map(checklist));
+    list.extend(sources.restarts.iter().map(restart_notice));
     if let Some(key) = &sources.server_updated
         && !restarting
         && Some(key) != sources.server_update_dismissed.as_ref()
     {
         list.push(Toast {
             actions: if sources.server_restart_available { vec![Action { id: "restart", title: "Restart Server", act: Act::RestartServer }] } else { vec![] },
+            copy: false,
+            shared: Some(OWN_SERVER),
             ..Toast::notice("server-update", Level::Notice, crate::server::UPDATED, Dismiss::ServerUpdate(key.clone()), true)
         });
     }
@@ -340,12 +363,12 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_is_a_checklist_that_offers_retry_only_once_it_failed() {
+    fn a_restart_names_its_step_and_offers_retry_only_once_it_failed() {
         let mut restart = Restart::default();
         restart.begin(0, true, false);
         let of = |restart| Sources { restarts: vec![Restarting { server: "s".into(), name: Some("dev".into()), restart, can_retry: true }], unreachable: Some("refused".into()), ..Sources::default() };
         let list = stack(&of(restart), &[], |_| false);
-        assert_eq!((list[0].text.as_str(), list[0].steps.len(), list[0].actions.len()), ("Restarting dev", 3, 0));
+        assert_eq!((list[0].text.as_str(), list[0].steps.len(), list[0].actions.len(), list[0].compact()), ("dev: Stop the old server", 3, 0, true));
         let mut refused = restart;
         refused.fail();
         let list = stack(&of(refused), &[], |_| false);
@@ -354,6 +377,16 @@ mod tests {
         restart.fail();
         let list = stack(&of(restart), &[], |_| false);
         assert_eq!((list[0].text.as_str(), list[0].actions[0].title, list[0].closable), ("dev did not come back", "Retry", false));
+    }
+
+    #[test]
+    fn the_update_offer_and_this_servers_restart_are_one_pill() {
+        let offer = stack(&Sources { server_updated: Some("k".into()), server_restart_available: true, ..Sources::default() }, &[], |_| false);
+        let mut restart = Restart::default();
+        restart.begin(0, true, false);
+        let running = stack(&Sources { restarts: vec![Restarting { server: "local".into(), name: None, restart, can_retry: true }], ..Sources::default() }, &[], |_| false);
+        assert_eq!(offer[0].slot(), running[0].slot());
+        assert_eq!((running[0].text.as_str(), running[0].copy, offer[0].copy), ("Stop the old server", false, false));
     }
 
     #[test]

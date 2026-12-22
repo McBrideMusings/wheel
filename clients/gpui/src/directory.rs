@@ -33,7 +33,7 @@ pub struct Group {
     pub up: bool,
     /// Its restart, the one record every surface draws.
     pub restart: Restart,
-    /// The window that pressed Restart Server, which shows the checklist whichever server it shows.
+    /// The window that pressed Restart Server, which shows the restart notice whichever server it shows.
     pub asked: Option<String>,
     /// Whether this app may run the version a deploy staged on the server (`server_update`: the
     /// connection is its own machine's, over ssh, and wheeld stages versions), and if so whether

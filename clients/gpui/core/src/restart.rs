@@ -1,5 +1,5 @@
 //! One server's restart, the only record every surface draws: the darkened panes, the greyed
-//! sidebar rows, the checklist notice and the marks. The directory holds one per server and drives
+//! sidebar rows, the pill notice and the marks. The directory holds one per server and drives
 //! it from the click, `stopping`, the link and the windows' agents; the clock is passed in.
 
 /// A restart not finished this long after it began is drawn as failed: the 30 s a staged version
@@ -166,7 +166,7 @@ impl Restart {
         }
     }
 
-    /// The checklist's three lines.
+    /// The three steps the pill names and dots.
     pub fn steps(&self) -> [(&'static str, Mark); 3] {
         [(Step::Stop, "Stop the old server"), (Step::Start, "Start the new server"), (Step::Reconnect, "Reconnect agents")].map(|(step, words)| {
             let mark = match self.step {
