@@ -244,8 +244,8 @@ pub const MORE_ITEMS: [(&str, &str); 2] = [("palette", "Command Palette"), ("new
 pub const MORE_MENU_W: f32 = 170.0;
 
 /// Where that menu opens: under the ••• button, over the grid.
-pub fn more_menu(sidebar: Rect, fullscreen: bool) -> Rect {
-    let more = top(sidebar, fullscreen).more;
+pub fn more_menu(sidebar: Rect) -> Rect {
+    let more = top(sidebar).more;
     Rect { x: more.x + 1.0, y: more.y + more.h + 4.0, w: MORE_MENU_W, h: MORE_ITEMS.len() as f32 * MENU_ROW_H + 8.0 }
 }
 
@@ -294,11 +294,11 @@ pub fn filtered(sections: Vec<Section>, query: &str, host: impl Fn(&str) -> Stri
     }).collect()
 }
 
-pub fn top(sidebar: Rect, fullscreen: bool) -> Top {
+pub fn top(sidebar: Rect) -> Top {
     let y = sidebar.y + (TOP_H - BUTTON) / 2.0;
     let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
     let right = sidebar.x + sidebar.w - PAD;
-    let toggle = at(sidebar.x + crate::header::toggle_x(fullscreen));
+    let toggle = at(sidebar.x + crate::header::toggle_x());
     let palette = at(right - 2.0 * BUTTON - 4.0);
     let collapsed = palette.x < toggle.x + toggle.w + 8.0;
     Top {
@@ -945,17 +945,15 @@ mod tests {
 
     #[test]
     fn the_top_row_holds_the_toggle_and_two_buttons_inside_48pt() {
-        let t = top(bar(), false);
+        let t = top(bar());
         assert!(t.toggle.x >= crate::header::LIGHTS_W && t.toggle.x + t.toggle.w < t.palette.x);
         assert!(t.toggle.x + t.toggle.w < t.agents.x && t.agents.x + t.agents.w < t.palette.x, "the Agents button sits between the toggle and ⌘");
-        let full = top(bar(), true);
-        assert_eq!(full.toggle.x, crate::header::MARGIN, "in full screen the toggle sits at the left edge");
-        let narrow = top(Rect { x: 0., y: 0., w: MIN_WIDTH, h: 600. }, false);
+        let narrow = top(Rect { x: 0., y: 0., w: MIN_WIDTH, h: 600. });
         assert!(!t.collapsed && narrow.collapsed, "the narrowest sidebar folds the two into one button");
         assert!(narrow.toggle.x + narrow.toggle.w < narrow.more.x, "the narrowest sidebar keeps its buttons apart");
         assert!(narrow.toggle.x + narrow.toggle.w < narrow.agents.x && narrow.agents.x + narrow.agents.w < narrow.more.x, "the Agents button stays beside the •••");
-        assert!(!top(Rect { x: 0., y: 0., w: 194., h: 600. }, false).collapsed);
-        assert!(top(Rect { x: 0., y: 0., w: 193., h: 600. }, false).collapsed);
+        assert!(!top(Rect { x: 0., y: 0., w: 194., h: 600. }).collapsed);
+        assert!(top(Rect { x: 0., y: 0., w: 193., h: 600. }).collapsed);
         let list = list_rect(bar());
         for width in [MIN_WIDTH, WIDTH] {
             let at = Rect { w: width, ..bar() };

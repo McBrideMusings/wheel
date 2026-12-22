@@ -3692,6 +3692,10 @@ stages.mark("chrome");
         if self.images.unasked() {
             self.ask_images(cx);
         }
+        // Over the sidebar and the grid, which cover the corner the lights sit in.
+        if !little {
+            root = root.children(self.full_screen_lights(cx));
+        }
         // Painted last, so a frame's time runs to the end of its paint.
         stages.mark("overlays");
         let built_ms = frame_began.elapsed().as_secs_f64() * 1000.;

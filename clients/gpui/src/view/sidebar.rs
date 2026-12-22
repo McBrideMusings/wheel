@@ -235,7 +235,7 @@ impl Client {
     /// A press outside the ••• menu closes it, and one outside the filter's row takes the keyboard from it.
     pub(super) fn sidebar_press_outside(&mut self, x: f32, y: f32) -> bool {
         let mut changed = false;
-        let on_more = sidebar::top(self.sidebar_rect(), self.win.fullscreen).more;
+        let on_more = sidebar::top(self.sidebar_rect()).more;
         if self.sidebar_more_rect().is_some_and(|r| !sidebar::contains(r, x, y) && !sidebar::contains(on_more, x, y)) {
             self.sidebar_more = false;
             changed = true;
@@ -261,7 +261,7 @@ impl Client {
     /// Where the open ••• menu is.
     pub(super) fn sidebar_more_rect(&self) -> Option<Rect> {
         let r = self.sidebar_rect();
-        (self.sidebar_more && self.sidebar_shown() && sidebar::top(r, self.win.fullscreen).collapsed).then(|| sidebar::more_menu(r, self.win.fullscreen))
+        (self.sidebar_more && self.sidebar_shown() && sidebar::top(r).collapsed).then(|| sidebar::more_menu(r))
     }
     pub(super) fn sidebar_more_menu(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let at = self.sidebar_more_rect()?;
@@ -1517,7 +1517,7 @@ impl Client {
         }).collect();
         let r = self.sidebar_rect();
         let placed = self.sidebar_layout();
-        let top = sidebar::top(r, self.win.fullscreen);
+        let top = sidebar::top(r);
         let rect = |r: Rect| json!([r.x, r.y, r.w, r.h]);
         let foot = sidebar::foot(r, self.win.sidebar_filter.is_some());
         json!({
@@ -1609,7 +1609,7 @@ impl Client {
             .flex().items_center().justify_center().rounded(px(rect.w / 2.));
 
         // The top row: the toggle after the traffic lights, then ⌘ and + that left the title row.
-        let top = sidebar::top(r, self.win.fullscreen);
+        let top = sidebar::top(r);
         bar = bar.child(at(top.toggle, "sidebar-toggle", "Hide the sidebar").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .children(self.symbol("sidebar.left", 14., racks::TEXT_SECONDARY))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -2142,9 +2142,6 @@ pub struct SidebarFilter {
 }
 
 pub(super) fn host_name(groups: &[crate::directory::Group], key: &str) -> String {
-    if key == "local" {
-        return "This Mac".into();
-    }
     groups.iter().find(|g| g.key == key).map_or_else(|| key.to_owned(), |g| g.name.clone())
 }
 

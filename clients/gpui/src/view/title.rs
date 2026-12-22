@@ -204,8 +204,38 @@ impl Client {
         let pins = pinned.iter().filter_map(|m| buttons.iter().find(|b| b.mode == *m).cloned()).collect();
         let active = buttons.iter().find(|b| b.mode == self.win.mode).cloned();
         let more = header::Badge::any(buttons.iter().filter(|b| b.mode != self.win.mode && !pinned.contains(&b.mode)).map(|b| &b.badge));
-        header::row(self.win.viewport.0, &header::Shown { session, host, host_icon, tabs, pins, active, more, sidebar: self.sidebar_shown(), fullscreen: self.win.fullscreen, waiting: wheel_gpui_core::agent_list::waiting(&crate::directory::agents()) })
+        header::row(self.win.viewport.0, &header::Shown { session, host, host_icon, tabs, pins, active, more, sidebar: self.sidebar_shown(), waiting: wheel_gpui_core::agent_list::waiting(&crate::directory::agents()) })
     }
+    /// Full screen has no macOS lights (its title bar stays hidden so it never covers the grid's top
+    /// edge), so the window's lights are drawn in a pill where the windowed ones sit: red closes the
+    /// window, green leaves full screen, and the middle one stays grey since a full-screen window
+    /// cannot minimize.
+    pub(super) fn full_screen_lights(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if !self.win.fullscreen || self.is_little() {
+            return None;
+        }
+        let light = |id: &'static str, x: f32, color: u32, tip: &'static str| {
+            div().id(id).absolute().left(px(x)).top(px(header::LIGHTS_Y)).w(px(14.)).h(px(14.)).rounded_full().bg(rgb(color)).tooltip(crate::tooltip::tip(tip))
+        };
+        let close = light("fs-close", header::LIGHTS_X, 0xff5f57, "Close window")
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.request_close_window();
+                cx.stop_propagation();
+                cx.notify();
+            }));
+        let minimize = light("fs-minimize", header::LIGHTS_X + 20., 0x4d4d52, "Full screen cannot minimize");
+        let zoom = light("fs-exit", header::LIGHTS_X + 40., 0x28c840, "Exit full screen")
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, window, cx| {
+                window.toggle_fullscreen();
+                cx.stop_propagation();
+            }));
+        let pill = div().absolute().left(px(header::LIGHTS_X - 8.)).top(px(header::LIGHTS_Y - 7.)).w(px(70.)).h(px(28.)).rounded_full().bg(rgb(racks::TITLEBAR_HOST_PILL))
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
+        Some(div().absolute().left_0().top_0().w(px(header::LIGHTS_W)).h(px(header::HEIGHT)).child(pill).child(close).child(minimize).child(zoom))
+    }
+
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
         self.title_row().chips
@@ -693,7 +723,7 @@ impl Client {
         let menu = self.title_menu.filter(|m| *m != TitleMenu::Switcher)?;
         let chips = self.header_chips();
         // While the sidebar shows, the Agents button is the one in its top row.
-        let sidebar_agents = self.sidebar_shown().then(|| wheel_gpui_core::sidebar::top(self.sidebar_rect(), self.win.fullscreen).agents);
+        let sidebar_agents = self.sidebar_shown().then(|| wheel_gpui_core::sidebar::top(self.sidebar_rect()).agents);
         let anchor = match menu {
             TitleMenu::Agents if sidebar_agents.is_some() => sidebar_agents?,
             // The list opens under More or the arrow.

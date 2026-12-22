@@ -41,7 +41,7 @@ fn a_narrow_sidebar_folds_its_buttons_and_the_filter_takes_typing(cx: &mut TestA
         c.win.sidebar_width = crate::sidebar::MIN_WIDTH;
         cx.notify();
         let r = c.sidebar_rect();
-        (crate::sidebar::top(r, false).more, crate::sidebar::foot(r, false).filter)
+        (crate::sidebar::top(r).more, crate::sidebar::foot(r, false).filter)
     }).unwrap();
     rig.cx.run_until_parked();
     let click = |rig: &mut super::composer_tests::Rig, x: f32, y: f32| {
