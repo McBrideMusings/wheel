@@ -301,7 +301,7 @@ impl Client {
     /// The size `pane` gets from its space's layout in this window: its grid cell, its card, else
     /// the tray's default.
     pub(super) fn layout_size(&self, pane: &str) -> (f32, f32) {
-        let Some(space) = self.spaces.iter().find(|s| s.all().any(|l| l.id == pane)) else { return DEFAULT_SIZE };
+        let Some(space) = self.space_of(pane) else { return DEFAULT_SIZE };
         let area = self.grid_area();
         let (mut leaves, mut dividers) = (vec![], vec![]);
         if space.root.holds(pane) {

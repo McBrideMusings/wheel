@@ -40,7 +40,8 @@ public final class TranscriptSelection: ObservableObject {
     /// not the Markdown's own.
     public var known: [Int: Known] = [:]
     /// What a click on a link does in each built reply, by row id: the reply's own link action. The
-    /// Mac's pointer handler runs it when a press and its release land on one link with no drag.
+    /// Mac's pointer handler runs it when a press and its release land on one link with no drag, and
+    /// the phone's `LinkTarget` on a tap.
     public var linkOpeners: [Int: (URL) -> Void] = [:]
 
     /// A row's drawn prose and the text it was made from, which tells a later look that the row

@@ -578,6 +578,10 @@ impl Host for PaneHost {
         self.pages.open_artifact(pane, &slot, name, scope, cwd, daemon);
     }
 
+    fn quiet_new_views(&self, on: bool) {
+        self.pages.quiet.set(on);
+    }
+
     fn warm_web(&self) {
         self.pages.warm();
     }

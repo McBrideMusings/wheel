@@ -54,6 +54,8 @@ pub enum Paint {
     Text { text: String, font: CanvasFont, color: Color, transform: Affine, x: f64, y: f64 },
     /// `key` names the image's bytes in [`crate::images`].
     Image { key: String, width: usize, height: usize, rect: [f64; 4], transform: Affine, alpha: f64 },
+    /// The picture at `url` in `rect`; the client fetches it and draws nothing until it has.
+    Url { url: String, rect: [f64; 4], transform: Affine },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +148,8 @@ pub enum Command {
     Rotate(f64),
     FillText(String, f64, f64),
     DrawImage(String, usize, usize, f64, f64, f64, f64),
+    /// A picture at an address, drawn into the box x, y, w, h.
+    DrawImageUrl(String, f64, f64, f64, f64),
 }
 
 /// The commands in `list` that parse, in order; a command with the wrong arguments is dropped.
@@ -222,6 +226,13 @@ fn command(item: &Json) -> Option<Command> {
                 return None;
             }
             DrawImage(data, v[0] as usize, v[1] as usize, v[2], v[3], v[4], v[5])
+        }
+        "drawImageUrl" => {
+            if rest.len() != 5 {
+                return None;
+            }
+            let v: Vec<f64> = rest[1..].iter().map(Json::as_f64).collect::<Option<_>>()?;
+            DrawImageUrl(rest[0].as_str()?.to_owned(), v[0], v[1], v[2], v[3])
         }
         _ => return None,
     })
@@ -346,6 +357,7 @@ pub fn replay(commands: &[Command]) -> Vec<Paint> {
             Command::Scale(x, y) => st.transform = t.then(&Affine([*x, 0., 0., *y, 0., 0.])),
             Command::Rotate(a) => st.transform = t.then(&Affine([a.cos(), a.sin(), -a.sin(), a.cos(), 0., 0.])),
             Command::FillText(text, x, y) => paints.push(Paint::Text { text: text.clone(), font: st.font, color: st.fill.times(st.alpha), transform: t, x: *x, y: *y }),
+            Command::DrawImageUrl(url, x, y, w, h) => paints.push(Paint::Url { url: url.clone(), rect: [*x, *y, *w, *h], transform: t }),
             Command::DrawImage(data, iw, ih, x, y, w, h) => paints.push(Paint::Image { key: data.clone(), width: *iw, height: *ih, rect: [*x, *y, *w, *h], transform: t, alpha: st.alpha }),
         }
     }
@@ -777,6 +789,20 @@ pub fn seg_bounds(p: &[Seg]) -> [f64; 4] {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_picture_by_address_becomes_a_url_paint_at_its_transformed_box() {
+        let list = json!([["translate", 5, 6], ["drawImageUrl", "file:///a.png", 1, 2, 30, 40], ["drawImageUrl", "x", 1, 2, 3]]);
+        let paints = replay(&commands(list.as_array().unwrap()));
+        assert_eq!(paints.len(), 1, "a url command with the wrong arguments drops");
+        match &paints[0] {
+            Paint::Url { url, rect, transform } => {
+                assert_eq!((url.as_str(), *rect), ("file:///a.png", [1., 2., 30., 40.]));
+                assert_eq!(transform.apply(1., 2.), (6., 8.));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 
     #[test]
     fn commands_with_wrong_arguments_drop() {

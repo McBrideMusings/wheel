@@ -30,6 +30,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | transcript links | `python3 clients/gpui/tools/check.py` (its `chat_links` step; `target/check/links-cost.json`) | `clients/gpui/src/chat_links.rs`, `clients/gpui/src/view/links.rs`, or how the GPUI transcript caches and measures rows |
 | terminal output | `cargo test -p wheeld --release --lib program_status::tests::scan_throughput -- --ignored --nocapture` | `daemon/src/program_status.rs`, or how `daemon/src/pty.rs`'s reader thread handles output |
 | plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, or `clients/gpui/src/view/plugin*.rs` |
+| canvas drag | `cargo test -p wheel-luau --release --test canvas_perf -- --ignored --nocapture` (limit: median under 4 ms per pointer event over 500 rounded rectangles with text; 2.7 ms measured, 8.4 ms before the command list read by position) | `clients/gpui/luau/src/lib.rs` `to_json`, `clients/gpui/luau/src/ui.luau`'s recorder, `clients/gpui/luau/src/canvas.rs` |
 | chat layout | `make chat-lib && swift test --package-path apple/WheelKit --filter aLongTranscriptLaysOutWithinTheLimit` | anything under `chat/`; how WheelKit hands transcript rows to it (`ChatRows.swift`, `AgentChat.rebuildItems`) |
 
 ## chat
@@ -89,12 +90,14 @@ shown space in `.bodies` fails it. Idle 4 s with the sidebar open draws 0 frames
 
 ## heavy space
 
-`perf-heavyspace.sh`: a light space and a heavy one (4 agent panes of 120 replies, 3 terminals of 20,000 lines, 3 plugin panes, 4 browser panes), the light one on screen. It records the first switch to the heavy space and eight switches between the two (`POST /spacetap`), and prints the app log's slow-frame lines, which name the costliest stages of a slow render (`sync_native 90`). A WKWebView costs the main thread 25 to 55 ms to make, so a frame makes one native view and the next frame the next.
+`perf-heavyspace.sh`: a light space and a heavy one (4 agent panes of 120 replies, 3 terminals of 20,000 lines, 3 plugin panes, 4 browser panes, 1 artifact pane), the light one on screen. It records the first switch to the heavy space and eight switches between the two (`POST /spacetap`), and prints the app log's slow-frame lines, which name the costliest stages of a slow render (`sync_native 90`). A WKWebView costs the main thread 25 to 110 ms to make, so a frame makes one native view and the next frame the next, and while the app is idle it makes the views of panes not yet shown, one at a time. The script waits for them before the first switch and counts the app log's `native browser view opened` lines.
 
 | Measure | Limit | Now | Broken |
 | --- | --- | --- | --- |
-| first show of the heavy space, press to frame | 100 ms | 71 ms | 148-188 ms (every browser pane's view made in the switch frame) |
-| eight switches, press to frame | 100 ms | 3-13 ms | |
+| first show of the heavy space, press to frame | 100 ms | 25-58 ms (load average 100 to 250) | 148-188 ms (every browser pane's view made in the switch frame) |
+| eight switches, press to frame | 100 ms | 3-30 ms | |
+| browser views made while idle, before the first switch | every one | | none |
+| views made by a switch | none | | one a frame until all are made |
 
 ## long chat
 
