@@ -777,11 +777,13 @@ pub enum HostMark {
 }
 
 impl HostMark {
-    /// `behind`: the (wheeld, app) compatibility levels when they differ.
-    pub fn of(up: bool, restarting: bool, failed: bool, behind: Option<(u32, u32)>, update: bool) -> Option<Self> {
+    /// `behind`: the (wheeld, app) compatibility levels when they differ. `local`: this Mac, whose
+    /// newer wheeld the app carries, so it updates from any older level.
+    pub fn of(local: bool, up: bool, restarting: bool, failed: bool, behind: Option<(u32, u32)>, update: bool) -> Option<Self> {
         match (restarting, up, behind) {
             (true, ..) => Some(Self::Restarting),
             (_, true, _) => update.then_some(Self::Update),
+            (_, _, Some((server, client))) if local && server < client => Some(Self::Update),
             (_, _, Some((server, client))) => Some(Self::OtherLevel { older: server < client }),
             _ if failed => Some(Self::Unreachable),
             _ => Some(Self::Connecting),
@@ -1231,7 +1233,7 @@ mod tests {
 
     #[test]
     fn a_heading_marks_each_link_state() {
-        let mark = HostMark::of;
+        let mark = |up, restarting, failed, behind, update| HostMark::of(false, up, restarting, failed, behind, update);
         assert_eq!(mark(true, false, false, None, false), None);
         assert_eq!(mark(true, false, false, None, true), Some(HostMark::Update));
         assert_eq!(mark(false, false, false, None, false), Some(HostMark::Connecting));
@@ -1239,5 +1241,7 @@ mod tests {
         assert_eq!(mark(false, true, true, None, false), Some(HostMark::Restarting));
         assert_eq!(mark(false, false, false, Some((13, 14)), false), Some(HostMark::OtherLevel { older: true }));
         assert_eq!(mark(false, false, false, Some((15, 14)), true), Some(HostMark::OtherLevel { older: false }));
+        assert_eq!(HostMark::of(true, false, false, false, Some((13, 14)), false), Some(HostMark::Update));
+        assert_eq!(HostMark::of(true, false, false, false, Some((15, 14)), false), Some(HostMark::OtherLevel { older: false }));
     }
 }

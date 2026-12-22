@@ -1885,7 +1885,7 @@ impl Client {
         } else {
             g.update == Some(true)
         };
-        sidebar::HostMark::of(g.up, g.restarting, g.failed, g.behind, update)
+        sidebar::HostMark::of(g.key == crate::daemon::LOCAL, g.up, g.restarting, g.failed, g.behind, update)
     }
 
     /// The mark at the right of a heading; only an update can be pressed.
