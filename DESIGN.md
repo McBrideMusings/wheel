@@ -59,6 +59,8 @@ Every client draws one design language, **Slate**, which borrows from no platfor
 
 **Desktop command palette.** ⌘K opens a focused Search Wheel field. Down Arrow reveals results and typing `?` lists categories. A plain query fuzzy-searches commands and targets together. Selecting a category inserts a prefix such as `spaces: `, which can also be typed directly. A folder path or `folders:` lists directories in the same palette and shows the connected host. Return or Tab enters a folder, Up goes to its parent, and Open Folder (⌘Return) opens the chosen directory as a space. File › Open Folder starts at the connected host’s home directory. The native folder dialog is available through Choose in Finder… on local windows.
 
+**Plugin pages.** Text on a plugin pane's page is selectable by default. On the Mac, dragging selects it and ⌘C copies it, labels of buttons, tabs and table cells included; a drag that selects text presses nothing. Text painted as graphics (inside a `Canvas`, and chart axis labels) cannot be selected on the Mac. A drag on a view with a drag gesture or `draggable`, and on a table header, stays the page's. The iPhone uses SwiftUI's own text selection. A page turns selection off for a view with `textSelection = false`.
+
 ## Chat
 
 Every agent pane draws its conversation the same way, after assistant-ui's thread.

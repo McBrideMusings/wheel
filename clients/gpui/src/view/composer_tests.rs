@@ -599,3 +599,20 @@ fn command_c_on_a_terminal_copies_the_terminal_selection(cx: &mut TestAppContext
     let copied = rig.cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied.as_deref(), Some("from the terminal"));
 }
+
+#[gpui::test]
+fn command_c_copies_a_plugin_pages_selection_only_while_its_pane_has_the_keyboard(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.window.update(&mut rig.cx, |c, _, _| {
+        let host = wheel_plugin_view::PluginHost::default();
+        host.select.hold(&[("a#text", "from the"), ("b#text", "page")], 5, 4);
+        c.plugins.insert("p9".into(), host);
+        c.text_pane = Some("p9".into());
+        c.focus.current = Some("p9".into());
+    }).unwrap();
+    let copy = |rig: &mut Rig| rig.window.update(&mut rig.cx, |c, _, cx| c.copy_selection(cx)).unwrap();
+    assert!(copy(&mut rig));
+    assert_eq!(rig.cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).as_deref(), Some("the\npage"));
+    rig.window.update(&mut rig.cx, |c, _, _| c.focus.current = Some("p2".into())).unwrap();
+    assert!(!copy(&mut rig), "the keyboard moved to another pane");
+}

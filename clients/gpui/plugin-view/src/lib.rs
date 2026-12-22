@@ -14,6 +14,7 @@ pub mod host;
 pub mod images;
 pub mod keys;
 pub mod scoped;
+pub mod select;
 #[cfg(feature = "shot")]
 pub mod shot;
 pub mod symbols;
@@ -100,6 +101,10 @@ pub trait PluginClient: Sized + 'static {
     fn flush_plugin_copies(&mut self, cx: &mut App);
     /// Gives the keyboard to `key`: a pane, or an embed's key inside one.
     fn focus_pane(&mut self, key: &str);
+    /// A press on the text of `pane`'s page began a selection, which ⌘C now copies.
+    fn plugin_selecting(&mut self, pane: &str) {
+        self.focus_pane(pane);
+    }
     /// The pane that holds the window's keyboard.
     fn keyboard_pane(&self) -> Option<&str>;
     fn log(&mut self, line: String);

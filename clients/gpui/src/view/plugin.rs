@@ -62,6 +62,14 @@ impl wheel_plugin_view::PluginClient for Client {
     fn focus_pane(&mut self, key: &str) {
         Client::focus_pane(self, key)
     }
+    fn plugin_selecting(&mut self, pane: &str) {
+        self.selection = None;
+        self.text_pane = Some(pane.to_owned());
+        // A window row or a full-window view draws in no pane, so there is none to give the keyboard.
+        if let Some(own) = super::links::link_pane(pane) {
+            Client::focus_pane(self, own);
+        }
+    }
     fn keyboard_pane(&self) -> Option<&str> {
         self.focus.current.as_deref()
     }
@@ -981,6 +989,11 @@ impl Client {
         cx.notify();
         let mut reply = self.plugin_state(pane);
         reply["ok"] = ok.into();
+        // `text`: where the drawn text holding `value` lies, for a check's drag.
+        if args.get("action").and_then(Json::as_str) == Some("text") {
+            let found = self.plugins.get(pane).and_then(|h| h.select.bounds_of(args.get("value").and_then(Json::as_str).unwrap_or("")));
+            reply["text"] = found.map_or(Json::Null, |b| serde_json::json!({"x": f32::from(b.origin.x), "y": f32::from(b.origin.y), "w": f32::from(b.size.width), "h": f32::from(b.size.height)}));
+        }
         reply["menu"] = serde_json::json!(self.plugin_menu.open.as_ref().filter(|(p, _)| p == pane).map(|_| &self.plugin_menu.built));
         reply
     }
@@ -1043,7 +1056,7 @@ impl Client {
 fn host_state(host: &PluginHost, embeds: Vec<Json>) -> Json {
     let p = &host.pane;
     serde_json::json!({
-        "state": p.state_json(), "error": p.error(), "reloads": p.reloads(), "restarts": p.restarts(),
+        "state": p.state_json(), "selected": host.select.selected_text(), "error": p.error(), "reloads": p.reloads(), "restarts": p.restarts(),
         "components": p.component_texts(), "feeds": p.feed_json(), "fills": p.fills_pane(),
         "hover": {"held": p.tree.hover_held, "lit": host.lit.borrow().iter().collect::<Vec<_>>()},
         "perf": {"update_ms": p.perf.update_ms, "view_ms": p.perf.view_ms, "reconcile_ms": p.perf.reconcile_ms, "nodes": p.perf.nodes, "renders": p.perf.renders,
@@ -1189,7 +1202,7 @@ mod tests {
         assert!(host.pane.error().is_none(), "{:?}", host.pane.error());
         let reply = host_state(&host, vec![]);
         let keys: std::collections::BTreeSet<&str> = reply.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(keys, ["components", "embeds", "error", "feeds", "fills", "hover", "perf", "reloads", "restarts", "scroll", "state"].into_iter().collect());
+        assert_eq!(keys, ["components", "embeds", "error", "feeds", "fills", "hover", "perf", "reloads", "restarts", "scroll", "selected", "state"].into_iter().collect());
         assert_eq!(reply["hover"], serde_json::json!({"held": null, "lit": ["a", "b"]}));
         assert!(reply["scroll"].is_null(), "an unlaid page reports no scroll: {}", reply["scroll"]);
         for k in ["update_ms", "view_ms", "reconcile_ms", "nodes", "renders", "frames", "built", "cells"] {

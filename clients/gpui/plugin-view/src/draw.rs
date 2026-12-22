@@ -94,11 +94,6 @@ fn text_style(name: &str) -> Option<(f32, f32)> {
     })
 }
 
-/// The red mark an unknown component, icon or modifier name draws, naming it.
-fn warning_mark(name: &str) -> gpui::AnyElement {
-    div().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(format!("⚠︎ {name}")).into_any_element()
-}
-
 /// A Material icon name WheelUI maps to an SF Symbol; any other name is an SF Symbol's own.
 fn symbol_name(name: &str) -> &str {
     match name {
@@ -260,6 +255,7 @@ pub trait DrawActions: PluginClient {
         self.sync_plugin_embeds(pane, w, cx);
         let host = self.plugins().get(pane)?;
         host.lit.borrow_mut().clear();
+        host.select.begin();
         host.shortcuts.borrow_mut().clear();
         host.drawn.set(w);
         host.viewport.set(h);
@@ -268,7 +264,7 @@ pub trait DrawActions: PluginClient {
         let env = Env { color: 0xffffffd9, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular, tint: None };
         let mut page = div().flex().flex_col().w(px(w)).text_size(px(BODY)).line_height(gpui::relative(1.23)).text_color(rgba(env.color));
         if let Some(error) = host.pane.error() {
-            page = page.child(div().p_2().text_color(rgba(pane_color("red").unwrap())).child(error.to_owned()));
+            page = page.child(div().p_2().text_color(rgba(pane_color("red").unwrap())).child(d.page_words("#error", error.to_owned())));
         }
         if let Some(root) = host.pane.tree.root() {
             page = page.child(d.node(root, env, cx));
@@ -279,7 +275,7 @@ pub trait DrawActions: PluginClient {
         } else {
             div().id(el_id(pane, "root", "scroll")).w(px(w)).h(px(h)).overflow_y_scroll().track_scroll(&host.scroll).child(page).into_any_element()
         };
-        Some(div().relative().w(px(w)).h(px(h)).child(body).children(d.overlays(cx)).into_any_element())
+        Some(div().relative().w(px(w)).h(px(h)).child(body).children(d.overlays(cx)).child(crate::select::pointer(pane, &host.select, cx.weak_entity())).into_any_element())
     }
 
     /// Gives each TextField of `pane`'s tree an input, and the script's value when it changed.
@@ -431,17 +427,18 @@ impl<C: PluginClient> Draw<'_, C> {
     fn markdown_text(&self, n: &ViewNode, raw: &str, cx: &mut Context<C>) -> gpui::AnyElement {
         let t = wheel_gpui_core::markdown::inline(raw);
         let highlights: Vec<_> = t.runs.iter().map(|r| (r.range.clone(), inline_style(&r.mark))).collect();
-        let styled = StyledText::new(t.text.clone()).with_highlights(highlights);
+        let text: gpui::SharedString = t.text.clone().into();
         let links: Vec<(Range<usize>, String)> = t.runs.iter().filter_map(|r| Some((r.range.clone(), r.mark.link.clone().filter(|l| has_scheme(l))?))).collect();
         if links.is_empty() {
-            return div().child(styled).into_any_element();
+            return self.words_as(n, "text", text, highlights, true, |styled| styled.into_any_element()).into_any_element();
         }
         let (ranges, dests): (Vec<_>, Vec<_>) = links.into_iter().unzip();
         let (view, pane) = (cx.weak_entity(), self.pane.to_owned());
-        div().child(gpui::InteractiveText::new(el_id(self.pane, &n.id, "markdown"), styled).on_click(ranges, move |i, window, cx| {
+        let id = el_id(self.pane, &n.id, "markdown");
+        self.words_as(n, "text", text, highlights, true, |styled| gpui::InteractiveText::new(id, styled).on_click(ranges, move |i, window, cx| {
             let keys = window.modifiers();
             view.update(cx, |this, cx| { this.plugin_taken(&pane); this.plugin_open_link(&pane, &dests[i], keys, cx) }).ok();
-        })).into_any_element()
+        }).into_any_element()).into_any_element()
     }
 
     /// The component itself, inside its modifiers: `inner` is what its children inherit and
@@ -454,7 +451,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 if n.props.get("markdown").and_then(Json::as_bool) == Some(true) {
                     self.markdown_text(n, &raw, cx)
                 } else {
-                    div().child(raw).into_any_element()
+                    self.words(n, "text", raw).into_any_element()
                 }
             }
             "Divider" => {
@@ -483,7 +480,7 @@ impl<C: PluginClient> Draw<'_, C> {
             "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" => C::draw_embed(self, n, outer, cx),
             "Icon" => {
                 let name = symbol_name(n.string("name").unwrap_or(""));
-                self.symbol(name, inner.size, inner.color >> 8).unwrap_or_else(|| warning_mark(n.string("name").unwrap_or("")))
+                self.symbol(name, inner.size, inner.color >> 8).unwrap_or_else(|| self.warning_mark(n, "mark", n.string("name").unwrap_or("")).into_any_element())
             }
             "Image" => {
                 // SwiftUI's Image: its own pixel size, or with `resizable` the size it is offered, which `aspectRatio`,
@@ -497,7 +494,7 @@ impl<C: PluginClient> Draw<'_, C> {
                             let drawn = image.id.to_string();
                             (crate::images::source(image), Some((width as f32, height as f32)), drawn)
                         }
-                        crate::images::Load::Failed { error, .. } => return div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
+                        crate::images::Load::Failed { error, .. } => return div().text_color(rgba(SECONDARY)).child(self.words(n, "error", format!("\u{1F5BC} {error}"))).into_any_element(),
                         crate::images::Load::Waiting => return div().into_any_element(),
                     },
                 };
@@ -520,7 +517,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 let Some(dest) = n.string("destination").filter(|d| has_scheme(d)) else { return div().into_any_element() };
                 let title = n.string("title").unwrap_or(dest).to_owned();
                 let (dest, pane) = (dest.to_owned(), self.pane.to_owned());
-                div().id(el_id(self.pane, &n.id, "link")).cursor_pointer().text_color(rgb(ACCENT)).child(title)
+                div().id(el_id(self.pane, &n.id, "link")).cursor_pointer().text_color(rgb(ACCENT)).child(self.words(n, "title", title))
                     .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| { this.plugin_taken(&pane); this.plugin_open_link(&pane, &dest, e.modifiers(), cx) })).into_any_element()
             }
             "ProgressView" => {
@@ -531,13 +528,13 @@ impl<C: PluginClient> Draw<'_, C> {
                         let total = n.number("total").unwrap_or(1.);
                         let frac = if total > 0. { (v / total).clamp(0., 1.) as f32 } else { 0. };
                         if !title.is_empty() {
-                            col = col.child(title);
+                            col = col.child(self.words(n, "title", title.clone()));
                         }
                         let bar = div().h(px(6.)).rounded(px(3.)).bg(rgba(0xffffff1a)).child(div().h_full().rounded(px(3.)).bg(rgb(ACCENT)).w(gpui::relative(frac)));
                         greedy(col.child(bar), outer).into_any_element()
                     }
                     // hack: a still ring stands in for the spinning one until the cutover's motion pass (wheel-4d1o.7).
-                    None => col.items_center().child(div().size(px(16.)).rounded_full().border_2().border_color(rgba(SECONDARY))).when(!title.is_empty(), |c| c.child(title)).into_any_element(),
+                    None => col.items_center().child(div().size(px(16.)).rounded_full().border_2().border_color(rgba(SECONDARY))).when(!title.is_empty(), |c| c.child(self.words(n, "title", title.clone()))).into_any_element(),
                 }
             }
             // SwiftUI's `Spacer(minLength: 0)`: the room its stack has left, along the stack's own axis.
@@ -551,8 +548,13 @@ impl<C: PluginClient> Draw<'_, C> {
                 }
                 card.into_any_element()
             }
-            _ => self.control(n, inner, outer, cx).unwrap_or_else(|| if COMPONENTS.contains(&n.component.as_str()) { div().into_any_element() } else { warning_mark(&n.component) }),
+            _ => self.control(n, inner, outer, cx).unwrap_or_else(|| if COMPONENTS.contains(&n.component.as_str()) { div().into_any_element() } else { self.warning_mark(n, "mark", &n.component).into_any_element() }),
         }
+    }
+
+    /// The red mark an unknown component, icon or modifier name draws, naming it.
+    fn warning_mark(&self, n: &ViewNode, part: &str, name: &str) -> gpui::Div {
+        div().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(self.words(n, part, format!("⚠︎ {name}")))
     }
 
     fn stack(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
@@ -757,7 +759,7 @@ impl<C: PluginClient> Draw<'_, C> {
             let arg = tweened.as_ref().unwrap_or(arg);
             el = match self.modifier(n, i, name, arg, el, within, inner_wide, inner_fills, cx) {
                 Ok(e) => e,
-                Err(e) => div().relative().when(wide, |d| greedy(d, within)).when(fills, |d| tall(d, within)).child(e).child(div().absolute().top_0().right_0().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(format!("⚠︎ {name}"))).into_any_element(),
+                Err(e) => div().relative().when(wide, |d| greedy(d, within)).when(fills, |d| tall(d, within)).child(e).child(self.warning_mark(n, &format!("mark{i}"), name).absolute().top_0().right_0()).into_any_element(),
             };
             // A tween in progress asks for the next frame, which draws the next step of it.
             if moving {
@@ -1439,8 +1441,9 @@ impl<C: PluginClient> Draw<'_, C> {
                         }
                     });
                 });
+                // Capture: a release that ends a text selection never bubbles.
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
-                    if phase == gpui::DispatchPhase::Bubble && e.button == MouseButton::Left {
+                    if phase == gpui::DispatchPhase::Capture && e.button == MouseButton::Left {
                         ups.update(cx, |this, _| {
                             if let Some(h) = this.plugins().get(&pane_up) {
                                 h.presses.borrow_mut().remove(&key_up);

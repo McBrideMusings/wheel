@@ -405,6 +405,8 @@ pub struct Client {
     drawn: Rc<crate::view::scoped::Scoped<Drawn>>,
     /// The transcript text selected with the pointer, if any.
     pub selection: Option<Selection>,
+    /// The plugin page whose text was last selected.
+    text_pane: Option<String>,
     /// Pointer positions the next frame turns into the selection's ends, with the agent pressed in.
     pending_down: Option<(String, Point<Pixels>)>,
     pending_move: Option<Point<Pixels>>,
@@ -757,7 +759,7 @@ impl Client {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, prebuild_armed: false, made_ahead: HashSet::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
-            drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
+            drawn: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
@@ -2136,13 +2138,22 @@ impl Client {
     }
     /// Copy the selection to the clipboard. Returns whether there was one.
     pub fn copy_selection(&self, cx: &mut App) -> bool {
-        match self.selected_text() {
+        match self.selected_text().or_else(|| self.page_text()) {
             Some(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 true
             }
             None => false,
         }
+    }
+    /// The text selected on a plugin page: the pane's only while it has the keyboard, a window row's
+    /// (which never has it) until a press elsewhere drops it.
+    fn page_text(&self) -> Option<String> {
+        let pane = self.text_pane.as_deref()?;
+        if links::link_pane(pane).is_some_and(|own| self.focus.current.as_deref() != Some(own)) {
+            return None;
+        }
+        self.plugins.get(pane)?.select.selected_text()
     }
     /// Turn the pointer positions of the frame's events into the selection's ends, through the
     /// texts the last frame drew.
@@ -2372,7 +2383,7 @@ impl Client {
             return true;
         }
         // A terminal with the keyboard copies its own selection, whatever a transcript still holds.
-        if k.modifiers.platform && k.key == "c" && !self.keyboard_target().is_some_and(|t| self.terms.panes.contains_key(&t)) && self.copy_selection(cx) {
+        if k.modifiers.platform && k.key == "c" && (!self.keyboard_target().is_some_and(|t| self.terms.panes.contains_key(&t)) || self.text_pane.as_deref().is_some_and(|p| links::link_pane(p).is_none() && self.page_text().is_some())) && self.copy_selection(cx) {
             return true;
         }
         if k.key == "escape" && self.menu.take().is_some() {
@@ -3767,6 +3778,7 @@ stages.mark("chrome");
         // Painted last, so a frame's time runs to the end of its paint.
         stages.mark("overlays");
         self.metrics.borrow_mut().asked(window.take_draw_causes());
+        self.metrics.borrow_mut().holds(window.image_memory());
         let built_ms = frame_began.elapsed().as_secs_f64() * 1000.;
         let worst = if built_ms > metrics::SLOW_FRAME_MS { stages.worst() } else { String::new() };
         let (metrics, space) = (self.metrics.clone(), self.space_id.clone());
