@@ -1767,11 +1767,7 @@ impl Client {
         for row in placed.rows.iter().filter(|row| sidebar::in_list(row.rect, r)) {
             let Some(space) = self.spaces.iter().find(|s| s.id == row.id) else { continue };
             let restarting = groups.iter().any(|g| g.key == row.host && g.restart.blocks());
-            let mut tab = crate::directory::Tab::of(space);
-            // Nothing it last reported still runs.
-            if restarting {
-                tab.status = None;
-            }
+            let tab = crate::directory::Tab::of(space);
             let active = self.space_id.as_deref() == Some(row.id.as_str());
             let (id, rr, more) = (row.id.clone(), row.rect, row.more);
             // A space in a little window dims, and its ••• is the back icon (BackFromLittleButton).

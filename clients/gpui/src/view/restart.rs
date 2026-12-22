@@ -21,6 +21,7 @@ impl Client {
             for transcript in self.transcripts.values_mut() {
                 transcript.interrupted();
             }
+            crate::layout::clear_statuses(&mut self.spaces);
         }
         self.native.freeze(now.blocks());
         if was.blocks() != now.blocks() {

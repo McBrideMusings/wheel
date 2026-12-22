@@ -464,6 +464,11 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 }
             }
         }
+        // Its agents went with the old server: no row keeps a spinner.
+        if entry.group.restart.stopped() && !before.restart.stopped() {
+            layout::clear_statuses(&mut entry.spaces);
+            entry.group.tabs = tabs(&entry.layout_sessions, &entry.spaces);
+        }
         before != entry.group
     });
     if let Some((window, session)) = made {

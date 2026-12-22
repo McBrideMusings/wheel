@@ -352,6 +352,16 @@ pub fn apply_status(spaces: &mut [Space], space: &str, pane: Option<&str>, statu
     }
 }
 
+/// Drop every status: the server that reported them has stopped, so nothing they name still runs.
+pub fn clear_statuses(spaces: &mut [Space]) {
+    for space in spaces {
+        space.status = None;
+        for tree in space.trees_mut() {
+            set_leaf_status(tree, &|leaf| leaf.status = None);
+        }
+    }
+}
+
 fn set_leaf_status(tree: &mut Tree, f: &dyn Fn(&mut Leaf)) {
     match tree {
         Tree::Pane(leaf) => f(leaf),
@@ -437,6 +447,15 @@ pub fn drag_ratio(horizontal: bool, parent: Rect, x: f32, y: f32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_server_leaves_no_status() {
+        let leaf = |status| Tree::Pane(Leaf { id: "p1".into(), kind: "agent".into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, status, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None });
+        let working = Some(PaneStatus::Working { progress: None, note: None, phase: Default::default() });
+        let mut spaces = vec![Space { id: "s1".into(), name: "s".into(), dirs: Default::default(), root: leaf(working.clone()), status: working.clone(), popped: vec![leaf(working)], backgrounded: vec![], frames: Default::default(), background: false, muted: false }];
+        clear_statuses(&mut spaces);
+        assert!(spaces[0].status.is_none() && spaces[0].all().all(|l| l.status.is_none()));
+    }
     use serde_json::json;
 
     /// A tree as wheeld sends it, read through the proto crate.
