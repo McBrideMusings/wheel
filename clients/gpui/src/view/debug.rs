@@ -379,6 +379,12 @@ impl Client {
                         let Some(tab) = q("tab").and_then(|t| crate::settings::Tab::named(&t)) else { return refuse(BAD, "tab= must name a Settings tab") };
                         self.settings_tab(tab);
                     }
+                    // `do=ls|save|use|rm&area=terminal|chat&name=`, as the preset rows' presses.
+                    Some("preset") => {
+                        let Some(action) = q("do").and_then(|a| serde_json::from_value(json!(a)).ok()) else { return refuse(BAD, "do=ls|save|use|rm") };
+                        let area = q("area").and_then(|a| serde_json::from_value(json!(a)).ok());
+                        self.preset_action(action, area, q("name").unwrap_or_default());
+                    }
                     Some("project") => {
                         let Some(id) = q("id") else { return refuse(BAD, "id= is required") };
                         self.select_settings_project(&id);

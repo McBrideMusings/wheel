@@ -71,6 +71,7 @@ terminal or agent, a pane id showing it works too. `wheel <command> --help` list
   `<script src=".wheel/links.js">` (a link to a file in the page's folder opens in a new browser pane) and
   `<script src=".wheel/prompt.js">` (under each element with `data-prompt="<prompt>"`: a Copy button and an "Open in <agent>" button per agent found on this machine, which opens a chat pane right of the page's pane started with the prompt).
 - `wheel config ls | get | set | unset | watch`: settings, for the machine or one space.
+- `wheel preset ls | save | use | rm <terminal|chat> <name>`: a named copy of one area's settings on this machine; `use` writes it back.
 - `wheel guidance show | path [--agent <name>]`: the text an agent is given and the path of the person's own guidance file for every agent or one agent (made empty if missing).
 - `[[hook]]` in wheel.toml runs a shell command on agent events: `on` names any of `turn_start`, `turn_end`, `fail`,
   `permission`, `answered`, `over_time` (a turn past 30 minutes) and `build_failed`; `run` is the command,

@@ -2105,6 +2105,19 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         machine: bool,
     },
+    /// A named copy of one area's settings in the machine-wide `wheel.toml`. `save` keeps the
+    /// values in force there under `name`, `use` writes them back, `rm` drops them; `ls` needs
+    /// neither `area` nor `name`. Replies `presets`, every one there then is, and a `use` also
+    /// tells every connection the settings.
+    Preset {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        action: PresetAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        area: Option<PresetArea>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+    },
     /// Make sure the `wheel.toml` a client is about to open for editing exists: this machine's with
     /// `machine`, else the one in `space`'s directory, created empty when absent. The server makes
     /// it because the client holds no files (ADR-0020). Replies `ok`.
@@ -2682,6 +2695,31 @@ pub enum SettingKind {
     /// A comma-separated list of the words in `choices`, each at most once; its order is the
     /// setting.
     Ordered,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PresetAction {
+    Ls,
+    Save,
+    Use,
+    Rm,
+}
+
+/// Which settings a preset holds: the terminal's look, or the chat's.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PresetArea {
+    Terminal,
+    Chat,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PresetInfo {
+    pub area: PresetArea,
+    pub name: String,
+    /// The values in force on this machine are the preset's.
+    pub current: bool,
 }
 
 /// Which of the three layers a setting's value came from. A project's `wheel.toml` wins over the
@@ -3307,6 +3345,11 @@ pub enum ServerMsg {
         space: Option<String>,
         settings: Vec<SettingInfo>,
     },
+    /// Every saved preset, in reply to `preset`.
+    Presets {
+        req: u64,
+        presets: Vec<PresetInfo>,
+    },
     /// One pane's refresh runner, in reply to `artifact_refresh`: `last` is the run it just made.
     Refresh {
         req: u64,
@@ -3692,6 +3735,7 @@ impl ServerMsg {
             | ServerMsg::PluginSource { req, .. }
             | ServerMsg::FeedUpdate { req, .. }
             | ServerMsg::Error { req, .. } => *req,
+            ServerMsg::Presets { req, .. } => Some(*req),
             ServerMsg::Streams { req, .. }
             | ServerMsg::StreamStarted { req, .. }
             | ServerMsg::StreamLines { req, .. }

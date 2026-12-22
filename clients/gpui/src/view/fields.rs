@@ -23,11 +23,12 @@ pub enum FieldId {
     SettingsSearch(Topic),
     SettingsFilter,
     SettingValue(SettingField),
+    PresetName(Topic),
 }
 
 impl FieldId {
     pub(super) fn is_settings(&self) -> bool {
-        matches!(self, Self::SettingsFilter | Self::SettingsSearch(_) | Self::SettingValue(_))
+        matches!(self, Self::SettingsFilter | Self::SettingsSearch(_) | Self::SettingValue(_) | Self::PresetName(_))
     }
 }
 
@@ -97,6 +98,7 @@ impl Client {
         match &self.settings_edit {
             Some(SettingsEdit::Field(f)) => open.push((FieldId::SettingValue(f.clone()), self.settings.text(f), String::new())),
             Some(SettingsEdit::Search(t)) => open.push((FieldId::SettingsSearch(*t), self.settings.page(*t).query.clone(), "Search section".into())),
+            Some(SettingsEdit::PresetName(t)) => open.push((FieldId::PresetName(*t), self.preset_name.clone(), "New preset name".into())),
             None => {}
         }
         open.push((FieldId::SettingsFilter, self.settings_query.clone(), "Search Settings".into()));
@@ -143,6 +145,7 @@ impl Client {
                 self.settings_scroll.set_offset(gpui::point(px(0.), px(0.)));
             }
             FieldId::SettingsSearch(topic) => self.settings.page_mut(*topic).query = text,
+            FieldId::PresetName(_) => self.preset_name = text,
             FieldId::SettingValue(field) => {
                 self.settings.type_text(field, &text);
                 self.ask_homes(field);

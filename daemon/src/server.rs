@@ -3595,6 +3595,18 @@ async fn handle(
             let written = state.setting_set(&key, &value, space.as_deref(), machine);
             settings_changed(state, req, written, &key, &format!("setting set {key}"))
         }
+        ClientMsg::Preset { req, action, area, name } => match state.preset(action, area, &name) {
+            Ok(presets) => {
+                if action == wheel_proto::PresetAction::Use {
+                    settings_changed(state, None, state.settings_ls(None), "chat.preset", "preset use");
+                }
+                req.map(|req| ServerMsg::Presets { req, presets })
+            }
+            Err(message) => {
+                tracing::warn!(?action, %message, "preset refused");
+                Some(failed(req, message))
+            }
+        },
         ClientMsg::SettingsFileEnsure {
             req,
             space,

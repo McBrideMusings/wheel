@@ -19,6 +19,8 @@ use wheel_proto::{SettingInfo, SettingOrigin};
 
 use crate::server::AppState;
 
+mod presets;
+
 /// Which daemon on this machine a `wheeld` is, as far as the machine file's shared settings go.
 #[derive(Clone, Debug)]
 pub struct Instance {
@@ -1135,9 +1137,14 @@ fn file(path: &Path) -> Layer {
             return whole(format!("{} is not valid TOML: {e}", path.display()));
         }
     };
+    read(&table, path)
+}
+
+/// What the tables of one `wheel.toml`, or of one preset in it, set.
+fn read(table: &toml::Table, path: &Path) -> Layer {
     let mut layer = Layer::default();
     for k in KEYS {
-        let Some(value) = at(&table, k.id) else {
+        let Some(value) = at(table, k.id) else {
             continue;
         };
         if let (Accepts::Patterns | Accepts::Snippets, toml::Value::Array(items)) = (k.accepts, value) {

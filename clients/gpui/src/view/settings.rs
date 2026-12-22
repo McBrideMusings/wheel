@@ -2,7 +2,7 @@
 use super::*;
 use gpui::Focusable as _;
 use crate::settings::{self as model, BuiltinAction, Field, Layer, Model, Tab, Topic};
-use wheel_proto::{OnEdited, SettingKind};
+use wheel_proto::{PresetAction, PresetArea, OnEdited, SettingKind};
 
 /// The requests the window has out, so their answers are told apart.
 #[derive(Debug, Default)]
@@ -11,6 +11,7 @@ pub struct SettingsReqs {
     pub changes: HashMap<u64, Field>,
     pub homes: HashMap<u64, (Field, String)>,
     pub status: Option<u64>,
+    pub presets: Option<u64>,
     /// The 5 s re-ask of `status` while the window is open, whose reply carries only log shipping news.
     pub status_poll: Option<u64>,
     pub files: HashMap<u64, Layer>,
@@ -30,6 +31,8 @@ pub struct SettingsReqs {
 pub enum SettingsEdit {
     Field(Field),
     Search(Topic),
+    /// The name a preset of this topic's settings is saved under.
+    PresetName(Topic),
 }
 
 pub(super) const PANEL: u32 = crate::racks::SURFACE_SHEET;
@@ -198,6 +201,62 @@ impl Client {
         let project = self.settings.project.clone();
         self.settings.asking(project.as_deref());
         self.send(&ClientMsg::SettingsLs { req: Some(req), space: project });
+    }
+
+    /// List the presets again, when wheeld has any.
+    fn ask_presets(&mut self) {
+        self.preset_action(PresetAction::Ls, None, String::new());
+    }
+
+    /// One preset request; its reply is the list as it then stands.
+    pub fn preset_action(&mut self, action: PresetAction, area: Option<PresetArea>, name: String) {
+        if self.link != Link::Up || !self.server_has("preset") {
+            return;
+        }
+        let req = self.settings_req();
+        self.settings_reqs.presets = Some(req);
+        self.send(&ClientMsg::Preset { req: Some(req), action, area, name });
+    }
+
+    /// Save the typed name's preset of `topic`'s settings; a blank name saves nothing.
+    fn save_preset(&mut self, topic: Topic) {
+        let name = self.preset_name.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.preset_action(PresetAction::Save, preset_area(topic), name);
+        self.preset_name.clear();
+        self.settings_edit = None;
+    }
+
+    /// The saved looks of a topic, above its rows: press a name to use it, the bin to remove it,
+    /// and save the values in force under a new name.
+    fn presets_box(&mut self, topic: Topic, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let area = preset_area(topic)?;
+        if !self.server_has("preset") {
+            return Some(boxed(div().px_3().py_2().text_color(rgb(DIM)).child("Restart the server to use presets.")));
+        }
+        let mut rows = div().flex().flex_col();
+        let listed: Vec<wheel_proto::PresetInfo> = self.presets.iter().filter(|p| p.area == area).cloned().collect();
+        for (index, preset) in listed.into_iter().enumerate() {
+            let (used, removed) = (preset.name.clone(), preset.name.clone());
+            let mark = preset.current.then(|| self.symbol("checkmark", 12., TEXT)).flatten();
+            rows = rows.child(div().flex().items_center().gap_2().px_3().py_1()
+                .child(div().w(px(16.)).flex_none().children(mark))
+                .child(div().id(("preset-use", index)).flex_1().min_w(px(0.)).cursor_pointer().tooltip(crate::tooltip::tip("Use this preset")).child(preset.name)
+                    .on_mouse_down(MouseButton::Left, click(cx, move |this| this.preset_action(PresetAction::Use, Some(area), used.clone()))))
+                .child(div().id(("preset-rm", index)).flex_none().p_1().rounded_sm().cursor_pointer().hover(|d| d.bg(rgb(SELECTED))).tooltip(crate::tooltip::tip("Remove this preset")).children(self.symbol("trash", 12., DIM))
+                    .on_mouse_down(MouseButton::Left, click(cx, move |this| this.preset_action(PresetAction::Rm, Some(area), removed.clone())))));
+        }
+        let editing = self.settings_edit == Some(SettingsEdit::PresetName(topic));
+        let name = self.preset_name.clone();
+        let field = text_field(&name, "New preset name", editing.then(|| self.field_element(&super::fields::FieldId::PresetName(topic), &name)), false, false, click(cx, move |this| {
+            this.settings_edit = Some(SettingsEdit::PresetName(topic));
+        }));
+        rows = rows.child(div().flex().items_center().gap_2().px_3().py_2().child(field)
+            .child(div().id("preset-save").flex_none().p_1().rounded_sm().cursor_pointer().hover(|d| d.bg(rgb(SELECTED))).tooltip(crate::tooltip::tip("Save these settings as a preset")).children(self.symbol("plus", 13., TEXT))
+                .on_mouse_down(MouseButton::Left, click(cx, move |this| this.save_preset(topic)))));
+        Some(boxed(rows))
     }
 
     /// Ask wheeld for its status, for the log shipping, folder access and PATH the General tab shows.
@@ -545,6 +604,7 @@ impl Client {
                 if req.is_some() && *req == self.settings_reqs.list {
                     self.settings_reqs.list = None;
                     self.settings.show(settings.clone(), space.clone());
+                    self.ask_presets();
                     return true;
                 }
                 if let Some(field) = req.and_then(|r| self.settings_reqs.changes.remove(&r)) {
@@ -552,6 +612,8 @@ impl Client {
                     if *space == self.settings.project {
                         self.settings.show(settings.clone(), space.clone());
                     }
+                    // Which presets match follows the value just written.
+                    self.ask_presets();
                     return true;
                 }
                 if req.is_none() {
@@ -560,6 +622,17 @@ impl Client {
                     } else if self.settings_open && self.settings_reqs.list.is_none() {
                         self.ask_settings();
                     }
+                    if self.settings_open {
+                        self.ask_presets();
+                    }
+                }
+                false
+            }
+            ServerMsg::Presets { req, presets } => {
+                if Some(*req) == self.settings_reqs.presets {
+                    self.settings_reqs.presets = None;
+                    self.presets = presets.clone();
+                    return true;
                 }
                 false
             }
@@ -787,7 +860,7 @@ impl Client {
         let tailnet = serde_json::json!({"state": line.state, "text": line.text, "button": line.button, "enabled": line.press != model::TailnetPress::Nothing, "turn_off": line.turn_off, "refused": line.refused});
         let devices: Vec<serde_json::Value> = s.devices.paired.iter().map(|d| serde_json::json!({"id": d.id, "name": d.name, "refused": d.refused})).collect();
         serde_json::json!({"tailnet": tailnet, "devices": devices, "open": self.settings_open, "tab": s.tab.id(), "project": s.project, "title": self.settings_title().0,
-            "loaded": s.loaded, "space": s.space, "list_error": s.list_error, "editing": editing, "rows": rows, "logs": logs})
+            "loaded": s.loaded, "space": s.space, "list_error": s.list_error, "editing": editing, "rows": rows, "logs": logs, "presets": serde_json::to_value(&self.presets).unwrap_or_default()})
     }
 
     /// `/state`'s `builtins`: Settings › Artifacts' rows, the edited-files sheet and the last refusal.
@@ -853,6 +926,11 @@ impl Client {
                     self.save_setting(&field);
                     self.settings_edit = None;
                 }
+                _ => {}
+            },
+            Some(SettingsEdit::PresetName(topic)) => match key {
+                "escape" => self.settings_edit = None,
+                "enter" => self.save_preset(topic),
                 _ => {}
             },
             Some(SettingsEdit::Search(_)) => {
@@ -1599,7 +1677,7 @@ impl Client {
                     this.clear_setting(&field);
                 }
             })));
-        let mut form = div().flex().flex_col().gap_3().child(head).child(body).child(footer);
+        let mut form = div().flex().flex_col().gap_3().child(head).children(self.presets_box(topic, cx)).child(body).child(footer);
         if show_toml {
             form = form.child(div().p_2().rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(LINE)).font_family("Menlo").text_xs().child(self.settings.topic_toml(topic)));
         }
@@ -2276,6 +2354,15 @@ fn text_field(text: &str, placeholder: &str, editing: Option<gpui::AnyElement>, 
         Some(input) => f.child(div().flex_1().min_w(px(0.)).child(input)),
         None if empty => f.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).italic().child(placeholder.to_owned())),
         None => f.child(text.to_owned()),
+    }
+}
+
+/// The preset area a settings topic's page saves.
+fn preset_area(topic: Topic) -> Option<PresetArea> {
+    match topic {
+        Topic::Chat => Some(PresetArea::Chat),
+        Topic::Terminal => Some(PresetArea::Terminal),
+        _ => None,
     }
 }
 

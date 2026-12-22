@@ -23,6 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 use wheel_proto::hosts::query_value as escape;
 use wheel_proto::{
+    PresetAction, PresetArea,
     ArtifactScope, ClientMsg, ConfigKind, Dir, DirEntry, NewPaneKind,
     PaneView, ServerMsg, AgentEvent, AgentState, SettingInfo, SettingOrigin, StartKind,
     TimerState, ToolContent,
@@ -164,6 +165,9 @@ enum Command {
     /// Wheel's own settings, from wheel.toml: a project's over this machine's.
     #[command(subcommand)]
     Config(ConfigCommand),
+    /// Saved looks for the terminal or the chat: a named copy of that area's settings.
+    #[command(subcommand)]
+    Preset(PresetCommand),
     /// The text agents are given, and the person's own guidance files that follow it.
     #[command(subcommand)]
     Guidance(GuidanceCommand),
@@ -499,6 +503,34 @@ enum GuidanceCommand {
     Path {
         #[arg(long)]
         agent: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PresetCommand {
+    /// Print every saved preset; `*` marks one whose values are in force on this machine.
+    Ls {
+        /// Print the records as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Keep this machine's settings for an area under a name, replacing a preset of that name.
+    Save {
+        /// terminal or chat.
+        area: String,
+        name: String,
+    },
+    /// Write a preset's values into this machine's wheel.toml.
+    Use {
+        /// terminal or chat.
+        area: String,
+        name: String,
+    },
+    /// Remove a preset.
+    Rm {
+        /// terminal or chat.
+        area: String,
+        name: String,
     },
 }
 
@@ -5609,6 +5641,38 @@ async fn settings(
     }
 }
 
+async fn preset(conn: &mut Conn, command: PresetCommand) -> Result<(), Fail> {
+    let (action, area, name, json) = match command {
+        PresetCommand::Ls { json } => (PresetAction::Ls, None, String::new(), json),
+        PresetCommand::Save { area, name } => (PresetAction::Save, Some(area), name, false),
+        PresetCommand::Use { area, name } => (PresetAction::Use, Some(area), name, false),
+        PresetCommand::Rm { area, name } => (PresetAction::Rm, Some(area), name, false),
+    };
+    let area = match area.as_deref() {
+        None => None,
+        Some("terminal") => Some(PresetArea::Terminal),
+        Some("chat") => Some(PresetArea::Chat),
+        Some(other) => return Err(Fail::Other(format!("no preset area {other}: terminal or chat"))),
+    };
+    let req = conn.req();
+    let presets = match conn.call(ClientMsg::Preset { req: Some(req), action, area, name }, req).await? {
+        ServerMsg::Presets { presets, .. } => presets,
+        other => return Err(Fail::Other(format!("unexpected reply {other:?}"))),
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&presets).map_err(other)?);
+    } else {
+        for p in presets {
+            let area = match p.area {
+                PresetArea::Terminal => "terminal",
+                PresetArea::Chat => "chat",
+            };
+            println!("{} {area:<8} {}", if p.current { "*" } else { " " }, p.name);
+        }
+    }
+    Ok(())
+}
+
 /// One setting for a person to read: the value in force, and which wheel.toml it came from, so a
 /// value that is not the one they expected says where to go and change it.
 fn print_setting(s: &SettingInfo) {
@@ -8447,6 +8511,7 @@ async fn run() -> ExitCode {
                 println!("{path}");
                 Ok(())
             }
+            Command::Preset(command) => preset(&mut conn, command).await,
             Command::Config(ConfigCommand::Ls { space, json }) => {
                 let space = default_space(&mut conn, space).await?;
                 config_ls(&mut conn, space, json).await
