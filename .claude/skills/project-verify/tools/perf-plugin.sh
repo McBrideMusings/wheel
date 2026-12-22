@@ -10,6 +10,7 @@
 #
 #   perf-plugin.sh [app, default clients/gpui/target/app/Wheel Dev.app]
 # Needs `cargo build -p wheeld -p wheel-cli -p wheel-commands` (the fixture's feed runs on the command backend).
+NO_USAGE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/no-usage.json"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../../.." && pwd)
 APP=${1:-$ROOT/clients/gpui/target/app/Wheel Dev.app}
@@ -32,7 +33,7 @@ mkdir -p "$T/support" "$T/logs" "$T/plugins" "$T/proj"
 : > "$T/machine.toml"
 ln -s "$ROOT/tools/fixtures/plugins/rows" "$T/plugins/rows"
 
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --usage-fixture "$NO_USAGE" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do

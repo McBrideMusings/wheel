@@ -15,6 +15,7 @@
 #
 #   .claude/skills/project-verify/tools/browser-drive.sh [path to a Wheel*.app holding Contents/MacOS/Wheel]
 #   default: clients/gpui/target/app/Wheel Dev.app (build it with `python3 clients/gpui/tools/build.py dev`)
+NO_USAGE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/no-usage.json"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../../.." && pwd)
 APP=${1:-$ROOT/clients/gpui/target/app/Wheel Dev.app}
@@ -54,7 +55,7 @@ document.getElementById("name").addEventListener("keydown", function (e) { log.p
 </script>
 HTML
 
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
+env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --usage-fixture "$NO_USAGE" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do
   [ -f "$T/support/token" ] && nc -z 127.0.0.1 "$PORT" > /dev/null 2>&1 && break

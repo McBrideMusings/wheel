@@ -11,6 +11,7 @@
 #   .claude/skills/project-verify/tools/agent-list.sh [path to Wheel.app]
 #   # default clients/gpui/target/app/Wheel.app; run after `python3 clients/gpui/tools/build.py release`
 #   # and `cargo build -p wheeld -p wheel-cli`
+NO_USAGE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/no-usage.json"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../../.." && pwd)
 APP=${1:-$ROOT/clients/gpui/target/app/Wheel.app}
@@ -35,7 +36,7 @@ start() {
   mkdir -p "$1/support" "$1/logs"
   if [ -n "${3:-}" ]; then printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$3" > "$1/machine.toml"; else : > "$1/machine.toml"; fi
   printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" >> "$1/machine.toml"
-  "$WHEELD" --listen "127.0.0.1:$2" --support-dir "$1/support" --machine-file "$1/machine.toml" \
+  "$WHEELD" --usage-fixture "$NO_USAGE" --listen "127.0.0.1:$2" --support-dir "$1/support" --machine-file "$1/machine.toml" \
     --log-dir "$1/logs" --cli "$WHEEL" >> "$1/wheeld.out" 2>&1 &
   PIDS+=($!)
   for _ in $(seq 1 100); do

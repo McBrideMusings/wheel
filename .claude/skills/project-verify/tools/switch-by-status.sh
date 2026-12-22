@@ -2,6 +2,7 @@
 # The terminal-to-chat switch reads the status the agent's hooks reported, never its transcript.
 # A fake claude runs in a terminal pane; `wheel pane report` plays the hooks. Needs
 # $CARGO_TARGET_DIR (wheeld, wheel, wheel-fake-agent built).
+NO_USAGE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/no-usage.json"
 set -u
 T=${CARGO_TARGET_DIR:-$(cd "$(dirname "$0")/../../../.." && pwd)/target}/debug
 SCR=$(mktemp -d)
@@ -17,7 +18,7 @@ exec /bin/sh -i
 SH
 chmod +x "$SCR/shell.sh"
 cd "$SCR" || exit 2
-"$T/wheeld" --listen 127.0.0.1:$PORT --support-dir inst --machine-file inst/wheel.toml --log-dir logs >daemon.out 2>&1 &
+"$T/wheeld" --usage-fixture "$NO_USAGE" --listen 127.0.0.1:$PORT --support-dir inst --machine-file inst/wheel.toml --log-dir logs >daemon.out 2>&1 &
 D=$!
 trap 'kill $D 2>/dev/null; rm -rf "$SCR"' EXIT
 export WHEEL_URL=ws://127.0.0.1:$PORT/ws WHEEL_TOKEN_FILE=$SCR/inst/token

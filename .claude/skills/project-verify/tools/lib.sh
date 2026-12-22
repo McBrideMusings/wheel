@@ -103,6 +103,8 @@ use_fake_agent() {
 # fails because another script took the port first, it tries the next ports.
 start_daemon() {
   DARGS=("$@")
+  # Never the real logins: a script with no fixture of its own gets one with no accounts.
+  case " $* " in *" --usage-fixture "*) ;; *) DARGS+=(--usage-fixture "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/no-usage.json") ;; esac
   local try
   for try in 1 2 3 4 5 6; do
     [ -n "$PORT" ] || PORT="$(pick_port)"

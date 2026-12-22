@@ -5,6 +5,7 @@
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of the WheelPhone scheme for the simulator (see
 # project-verify § iPhone home). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
+NO_USAGE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/no-usage.json"
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/ios-ui-lib.sh"
 
@@ -28,7 +29,7 @@ w pane focus "$P1" >/dev/null
 INST2="$SCR/inst2"; mkdir -p "$INST2" "$SCR/second"
 PORT2="$(pick_port)"; RPORT2="$(PORT=$((PORT2 + 1)); while ! port_free "$PORT"; do PORT=$((PORT + 1)); done; echo "$PORT")"
 printf '[server]\nname = "second"\n[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT2" >"$INST2/wheel.toml"
-SHELL=/bin/sh bg "$WHEELD" --listen "127.0.0.1:$PORT2" --support-dir "$INST2" --machine-file "$INST2/wheel.toml" --log-dir "$SCR/logs2" --cli "$WHEEL" --state-file "$SCR/spaces2.json"
+SHELL=/bin/sh bg "$WHEELD" --usage-fixture "$NO_USAGE" --listen "127.0.0.1:$PORT2" --support-dir "$INST2" --machine-file "$INST2/wheel.toml" --log-dir "$SCR/logs2" --cli "$WHEEL" --state-file "$SCR/spaces2.json"
 poll 15 test -s "$INST2/token"
 w2() { "$WHEEL" --url "ws://127.0.0.1:$PORT2/ws" --token-file "$INST2/token" "$@"; }
 poll 15 w2 space ls
