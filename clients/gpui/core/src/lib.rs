@@ -57,6 +57,7 @@ pub mod strip;
 pub mod switcher;
 pub mod tab_icons;
 mod tab_glyphs;
+pub mod toast_motion;
 pub mod toasts;
 pub mod term_stream;
 pub mod terminal;

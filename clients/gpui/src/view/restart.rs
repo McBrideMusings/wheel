@@ -31,8 +31,15 @@ impl Client {
             }
             cx.notify();
         }
-        let attached = self.link == Link::Up && !self.awaiting_layout && self.transcripts.values().all(|t| t.attaches > 0);
-        if now.phase() == Phase::Running && now.step() == Some(Step::Reconnect) && attached {
+    }
+
+    /// Reconnect agents is done once every agent this window draws has its conversation back.
+    pub(super) fn tell_reconnected(&mut self, drawn: &[String]) {
+        let restart = self.restart;
+        if restart.phase() != Phase::Running || restart.step() != Some(Step::Reconnect) || self.link != Link::Up || self.awaiting_layout {
+            return;
+        }
+        if drawn.iter().all(|a| self.transcripts.get(a).is_some_and(|t| t.current())) {
             crate::directory::ask(crate::directory::Ask::Resumed { server: self.server().to_owned() });
         }
     }

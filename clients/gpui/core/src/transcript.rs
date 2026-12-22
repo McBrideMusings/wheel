@@ -111,6 +111,12 @@ fn is_final(status: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Transcript {
     pub rows: Vec<Row>,
+    /// Kept from before a restart, and not yet answered for by an attach on the new connection.
+    held: bool,
+    /// The kept rows await the resumed conversation's own attach.
+    stale: bool,
+    /// The agent left `starting` while they still did, and no new attach has been sent for it.
+    reattach: bool,
     /// The agent's state as its wire phase (`starting`, `ready`, `busy`, `failed`, `switching`,
     /// `gave_up`).
     pub state: String,
@@ -213,16 +219,19 @@ impl Transcript {
         match message {
             ServerMsg::AgentAttached { agent: a, state, events, config, context, now, .. } if a == agent => {
                 self.clock_offset = now_secs() - *now as f64 / 1000.;
+                // A resuming agent answers before it has read its conversation: keep what is
+                // drawn until wheeld sends it again.
+                if std::mem::take(&mut self.held) && events.is_empty() && state.phase() == "starting" {
+                    self.state = state.phase().to_owned();
+                    self.attaches += 1;
+                    self.stale = true;
+                    return true;
+                }
+                (self.stale, self.reattach) = (false, false);
                 self.context = *context;
                 self.config = crate::footer::sorted_config(config);
-                self.rows.clear();
-                self.touch(0);
-                self.replaced = true;
+                self.forget_rows();
                 self.attaches += 1;
-                self.tool_rows.clear();
-                self.plan_row = None;
-                self.queued_turns.clear();
-                self.unanswered_turn = None;
                 self.state = state.phase().to_owned();
                 for event in events {
                     self.stamped(event);
@@ -238,6 +247,9 @@ impl Transcript {
             }
             ServerMsg::AgentStateChanged { agent: a, state } if a == agent => {
                 self.state = state.phase().to_owned();
+                // The state and the resent conversation come on separate streams, in either order,
+                // and a conversation that did not reopen is not resent: only an attach says.
+                self.reattach = self.stale && self.state != "starting";
                 true
             }
             ServerMsg::AgentContext { agent: a, context } if a == agent => {
@@ -260,11 +272,36 @@ impl Transcript {
         }
     }
 
+    fn forget_rows(&mut self) {
+        self.rows.clear();
+        self.touch(0);
+        self.replaced = true;
+        self.tool_rows.clear();
+        self.plan_row = None;
+        self.queued_turns.clear();
+        self.unanswered_turn = None;
+    }
+
     /// The server running the agent is gone: no turn runs or waits.
     pub fn interrupted(&mut self) {
         self.state = "ready".into();
         self.queued_turns.clear();
         self.unanswered_turn = None;
+    }
+
+    /// The server is restarting and this transcript stays on screen until the new one attaches.
+    pub fn hold(&mut self) {
+        self.held = true;
+    }
+
+    /// Whether to attach again, said once.
+    pub fn take_reattach(&mut self) -> bool {
+        std::mem::take(&mut self.reattach)
+    }
+
+    /// Holds its agent's conversation as this connection has it.
+    pub fn current(&self) -> bool {
+        !self.held && !self.stale && self.attaches > 0 && self.state != "starting"
     }
 
     pub fn busy(&self) -> bool {
@@ -771,6 +808,37 @@ mod tests {
         assert_eq!(t.message_markdown(1), None);
         assert_eq!(t.message_markdown(2), Some("**yes**"));
         assert_eq!(t.message_markdown(3), None);
+    }
+
+    #[test]
+    fn a_restart_keeps_the_conversation_until_the_agent_sends_it_again() {
+        let attached = |state: &str, events: serde_json::Value| msg(json!({"ev":"agent_attached","agent":"a1","now":0,"state":{"phase":state},"events":events}));
+        let said = json!([{"at_ms":1,"kind":"user","text":"show me","turn":1}]);
+        let mut t = Transcript::default();
+        t.on_message(&attached("ready", said.clone()), "a1");
+        t.hold();
+        assert!(!t.current());
+        // The resuming agent answers first, with nothing.
+        t.on_message(&attached("starting", json!([])), "a1");
+        assert_eq!((t.rows.len(), t.current()), (1, false));
+        t.on_message(&attached("ready", said), "a1");
+        assert_eq!((t.rows.len(), t.current()), (1, true));
+    }
+
+    #[test]
+    fn ready_with_no_resent_conversation_asks_again_and_takes_the_answer() {
+        let attached = |state: &str, events: serde_json::Value| msg(json!({"ev":"agent_attached","agent":"a1","now":0,"state":{"phase":state},"events":events}));
+        let mut t = Transcript::default();
+        t.on_message(&attached("ready", json!([{"at_ms":1,"kind":"user","text":"show me","turn":1}])), "a1");
+        t.hold();
+        t.on_message(&attached("starting", json!([])), "a1");
+        assert!(!t.take_reattach());
+        t.on_message(&msg(json!({"ev":"agent_state_changed","agent":"a1","state":{"phase":"ready"}})), "a1");
+        assert_eq!((t.rows.len(), t.current()), (1, false));
+        assert!(t.take_reattach() && !t.take_reattach());
+        // The conversation did not reopen, so the answer is empty.
+        t.on_message(&attached("ready", json!([])), "a1");
+        assert_eq!((t.rows.len(), t.current()), (0, true));
     }
 
     /// A card is a row of its own in the order it came, and a card of a type this build does not

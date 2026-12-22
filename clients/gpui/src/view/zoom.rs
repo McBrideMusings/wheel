@@ -145,18 +145,7 @@ impl Client {
         }
         match &self.motion {
             Some(m) if !m.done(now) => {
-                // A window never shown has no display link, so its next frame comes from a clock.
-                if !self.hidden {
-                    window.request_animation_frame();
-                } else if self.motion_clock.is_none() {
-                    self.motion_clock = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
-                        let _ = this.update(cx, |client, cx| {
-                            client.motion_clock = None;
-                            cx.notify();
-                        });
-                    }));
-                }
+                self.next_frame(window, cx, |client| &mut client.motion_clock);
                 true
             }
             Some(_) => {
@@ -167,6 +156,21 @@ impl Client {
                 false
             }
             None => false,
+        }
+    }
+    /// Draw the next frame of a running animation. A window never shown has no display link, so
+    /// its frame comes from the clock `clock` holds.
+    pub(super) fn next_frame(&mut self, window: &mut Window, cx: &mut Context<Self>, clock: fn(&mut Client) -> &mut Option<gpui::Task<()>>) {
+        if !self.hidden {
+            window.request_animation_frame();
+        } else if clock(self).is_none() {
+            *clock(self) = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                let _ = this.update(cx, |client, cx| {
+                    *clock(client) = None;
+                    cx.notify();
+                });
+            }));
         }
     }
     /// Whether a terminal's size is a step of a move whose end settles it (AppModel.settle): the
