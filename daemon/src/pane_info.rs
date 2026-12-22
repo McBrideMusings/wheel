@@ -273,6 +273,16 @@ impl AppState {
                 }
                 ("files", fields)
             }
+            PaneKind::Plugin { plugin, pane: entry, .. } => (
+                "plugin",
+                vec![
+                    pane_field,
+                    field("Plugin", plugin, "wheel plugin describe takes it"),
+                    field("Plugin pane", entry, "the plugin's pane this one shows"),
+                    field("Folder", pane_cwd, "the directory the pane's feeds are read in"),
+                    field("Data", format!("wheel pane data {pane}"), "prints what the pane shows, as JSON"),
+                ],
+            ),
             _ => ("empty", vec![pane_field]),
         };
         let mut fields = fields;

@@ -1308,6 +1308,15 @@ enum PaneCommand {
         #[arg(long)]
         json: bool,
     },
+    /// What a plugin pane shows, as data: every feed it renders from, with its params and
+    /// value, as one JSON object. Use it instead of `pane shot` to read a plugin pane. No
+    /// client has to be attached.
+    Data {
+        pane: String,
+        /// Print only the feeds with this name, such as `work.prs`.
+        #[arg(long)]
+        feed: Option<String>,
+    },
     /// Change what a pane shows: empty, terminal, settings, web (an artifact, given by --artifact),
     /// browser (a page, given by --page), plugin (a plugin's pane, given by --plugin and
     /// --plugin-pane) or files (a folder given by --dir, or one file given by --file).
@@ -5890,6 +5899,9 @@ async fn plugin_help(conn: &mut Conn, plugin: String, space: Option<String>, jso
     for pane in &help.panes {
         println!("  pane {}: {}", pane.id, indent(pane.description.as_deref().unwrap_or(&pane.title)));
     }
+    if !help.panes.is_empty() {
+        println!("  read what an open pane shows: wheel pane data <pane id>");
+    }
     for action in &help.actions {
         println!("  action {}.{}: {}", help.id, action.name, indent(action.help.as_deref().unwrap_or("(no help text)")));
     }
@@ -7530,6 +7542,23 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                 }
                 other => Err(Fail::Other(format!("unexpected reply {other:?}"))),
             }
+        }
+        PaneCommand::Data { pane, feed } => {
+            let req = conn.req();
+            // wheeld gives a plugin's backend 30 s to send its values.
+            let msg = ClientMsg::PaneData { req: Some(req), pane };
+            let ServerMsg::PaneData { mut data, .. } = conn.call_within(msg, req, Duration::from_secs(60)).await? else {
+                return Err(Fail::Other("unexpected reply to pane_data".into()));
+            };
+            if let Some(name) = feed {
+                let read: Vec<String> = data.feeds.iter().map(|f| f.feed.clone()).collect();
+                data.feeds.retain(|f| f.feed == name);
+                if data.feeds.is_empty() {
+                    return Err(Fail::Other(format!("the pane reads no feed {name}; it reads: {}", read.join(", "))));
+                }
+            }
+            println!("{}", serde_json::to_string_pretty(&data).map_err(other)?);
+            Ok(())
         }
         PaneCommand::View { pane, to } => {
             let req = conn.req();

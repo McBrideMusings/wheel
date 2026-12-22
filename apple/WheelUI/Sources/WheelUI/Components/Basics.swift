@@ -61,7 +61,8 @@ struct PaneTreeView: View {
     let tree: ViewTree
     var body: some View {
         // A page with no `font` modifier reads in SwiftUI's own body font.
-        if let root = tree.root { PaneNodeView(node: root, tree: tree) }
+        // Every text on a page can be selected and copied; `textSelection = false` turns it off.
+        if let root = tree.root { PaneNodeView(node: root, tree: tree).textSelection(.enabled) }
     }
 }
 

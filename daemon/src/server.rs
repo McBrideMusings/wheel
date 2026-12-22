@@ -316,6 +316,7 @@ pub struct AppState {
     pub(crate) renderers: crate::render::Renderers,
     /// wheeld's own drawing of panes, with no client (ADR-0076).
     pub(crate) headless: crate::headless::Headless,
+    pub(crate) pane_reads: crate::pane_data::PaneReads,
     /// The size each connection last asked of each terminal, oldest first. A terminal has one
     /// size: the newest request's. When that connection detaches or disconnects, the terminal
     /// returns to the next newest instead of keeping a size nobody is showing.
@@ -557,6 +558,7 @@ impl AppState {
             me: me.clone(),
             renderers: Default::default(),
             headless: Default::default(),
+            pane_reads: Default::default(),
             term_sizes: Mutex::new(HashMap::new()),
             control: Mutex::new(None),
             shell_problem: Mutex::new(None),
@@ -3338,6 +3340,24 @@ async fn handle(
             });
             None
         }
+        ClientMsg::PaneData { req, pane } => {
+            // On a task of its own: a backend can take seconds to start and to answer.
+            let state = state.clone();
+            let out = out.clone();
+            tokio::spawn(async move {
+                let reply = match state.pane_data(&pane).await {
+                    Ok(data) => req.map(|req| ServerMsg::PaneData { req, data }),
+                    Err(message) => {
+                        tracing::warn!(%peer, %pane, %message, "pane data failed");
+                        Some(failed(req, message))
+                    }
+                };
+                if let Some(reply) = reply {
+                    let _ = out.send(reply).await;
+                }
+            });
+            None
+        }
         ClientMsg::SpaceEqualize { req, space } => done(req, state.space_equalize(&space)),
         ClientMsg::PaneSetDir { req, pane, dir } => done(req, state.pane_set_dir(&pane, &dir)),
         ClientMsg::SplitRatio { req, split, ratio } => done(req, state.split_ratio(&split, ratio)),
@@ -3720,6 +3740,7 @@ async fn handle(
                 let grants = state.grants_changed.subscribe();
                 match state.feed_subscribe(&pane, &feed, &params).await {
                     Ok((subscription, value, stale, rx)) => {
+                        let _read = state.reading(&pane, &feed, &params);
                         let at = FeedAddress { req, pane, feed, params };
                         forward_feed(&state, subscription, (value, stale), rx, grants, at, out).await;
                     }

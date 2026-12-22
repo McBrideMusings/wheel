@@ -42,6 +42,7 @@ mod page;
 mod page_agent;
 mod page_open;
 mod page_run;
+mod pane_data;
 mod pane_info;
 mod pi;
 mod private_file;
