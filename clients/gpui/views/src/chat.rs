@@ -391,7 +391,7 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
             .child(div().w(px(2.)).flex_none().bg(gpui::rgba(racks::TEXT_SECONDARY << 8 | 0x80)))
             .child(div().flex_1().min_w_0().text_color(rgb(racks::TEXT_SECONDARY)).child(texts.inline("quote", t, racks::TEXT_SECONDARY))),
         Block::Table { header, rows } => {
-            // Textual's default table: rules between the cells only, the header row semibold.
+            // Textual's default table: rules between the cells only, the header row bold.
             let pad = px(0.588 * METRICS.size as f32);
             let columns = header.len().max(rows.iter().map(Vec::len).max().unwrap_or(0));
             // Columns as wide as their widest cell, as Textual sizes them.

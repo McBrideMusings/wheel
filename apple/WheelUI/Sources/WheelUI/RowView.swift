@@ -613,12 +613,18 @@ extension View {
     }
 }
 
-/// Textual's default cell, with the header row in the strong colour and weight.
+/// Textual's default cell with a bold, strong-coloured header row. Its own body, since the default's weight sits inside any wrapper's.
 struct ChatTableCellStyle: StructuredText.TableCellStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        StructuredText.DefaultTableCellStyle().makeBody(configuration: configuration)
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        let cell = configuration.label
             .fontWeight(configuration.row == 0 ? .bold : .regular)
-            .foregroundStyle(configuration.row == 0 ? Racks.Tone.textStrong.color : Racks.Tone.textReply.color)
+            .textual.lineSpacing(.fontScaled(0.471))
+            .textual.padding(.fontScaled(0.588))
+        if configuration.row == 0 {
+            cell.foregroundStyle(Racks.Tone.textStrong.color)
+        } else {
+            cell
+        }
     }
 }
 
