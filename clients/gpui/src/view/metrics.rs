@@ -74,6 +74,8 @@ impl Stages {
 #[derive(Default)]
 struct Minute {
     causes: HashMap<(&'static str, u32), u32>,
+    /// The picture frames on the GPU at the last draw, and their bytes.
+    pictures: (usize, u64),
     since: Option<Instant>,
     frames: Vec<f64>,
     /// Each pane's label, summed ms and the frames it drew in.
@@ -219,6 +221,11 @@ impl Metrics {
         }
     }
 
+    /// What the window holds on the GPU in pictures (`Window::image_memory`), for the next summary.
+    pub fn holds(&mut self, pictures: (usize, u64)) {
+        self.minute.pictures = pictures;
+    }
+
     /// What was drawn since the last summary, or nothing when no frame was.
     pub fn summary(&mut self) -> Option<String> {
         let minute = std::mem::take(&mut self.minute);
@@ -228,7 +235,7 @@ impl Metrics {
         let at = |p: f64| frames[((frames.len() as f64 * p) as usize).min(frames.len() - 1)];
         let slowest = minute.panes.iter().max_by(|a, b| (a.1.1 / f64::from(a.1.2)).total_cmp(&(b.1.1 / f64::from(b.1.2))));
         let slowest = slowest.map_or_else(String::new, |(pane, (label, ms, n))| format!("; slowest pane {} {:.0} ms a frame over {n} frames", named(pane, label), ms / f64::from(*n)));
-        Some(format!("frames: {} in {span:.0} s, typical {:.0} ms, 95th {:.0} ms, worst {:.0} ms, {} over {SLOW_FRAME_MS:.0} ms{slowest}", frames.len(), at(0.5), at(0.95), at(1.), frames.iter().filter(|m| **m > SLOW_FRAME_MS).count()) + &asked_by(&minute.causes))
+        Some(format!("frames: {} in {span:.0} s, typical {:.0} ms, 95th {:.0} ms, worst {:.0} ms, {} over {SLOW_FRAME_MS:.0} ms{slowest}", frames.len(), at(0.5), at(0.95), at(1.), frames.iter().filter(|m| **m > SLOW_FRAME_MS).count()) + &asked_by(&minute.causes) + &format!("; {} pictures, {} MB on the GPU", minute.pictures.0, minute.pictures.1 >> 20))
     }
 
     /// The report: `bodies` and `resizes` are the window's counts now, read while recording.
@@ -376,7 +383,8 @@ mod tests {
         let here = std::panic::Location::caller();
         m.painted(Instant::now(), 0., 0., "", Some("s1"), &[]);
         m.asked([(here, 3)]);
+        m.holds((2, 3 << 20));
         let line = m.summary().unwrap();
-        assert!(line.ends_with(&format!("; drawn for view/metrics.rs:{} 3", here.line())), "{line}");
+        assert!(line.ends_with(&format!("; drawn for view/metrics.rs:{} 3; 2 pictures, 3 MB on the GPU", here.line())), "{line}");
     }
 }

@@ -39,7 +39,7 @@ impl Client {
                 Some(server) => match crate::directory::endpoint_of(server) {
                     Some(endpoint) => endpoint,
                     None => {
-                        self.on_image(key, Err(format!("this app is not connected to a server {server}")));
+                        self.on_image(key, Err(format!("this app is not connected to a server {server}")), cx);
                         continue;
                     }
                 },
@@ -54,7 +54,7 @@ impl Client {
                 let Ok(answer) = answer.await else { return };
                 let _ = this.update(cx, |this, cx| {
                     if this.images.connection == connection {
-                        this.on_image(key, answer);
+                        this.on_image(key, answer, cx);
                         cx.notify();
                     }
                 });
@@ -64,7 +64,7 @@ impl Client {
     }
 
     /// wheeld's answer to the image `key`.
-    fn on_image(&mut self, key: (String, String), answer: Result<wheel_proto::fetch::Reply, String>) {
+    fn on_image(&mut self, key: (String, String), answer: Result<wheel_proto::fetch::Reply, String>, cx: &mut Context<Self>) {
         self.images.fetching.remove(&key);
         // The file is still the one drawn: nothing was sent and nothing changes.
         if matches!(&answer, Ok(reply) if reply.status == 304) {
@@ -83,7 +83,8 @@ impl Client {
         }
         // The row grows to the picture's height: the columns reading paths from its directory are measured again.
         self.links.moved_in(&key.0);
-        self.images.loads.borrow_mut().insert(key, load);
+        let retired = self.images.put(key, load);
+        release(retired, cx);
         // A plugin page drawing the file lays out again.
         self.plugins.mark_all();
     }

@@ -3771,6 +3771,7 @@ stages.mark("chrome");
         // Painted last, so a frame's time runs to the end of its paint.
         stages.mark("overlays");
         self.metrics.borrow_mut().asked(window.take_draw_causes());
+        self.metrics.borrow_mut().holds(window.image_memory());
         let built_ms = frame_began.elapsed().as_secs_f64() * 1000.;
         let worst = if built_ms > metrics::SLOW_FRAME_MS { stages.worst() } else { String::new() };
         let (metrics, space) = (self.metrics.clone(), self.space_id.clone());

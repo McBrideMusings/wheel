@@ -3,7 +3,8 @@
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 /// Each (row, source) a reply drew, with the directory it was read against.
 pub type Drawn = BTreeMap<(usize, String), String>;
@@ -18,6 +19,15 @@ pub fn server_of(dir: &str) -> Option<&str> {
 
 /// The tallest an image is drawn, in points (WheelKit's `chat.images.max_height` default).
 pub const MAX_HEIGHT: f32 = 220.;
+
+/// The most decoded pixels the loaded pictures keep before the longest unused one goes.
+const KEEP_BYTES: usize = 256 << 20;
+
+/// A picture drawn this recently is never let go, so what is on screen is not fetched in a loop.
+const KEEP_FOR: Duration = Duration::from_secs(30);
+
+/// The decoded size of each picture [`Frames`] has decoded, by image id: every frame of an animated one.
+static DECODED: LazyLock<Mutex<HashMap<u64, usize>>> = LazyLock::new(Default::default);
 
 /// One image as far as wheeld has answered.
 #[derive(Clone)]
@@ -45,6 +55,10 @@ pub struct ImageState {
     pub rows_seen: HashMap<String, usize>,
     /// Per agent, each (row, source) a reply drew and the directory it was read against.
     pub shown: RefCell<HashMap<String, Drawn>>,
+    /// When each picture was last asked for by a draw, or answered.
+    used: RefCell<HashMap<(String, String), Instant>>,
+    /// How many pictures have been let go.
+    evicted: usize,
 }
 
 /// The file a Markdown image's address names, or None for a web or other-scheme address, which
@@ -90,6 +104,14 @@ pub fn source(image: Arc<gpui::Image>) -> gpui::ImageSource {
 
 pub enum Frames {}
 
+/// Drop the decoded frames of pictures no longer kept: GPUI caches an asset until it is told to.
+pub fn release(images: Vec<Arc<gpui::Image>>, cx: &mut gpui::App) {
+    for image in images {
+        cx.remove_asset::<Frames>(&image);
+        DECODED.lock().unwrap().remove(&image.id);
+    }
+}
+
 impl gpui::Asset for Frames {
     type Source = Arc<gpui::Image>;
     type Output = Result<Arc<gpui::RenderImage>, gpui::ImageCacheError>;
@@ -97,12 +119,18 @@ impl gpui::Asset for Frames {
     fn load(image: Self::Source, cx: &mut gpui::App) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         let svg = cx.svg_renderer();
         async move {
-            if image.format == gpui::ImageFormat::Webp
+            let decoded: Self::Output = if image.format == gpui::ImageFormat::Webp
                 && let Some(frames) = webp_frames(&image.bytes)
             {
-                return Ok(Arc::new(gpui::RenderImage::new(frames)));
+                Ok(Arc::new(gpui::RenderImage::new(frames)))
+            } else {
+                image.to_image_data(svg).map_err(Into::into)
+            };
+            if let Ok(picture) = &decoded {
+                let bytes = (0..picture.frame_count()).filter_map(|i| picture.as_bytes(i)).map(<[u8]>::len).sum();
+                DECODED.lock().unwrap().insert(image.id, bytes);
             }
-            image.to_image_data(svg).map_err(Into::into)
+            decoded
         }
     }
 }
@@ -144,7 +172,52 @@ impl ImageState {
     /// How many images have loaded or failed: it grows as each answer arrives, so a layout that
     /// measured its images can tell one of them may have changed size.
     pub fn settled(&self) -> usize {
-        self.loads.borrow().values().filter(|l| !matches!(l, Load::Waiting)).count()
+        self.loads.borrow().values().filter(|l| !matches!(l, Load::Waiting)).count() + self.evicted
+    }
+
+    /// Store the answer for `key`. Returns the pictures no longer kept, the one replaced and those
+    /// let go to stay under [`KEEP_BYTES`], for [`release`].
+    #[must_use]
+    pub fn put(&mut self, key: (String, String), load: Load) -> Vec<Arc<gpui::Image>> {
+        let now = Instant::now();
+        self.used.get_mut().insert(key.clone(), now);
+        let mut retired = vec![];
+        if let Some(Load::Loaded { image, .. }) = self.loads.get_mut().insert(key, load) {
+            retired.push(image);
+        }
+        retired.extend(self.trim(KEEP_BYTES, now));
+        retired
+    }
+
+    /// Let the longest unused pictures go until what is loaded decodes to `keep` bytes or less.
+    fn trim(&mut self, keep: usize, now: Instant) -> Vec<Arc<gpui::Image>> {
+        let loads = self.loads.get_mut();
+        let used = self.used.get_mut();
+        let decoded = DECODED.lock().unwrap();
+        let size = |l: &Load| match l {
+            Load::Loaded { image, width, height, .. } => decoded.get(&image.id).copied().unwrap_or(*width as usize * *height as usize * 4),
+            _ => 0,
+        };
+        let mut total: usize = loads.values().map(size).sum();
+        let mut idle: Vec<(Instant, (String, String))> = loads.keys()
+            .filter_map(|key| used.get(key).filter(|at| now.duration_since(**at) >= KEEP_FOR).map(|at| (*at, key.clone())))
+            .collect();
+        idle.sort();
+        let mut retired = vec![];
+        for (_, key) in idle {
+            if total <= keep {
+                break;
+            }
+            if let Some(load @ Load::Loaded { .. }) = loads.get(&key) {
+                total -= size(load);
+                if let Some(Load::Loaded { image, .. }) = loads.remove(&key) {
+                    retired.push(image);
+                }
+                used.remove(&key);
+                self.evicted += 1;
+            }
+        }
+        retired
     }
 
     /// Whether an image has been asked for and not loaded or failed yet.
@@ -189,6 +262,7 @@ impl ImageState {
     }
 
     fn load(&self, key: (String, String)) -> Load {
+        self.used.borrow_mut().insert(key.clone(), Instant::now());
         if let Some(load) = self.loads.borrow().get(&key) {
             return load.clone();
         }
@@ -334,6 +408,24 @@ mod tests {
         assert!(!same(&loaded(b"x"), &loaded(b"y")));
         assert!(same(&failed("No image"), &failed("No image")));
         assert!(!same(&failed("No image"), &loaded(b"x")));
+    }
+
+    #[test]
+    fn an_unused_picture_goes_when_over_the_budget_and_a_replaced_one_is_handed_back() {
+        let key = |n: &str| (String::new(), n.to_owned());
+        let mut images = ImageState::default();
+        assert!(images.put(key("a"), loaded(b"a")).is_empty());
+        assert!(images.put(key("b"), loaded(b"b")).is_empty());
+        assert_eq!(images.put(key("b"), loaded(b"b2")).len(), 1);
+        // Both were just answered, so neither goes however small the budget.
+        assert!(images.trim(0, Instant::now()).is_empty());
+        let later = Instant::now() + KEEP_FOR;
+        images.used.get_mut().insert(key("b"), later);
+        let gone = images.trim(4, later);
+        assert_eq!(gone.len(), 1);
+        assert!(!images.loads.borrow().contains_key(&key("a")));
+        assert!(images.loads.borrow().contains_key(&key("b")));
+        assert_eq!(images.settled(), 2);
     }
 
     #[gpui::test]
