@@ -2007,7 +2007,10 @@ impl Client {
     }
     /// How `agent`'s transcript sets its text: its space's `chat.*` settings, else the machine's.
     pub(super) fn chat_type(&self, agent: &str) -> ChatType {
-        let space = self.agent_place(agent).map(|p| p.0);
+        self.chat_type_in(self.agent_place(agent).map(|p| p.0))
+    }
+    /// `chat_type` for a caller that already has the space.
+    fn chat_type_in(&self, space: Option<String>) -> ChatType {
         self.chat_types.get(&space).or_else(|| self.chat_types.get(&None)).copied().unwrap_or_default()
     }
     /// Tell each agent's column which of its rows changed since the last frame, so the list lays
@@ -2031,9 +2034,10 @@ impl Client {
             // transcript's, `e` items further down the list.
             let earlier = self.earlier_shape(&agent);
             let e = earlier.0;
-            let font = self.chat_type(&agent);
+            let (space, dir) = self.agent_place(&agent).map(|p| (p.0, p.2)).unzip();
+            let font = self.chat_type_in(space);
             let layout = self.chat_layout(&agent);
-            let generation = self.links.generation_in(&self.agent_place(&agent).map(|p| p.2).unwrap_or_default());
+            let generation = self.links.generation_in(&dir.unwrap_or_default());
             let Some(t) = self.transcripts.get_mut(&agent) else { continue };
             let busy = t.busy();
             let changed = t.take_changed();
@@ -3960,9 +3964,11 @@ impl Client {
         let queue = self.columns.get(agent).map(|c| &c.queue).filter(|_| live);
         let selection = self.selection.as_ref().filter(|s| live && s.agent == agent);
         let kept = (live && !self.texts_kept(agent, ix)).then(Vec::new);
-        let dir = self.agent_place(agent).map(|p| p.2).unwrap_or_default();
+        // Looked up by the agent, not `key`: an earlier conversation's rows read the same space.
+        let (space, dir) = self.agent_place(agent).map(|p| (p.0, p.2)).unzip();
+        let (dir, look) = (dir.unwrap_or_default(), self.chat_type_in(space));
         let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
-        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir, open_link: Self::link_opener(cx), body: self.chat_type(&key).reply_colour(), look: self.chat_type(&key), symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
         // What the shared chat library laid this row out into: on its own, the first row of a
         // work line, and/or the last of a turn that ends with an edits card. A row folded into an
         // earlier line draws nothing.

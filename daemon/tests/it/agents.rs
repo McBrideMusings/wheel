@@ -4753,12 +4753,12 @@ async fn a_relaunched_agent_keeps_the_model_picked_mid_chat() {
     config_of(&mut fork_ws, &forked, 15).await;
     let text = reply(&mut fork_ws, &forked, "show model").await;
     assert!(text.contains("model: sonnet"), "{text:?}");
-    // Picking the agent's default names no model at the next launch.
+    // The agent's default, once picked, is named too: a resumed conversation keeps its last model.
     send_config_set(&mut ws, &agent, 12, "model", "default").await;
     while !matches!(recv(&mut ws).await, ServerMsg::Ok { req: 12 }) {}
     switch_of(&mut ws, &agent, 13, None).await.unwrap();
     let text = reply(&mut ws, &agent, "show model").await;
-    assert!(text.contains("model: -"), "{text:?}");
+    assert!(text.contains("model: default"), "{text:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

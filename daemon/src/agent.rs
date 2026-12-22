@@ -25,7 +25,7 @@ use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use wheel_proto::{
-    AgentFooter, AgentPermissions, BackgroundTask, ConfigChoice, ConfigKind, ConfigOption, ContextUse, ConversationInfo, ServerMsg,
+    AgentFooter, AgentPermissions, BackgroundTask, ConfigKind, ConfigOption, ContextUse, ConversationInfo, ServerMsg,
     AgentEvent, AgentState, StampedEvent, ToolContent,
 };
 
@@ -1556,13 +1556,12 @@ impl Agent {
     /// Store options a running agent process changed (a set's reply, or `/model` in the chat),
     /// keeping a changed model for the next process.
     fn change_config_options(&self, options: Vec<ConfigOption>) {
-        let before = model_option(&self.inner.lock().unwrap().config).map(|(current, _)| current.clone());
-        if let (Some(before), Some((current, choices))) = (before, model_option(&options)) {
+        let before = model_option(&self.inner.lock().unwrap().config).cloned();
+        if let (Some(before), Some(current)) = (before, model_option(&options)) {
             if before != *current {
-                // The default is left unnamed: a configured model can be one the agent refuses
-                // when it is named at launch.
-                let default = choices.iter().any(|c| c.value == *current && c.is_default);
-                *self.launch_model.lock().unwrap() = (!default).then(|| current.clone());
+                // Named even when it is the default: a resumed conversation otherwise keeps the
+                // model it last answered with.
+                *self.launch_model.lock().unwrap() = Some(current.clone());
             }
         }
         self.set_config_options(options);
@@ -1572,7 +1571,7 @@ impl Agent {
     /// else the one its next process starts with, else None.
     pub fn model(&self) -> Option<String> {
         let inner = self.inner.lock().unwrap();
-        let chosen = model_option(&inner.config).map(|(current, _)| current.clone());
+        let chosen = model_option(&inner.config).cloned();
         chosen.or_else(|| self.launch_model())
     }
 
@@ -2743,10 +2742,10 @@ impl EndedTasks {
     }
 }
 
-/// The `model` control's current value and choices, when the agent offers one.
-fn model_option(options: &[ConfigOption]) -> Option<(&String, &Vec<ConfigChoice>)> {
+/// The `model` control's current value, when the agent offers one.
+fn model_option(options: &[ConfigOption]) -> Option<&String> {
     options.iter().find_map(|o| match (&o.category, &o.kind) {
-        (Some(c), ConfigKind::Select { current, choices }) if c == "model" => Some((current, choices)),
+        (Some(c), ConfigKind::Select { current, .. }) if c == "model" => Some(current),
         _ => None,
     })
 }

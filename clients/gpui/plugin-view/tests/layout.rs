@@ -162,11 +162,36 @@ fn a_dragged_payload_reaches_the_drop_destination() {
         _ => None,
     }).collect::<Vec<_>>();
     let over = seen((target.0, target.1));
-    let kinds: Vec<_> = over.iter().map(|a| (a["type"].as_str().unwrap_or("").to_owned(), a["targeted"].as_bool())).collect();
+    let mut kinds: Vec<_> = over.iter().map(|a| (a["type"].as_str().unwrap_or("").to_owned(), a["targeted"].as_bool())).collect();
+    // "over" repeats as the payload's place in the target changes.
+    kinds.dedup_by(|a, b| a == b && a.1 == Some(true));
     assert_eq!(kinds, vec![("over".into(), Some(true)), ("over".into(), Some(false)), ("dropped".into(), None)], "{over:?}");
-    let drop = &over[2];
+    let drop = over.last().expect("a drop");
     assert_eq!(drop["payload"]["item"].as_f64(), Some(3.));
     let (x, y) = (drop["x"].as_f64().unwrap() as f32, drop["y"].as_f64().unwrap() as f32);
     assert!((x - 60.).abs() < 2. && (y - 40.).abs() < 2., "the drop was at {x}, {y} in the 120x80 target, not its centre");
     assert!(seen((tile.0, 190.)).is_empty(), "a release outside any target raised something");
+}
+
+/// Columns side by side, each holding a List, as a sidebar beside its detail: in a Row and in an HSplitView each List takes
+/// the height left in a 400 pt pane, not only the height of the text beside it.
+#[test]
+fn lists_side_by_side_take_the_panes_height() {
+    let list = |key: &str| json!({"component": "List", "key": key, "children": (1..=40).map(|i| json!({"component": "Text", "key": format!("{key}{i}"), "text": format!("row {i}")})).collect::<Vec<_>>()});
+    for across in ["Row", "HSplitView"] {
+        let side = json!({"component": "Column", "key": "side", "modifiers": [{"frame": {"width": 190, "maxHeight": "infinity"}}, {"overlay": {"stroke": "separator"}}], "children": [list("folders")]});
+        let detail = json!({"component": "Column", "key": "detail", "modifiers": [{"frame": {"maxWidth": "infinity", "maxHeight": "infinity"}}, {"padding": 4}, {"background": "gray"}],
+            "children": [{"component": "Text", "text": "heading"}, list("songs")]});
+        let page = json!({"component": "Column", "modifiers": [{"frame": {"maxWidth": "infinity", "maxHeight": "infinity"}}],
+            "children": [{"component": across, "key": "split", "spacing": 0, "align": "start", "children": [side, detail]}, {"component": "Text", "key": "foot", "text": "foot"}]});
+        let node = wheel_luau::PaneNode::from_json(page).expect("a view tree");
+        let drawn = shot::draw(shot::host_of(&node), 700., 400., "DejaVu Sans", None).expect("drawn");
+        let find = |suffix: &str| drawn.iter().rfind(|c| c.id.ends_with(suffix)).unwrap_or_else(|| panic!("{across}: {suffix} was not drawn")).bounds;
+        let foot = f32::from(find("=foot").origin.y);
+        for name in ["=folders", "=songs"] {
+            let b = find(name);
+            let end = f32::from(b.origin.y + b.size.height);
+            assert!(f32::from(b.size.height) > 300. && end <= foot + 0.5, "{across}: {name} is {:?} tall and ends at {end}, the foot is at {foot}", b.size.height);
+        }
+    }
 }
