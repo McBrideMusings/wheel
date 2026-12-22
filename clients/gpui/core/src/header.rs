@@ -113,6 +113,10 @@ pub fn tile(leaf: &Leaf) -> Tile {
         .map_or_else(|| kind_tile(&leaf.kind, leaf.harness.as_deref()), Tile::Glyph)
 }
 
+const SETTINGS: &Glyph = tab_icons::own("settings");
+const BROWSER: &Glyph = tab_icons::own("browser");
+const TERMINAL: &Glyph = tab_icons::own("terminal");
+
 /// The tile of `kind` with no program to name: the harness's mark, else the browser's tile or
 /// the kind's lettermark, else (a terminal, an empty pane) the terminal's.
 pub fn kind_tile(kind: &str, harness: Option<&str>) -> Tile {
@@ -124,9 +128,9 @@ pub fn kind_tile(kind: &str, harness: Option<&str>) -> Tile {
         "web" => "≡",
         "plugin" => "◇",
         "files" => "F",
-        "settings" => return Tile::Glyph(tab_icons::own("settings")),
-        "browser" => return Tile::Glyph(tab_icons::own("browser")),
-        _ => return Tile::Glyph(tab_icons::own("terminal")),
+        "settings" => return Tile::Glyph(SETTINGS),
+        "browser" => return Tile::Glyph(BROWSER),
+        _ => return Tile::Glyph(TERMINAL),
     })
 }
 
