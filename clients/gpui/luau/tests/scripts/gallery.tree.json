@@ -43991,7 +43991,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "payload (a table; label names the Mac's drag chip), preview (a node, drawn on the iPhone); dropped on a dropDestination for = payload"
+                                    "text" : "payload (a table; label names the Mac's drag chip), preview (a node: drawn on the iPhone, its text lines on the Mac's chip); dropped on a dropDestination for = payload"
                                   }
                                 ],
                                 "component" : "Column",
@@ -44100,7 +44100,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "payload (a table; label names the Mac's drag chip), preview (a node, drawn on the iPhone); dropped on a dropDestination for = payload"
+                                "text" : "payload (a table; label names the Mac's drag chip), preview (a node: drawn on the iPhone, its text lines on the Mac's chip); dropped on a dropDestination for = payload"
                               },
                               {
                                 "align" : "center",

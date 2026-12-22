@@ -53,7 +53,7 @@ impl PluginClient for Shot {
         0
     }
     /// A check's picker: it records the ask as an `Action` named `pick-files`, as the Mac's open panel would be opened.
-    fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, _cx: &mut Context<Self>) {
+    fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, _types: Vec<String>, _cx: &mut Context<Self>) {
         let args = serde_json::json!({"pane": pane, "node": id, "key": key, "multiple": multiple});
         self.raised.borrow_mut().push(wheel_luau::pane::Effect::Action { name: "pick-files".into(), args });
     }

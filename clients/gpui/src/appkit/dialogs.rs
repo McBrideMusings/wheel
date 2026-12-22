@@ -228,3 +228,35 @@ pub fn choose_folder() -> oneshot::Receiver<String> {
     panel.beginWithCompletionHandler(&done);
     rx
 }
+
+/// The system open panel for files, filtered to `types` (type identifiers and file extensions; none allows every file); the
+/// paths picked arrive on the returned channel, which closes when the person cancels.
+#[allow(deprecated)]
+pub fn pick_files(multiple: bool, types: &[String]) -> oneshot::Receiver<Vec<String>> {
+    let (tx, rx) = oneshot::channel();
+    let panel = NSOpenPanel::openPanel(super::main_thread());
+    panel.setCanChooseDirectories(false);
+    panel.setCanChooseFiles(true);
+    panel.setAllowsMultipleSelection(multiple);
+    if !types.is_empty() {
+        let names: Vec<_> = types.iter().map(|t| objc2_foundation::NSString::from_str(t)).collect();
+        panel.setAllowedFileTypes(Some(&objc2_foundation::NSArray::from_retained_slice(&names)));
+    }
+    let tx = RefCell::new(Some(tx));
+    let held = panel.clone();
+    let done = RcBlock::new(move |response| {
+        let paths: Vec<String> = if response == NSModalResponseOK {
+            held.URLs().iter().filter_map(|u| u.path()).map(|p| p.to_string()).collect()
+        } else {
+            vec![]
+        };
+        if let Some(tx) = tx.borrow_mut().take() {
+            // A cancel sends nothing and drops the sender, so the channel closes.
+            if !paths.is_empty() {
+                let _ = tx.send(paths);
+            }
+        }
+    });
+    panel.beginWithCompletionHandler(&done);
+    rx
+}

@@ -602,7 +602,19 @@ final class CanvasTouchRecognizer: UIGestureRecognizer {
         let p = t.location(in: nil)
         return CGPoint(x: p.x - origin.x, y: p.y - origin.y)
     }
-    private func run(_ events: [CanvasPointerEvent]) { events.forEach(send) }
+    /// The keys a hardware keyboard holds while the fingers are down.
+    private var keys: [String] {
+        var out: [String] = []
+        if modifierFlags.contains(.command) { out.append("command") }
+        if modifierFlags.contains(.shift) { out.append("shift") }
+        if modifierFlags.contains(.alternate) { out.append("option") }
+        if modifierFlags.contains(.control) { out.append("control") }
+        return out
+    }
+    private func run(_ events: [CanvasPointerEvent]) {
+        let held = keys
+        events.forEach { var e = $0; e.modifiers = held; send(e) }
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let s = touchesState else { return }

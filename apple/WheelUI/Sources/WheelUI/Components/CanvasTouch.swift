@@ -12,15 +12,19 @@ struct CanvasPointerEvent: Equatable {
     var magnification: Double?
     /// `magnify` only: `began`, `changed` or `ended`.
     var phase: String?
+    /// The keys held (a hardware keyboard's): `command`, `shift`, `option` or `control`.
+    var modifiers: [String] = []
+    /// On a `down`: 1 for a press, 2 for a second tap close behind the first, and so on.
+    var clicks = 1
     /// An `up` whose press was taken away (a second finger landed, the system cancelled the touch, the Canvas left the page).
     var cancelled = false
 
-    /// What the script's `update` gets: the place and movement, `button` 0 (a finger is the left button), `modifiers` empty (a finger holds no key),
-    /// and on a `down` `clicks` 1 (the touch machine reports no double tap).
+    /// What the script's `update` gets: the place and movement, `button` 0 (a finger is the left button), `modifiers` (the keys a hardware
+    /// keyboard holds), and on a `down` `clicks` (taps in a row, each within `CanvasTouches.tapWindow` seconds and `tapRadius` points of the last).
     var fields: [String: JSONValue] {
         var f: [String: JSONValue] = ["kind": .string(kind), "x": .number(point.x), "y": .number(point.y), "button": .number(0),
-                                      "dx": .number(dx), "dy": .number(dy), "modifiers": .array([])]
-        if kind == "down" { f["clicks"] = .number(1) }
+                                      "dx": .number(dx), "dy": .number(dy), "modifiers": .array(modifiers.map { .string($0) })]
+        if kind == "down" { f["clicks"] = .number(Double(clicks)) }
         if let magnification { f["magnification"] = .number(magnification) }
         if let phase { f["phase"] = .string(phase) }
         if cancelled { f["cancelled"] = .bool(true) }
@@ -38,6 +42,12 @@ struct CanvasTouches {
     private var points: [(id: Int, at: CGPoint)] = []
     private var span = 0.0
     private var scale = 1.0
+    /// The last press that ended as a tap (it moved under `tapRadius`): when and where, and how many taps in a row it made.
+    private var lastTap: (time: TimeInterval, at: CGPoint, clicks: Int)?
+    private var travelled = 0.0
+    private var pressClicks = 1
+    static let tapWindow: TimeInterval = 0.35
+    static let tapRadius = 24.0
 
     private var middle: CGPoint { CGPoint(x: (points[0].at.x + points[1].at.x) / 2, y: (points[0].at.y + points[1].at.y) / 2) }
     private var apart: Double { hypot(points[0].at.x - points[1].at.x, points[0].at.y - points[1].at.y) }
@@ -48,12 +58,16 @@ struct CanvasTouches {
     /// Whether a press or a two-finger gesture is under way.
     var active: Bool { mode == .press || mode == .pair }
 
-    mutating func began(_ id: Int, _ p: CGPoint) -> [CanvasPointerEvent] {
+    mutating func began(_ id: Int, _ p: CGPoint, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> [CanvasPointerEvent] {
         switch mode {
         case .idle:
             points = [(id, p)]
             mode = .press
-            return [CanvasPointerEvent(kind: "down", point: p)]
+            travelled = 0
+            var clicks = 1
+            if let last = lastTap, time - last.time <= Self.tapWindow, hypot(p.x - last.at.x, p.y - last.at.y) <= Self.tapRadius { clicks = last.clicks + 1 }
+            pressClicks = clicks
+            return [CanvasPointerEvent(kind: "down", point: p, clicks: clicks)]
         case .press:
             let first = points[0].at
             points.append((id, p))
@@ -73,6 +87,7 @@ struct CanvasTouches {
         case .press:
             let from = points[i].at
             points[i].at = p
+            travelled += hypot(p.x - from.x, p.y - from.y)
             return [CanvasPointerEvent(kind: "drag", point: p, dx: p.x - from.x, dy: p.y - from.y)]
         case .pair:
             let from = middle
@@ -91,14 +106,16 @@ struct CanvasTouches {
         }
     }
 
-    mutating func ended(_ id: Int, _ p: CGPoint) -> [CanvasPointerEvent] {
+    mutating func ended(_ id: Int, _ p: CGPoint, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> [CanvasPointerEvent] {
         guard let i = points.firstIndex(where: { $0.id == id }) else { return [] }
         var out: [CanvasPointerEvent] = []
         switch mode {
         case .press:
             out = [CanvasPointerEvent(kind: "up", point: p)]
+            lastTap = travelled <= Self.tapRadius ? (time, p, pressClicks) : nil
         case .pair:
             out = [CanvasPointerEvent(kind: "magnify", point: middle, magnification: scale, phase: "ended")]
+            lastTap = nil
         case .idle, .spent:
             break
         }
