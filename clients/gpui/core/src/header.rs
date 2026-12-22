@@ -11,12 +11,11 @@ use crate::tab_icons::{self, Glyph};
 
 /// The row's height, the same in every mode so the grid never moves when the mode changes.
 pub const HEIGHT: f32 = 40.0;
-/// The width the traffic lights take at the left end, and where AppKit places the first light
-/// (`TitlebarOptions::traffic_light_position`): 14 pt in, centred on the row (a light is 14 pt).
+/// The width the traffic lights take at the left end, and where AppKit places the first light:
+/// 12 pt in, centred on the row (the window's compact toolbar and `customTitlebarHeight` decide it).
 pub const LIGHTS_W: f32 = 80.0;
-pub const LIGHTS_X: f32 = 14.0;
-pub const LIGHTS_Y: f32 = (HEIGHT - 14.0) / 2.0;
-/// Where the sidebar button's left edge is: after the traffic lights, or at the margin in full screen, where macOS hides them.
+pub const LIGHTS_X: f32 = 12.0;
+/// Where the sidebar button's left edge is: after the traffic lights.
 pub fn toggle_x() -> f32 {
     LIGHTS_W + 8.
 }
@@ -242,7 +241,6 @@ pub struct Shown {
     pub more: Badge,
     /// The sidebar shows: it lists the spaces and holds the view list button, ⌘ and +, so the row holds nothing. Spaces mode only.
     pub sidebar: bool,
-    /// The window is full screen: the traffic lights are hidden, so the sidebar button takes their place.
     /// Agents on every connected wheeld that wait on the person: the Agents button's count.
     pub waiting: usize,
 }
