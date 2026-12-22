@@ -147,14 +147,14 @@ pub fn background_text(footer: &AgentFooter) -> Option<String> {
 }
 
 /// The agent's own categories say what an option is for, so the row can order them without this
-/// wheel knowing any option's name: what answers, then how hard it thinks, then what it may do
+/// wheel knowing any option's name: what answers, then how hard it thinks and how it answers, then what it may do
 /// without asking. Anything uncategorised sorts last, in the order the agent sent it.
 pub fn sorted_config(options: &[ConfigOption]) -> Vec<ConfigOption> {
     let rank = |category: Option<&str>| match category {
         Some("model") => 0,
         Some("thought_level") => 1,
-        Some("mode") => 2,
-        Some("model_config") => 3,
+        Some("model_config") => 2,
+        Some("mode") => 3,
         _ => 4,
     };
     let mut indexed: Vec<(usize, &ConfigOption)> = options.iter().enumerate().collect();
@@ -184,7 +184,7 @@ pub fn current_of(category: &str, options: &[ConfigOption]) -> Option<String> {
 /// The phone's model pill (`ModelMenu.swift`): the model's name up to any parenthesis ("Sonnet 5.5
 /// (1M context)" is "Sonnet 5.5"), and the effort it runs at.
 pub fn model_pill(options: &[ConfigOption]) -> (Option<String>, Option<String>) {
-    let name = options.iter().find(|o| is_model(o)).map(|o| model_name(o).split(" (").next().unwrap_or_default().to_owned());
+    let name = options.iter().find(|o| is_model(o)).map(|o| control_text(o).split(" (").next().unwrap_or_default().to_owned());
     (name, current_of("thought_level", options))
 }
 
@@ -222,13 +222,6 @@ pub fn is_model(option: &ConfigOption) -> bool {
     option.category.as_deref() == Some("model")
 }
 
-/// The model chip's text: the current model's name, with a "Default (Opus 5.5)" choice read as the
-/// model it resolves to, "Opus 5.5".
-pub fn model_name(option: &ConfigOption) -> String {
-    let text = control_text(option);
-    text.strip_prefix("Default (").and_then(|rest| rest.strip_suffix(')')).map(str::to_owned).unwrap_or(text)
-}
-
 /// How the settings popover draws one control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Widget {
@@ -251,6 +244,14 @@ pub fn widget(option: &ConfigOption) -> Widget {
     }
 }
 
+/// The value a select marks as the agent's configured default.
+pub fn default_choice(option: &ConfigOption) -> Option<&str> {
+    match &option.kind {
+        wheel_proto::ConfigKind::Select { choices, .. } => choices.iter().find(|c| c.is_default).map(|c| c.value.as_str()),
+        _ => None,
+    }
+}
+
 /// The values a control's menu offers, (value, name); empty for one that cannot be set.
 pub fn control_choices(option: &ConfigOption) -> Vec<(String, String)> {
     match &option.kind {
@@ -266,16 +267,14 @@ mod tests {
     use wheel_proto::{ConfigChoice, ConfigKind};
 
     #[test]
-    fn the_model_chip_reads_a_default_choice_as_the_model_it_resolves_to() {
+    fn the_model_pill_drops_the_parenthesis_and_levels_are_a_slider() {
         let select = |category: Option<&str>, current: &str, choices: &[(&str, &str)]| ConfigOption {
             id: "x".into(), name: "x".into(), description: None, category: category.map(str::to_owned), next_turn: false,
-            kind: ConfigKind::Select { current: current.into(), choices: choices.iter().map(|(v, n)| ConfigChoice { value: (*v).into(), name: (*n).into(), description: None }).collect() },
+            kind: ConfigKind::Select { current: current.into(), choices: choices.iter().map(|(v, n)| ConfigChoice { value: (*v).into(), name: (*n).into(), description: None, is_default: false }).collect() },
         };
-        let model = select(Some("model"), "default", &[("default", "Default (Opus 5.5)"), ("opus", "Opus 5.5")]);
+        let model = select(Some("model"), "opus", &[("opus", "Opus 5.5 (1M context)")]);
         assert!(is_model(&model));
-        assert_eq!(model_name(&model), "Opus 5.5");
-        assert_eq!(model_name(&select(Some("model"), "opus", &[("default", "Default (Opus 5.5)"), ("opus", "Opus 5.5")])), "Opus 5.5");
-        assert_eq!(model_pill(&[model.clone()]).0.as_deref(), Some("Opus 5.5"));
+        assert_eq!(model_pill(&[model]).0.as_deref(), Some("Opus 5.5"));
         let levels = ["low", "medium", "high"].map(|l| (l, l));
         assert_eq!(widget(&select(Some("thought_level"), "low", &levels)), Widget::Slider);
         assert_eq!(widget(&select(Some("thought_level"), "low", &levels[..2])), Widget::Segments);
@@ -350,7 +349,7 @@ mod tests {
     fn the_model_pill_reads_the_model_short_and_its_effort() {
         let select = |category: &str, name: &str| ConfigOption {
             id: category.into(), name: category.into(), description: None, category: Some(category.into()), next_turn: false,
-            kind: ConfigKind::Select { current: "x".into(), choices: vec![ConfigChoice { value: "x".into(), name: name.into(), description: None }] },
+            kind: ConfigKind::Select { current: "x".into(), choices: vec![ConfigChoice { value: "x".into(), name: name.into(), description: None, is_default: false }] },
         };
         assert_eq!(model_pill(&[select("model", "Sonnet 5.5 (1M context)"), select("thought_level", "High")]), (Some("Sonnet 5.5".into()), Some("High".into())));
         assert_eq!(model_pill(&[]), (None, None));
@@ -360,7 +359,7 @@ mod tests {
     fn config_controls_sort_by_category_and_read_their_current_choice() {
         let select = |id: &str, category: Option<&str>, current: &str| ConfigOption {
             id: id.into(), name: id.into(), description: None, category: category.map(str::to_owned), next_turn: false,
-            kind: ConfigKind::Select { current: current.into(), choices: vec![ConfigChoice { value: "a".into(), name: "Alpha".into(), description: None }, ConfigChoice { value: "b".into(), name: "Beta".into(), description: None }] },
+            kind: ConfigKind::Select { current: current.into(), choices: vec![ConfigChoice { value: "a".into(), name: "Alpha".into(), description: None, is_default: false }, ConfigChoice { value: "b".into(), name: "Beta".into(), description: None, is_default: false }] },
         };
         let options = vec![select("extra", None, "a"), select("mode", Some("mode"), "b"), select("model", Some("model"), "a")];
         let sorted: Vec<String> = sorted_config(&options).iter().map(|o| o.id.clone()).collect();

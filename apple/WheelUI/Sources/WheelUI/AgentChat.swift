@@ -215,8 +215,8 @@ public final class AgentChat: ObservableObject {
     }
 
     /// The agent's own categories say what an option is for, so the row can order them without this
-    /// wheel knowing any option's name: what answers, then how hard it thinks, then what it may
-    /// do without asking. Anything uncategorised — an agent's own extra control — sorts last,
+    /// wheel knowing any option's name: what answers, then how hard it thinks, then the model's
+    /// own settings, then what it may do without asking. Anything uncategorised — an agent's own extra control — sorts last,
     /// keeping the order the agent sent it in.
     private static let uncategorised = 4
 
@@ -224,8 +224,8 @@ public final class AgentChat: ObservableObject {
         switch category {
         case "model": return 0
         case "thought_level": return 1
-        case "mode": return 2
-        case "model_config": return 3
+        case "model_config": return 2
+        case "mode": return 3
         default: return uncategorised
         }
     }

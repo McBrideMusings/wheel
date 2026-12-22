@@ -175,6 +175,7 @@ impl Phone {
                             .cursor_pointer()
                             .bg(rgb(racks::SURFACE_CARD))
                             .child(div().flex_1().min_w_0().truncate().child(choice.name.clone()))
+                            .when(choice.is_default, |d| d.child(div().flex_none().text_color(rgb(racks::TEXT_SECONDARY)).child("Default")))
                             .when(picked, |d| d.children(wheel_plugin_view::symbols::symbol(&self.symbols, crate::symbols::symbol, "checkmark", 14., racks::ACCENT)))
                             .on_mouse_down(
                                 MouseButton::Left,

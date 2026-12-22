@@ -875,6 +875,13 @@ public struct ConfigChoice: Sendable, Equatable, Identifiable, Decodable {
     public let value: String
     public let name: String
     public let description: String?
+    /// True on the choice the agent's own configuration gives a new agent; absent elsewhere.
+    public var isDefault: Bool? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case value, name, description
+        case isDefault = "is_default"
+    }
 }
 
 /// One of wheel's own settings as the daemon resolved it for one space: the value in force, which

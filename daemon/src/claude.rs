@@ -251,6 +251,12 @@ fn arguments(launch: &Launch, fork_at: Option<&str>) -> Vec<String> {
     if let Some(model) = &launch.model {
         args.extend(["--model".into(), model.clone()]);
     }
+    // Claude Code allows fast mode in a session like this one only when the key is set at launch.
+    // A second `--settings` replaces the first whole, so a command that passes its own keeps it.
+    let own_settings = words(&launch.command).iter().any(|w| w == "--settings" || w.starts_with("--settings="));
+    if !launch.voice_agent && !own_settings {
+        args.extend(["--settings".into(), r#"{"fastMode":false}"#.into()]);
+    }
     if let Some(brief) = &launch.brief {
         let flag = if launch.voice_agent { "--system-prompt" } else { "--append-system-prompt" };
         args.extend([flag.into(), brief.clone()]);
@@ -288,6 +294,9 @@ pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
         asks: HashMap::new(),
         options: Vec::new(),
         models: Vec::new(),
+        env_model: env_model(&launch),
+        fast_state: String::new(),
+        fast_asked: false,
         in_turn: false,
         interrupted: false,
         streamed: HashMap::new(),
@@ -298,6 +307,7 @@ pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
         reset_from: None,
         steered: HashMap::new(),
         prompt: None,
+        initialized: Value::Null,
         voice: launch.voice.clone(),
     };
     tokio::spawn(driver.run(stdout, inputs, child, last_error));
@@ -330,6 +340,8 @@ fn hook_answer(request: &Value, voice: bool) -> Value {
 /// A request this side sent the agent, waiting for its `control_response`.
 enum Pending {
     Initialize,
+    /// `get_settings`: the configured model and effort. The first answer makes the agent ready.
+    Settings { starting: bool },
     Interrupt,
     StopTask {
         id: String,
@@ -423,6 +435,14 @@ struct Driver {
     options: Vec<ConfigOption>,
     /// Each model choice's value and the model it resolves to.
     models: Vec<(String, String)>,
+    /// `ANTHROPIC_MODEL` as the process sees it; it outranks the `model` setting.
+    env_model: Option<String>,
+    /// The last `fast_mode_state` reported on a model that has fast mode.
+    fast_state: String,
+    /// Whether fast mode was switched on here; `off` after that means the agent turned it off.
+    fast_asked: bool,
+    /// The `initialize` answer, which names each model's effort levels.
+    initialized: Value,
     /// A prompt has been sent and its `result` has not arrived.
     in_turn: bool,
     /// The running turn was interrupted, so it ends as `cancelled`.
@@ -716,7 +736,11 @@ impl Driver {
                 }
             }
             Some("system") => self.system(&message),
-            Some("result") => self.result(&message),
+            Some("result") => {
+                self.result(&message);
+                self.request(Pending::Settings { starting: false }, json!({"subtype": "get_settings"}))
+                    .await?;
+            }
             Some("command_lifecycle") if message["state"] == "cancelled" => {
                 self.steer_dropped(message["command_uuid"].as_str().unwrap_or_default());
             }
@@ -861,6 +885,7 @@ impl Driver {
                 if let Some(model) = message["model"].as_str() {
                     self.resolved_model(model);
                 }
+                self.note_fast_state(message);
                 if let Some(commands) = message["slash_commands"].as_array() {
                     let names = commands.iter().filter_map(|c| c.as_str().map(String::from));
                     self.emit(DriverEvent::Commands(names.collect()));
@@ -896,6 +921,69 @@ impl Driver {
         }
     }
 
+    fn ready(&mut self, settings: &Value) {
+        let answer = &self.initialized;
+        self.options = initial_options(answer, settings, self.model.as_deref(), self.env_model.as_deref());
+        self.fast_state = answer["fast_mode_state"].as_str().unwrap_or("off").to_string();
+        self.add_model_config(settings);
+        let answer = &self.initialized;
+        tracing::info!(pid = self.pid, models = self.models.len(), mode = %answer["current_permission_mode"], version = %answer["claude_code_version"], model = %settings["applied"]["model"], effort = %settings["applied"]["effort"], "agent ready");
+        let commands: Option<Vec<String>> = answer["commands"]
+            .as_array()
+            .map(|c| c.iter().filter_map(|c| c["name"].as_str().map(String::from)).collect());
+        self.emit(DriverEvent::Ready {
+            options: self.options.clone(),
+            conversation: None,
+            history: None,
+        });
+        // After Ready, which drops events before it: the `init` message that also lists commands arrives only with the first prompt,
+        // so a fresh pane's composer would have no skill picker until a message is sent.
+        if let Some(commands) = commands {
+            self.emit(DriverEvent::Commands(commands));
+        }
+    }
+
+    /// Bring the model and effort controls up to what the agent reports it now runs, after a
+    /// model change or a turn (where `/model` and `/effort` take effect).
+    fn settings_changed(&mut self, settings: &Value) {
+        let before = self.options.clone();
+        if let Some(model) = settings["applied"]["model"].as_str() {
+            self.resolved_model(model);
+        }
+        self.options.retain(|o| !["effort", "output_style", "fast_mode"].contains(&o.id.as_str()));
+        self.add_model_config(settings);
+        if self.options != before {
+            self.emit(DriverEvent::Options(self.options.clone()));
+        }
+    }
+
+    fn current_model(&self) -> Option<String> {
+        self.options.iter().find(|o| o.id == "model").and_then(|o| match &o.kind {
+            ConfigKind::Select { current, .. } => Some(current.clone()),
+            _ => None,
+        })
+    }
+
+    /// The controls after mode and model: effort, output style and fast mode.
+    fn add_model_config(&mut self, settings: &Value) {
+        let model = self.current_model();
+        let effort = model.as_deref().and_then(|m| effort_option(&self.initialized, m, settings));
+        let style = style_option(&self.initialized, settings);
+        let fast = model.as_deref().filter(|m| has_fast_mode(&self.initialized, m)).map(|_| fast_option(&self.fast_state, self.fast_asked));
+        self.options.extend(effort.into_iter().chain(style).chain(fast));
+    }
+
+    /// Keep the `fast_mode_state` of a message, when the model in use has fast mode.
+    fn note_fast_state(&mut self, message: &Value) {
+        let Some(state) = message["fast_mode_state"].as_str() else { return };
+        if self.current_model().is_some_and(|m| has_fast_mode(&self.initialized, &m)) {
+            if state != self.fast_state {
+                tracing::info!(pid = self.pid, state, asked = self.fast_asked, "fast mode state");
+            }
+            self.fast_state = state.to_string();
+        }
+    }
+
     /// The model the conversation runs on, as `system/init` names it. The model control shows the
     /// choice that resolves to it, unless the one it shows already does.
     fn resolved_model(&mut self, model: &str) {
@@ -907,8 +995,7 @@ impl Driver {
                 ConfigKind::Select { current, .. } => Some(current.clone()),
                 _ => None,
             });
-        let resolves = |value: &str| self.models.iter().any(|(v, r)| v == value && r == model);
-        if current.as_deref().is_some_and(resolves) {
+        if current.as_deref().is_some_and(|c| resolves_to(&self.models, c, model)) {
             return;
         }
         let Some(value) = self
@@ -930,7 +1017,8 @@ impl Driver {
     /// first turn. A `[1m]`-style suffix is the agent's context-window selector, not part of the name.
     fn knows_model(&self, model: &str) -> bool {
         let name = model.split('[').next().unwrap_or(model);
-        name.starts_with("claude-")
+        model == "default"
+            || name.starts_with("claude-")
             || self
                 .models
                 .iter()
@@ -938,6 +1026,7 @@ impl Driver {
     }
 
     fn result(&mut self, message: &Value) {
+        self.note_fast_state(message);
         self.in_turn = false;
         self.streamed.clear();
         // Nothing asked during the turn can still be answered.
@@ -1123,10 +1212,8 @@ impl Driver {
                     tracing::warn!(pid = self.pid, error = %e, "agent initialize refused");
                 }
                 let answer = &response["response"];
-                self.models = answer["models"]
-                    .as_array()
+                self.models = offered_models(answer)
                     .into_iter()
-                    .flatten()
                     .filter_map(|m| {
                         Some((
                             m["value"].as_str()?.to_string(),
@@ -1150,18 +1237,20 @@ impl Driver {
                         return Ok(());
                     }
                 }
-                self.options = initial_options(answer, self.model.as_deref());
-                tracing::info!(pid = self.pid, models = self.models.len(), mode = %answer["current_permission_mode"], version = %answer["claude_code_version"], "agent ready");
-                self.emit(DriverEvent::Ready {
-                    options: self.options.clone(),
-                    conversation: None,
-                    history: None,
-                });
-                // After Ready, which drops events before it: the `init` message that also lists commands arrives only with the first prompt,
-                // so a fresh pane's composer would have no skill picker until a message is sent.
-                if let Some(commands) = answer["commands"].as_array() {
-                    let names = commands.iter().filter_map(|c| c["name"].as_str().map(String::from));
-                    self.emit(DriverEvent::Commands(names.collect()));
+                self.initialized = answer.clone();
+                self.request(Pending::Settings { starting: true }, json!({"subtype": "get_settings"}))
+                    .await?;
+            }
+            Pending::Settings { starting } => {
+                if let Some(e) = &refused {
+                    tracing::warn!(pid = self.pid, error = %e, "agent settings refused");
+                }
+                let settings = &response["response"];
+                if starting {
+                    self.ready(settings);
+                } else if refused.is_none() {
+                    // A refusal carries no settings; reading it would drop the effort control.
+                    self.settings_changed(settings);
                 }
             }
             Pending::Interrupt => {}
@@ -1170,11 +1259,20 @@ impl Driver {
                     Some(e) => Err(e),
                     None => {
                         set_current(&mut self.options, &id, &value);
+                        if id == "fast_mode" {
+                            self.fast_asked = value == "on";
+                            self.fast_state = value.clone();
+                        }
                         Ok(self.options.clone())
                     }
                 };
+                let model_moved = id == "model" && answer.is_ok();
                 tracing::info!(pid = self.pid, option = %id, %value, ok = answer.is_ok(), "agent option set");
                 let _ = reply.send(answer);
+                if model_moved {
+                    self.request(Pending::Settings { starting: false }, json!({"subtype": "get_settings"}))
+                        .await?;
+                }
             }
             Pending::StopTask { id, reply } => {
                 tracing::info!(pid = self.pid, task = %id, refused = ?refused, "background task stop answered");
@@ -1185,8 +1283,43 @@ impl Driver {
     }
 }
 
-/// The `mode` and `model` controls as `initialize` describes them.
-fn initial_options(answer: &Value, requested: Option<&str>) -> Vec<ConfigOption> {
+/// The models `initialize` offers, without the "default" row when another is the same model:
+/// "Default (recommended)" names none.
+fn offered_models(answer: &Value) -> Vec<&Value> {
+    let all: Vec<&Value> = answer["models"].as_array().into_iter().flatten().collect();
+    let account = all.iter().find(|m| m["value"] == "default").and_then(|m| m["resolvedModel"].as_str()).filter(|r| !r.is_empty());
+    let listed = account.is_some_and(|r| all.iter().any(|m| m["value"] != "default" && m["resolvedModel"] == r));
+    all.into_iter().filter(|m| !(listed && m["value"] == "default")).collect()
+}
+
+/// A model name without its context-window suffix (`[1m]`).
+fn base_model(model: &str) -> &str {
+    model.split('[').next().unwrap_or(model)
+}
+
+/// Whether model choice `value` runs the model id `id`.
+fn resolves_to(models: &[(String, String)], value: &str, id: &str) -> bool {
+    let (value, id) = (base_model(value), base_model(id));
+    value == id || models.iter().any(|(v, r)| (base_model(v) == value || base_model(r) == value) && base_model(r) == id)
+}
+
+/// The offered entry for model choice `model`: the one that names it, else one that differs from it
+/// only by a context suffix.
+fn model_entry<'a>(answer: &'a Value, model: &str) -> Option<&'a Value> {
+    let offered = offered_models(answer);
+    let names = |m: &Value, same: &dyn Fn(&str) -> bool| [&m["value"], &m["resolvedModel"]].into_iter().filter_map(Value::as_str).any(same);
+    let exact = offered.iter().find(|m| names(m, &|n| n == model));
+    exact.or_else(|| offered.iter().find(|m| names(m, &|n| base_model(n) == base_model(model)))).copied()
+}
+
+fn env_model(launch: &Launch) -> Option<String> {
+    let set = launch.env.iter().find(|(k, _)| k == "ANTHROPIC_MODEL").map(|(_, v)| v.clone());
+    set.or_else(|| std::env::var("ANTHROPIC_MODEL").ok()).filter(|m| !m.is_empty())
+}
+
+/// The `mode` and `model` controls: the choices as `initialize` describes them, what is
+/// configured and running as `get_settings` reports it.
+fn initial_options(answer: &Value, settings: &Value, requested: Option<&str>, env_model: Option<&str>) -> Vec<ConfigOption> {
     let mode = answer["current_permission_mode"]
         .as_str()
         .unwrap_or("default")
@@ -1197,6 +1330,7 @@ fn initial_options(answer: &Value, requested: Option<&str>) -> Vec<ConfigOption>
             value: (*value).into(),
             name: (*name).into(),
             description: None,
+            is_default: false,
         })
         .collect();
     if !modes.iter().any(|c| c.value == mode) {
@@ -1204,6 +1338,7 @@ fn initial_options(answer: &Value, requested: Option<&str>) -> Vec<ConfigOption>
             value: mode.clone(),
             name: mode.clone(),
             description: None,
+            is_default: false,
         });
     }
     let mut options = vec![ConfigOption {
@@ -1217,42 +1352,57 @@ fn initial_options(answer: &Value, requested: Option<&str>) -> Vec<ConfigOption>
             choices: modes,
         },
     }];
-    let offered: Vec<&Value> = answer["models"].as_array().into_iter().flatten().collect();
+    let offered = offered_models(answer);
+    let account = answer["models"].as_array().into_iter().flatten().find(|m| m["value"] == "default").and_then(|m| m["resolvedModel"].as_str()).filter(|r| !r.is_empty());
+    let resolved: Vec<(String, String)> = offered
+        .iter()
+        .filter_map(|m| Some((m["value"].as_str()?.to_string(), m["resolvedModel"].as_str().unwrap_or_default().to_string())))
+        .collect();
     let mut models: Vec<ConfigChoice> = offered
         .iter()
         .filter_map(|m| {
-            let value = m["value"].as_str()?;
-            let mut name = m["displayName"].as_str().unwrap_or_default().to_string();
-            // "Default (recommended)" names no model; the other choice resolving to the same id does.
-            if value == "default" {
-                let resolved = m["resolvedModel"].as_str().unwrap_or_default();
-                if let Some(same) = offered.iter().find(|o| {
-                    o["value"] != "default" && !resolved.is_empty() && o["resolvedModel"] == resolved
-                }) {
-                    name = format!("Default ({})", same["displayName"].as_str().unwrap_or(resolved));
-                }
-            }
             Some(ConfigChoice {
-                value: value.to_string(),
-                name,
+                value: m["value"].as_str()?.to_string(),
+                name: m["displayName"].as_str().unwrap_or_default().to_string(),
                 description: m["description"].as_str().map(String::from),
+                is_default: false,
             })
         })
         .collect();
-    // A model asked for by a full id is not among the offered choices; it is the current one.
-    if let Some(requested) = requested.filter(|r| !models.iter().any(|c| c.value == *r)) {
-        models.insert(
-            0,
-            ConfigChoice {
-                value: requested.into(),
-                name: requested.into(),
-                description: None,
-            },
-        );
+    let named = |model: &str| {
+        resolved.iter().find(|(v, _)| v == model).or_else(|| resolved.iter().find(|(_, r)| r == model)).map(|(v, _)| v.clone())
+    };
+    let requested = requested.filter(|r| *r != "default");
+    let applied = settings["applied"]["model"].as_str().filter(|a| !a.is_empty());
+    // With nothing configured, a process started with no model runs its own default.
+    let configured = env_model
+        .or_else(|| settings["effective"]["env"]["ANTHROPIC_MODEL"].as_str())
+        .or_else(|| settings["effective"]["model"].as_str())
+        .filter(|m| !m.is_empty() && *m != "default");
+    let default = match configured {
+        Some(model) => Some(named(model).unwrap_or_else(|| model.to_string())),
+        None => applied.filter(|_| requested.is_none()).or(account).and_then(named).or_else(|| models.first().map(|c| c.value.clone())),
+    };
+    // What the process runs: asked for at its start, else what it reports, else what is configured.
+    let current = requested.map(String::from).or_else(|| match (applied, &default) {
+        (Some(a), Some(d)) if resolves_to(&resolved, d, a) => default.clone(),
+        (Some(a), _) => Some(named(a).unwrap_or_else(|| a.to_string())),
+        (None, _) => default.clone(),
+    });
+    // A full id, or a choice with a context suffix (`opus[1m]`), is not among the offered ones.
+    for extra in [&default, &current].into_iter().flatten() {
+        if !models.iter().any(|c| c.value == *extra) {
+            let name = extra
+                .strip_suffix("[1m]")
+                .and_then(named)
+                .and_then(|v| models.iter().find(|c| c.value == v))
+                .map_or_else(|| extra.clone(), |c| format!("{} (1M context)", c.name));
+            models.insert(0, ConfigChoice { value: extra.clone(), name, description: None, is_default: false });
+        }
     }
-    let current = requested
-        .map(String::from)
-        .or_else(|| models.first().map(|c| c.value.clone()));
+    for choice in &mut models {
+        choice.is_default = Some(&choice.value) == default.as_ref();
+    }
     if let Some(current) = current {
         options.push(ConfigOption {
             id: "model".into(),
@@ -1269,6 +1419,87 @@ fn initial_options(answer: &Value, requested: Option<&str>) -> Vec<ConfigOption>
     options
 }
 
+/// The effort control for model choice `model`: the levels it takes and the one in force. None for
+/// a model without effort levels.
+fn effort_option(answer: &Value, model: &str, settings: &Value) -> Option<ConfigOption> {
+    let current = settings["applied"]["effort"].as_str()?.to_string();
+    let entry = model_entry(answer, model)?;
+    let choices: Vec<ConfigChoice> = entry["supportedEffortLevels"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|level| {
+            let name = match level {
+                "low" => "Low",
+                "medium" => "Medium",
+                "high" => "High",
+                "xhigh" => "XHigh",
+                "max" => "Max",
+                other => other,
+            };
+            ConfigChoice { value: level.into(), name: name.into(), description: None, is_default: false }
+        })
+        .collect();
+    Some(ConfigOption {
+        id: "effort".into(),
+        name: "Effort".into(),
+        description: None,
+        category: Some("thought_level".into()),
+        next_turn: false,
+        kind: ConfigKind::Select { current, choices },
+    })
+}
+
+fn has_fast_mode(answer: &Value, model: &str) -> bool {
+    model_entry(answer, model).is_some_and(|m| m["supportsFastMode"] == true)
+}
+
+/// The output style control, when the agent offers more than one style.
+fn style_option(answer: &Value, settings: &Value) -> Option<ConfigOption> {
+    let mut styles: Vec<&str> = answer["available_output_styles"].as_array()?.iter().filter_map(Value::as_str).collect();
+    if styles.len() < 2 {
+        return None;
+    }
+    let current = settings["effective"]["outputStyle"].as_str().or_else(|| answer["output_style"].as_str()).unwrap_or("default");
+    if !styles.contains(&current) {
+        styles.push(current);
+    }
+    let choices = styles
+        .iter()
+        .map(|s| ConfigChoice { value: (*s).into(), name: if *s == "default" { "Default".into() } else { (*s).into() }, description: None, is_default: false })
+        .collect();
+    Some(ConfigOption {
+        id: "output_style".into(),
+        name: "Style".into(),
+        description: None,
+        category: Some("model_config".into()),
+        next_turn: false,
+        kind: ConfigKind::Select { current: current.into(), choices },
+    })
+}
+
+/// The fast mode control. With no choices it is read-only and says why.
+fn fast_option(state: &str, asked: bool) -> ConfigOption {
+    let toggle = |current: &str| {
+        let choices = [("off", "Off"), ("on", "On")].map(|(v, n)| ConfigChoice { value: v.into(), name: n.into(), description: None, is_default: false });
+        (current.to_string(), choices.to_vec())
+    };
+    let (current, choices) = match state {
+        "cooldown" => ("Cooling down".to_string(), Vec::new()),
+        "on" => toggle("on"),
+        _ if asked => ("Claude turned it off".to_string(), Vec::new()),
+        _ => toggle("off"),
+    };
+    ConfigOption {
+        id: "fast_mode".into(),
+        name: "Fast mode".into(),
+        description: None,
+        category: Some("model_config".into()),
+        next_turn: false,
+        kind: ConfigKind::Select { current, choices },
+    }
+}
+
 /// The control request that sets option `id` to `value`, or why it cannot be set.
 fn option_request(options: &[ConfigOption], id: &str, value: &str) -> Result<Value, String> {
     let Some(option) = options.iter().find(|o| o.id == id) else {
@@ -1283,6 +1514,9 @@ fn option_request(options: &[ConfigOption], id: &str, value: &str) -> Result<Val
     }
     Ok(match id {
         "mode" => json!({"subtype": "set_permission_mode", "mode": value}),
+        "effort" => json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": value}}),
+        "output_style" => json!({"subtype": "apply_flag_settings", "settings": {"outputStyle": value}}),
+        "fast_mode" => json!({"subtype": "apply_flag_settings", "settings": {"fastMode": value == "on"}}),
         _ => json!({"subtype": "set_model", "model": value}),
     })
 }
@@ -2078,21 +2312,73 @@ mod tests {
     }
 
     #[test]
-    fn the_default_model_choice_names_the_model_it_resolves_to() {
+    fn the_model_control_marks_the_configured_model_in_place_of_a_default_row() {
+        let levels = ["low", "medium", "high"];
         let answer = json!({"models": [
             {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)"},
-            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5"},
+            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5", "supportedEffortLevels": levels},
+            {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5", "supportedEffortLevels": levels},
             {"value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku 5.5"},
         ]});
-        let names = |answer: &serde_json::Value| -> Vec<String> {
-            let options = super::initial_options(answer, None);
-            let model = options.iter().find(|o| o.id == "model").unwrap();
-            let wheel_proto::ConfigKind::Select { choices, .. } = &model.kind else { panic!() };
-            choices.iter().map(|c| c.name.clone()).collect()
+        let read = |settings: serde_json::Value, requested: Option<&str>| {
+            let options = super::initial_options(&answer, &settings, requested, None);
+            let select = |id: &str| options.iter().find(|o| o.id == id).map(|o| match &o.kind {
+                wheel_proto::ConfigKind::Select { current, choices } => (current.clone(), choices.clone()),
+                _ => panic!(),
+            });
+            let (current, choices) = select("model").unwrap();
+            let values: Vec<String> = choices.iter().map(|c| c.value.clone()).collect();
+            let default: Vec<String> = choices.iter().filter(|c| c.is_default).map(|c| c.value.clone()).collect();
+            assert!(select("effort").is_none(), "add_model_config adds effort, once");
+            let effort = super::effort_option(&answer, &current, &settings).map(|o| match o.kind {
+                wheel_proto::ConfigKind::Select { current, .. } => current,
+                _ => panic!(),
+            });
+            (values, current, default, effort)
         };
-        assert_eq!(names(&answer), ["Default (Opus 5.5)", "Opus 5.5", "Haiku 5.5"]);
-        let alone = json!({"models": [{"value": "default", "resolvedModel": "claude-x", "displayName": "Default (recommended)"}]});
-        assert_eq!(names(&alone), ["Default (recommended)"]);
+        let set = json!({"effective": {"model": "sonnet"}, "applied": {"model": "claude-sonnet-5-5", "effort": "medium"}});
+        assert_eq!(read(set, None), (vec!["opus".into(), "sonnet".into(), "haiku".into()], "sonnet".into(), vec!["sonnet".into()], Some("medium".into())));
+        let unset = json!({"effective": {}, "applied": {"model": "claude-opus-5-5"}});
+        assert_eq!(read(unset, None).1, "opus");
+        let other = json!({"effective": {"model": "sonnet"}, "applied": {"model": "claude-haiku-5-5", "effort": "low"}});
+        let (_, current, default, effort) = read(other, Some("haiku"));
+        assert_eq!((current.as_str(), default, effort), ("haiku", vec!["sonnet".to_string()], None));
+        let wide = json!({"effective": {"model": "opus[1m]"}, "applied": {"model": "claude-opus-5-5", "effort": "high"}});
+        let (values, current, default, effort) = read(wide, None);
+        assert_eq!(values[0], "opus[1m]");
+        assert_eq!((current.as_str(), default, effort), ("opus[1m]", vec!["opus[1m]".to_string()], Some("high".into())));
+        let env = json!({"effective": {}, "applied": {"model": "claude-haiku-5-5"}});
+        assert_eq!(read(env, None).2, ["haiku"]);
+        let models = vec![("opus".to_string(), "claude-opus-5-5".to_string())];
+        assert!(super::resolves_to(&models, "opus[1m]", "claude-opus-5-5"));
+        assert!(!super::resolves_to(&models, "opus", "claude-sonnet-5-5"));
+    }
+
+    #[test]
+    fn a_model_offered_only_with_a_context_suffix_keeps_its_controls() {
+        let answer = json!({"models": [{"value": "opus[1m]", "resolvedModel": "claude-opus-5-5[1m]", "supportsFastMode": true, "supportedEffortLevels": ["low", "high"]}]});
+        let settings = json!({"applied": {"effort": "high"}});
+        assert!(super::effort_option(&answer, "opus[1m]", &settings).is_some());
+        assert!(super::has_fast_mode(&answer, "opus[1m]"));
+        let models = vec![("opus[1m]".to_string(), "claude-opus-5-5[1m]".to_string())];
+        assert!(super::resolves_to(&models, "opus[1m]", "claude-opus-5-5"));
+    }
+
+    #[test]
+    fn style_and_fast_mode_controls_read_what_the_agent_reports() {
+        let answer = json!({"available_output_styles": ["default", "Concise"], "output_style": "default",
+            "models": [{"value": "opus", "resolvedModel": "claude-opus-5-5", "supportsFastMode": true}, {"value": "haiku", "resolvedModel": "claude-haiku-5-5"}]});
+        let current = |option: wheel_proto::ConfigOption| match option.kind {
+            wheel_proto::ConfigKind::Select { current, choices } => (current, choices.len()),
+            _ => panic!(),
+        };
+        let style = super::style_option(&answer, &json!({"effective": {"outputStyle": "Concise"}})).unwrap();
+        assert_eq!(current(style), ("Concise".into(), 2));
+        assert!(super::has_fast_mode(&answer, "opus[1m]"));
+        assert!(!super::has_fast_mode(&answer, "haiku"));
+        assert_eq!(current(super::fast_option("off", false)), ("off".into(), 2));
+        assert_eq!(current(super::fast_option("on", true)), ("on".into(), 2));
+        assert_eq!(current(super::fast_option("off", true)), ("Claude turned it off".into(), 0));
     }
 
     #[test]
@@ -2104,6 +2390,31 @@ mod tests {
         assert_eq!(super::hook_answer(&request, false), json!({}));
         let other = json!({"subtype": "hook_callback", "callback_id": "hook_7"});
         assert_eq!(super::hook_answer(&other, true), json!({}));
+    }
+
+    #[test]
+    fn a_command_with_its_own_settings_gets_no_second_one() {
+        use crate::driver::{Conversation, Launch};
+        let settings = |command: &str| {
+            let launch = Launch {
+                agent: crate::resume::Harness::Claude,
+                command: command.into(),
+                cwd: "/work/proj".into(),
+                config_dir: None,
+                brief: None,
+                env: Vec::new(),
+                conversation: Conversation::New("id".into()),
+                model: None,
+                permissions: Default::default(),
+                voice: Default::default(),
+                voice_agent: false,
+                uploads: None,
+            };
+            super::arguments(&launch, None).iter().filter(|a| *a == "--settings").count()
+        };
+        assert_eq!(settings("claude"), 1);
+        assert_eq!(settings("claude --settings /s.json"), 0);
+        assert_eq!(settings("claude --settings=/s.json"), 0);
     }
 
     #[test]

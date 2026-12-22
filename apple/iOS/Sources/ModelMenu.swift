@@ -50,13 +50,11 @@ struct ModelButton: View {
         return choices.first { $0.value == current }?.name ?? current
     }
 
-    /// The current model's name up to any parenthesis: "Sonnet 5.5 (1M context)" is "Sonnet 5.5". A "Default (Opus 5.5)"
-    /// choice reads as the model it resolves to, "Opus 5.5".
+    /// The current model's name up to any parenthesis: "Sonnet 5.5 (1M context)" is "Sonnet 5.5".
     static func shortName(of config: [ConfigOption]) -> String? {
         guard let option = config.first(where: { $0.category == "model" }), case let .select(current, choices) = option.kind
         else { return nil }
         let name = choices.first { $0.value == current }?.name ?? current
-        if name.hasPrefix("Default ("), name.hasSuffix(")") { return String(name.dropFirst("Default (".count).dropLast()) }
         return name.components(separatedBy: " (").first ?? name
     }
 }
@@ -104,7 +102,7 @@ private struct AgentSettingsSheet: View {
         switch option.kind {
         case let .select(current, choices) where choices.contains(where: { $0.value == current }):
             Picker(option.name, selection: Binding(get: { current }, set: { set(option, $0) })) {
-                ForEach(choices) { Text($0.name).tag($0.value) }
+                ForEach(choices) { Text($0.isDefault == true ? "\($0.name) · Default" : $0.name).tag($0.value) }
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier(option.category == "model" ? "model picker" : "config \(option.id)")

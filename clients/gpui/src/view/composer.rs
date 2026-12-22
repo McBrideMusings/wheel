@@ -683,6 +683,9 @@ impl Client {
 /// The id `Client::menu` holds while an agent's + menu is open, beside the config options' ids.
 pub(super) const PLUS_MENU: &str = "+";
 
+/// The settings popover's least width, which holds Claude's five modes in one row.
+const SETTINGS_W: f32 = 420.;
+
 /// The id `Client::menu` holds while an agent's settings popover is open.
 pub(super) const SETTINGS_MENU: &str = "settings";
 
@@ -705,7 +708,7 @@ pub(super) fn settings_button(agent: &str, open: bool, options: &[&wheel_proto::
         .child(icon.unwrap_or_else(|| div().child("⚙").into_any_element()))
         .child(recorded(agent, SETTINGS_MENU, controls));
     if open {
-        let mut panel = div().relative().flex().flex_col().w(px(320.)).rounded(px(12.)).bg(rgba(crate::racks::MENU_BG_RGBA)).border_1().border_color(rgb(crate::racks::MENU_BORDER)).px_3().py_1().text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY))
+        let mut panel = div().relative().flex().flex_col().min_w(px(SETTINGS_W)).rounded(px(12.)).bg(rgba(crate::racks::MENU_BG_RGBA)).border_1().border_color(rgb(crate::racks::MENU_BORDER)).px_3().py_1().text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY))
             // Recorded as `menu:settings`, so the pane host's overlay lets it over a card's page view, as a config menu is.
             .child(recorded(agent, &format!("menu:{SETTINGS_MENU}"), controls))
             // A press inside the panel that no control takes leaves it open.
@@ -748,10 +751,10 @@ fn pick_listener(agent: &str, option: &str, value: &str, locked: bool, cx: &mut 
 
 /// A few choices side by side, the current one filled.
 fn segments(agent: &str, option: &wheel_proto::ConfigOption, choices: &[(String, String)], current: &str, locked: bool, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
-    let mut row = div().flex().flex_1().flex_wrap().gap_px().p(px(2.)).rounded(px(8.)).bg(rgb(crate::racks::PANE_BG));
+    let mut row = div().flex().flex_1().gap_px().p(px(2.)).rounded(px(8.)).bg(rgb(crate::racks::PANE_BG));
     for (value, name) in choices {
         let on = value == current;
-        row = row.child(div().id(gpui::ElementId::Name(format!("setting-{agent}-{}-{value}", option.id).into())).relative().flex_1().flex().justify_center().px_2().py_1().rounded(px(6.))
+        row = row.child(div().id(gpui::ElementId::Name(format!("setting-{agent}-{}-{value}", option.id).into())).relative().flex_auto().flex().justify_center().whitespace_nowrap().px_2().py_1().rounded(px(6.))
             .when(on, |d| d.bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(crate::racks::TEXT_PRIMARY)))
             .when(!on, |d| d.text_color(rgb(crate::racks::TEXT_SECONDARY)))
             .when(!locked, |d| d.cursor_pointer())
