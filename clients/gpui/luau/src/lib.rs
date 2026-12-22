@@ -289,7 +289,7 @@ pub struct PaneRuntime {
     /// The key at which each `ui.state` and `ui.computed` holds its record, which
     /// [`Self::to_json`] reads a value from.
     record: Table,
-    /// The `ui` prelude's own functions: `begin`, `finish`, `unmount`, `flush`, `tree` and `feed`.
+    /// The `ui` prelude's own functions: `begin`, `finish`, `unmount`, `flush`, `tree`, `feeds` and `feed`.
     internals: Table,
     /// Whether the last `view` bound a state, computed or each: it ran once, and `flush` runs what
     /// changes.
