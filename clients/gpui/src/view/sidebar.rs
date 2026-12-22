@@ -1879,7 +1879,9 @@ impl Client {
     /// the one the app carries.
     pub(super) fn host_mark(&self, g: &crate::directory::Group) -> Option<sidebar::HostMark> {
         let update = if g.key == crate::daemon::LOCAL {
-            super::server::with(|sv| sv.control.service().and_then(|s| s.bundled_source.clone())).flatten().is_some_and(|b| !g.source.is_empty() && b != g.source)
+            let bundled = super::server::with(|sv| sv.control.service().and_then(|s| s.bundled_source.clone())).flatten();
+            // `id` is set by the first `status`; before it the source says nothing.
+            crate::server::restart_waiting(g.up, (!g.id.is_empty()).then_some(g.source.as_str()), bundled.as_deref(), 0)
         } else {
             g.update == Some(true)
         };
@@ -1913,7 +1915,9 @@ impl Client {
     pub(super) fn press_host_update(&mut self, host: &str) {
         self.press(format!("sidebar update {host}"));
         if host == crate::daemon::LOCAL {
-            self.restart_server();
+            // The app's own control, whichever server this window shows.
+            let spaces = crate::directory::groups().iter().find(|g| g.key == host).map_or(0, |g| g.tabs.iter().map(|(_, tabs)| tabs.len()).sum());
+            super::server::restart(spaces);
         } else {
             crate::directory::ask(crate::directory::Ask::Update { window: self.window_id.clone(), server: host.to_owned() });
         }

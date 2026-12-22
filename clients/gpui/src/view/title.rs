@@ -911,7 +911,9 @@ impl Client {
         let here = self.server();
         let mut marks: Vec<(&'static str, bool, String)> = crate::directory::groups().into_iter().map(|g| {
             let name = if g.key == "local" { "This Mac".to_owned() } else { g.name.clone() };
-            if g.key == here {
+            // Its own link says more than the directory's record, except during a first try.
+            let first_try = matches!(self.link, Link::Connecting | Link::Down(_)) && !g.failed && g.behind.is_none();
+            if g.key == here && !first_try {
                 let (icon, words) = self.connection_badge();
                 return (icon, matches!(self.link, Link::Up), format!("{}: {}", name, words.replace("wheeld", "its server")));
             }
