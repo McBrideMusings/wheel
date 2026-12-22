@@ -223,6 +223,9 @@ public enum ClientMsg: Sendable, Equatable {
     /// Remove one setting from this machine's `wheel.toml` with `machine`, else from `space`'s, so
     /// the layer below is in force. Replies and tells every connection as `settingSet` does.
     case settingUnset(req: UInt64?, key: String, space: String?, machine: Bool)
+    /// List, save, use or remove this machine's presets; replies `presets`. `area` and `name` are
+    /// absent for `ls`.
+    case preset(req: UInt64?, action: PresetAction, area: PresetArea? = nil, name: String? = nil)
     /// List the conversations the agent's program holds for its directory; replies `conversations`.
     case agentConversationLs(req: UInt64?, agent: String, limit: UInt32? = nil, before: String? = nil, beforeId: String? = nil)
     /// Put the agent in a fresh conversation; replies `conversation`, and every attached client
@@ -477,6 +480,10 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "setting_unset", "key": key]; put(req)
             if let space { o["space"] = space }
             if machine { o["machine"] = true }
+        case let .preset(req, action, area, name):
+            o = ["op": "preset", "action": action.rawValue]; put(req)
+            if let area { o["area"] = area.rawValue }
+            if let name { o["name"] = name }
         case let .agentConversationLs(req, agent, limit, before, beforeId):
             o = ["op": "agent_conversation_ls", "agent": agent]; put(req)
             if let limit { o["limit"] = limit }
@@ -882,6 +889,19 @@ public struct ConfigChoice: Sendable, Equatable, Identifiable, Decodable {
         case value, name, description
         case isDefault = "is_default"
     }
+}
+
+public enum PresetAction: String, Sendable { case ls, save, use, rm }
+
+/// Which settings a preset holds: the terminal's look, or the chat's.
+public enum PresetArea: String, Sendable, Decodable { case terminal, chat }
+
+public struct PresetInfo: Sendable, Equatable, Identifiable, Decodable {
+    public var id: String { "\(area.rawValue)/\(name)" }
+    public let area: PresetArea
+    public let name: String
+    /// The values in force on this machine are the preset's.
+    public let current: Bool
 }
 
 /// One of wheel's own settings as the daemon resolved it for one space: the value in force, which
@@ -1489,6 +1509,8 @@ public enum ServerMsg: Sendable {
     /// `settingsLs` or `settingSet`, and to every connection after a write. A client showing
     /// another space's settings asks again for that space rather than taking this list for it.
     case settings(req: UInt64?, space: String?, settings: [SettingInfo])
+    /// The reply to `preset`: every preset this machine holds.
+    case presets(req: UInt64?, presets: [PresetInfo])
     /// Every artifact `artifactLs` asked for.
     case artifacts(req: UInt64?, artifacts: [ArtifactInfo])
     /// Every plugin package `pluginLs` asked for.
@@ -1580,7 +1602,7 @@ public enum ServerMsg: Sendable {
 
 extension ServerMsg: Decodable {
     private enum K: String, CodingKey {
-        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins, views
+        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins, views, presets
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -1704,6 +1726,7 @@ extension ServerMsg: Decodable {
         case "settings":
             self = .settings(req: req, space: try c.decodeIfPresent(String.self, forKey: .space),
                              settings: try c.decode([SettingInfo].self, forKey: .settings))
+        case "presets": self = .presets(req: req, presets: try c.decode([PresetInfo].self, forKey: .presets))
         case "artifacts": self = .artifacts(req: req, artifacts: try c.decode([ArtifactInfo].self, forKey: .artifacts))
         case "plugins": self = .plugins(req: req, plugins: try c.decode([PluginInfo].self, forKey: .plugins))
         case "plugin_source":

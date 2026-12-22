@@ -261,6 +261,11 @@ final class PhoneModel {
     /// The daemon's reason for refusing a key's last change, by layer and key.
     private(set) var settingRefusals: [SettingField: String] = [:]
     private var settingListReq: UInt64?
+    /// This machine's presets, listed while an Appearance page asks for them.
+    private(set) var presets: [PresetInfo] = []
+    private(set) var presetRefusal: String?
+    private var presetReqs: Set<UInt64> = []
+    private var presetsWanted = false
     private var settingChangeReqs: [UInt64: SettingField] = [:]
     /// The New Space sheet's folders: the directories spaces were made for, the browsing roots and
     /// what `dir_list` answered for each folder asked about.
@@ -981,6 +986,12 @@ final class PhoneModel {
             if let client { for pane in logins.keys { client.send(.paneInfo(req: client.req(), pane: pane)) } }
         case let .settings(req, space, list):
             receivedSettings(list, for: space, req: req)
+            // A setting changed, here or elsewhere, so which preset is in force may have too.
+            if req == nil, presetsWanted { preset(.ls) }
+        case let .presets(req, list):
+            if let req { presetReqs.remove(req) }
+            presets = list
+            Log.info("presets: \(list.map { "\($0.id)\($0.current ? "*" : "")" }.joined(separator: ", "))")
         case let .artifacts(req, list):
             if let req, let pane = artifactReqs.removeValue(forKey: req) {
                 pickers[pane, default: PickerListing()].artifacts = list
@@ -1028,6 +1039,10 @@ final class PhoneModel {
             case nil: break
             }
         case let .error(req, _, message):
+            if let req, presetReqs.remove(req) != nil {
+                presetRefusal = message
+                Log.info("preset refused: \(message)")
+            }
             if let req { for files in filesPanes.values { files.rootAnswered(req: req, error: message) } }
             if let req, req == voiceClaimReq {
                 voiceClaimReq = nil
@@ -2264,6 +2279,21 @@ final class PhoneModel {
         if space != settingsSpace { settingsLoaded = false }
         Log.info("settings ls for \(space ?? "no space")")
         client.send(.settingsLs(req: req, space: space))
+    }
+
+    var offersPresets: Bool { serverOffer.has("preset") }
+
+    /// List, save, use or remove a preset. The server answers with every preset.
+    func preset(_ action: PresetAction, area: PresetArea? = nil, name: String? = nil) {
+        guard let client, offersPresets else { return }
+        presetsWanted = true
+        let req = client.req()
+        presetReqs.insert(req)
+        if action != .ls {
+            presetRefusal = nil
+            Log.info("preset \(action.rawValue) \(area?.rawValue ?? "") \(name ?? "")")
+        }
+        client.send(.preset(req: req, action: action, area: area, name: name))
     }
 
     /// What the links in a chat reply know and do: the layout is read from this model, requests go

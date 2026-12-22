@@ -73,6 +73,7 @@ struct AppearanceView: View {
                 }
                 .accessibilityIdentifier("appearance-terminal-cursor")
             }
+            if layer == .global { PresetSection(model: model, area: .terminal, title: "Terminal presets") }
             Section("Chat") {
                 Picker("Font", selection: binding("chat.font.family")) {
                     ForEach(choices("chat.font.family", fallback: ["system", "serif", "rounded", "mono"]), id: \.self) { Text($0.capitalized).tag($0) }
@@ -89,6 +90,7 @@ struct AppearanceView: View {
                 Toggle("Show thinking", isOn: thinkingShown)
                     .accessibilityIdentifier("appearance-chat-thinking")
             }
+            if layer == .global { PresetSection(model: model, area: .chat, title: "Chat presets") }
             Section("Code theme") {
                 ForEach(choices("code.theme", fallback: ["wheel-muted", "xcode", "github", "mono", "solarized"]), id: \.self) { name in
                     Button {
@@ -111,6 +113,67 @@ struct AppearanceView: View {
         }
         .navigationTitle("Appearance")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { if layer == .global { model.preset(.ls) } }
+    }
+}
+
+/// One area's presets: tap to use one, swipe to remove it, and name the current look to save it.
+private struct PresetSection: View {
+    let model: PhoneModel
+    let area: PresetArea
+    let title: String
+    @State private var name = ""
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        Section(title) {
+            ForEach(model.presets.filter { $0.area == area }) { preset in
+                Button {
+                    model.preset(.use, area: area, name: preset.name)
+                } label: {
+                    HStack {
+                        Text(preset.name).foregroundStyle(.primary)
+                        Spacer()
+                        if preset.current { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                    }
+                }
+                .swipeActions {
+                    Button(role: .destructive) {
+                        model.preset(.rm, area: area, name: preset.name)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .accessibilityLabel("Delete \(preset.name)")
+                }
+                .accessibilityAddTraits(preset.current ? .isSelected : [])
+                .accessibilityIdentifier("preset-\(area.rawValue)-\(preset.name)")
+            }
+            HStack {
+                TextField("New preset name", text: $name)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit(save)
+                    .accessibilityIdentifier("preset-name-\(area.rawValue)")
+                Button(action: save) { Image(systemName: "plus") }
+                    .buttonStyle(.borderless)
+                    .disabled(trimmed.isEmpty)
+                    .accessibilityLabel("Save preset")
+                    .accessibilityIdentifier("preset-save-\(area.rawValue)")
+            }
+            if !model.offersPresets {
+                Text("Restart the server to use presets.").font(.caption).foregroundStyle(.secondary)
+            } else if let refusal = model.presetRefusal {
+                Label(refusal, systemImage: "xmark").font(.caption).foregroundStyle(.red)
+            }
+        }
+        .disabled(!model.offersPresets)
+    }
+
+    private func save() {
+        guard !trimmed.isEmpty else { return }
+        model.preset(.save, area: area, name: trimmed)
+        name = ""
     }
 }
 

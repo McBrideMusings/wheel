@@ -609,6 +609,12 @@ struct ProtocolTests {
             == #"{"key":"browser.homepage","machine":true,"op":"setting_set","req":3,"value":"about:blank"}"#)
         #expect(try ClientMsg.settingUnset(req: 4, key: "browser.homepage", space: "s1", machine: false).json()
             == #"{"key":"browser.homepage","op":"setting_unset","req":4,"space":"s1"}"#)
+        #expect(try ClientMsg.preset(req: 5, action: .use, area: .chat, name: "Reading").json()
+            == #"{"action":"use","area":"chat","name":"Reading","op":"preset","req":5}"#)
+        guard case let .presets(_, presets) = try ServerMsg.decode(#"{"ev":"presets","req":5,"presets":[{"area":"chat","name":"Reading","current":true}]}"#) else {
+            Issue.record("wrong case"); return
+        }
+        #expect(presets.map(\.id) == ["chat/Reading"] && presets[0].current)
         let text = #"{"ev":"settings","space":"s1","settings":[{"key":"browser.homepage","value":"https://docs.rs","origin":"machine","default":"about:blank","help":"The page.","machine":"https://docs.rs","machine_only":true,"problem":"/p/wheel.toml: bad"}]}"#
         guard case let .settings(req, space, settings) = try ServerMsg.decode(text) else { Issue.record("wrong case"); return }
         #expect(req == nil)
