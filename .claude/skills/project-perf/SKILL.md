@@ -30,6 +30,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | transcript links | `python3 clients/gpui/tools/check.py` (its `chat_links` step; `target/check/links-cost.json`) | `clients/gpui/src/chat_links.rs`, `clients/gpui/src/view/links.rs`, or how the GPUI transcript caches and measures rows |
 | terminal output | `cargo test -p wheeld --release --lib program_status::tests::scan_throughput -- --ignored --nocapture` | `daemon/src/program_status.rs`, or how `daemon/src/pty.rs`'s reader thread handles output |
 | plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, or `clients/gpui/src/view/plugin*.rs` |
+| canvas drag | `cargo test -p wheel-luau --release --test canvas_perf -- --ignored --nocapture` (limit: median under 4 ms per pointer event over 500 rounded rectangles with text; 2.7 ms measured, 8.4 ms before the command list read by position) | `clients/gpui/luau/src/lib.rs` `to_json`, `clients/gpui/luau/src/ui.luau`'s recorder, `clients/gpui/luau/src/canvas.rs` |
 | chat layout | `make chat-lib && swift test --package-path apple/WheelKit --filter aLongTranscriptLaysOutWithinTheLimit` | anything under `chat/`; how WheelKit hands transcript rows to it (`ChatRows.swift`, `AgentChat.rebuildItems`) |
 
 ## chat
