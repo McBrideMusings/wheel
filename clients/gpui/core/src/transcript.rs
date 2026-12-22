@@ -760,7 +760,7 @@ pub fn chat_font_size(value: &str) -> Option<f32> {
 }
 
 /// How the transcript's text is set: `chat.font.size`, `chat.line_height`,
-/// `chat.paragraph_spacing` and `chat.font.family`.
+/// `chat.paragraph_spacing`, `chat.font.family`, `chat.bold.*` and `chat.text.color`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChatType {
     pub size: f32,
@@ -768,11 +768,17 @@ pub struct ChatType {
     pub paragraph_spacing: f64,
     /// The face by the name the Mac loads it under.
     pub family: &'static str,
+    /// The weight of bold, headings and table headers.
+    pub bold_weight: f32,
+    /// Bold in the accent colour rather than the strongest text colour.
+    pub accent_bold: bool,
+    /// Body text as strong as the bold rather than muted.
+    pub strong_text: bool,
 }
 
 impl Default for ChatType {
     fn default() -> Self {
-        ChatType { size: CHAT_FONT_SIZE, line_height: wheel_chat::METRICS.line_height, paragraph_spacing: wheel_chat::METRICS.paragraph_spacing, family: ".SystemUIFont" }
+        ChatType { size: CHAT_FONT_SIZE, line_height: wheel_chat::METRICS.line_height, paragraph_spacing: wheel_chat::METRICS.paragraph_spacing, family: ".SystemUIFont", bold_weight: 700., accent_bold: false, strong_text: false }
     }
 }
 
@@ -792,9 +798,27 @@ impl ChatType {
                 _ => None,
             }
             .map(|v| self.family = v),
+            "chat.bold.weight" => match value {
+                "600" => Some(600.),
+                "700" => Some(700.),
+                _ => None,
+            }
+            .map(|v| self.bold_weight = v),
+            "chat.bold.color" => ["strong", "accent"].contains(&value).then(|| self.accent_bold = value == "accent"),
+            "chat.text.color" => ["muted", "strong"].contains(&value).then(|| self.strong_text = value == "strong"),
             _ => None,
         }
         .is_some()
+    }
+
+    /// The colour of bold, headings and table headers, as `0xRRGGBB`.
+    pub fn bold_colour(&self) -> u32 {
+        if self.accent_bold { crate::racks::ACCENT } else { crate::racks::TEXT_STRONG }
+    }
+
+    /// The colour of a reply's body text, as `0xRRGGBB`.
+    pub fn reply_colour(&self) -> u32 {
+        if self.strong_text { crate::racks::TEXT_STRONG } else { crate::racks::TEXT_REPLY }
     }
 }
 
@@ -829,10 +853,12 @@ mod tests {
     #[test]
     fn chat_type_takes_each_setting_and_refuses_what_wheeld_would() {
         let mut t = super::ChatType::default();
-        for (key, value) in [("chat.font.size", "18"), ("chat.line_height", "1.2"), ("chat.paragraph_spacing", "4"), ("chat.font.family", "serif")] {
+        for (key, value) in [("chat.font.size", "18"), ("chat.line_height", "1.2"), ("chat.paragraph_spacing", "4"), ("chat.font.family", "serif"), ("chat.bold.weight", "600"), ("chat.bold.color", "accent"), ("chat.text.color", "strong")] {
             assert!(t.apply(key, value), "{key}");
         }
-        assert_eq!(t, super::ChatType { size: 18., line_height: 1.2, paragraph_spacing: 4., family: "Charter" });
+        assert_eq!(t, super::ChatType { size: 18., line_height: 1.2, paragraph_spacing: 4., family: "Charter", bold_weight: 600., accent_bold: true, strong_text: true });
+        assert!(!t.apply("chat.bold.weight", "900"));
+        assert!(!t.apply("chat.bold.color", "red"));
         assert!(!t.apply("chat.line_height", "3"));
         assert!(!t.apply("chat.font.family", "papyrus"));
         assert!(!t.apply("chat.density", "compact"));

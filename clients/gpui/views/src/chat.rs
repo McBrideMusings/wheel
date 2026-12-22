@@ -138,7 +138,7 @@ impl Texts<'_> {
         let block = self.next;
         self.next += 1;
         let selected = self.selection.and_then(|s| s.slice(self.row, block, text.len()));
-        let mut highlights = highlight_runs(text, runs, selected, base);
+        let mut highlights = highlight_runs(text, runs, selected, base, self.look);
         if let Some((_, lit)) = self.hover.as_ref().filter(|(b, _)| *b == block) {
             for (r, style) in &mut highlights {
                 if r.start >= lit.start && r.end <= lit.end {
@@ -228,7 +228,7 @@ fn code_boxes(layout: &TextLayout, text: &str, ranges: &[Range<usize>], size: gp
 
 /// GPUI highlight runs for `text`: the marks' styles, with the selection's background laid over
 /// `selected`. Ranges come out sorted and disjoint, as `StyledText` needs.
-pub fn highlight_runs(text: &str, runs: &[Run], selected: Option<Range<usize>>, base: u32) -> Vec<(Range<usize>, HighlightStyle)> {
+pub fn highlight_runs(text: &str, runs: &[Run], selected: Option<Range<usize>>, base: u32, look: ChatType) -> Vec<(Range<usize>, HighlightStyle)> {
     let mut all: Vec<Run> = runs.to_vec();
     if let Some(sel) = selected {
         let (mut a, mut b) = (sel.start, sel.end);
@@ -240,15 +240,15 @@ pub fn highlight_runs(text: &str, runs: &[Run], selected: Option<Range<usize>>, 
         }
         all.push(Run { range: a..b, mark: Mark { selected: true, ..Mark::default() } });
     }
-    markdown::flatten(&all).into_iter().map(|r| (r.range, style_of(&r.mark, base))).collect()
+    markdown::flatten(&all).into_iter().map(|r| (r.range, style_of(&r.mark, base, look))).collect()
 }
 
-fn style_of(mark: &Mark, base: u32) -> HighlightStyle {
+fn style_of(mark: &Mark, base: u32, look: ChatType) -> HighlightStyle {
     let mut style = HighlightStyle { color: Some(rgb(mark.color.unwrap_or(base)).into()), ..HighlightStyle::default() };
     if mark.bold {
-        style.font_weight = Some(FontWeight::BOLD);
+        style.font_weight = Some(FontWeight(look.bold_weight));
         if mark.color.is_none() {
-            style.color = Some(rgb(racks::TEXT_STRONG).into());
+            style.color = Some(rgb(look.bold_colour()).into());
         }
     }
     if mark.italic {
@@ -361,7 +361,7 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
                 2 => 1.125,
                 _ => 1.,
             };
-            div().font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_STRONG)).text_size(rems(METRICS.size as f32 / 16. * scale)).child(texts.inline("heading", t, racks::TEXT_STRONG))
+            div().font_weight(FontWeight(texts.look.bold_weight)).text_color(rgb(texts.look.bold_colour())).text_size(rems(METRICS.size as f32 / 16. * scale)).child(texts.inline("heading", t, texts.look.bold_colour()))
         }
         Block::List(items) => {
             let size = texts.look.size;
@@ -429,8 +429,8 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
                         .border_color(rgb(TABLE_RULE))
                         .when(k + 1 < columns, |c| c.border_r_1())
                         .when(n > 0, |c| c.border_t_1())
-                        .when(n == 0, |c| c.font_weight(FontWeight::BOLD));
-                    let colour = if n == 0 { racks::TEXT_STRONG } else { texts.body };
+                        .when(n == 0, |c| c.font_weight(FontWeight(texts.look.bold_weight)));
+                    let colour = if n == 0 { texts.look.bold_colour() } else { texts.body };
                     let cell = cell.text_color(rgb(colour));
                     table = table.child(match r.get(k) {
                         Some(t) => cell.child(texts.inline("table", t, colour)),
@@ -546,9 +546,9 @@ mod tests {
 
     #[test]
     fn bold_is_strong_unless_the_run_has_its_own_colour() {
-        let bold = |mark: Mark| style_of(&mark, racks::TEXT_REPLY);
+        let bold = |mark: Mark| style_of(&mark, racks::TEXT_REPLY, ChatType::default());
         let plain = bold(Mark { bold: true, ..Mark::default() });
-        assert_eq!((plain.color, plain.font_weight), (Some(rgb(racks::TEXT_STRONG).into()), Some(FontWeight::BOLD)));
+        assert_eq!((plain.color, plain.font_weight), (Some(rgb(racks::TEXT_STRONG).into()), Some(FontWeight(700.))));
         assert_eq!(bold(Mark { bold: true, color: Some(0xff0000), ..Mark::default() }).color, Some(rgb(0xff0000).into()));
         assert_eq!(bold(Mark { bold: true, link: Some("https://a.b".into()), ..Mark::default() }).color, Some(rgb(LINK).into()));
         assert_eq!(bold(Mark::default()).color, Some(rgb(racks::TEXT_REPLY).into()));

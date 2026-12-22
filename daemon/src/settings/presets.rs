@@ -8,11 +8,14 @@ use wheel_proto::{PresetAction, PresetArea, PresetInfo};
 use super::*;
 
 /// The chat's text and look keys; `code.*` goes with them.
-const CHAT: [&str; 11] = [
+const CHAT: [&str; 14] = [
     "chat.font.family",
     "chat.font.size",
     "chat.line_height",
     "chat.paragraph_spacing",
+    "chat.bold.weight",
+    "chat.bold.color",
+    "chat.text.color",
     "chat.max_width",
     "chat.message.style",
     "chat.message.align",

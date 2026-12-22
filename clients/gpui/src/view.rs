@@ -966,7 +966,7 @@ impl Client {
                                     key if chat_lines::is_layout_key(key) => {
                                         self.chat_layouts.entry(space.clone()).or_default().insert(key.to_owned(), s.value.clone());
                                     }
-                                    "chat.font.size" | "chat.font.family" | "chat.line_height" | "chat.paragraph_spacing" => {
+                                    "chat.font.size" | "chat.font.family" | "chat.line_height" | "chat.paragraph_spacing" | "chat.bold.weight" | "chat.bold.color" | "chat.text.color" => {
                                         self.chat_types.entry(space.clone()).or_default().apply(&s.key, &s.value);
                                     }
                                     key => {
@@ -3923,7 +3923,7 @@ impl Client {
         let kept = (live && !self.texts_kept(agent, ix)).then(Vec::new);
         let dir = self.agent_place(agent).map(|p| p.2).unwrap_or_default();
         let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
-        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir, open_link: Self::link_opener(cx), body: crate::racks::TEXT_REPLY, look: self.chat_type(&key), symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir, open_link: Self::link_opener(cx), body: self.chat_type(&key).reply_colour(), look: self.chat_type(&key), symbols: &self.symbols, raster: crate::appkit::images::symbol };
         // What the shared chat library laid this row out into: on its own, the first row of a
         // work line, and/or the last of a turn that ends with an edits card. A row folded into an
         // earlier line draws nothing.

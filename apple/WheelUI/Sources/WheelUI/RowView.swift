@@ -505,7 +505,7 @@ struct AgentText: View {
             // a row that grows chunk by chunk.
             StructuredText(markdown: shown, syntaxExtensions: rich.syntax)
                 .font(look.body)
-                .foregroundStyle(Racks.Tone.textReply.color)
+                .foregroundStyle(look.textShade)
                 .chatMarkdownStyle(look, agent: chat.name, settled: settled)
                 .textual.imageAttachmentLoader(
                     ChatImageLoader(agent: chat.name, row: id, maxHeight: look.imageMaxHeight, resolver: links))
@@ -602,6 +602,13 @@ private struct TimeStamp: Identifiable {
     var id: String { iso }
 }
 
+extension ChatAppearance {
+    /// `chat.bold.weight`.
+    var boldFontWeight: Font.Weight { boldWeight >= 700 ? .bold : .semibold }
+    var boldShade: Color { boldColor == .accent ? Racks.Tone.accent.color : Racks.Tone.textStrong.color }
+    var textShade: Color { textColor == .strong ? Racks.Tone.textStrong.color : Racks.Tone.textReply.color }
+}
+
 extension View {
     /// The block styles a reply's Markdown draws with: paragraphs, headings, inline code and links,
     /// list bullets and spacing, quotes and code blocks as the `chat.*` settings in `look` give them.
@@ -611,12 +618,12 @@ extension View {
         textual.paragraphStyle(ChatParagraphStyle(
             lineSpacing: look.lineSpacing(for: look.size) / look.size,
             spacing: look.blockGap(look.paragraphSpacing)))
-            .textual.headingStyle(ChatHeadingStyle(spacing: look.paragraphSpacing, lead: look.lineSpacing(for: look.size)))
+            .textual.headingStyle(ChatHeadingStyle(look: look))
             .textual.inlineStyle(.chat(look))
             .textual.unorderedListMarker(ChatListMarker(bullet: look.listBullet))
             .textual.listItemSpacing(.fontScaled(top: look.blockGap(look.listSpacing) / look.size))
             .textual.blockQuoteStyle(ChatBlockQuoteStyle(style: look.quoteStyle))
-            .textual.tableCellStyle(ChatTableCellStyle())
+            .textual.tableCellStyle(ChatTableCellStyle(look: look))
             .textual.codeBlockStyle(ChatCodeBlockStyle(look: look, agent: agent, settled: settled))
             .textual.highlighterTheme(look.codeTheme.highlighter)
             .textual.overflowMode(look.codeWrap == .wrap ? .wrap : .scroll)
@@ -625,13 +632,15 @@ extension View {
 
 /// Textual's default cell with a bold, strong-coloured header row. Its own body, since the default's weight sits inside any wrapper's.
 struct ChatTableCellStyle: StructuredText.TableCellStyle {
+    let look: ChatAppearance
+
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
         let cell = configuration.label
-            .fontWeight(configuration.row == 0 ? .bold : .regular)
+            .fontWeight(configuration.row == 0 ? look.boldFontWeight : .regular)
             .textual.lineSpacing(.fontScaled(0.471))
             .textual.padding(.fontScaled(0.588))
         if configuration.row == 0 {
-            cell.foregroundStyle(Racks.Tone.textStrong.color)
+            cell.foregroundStyle(look.boldShade)
         } else {
             cell
         }
@@ -641,18 +650,19 @@ struct ChatTableCellStyle: StructuredText.TableCellStyle {
 /// Headings one step above body at most: in a narrow card a 30pt `#` pushes the reply off screen.
 struct ChatHeadingStyle: StructuredText.HeadingStyle {
     private static let fontScales: [CGFloat] = [1.25, 1.125, 1, 1, 1, 1]
+    let look: ChatAppearance
     /// The paragraph spacing, in points; a heading sits 1.5 paragraphs below the block above it.
-    let spacing: Double
+    private var spacing: Double { look.paragraphSpacing }
     /// The body's line spacing, which a stylesheet's line boxes put half above and half below the
     /// heading and the block above it.
-    let lead: Double
+    private var lead: Double { look.lineSpacing(for: look.size) }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .textual.fontScale(Self.fontScales[min(configuration.headingLevel, 6) - 1])
             .textual.blockSpacing(StructuredText.BlockSpacing(top: spacing * 1.5 + lead, bottom: spacing * 0.5))
-            .fontWeight(.bold)
-            .foregroundStyle(Racks.Tone.textStrong.color)
+            .fontWeight(look.boldFontWeight)
+            .foregroundStyle(look.boldShade)
     }
 }
 
@@ -679,7 +689,7 @@ extension InlineStyle {
         let style = look.inlineCode == .tint
             ? InlineStyle().code(font, scale, .backgroundColor(Color.primary.opacity(0.07)))
             : InlineStyle().code(font, scale)
-        return style.strong(.fontWeight(.bold), .foregroundColor(Racks.Tone.textStrong.color)).linked(look)
+        return style.strong(.fontWeight(look.boldFontWeight), .foregroundColor(look.boldShade)).linked(look)
     }
 }
 

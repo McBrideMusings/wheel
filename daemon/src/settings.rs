@@ -534,7 +534,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 88] = [
+const KEYS: [Key; 91] = [
     Key {
         id: TAILNET_ENABLED,
         accepts: Accepts::Bool,
@@ -804,6 +804,24 @@ const KEYS: [Key; 88] = [
         accepts: Accepts::Int(0, 24),
         default: "14",
         help: "The space between paragraphs and blocks of a reply, in points, 0 to 24.",
+    },
+    Key {
+        id: "chat.bold.weight",
+        accepts: Accepts::Choice(&["600", "700"]),
+        default: "700",
+        help: "How heavy bold text, headings and table headers are: 600 is semibold, 700 is bold.",
+    },
+    Key {
+        id: "chat.bold.color",
+        accepts: Accepts::Choice(&["strong", "accent"]),
+        default: "strong",
+        help: "The colour of bold text, headings and table headers: the strongest text colour, or the accent colour.",
+    },
+    Key {
+        id: "chat.text.color",
+        accepts: Accepts::Choice(&["muted", "strong"]),
+        default: "muted",
+        help: "The colour of a reply's body text: muted so that bold stands out, or as strong as the bold.",
     },
     Key {
         id: "chat.max_width",

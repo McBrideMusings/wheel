@@ -26,6 +26,12 @@ public struct ChatAppearance: Sendable, Equatable {
     public var lineHeight = ChatAppearance.metrics.lineHeight
     /// Points between the paragraphs and blocks of a reply.
     public var paragraphSpacing = ChatAppearance.metrics.paragraphSpacing
+    /// The weight of bold, headings and table headers: 600 or 700.
+    public var boldWeight = 700
+    public enum BoldColor: String, Sendable, CaseIterable { case strong, accent }
+    public enum TextColor: String, Sendable, CaseIterable { case muted, strong }
+    public var boldColor: BoldColor = .strong
+    public var textColor: TextColor = .muted
     /// The widest a reply and a message may be, in points; nil is the whole pane.
     public var maxWidth: Double?
     public var density: Density = .comfortable
@@ -76,6 +82,9 @@ public struct ChatAppearance: Sendable, Equatable {
         if let v = value("chat.font.size").flatMap(Double.init) { size = v }
         if let v = value("chat.line_height").flatMap(Double.init) { lineHeight = v }
         if let v = value("chat.paragraph_spacing").flatMap(Double.init) { paragraphSpacing = v }
+        if let v = value("chat.bold.weight").flatMap(Int.init) { boldWeight = v }
+        if let v = value("chat.bold.color").flatMap(BoldColor.init(rawValue:)) { boldColor = v }
+        if let v = value("chat.text.color").flatMap(TextColor.init(rawValue:)) { textColor = v }
         maxWidth = value("chat.max_width").flatMap(Double.init)
         if let v = value("chat.density").flatMap(Density.init(rawValue:)) { density = v }
         if let v = value("chat.message.style").flatMap(MessageStyle.init(rawValue:)) { messageStyle = v }

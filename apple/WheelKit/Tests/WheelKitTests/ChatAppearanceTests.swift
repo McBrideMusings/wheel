@@ -36,6 +36,15 @@ import Testing
         #expect(ChatAppearance(settings: []) == .standard)
     }
 
+    @Test func readsTheBoldAndTextKeys() {
+        func set(_ key: String, _ value: String) -> SettingInfo {
+            SettingInfo(key: key, value: value, origin: .machine, default: "", help: "")
+        }
+        let look = ChatAppearance(settings: [set("chat.bold.weight", "600"), set("chat.bold.color", "accent"), set("chat.text.color", "strong")])
+        #expect(look.boldWeight == 600 && look.boldColor == .accent && look.textColor == .strong)
+        #expect(ChatAppearance.standard.boldWeight == 700)
+    }
+
     @Test func readsTheQuoteAndCodeKeys() {
         func set(_ key: String, _ value: String) -> SettingInfo {
             SettingInfo(key: key, value: value, origin: .machine, default: "", help: "")

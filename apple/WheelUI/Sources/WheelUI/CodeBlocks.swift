@@ -167,7 +167,7 @@ private struct AlertBox: View {
                 .foregroundStyle(kind.tone.color)
             StructuredText(markdown: drawn)
                 .font(look.body)
-                .foregroundStyle(Racks.Tone.textReply.color)
+                .foregroundStyle(look.textShade)
                 .chatMarkdownStyle(look, agent: agent, settled: settled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
