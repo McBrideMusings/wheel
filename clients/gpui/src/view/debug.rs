@@ -361,6 +361,15 @@ impl Client {
                 if path == "/pane/close" { self.ask_close_pane(&pane) } else { self.focus_pane(&pane) }
                 None
             }
+            // What the menu bar's Stop Server and Start Server do.
+            "/server" => {
+                match q("action").as_deref() {
+                    Some("stop") => super::server::stop(self.spaces.len()),
+                    Some("start") => super::server::start(),
+                    _ => return refuse(BAD, "action=stop|start"),
+                }
+                None
+            }
             "/settings" => {
                 match q("action").as_deref() {
                     Some("open") => self.open_settings(),
