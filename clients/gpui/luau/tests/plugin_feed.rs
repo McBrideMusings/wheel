@@ -191,3 +191,37 @@ fn a_read_with_no_params_takes_an_update_for_empty_params() {
     assert!(wheel_luau::same_params(&Json::Null, &json!({})));
     assert!(!wheel_luau::same_params(&Json::Null, &json!({"a": 1})));
 }
+
+#[test]
+fn a_tab_that_draws_in_place_of_another_keeps_reading_its_feed() {
+    // The new tab's computations run only when the tree is drawn: the feeds they read must still be listed.
+    let script = r#"
+local function page(tab, data)
+    local feed = ui.computed(function() return { v = data.feed("x.y", {}) } end)
+    return ui.Text{ text = ui.computed(function() return tab .. " " .. tostring(feed:get().v) end) }
+end
+return {
+    init = function(p) return p or { tab = ui.state("a") } end,
+    update = function(s) s.tab:set("b") end,
+    view = function(s, data)
+        local open = ui.computed(function() return { s.tab:get() } end)
+        return ui.Column{
+            ui.Button{ child = ui.Text("B"), action = { type = "b" } },
+            ui.each(open, tostring, function(_, tab) return page(tab, data) end),
+        }
+    end,
+}
+"#;
+    let mut calls = Calls::default();
+    let mut pane = PluginPane::new();
+    pane.load(script, HashMap::new(), "t.luau");
+    calls.drain(&mut pane);
+    let button = buttons(&pane)[0].clone();
+    pane.press(&button);
+    calls.drain(&mut pane);
+    assert_eq!(pane.error(), None);
+    assert_eq!(names(&pane), ["x.y"]);
+    assert_eq!(calls.unsub, Vec::<String>::new());
+    pane.feed_update("x.y", &json!({}), Some(&json!(1)), None, false);
+    assert!(texts(&pane).contains(&"b 1".to_string()), "{:?}", texts(&pane));
+}

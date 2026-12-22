@@ -453,7 +453,7 @@ function internals.unmount()
 end
 
 -- Bumps the source `bump` names (`feed:<key>`, `size:<key>`), if any, then runs every stale effect. Returns whether one
--- wrote a new value or child list, and the feeds the mounted view reads now.
+-- wrote a new value or child list.
 function internals.flush(bump)
     if bump ~= nil and sources[bump] then
         local r = sources[bump]
@@ -475,7 +475,12 @@ function internals.flush(bump)
     end
     local wroteAny = dirty
     dirty = false
-    return wroteAny, liveFeeds()
+    return wroteAny
+end
+
+-- The feeds the mounted view reads. Asked after `tree`: a new subtree's computations first run there, and read theirs.
+function internals.feeds()
+    return liveFeeds()
 end
 
 -- The mounted view's tree as it draws now.
