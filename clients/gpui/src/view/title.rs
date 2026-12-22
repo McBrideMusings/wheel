@@ -206,6 +206,41 @@ impl Client {
         let more = header::Badge::any(buttons.iter().filter(|b| b.mode != self.win.mode && !pinned.contains(&b.mode)).map(|b| &b.badge));
         header::row(self.win.viewport.0, &header::Shown { session, host, host_icon, tabs, pins, active, more, sidebar: self.sidebar_shown(), waiting: wheel_gpui_core::agent_list::waiting(&crate::directory::agents()) })
     }
+    /// Full screen has no macOS lights (its title bar stays hidden so it never covers the grid's top
+    /// edge), so the window's lights are drawn in a pill where the windowed ones sit: red closes the
+    /// window, green leaves full screen, and the middle one stays grey since a full-screen window
+    /// cannot minimize. As on macOS, the pointer over any of them shows the glyphs of both live ones.
+    pub(super) fn full_screen_lights(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if !self.win.fullscreen || self.is_little() {
+            return None;
+        }
+        const GLYPH: u32 = 0x1f1f1f;
+        let light = |id: &'static str, x: f32, color: u32, tip: &'static str, glyph: Option<&str>| {
+            let mark = glyph.and_then(|name| self.symbol(name, 8., GLYPH)).map(|g| {
+                div().absolute().inset_0().flex().items_center().justify_center().invisible().group_hover("fs-lights", |s| s.visible()).child(g)
+            });
+            div().id(id).absolute().left(px(x)).top(px(7.)).w(px(14.)).h(px(14.)).rounded_full().bg(rgb(color)).tooltip(crate::tooltip::tip(tip)).children(mark)
+        };
+        let close = light("fs-close", 8., 0xff5f57, "Close window", Some("xmark"))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.request_close_window();
+                cx.stop_propagation();
+                cx.notify();
+            }));
+        let minimize = light("fs-minimize", 28., 0x4d4d52, "Full screen cannot minimize", None);
+        let zoom = light("fs-exit", 48., 0x28c840, "Exit full screen", Some("arrow.down.right.and.arrow.up.left"))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, window, cx| {
+                window.toggle_fullscreen();
+                cx.stop_propagation();
+            }));
+        let pill = div().id("fs-lights").group("fs-lights").absolute().left(px(header::LIGHTS_X - 8.)).top(px(header::LIGHTS_Y - 7.)).w(px(70.)).h(px(28.)).rounded_full().bg(rgb(racks::TITLEBAR_HOST_PILL))
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(close).child(minimize).child(zoom);
+        Some(div().absolute().left_0().top_0().w(px(header::LIGHTS_W)).h(px(header::HEIGHT)).child(pill))
+    }
+
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
         self.title_row().chips
