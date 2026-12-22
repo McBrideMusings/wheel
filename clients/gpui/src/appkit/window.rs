@@ -62,33 +62,141 @@ fn later(view: Retained<NSView>, f: impl FnOnce(&NSView, &NSWindow, MainThreadMa
     });
 }
 
-/// In full screen macOS puts its title bar in a separate opaque 32 pt window over the top of the
-/// content, lays nothing out around it (the layout rect stays the whole window) and re-shows it
-/// on its own reveals, which covers the title row and the grid's top controls. The client draws
-/// the lights itself in full screen (`title::full_screen_lights`), so after each window update
-/// that bar is made invisible and click-through.
-pub fn watch_full_screen_title_bar() {
-    let queue = objc2_foundation::NSOperationQueue::mainQueue();
-    let block = block2::RcBlock::new(|_: std::ptr::NonNull<objc2_foundation::NSNotification>| {
+/// The lights are AppKit's own in every state. The window carries one empty compact toolbar for
+/// its whole life, so AppKit lays the lights out the same way before, during and after full
+/// screen, and the theme frame's `customTitlebarHeight` (undocumented) makes the title bar the
+/// title row's height. In full screen the title bar is a window of its own over the content: its
+/// background draws nothing, its lights stay revealed and it lets the pointer through except over
+/// the lights.
+pub fn watch_lights() {
+    pin_lights_revealed();
+    use objc2_foundation::{NSNotificationCenter, NSOperationQueue};
+    let queue = NSOperationQueue::mainQueue();
+    let center = NSNotificationCenter::defaultCenter();
+    let on_update = block2::RcBlock::new(|_: std::ptr::NonNull<objc2_foundation::NSNotification>| {
         // SAFETY: the main queue runs on the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
-        for bar in NSApplication::sharedApplication(mtm).windows().iter() {
-            let is_bar = bar.frame().size.height < 100. && bar.class().name().to_str().is_ok_and(|n| n.contains("FullScreenWindow"));
-            if is_bar && (bar.alphaValue() > 0. || !bar.ignoresMouseEvents()) {
-                bar.setAlphaValue(0.);
-                bar.setIgnoresMouseEvents(true);
+        for window in NSApplication::sharedApplication(mtm).windows().iter() {
+            if window.class().name().to_str().is_ok_and(|n| n.contains("FullScreenWindow")) {
+                later_on(&window, tuck_bar);
+            } else if is_gpui_window(&window) && window.frame().size.height > 100. && window.standardWindowButton(objc2_app_kit::NSWindowButton::CloseButton).is_some() {
+                later_on(&window, place_lights);
             }
         }
     });
-    // The bar's own reveal on a pointer move raises no window update, so the app's update after
-    // each event hides it too.
-    // SAFETY: both are AppKit's notification-name constants.
-    let names = unsafe { [objc2_app_kit::NSWindowDidUpdateNotification, objc2_app_kit::NSApplicationDidUpdateNotification] };
-    for name in names {
-        // SAFETY: the block only reads and sets the app's windows, from the main queue it is given.
-        let observer = unsafe { objc2_foundation::NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(name), None, Some(&queue), &block) };
-        // The observer lives as long as the app.
-        std::mem::forget(observer);
+    // SAFETY: AppKit's notification-name constants; the block only touches windows, on the main queue.
+    unsafe {
+        for name in [objc2_app_kit::NSWindowDidUpdateNotification, objc2_app_kit::NSApplicationDidUpdateNotification] {
+            std::mem::forget(center.addObserverForName_object_queue_usingBlock(Some(name), None, Some(&queue), &on_update));
+        }
+    }
+}
+
+/// Only GPUI's own windows hold a title row: AppKit's colour panel has a close button too.
+fn is_gpui_window(window: &NSWindow) -> bool {
+    use objc2::runtime::{AnyClass, NSObjectProtocol as _};
+    AnyClass::get(c"GPUIWindow").is_some_and(|class| window.isKindOfClass(class))
+}
+
+/// Run `f` on `window` from the main queue after the caller returns: changing a window calls
+/// GPUI's resize callback, which borrows the app the caller may already hold.
+fn later_on(window: &NSWindow, f: impl FnOnce(&NSWindow) + Send + 'static) {
+    let mtm = window.mtm();
+    let bound = MainThreadBound::new(objc2::Message::retain(window), mtm);
+    DispatchQueue::main().exec_async(move || {
+        // SAFETY: the main queue runs on the main thread.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        f(bound.get(mtm));
+    });
+}
+
+/// The window's empty compact toolbar and the title row's height on the theme frame, each set only
+/// when it differs, and the title bar's background cleared.
+fn place_lights(window: &NSWindow) {
+    use objc2_app_kit::{NSToolbar, NSToolbarDisplayMode, NSWindowToolbarStyle};
+    use objc2::runtime::NSObjectProtocol as _;
+    use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding as _, NSString};
+    if window.toolbar().is_none() {
+        let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(window.mtm()), &NSString::from_str(TITLE_ROW));
+        toolbar.setDisplayMode(NSToolbarDisplayMode::IconOnly);
+        toolbar.setAllowsUserCustomization(false);
+        window.setToolbarStyle(NSWindowToolbarStyle::UnifiedCompact);
+        window.setToolbar(Some(&toolbar));
+    }
+    // SAFETY: `superview` of the content view is AppKit's theme frame.
+    let Some(frame) = window.contentView().and_then(|v| unsafe { v.superview() }) else { return };
+    let key_h = NSString::from_str("customTitlebarHeight");
+    let height = wheel_gpui_core::header::HEIGHT as f64;
+    clear_bar(&frame);
+    // An unknown key raises, so a macOS without this private one keeps its own title bar height.
+    if !frame.respondsToSelector(objc2::sel!(setCustomTitlebarHeight:)) {
+        return;
+    }
+    // SAFETY: `customTitlebarHeight` is a number key of the theme frame (measured on macOS 27.2.1).
+    unsafe {
+        if frame.valueForKey(&key_h).and_then(|v| v.downcast::<NSNumber>().ok()).is_none_or(|n| n.doubleValue() != height) {
+            frame.setValue_forKey(Some(&NSNumber::new_f64(height)), &key_h);
+        }
+    }
+}
+
+/// AppKit fades the lights out of a full-screen title bar by the theme frame's reveal amount
+/// (`-[NSThemeFrame setButtonRevealAmount:]`, undocumented, read on macOS 27.2.1): 0 at the start
+/// of the enter animation and again on each frame of the reveal animation after it. A window with
+/// the title row's toolbar always gets 1, so its lights never fade and nothing brings them back.
+fn pin_lights_revealed() {
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    type Set = unsafe extern "C-unwind" fn(&AnyObject, Sel, f64);
+    static ORIGINAL: std::sync::OnceLock<Set> = std::sync::OnceLock::new();
+    unsafe extern "C-unwind" fn set(this: &AnyObject, cmd: Sel, amount: f64) {
+        // SAFETY: the receiver is a theme frame, an NSView.
+        let view = unsafe { &*(this as *const AnyObject).cast::<NSView>() };
+        let ours = view.window().and_then(|w| w.toolbar()).is_some_and(|t| t.identifier().to_string() == TITLE_ROW);
+        if let Some(original) = ORIGINAL.get() {
+            // SAFETY: AppKit's own implementation, called with its own receiver and selector.
+            unsafe { original(this, cmd, if ours { 1. } else { amount }) }
+        }
+    }
+    let Some(method) = AnyClass::get(c"NSThemeFrame").and_then(|c| c.instance_method(objc2::sel!(setButtonRevealAmount:))) else { return };
+    // SAFETY: the method takes one double and returns nothing, as `Set` says; the replacement has
+    // the same signature and calls the implementation it replaces.
+    unsafe {
+        if ORIGINAL.set(std::mem::transmute::<Imp, Set>(method.implementation())).is_ok() {
+            method.set_implementation(std::mem::transmute::<Set, Imp>(set));
+        }
+    }
+}
+
+/// The toolbar identifier that marks a window whose lights sit in the title row.
+const TITLE_ROW: &str = "wheel.titleRow";
+
+/// Make the title bar's background views under `view` draw nothing. They move with the title bar
+/// into its full-screen window, and AppKit shows and hides them but leaves their alpha alone.
+fn clear_bar(view: &NSView) {
+    let name = view.class().name().to_string_lossy();
+    if (name.contains("TitlebarBackground") || name.contains("TitlebarDecoration")) && view.alphaValue() != 0. {
+        view.setAlphaValue(0.);
+    }
+    for child in view.subviews().iter() {
+        clear_bar(&child);
+    }
+}
+
+/// The full-screen title bar window: no background, and the pointer goes through it except over
+/// the lights.
+fn tuck_bar(bar: &NSWindow) {
+    if bar.frame().size.height >= 100. {
+        return;
+    }
+    // SAFETY: `superview` of the content view is the bar window's frame view.
+    if let Some(frame) = bar.contentView().and_then(|v| unsafe { v.superview() }) {
+        clear_bar(&frame);
+    }
+    let at = objc2_app_kit::NSEvent::mouseLocation();
+    let f = bar.frame();
+    let over_lights = at.x >= f.origin.x && at.x <= f.origin.x + wheel_gpui_core::header::LIGHTS_W as f64 && at.y >= f.origin.y && at.y <= f.origin.y + f.size.height;
+    if bar.ignoresMouseEvents() == over_lights {
+        bar.setIgnoresMouseEvents(!over_lights);
     }
 }
 

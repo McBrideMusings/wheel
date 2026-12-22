@@ -230,7 +230,7 @@ pub fn create_window(
     }
     // A window edge being dragged holds every window's terminal resizes until it is let go.
     if !cx.has_global::<appkit::live_resize::LiveResize>() {
-        appkit::window::watch_full_screen_title_bar();
+        appkit::window::watch_lights();
         appkit::live_resize::watch(cx);
         // The terminal's own face, JetBrains Mono, as Ghostty bundles it.
         if let Err(e) = cx.text_system().add_fonts(view::terminal::fonts()) {
@@ -246,7 +246,7 @@ pub fn create_window(
             focus: !hidden,
             show: !hidden,
             // The title row draws under a transparent title bar with the lights inside it (ADR-0061).
-            titlebar: Some(gpui::TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(point(px(wheel_gpui_core::header::LIGHTS_X), px(wheel_gpui_core::header::LIGHTS_Y))) }),
+            titlebar: Some(gpui::TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: None }),
             ..Default::default()
         },
         |_, cx| new_client(cx, window_id, connection_out, endpoint, prefer_session, prefer_space, hidden, |client| client.win.little = little),

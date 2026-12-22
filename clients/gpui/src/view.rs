@@ -210,7 +210,7 @@ pub struct WindowState {
     pub sidebar_width: f32,
     /// The sidebar's filter, while its field is open.
     pub sidebar_filter: Option<sidebar::SidebarFilter>,
-    /// The window is full screen (read each frame): the traffic lights are hidden.
+    /// The window is full screen (read each frame).
     pub fullscreen: bool,
     /// What the body draws: one of `header::MODES`' ids (`WindowMode`).
     pub mode: String,
@@ -3774,10 +3774,6 @@ stages.mark("chrome");
         // An image first drawn this frame was queued after this frame asked wheeld: ask now.
         if self.images.unasked() {
             self.ask_images(cx);
-        }
-        // Over the sidebar and the grid, which cover the corner the lights sit in.
-        if !little {
-            root = root.children(self.full_screen_lights(cx));
         }
         // Painted last, so a frame's time runs to the end of its paint.
         stages.mark("overlays");

@@ -71,9 +71,31 @@ pub fn for_harness(harness: &str) -> Option<&'static Glyph> {
     GLYPHS.iter().find(|g| g.id == harness)
 }
 
-/// The tile of one of Wheel's own pane kinds (`terminal`, `browser`).
-pub fn own(id: &str) -> &'static Glyph {
-    GLYPHS.iter().find(|g| g.id == id).expect("the catalogue has Wheel's own tiles")
+/// The tile of one of Wheel's own pane kinds (`terminal`, `browser`). Call it from a `const` item,
+/// so a kind with no tile fails the build instead of the draw.
+pub const fn own(id: &str) -> &'static Glyph {
+    let mut i = 0;
+    while i < GLYPHS.len() {
+        if same(GLYPHS[i].id.as_bytes(), id.as_bytes()) {
+            return &GLYPHS[i];
+        }
+        i += 1;
+    }
+    panic!("the catalogue has no tile of that id")
+}
+
+const fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// The entry whose key is `candidate`, or ends it after a `/`, comparing ASCII letters without
