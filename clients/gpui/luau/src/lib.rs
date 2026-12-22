@@ -289,7 +289,7 @@ pub struct PaneRuntime {
     /// The key at which each `ui.state` and `ui.computed` holds its record, which
     /// [`Self::to_json`] reads a value from.
     record: Table,
-    /// The `ui` prelude's own functions: `begin`, `finish`, `unmount`, `flush`, `tree` and `feed`.
+    /// The `ui` prelude's own functions: `begin`, `finish`, `unmount`, `flush`, `tree`, `feeds` and `feed`.
     internals: Table,
     /// Whether the last `view` bound a state, computed or each: it ran once, and `flush` runs what
     /// changes.
@@ -413,17 +413,21 @@ impl PaneRuntime {
             Some(source) => Value::String(self.lua.create_string(source).map_err(|e| Failure::Runtime(message(&e)))?),
             None => Value::Nil,
         };
-        let (wrote, live): (bool, Value) = self.call_as(&flush, MultiValue::from_vec(vec![bump]))?;
+        let wrote: bool = self.call_as(&flush, MultiValue::from_vec(vec![bump]))?;
+        let drawn = if wrote {
+            let tree = self.internal("tree")?;
+            let result = self.call(&tree, MultiValue::new())?;
+            Some(self.node(&result, "flush")?)
+        } else {
+            None
+        };
+        let feeds = self.internal("feeds")?;
+        let live: Value = self.call_as(&feeds, MultiValue::new())?;
         self.feeds = match self.to_json(&live) {
             Ok(Json::Array(keys)) => keys.into_iter().filter_map(|k| k.as_str().map(str::to_owned)).collect(),
             _ => Vec::new(),
         };
-        if !wrote {
-            return Ok(None);
-        }
-        let tree = self.internal("tree")?;
-        let result = self.call(&tree, MultiValue::new())?;
-        self.node(&result, "flush").map(Some)
+        Ok(drawn)
     }
 
     /// Whether the last `view` bound a state, computed or each.
