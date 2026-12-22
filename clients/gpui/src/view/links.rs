@@ -349,6 +349,12 @@ impl Client {
     }
 
     pub(super) fn open_link(&mut self, agent: &str, address: &str, keys: Held, cx: &mut Context<Self>) {
+        // A task box or a lettered option fills the composer; nothing is sent.
+        if let Some(line) = wheel_chat::marks::mark_line(address.to_owned()) {
+            let draft = self.drafts.get(agent).cloned().unwrap_or_default();
+            self.set_draft(agent, wheel_chat::marks::toggle_mark(draft, line));
+            return;
+        }
         let Some(target) = Target::from_address(address) else {
             self.log_local(format!("link from {agent}: {address} is no link"));
             return;

@@ -711,8 +711,8 @@ pub struct Client {
 
 pub use wheel_plugin_view::{Control, recorded};
 
-/// Reply blocks by (agent, row id), with the text, link generation and streaming they were made with.
-type Parsed = RefCell<HashMap<(String, usize), (String, (u64, u64), bool, Rc<Vec<Block>>)>>;
+/// Reply blocks by (agent, row id), with the text, link generation, streaming and composer ticks they were made with.
+type Parsed = RefCell<HashMap<(String, usize), (String, (u64, u64), bool, Rc<Vec<Block>>, String)>>;
 /// Syntax colours by (language, code); none for a language `syntect` does not know.
 pub use wheel_views::chat::{Drawn, Highlights, Pos, Selection};
 
@@ -3928,9 +3928,13 @@ impl Client {
                     let generation = self.links.generation_in(&texts.dir);
                     // The last row of a busy agent is still streaming.
                     let streaming = live && t.busy() && ix + 1 == t.rows.len();
-                    let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), (u64::MAX, u64::MAX), false, Rc::new(vec![])));
-                    if entry.0 != *x || entry.1 != generation || entry.2 != streaming {
-                        *entry = (x.clone(), generation, streaming, Rc::new(self.linked_blocks(agent, &markdown::parse(x), streaming)));
+                    let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), (u64::MAX, u64::MAX), false, Rc::new(vec![]), String::new()));
+                    // Its boxes show what the composer holds ticked.
+                    let ticks = wheel_chat::marks::ticked_lines(self.drafts.get(agent).cloned().unwrap_or_default());
+                    if entry.0 != *x || entry.1 != generation || entry.2 != streaming || entry.4 != ticks {
+                        let drawn = wheel_chat::marks::reply_markdown(x.clone(), ticks.clone());
+                        let blocks = Rc::new(self.linked_blocks(agent, &markdown::parse(&drawn), streaming));
+                        *entry = (x.clone(), generation, streaming, blocks, ticks);
                     }
                     entry.3.clone()
                 };

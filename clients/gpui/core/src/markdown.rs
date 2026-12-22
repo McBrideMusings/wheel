@@ -54,6 +54,8 @@ pub enum Block {
     /// fence has not closed yet, as in a reply still streaming.
     Code { language: Option<String>, code: String, open: bool },
     Quote(Text),
+    /// A GitHub alert, `kind` one of note, tip, important, warning and caution.
+    Alert { kind: String, blocks: Vec<Block> },
     Table { header: Vec<Text>, rows: Vec<Vec<Text>> },
     Rule,
     /// A Markdown image on a line of its own, split out of the paragraph it sat in: `src` as
@@ -341,7 +343,11 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                         let fence = source.trim_start().chars().next().filter(|c| *c == '`' || *c == '~');
                         let last = source.rsplit('\n').next().unwrap_or_default().trim();
                         let open = fence.is_some_and(|f| !(source.contains('\n') && last.len() >= 3 && last.chars().all(|c| c == f)));
-                        emit(Block::Code { language, code: text, open }, &mut blocks, &mut inline, &mut lists, &mut marked, &mut items);
+                        let block = match language.as_deref().and_then(|l| l.strip_prefix(wheel_chat::marks::ALERT_FENCE)) {
+                            Some(kind) => Block::Alert { kind: kind.to_owned(), blocks: parse(&text) },
+                            None => Block::Code { language, code: text, open },
+                        };
+                        emit(block, &mut blocks, &mut inline, &mut lists, &mut marked, &mut items);
                     }
                 }
                 TagEnd::Item => {

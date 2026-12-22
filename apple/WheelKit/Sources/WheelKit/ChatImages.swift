@@ -126,8 +126,10 @@ public enum ChatImages {
             let source = inline && isBareImage(bare) ? "![](\(bare))" : text
             out.append(mapImages(source) { alt, target in
                 if !inline {
-                    let address = isRemote(target) ? target : ChatLinkAction.url(file: target, line: nil)
-                    return "[\(alt.isEmpty ? target : alt)](\(address))"
+                    // A picture path line arrives percent-encoded; the file link takes the file's own name.
+                    let path = isRemote(target) ? target : target.removingPercentEncoding ?? target
+                    let address = isRemote(target) ? target : ChatLinkAction.url(file: path, line: nil)
+                    return "[\(alt.isEmpty ? path : alt)](\(address))"
                 }
                 guard isRemote(target), !loaded(target) else { return nil }
                 pending.append(target)

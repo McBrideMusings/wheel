@@ -312,6 +312,7 @@ fn spacing_of(block: &Block) -> Spacing {
     let lead = line_spacing(m.size, m.line_height) as f32;
     let body = block_gap(m.paragraph_spacing, m.size, m.line_height) as f32;
     match block {
+        Block::Alert { .. } => Spacing { top: body, bottom: 0., text: false },
         Block::Paragraph(_) | Block::List(_) | Block::Quote(_) => Spacing { top: body, bottom: 0., text: true },
         Block::Heading { .. } => Spacing { top: m.paragraph_spacing as f32 * 1.5 + lead, bottom: m.paragraph_spacing as f32 * 0.5, text: true },
         Block::Code { .. } => Spacing { top: m.code_block_spacing as f32, bottom: 0., text: false },
@@ -390,6 +391,24 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
             .gap(px(8.))
             .child(div().w(px(2.)).flex_none().bg(gpui::rgba(racks::TEXT_SECONDARY << 8 | 0x80)))
             .child(div().flex_1().min_w_0().text_color(rgb(racks::TEXT_SECONDARY)).child(texts.inline("quote", t, racks::TEXT_SECONDARY))),
+        Block::Alert { kind, blocks } => {
+            let (label, colour) = match kind.as_str() {
+                "tip" => ("Tip", racks::DONE),
+                "important" => ("Important", racks::SYNTAX_PROPERTY),
+                "warning" => ("Warning", racks::NEEDS_YOU),
+                "caution" => ("Caution", racks::STOPPED),
+                _ => ("Note", racks::ACCENT),
+            };
+            div()
+                .flex()
+                .gap(px(10.))
+                .child(div().w(px(3.)).flex_none().rounded(px(1.5)).bg(rgb(colour)))
+                .child(
+                    div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).py(px(2.))
+                        .child(div().font_weight(FontWeight::BOLD).text_color(rgb(colour)).child(label))
+                        .child(blocks_el(blocks, texts, highlights, cx)),
+                )
+        }
         Block::Table { header, rows } => {
             // Textual's default table: rules between the cells only, the header row bold.
             let pad = px(0.588 * METRICS.size as f32);

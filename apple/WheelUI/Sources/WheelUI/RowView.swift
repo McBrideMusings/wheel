@@ -268,7 +268,7 @@ struct UserMessage: View {
                     Text(drawn)
                         .font(look.body)
                         .lineSpacing(look.lineSpacing(for: look.size))
-                        .environment(\.openURL, OpenURLAction { url in openChip(url, pieces) })
+                .environment(\.openURL, OpenURLAction { url in openChip(url, pieces) })
                         .selectableText(.plain(String(drawn.characters)), source: words, id: row.id, chat: chat, style: look.bodyProse)
                         .popover(item: $closedChip) { _ in
                             Text("This pane is closed.").font(look.body).padding(10).presentationCompactAdaptation(.popover)
@@ -432,6 +432,8 @@ struct AgentText: View {
     let text: String
     let copyable: Bool
     @Environment(\.chatLinks) private var links
+    /// The composer's ticked lines, which its task boxes show. Held here: typing redraws no reply.
+    @State private var ticks = ""
     @State private var hovering = false
     /// The timestamp whose local time the popover shows.
     @State private var timeShown: String?
@@ -460,6 +462,12 @@ struct AgentText: View {
     /// chat knows runs its action. False for anything else, which is the system's to open.
     private func open(_ url: URL) -> Bool {
         UILog.info("reply \(id) of \(chat.name): link tapped \(url.absoluteString)")
+        // A task box or a lettered option fills the composer; nothing is sent.
+        if let line = markLine(url: url.absoluteString) {
+            chat.draft = toggleMark(draft: chat.draft, line: line)
+            UILog.info("composer mark in \(chat.name): \(chat.draft.replacingOccurrences(of: "\n", with: " | "))")
+            return true
+        }
         if let iso = ChatRich.timestamp(of: url) {
             timeShown = iso
             return true
@@ -486,7 +494,7 @@ struct AgentText: View {
         // The reply with its existing file paths, pane ids and web links as links; the text the
         // selection counts in is the linked one, so a label that shows a file's name selects as such.
         let agent = chat.name, row = id
-        let drawn = ChatImages.rewritten(text, inline: look.imagesInline) {
+        let drawn = ChatImages.rewritten(replyMarkdown(markdown: text, draft: ticks), inline: look.imagesInline) {
             ChatImageRegistry.shared.isLoaded($0, agent: agent, row: row)
         }
         let reply = prepared(drawn.markdown)
@@ -503,6 +511,8 @@ struct AgentText: View {
                     ChatImageLoader(agent: chat.name, row: id, maxHeight: look.imageMaxHeight, resolver: links))
                 .textual.emojiAttachmentLoader(SwatchLoader(side: (look.size * 0.85).rounded()))
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.replyRowID, id)
+                .onReceive(chat.$draft.map { tickedLines(draft: $0) }.removeDuplicates()) { ticks = $0 }
                 .environment(\.openURL, OpenURLAction { url in
                     #if os(macOS)
                     // A pointer click is the transcript's pointer handler's to open, since it tells a

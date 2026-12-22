@@ -673,6 +673,10 @@ fn check_links(text: &Text, settings: &Settings, knows: &Knowledge, files: &mut 
     let mut out = text.clone();
     for run in &mut out.runs {
         let Some(address) = run.mark.link.clone() else { continue };
+        // A task box or a lettered option: the composer's, not an address to check.
+        if wheel_chat::marks::mark_line(address.clone()).is_some() {
+            continue;
+        }
         run.mark.link = match Target::from_address(&address) {
             Some(Target::File { path, line }) if settings.files => {
                 if !files.contains(&path) && files.len() < MAX_FILE_PROBES {
@@ -704,6 +708,7 @@ pub fn link_blocks(blocks: &[Block], settings: &Settings, knows: &Knowledge, fil
             Block::Paragraph(t) => Block::Paragraph(link(t)),
             Block::Heading { level, text } => Block::Heading { level: *level, text: link(text) },
             Block::Quote(t) => Block::Quote(link(t)),
+            Block::Alert { kind, blocks } => Block::Alert { kind: kind.clone(), blocks: blocks.iter().map(|b| walk(b, link)).collect() },
             Block::List(items) => Block::List(items.iter().map(|i| markdown::Item {
                 depth: i.depth,
                 marker: i.marker.clone(),

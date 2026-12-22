@@ -106,11 +106,74 @@ struct ChatCodeBlockStyle: StructuredText.CodeBlockStyle {
     let settled: Bool
 
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-        if AgentsFence.handles(configuration.languageHint), let text = CodeBlockView.read(configuration) {
+        if let kind = configuration.languageHint.flatMap(AlertBox.Kind.init(fence:)), let text = CodeBlockView.read(configuration) {
+            AlertBox(kind: kind, markdown: text, look: look, agent: agent, settled: settled)
+        } else if AgentsFence.handles(configuration.languageHint), let text = CodeBlockView.read(configuration) {
             AgentRowsView(lines: AgentsFence.parse(text))
         } else {
             CodeBlockView(look: look, agent: agent, settled: settled, configuration: configuration)
         }
+    }
+}
+
+extension EnvironmentValues {
+    /// The transcript row a reply's blocks sit in, which a web image's release is kept under.
+    @Entry var replyRowID: Int = -1
+}
+
+/// A GitHub alert, which `wheel-chat` writes as a `wheel-alert-<kind>` fence: a bar and a label in the kind's colour.
+private struct AlertBox: View {
+    enum Kind: String {
+        case note, tip, important, warning, caution
+
+        init?(fence: String) {
+            guard fence.hasPrefix("wheel-alert-") else { return nil }
+            self.init(rawValue: String(fence.dropFirst("wheel-alert-".count)))
+        }
+
+        var tone: Racks.Tone {
+            switch self {
+            case .note: .accent
+            case .tip: .done
+            case .important: .syntaxProperty
+            case .warning: .needsYou
+            case .caution: .stopped
+            }
+        }
+    }
+
+    let kind: Kind
+    let markdown: String
+    let look: ChatAppearance
+    let agent: String
+    let settled: Bool
+
+    @Environment(\.chatLinks) private var links
+    @Environment(\.replyRowID) private var row
+
+    /// The body as the reply itself is drawn: a fence is passed over by both passes, so a web image
+    /// would load unasked and a path would be plain text without them here.
+    private var drawn: String {
+        let pictured = ChatImages.rewritten(markdown, inline: look.imagesInline) {
+            ChatImageRegistry.shared.isLoaded($0, agent: agent, row: row)
+        }.markdown
+        return links?.linkedReading(pictured, look: look, agent: agent, settled: settled).markdown ?? pictured
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(kind.rawValue.capitalized).customAttribute(ChatNonProse())
+                .font(look.body.weight(.bold))
+                .foregroundStyle(kind.tone.color)
+            StructuredText(markdown: drawn)
+                .font(look.body)
+                .foregroundStyle(Racks.Tone.textReply.color)
+                .chatMarkdownStyle(look, agent: agent, settled: settled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 13)
+        .overlay(alignment: .leading) { Capsule().fill(kind.tone.color).frame(width: 3) }
+        .textual.blockSpacing(StructuredText.BlockSpacing(top: look.blockGap(look.paragraphSpacing), bottom: 0))
     }
 }
 
