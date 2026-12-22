@@ -25,7 +25,7 @@ use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use wheel_proto::{
-    AgentFooter, AgentPermissions, BackgroundTask, ConfigKind, ConfigOption, ContextUse, ConversationInfo, ServerMsg,
+    AgentFooter, AgentPermissions, BackgroundTask, ConfigChoice, ConfigKind, ConfigOption, ContextUse, ConversationInfo, ServerMsg,
     AgentEvent, AgentState, StampedEvent, ToolContent,
 };
 
@@ -301,8 +301,9 @@ pub struct Agent {
     /// agent runs with too (ADR-0059).
     command: String,
     env: Vec<(String, String)>,
-    /// The model the agent was started on, shown until the agent offers a `model` control.
-    model: Option<String>,
+    /// What the next process starts with: the model the agent was started with, then each one
+    /// picked while it ran. None runs the agent's own default.
+    launch_model: Mutex<Option<String>>,
     /// The permission mode and sandbox the next agent process starts with: the ones the agent
     /// was configured with, the mode moved to whatever the last process was in.
     permissions: Mutex<AgentPermissions>,
@@ -499,7 +500,7 @@ impl Agent {
             harness: config.agent,
             command: config.command.clone(),
             env: config.env.clone(),
-            model: config.model.clone(),
+            launch_model: Mutex::new(config.model.clone()),
             permissions: Mutex::new(config.permissions.clone()),
             voice: Arc::default(),
         });
@@ -1548,20 +1549,31 @@ impl Agent {
         self.announce_config(&inner);
     }
 
+    fn launch_model(&self) -> Option<String> {
+        self.launch_model.lock().unwrap().clone()
+    }
+
+    /// Store options a running agent process changed (a set's reply, or `/model` in the chat),
+    /// keeping a changed model for the next process.
+    fn change_config_options(&self, options: Vec<ConfigOption>) {
+        let before = model_option(&self.inner.lock().unwrap().config).map(|(current, _)| current.clone());
+        if let (Some(before), Some((current, choices))) = (before, model_option(&options)) {
+            if before != *current {
+                // The default is left unnamed: a configured model can be one the agent refuses
+                // when it is named at launch.
+                let default = choices.iter().any(|c| c.value == *current && c.is_default);
+                *self.launch_model.lock().unwrap() = (!default).then(|| current.clone());
+            }
+        }
+        self.set_config_options(options);
+    }
+
     /// The model the agent runs: the `model` control's current choice when the agent offers one,
-    /// else the one the agent was started with, else None.
+    /// else the one its next process starts with, else None.
     pub fn model(&self) -> Option<String> {
         let inner = self.inner.lock().unwrap();
-        let chosen = inner
-            .config
-            .iter()
-            .find_map(|o| match (&o.category, &o.kind) {
-                (Some(c), ConfigKind::Select { current, .. }) if c == "model" => {
-                    Some(current.clone())
-                }
-                _ => None,
-            });
-        chosen.or_else(|| self.model.clone())
+        let chosen = model_option(&inner.config).map(|(current, _)| current.clone());
+        chosen.or_else(|| self.launch_model())
     }
 
     /// How full the conversation's context window is, as the agent last reported it.
@@ -1820,7 +1832,7 @@ impl Agent {
     }
 
     /// Start one agent process for this agent in `conversation`.
-    fn launch(&self, config: &AgentConfig, conversation: Conversation, permissions: AgentPermissions) -> Result<DriverHandle, String> {
+    fn launch(&self, config: &AgentConfig, conversation: Conversation, permissions: AgentPermissions, model: Option<String>) -> Result<DriverHandle, String> {
         tracing::info!(agent = %self.name, conversation = ?conversation, command = %config.command, "agent launch");
         let launched = driver::launch(Launch {
             agent: config.agent,
@@ -1830,7 +1842,7 @@ impl Agent {
             brief: config.brief.clone(),
             env: config.env.clone(),
             conversation,
-            model: config.model.clone(),
+            model,
             permissions,
             voice: self.voice.clone(),
             voice_agent: false,
@@ -1950,7 +1962,7 @@ impl Agent {
                     turns,
                     id: claude::new_conversation_id(),
                 };
-                let mut agent = self.launch(config, conversation.clone(), self.permissions())?;
+                let mut agent = self.launch(config, conversation.clone(), self.permissions(), self.launch_model())?;
                 let ready = wait_ready(&mut agent).await?;
                 // Claude Code copies into the id it was told; Codex names its own.
                 let id = match (&ready.conversation, &conversation) {
@@ -1984,7 +1996,7 @@ impl Agent {
                 let conversation = Conversation::Resume(id.clone());
                 // A driver that finds the conversation gone before starting its agent (pi's)
                 // refuses the launch; that is the same failure as an agent that will not open it.
-                let opened = match self.launch(config, conversation.clone(), self.permissions()) {
+                let opened = match self.launch(config, conversation.clone(), self.permissions(), self.launch_model()) {
                     Ok(mut agent) => wait_ready(&mut agent).await.map(|ready| (agent, ready)),
                     Err(e) => Err(Stop::Crashed(e)),
                 };
@@ -2019,7 +2031,7 @@ impl Agent {
                         tracing::warn!(agent = %self.name, conversation = %id, error = %e, gone, "agent resume failed");
                         history = None;
                         let conversation = Conversation::New(claude::new_conversation_id());
-                        let mut agent = self.launch(config, conversation.clone(), self.permissions())?;
+                        let mut agent = self.launch(config, conversation.clone(), self.permissions(), self.launch_model())?;
                         let ready = wait_ready(&mut agent).await?;
                         let conversation = ready
                             .conversation
@@ -2030,7 +2042,7 @@ impl Agent {
             }
             _ => {
                 let conversation = Conversation::New(claude::new_conversation_id());
-                let mut agent = self.launch(config, conversation.clone(), self.permissions())?;
+                let mut agent = self.launch(config, conversation.clone(), self.permissions(), self.launch_model())?;
                 let ready = wait_ready(&mut agent).await?;
                 let conversation = ready
                     .conversation
@@ -2335,7 +2347,7 @@ impl Agent {
                         self.took_conversation(&id, false, config.on_saved.as_ref());
                     }
                     Some(DriverEvent::Ready { options, .. } | DriverEvent::Options(options)) => {
-                        self.set_config_options(options);
+                        self.change_config_options(options);
                     }
                     Some(DriverEvent::SteerRefused { turn }) => {
                         // Not taken in: it goes back to the front of the queue, if its sender has
@@ -2537,7 +2549,13 @@ impl Agent {
         } else {
             self.permissions()
         };
-        let mut agent = self.launch(config, conversation.clone(), permissions.clone())?;
+        // A Codex chat keeps its own model too, so only what the pane started with is passed.
+        let model = if config.agent == Harness::Codex {
+            config.model.clone()
+        } else {
+            self.launch_model()
+        };
+        let mut agent = self.launch(config, conversation.clone(), permissions.clone(), model.clone())?;
         let ready = wait_ready(&mut agent).await.map_err(|e| {
             tracing::warn!(agent = %self.name, conversation = ?conversation, error = %e, "conversation change failed");
             e.to_string()
@@ -2564,6 +2582,7 @@ impl Agent {
         } else {
             tracing::info!(agent = %self.name, conversation = %id, load_ms, "conversation opened");
         }
+        *self.launch_model.lock().unwrap() = model;
         self.set_config_options(options);
         if let Some(context) = reported {
             self.set_context(context);
@@ -2724,6 +2743,14 @@ impl EndedTasks {
     }
 }
 
+/// The `model` control's current value and choices, when the agent offers one.
+fn model_option(options: &[ConfigOption]) -> Option<(&String, &Vec<ConfigChoice>)> {
+    options.iter().find_map(|o| match (&o.category, &o.kind) {
+        (Some(c), ConfigKind::Select { current, choices }) if c == "model" => Some((current, choices)),
+        _ => None,
+    })
+}
+
 /// Run a config set beside the loop that reads commands rather than inside it. The set waits on
 /// the agent, and a slow agent must not stop a cancel from being heard.
 fn spawn_config_set(
@@ -2758,7 +2785,7 @@ fn spawn_config_set(
                 agent.name
             )),
             Ok(options) => {
-                agent.set_config_options(options);
+                agent.change_config_options(options);
                 Ok(())
             }
             Err(e) => Err(e),
@@ -2926,7 +2953,7 @@ mod tests {
             harness: Harness::Claude,
             command: "claude".into(),
             env: Vec::new(),
-            model: None,
+            launch_model: Mutex::new(None),
             permissions: Mutex::new(AgentPermissions::default()),
             voice: Arc::default(),
         };
