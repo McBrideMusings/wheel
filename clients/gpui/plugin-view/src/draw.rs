@@ -998,9 +998,23 @@ impl<C: PluginClient> Draw<'_, C> {
                     .on_drag_move::<Payload>(cx.listener(move |this, e: &gpui::DragMoveEvent<Payload>, _, cx| {
                         let (pane, id, base) = &moved;
                         let inside = e.bounds.contains(&e.event.position);
-                        let changed = this.plugins().get(pane).is_some_and(|h| if inside { h.targeted.borrow_mut().insert(id.clone()) } else { h.targeted.borrow_mut().remove(id) });
-                        if changed {
-                            this.plugin_raise(pane, id, &format!("{base}.isTargeted"), &serde_json::json!({"targeted": inside}), cx);
+                        let at = (e.event.position.x - e.bounds.origin.x, e.event.position.y - e.bounds.origin.y);
+                        let Some(host) = this.plugins().get(pane) else { return };
+                        let entered = if inside { host.targeted.borrow_mut().insert(id.clone()) } else { host.targeted.borrow_mut().remove(id) };
+                        // While over the view the place is raised as it changes, so a page can draw where the drop would land.
+                        let place = (f32::from(at.0).round(), f32::from(at.1).round());
+                        let moved = inside && host.over.borrow_mut().insert(id.clone(), place) != Some(place);
+                        if !inside {
+                            host.over.borrow_mut().remove(id);
+                        }
+                        if entered || moved {
+                            let mut event = serde_json::json!({"targeted": inside});
+                            if inside {
+                                event["x"] = place.0.into();
+                                event["y"] = place.1.into();
+                                event["payload"] = e.drag(cx).value.clone();
+                            }
+                            this.plugin_raise(pane, id, &format!("{base}.isTargeted"), &event, cx);
                             cx.notify();
                         }
                     }))
@@ -1008,6 +1022,9 @@ impl<C: PluginClient> Draw<'_, C> {
                         let (pane, id, base, spot) = &dropped;
                         let at = this.controls().borrow().iter().rev().find(|c| c.agent == *pane && c.id == *spot).map_or(gpui::point(px(0.), px(0.)), |c| c.bounds.origin);
                         let m = window.mouse_position();
+                        if let Some(h) = this.plugins().get(pane) {
+                            h.over.borrow_mut().remove(id);
+                        }
                         if this.plugins().get(pane).is_some_and(|h| h.targeted.borrow_mut().remove(id)) {
                             this.plugin_raise(pane, id, &format!("{base}.isTargeted"), &serde_json::json!({"targeted": false}), cx);
                         }

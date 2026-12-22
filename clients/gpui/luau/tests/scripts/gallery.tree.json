@@ -44213,7 +44213,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "for = payload: the action gets payload, x and y; isTargeted gets targeted"
+                                    "text" : "for = payload: the action gets payload, x and y; isTargeted gets targeted, and on the Mac x, y and payload again each time the pointer moves over the view"
                                   }
                                 ],
                                 "component" : "Column",
@@ -44328,7 +44328,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "for = payload: the action gets payload, x and y; isTargeted gets targeted"
+                                "text" : "for = payload: the action gets payload, x and y; isTargeted gets targeted, and on the Mac x, y and payload again each time the pointer moves over the view"
                               },
                               {
                                 "align" : "center",

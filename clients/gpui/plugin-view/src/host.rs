@@ -168,6 +168,8 @@ pub struct PluginHost<N> {
     pub importing: RefCell<HashSet<String>>,
     /// Each node whose `dropDestination` a dragged payload is over, by node id.
     pub targeted: RefCell<HashSet<String>>,
+    /// The place in its view each `dropDestination` payload drag last reported, by node id, so a move raises `isTargeted` only when it changes.
+    pub over: RefCell<HashMap<String, (f32, f32)>>,
     pub canvases: RefCell<HashMap<String, Rc<RefCell<crate::canvas::CanvasView>>>>,
     /// Each Terminal, AgentChat, WebView and Map embed's state, by node id (the platform's own), and the embed or
     /// DateTimeInput holding the keyboard while the pane has it.
