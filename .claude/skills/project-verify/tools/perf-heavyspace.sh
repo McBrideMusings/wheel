@@ -55,6 +55,10 @@ done
 for i in $(seq "$((AGENTS_N + TERMS + PLUGINS))" $((AGENTS_N + TERMS + PLUGINS + BROWSERS - 1))); do
   [ "$BROWSERS" -gt 0 ] && w pane kind "${PANES[$i]}" browser --page about:blank >/dev/null
 done
+# An artifact pane in the heavy space: its view made ahead must use that space's folder, or the switch makes it again.
+w artifact new heavy-page --space "$HEAVY" >/dev/null
+WEB="$(w pane split "$FIRST_PANE" down)"
+w pane kind "$WEB" web --artifact heavy-page >/dev/null
 launch_app
 check "the app connects" wait_st '.connection == "connected" and (.window_info.windows.windows | length) == 1' 30
 app_post "/window/size?w=1600&h=1000" >/dev/null
@@ -66,15 +70,29 @@ for i in $(seq "$AGENTS_N" $((AGENTS_N + TERMS - 1))); do
 done
 sleep 5
 
+# Idle now, the app makes the browser views of the space it has not shown, one at a time.
+opened() { grep -ch "native $1 view opened" "$APP_HOME"/Library/Logs/*/mac-app/spool.jsonl 2>/dev/null | awk '{n+=$1} END {print n+0}'; }
+made() { opened browser; }
+webmade() { opened web; }
+for _ in $(seq 1 60); do [ "$(webmade)" -ge 1 ] && break; sleep 0.5; done
+check "idle, the app makes the artifact pane's view before the space is shown ($(webmade))" test "$(webmade)" -eq 1
+if [ "$BROWSERS" -gt 0 ]; then
+  for _ in $(seq 1 60); do [ "$(made)" -ge "$BROWSERS" ] && break; sleep 0.5; done
+  MADE="$(made)"
+  check "idle, the app makes every browser view before the space is shown ($MADE of $BROWSERS)" test "$MADE" -eq "$BROWSERS"
+fi
+
 hop() { # hop <space>...: taps, recorded
   app_post "/metrics?action=start" >/dev/null
   for s in "$@"; do app_post "/spacetap?space=$s&quiet=1" >/dev/null; sleep 1.2; done
   app_post "/metrics?action=stop"
 }
+# What exists before the first switch: the switches must add nothing to it.
+BEFORE="$(made)"; WEBBEFORE="$(webmade)"
 app_post "/sidebar?open=true&quiet=1" >/dev/null; sleep 1
 app_post "/metrics?action=start" >/dev/null
 app_post "/spacetap?space=$HEAVY&quiet=1" >/dev/null
-# A request naming the last browser pane, sent at once, finds its view made though a frame makes one.
+# A request naming the last browser pane, sent at once, finds its view made.
 LASTPANE="${PANES[$((AGENTS_N + TERMS + PLUGINS + BROWSERS - 1))]}"
 if [ "$BROWSERS" -gt 0 ]; then
   EVAL="$(curl -s -H "Authorization: Bearer $(TOKEN)" -X POST "http://127.0.0.1:$DEBUG_PORT/web/eval" -d "{\"pane\":\"$LASTPANE\",\"js\":\"1+1\"}" 2>&1 | head -c 200)"
@@ -85,6 +103,8 @@ FIRST="$(app_post "/metrics?action=stop")"
 BACK="$(hop "$LIGHT")"
 SWITCH="$(hop "$HEAVY" "$LIGHT" "$HEAVY" "$LIGHT" "$HEAVY" "$LIGHT" "$HEAVY" "$LIGHT")"
 field() { jq -r "$2" <<<"$1"; }
+[ "$BROWSERS" -gt 0 ] && check "no switch makes a browser view ($BEFORE before, $(made) after)" test "$(made)" -eq "$BEFORE"
+check "no switch makes the artifact view ($WEBBEFORE before, $(webmade) after)" test "$(webmade)" -eq "$WEBBEFORE"
 echo "heavy space: $AGENTS_N agent panes of $REPLIES replies, $TERMS terminals of $LINES_OUT lines"
 echo "first show: press to frame $(field "$FIRST" '[.switches[].press_to_frame_ms] | join(" ")') ms, worst frame $(field "$FIRST" .frame_ms.max) ms"
 echo "back to the light space: press to frame $(field "$BACK" '[.switches[].press_to_frame_ms] | join(" ")') ms"
