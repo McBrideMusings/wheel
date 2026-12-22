@@ -194,6 +194,7 @@ fn space_part(state: &AppState, space: &SpaceInfo) -> serde_json::Value {
     for (id, kind) in space_panes(space) {
         let (kind_name, extra) = match kind {
             PaneKind::Empty { .. } => ("empty", json!({})),
+            PaneKind::Settings { .. } => ("settings", json!({})),
             PaneKind::Terminal { agent, .. } => (
                 "terminal",
                 json!({ "cwd": space.pane_cwd(id), "agent": agent.as_ref().map(|a| &a.name) }),

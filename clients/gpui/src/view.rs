@@ -561,6 +561,8 @@ pub struct Client {
     close_window_requested: bool,
     /// The Settings window (⌘,) is over the window, and what it shows.
     pub settings_open: bool,
+    /// A settings pane is on screen and what it draws has been asked for.
+    settings_pane_asked: Option<Option<String>>,
     settings_window: Option<gpui::WindowHandle<Root>>,
     settings_present: bool,
     settings_query: String,
@@ -577,6 +579,7 @@ pub struct Client {
     pub settings_edit: Option<SettingsEdit>,
     /// The Settings page's scroll, which the debug server's `/settings?action=scroll` moves.
     settings_scroll: ScrollHandle,
+    settings_pane_scroll: ScrollHandle,
     /// What the bundled `wheel install` printed, from the thread that ran it, until the next render reads it.
     command_line_result: std::sync::Arc<std::sync::Mutex<Option<(i32, String)>>>,
     /// macOS logged a change to the folder access of the server that started at this time (unix
@@ -759,7 +762,7 @@ impl Client {
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
-            settings_open: false, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
+            settings_open: false, settings_pane_asked: None, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), settings_pane_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), usage_open: false, usage_refreshing: false,
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
@@ -2302,6 +2305,11 @@ impl Client {
         if self.typing_in_field() && fields::edits_text(k) && !palette_back {
             return false;
         }
+        if self.command_palette.is_none() && let Some(handled) = self.settings_pane_key(k) {
+            if handled || fields::edits_text(k) {
+                return handled;
+            }
+        }
         // A name field takes every key while it is up.
         if self.name_key(&k.key, k.modifiers.platform || k.modifiers.control) {
             return true;
@@ -2580,7 +2588,7 @@ impl Client {
     /// Everything `pane`'s picker searches: the found quick buttons, the plugin panes, the artifacts.
     fn picker_items(&self, pane: &str) -> Vec<pane_picker::Item> {
         let (plugins, artifacts) = self.picker_list(pane);
-        self.picker_buttons().into_iter().filter(|(_, found)| *found).map(|(i, _)| i).chain(plugins).chain(artifacts).collect()
+        self.picker_buttons().into_iter().filter(|(_, found)| *found).map(|(i, _)| i).chain([pane_picker::settings_item()]).chain(plugins).chain(artifacts).collect()
     }
     /// The rows `pane`'s picker shows while typing, best first.
     pub fn picker_hits(&self, pane: &str) -> Vec<pane_picker::Hit> {
@@ -2594,7 +2602,7 @@ impl Client {
         let total = self.picker_items(pane).len();
         let (rows, shown) = if picker.query.is_empty() {
             let (plugins, artifacts) = self.picker_list(pane);
-            (plugins.into_iter().chain(artifacts).collect::<Vec<_>>(), total)
+            ([pane_picker::settings_item()].into_iter().chain(plugins).chain(artifacts).collect::<Vec<_>>(), total)
         } else {
             let hits: Vec<_> = self.picker_hits(pane).into_iter().map(|h| h.item).collect();
             let n = hits.len();
@@ -2613,6 +2621,7 @@ impl Client {
     /// plugin pane or an artifact shows.
     fn picker_open(&mut self, pane: &str, item: &pane_picker::Item) {
         match item.kind {
+            pane_picker::Kind::Settings => self.set_kind(pane, NewPaneKind::Settings),
             pane_picker::Kind::Terminal => self.set_kind(pane, NewPaneKind::Terminal),
             pane_picker::Kind::Browser => self.set_kind(pane, NewPaneKind::Browser),
             pane_picker::Kind::Agent => self.ask_start_agent(pane, item.agent().unwrap_or_default()),
@@ -3181,6 +3190,10 @@ impl Client {
                 let [_, _, w, h] = terminal::body_of(r);
                 self.files_body(&p.leaf.id, (w, h), cx)
             }
+            "settings" => {
+                let [_, _, w, h] = terminal::body_of(r);
+                div().w(px(w)).h(px(h)).child(self.settings_pane(w, window, cx))
+            }
             "plugin" if self.plugins.contains_key(&p.leaf.id) => {
                 let [_, _, w, h] = terminal::body_of(r);
                 div().child(self.page_view(&p.leaf.id, (w, h), cx))
@@ -3709,6 +3722,7 @@ stages.mark("chrome");
             root = root.child(self.usage_overlay(w, h, cx));
         }
         self.sync_settings_window(cx);
+        self.sync_settings_pane();
         if let Some(c) = &self.confirmation {
             let marks = c.rows.iter().map(|(pane, _)| self.leaf(pane).map(|l| self.pane_tile(crate::header::tile(&l), 14., 4., 8., cx))).collect();
             root = root.child(commands::confirmation_overlay(c, marks, w, h, Client::answer_confirmation, cx));

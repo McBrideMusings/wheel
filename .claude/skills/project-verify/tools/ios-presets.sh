@@ -42,5 +42,36 @@ if step interface-large; then
   xcrun simctl io "$UDID" screenshot "$SHOTS/interface-17.png" >/dev/null 2>&1
   ack interface-large
 fi
+if step sample; then
+  xcrun simctl io "$UDID" screenshot "$SHOTS/sample.png" >/dev/null 2>&1
+  ack sample
+fi
+if step sample-more; then
+  sleep 1
+  xcrun simctl io "$UDID" screenshot "$SHOTS/sample-more.png" >/dev/null 2>&1
+  ack sample-more
+fi
+if step sample-end; then
+  sleep 1
+  xcrun simctl io "$UDID" screenshot "$SHOTS/sample-end.png" >/dev/null 2>&1
+  ack sample-end
+fi
 cp "$SYNC/tree.txt" "$SHOTS/presets-tree.txt" 2>/dev/null
-ios_ui_finish presets
+IOS_MORE=1 ios_ui_finish presets
+PLOG=""
+
+# The empty pane's list makes a settings pane, which is the phone's page for it.
+mkdir -p "$SCR/panework"
+S="$(w space new --dir "$SCR/panework")"
+P="$(w space ls | jq -r --arg s "$S" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
+ios_ui_start PresetsUITests/testSettingsPane
+if step picker; then
+  xcrun simctl io "$UDID" screenshot "$SHOTS/picker.png" >/dev/null 2>&1
+  ack picker
+fi
+if step pane; then
+  xcrun simctl io "$UDID" screenshot "$SHOTS/settings-pane.png" >/dev/null 2>&1
+  ack pane
+fi
+cp "$SYNC/tree.txt" "$SHOTS/pane-tree.txt" 2>/dev/null
+ios_ui_finish pane

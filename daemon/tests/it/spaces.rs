@@ -187,6 +187,7 @@ fn term_of(space: &SpaceInfo, pane: &str) -> Option<String> {
                 | PaneKind::Mirror { .. }
                 | PaneKind::Files { .. }
                 | PaneKind::Agent { .. }
+                | PaneKind::Settings { .. }
                 | PaneKind::Unknown(_) => None,
             }),
             Node::Pane { .. } => None,

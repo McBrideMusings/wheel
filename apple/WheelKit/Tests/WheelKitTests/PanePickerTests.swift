@@ -48,14 +48,14 @@ struct PanePickerTests {
         #expect(picker.plugins.map(\.id) == ["plugin:work/beads"])
         #expect(picker.artifacts.map(\.id) == ["artifact:project/a", "artifact:machine/a", "artifact:machine/disk"])
         // The agent that was not found is not searched.
-        #expect(picker.placeholder == "Search 7")
+        #expect(picker.placeholder == "Search 8")
         #expect(picker.count == "↩ Terminal")
         #expect(picker.returnOpens == .terminal)
         picker.query = "bead"
-        #expect(picker.count == "1 of 7")
+        #expect(picker.count == "1 of 8")
         #expect(picker.returnOpens?.id == "plugin:work/beads")
         picker.query = "xqzv"
-        #expect(picker.count == "0 of 7")
+        #expect(picker.count == "0 of 8")
         #expect(picker.returnOpens == nil)
         #expect(picker.noMatch == "No match for “xqzv”")
     }

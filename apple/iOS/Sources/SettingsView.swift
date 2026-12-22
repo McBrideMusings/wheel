@@ -7,6 +7,8 @@ import WheelUI
 /// `MachinePage` its ⋯ on home opens; nothing here edits a machine's files.
 struct SettingsView: View {
     let servers: ServerList
+    /// Shown as a pane's page rather than the gear's sheet, so there is nothing to dismiss.
+    var inPane = false
     @Environment(\.dismiss) private var dismiss
     @AppStorage(ComposerButtons.dictation) private var showsDictation = true
     @AppStorage(ComposerButtons.voice) private var showsVoice = true
@@ -14,8 +16,9 @@ struct SettingsView: View {
     @State private var adding = false
 
     /// `opening`: a page to show on opening, as a tap on its row does (a check's launch variable).
-    init(servers: ServerList, opening: SettingsRoute? = nil) {
+    init(servers: ServerList, opening: SettingsRoute? = nil, inPane: Bool = false) {
         self.servers = servers
+        self.inPane = inPane
         _path = State(initialValue: opening.map { [$0] } ?? [])
     }
 
@@ -66,7 +69,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { if !inPane { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
         }
         .sheet(isPresented: $adding, onDismiss: { servers.cancelAdding() }) {
             AddHostView(model: servers.adding, servers: servers, adding: true)

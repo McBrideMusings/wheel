@@ -89,7 +89,7 @@ impl Client {
                 }
             } else {
                 let (plugins, artifacts) = self.picker_list(pane);
-                for (heading, items) in [("Plugin panes", plugins), ("Artifacts", artifacts)] {
+                for (heading, items) in [("Wheel", vec![pane_picker::settings_item()]), ("Plugin panes", plugins), ("Artifacts", artifacts)] {
                     if items.is_empty() {
                         continue;
                     }

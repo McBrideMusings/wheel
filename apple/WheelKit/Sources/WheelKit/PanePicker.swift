@@ -1,11 +1,11 @@
 import Foundation
 
 /// One thing the pane picker can open: `terminal`, `browser`, `agent:<name>`,
-/// `plugin:<plugin>/<pane>` or `artifact:<scope>/<name>`.
+/// `plugin:<plugin>/<pane>`, `artifact:<scope>/<name>` or `settings`.
 public struct PickerItem: Sendable, Equatable, Identifiable, Decodable {
     /// What a picked item turns the pane into. The order is the ranker's tie-break.
     public enum Kind: String, Sendable, Comparable, CaseIterable, Decodable {
-        case terminal, browser, agent, plugin, artifact
+        case terminal, browser, agent, plugin, artifact, settings
 
         public static func < (a: Kind, b: Kind) -> Bool { a.rank < b.rank }
 
@@ -30,6 +30,8 @@ public struct PickerItem: Sendable, Equatable, Identifiable, Decodable {
 
     public static let terminal = PickerItem(id: "terminal", kind: .terminal, name: "Terminal")
     public static let browser = PickerItem(id: "browser", kind: .browser, name: "Browser")
+    /// The list's own entry for Wheel's settings.
+    public static let settings = PickerItem(id: "settings", kind: .settings, name: "Settings")
 }
 
 /// The pane picker an empty pane shows, as pure state: what it lists, what is typed and what Return
@@ -88,8 +90,8 @@ public struct PanePicker: Sendable, Equatable {
         hits = Self.rank(items, query)
     }
 
-    /// Everything the field searches: the found quick buttons, the plugin panes, the artifacts.
-    public var items: [PickerItem] { buttons.filter(\.found).map(\.item) + plugins + artifacts }
+    /// Everything the field searches: the found quick buttons, Settings, the plugin panes, the artifacts.
+    public var items: [PickerItem] { buttons.filter(\.found).map(\.item) + [.settings] + plugins + artifacts }
     public var typing: Bool { !query.isEmpty }
 
     /// What Return opens: Terminal at rest, the best row while typing, nothing with no match.

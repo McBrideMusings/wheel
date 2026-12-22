@@ -14,6 +14,7 @@ enum PhoneCommands {
         case .terminal: return "Terminal"
         case let .web(artifact): return artifact.name
         case .browser: return "Browser"
+        case .unknown("settings", _): return "Settings"
         case .empty, .unknown: return nil
         }
     }

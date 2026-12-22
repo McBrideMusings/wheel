@@ -84,7 +84,7 @@ struct PanePickerView: View {
 
     /// The state a check reads from the log.
     private var logged: String {
-        "picker \(pane): query=\"\(picker.query)\" rows=\(picker.typing ? picker.hits.count : picker.plugins.count + picker.artifacts.count) " +
+        "picker \(pane): query=\"\(picker.query)\" rows=\(picker.typing ? picker.hits.count : 1 + picker.plugins.count + picker.artifacts.count) " +
             "count=\"\(picker.count)\" plugins=\(picker.plugins.count) artifacts=\(picker.artifacts.count) " +
             "off=\(picker.buttons.filter { !$0.found }.map(\.id).joined(separator: ",")) first=\(picker.returnOpens?.id ?? "none")"
     }
@@ -112,6 +112,7 @@ struct PanePickerView: View {
                             // The first group and the first item of each sit nearest the thumb.
                             group("Artifacts", picker.artifacts)
                             group("Plugin panes", picker.plugins)
+                            group("Wheel", [.settings])
                             if let error = listing.error {
                                 failure(error)
                             } else if listing.artifacts == nil {
@@ -170,7 +171,7 @@ struct PanePickerView: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    Text(hit.item.kind.rawValue).font(.footnote).foregroundStyle(Racks.Tone.textSecondary.color)
+                    Text(hit.item.kind == .settings ? "wheel" : hit.item.kind.rawValue).font(.footnote).foregroundStyle(Racks.Tone.textSecondary.color)
                     Text(hit.id == best ? Self.asText("↩") : "").font(.footnote).foregroundStyle(Racks.Tone.textSecondary.color)
                         .frame(width: 14)
                 }
@@ -219,6 +220,7 @@ struct PanePickerView: View {
         case .agent: .agent(String(item.id.dropFirst("agent:".count)))
         case .plugin: .plugin
         case .artifact: .artifact
+        case .settings: .settings
         }
     }
 
