@@ -763,6 +763,43 @@ pub fn host_menu(update: Option<bool>, up: bool, restarting: bool) -> Vec<MenuIt
     items
 }
 
+/// What a machine's heading says about its link, beside its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostMark {
+    /// The first try after launch or a dropped link is under way.
+    Connecting,
+    Restarting,
+    Unreachable,
+    /// A newer version waits on the machine: the mark is a button that runs it.
+    Update,
+    /// Its wheeld is at another compatibility level than this app, older or newer.
+    OtherLevel { older: bool },
+}
+
+impl HostMark {
+    /// `behind`: the (wheeld, app) compatibility levels when they differ.
+    pub fn of(up: bool, restarting: bool, failed: bool, behind: Option<(u32, u32)>, update: bool) -> Option<Self> {
+        match (restarting, up, behind) {
+            (true, ..) => Some(Self::Restarting),
+            (_, true, _) => update.then_some(Self::Update),
+            (_, _, Some((server, client))) => Some(Self::OtherLevel { older: server < client }),
+            _ if failed => Some(Self::Unreachable),
+            _ => Some(Self::Connecting),
+        }
+    }
+    /// The tooltip.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Connecting => "Connecting…",
+            Self::Restarting => "Restarting…",
+            Self::Unreachable => "Not connected",
+            Self::Update => "Restart to Update",
+            Self::OtherLevel { older: true } => "Needs a deploy",
+            Self::OtherLevel { older: false } => "This app needs an update",
+        }
+    }
+}
+
 /// The menu's width and the height of each of its rows.
 pub const MENU_W: f32 = 240.0;
 pub const MENU_ROW_H: f32 = 24.0;
@@ -1190,5 +1227,17 @@ mod tests {
         assert_eq!(rename_check("  wheel ", true, false), Ok("wheel".into()));
         // An empty pane name clears it.
         assert_eq!(rename_check("  ", true, true), Ok(String::new()));
+    }
+
+    #[test]
+    fn a_heading_marks_each_link_state() {
+        let mark = HostMark::of;
+        assert_eq!(mark(true, false, false, None, false), None);
+        assert_eq!(mark(true, false, false, None, true), Some(HostMark::Update));
+        assert_eq!(mark(false, false, false, None, false), Some(HostMark::Connecting));
+        assert_eq!(mark(false, false, true, None, true), Some(HostMark::Unreachable));
+        assert_eq!(mark(false, true, true, None, false), Some(HostMark::Restarting));
+        assert_eq!(mark(false, false, false, Some((13, 14)), false), Some(HostMark::OtherLevel { older: true }));
+        assert_eq!(mark(false, false, false, Some((15, 14)), true), Some(HostMark::OtherLevel { older: false }));
     }
 }

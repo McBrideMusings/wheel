@@ -140,6 +140,7 @@ const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
 const CARD_BORDER: u32 = crate::racks::LINE_HAIRLINE;
 const DIM: u32 = crate::racks::TEXT_SECONDARY;
 const RED: u32 = crate::racks::STOPPED;
+const ORANGE: u32 = crate::racks::NEEDS_YOU;
 
 impl Client {
     /// The sidebar's rectangle: the window's left edge, from the top over the title row's height down to the bottom row.
@@ -1677,7 +1678,7 @@ impl Client {
         for (key, rect) in placed.hosts.iter().filter(|(_, rect)| sidebar::in_list(*rect, r)) {
             let group = groups.iter().find(|g| &g.key == key);
             let up = group.is_none_or(|g| g.up);
-            let restarting = group.is_some_and(|g| g.restarting);
+            let mark = group.and_then(|g| self.host_mark(g));
             let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
             let name = host_name(&groups, key);
             let folded = self.win.sidebar_collapsed.contains(key);
@@ -1696,7 +1697,7 @@ impl Client {
                 .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
                     .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
                     .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query)))
-                    .when(restarting, |d| d.child(div().flex_none().text_size(px(11.5)).text_color(rgb(racks::TEXT_TERTIARY)).child("Restarting…"))))
+                    .children(mark.map(|mark| self.host_mark_el(key, mark, cx))))
                 .when(up, |d| d.child(button(format!("sidebar-host-new-{key}"), new, "New Session")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -1872,6 +1873,50 @@ impl Client {
 
         // The drop outline is an overlay: a border would take layout space and shift the rows.
         bar.when(over_new, |d| d.child(drop_outline()))
+    }
+
+    /// What `g`'s heading marks. This Mac stages no version beside its wheeld, so its update is
+    /// the one the app carries.
+    pub(super) fn host_mark(&self, g: &crate::directory::Group) -> Option<sidebar::HostMark> {
+        let update = if g.key == crate::daemon::LOCAL {
+            super::server::with(|sv| sv.control.service().and_then(|s| s.bundled_source.clone())).flatten().is_some_and(|b| !g.source.is_empty() && b != g.source)
+        } else {
+            g.update == Some(true)
+        };
+        sidebar::HostMark::of(g.up, g.restarting, g.failed, g.behind, update)
+    }
+
+    /// The mark at the right of a heading; only an update can be pressed.
+    fn host_mark_el(&self, key: &str, mark: sidebar::HostMark, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use sidebar::HostMark::*;
+        let glyph = match mark {
+            Connecting | Restarting => Some(crate::status::arc(crate::racks::TEXT_SECONDARY).into_any_element()),
+            Unreachable => self.symbol("wifi.slash", 13., ORANGE),
+            Update => self.symbol("arrow.up.circle", 14., ORANGE),
+            OtherLevel { .. } => self.symbol("arrow.up.circle", 14., crate::racks::TEXT_TERTIARY),
+        };
+        let el = div().id(gpui::SharedString::from(format!("sidebar-host-mark-{key}"))).tooltip(crate::tooltip::tip(mark.words()))
+            .ml_auto().flex_none().size(px(20.)).rounded_full().flex().items_center().justify_center().children(glyph);
+        if mark != Update {
+            return el.into_any_element();
+        }
+        let key = key.to_owned();
+        el.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.press_host_update(&key);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn press_host_update(&mut self, host: &str) {
+        self.press(format!("sidebar update {host}"));
+        if host == crate::daemon::LOCAL {
+            self.restart_server();
+        } else {
+            crate::directory::ask(crate::directory::Ask::Update { window: self.window_id.clone(), server: host.to_owned() });
+        }
     }
 
     fn sidebar_session_name(&self, host: &str, session: &str) -> String {

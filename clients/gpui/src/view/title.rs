@@ -915,10 +915,11 @@ impl Client {
                 let (icon, words) = self.connection_badge();
                 return (icon, matches!(self.link, Link::Up), format!("{}: {}", name, words.replace("wheeld", "its server")));
             }
-            match (g.up, g.restarting) {
-                (true, _) => ("checkmark", true, format!("{name}: connected")),
-                (false, true) => ("arrow.triangle.2.circlepath", true, format!("{name}: restarting")),
-                (false, false) => ("exclamationmark.triangle", false, format!("{name}: not connected")),
+            match (g.up, g.restarting, g.failed || g.behind.is_some()) {
+                (true, ..) => ("checkmark", true, format!("{name}: connected")),
+                (false, true, _) => ("arrow.triangle.2.circlepath", true, format!("{name}: restarting")),
+                (false, false, false) => ("arrow.triangle.2.circlepath", true, format!("{name}: connecting")),
+                (false, false, true) => ("exclamationmark.triangle", false, format!("{name}: not connected")),
             }
         }).collect();
         if marks.is_empty() {
@@ -1238,7 +1239,7 @@ mod tests {
     use super::*;
 
     fn group(key: &str, up: bool, sessions: &[&str]) -> crate::directory::Group {
-        crate::directory::Group { key: key.into(), id: String::new(), name: key.to_uppercase(), icon: String::new(), color: Some("blue".into()), platform: "linux_amd64".into(), up, restarting: false, update: None, sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
+        crate::directory::Group { key: key.into(), id: String::new(), name: key.to_uppercase(), icon: String::new(), color: Some("blue".into()), platform: "linux_amd64".into(), up, restarting: false, update: None, failed: false, behind: None, source: String::new(), sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
     }
 
     #[test]

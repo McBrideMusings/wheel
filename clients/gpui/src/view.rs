@@ -1097,6 +1097,8 @@ impl Client {
                 self.drop_earlier();
                 false
             }
+            // The sidebar draws it from the directory's record.
+            Event::Failed => false,
             // `crate::deliver_to` hands it to `crate::shot` before any client hears it.
             Event::DrawAlone { .. } => false,
             Event::Refused { op } => {

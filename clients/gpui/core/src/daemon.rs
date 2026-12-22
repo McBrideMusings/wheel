@@ -379,6 +379,8 @@ pub enum Event {
     /// The socket closed or could not open; the connection retries on its own. Sent once until
     /// the cause changes or the link comes up.
     Down(String),
+    /// A try to open the link failed: the socket never came up. Sent once an outage, after `Down`.
+    Failed,
     /// wheeld answered at another compatibility level (`compat`), so its frames are not read.
     Incompatible { server: u32, client: u32 },
     /// A frame was not sent because its op is not one wheeld listed: a feature sent it without
@@ -455,6 +457,8 @@ struct Hub {
     announced: Option<String>,
     /// The last outage, told again to a subscriber that joins during it.
     outage: Option<Event>,
+    /// `Failed` was told for the outage under way.
+    failed: bool,
     /// Requests sent on this socket and not answered yet, by the `req` they went out with: the op,
     /// the pane it named and when it left. Their answers become `request` lines in the app log.
     asked: std::collections::HashMap<u64, (String, Option<String>, std::time::Instant)>,
@@ -545,6 +549,9 @@ fn take(hub: &mut Hub, out: Out, live: Option<(&mut Socket, &wheel_proto::Offer,
                     if let Some(event) = hub.outage_again() {
                         hub.tell(n, event);
                     }
+                    if hub.failed {
+                        hub.tell(n, Event::Failed);
+                    }
                 }
             }
         }
@@ -633,7 +640,7 @@ fn would_block(e: &tungstenite::Error) -> bool {
 }
 
 fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::unix::net::UnixStream) {
-    let mut hub = Hub { router: crate::route::Router::default(), up: None, announced: None, outage: None, asked: Default::default(), server: first.server().to_owned(), tries: 0, quiet: Default::default() };
+    let mut hub = Hub { router: crate::route::Router::default(), up: None, announced: None, outage: None, failed: false, asked: Default::default(), server: first.server().to_owned(), tries: 0, quiet: Default::default() };
     let (mut endpoint, mut failures) = (first, 0usize);
     // A remote wheeld that is unpaired or turned off is not dialled again with its old credential.
     let mut paused = false;
@@ -656,6 +663,8 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
                     crate::applog::warn(area, &format!("link server={} {how} after {failures} failed tries: {why}", hub.server));
                 }
                 advance = !was_up;
+                // An answer at another level is not a failed try.
+                let failed = !was_up && matches!(reason, Event::Down(_));
                 hub.up = None;
                 if was_up {
                     failures = 0;
@@ -673,6 +682,12 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
                     if let Some(outage) = hub.outage_again() {
                         hub.broadcast(|| clone_outage(&outage));
                     }
+                }
+                if !failed {
+                    hub.failed = false;
+                } else if !hub.failed {
+                    hub.failed = true;
+                    hub.broadcast(|| Event::Failed);
                 }
             }
         }
@@ -704,6 +719,10 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
                     let why = format!("{error:#}");
                     hub.outage = Some(Event::Down(why.clone()));
                     hub.broadcast(|| Event::Down(why.clone()));
+                }
+                if !hub.failed {
+                    hub.failed = true;
+                    hub.broadcast(|| Event::Failed);
                 }
             }
         }
@@ -844,6 +863,7 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
                             hub.up = Some(endpoint.clone());
                             hub.outage = None;
                             hub.announced = None;
+                            hub.failed = false;
                             hub.broadcast(|| Event::Up(Box::new(endpoint.clone())));
                         }
                     } else if offer.is_none() {
@@ -1179,6 +1199,7 @@ pub(crate) mod tests {
         let (_held, _out, mut connection) = open(endpoint);
         let started = std::time::Instant::now();
         assert!(matches!(next(&mut connection), Event::Down(why) if why.contains("sent no status within 5 s")));
+        assert!(matches!(next(&mut connection), Event::Failed), "a try that never opened");
         assert!(started.elapsed() >= STATUS_TIMEOUT, "gave up before the deadline");
         assert!(matches!(next(&mut connection), Event::Up(_)), "the second wheeld never came up");
     }
@@ -1201,6 +1222,7 @@ pub(crate) mod tests {
         let (endpoint, _) = endpoint(port, "t");
         let (_held, _out, mut connection) = open(endpoint);
         assert!(matches!(next(&mut connection), Event::Down(_)));
+        assert!(matches!(next(&mut connection), Event::Failed), "a try that never opened");
         let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
         std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
@@ -1220,6 +1242,7 @@ pub(crate) mod tests {
         let (endpoint, _) = endpoint(port, "t");
         let (_held, _out, mut connection) = open(endpoint);
         assert!(matches!(next(&mut connection), Event::Down(_)));
+        assert!(matches!(next(&mut connection), Event::Failed), "a try that never opened");
         let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
         std::thread::spawn(move || loop {
             let (stream, _) = listener.accept().unwrap();
