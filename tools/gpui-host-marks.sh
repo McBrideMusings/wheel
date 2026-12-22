@@ -113,10 +113,15 @@ for _ in $(seq 1 100); do debug GET /state | grep -q "Could not connect to dev" 
 debug GET /state | grep -q "Could not connect to dev" && pass "a retry that fails posts why" || fail "no toast after the retry"
 await_mark "$B_ID" "Not connected" "the mark is back after a failed retry"
 shot retry-failed
+# A silent host takes until the deadline to fail, so the arc a press starts can be read.
+debug POST "/sidebarpress?id=retry&host=c-silent" > /dev/null
+await_mark c-silent "Connecting…" "pressing not connected shows the arc"
+await_mark c-silent "Not connected" "and the mark returns when that try fails"
 # Back again, then told to stop: the heading turns while it restarts.
 start "$T/b" "$T/b/root/current/wheeld" "$BL" "$BR"
 B_PID=${PIDS[${#PIDS[@]} - 1]}
-await_mark "$B_ID" "Restart to Update" "the host back up offers the update again"
+debug POST "/sidebarpress?id=retry&host=$B_ID" > /dev/null
+await_mark "$B_ID" "Restart to Update" "a retry of a host that is back connects"
 kill "$B_PID"
 await_mark "$B_ID" "Restarting…" "a wheeld told to stop reads Restarting"
 shot restarting
