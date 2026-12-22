@@ -336,6 +336,14 @@ local function state_class(state)
     })
 end
 
+-- A column holding a List longer than any pane here, a fixed width wide or all the width left.
+local function side_list(name, width)
+    local rows = {}
+    for i = 1, 20 do rows[i] = txt(name .. " " .. i) end
+    local frame = if width then { width = width, maxHeight = "infinity", alignment = "topLeading" } else { maxWidth = "infinity", maxHeight = "infinity", alignment = "topLeading" }
+    return col({ put("List", rows, { spacing = 2 }) }, { modifiers = { { frame = frame }, { overlay = { stroke = "separator" } } } })
+end
+
 local function layout_class()
     local row_opts = {}
     for _, j in ipairs(JUSTIFY) do
@@ -360,6 +368,9 @@ local function layout_class()
         }))
     end
     table.insert(col_opts, { "in a row beside a Table: keeps its own height", row(boxes, { justify = "start" }) })
+
+    table.insert(row_opts, { "Columns holding Lists, in a Column with a frame height: the Row and each List take the height the footer leaves",
+        col({ row({ side_list("folders", 100), side_list("songs", nil) }, { spacing = 8, align = "start" }), txt("footer", "caption") }, { spacing = 4, modifiers = { { frame = { height = 140 } } } }) })
 
     return klass("Containers and layout", "Arrange other components.", {
         { "Row", "HStack", row_opts },
@@ -540,7 +551,7 @@ local function modifiers_class(state, data)
                 { frame = { maxWidth = "infinity", maxHeight = "infinity" } }, { background = "controlBackground" },
                 { aspectRatio = { ratio = 2, contentMode = "fit" } }, { frame = { width = 120, height = 120 } }, { overlay = { stroke = "separator" } },
             } })),
-        mrow("onGeometryChange", "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told",
+        mrow("onGeometryChange", "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told. A size the view takes because of its own report arrives a frame later",
             col({ secondary(ui.computed(function()
                 local g = state.geometry:get()
                 return string.format("onGeometryChange: %g x %g", g.width, g.height)
@@ -784,6 +795,7 @@ local function system_class()
             { "horizontal", put("HSplitView", { txt("left"), txt("right") }, { modifiers = { { frame = { height = 60 } } } }) },
             -- A part's frame minWidth is the least its divider leaves it.
             { "part minWidth 120", put("HSplitView", { txt("at least 120", nil, { modifiers = { { frame = { minWidth = 120 } } } }), txt("right") }, { modifiers = { { frame = { height = 60 } } } }) },
+            { "a List in each part: both take the split view's height", put("Column", { put("HSplitView", { put("List", { txt("one"), txt("two"), txt("three"), txt("four"), txt("five"), txt("six") }), put("List", { txt("left"), txt("right") }) }) }, { modifiers = { { frame = { height = 100 } } } }) },
             { "vertical", put("VSplitView", { txt("top"), txt("bottom") }, { modifiers = { { frame = { height = 100 } } } }) },
         } },
         { "Toolbar", "toolbar", {
