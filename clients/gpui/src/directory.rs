@@ -115,6 +115,8 @@ pub enum Ask {
     SetEnabled { server: String, enabled: bool },
     /// Drop `server`'s connection and dial it again.
     Reconnect { server: String },
+    /// Dial `server`, which is down, at once; `window` hears a try that fails.
+    Redial { window: String, server: String },
     /// Run the version a deploy staged on `server` (`server_update`); `window` hears a refusal.
     Update { window: String, server: String },
     /// Restart Server was run on this Mac's wheeld.
@@ -135,6 +137,8 @@ struct Entry {
     out: Outbox,
     spaces: Vec<layout::Space>,
     layout_sessions: Vec<layout::Session>,
+    /// The window whose Retry is being tried.
+    redialled_by: Option<String>,
     /// `session_new` requests in flight: req, the window that asked.
     pending: Vec<(u64, String)>,
     /// `server_update` requests in flight: req, the window that asked.
@@ -370,7 +374,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
     let group = Group { key, id: String::new(), name, color: None, platform: String::new(), icon: String::new(), up: false, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: pump }));
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: pump }));
     crate::refresh_windows(cx);
 }
 
@@ -392,6 +396,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 entry.group.restart.up(now_ms());
                 entry.group.failed = false;
                 entry.group.behind = None;
+                entry.redialled_by = None;
                 // wheeld forgot every subscription with the old socket.
                 for i in 0..entry.relays.len() {
                     subscribe_relay(entry, i);
@@ -406,11 +411,18 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 entry.group.restart.down();
                 lose_relays(entry, &mut handed);
             }
-            Event::Failed => entry.group.failed = true,
+            Event::Failed(why) => {
+                entry.group.failed = true;
+                if let Some(window) = entry.redialled_by.take() {
+                    log(format!("server {key}: retry from window {window} failed: {why}"));
+                    failed = Some((window, format!("Could not connect to {}: {why}", entry.group.name)));
+                }
+            }
             Event::Incompatible { server, client } => {
                 log(format!("server {key}: at compatibility level {server}, this app at {client}"));
                 entry.group.lose_link();
                 entry.group.failed = false;
+                entry.redialled_by = None;
                 entry.group.behind = Some((server, client));
                 lose_relays(entry, &mut handed);
             }
@@ -495,7 +507,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
         switch(cx, &window, key, &session);
     }
     if let Some((window, message)) = failed {
-        tell(cx, &window, message);
+        tell(cx, &window, key, message);
     }
     if changed {
         settle(cx, key.to_owned());
@@ -764,6 +776,19 @@ fn run(cx: &mut App, ask: Ask) {
                 sync(cx);
             }
         }
+        Ask::Redial { window, server } => {
+            ENTRIES.with(|e| {
+                if let Some(entry) = e.borrow_mut().iter_mut().find(|e| e.group.key == server && !e.group.up) {
+                    log(format!("server {server}: retry asked by window {window}"));
+                    // Back to the arc until this try ends.
+                    entry.group.failed = false;
+                    entry.group.restart.clear();
+                    entry.redialled_by = Some(window);
+                    entry.out.retry();
+                }
+            });
+            crate::refresh_windows(cx);
+        }
         Ask::Update { window, server } => update(cx, window, server),
         Ask::Restarting => restart_step(cx, daemon::LOCAL.to_owned(), |group| group.restart.begin(now_ms(), group.up, false)),
         Ask::Resumed { server } => restart_step(cx, server, |group| group.restart.resumed(now_ms())),
@@ -964,7 +989,7 @@ fn new_session(cx: &mut App, window: String, server: String) {
         });
         if let Some(window) = dropped {
             log(format!("server {server}: no answer to New Session (req {req}) for window {window} in {}s", NEW_SESSION_WAIT.as_secs()));
-            cx.update(|cx| tell(cx, &window, format!("{} did not answer New Session", name_of(&server))));
+            cx.update(|cx| tell(cx, &window, &server, format!("{} did not answer New Session", name_of(&server))));
         }
     })
     .detach();
@@ -997,10 +1022,10 @@ fn listed(cx: &mut App, job: Task<Result<servers::Server>>, verb: &'static str) 
 }
 
 /// An error a window should see as a notice.
-fn tell(cx: &mut App, window: &str, text: String) {
+fn tell(cx: &mut App, window: &str, server: &str, text: String) {
     if let Some(handle) = crate::window_handle(window) {
         let _ = handle.update(cx, |client, _, cx| {
-            client.directory_error(text);
+            client.directory_error(server, text);
             cx.notify();
         });
     }
@@ -1011,7 +1036,7 @@ fn tell(cx: &mut App, window: &str, text: String) {
 #[cfg(test)]
 pub fn seed(group: Group, endpoint: Endpoint, spaces: Vec<layout::Space>) {
     let (out, _) = Outbox::detached();
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces, layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces, layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
 }
 
 #[cfg(test)]
@@ -1030,7 +1055,7 @@ mod relay_tests {
         let (out, sent) = Outbox::detached();
         let group = Group { key: "b".into(), id: "b".into(), name: "mac".into(), color: None, platform: String::new(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
         let endpoint = Endpoint::remote("wss://b/ws", "b", "t", "");
-        ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
+        ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
         sent
     }
 

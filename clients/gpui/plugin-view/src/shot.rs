@@ -172,3 +172,66 @@ fn run_with(host: PluginHost<()>, w: f32, h: f32, font: &str, out: Option<&Path>
     let raised = std::mem::take(&mut *raised.borrow_mut());
     Ok((drawn, raised))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    const FILE: &str = "/picture.webp";
+
+    fn answer(mime: &str, body: Vec<u8>) -> crate::Load {
+        crate::images::loaded(FILE, Ok(wheel_proto::fetch::Reply { status: 200, path: Some(FILE.into()), mime: Some(mime.into()), etag: None, total: None, body }))
+    }
+
+    /// Draws `window` until some pixel is pure in `channel` (red, green, blue) and says whether it was within 5 s: GPUI
+    /// times a picture's frames by the real clock.
+    fn shows(cx: &mut HeadlessAppContext, window: gpui::WindowHandle<Shot>, channel: usize) -> bool {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            cx.update_window(window.into(), |_, window, _| window.refresh()).unwrap();
+            cx.run_until_parked();
+            let drawn = cx.capture_screenshot(window.into()).unwrap();
+            if drawn.pixels().any(|p| (0..3).all(|c| if c == channel { p[c] > 250 } else { p[c] < 5 })) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// An animated picture plays in a page, resizable or not, and a still one written over its file replaces it from the
+    /// second frame, a frame the still one does not have.
+    #[test]
+    fn an_animated_picture_plays_and_a_still_one_takes_its_place() {
+        if let Err(e) = gpui_wgpu::WgpuHeadlessRenderer::new() {
+            return eprintln!("skipped: no wgpu renderer: {e:#}");
+        }
+        let mut green = vec![];
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 255, 0, 255])).write_to(&mut std::io::Cursor::new(&mut green), image::ImageFormat::Png).unwrap();
+        for resizable in [false, true] {
+            let mut cx = HeadlessAppContext::with_platform(Arc::new(gpui_wgpu::CosmicTextSystem::new("Inter")), Arc::new(()), || {
+                Some(Box::new(gpui_wgpu::WgpuHeadlessRenderer::new().unwrap()) as Box<dyn PlatformHeadlessRenderer>)
+            });
+            cx.update(crate::init);
+            let mut page = serde_json::json!({"component": "Image", "url": format!("file://{FILE}")});
+            if resizable {
+                page["modifiers"] = serde_json::json!([{"resizable": true}, {"frame": {"width": 20, "height": 20}}]);
+            }
+            let images = ImageState::default();
+            let put = |images: &ImageState, load| images.loads.borrow_mut().insert((String::new(), FILE.to_owned()), load);
+            put(&images, answer("image/webp", include_bytes!("testdata/two-frames.webp").to_vec()));
+            let mut shot = Shot { plugins: PluginHosts::default(), controls: Rc::default(), symbols: Default::default(), images, size: (40., 40.), raised: Rc::default() };
+            shot.plugins.insert(PANE.to_owned(), host_of(&wheel_luau::PaneNode::from_json(page).unwrap()));
+            let window = cx
+                .open_window(size(px(40.), px(40.)), move |window, cx| {
+                    window.activate_window();
+                    cx.new(|_| shot)
+                })
+                .unwrap();
+            assert!(shows(&mut cx, window, 0), "resizable {resizable}: the first frame, red");
+            assert!(shows(&mut cx, window, 2), "resizable {resizable}: the second frame, blue");
+            window.update(&mut cx, |shot, _, _| put(&shot.images, answer("image/png", green.clone()))).unwrap();
+            assert!(shows(&mut cx, window, 1), "resizable {resizable}: the still picture, green");
+        }
+    }
+}

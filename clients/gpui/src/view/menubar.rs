@@ -215,7 +215,7 @@ impl MenuBar {
                 self.up = false;
                 true
             }
-            Event::Failed => false,
+            Event::Failed(_) => false,
             Event::Refused { op } => {
                 self.log(format!("refused `{op}`: wheeld did not list it, and the item sent it without checking"));
                 false

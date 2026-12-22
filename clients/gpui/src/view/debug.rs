@@ -640,13 +640,18 @@ impl Client {
                             let host = q("host").unwrap_or_else(|| self.server().to_owned());
                             self.press_host_update(&host);
                         }
+                        // A host's not-connected mark.
+                        Some("retry") => {
+                            let host = q("host").unwrap_or_else(|| self.server().to_owned());
+                            self.press_host_retry(&host);
+                        }
                         // A session divider's New Tab and fold: `session=` names it, on `host=` or this window's host.
                         Some(id @ ("new-tab" | "fold-session")) => {
                             let host = q("host").unwrap_or_else(|| self.server().to_owned());
                             let Some(session) = q("session") else { return refuse(BAD, "session= is required with new-tab and fold-session") };
                             if id == "new-tab" { self.sidebar_new_tab(&host, &session) } else { self.fold_session(&host, &session) }
                         }
-                        _ => return refuse(BAD, "id is toggle, views, palette, new, settings, add-host, new-session, fold, update, new-tab or fold-session, or space= with host="),
+                        _ => return refuse(BAD, "id is toggle, views, palette, new, settings, add-host, new-session, fold, update, retry, new-tab or fold-session, or space= with host="),
                     }
                 }
                 None

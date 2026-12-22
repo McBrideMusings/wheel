@@ -1699,9 +1699,11 @@ impl Client {
                     cx.notify();
                 }))
                 .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
-                    .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
-                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(rems(13. / 16.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query)))
-                    .children(mark.map(|mark| self.host_mark_el(key, mark, cx))))
+                    .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(match mark {
+                        Some(mark) => Some(self.host_mark_el(key, mark, cx)),
+                        None => self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour),
+                    }))
+                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(rems(13. / 16.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query))))
                 .when(up, |d| d.child(button(format!("sidebar-host-new-{key}"), new, "New Session")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -1900,7 +1902,7 @@ impl Client {
         sidebar::HostMark::of(g.key == crate::daemon::LOCAL, g.up && !lost, g.restart.blocks() && !lost, g.failed || lost, g.behind, update)
     }
 
-    /// The mark at the right of a heading; only an update can be pressed.
+    /// Stands in the machine icon's place; an update and a lost link can be pressed.
     fn host_mark_el(&self, key: &str, mark: sidebar::HostMark, cx: &mut Context<Self>) -> gpui::AnyElement {
         use sidebar::HostMark::*;
         let glyph = match mark {
@@ -1910,18 +1912,23 @@ impl Client {
             OtherLevel { .. } => self.symbol("arrow.up.circle", 14., crate::racks::TEXT_TERTIARY),
         };
         let el = div().id(gpui::SharedString::from(format!("sidebar-host-mark-{key}"))).tooltip(crate::tooltip::tip(mark.words()))
-            .ml_auto().flex_none().size(px(20.)).rounded_full().flex().items_center().justify_center().children(glyph);
-        if mark != Update {
+            .flex_none().size(px(20.)).rounded_full().flex().items_center().justify_center().children(glyph);
+        if !matches!(mark, Update | Unreachable) {
             return el.into_any_element();
         }
         let key = key.to_owned();
         el.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.press_host_update(&key);
+                if mark == Update { this.press_host_update(&key) } else { this.press_host_retry(&key) }
                 cx.notify();
             }))
             .into_any_element()
+    }
+
+    pub(super) fn press_host_retry(&mut self, host: &str) {
+        self.press(format!("sidebar retry {host}"));
+        crate::directory::ask(crate::directory::Ask::Redial { window: self.window_id.clone(), server: host.to_owned() });
     }
 
     pub(super) fn press_host_update(&mut self, host: &str) {
