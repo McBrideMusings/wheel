@@ -93,8 +93,8 @@ impl wheel_plugin_view::PluginClient for Client {
     fn plugin_share(&mut self, pane: &str, id: &str) {
         Client::plugin_share(self, pane, id)
     }
-    fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, cx: &mut Context<Self>) {
-        Client::plugin_pick_files(self, pane, id, key, multiple, cx)
+    fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, types: Vec<String>, cx: &mut Context<Self>) {
+        Client::plugin_pick_files(self, pane, id, key, multiple, types, cx)
     }
     fn plugin_drop_target(pane: &str, id: &str, i: usize, wrapper: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
         let key = drop_key(pane, id, i);
@@ -849,16 +849,14 @@ impl Client {
     /// A `fileImporter` presented on node `id`: the Mac's open panel (files only). When wheeld runs on another machine each pick is
     /// uploaded to it, so the `paths` the script gets are paths there; on this machine they are the picks. Cancelling raises `paths = {}`,
     /// and an upload that failed raises the paths that made it with `error`.
-    pub fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, cx: &mut Context<Self>) {
-        self.log(format!("plugin file importer pane={pane} node={id} multiple={multiple}"));
-        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple, prompt: None });
+    pub fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, types: Vec<String>, cx: &mut Context<Self>) {
+        self.log(format!("plugin file importer pane={pane} node={id} multiple={multiple} types={}", types.join(",")));
+        let chosen = crate::appkit::dialogs::pick_files(multiple, &types);
         let (pane, id, key) = (pane.to_owned(), id.to_owned(), key.to_owned());
         let endpoint = self.endpoint.clone();
         cx.spawn(async move |this, cx| {
-            let picked = match chosen.await {
-                Ok(Ok(Some(paths))) => paths,
-                _ => vec![],
-            };
+            // A cancelled panel closes the channel: no files.
+            let picked: Vec<std::path::PathBuf> = chosen.await.unwrap_or_default().into_iter().map(Into::into).collect();
             let (stored, error) = stored_paths(&endpoint, &pane, picked).await;
             let _ = this.update(cx, |this, cx| {
                 this.plugin_raise_files(&pane, &id, &key, stored, error, serde_json::json!({}), cx);

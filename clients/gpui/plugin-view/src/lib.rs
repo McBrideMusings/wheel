@@ -131,5 +131,5 @@ pub trait PluginClient: Sized + 'static {
         gpui::IntoElement::into_any_element(gpui::ParentElement::child(wrapper, el))
     }
 
-    fn plugin_pick_files(&mut self, _pane: &str, _id: &str, _key: &str, _multiple: bool, _cx: &mut Context<Self>) {}
+    fn plugin_pick_files(&mut self, _pane: &str, _id: &str, _key: &str, _multiple: bool, _types: Vec<String>, _cx: &mut Context<Self>) {}
 }

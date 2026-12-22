@@ -980,10 +980,14 @@ impl<C: PluginClient> Draw<'_, C> {
                 None => return Err(el),
             },
             // A node that can be picked up and dropped on a `dropDestination {for = "payload"}`: `payload` is what the target's action gets.
-            // The drag image is a chip with `payload.label`; the Mac draws no `preview` node there.
+            // The drag image is a chip with the text lines inside `preview` (a stack, its text and nothing of its layout), else `payload.label`.
             "draggable" if arg.is_object() => {
                 let payload = Payload { value: arg.get("payload").cloned().unwrap_or(Json::Null), label: arg.get("payload").and_then(|p| p.get("label")).and_then(Json::as_str).unwrap_or("").to_owned() };
-                wrap().id(el_id(self.pane, &n.id, &format!("drag{i}"))).on_drag(payload, |p, _, _, cx| cx.new(|_| Ghost(p.label.clone()))).child(el).into_any_element()
+                let lines = self.embedded(n, &format!("modifiers.{i}.draggable.preview")).map(|p| preview_lines(self.tree, p)).unwrap_or_default();
+                wrap().id(el_id(self.pane, &n.id, &format!("drag{i}"))).on_drag(payload, move |p, _, _, cx| {
+                    let lines = if lines.is_empty() && !p.label.is_empty() { vec![p.label.clone()] } else { lines.clone() };
+                    cx.new(|_| Ghost(lines))
+                }).child(el).into_any_element()
             }
             // A payload dragged over the view raises `isTargeted` with `targeted`; dropped on it, `action` gets `payload`, `x` and `y` in the view's points.
             "dropDestination" if arg.get("for").and_then(Json::as_str) == Some("payload") => {
@@ -1026,9 +1030,10 @@ impl<C: PluginClient> Draw<'_, C> {
                 if arg.get("presented").and_then(Json::as_bool) == Some(true) {
                     if self.host.importing.borrow_mut().insert(id.clone()) {
                         let (key, multiple) = (format!("modifiers.{i}.fileImporter.action"), arg.get("allowsMultipleSelection").and_then(Json::as_bool) == Some(true));
+                        let types = picker_types(arg.get("allowedContentTypes"));
                         let client = cx.entity().downgrade();
                         cx.defer(move |cx| {
-                            client.update(cx, |this, cx| this.plugin_pick_files(&pane, &id, &key, multiple, cx)).ok();
+                            client.update(cx, |this, cx| this.plugin_pick_files(&pane, &id, &key, multiple, types, cx)).ok();
                         });
                     }
                 } else {
@@ -2037,6 +2042,16 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_preview_gives_up_its_text_lines_in_reading_order() {
+        let mut tree = ViewTree::default();
+        tree.reconcile(&wheel_luau::PaneNode::from_json(serde_json::json!({"component": "Column", "children": [
+            {"component": "Row", "children": [{"component": "Icon", "name": "film"}, {"component": "Text", "text": "clip-a.mp4"}]},
+            {"component": "Text", "text": "0:12"}, {"component": "Text", "text": ""},
+        ]})).unwrap());
+        assert_eq!(preview_lines(&tree, tree.node("root").unwrap()), ["clip-a.mp4", "0:12"]);
+    }
+
+    #[test]
     fn a_container_bounds_only_the_axes_its_content_does_not_size() {
         let mut tree = ViewTree::default();
         tree.reconcile(&wheel_luau::PaneNode::from_json(serde_json::json!({"component": "Column", "children": [
@@ -2436,11 +2451,68 @@ struct Payload {
     label: String,
 }
 
-/// The drag image of a `draggable`: a chip with its payload's `label`.
-struct Ghost(String);
+/// The drag image of a `draggable`: a chip holding the lines of text of its `preview`, else its payload's `label`.
+struct Ghost(Vec<String>);
 
 impl gpui::Render for Ghost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().px_2().py_1().rounded_md().bg(rgba(0x000000b3)).text_color(rgb(0xffffff)).text_size(px(12.)).child(if self.0.is_empty() { "⠿".to_owned() } else { self.0.clone() })
+        let chip = div().px_2().py_1().rounded_md().bg(rgba(0x000000b3)).text_color(rgb(0xffffff)).text_size(px(12.)).flex().flex_col();
+        if self.0.is_empty() {
+            return chip.child("⠿".to_owned());
+        }
+        self.0.iter().fold(chip, |chip, line| chip.child(line.clone()))
+    }
+}
+
+/// The text of every `Text` under `root`, in reading order: what the Mac's drag chip shows of a `preview` node.
+fn preview_lines(tree: &ViewTree, root: &ViewNode) -> Vec<String> {
+    let mut out = vec![];
+    let mut pending = vec![root];
+    while let Some(n) = pending.pop() {
+        if n.component == "Text" {
+            if let Some(t) = n.props.get("text").and_then(Json::as_str).filter(|t| !t.is_empty()) {
+                out.push(t.to_owned());
+            }
+        }
+        let mut kids: Vec<&ViewNode> = n.parts().into_iter().filter_map(|id| tree.node(id)).collect();
+        kids.reverse();
+        pending.extend(kids);
+    }
+    out
+}
+
+/// What an open panel filters by for a `fileImporter`'s `allowedContentTypes`: the type identifiers and file extensions the panel
+/// takes. `movie`, `audio`, `image`, `text`, `pdf` and `data` name their identifiers; an identifier (it holds a dot) or an extension
+/// stands for itself; `item`, no list or an empty one allows every file, which is an empty result.
+pub fn picker_types(names: Option<&Json>) -> Vec<String> {
+    let mut out = vec![];
+    for name in names.and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str) {
+        let one = match name {
+            "item" => return vec![],
+            "movie" => "public.movie",
+            "audio" => "public.audio",
+            "image" => "public.image",
+            "text" => "public.text",
+            "pdf" => "com.adobe.pdf",
+            "data" => "public.data",
+            other => other.trim_start_matches('.'),
+        };
+        if !one.is_empty() && !out.iter().any(|o| o == one) {
+            out.push(one.to_string());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod picker_tests {
+    use super::picker_types;
+    use serde_json::json;
+
+    #[test]
+    fn names_become_the_identifiers_and_extensions_an_open_panel_takes() {
+        assert_eq!(picker_types(Some(&json!(["movie", "audio", "wav", ".mp3", "public.mpeg-4", "movie"]))), ["public.movie", "public.audio", "wav", "mp3", "public.mpeg-4"]);
+        assert_eq!(picker_types(Some(&json!(["movie", "item"]))), Vec::<String>::new());
+        assert_eq!(picker_types(None), Vec::<String>::new());
     }
 }

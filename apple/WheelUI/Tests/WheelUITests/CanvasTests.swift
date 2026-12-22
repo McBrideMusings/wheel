@@ -75,11 +75,32 @@ import WheelKit
         #expect(c.x == -400)
     }
 
-    @Test func aTouchEventHasNoModifiersAndOneClickOnDown() {
+    @Test func aTouchEventCarriesTheKeysHeldAndItsClickCountOnDown() {
         let down = CanvasPointerEvent(kind: "down", point: CGPoint(x: 3, y: 4)).fields
         #expect(down["modifiers"] == .array([]))
         #expect(down["button"] == .number(0))
         #expect(down["clicks"] == .number(1))
         #expect(CanvasPointerEvent(kind: "drag", point: .zero).fields["clicks"] == nil)
+        var held = CanvasPointerEvent(kind: "down", point: .zero, clicks: 2)
+        held.modifiers = ["shift", "option"]
+        #expect(held.fields["modifiers"] == .array([.string("shift"), .string("option")]))
+        #expect(held.fields["clicks"] == .number(2))
+    }
+
+    @Test func tapsCloseTogetherCountUpAndAMoveOrAPauseStartsOver() {
+        var t = CanvasTouches()
+        func tap(_ p: CGPoint, at time: TimeInterval, moveBy: Double = 0) -> Int {
+            let down = t.began(1, p, at: time)
+            if moveBy > 0 { _ = t.moved(1, CGPoint(x: p.x + moveBy, y: p.y)) }
+            _ = t.ended(1, p, at: time + 0.05)
+            return down[0].clicks
+        }
+        #expect(tap(CGPoint(x: 10, y: 10), at: 0) == 1)
+        #expect(tap(CGPoint(x: 12, y: 11), at: 0.2) == 2)
+        #expect(tap(CGPoint(x: 12, y: 11), at: 0.4) == 3)
+        #expect(tap(CGPoint(x: 12, y: 11), at: 1.5) == 1, "a pause between taps starts over")
+        #expect(tap(CGPoint(x: 200, y: 11), at: 1.7) == 1, "a tap far from the last starts over")
+        #expect(tap(CGPoint(x: 200, y: 11), at: 1.9, moveBy: 60) == 2)
+        #expect(tap(CGPoint(x: 200, y: 11), at: 2.1) == 1, "a press that dragged is not a tap")
     }
 }
