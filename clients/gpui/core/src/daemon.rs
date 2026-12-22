@@ -304,6 +304,8 @@ enum Out {
     /// Close the socket and read the server list again: its server was taken off the app's
     /// list, so the connection waits, every subscriber still joined, until it is listed again.
     Close(String),
+    /// Dial now instead of at the end of the pause, and report how that goes.
+    Retry,
 }
 
 /// Where one subscriber (a window, the menu bar) queues frames for wheeld. Each one also wakes the
@@ -336,6 +338,11 @@ impl Outbox {
     /// watch) is let go, and nothing more reaches it.
     pub fn leave(&self) {
         let _ = self.put(Out::Leave(self.n));
+    }
+
+    /// A link that is down is dialled at once; a try that fails is told as `Failed`.
+    pub fn retry(&self) {
+        let _ = self.put(Out::Retry);
     }
 
     fn put(&self, out: Out) -> Result<(), mpsc::SendError<Out>> {
@@ -379,8 +386,9 @@ pub enum Event {
     /// The socket closed or could not open; the connection retries on its own. Sent once until
     /// the cause changes or the link comes up.
     Down(String),
-    /// A try to open the link failed: the socket never came up. Sent once an outage, after `Down`.
-    Failed,
+    /// A try to open the link failed, and why: the socket never came up. Sent once an outage, after
+    /// `Down`, and again after each [`Outbox::retry`].
+    Failed(String),
     /// wheeld answered at another compatibility level (`compat`), so its frames are not read.
     Incompatible { server: u32, client: u32 },
     /// A frame was not sent because its op is not one wheeld listed: a feature sent it without
@@ -525,6 +533,13 @@ impl Hub {
             self.router.gone(n);
         }
     }
+    /// Why the outage under way began, in words.
+    fn why(&self) -> String {
+        match &self.outage {
+            Some(Event::Down(why)) => why.clone(),
+            _ => String::new(),
+        }
+    }
     fn outage_again(&self) -> Option<Event> {
         match &self.outage {
             Some(Event::Down(why)) => Some(Event::Down(why.clone())),
@@ -550,11 +565,13 @@ fn take(hub: &mut Hub, out: Out, live: Option<(&mut Socket, &wheel_proto::Offer,
                         hub.tell(n, event);
                     }
                     if hub.failed {
-                        hub.tell(n, Event::Failed);
+                        let why = hub.why();
+                        hub.tell(n, Event::Failed(why));
                     }
                 }
             }
         }
+        Out::Retry => hub.failed = false,
         Out::Close(why) => return Err(Ended::Lost { was_up: true, reason: Event::Down(why) }),
         Out::Leave(n) => {
             let undo = hub.router.leave(n);
@@ -687,7 +704,7 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
                     hub.failed = false;
                 } else if !hub.failed {
                     hub.failed = true;
-                    hub.broadcast(|| Event::Failed);
+                    hub.broadcast(|| Event::Failed(why.clone()));
                 }
             }
         }
@@ -697,15 +714,19 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
         if hub.chatty() {
             crate::applog::info(crate::applog::area::NET, &format!("reconnect server={} try={} wait_ms={}", hub.server, failures + 1, pause.as_millis()));
         }
-        std::thread::sleep(pause);
+        let until = std::time::Instant::now() + pause;
         failures += 1;
         loop {
-            match outgoing.try_recv() {
+            match outgoing.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
                 Ok(out) => {
+                    let now = matches!(out, Out::Retry);
                     let _ = take(&mut hub, out, None);
+                    if now {
+                        break;
+                    }
                 }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
         paused = false;
@@ -722,7 +743,8 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
                 }
                 if !hub.failed {
                     hub.failed = true;
-                    hub.broadcast(|| Event::Failed);
+                    let why = format!("{error:#}");
+                    hub.broadcast(|| Event::Failed(why.clone()));
                 }
             }
         }
@@ -1199,7 +1221,7 @@ pub(crate) mod tests {
         let (_held, _out, mut connection) = open(endpoint);
         let started = std::time::Instant::now();
         assert!(matches!(next(&mut connection), Event::Down(why) if why.contains("sent no status within 5 s")));
-        assert!(matches!(next(&mut connection), Event::Failed), "a try that never opened");
+        assert!(matches!(next(&mut connection), Event::Failed(_)), "a try that never opened");
         assert!(started.elapsed() >= STATUS_TIMEOUT, "gave up before the deadline");
         assert!(matches!(next(&mut connection), Event::Up(_)), "the second wheeld never came up");
     }
@@ -1222,7 +1244,7 @@ pub(crate) mod tests {
         let (endpoint, _) = endpoint(port, "t");
         let (_held, _out, mut connection) = open(endpoint);
         assert!(matches!(next(&mut connection), Event::Down(_)));
-        assert!(matches!(next(&mut connection), Event::Failed), "a try that never opened");
+        assert!(matches!(next(&mut connection), Event::Failed(_)), "a try that never opened");
         let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
         std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
@@ -1235,6 +1257,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_retry_dials_again_and_says_why_it_failed_again() {
+        let free = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let (endpoint, _) = endpoint(port, "t");
+        let (_held, out, mut connection) = open(endpoint);
+        assert!(matches!(next(&mut connection), Event::Down(_)));
+        assert!(matches!(next(&mut connection), Event::Failed(why) if !why.is_empty()));
+        out.retry();
+        assert!(matches!(next(&mut connection), Event::Failed(why) if !why.is_empty()), "the retry said nothing");
+    }
+
+    #[test]
     fn an_unreachable_daemon_that_starts_old_is_reported_as_old() {
         let free = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = free.local_addr().unwrap().port();
@@ -1242,7 +1277,7 @@ pub(crate) mod tests {
         let (endpoint, _) = endpoint(port, "t");
         let (_held, _out, mut connection) = open(endpoint);
         assert!(matches!(next(&mut connection), Event::Down(_)));
-        assert!(matches!(next(&mut connection), Event::Failed), "a try that never opened");
+        assert!(matches!(next(&mut connection), Event::Failed(_)), "a try that never opened");
         let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
         std::thread::spawn(move || loop {
             let (stream, _) = listener.accept().unwrap();

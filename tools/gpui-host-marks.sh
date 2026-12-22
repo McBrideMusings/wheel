@@ -23,8 +23,11 @@ cleanup() {
 trap cleanup EXIT
 start() { # <dir> <wheeld> <local port> [remote port]
   mkdir -p "$1/support" "$1/logs"
-  : > "$1/machine.toml"
-  [ -n "${4:-}" ] && printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$4" > "$1/machine.toml"
+  # Named for the pictures: the app's own wheeld reads mac, the paired one dev.
+  local name=mac
+  [ -n "${4:-}" ] && name=dev
+  printf '[server]\nname = "%s"\n' "$name" > "$1/machine.toml"
+  [ -n "${4:-}" ] && printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$4" >> "$1/machine.toml"
   "$2" --usage-fixture "$T/usage.json" --listen "127.0.0.1:$3" --support-dir "$1/support" --machine-file "$1/machine.toml" --log-dir "$1/logs" --cli "$WHEEL" >> "$1/wheeld.out" 2>&1 &
   PIDS+=($!)
   for _ in $(seq 1 100); do [ -f "$1/support/token" ] && nc -z 127.0.0.1 "$3" > /dev/null 2>&1 && return; sleep 0.2; done
@@ -75,7 +78,7 @@ path = sys.argv[1]
 servers = json.load(open(path))
 b = servers[0]
 silent = copy.deepcopy(b)
-silent.update(id="c-silent", label="silent")
+silent.update(id="c-silent", label="agent")
 # TEST-NET-1: packets go nowhere, so a try lasts until it times out.
 silent["addresses"] = [dict(b["addresses"][0], url="wss://192.0.2.1:7430/ws")]
 silent.pop("answered", None)
@@ -105,6 +108,11 @@ await_mark "$B_ID" "Restart to Update" "a refused update leaves the offer"
 kill -9 "$B_PID"
 await_mark "$B_ID" "Not connected" "a host whose wheeld is gone reads Not connected"
 shot host-gone
+debug POST "/sidebarpress?id=retry&host=$B_ID" > /dev/null
+for _ in $(seq 1 100); do debug GET /state | grep -q "Could not connect to dev" && break; sleep 0.2; done
+debug GET /state | grep -q "Could not connect to dev" && pass "a retry that fails posts why" || fail "no toast after the retry"
+await_mark "$B_ID" "Not connected" "the mark is back after a failed retry"
+shot retry-failed
 # Back again, then told to stop: the heading turns while it restarts.
 start "$T/b" "$T/b/root/current/wheeld" "$BL" "$BR"
 B_PID=${PIDS[${#PIDS[@]} - 1]}

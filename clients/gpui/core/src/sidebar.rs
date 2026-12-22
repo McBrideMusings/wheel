@@ -789,10 +789,6 @@ impl HostMark {
             _ => Some(Self::Connecting),
         }
     }
-    /// The restart button and the arc it turns into stand in the machine icon's place; the rest sit at the heading's right.
-    pub fn takes_icon(self) -> bool {
-        matches!(self, Self::Update | Self::Restarting)
-    }
     /// The tooltip.
     pub fn words(self) -> &'static str {
         match self {
@@ -1238,8 +1234,6 @@ mod tests {
         let mark = |up, restarting, failed, behind, update| HostMark::of(false, up, restarting, failed, behind, update);
         assert_eq!(mark(true, false, false, None, false), None);
         assert_eq!(mark(true, false, false, None, true), Some(HostMark::Update));
-        assert!(HostMark::Update.takes_icon() && HostMark::Restarting.takes_icon());
-        assert!(!HostMark::Unreachable.takes_icon() && !HostMark::Connecting.takes_icon() && !HostMark::OtherLevel { older: true }.takes_icon());
         assert_eq!(mark(false, false, false, None, false), Some(HostMark::Connecting));
         assert_eq!(mark(false, false, true, None, true), Some(HostMark::Unreachable));
         assert_eq!(mark(false, true, true, None, false), Some(HostMark::Restarting));
