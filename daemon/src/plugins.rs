@@ -517,7 +517,9 @@ pub(crate) fn project_plugin_dirs(space_dir: &str) -> Vec<PathBuf> {
 /// machine then built-in. A project package whose id a nearer project folder has is left out.
 pub(crate) fn discover(space_dir: Option<&str>, machine_dir: &Path) -> Vec<Package> {
     let mut all: Vec<Package> = Vec::new();
-    for dir in space_dir.map(project_plugin_dirs).unwrap_or_default() {
+    // A `wheel.toml` in the home folder makes `~/.wheel/plugins` look like a project's folder too.
+    let machine = real_path(machine_dir);
+    for dir in space_dir.map(project_plugin_dirs).unwrap_or_default().into_iter().filter(|d| real_path(d) != machine) {
         for package in scan(&dir, PluginScope::Project) {
             if !all.iter().any(|p| p.info.id == package.info.id) {
                 all.push(package);
@@ -1723,6 +1725,21 @@ actions = ["go"]
         assert!(in_a.iter().any(|p| p.info.id == "demo"));
         assert!(!in_b.iter().any(|p| p.info.id == "demo"));
         assert!(in_b.iter().any(|p| p.info.id == "sample"), "built-ins are everywhere");
+    }
+
+    #[test]
+    fn a_project_folder_that_is_the_machines_lists_its_packages_once() {
+        let root = crate::test_support::scratch();
+        let (home, child) = (root.join("home"), root.join("home/project"));
+        std::fs::create_dir_all(&child).unwrap();
+        std::fs::write(home.join("wheel.toml"), "").unwrap();
+        let machine = home.join(".wheel/plugins");
+        write_plugin(&machine, "demo", GOOD);
+        std::os::unix::fs::symlink(&home, root.join("linked")).unwrap();
+        for (dir, machine) in [(child.clone(), machine.clone()), (home.clone(), machine.clone()), (child, root.join("linked/.wheel/plugins"))] {
+            let demos: Vec<PluginScope> = discover(dir.to_str(), &machine).iter().filter(|p| p.info.id == "demo").map(|p| p.info.scope).collect();
+            assert_eq!(demos, [PluginScope::Machine], "{}", dir.display());
+        }
     }
 
     #[test]

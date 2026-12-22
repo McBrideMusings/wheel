@@ -483,9 +483,10 @@ impl Client {
         }
     }
     /// Something the directory did for this window failed: say so in a notice.
-    pub fn directory_error(&mut self, text: String) {
+    /// One toast per server, so a second machine's error leaves the first to be read.
+    pub fn directory_error(&mut self, server: &str, text: String) {
         self.log(text.clone());
-        self.post(crate::toasts::Toast::posted("directory".into(), crate::toasts::Level::Error, text, None));
+        self.post(crate::toasts::Toast::posted(format!("directory:{server}"), crate::toasts::Level::Error, text, None));
     }
     /// The Add Remote Host panel: a search-style field over one centred line that says what to
     /// type, then Connecting…, Pairing… or the error in its place. Return adds; a click outside
