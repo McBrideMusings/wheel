@@ -1,7 +1,7 @@
 //! A plugin pane's WheelUI tree drawn by GPUI (wheel-4d1o.2): Column, Row, Text, Divider, Button,
 //! TextField, List, Icon, Image, Link, ProgressView, Card and their modifiers, with the defaults
 //! WheelUI's `Basics.swift` and `Modifiers.swift` give them; `controls.rs` draws the rest.
-//! A name neither draws draws nothing, as WheelUI's catalog does for a name it lacks.
+//! A name outside `COMPONENTS` that neither draws shows the warning mark; one inside it draws nothing.
 use crate::prelude::*;
 use serde_json::{Map, Value as Json};
 use wheel_luau::tree::{ViewNode, ViewTree, ancestors, child_id, relative_axes, text as json_text};
@@ -217,14 +217,14 @@ pub fn tall(d: gpui::Div, env: Env) -> gpui::Div {
 }
 
 /// Whether node `n` takes the width it is offered, as its SwiftUI view does: a Column or ZStack holding a
-/// child that does, a `resizable` Image, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a bar, and a Row
+/// child that does, a `resizable` Image, a Card, a Canvas, an embed of a pane, a field, a horizontal Divider, a List, a LazyVGrid, a bar, and a Row
 /// holding a justify spacer. A `Spacer` takes the width in a Row, but leaves a Column holding it as narrow as SwiftUI's VStack.
 pub fn takes_width(tree: &ViewTree, n: &ViewNode) -> bool {
     match n.component.as_str() {
         "Column" | "ZStack" => n.parts().into_iter().filter_map(|id| tree.node(id)).any(|k| k.component != "Spacer" && wide(tree, k)),
         "Spacer" => true,
         "Image" => resizable(n),
-        "Card" | "Canvas" | "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
+        "Card" | "Canvas" | "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" | "TextField" | "List" | "ViewThatFits" | "Table" | "Form" | "Section" | "LabeledContent" | "LazyVGrid" | "Slider" | "Tabs" | "Chart" | "Toolbar" | "NavigationSplitView" | "NavigationStack" | "HSplitView" | "VSplitView" => true,
         "Button" => n.parts().first().and_then(|id| tree.node(id)).is_some_and(|k| wide(tree, k)),
         "Gauge" => !matches!(n.string("style"), Some("accessoryCircular" | "accessoryCircularCapacity")),
         "Divider" => n.string("axis") != Some("vertical"),
@@ -2215,6 +2215,13 @@ mod tests {
             let root = tree.root().unwrap();
             assert_eq!(takes_width(&tree, root), wide_label, "{root:?}");
         }
+    }
+
+    #[test]
+    fn a_lazy_grid_takes_the_width_it_is_offered() {
+        let mut tree = ViewTree::new();
+        tree.reconcile(&wheel_luau::PaneNode { component: "LazyVGrid".into(), props: Default::default(), children: vec![] });
+        assert!(takes_width(&tree, tree.root().unwrap()), "a grid as narrow as its items drops a column each redraw");
     }
 
     #[test]

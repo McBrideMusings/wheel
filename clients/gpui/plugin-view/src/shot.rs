@@ -63,7 +63,7 @@ impl Render for Shot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.controls.enter(crate::scoped::SHELL);
         let (w, h) = self.size;
-        div().size_full().bg(rgb(wheel_gpui_core::racks::BG_PANE)).children(self.plugin_element(PANE, w, h, window, cx))
+        div().size_full().bg(rgb(wheel_gpui_core::racks::PANE_BG)).children(self.plugin_element(PANE, w, h, window, cx))
     }
 }
 

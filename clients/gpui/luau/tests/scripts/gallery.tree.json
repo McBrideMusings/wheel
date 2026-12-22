@@ -3781,7 +3781,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "an SF Symbol with no Lucide match draws as the platform's symbol: on the Mac and the phone; nothing on Linux"
+                                    "text" : "an SF Symbol with no Lucide match draws as the platform's symbol: on the Mac and the phone; the red warning mark where wheeld draws the page"
                                   }
                                 ],
                                 "component" : "Column",
@@ -3864,7 +3864,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "an SF Symbol with no Lucide match draws as the platform's symbol: on the Mac and the phone; nothing on Linux"
+                                "text" : "an SF Symbol with no Lucide match draws as the platform's symbol: on the Mac and the phone; the red warning mark where wheeld draws the page"
                               },
                               {
                                 "children" : [
