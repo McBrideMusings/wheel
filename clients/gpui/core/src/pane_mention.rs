@@ -184,6 +184,31 @@ pub fn history(text: &str) -> Option<Vec<Piece>> {
     }).collect())
 }
 
+/// `pieces` split into display rows: a newline in a text piece ends the row, so a chip sits on
+/// the line where it was picked. An empty row stands for a blank line.
+pub fn rows(pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
+    let mut rows: Vec<Vec<Piece>> = vec![vec![]];
+    for piece in pieces {
+        match piece {
+            Piece::Text(t) => {
+                for (i, line) in t.split('\n').enumerate() {
+                    if i > 0 {
+                        rows.push(vec![]);
+                    }
+                    if !line.is_empty() {
+                        rows.last_mut().unwrap().push(Piece::Text(line.to_owned()));
+                    }
+                }
+            }
+            chip => rows.last_mut().unwrap().push(chip),
+        }
+    }
+    if rows.len() > 1 && rows.last().is_some_and(Vec::is_empty) {
+        rows.pop();
+    }
+    rows
+}
+
 /// What a draft holds for each chip: the reference and the block the agent gets for it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chips(HashMap<String, (PaneRef, String)>);
@@ -270,6 +295,25 @@ mod tests {
             pane: pane.into(), name: name.into(), kind: if agent.is_some() { "agent" } else { "terminal" }.into(), agent: agent.map(Into::into),
             program: String::new(), folder: "/work".into(), tile: header::kind_tile("terminal", None),
         }
+    }
+
+    fn t(s: &str) -> Piece {
+        Piece::Text(s.into())
+    }
+
+    #[test]
+    fn rows_keep_a_chip_on_its_line() {
+        let c = || Piece::Pane(r("x"));
+        // The reported message: text lines, a chip after a newline, text after it, a blank line.
+        assert_eq!(
+            rows(vec![t("nha\nuh\n"), c(), t(" talk\nartifact\n\nwrap up")]),
+            vec![vec![t("nha")], vec![t("uh")], vec![c(), t(" talk")], vec![t("artifact")], vec![], vec![t("wrap up")]]
+        );
+        // Mid-line: text before and after share the chip's row.
+        assert_eq!(rows(vec![t("see "), c(), t(" now")]), vec![vec![t("see "), c(), t(" now")]]);
+        // Alone on a line, and two on one line.
+        assert_eq!(rows(vec![c()]), vec![vec![c()]]);
+        assert_eq!(rows(vec![c(), t(" "), c(), t("\n")]), vec![vec![c(), t(" "), c()]]);
     }
 
     fn r(name: &str) -> PaneRef {

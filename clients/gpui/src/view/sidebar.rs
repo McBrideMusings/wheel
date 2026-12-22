@@ -2041,8 +2041,8 @@ impl Client {
         for p in leaves {
             let focused = self.focus.current.as_deref() == Some(p.leaf.id.as_str());
             let (frame, wash) = match &p.leaf.status {
-                Some(PaneStatus::NeedsYou { .. }) => (racks::NEEDS_YOU, Some(0xFF9F0A14)),
-                Some(PaneStatus::Stopped { .. }) => (racks::STOPPED, Some(0xFF696114)),
+                Some(PaneStatus::NeedsYou { .. }) => (racks::NEEDS_YOU, Some(racks::NEEDS_YOU_ROW_RGBA)),
+                Some(PaneStatus::Stopped { .. }) => (racks::STOPPED, Some(racks::STOPPED_ROW_RGBA)),
                 _ if focused => (ACCENT, None),
                 _ => (CARD_BORDER, None),
             };
