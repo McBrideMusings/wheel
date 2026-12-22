@@ -82,12 +82,17 @@ pub fn window_shows(cx: &App, server: &str) -> bool {
 
 /// Redraw every open window after the app's list of windows changed under them: a little window
 /// opened or closed, so its owner's tab, row and grid change.
+#[track_caller]
 pub fn refresh_windows(cx: &mut App) {
-    cx.defer(|cx| {
+    let asker = std::panic::Location::caller();
+    cx.defer(move |cx| {
         view::sidebar_view::dirty_all(cx);
         let handles: Vec<view::ClientWindow> = HANDLES.with(|h| h.borrow().values().copied().collect());
         for handle in handles {
-            let _ = handle.update(cx, |_, _, cx| cx.notify());
+            let _ = handle.update(cx, |_, _, cx| {
+                let id = cx.entity_id();
+                cx.notify_at(id, asker);
+            });
         }
     });
 }

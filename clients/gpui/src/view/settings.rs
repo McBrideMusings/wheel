@@ -596,7 +596,9 @@ impl Client {
 
     /// Redraw the window after `ms`, once: the countdown and the running command have no event
     /// of their own. A timer already armed is left alone.
+    #[track_caller]
     pub(super) fn redraw_in(&mut self, ms: u64, cx: &mut Context<Self>) {
+        let asker = std::panic::Location::caller();
         // A timer already due sooner covers this one; a sooner ask arms another timer beside it.
         let due = now_ms() + ms;
         if self.redraw_due.is_some_and(|armed| armed <= due) {
@@ -612,7 +614,8 @@ impl Client {
                 // The server's window and countdown run on this timer, not only on a draw: an
                 // occluded or hidden window still rolls back on time.
                 client.tick_server(cx);
-                cx.notify();
+                let id = cx.entity_id();
+                cx.notify_at(id, asker);
             });
         })
         .detach();
