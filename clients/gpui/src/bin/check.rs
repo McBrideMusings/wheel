@@ -8583,7 +8583,7 @@ async fn command_palette(run: Run, cli_path: String, terms: Vec<&String>, cx: &m
         }
     }
     let sheet = sheet.ok_or_else(|| anyhow::anyhow!("⌘/ opened no shortcut sheet"))?;
-    ensure!(sheet[0].0 == "Panes" && sheet[0].1[0].keys == "⌘D" && sheet[1].1.iter().any(|r| r.id == "space-1" && r.keys == "⌘1"), "the sheet lists {:?}", sheet.iter().map(|g| (g.0, g.1.len())).collect::<Vec<_>>());
+    ensure!(sheet[0].0 == "Panes" && sheet[0].1[0].keys == "⌘D" && sheet.iter().any(|g| g.0 == "Spaces" && g.1.iter().any(|r| r.id == "space-1" && r.keys == "⌘1")), "the sheet lists {:?}", sheet.iter().map(|g| (g.0, g.1.len())).collect::<Vec<_>>());
     draw(window, Some(output.join("client-shortcuts.png")), cx)?;
     native.call(json!({"op":"post_key","text":"\u{1b}","code":53}));
     for _ in 0..50 {
@@ -10416,6 +10416,10 @@ async fn server_lifecycle_and_restart(run: Run, native_panes: Vec<(String, Strin
     let (word_before, control_log): (String, Vec<String>) = window.update(cx, |c, _, _| (c.server_status_word().word, log_lines(c, "daemon ")))?;
     ensure!(control_kind == "commands" && word_before == "Running", "over the fixture wheeld the control is {control_kind} and the word {word_before}");
     ensure!(control_log.is_empty(), "a bundled-server line over the fixture wheeld: {control_log:?}");
+    // The restart state every surface reads lives in the server directory, which the app starts at launch.
+    let local = Endpoint::new(&default_url(), &default_token_file())?;
+    cx.update(|cx| wheel_gpui::directory::start(cx, local));
+    pump(&mut connection, 1000, &mut layouts, window, cx).await?;
     std::fs::write(&request, "1.5")?;
     let (mut saw_down, mut down_reason, mut up_again) = (false, String::new(), false);
     let mut banner_while_down = String::new();
