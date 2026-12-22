@@ -79,6 +79,7 @@ pub fn watch_full_screen_title_bar() {
                 bar.setIgnoresMouseEvents(true);
             }
         }
+        keep_lights_in_content();
     });
     // The bar's own reveal on a pointer move raises no window update, so the app's update after
     // each event hides it too.
@@ -96,7 +97,7 @@ pub fn watch_full_screen_title_bar() {
 /// belongs.
 struct Hosted {
     window: Retained<NSWindow>,
-    buttons: Vec<(Retained<NSButton>, Retained<NSView>, NSRect)>,
+    buttons: Vec<(Retained<NSButton>, Retained<NSView>, NSRect, NSPoint)>,
 }
 
 thread_local! {
@@ -135,6 +136,31 @@ pub fn host_full_screen_lights() {
     }
 }
 
+/// AppKit lays its title bar out again while a window is in full screen and takes the buttons back
+/// into it, where they are hidden with the bar: after every update, any hosted button that is not
+/// in the content, or is hidden, is put back.
+fn keep_lights_in_content() {
+    HOSTED.with(|h| {
+        for hosted in h.borrow().iter() {
+            let Some(content) = hosted.window.contentView() else { continue };
+            for (button, _, _, spot) in &hosted.buttons {
+                // SAFETY: the button is a live window button.
+                let home = unsafe { button.superview() };
+                if home.as_ref().is_none_or(|v| !std::ptr::eq(Retained::as_ptr(v), Retained::as_ptr(&content))) {
+                    wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, "full-screen lights: a button left the content, put back");
+                    button.removeFromSuperview();
+                    button.setFrameOrigin(*spot);
+                    content.addSubview(button);
+                }
+                if button.isHidden() {
+                    wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, "full-screen lights: a button was hidden, shown");
+                    button.setHidden(false);
+                }
+            }
+        }
+    });
+}
+
 fn move_lights_into_content(window: Retained<NSWindow>) {
     let Some(content) = window.contentView() else { return };
     if HOSTED.with(|h| h.borrow().iter().any(|e| Retained::as_ptr(&e.window) == Retained::as_ptr(&window))) {
@@ -158,7 +184,7 @@ fn move_lights_into_content(window: Retained<NSWindow>) {
             objc2_app_kit::NSAutoresizingMaskOptions::ViewMaxXMargin | objc2_app_kit::NSAutoresizingMaskOptions::ViewMinYMargin
         });
         content.addSubview(&button);
-        buttons.push((button, home, frame));
+        buttons.push((button, home, frame, NSPoint::new(frame.origin.x, y)));
     }
     HOSTED.with(|h| h.borrow_mut().push(Hosted { window, buttons }));
 }
@@ -169,7 +195,7 @@ fn return_lights_to_title_bar(window: &NSWindow) {
         let at = h.iter().position(|e| std::ptr::eq(Retained::as_ptr(&e.window), window))?;
         Some(h.remove(at))
     });
-    for (button, home, frame) in hosted.into_iter().flat_map(|h| h.buttons) {
+    for (button, home, frame, _) in hosted.into_iter().flat_map(|h| h.buttons) {
         button.removeFromSuperview();
         home.addSubview(&button);
         button.setFrame(frame);
