@@ -3,6 +3,8 @@
 # deploy's folder shape (root/current, root/staged) and is reached as ssh://127.0.0.1, so it has a
 # version waiting; C is a paired address nothing answers on. Needs ssh to this Mac with no prompt.
 # SHOTS=<dir> draws the window in each state.
+# It touches no login Keychain item: the app runs under a scratch HOME, where it keeps credentials
+# in a file, and each wheeld reads usage from a fixture, so it never asks for a Claude login.
 #   tools/gpui-host-marks.sh [path to Wheel Dev.app]   # after `clients/gpui/tools/build.py dev`
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,7 +18,6 @@ pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
 port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 cleanup() {
-  for id in "${B_ID:-}" c-silent; do [ -n "$id" ] && security delete-generic-password -s "Wheel App Server" -a "$id" > /dev/null 2>&1; done
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
 }
 trap cleanup EXIT
@@ -24,7 +25,7 @@ start() { # <dir> <wheeld> <local port> [remote port]
   mkdir -p "$1/support" "$1/logs"
   : > "$1/machine.toml"
   [ -n "${4:-}" ] && printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$4" > "$1/machine.toml"
-  "$2" --listen "127.0.0.1:$3" --support-dir "$1/support" --machine-file "$1/machine.toml" --log-dir "$1/logs" --cli "$WHEEL" >> "$1/wheeld.out" 2>&1 &
+  "$2" --usage-fixture "$T/usage.json" --listen "127.0.0.1:$3" --support-dir "$1/support" --machine-file "$1/machine.toml" --log-dir "$1/logs" --cli "$WHEEL" >> "$1/wheeld.out" 2>&1 &
   PIDS+=($!)
   for _ in $(seq 1 100); do [ -f "$1/support/token" ] && nc -z 127.0.0.1 "$3" > /dev/null 2>&1 && return; sleep 0.2; done
   echo "wheeld in $1 never listened"
@@ -39,8 +40,14 @@ await_mark() { # <server> <mark> <what>
 }
 shot() { [ -n "${SHOTS:-}" ] && mkdir -p "$SHOTS" && debug POST "/window/snapshot?path=$SHOTS/$1.png" > /dev/null; }
 
+# Under a scratch HOME a Keychain call puts "Keychain Not Found" on the screen; an app built before
+# servers.rs kept credentials in a file there is never launched.
+grep -qa wheel-gpui-server-credentials.json "$APP/Contents/MacOS/Wheel" || { echo "refusing to launch $APP: built before the scratch-HOME credential file" >&2; exit 2; }
 rm -rf "$T"
-mkdir -p "$T/b/root/current"
+APP_HOME="$T/home"
+CREDS="$APP_HOME/Library/Application Support/wheel-gpui/wheel-gpui-server-credentials.json"
+mkdir -p "$T/b/root/current" "$APP_HOME"
+echo '{"accounts": []}' > "$T/usage.json"
 cp "$WHEELD" "$T/b/root/current/wheeld"
 ln -s "versions/newer-0" "$T/b/root/staged"
 AL=$(port); BL=$(port); BR=$(port); DEBUG=$(port)
@@ -50,7 +57,7 @@ B_PID=${PIDS[1]}
 B_ID=$(on "$T/b" "$BL" status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["host"]["id"])')
 on "$T/a" "$AL" space new --dir "$T" --name on-a > /dev/null
 on "$T/b" "$BL" space new --dir "$T" --name on-b > /dev/null
-WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$AL/ws" WHEEL_TOKEN_FILE="$T/a/support/token" \
+HOME="$APP_HOME" WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$AL/ws" WHEEL_TOKEN_FILE="$T/a/support/token" \
   WHEEL_GPUI_SERVERS_FILE="$T/servers.json" WHEEL_GPUI_WINDOWS_FILE="$T/windows.json" \
   "$APP/Contents/MacOS/Wheel" > "$T/app.out" 2>&1 &
 APP_PID=$!
@@ -76,9 +83,9 @@ b["addresses"] = [{"route": "ssh", "url": "ssh://%s@127.0.0.1" % os.environ["USE
 b.pop("answered", None)
 json.dump(servers + [silent], open(path, "w"), indent=2)
 PY
-security add-generic-password -U -s "Wheel App Server" -a c-silent -w unused -A > /dev/null 2>&1
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["c-silent"]="unused"; json.dump(c, open(p,"w"))' "$CREDS" || fail "pairing kept no credential file under the scratch HOME"
 # The far end of the ssh route is B, not whatever wheel this account's PATH finds.
-WHEEL_SSH_REMOTE_WHEEL="'$WHEEL' --url ws://127.0.0.1:$BL/ws --token-file '$T/b/support/token'" WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$AL/ws" WHEEL_TOKEN_FILE="$T/a/support/token" \
+WHEEL_SSH_REMOTE_WHEEL="'$WHEEL' --url ws://127.0.0.1:$BL/ws --token-file '$T/b/support/token'" HOME="$APP_HOME" WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$AL/ws" WHEEL_TOKEN_FILE="$T/a/support/token" \
   WHEEL_GPUI_SERVERS_FILE="$T/servers.json" WHEEL_GPUI_WINDOWS_FILE="$T/windows.json" \
   "$APP/Contents/MacOS/Wheel" > "$T/app2.out" 2>&1 &
 APP_PID=$!
@@ -98,5 +105,6 @@ await_mark "$B_ID" "Restart to Update" "a refused update leaves the offer"
 kill -9 "$B_PID"
 await_mark "$B_ID" "Not connected" "a host whose wheeld is gone reads Not connected"
 shot host-gone
+grep -rq "usage logins found" "$T/a/logs" "$T/b/logs" && fail "a wheeld read the Claude logins" || pass "neither wheeld read a Claude login"
 echo "$FAILS failed"
 [ "$FAILS" = 0 ]
