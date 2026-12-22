@@ -578,7 +578,7 @@ mod tests {
 
         // wheeld's own actions and feeds are listed when a pane names one it lacks.
         let why = state.plugin_action(&counter, "wheel.nope", json!({})).await.unwrap_err();
-        assert!(why.ends_with("wheel.agent.send, wheel.agent.answer, wheel.store.put, wheel.store.delete"), "{why}");
+        assert!(why.ends_with("wheel.agent.send, wheel.agent.answer, wheel.usage.refresh, wheel.store.put, wheel.store.delete"), "{why}");
 
         // A mirror of the counter reads and writes the counter's own pane values.
         let mirror = state.pane_mirror(&counter, &space.id).unwrap();

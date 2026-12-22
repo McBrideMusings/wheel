@@ -1677,7 +1677,7 @@ impl Client {
         for (key, rect) in placed.hosts.iter().filter(|(_, rect)| sidebar::in_list(*rect, r)) {
             let group = groups.iter().find(|g| &g.key == key);
             let up = group.is_none_or(|g| g.up);
-            let restarting = group.is_some_and(|g| g.restarting);
+            let restarting = group.is_some_and(|g| g.restart.blocks());
             let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
             let name = host_name(&groups, key);
             let folded = self.win.sidebar_collapsed.contains(key);
@@ -1687,6 +1687,7 @@ impl Client {
                 .flex().items_center().justify_center().rounded(px(at.w / 2.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)));
             let (new_host, fold_host, menu_host) = (key.clone(), key.clone(), key.clone());
             inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).group(hover.clone())
+                .when(restarting, |d| d.opacity(super::DOWN_OPACITY))
                 // A right press offers the host's menu: Restart Server and Remove Host.
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
@@ -1695,8 +1696,8 @@ impl Client {
                 }))
                 .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
                     .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
-                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query)))
-                    .when(restarting, |d| d.child(div().flex_none().text_size(px(11.5)).text_color(rgb(racks::TEXT_TERTIARY)).child("Restarting…"))))
+                    .child(div().min_w(px(0.)).when(restarting, |d| d.flex_none()).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query)))
+                    .when(restarting, |d| d.child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5)).text_color(rgb(racks::TEXT_TERTIARY)).child(group.map_or("Restarting…", |g| g.restart.word())))))
                 .when(up, |d| d.child(button(format!("sidebar-host-new-{key}"), new, "New Session")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -1729,7 +1730,9 @@ impl Client {
             let (new_at, fold_at) = ((label.host.clone(), label.session.clone()), (label.host.clone(), label.session.clone()));
             let (press_session, here) = (label.session.clone(), label.host == self.server());
             let lifted = self.session_drag.as_ref().is_some_and(|(s, _)| *s == label.session);
+            let restarting = groups.iter().any(|g| g.key == label.host && g.restart.blocks());
             inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).group(hover.clone())
+                .when(restarting, |d| d.opacity(super::DOWN_OPACITY))
                 .when(lifted, |d| d.opacity(0.4))
                 .when(here, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
                     this.session_press_down(&press_session, f32::from(e.position.x), f32::from(e.position.y));
@@ -1763,7 +1766,12 @@ impl Client {
         // A row per tab: this window's host's, then every other host's.
         for row in placed.rows.iter().filter(|row| sidebar::in_list(row.rect, r)) {
             let Some(space) = self.spaces.iter().find(|s| s.id == row.id) else { continue };
-            let tab = crate::directory::Tab::of(space);
+            let restarting = groups.iter().any(|g| g.key == row.host && g.restart.blocks());
+            let mut tab = crate::directory::Tab::of(space);
+            // Nothing it last reported still runs.
+            if restarting {
+                tab.status = None;
+            }
             let active = self.space_id.as_deref() == Some(row.id.as_str());
             let (id, rr, more) = (row.id.clone(), row.rect, row.more);
             // A space in a little window dims, and its ••• is the back icon (BackFromLittleButton).
@@ -1780,6 +1788,7 @@ impl Client {
             };
             let el = self.sidebar_tab(&tab, rr, r, active, cx)
                 .group(group.clone())
+                .when(restarting, |d| d.opacity(super::DOWN_OPACITY))
                 .when(dimmed, |d| d.opacity(0.4))
                 .when(away && !dimmed, |d| d.opacity(super::little::AWAY_OPACITY))
                 .when(self.pane_is_over(&id), |d| d.child(drop_outline()))
@@ -1828,7 +1837,9 @@ impl Client {
         for row in placed.away.iter().filter(|row| sidebar::in_list(row.rect, r)) {
             let Some(tab) = away_tab(&groups, &row.host, &row.id) else { continue };
             let up = groups.iter().find(|g| g.key == row.host).is_none_or(|g| g.up);
-            let mut el = self.sidebar_tab(tab, row.rect, r, false, cx).child(sidebar_name(&tab.name, &query, if up { racks::TEXT_CODE } else { racks::TEXT_TERTIARY }));
+            let restarting = groups.iter().any(|g| g.key == row.host && g.restart.blocks());
+            let mut el = self.sidebar_tab(tab, row.rect, r, false, cx).child(sidebar_name(&tab.name, &query, if up { racks::TEXT_CODE } else { racks::TEXT_TERTIARY }))
+                .when(restarting, |d| d.opacity(super::DOWN_OPACITY));
             if up {
                 let row = row.clone();
                 el = el.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {

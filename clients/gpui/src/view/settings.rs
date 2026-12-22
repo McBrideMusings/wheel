@@ -1110,6 +1110,7 @@ impl Client {
     fn content(&mut self, layer: Layer, form: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         match &self.link {
             Link::Up => {}
+            Link::Down(_) if self.server_restart().blocks() => return notice("Server is restarting", None),
             Link::Down(reason) => return notice(&format!("wheeld unreachable: {reason}. Retrying every 2 seconds."), Some("Settings live in the daemon; they show here once it answers.")),
             Link::Incompatible { .. } => return self.server_box(cx),
             Link::Connecting => return notice("Connecting to wheeld…", Some("Settings live in the daemon; they show here once it answers.")),
@@ -1972,12 +1973,12 @@ impl Client {
     fn connections_page(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let groups = crate::directory::groups();
         let listed = crate::servers::load(&crate::servers::default_file());
-        let mut rows = div().flex().flex_col().child(self.connection_row("local", "This Mac", "laptopcomputer", "This Mac's own wheeld", groups.iter().find(|g| g.key == "local").map(|g| (g.up, g.restarting)), true, cx));
+        let mut rows = div().flex().flex_col().child(self.connection_row("local", "This Mac", "laptopcomputer", "This Mac's own wheeld", groups.iter().find(|g| g.key == "local").map(|g| (g.up, g.restart.blocks())), true, cx));
         for host in listed {
             let group = groups.iter().find(|g| g.key == host.id);
             let icon = group.map(|g| g.icon()).unwrap_or("server.rack");
             let address = host.answered.clone().or_else(|| host.addresses.first().map(|a| a.url.clone())).unwrap_or_default();
-            let state = host.enabled.then(|| group.map(|g| (g.up, g.restarting)).unwrap_or((false, false)));
+            let state = host.enabled.then(|| group.map(|g| (g.up, g.restart.blocks())).unwrap_or((false, false)));
             rows = rows.child(self.connection_row(&host.id, &host.label, icon, &address, state, host.enabled, cx));
         }
         div().flex().flex_col().gap_3()

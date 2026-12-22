@@ -540,7 +540,7 @@ mod tests {
     #[test]
     fn a_spaces_broadcast_round_trips_and_gives_the_layout() {
         let wire = json!({"ev":"spaces","spaces":[{"id":"s1","name":"wheel","root":{"node":"pane","id":"p1","kind":"empty"}}],
-            "sessions":[{"id":"n1","name":"Main","spaces":["s1"]}]});
+            "sessions":[{"id":"n1","name":"Main","spaces":["s1"]}],"rev":0});
         let message: ServerMsg = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(serde_json::to_value(&message).unwrap(), wire);
         let layout = parse_layout(&message).unwrap();

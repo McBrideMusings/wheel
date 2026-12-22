@@ -37,6 +37,7 @@ impl Client {
         self.log(format!("toast {} dismissed", toast.id));
         match &toast.dismiss {
             Dismiss::Posted => {}
+            Dismiss::Restart(server) => crate::directory::ask(crate::directory::Ask::ForgetRestart { server: server.clone() }),
             Dismiss::ClientUpdate(stamp) => self.toast_sources.client_update_dismissed = Some(*stamp),
             Dismiss::ServerUpdate(key) => {
                 self.toast_sources.server_update_dismissed = Some(key.clone());
@@ -52,6 +53,8 @@ impl Client {
         match act {
             Act::Relaunch => self.relaunch_client(),
             Act::RestartServer => self.restart_server(),
+            Act::RetryRestart(server) if server == crate::daemon::LOCAL => super::server::restart(self.spaces.len()),
+            Act::RetryRestart(server) => crate::directory::ask(crate::directory::Ask::Retry { window: self.window_id().to_owned(), server: server.clone() }),
             Act::CancelRollback => super::server::cancel_rollback(),
             Act::FocusPane(pane) => self.show_pane(pane),
             Act::ClosePane(pane) => self.ask_close_pane(pane),
@@ -152,6 +155,9 @@ impl Client {
         };
         let remote = self.settings.devices.info.as_ref().map(|i| crate::server::Remote { problem: i.problem.is_some(), listening: i.listen.is_some() });
         let stopped = super::server::with(|s| s.stopped_by_menu).unwrap_or(false);
+        if let Some(status) = self.on_local_server().then(super::server::restarting_status).flatten() {
+            return status;
+        }
         crate::server::status(link, self.restart_waiting() || matches!(self.link, Link::Incompatible { .. }), remote, stopped)
     }
     /// After each `status`: the notice follows whether a restart waits, and one line per connection
@@ -186,23 +192,29 @@ impl Client {
     /// window, the rollback countdown, what it rolled back to), and a timer redraws the countdown
     /// while it runs.
     pub fn tick_server(&mut self, cx: &mut Context<Self>) {
-        self.tick_restart(cx);
         let connected = self.link == Link::Up;
+        let here = self.server().to_owned();
+        let window = self.window_id().to_owned();
+        let available = super::server::with(|s| s.control.available()).unwrap_or(false);
+        self.toast_sources.restarts = crate::directory::groups().into_iter()
+            .filter(|g| g.restart.shown() && (g.key == here || g.asked.as_deref() == Some(window.as_str())))
+            .map(|g| crate::toasts::Restarting {
+                can_retry: g.key != crate::daemon::LOCAL || available,
+                name: (g.key != here).then(|| if g.key == crate::daemon::LOCAL { "This Mac".to_owned() } else { g.name.clone() }),
+                restart: g.restart,
+                server: g.key,
+            })
+            .collect();
         if !self.on_local_server() {
             self.toast_sources.server_restart_available = false;
             self.toast_sources.rollback_offer = None;
             self.toast_sources.rolled_back_to = None;
-            // The directory follows the same connection: it heard `stopping` and keeps the server
-            // drawn as restarting until it answers or `RESTART_GRACE` runs out.
-            let restarting = crate::directory::groups().into_iter().find(|g| g.key == self.server() && g.restarting).map(|g| g.name);
             self.toast_sources.unreachable = match &self.link {
-                Link::Down(reason) if restarting.is_none() => Some(reason.clone()),
+                Link::Down(reason) => Some(reason.clone()),
                 _ => None,
             };
-            self.toast_sources.restarting = restarting;
             return;
         }
-        self.toast_sources.restarting = None;
         let Some((offer, rolled, expected, available, busy)) = super::server::with(|s| {
             (s.watch.rollback_offer.clone(), s.watch.rolled_back_to.clone(), s.watch.restart_expected, s.control.available(), s.busy.is_some())
         }) else {
@@ -235,7 +247,7 @@ impl Client {
         };
         let (restarting, problem) = super::server::with(|s| (s.busy == Some(crate::server::Op::Restart), s.problem.clone())).unwrap_or((false, None));
         let via = self.restart_via();
-        let restarting = restarting || (via == crate::server::RestartVia::Remote && crate::directory::groups().iter().any(|g| g.key == self.server() && g.restarting));
+        let restarting = restarting || self.server_restart().blocks();
         if via != crate::server::RestartVia::Nothing {
             col = col.child(div().flex().child(button(if restarting { "Restarting…" } else { "Restart Server" }, click(cx, |this| {
                 this.restart_server();
@@ -549,6 +561,32 @@ fn toast_view(toast: Toast, width: f32, cx: &mut Context<Client>) -> gpui::State
                 .child(div().flex().justify_between().child(toast.text.clone()).child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("{left} s"))))
                 .child(div().w_full().h(px(4.)).rounded_full().bg(rgba(crate::racks::FILL_RGBA)).child(div().h_full().w(gpui::relative(fraction)).rounded_full().bg(rgb(tint))))
                 .child(actions.child(copy)));
+    }
+    if !toast.steps.is_empty() {
+        let mut lines = div().flex().flex_col();
+        for (words, mark) in &toast.steps {
+            use crate::restart::Mark;
+            let glyph = match mark {
+                Mark::Done => div().text_color(rgb(crate::racks::DONE)).child("✓").into_any_element(),
+                Mark::Now => wheel_views::status::drawn_arc(crate::racks::NEEDS_YOU).into_any_element(),
+                Mark::Failed => div().text_color(rgb(crate::racks::NEEDS_YOU)).child("✕").into_any_element(),
+                Mark::Next => div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("○").into_any_element(),
+            };
+            let colour = match mark {
+                Mark::Done => crate::racks::TEXT_SECONDARY,
+                Mark::Next => crate::racks::TEXT_TERTIARY,
+                Mark::Now | Mark::Failed => crate::racks::TEXT_PRIMARY,
+            };
+            lines = lines.child(div().h(px(22.)).flex().items_center().gap(px(8.)).text_color(rgb(colour))
+                .child(div().w(px(16.)).flex().justify_center().child(glyph)).child(*words));
+        }
+        let mut column = div().flex_1().min_w(px(0.)).flex().flex_col().gap_2().child(div().child(toast.text.clone())).child(lines);
+        if !toast.actions.is_empty() {
+            column = column.child(actions);
+        }
+        return base.w(px(320f32.min(width - 28.))).rounded_lg().px(px(12.)).py(px(10.)).flex().items_start().gap(px(10.))
+            // While it runs the steps say where it is; a mark by the title would read as finished.
+            .when(!toast.steps.iter().any(|(_, mark)| *mark == crate::restart::Mark::Now), |card| card.child(badge)).child(column);
     }
     if toast.compact() {
         let mut row = base.rounded_full().pl(px(12.)).pr(px(7.)).py(px(7.)).flex().items_center().gap(px(10.)).child(badge).child(div().whitespace_nowrap().overflow_hidden().child(toast.text.clone())).child(actions).child(copy);

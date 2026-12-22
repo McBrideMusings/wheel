@@ -576,8 +576,8 @@ pub struct Client {
     pending_open: Option<String>,
     /// When the armed redraw timer fires (unix ms): the Settings window's countdown or running command, the pairing window's times.
     redraw_due: Option<u64>,
-    /// The banner an agent pane shows while this window's wheeld restarts.
-    restart: crate::restart::Banner,
+    /// This window's server's restart as of the last frame.
+    restart: crate::restart::Restart,
     /// Each agent's running tasks beyond the footer: open rows, the full view, the output read.
     pub(crate) running: crate::running::Running,
     /// The notices posted to this window (`notify` toasts, agents' notices), oldest first.
@@ -1496,9 +1496,9 @@ impl Client {
             let _ = self.out.send(crate::daemon::frame(message));
         }
     }
-    /// How opaque the grid draws: dimmed while this window's wheeld is unreachable.
+    /// How opaque the grid draws: dimmed while this window's wheeld restarts or is unreachable.
     pub fn link_opacity(&self) -> f32 {
-        if matches!(self.link, Link::Down(_)) { DOWN_OPACITY } else { 1. }
+        if matches!(self.link, Link::Down(_)) || self.server_restart().blocks() { DOWN_OPACITY } else { 1. }
     }
     /// Whether the connected wheeld listed `op`: a feature that sends it shows only when it did,
     /// and keeps its place disabled when it did not.
@@ -2353,6 +2353,13 @@ impl Client {
         if self.rename_key(&k.key, k.modifiers.platform || k.modifiers.control) {
             return true;
         }
+        // Darkened panes take no input; the keymap's chords still run.
+        if self.paused() {
+            if k.modifiers.platform || k.modifiers.control {
+                self.run_key(k, cx);
+            }
+            return true;
+        }
         // A native view may have taken the keyboard by a click GPUI never saw: an action on
         // "the" pane means that one, and an embed's native view means its plugin pane.
         if k.modifiers.platform || k.modifiers.control {
@@ -3026,7 +3033,7 @@ impl Client {
         };
         let ring = agent.map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, &self.controls, cx));
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
-        (agent_pane(&p.leaf.id, agent, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over, banner: self.restart_banner() }, Composer { fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx), composer_h)
+        (agent_pane(&p.leaf.id, agent, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx), composer_h)
     }
     /// Draw pane `pane`'s body, for its cached view: what it records while drawing replaces what it
     /// recorded last time it drew.
@@ -3309,6 +3316,8 @@ impl Render for Client {
         // Before the layers: a motion ending between the two would let `sync_terms` send the
         // grid of a frame drawn mid-motion, then the end's grid on the next frame.
         let moving = self.tick_motion(window, cx);
+        // Before anything that draws or places a pane: the whole frame reads one restart state.
+        self.tick_restart(cx);
         let layers = self.layers();
         if std::mem::take(&mut self.close_window_requested) {
             window.remove_window();
@@ -3503,6 +3512,10 @@ stages.mark("chrome");
                     continue;
                 }
                 el = el.child(if faded < 1. { pane.opacity(faded) } else { pane });
+                // A restarting server's pane takes no press.
+                if self.paused() {
+                    el = el.child(div().absolute().left(px(p.rect.x)).top(px(p.rect.y)).w(px(p.rect.w)).h(px(p.rect.h)).occlude());
+                }
             }
             for d in &layer.dividers {
                 el = el.child(divider_element(d, cx));
@@ -3732,8 +3745,6 @@ struct Attach {
     plus: Option<gpui::AnyElement>,
     /// Files from outside are held over the composer.
     over: bool,
-    /// The restart banner under the header and the height it takes from the transcript.
-    banner: Option<(gpui::Div, f32)>,
 }
 
 /// The composer's text box: how it is laid out for the draft, the text's scroll once the draft is
@@ -3764,7 +3775,7 @@ struct Composer<'a> {
 fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, empty: Option<gpui::Div>, height: f32, card: Option<gpui::Div>, card_h: f32, list: Option<gpui::Div>, tasks: running::TaskParts, attach: Attach, composer: Composer,
     footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
     let col = div().id(gpui::ElementId::Name(format!("transcript-{pane}").into()))
-        .flex_none().overflow_hidden().px(px(TRANSCRIPT_SIDE)).h(px((height - LABEL - attach.banner.as_ref().map_or(0., |b| b.1) - composer.fit.height - footer.height - STACK_GAPS - card_h).max(1.)));
+        .flex_none().overflow_hidden().px(px(TRANSCRIPT_SIDE)).h(px((height - LABEL - composer.fit.height - footer.height - STACK_GAPS - card_h).max(1.)));
     let col = match (tasks.full, empty) {
         (Some(full), _) => col.child(full),
         (None, Some(empty)) => col.child(empty),
@@ -3778,7 +3789,6 @@ fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, em
     // instead of widening the body past the pane's edge.
     div().relative().flex().flex_col().w_full().h(px(height.max(1.))).overflow_hidden()
         .child(div().flex_none().h(px(LABEL)))
-        .children(attach.banner.map(|b| b.0))
         .child(col)
         .children(tasks.strip)
         .children(card)
@@ -4202,4 +4212,9 @@ mod tests {
         let tight = composer_extras(all.w - 1., 30.);
         assert_eq!((tight.figure, tight.w), (false, RING + ROW_GAP));
     }
+}
+
+/// Whether the person asked for this Mac's wheeld to stop and stay down.
+pub fn stop_asked() -> bool {
+    server::stop_asked()
 }

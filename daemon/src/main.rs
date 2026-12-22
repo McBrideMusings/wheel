@@ -616,12 +616,13 @@ async fn start(
     if matches!(stopped, Stopped::Reexec) {
         tracing::info!("re-exec requested (SIGUSR1); terminals keep running");
     }
+    // Saved first, so a slow client never delays it. `stopping` goes out before any stream or
+    // backend ends, so a client takes what ends next as the restart and not as a failure.
+    stopping.save_layout_now();
+    stopping.announce_stopping().await;
     stopping.stop_streams();
     stopping.stop_backends().await;
     stopping.save_layout_now();
-    // After the flush, so a slow client never delays saving; before the exit, so a client sees
-    // `stopping` and not just a dropped socket.
-    stopping.announce_stopping().await;
     match stopped {
         Stopped::Served(served) => served.map(|()| None),
         Stopped::Signal(signal) => {

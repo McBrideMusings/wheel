@@ -897,6 +897,13 @@ impl Client {
 
     /// The connection mark's symbol and its words, the tooltip (ConnectionMark).
     pub fn connection_badge(&self) -> (&'static str, &'static str) {
+        let restart = self.server_restart();
+        if restart.blocks() {
+            return match restart.phase() {
+                crate::restart::Phase::Failed => ("exclamationmark.triangle", "wheeld is not responding"),
+                _ => ("arrow.triangle.2.circlepath", "Restarting wheeld…"),
+            };
+        }
         match self.link {
             Link::Up => ("checkmark", "Connected to wheeld"),
             Link::Connecting => ("arrow.triangle.2.circlepath", "Connecting to wheeld…"),
@@ -915,9 +922,9 @@ impl Client {
                 let (icon, words) = self.connection_badge();
                 return (icon, matches!(self.link, Link::Up), format!("{}: {}", name, words.replace("wheeld", "its server")));
             }
-            match (g.up, g.restarting) {
-                (true, _) => ("checkmark", true, format!("{name}: connected")),
-                (false, true) => ("arrow.triangle.2.circlepath", true, format!("{name}: restarting")),
+            match (g.up, g.restart.blocks()) {
+                (_, true) => ("arrow.triangle.2.circlepath", true, format!("{name}: restarting")),
+                (true, false) => ("checkmark", true, format!("{name}: connected")),
                 (false, false) => ("exclamationmark.triangle", false, format!("{name}: not connected")),
             }
         }).collect();
@@ -1238,7 +1245,7 @@ mod tests {
     use super::*;
 
     fn group(key: &str, up: bool, sessions: &[&str]) -> crate::directory::Group {
-        crate::directory::Group { key: key.into(), id: String::new(), name: key.to_uppercase(), icon: String::new(), color: Some("blue".into()), platform: "linux_amd64".into(), up, restarting: false, update: None, sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
+        crate::directory::Group { key: key.into(), id: String::new(), name: key.to_uppercase(), icon: String::new(), color: Some("blue".into()), platform: "linux_amd64".into(), up, restart: Default::default(), asked: None, update: None, sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
     }
 
     #[test]

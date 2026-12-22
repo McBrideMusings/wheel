@@ -75,6 +75,11 @@ pub fn forget_window(id: &str) {
     windows::with(|r| r.remove(id));
 }
 
+/// Whether any window shows `server`'s spaces.
+pub fn window_shows(cx: &App, server: &str) -> bool {
+    HANDLES.with(|h| h.borrow().values().any(|w| w.read(cx).is_ok_and(|c| c.server() == server)))
+}
+
 /// Redraw every open window after the app's list of windows changed under them: a little window
 /// opened or closed, so its owner's tab, row and grid change.
 pub fn refresh_windows(cx: &mut App) {

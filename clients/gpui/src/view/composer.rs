@@ -228,6 +228,10 @@ impl Client {
     /// gave it to, else the composer's that
     /// `composer_agent` names.
     pub fn wanted_input(&self) -> Option<gpui::Entity<InputState>> {
+        if self.paused() {
+            // Fields over the panes (a name, the palette) still type; nothing inside a pane does.
+            return self.keyboard_field();
+        }
         self.keyboard_field().or_else(|| if self.typing_elsewhere() { None } else { self.plugin_field_input() })
             .or_else(|| self.composer_agent().and_then(|a| self.inputs.get(&a).cloned()))
             .or_else(|| (!self.typing_elsewhere()).then(|| self.files_input()).flatten())

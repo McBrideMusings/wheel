@@ -10444,7 +10444,7 @@ async fn server_lifecycle_and_restart(run: Run, native_panes: Vec<(String, Strin
     let (expected_after, server_log): (bool, Vec<String>) = window.update(cx, |c, _, _| (restart_expected(), log_lines(c, "server: wheeld")))?;
     ensure!(expected_while_down, "wheeld's `stopping` did not put the client in its restart window: {server_log:?}");
     ensure!(!unreachable_while_expected, "an unreachable notice showed while a restart was expected");
-    ensure!(word_while_down == "Stopped", "the word while wheeld was down reads {word_while_down}");
+    ensure!(word_while_down == "Restarting…", "the word while wheeld restarts reads {word_while_down}");
     ensure!(server_log.iter().any(|l| l == "server: wheeld is stopping; waiting 10 s for it to answer again") && server_log.iter().any(|l| l == "server: wheeld answers again"), "the restart window's log reads {server_log:?}");
     ensure!(!expected_after, "a restart is still expected after wheeld answered again");
     let server_lifecycle_report = json!({"control": control_kind, "word_before": word_before, "word_while_down": word_while_down, "expected_while_down": expected_while_down,

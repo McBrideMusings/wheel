@@ -1181,11 +1181,11 @@ impl Client {
             "bridge": {"visible": native["visible"], "key_window": native["key_window"], "app_active": native["app_active"], "root_focused": native["root_focused"], "errors": native["errors"]},
         });
         out["window_server"] = json!(self.server());
-        out["restart"] = json!({"phase": format!("{:?}", self.restart.phase()), "paused": self.paused(), "height": self.restart.look(super::settings::now_ms()).map(|l| l.height)});
+        out["restart"] = json!({"phase": format!("{:?}", self.restart.phase()), "paused": self.paused(), "step": self.restart.step().map(|s| format!("{s:?}")), "steps": self.restart.steps().map(|(words, mark)| format!("{words}: {mark:?}"))});
         out["main_menu"] = crate::appkit::main_menu();
         out["toasts_hidden"] = json!(crate::toasts::hidden(&self.toasts()).map(|h| json!({"count": h.count, "label": h.label(), "level": h.level.name()})));
         out["toasts_all"] = json!(self.toasts_all);
-        out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "restarting": g.restarting, "update": g.update, "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());
+        out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "restarting": g.restart.blocks(), "restart": format!("{:?}", g.restart.phase()), "update": g.update, "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());
         out["link_opacity"] = json!(self.link_opacity());
                 out["modes"] = self.modes_json();
         out["last_link"] = json!(self.links.last);

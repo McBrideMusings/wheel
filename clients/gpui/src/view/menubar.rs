@@ -370,7 +370,7 @@ impl MenuBar {
     /// The server line's word and dot (AppModel.serverStatus).
     pub fn server_status(&self) -> crate::server::Status {
         let remote = self.remote.as_ref().map(|r| crate::server::Remote { problem: r.problem.is_some(), listening: r.listen.is_some() });
-        crate::server::status(self.link, self.restart_waiting(), remote, self.stopped_by_menu())
+        super::server::restarting_status().unwrap_or_else(|| crate::server::status(self.link, self.restart_waiting(), remote, self.stopped_by_menu()))
     }
 
     /// The lines under the server line while it is open (AppModel.serverDetails).
@@ -383,6 +383,7 @@ impl MenuBar {
         crate::server::details(&Facts {
             stopped: self.stopped_by_menu(),
             down: match self.link {
+                _ if super::server::restarting_status().is_some() => Some(None),
                 LinkKind::Connected => None,
                 LinkKind::Connecting => Some(None),
                 LinkKind::Unreachable => Some(Some(self.down_reason.clone().unwrap_or_default())),

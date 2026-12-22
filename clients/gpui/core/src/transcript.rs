@@ -260,6 +260,13 @@ impl Transcript {
         }
     }
 
+    /// The server running the agent is gone: no turn runs or waits.
+    pub fn interrupted(&mut self) {
+        self.state = "ready".into();
+        self.queued_turns.clear();
+        self.unanswered_turn = None;
+    }
+
     pub fn busy(&self) -> bool {
         self.state == "busy"
     }

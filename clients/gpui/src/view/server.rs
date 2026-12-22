@@ -238,6 +238,9 @@ impl Server {
                 self.problem = result.err();
             }
             Op::Restart => {
+                if result.is_err() {
+                    crate::directory::ask(crate::directory::Ask::RestartFailed);
+                }
                 self.service_status = match &result { Ok(_) => "restarted from the app".into(), Err(f) => format!("restart failed: {f}") };
                 if matches!(&result, Ok(l) if !l.is_empty()) {
                     self.note(format!("daemon {label}: {line}"));
@@ -266,6 +269,7 @@ impl Server {
 pub fn restart(spaces: usize) {
     with_mut(|s| {
         if s.ready() {
+            crate::directory::ask(crate::directory::Ask::Restarting);
             s.note(format!("server: restart asked for; {spaces} spaces"));
             s.run(Op::Restart, None);
         }
@@ -308,6 +312,17 @@ pub fn cancel_stop() {
 
 pub fn toggle_expanded() {
     with_mut(|s| s.expanded = !s.expanded);
+}
+
+/// The server line's word while this Mac's wheeld restarts, in place of "Stopped".
+pub fn restarting_status() -> Option<crate::server::Status> {
+    let local = crate::directory::groups().into_iter().find(|g| g.key == crate::daemon::LOCAL)?;
+    local.restart.blocks().then(|| crate::server::Status { word: local.restart.word().into(), colour: crate::server::YELLOW })
+}
+
+/// Whether the person asked for this Mac's wheeld to stop and stay down.
+pub fn stop_asked() -> bool {
+    with(|s| s.stop_asked || s.stopped_by_menu).unwrap_or(false)
 }
 
 /// wheeld sent `stopping`: a stop this app asked for is the stop; anything else is taken as a

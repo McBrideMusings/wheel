@@ -1,6 +1,7 @@
 //! The notices over the window (Toasts.swift): one shape for every notice, a stack of at most
 //! three at the bottom right with a count of the rest, and the order they come in. The model is pure; `view/toasts.rs`
 //! draws it.
+use crate::restart::{Mark, Phase, Restart};
 use wheel_proto::NoticeLevel;
 
 /// How a notice reads: green for news, orange for a warning, red for an error. Ordered by weight.
@@ -58,6 +59,8 @@ pub enum Act {
     /// Replace the Mac's copy of a remote file (by its path here), whose save its host refused,
     /// with the host's version.
     TakeHostCopy(String),
+    /// Restart this server again after a restart that failed.
+    RetryRestart(String),
     /// Write the Mac's copy (by its path here), whose save its host refused, over the host's file.
     KeepMacCopy(String),
 }
@@ -74,6 +77,8 @@ pub struct Action {
 pub enum Dismiss {
     /// Drop it from the posted list.
     Posted,
+    /// Forget this server's failed restart.
+    Restart(String),
     /// Remember the installed stamp, so the same install is not offered again.
     ClientUpdate(u64),
     /// Remember what the notice was about (`crate::server::banner_key`), so the same server is not offered again.
@@ -100,6 +105,8 @@ pub struct Toast {
     pub closable: bool,
     /// A bar that empties from `from` to `deadline` (unix ms): the rollback's countdown.
     pub countdown: Option<(u64, u64)>,
+    /// A restart's checklist, drawn under the text.
+    pub steps: Vec<(&'static str, Mark)>,
 }
 
 impl Toast {
@@ -108,11 +115,11 @@ impl Toast {
     }
     /// A notice about nothing in particular: no pane, no buttons, no countdown.
     fn notice(id: &str, level: Level, text: impl Into<String>, dismiss: Dismiss, closable: bool) -> Self {
-        Toast { id: id.into(), level, text: text.into(), actions: vec![], pane: None, dismiss, closable, countdown: None }
+        Toast { id: id.into(), level, text: text.into(), actions: vec![], pane: None, dismiss, closable, countdown: None, steps: vec![] }
     }
     /// A short message with at most one button sits on one line, as a pill.
     pub fn compact(&self) -> bool {
-        self.text.chars().count() <= 60 && self.actions.len() <= 1
+        self.steps.is_empty() && self.text.chars().count() <= 60 && self.actions.len() <= 1
     }
 }
 
@@ -171,11 +178,42 @@ pub struct Sources {
     pub rolled_back_to: Option<String>,
     /// wheeld is unreachable for this reason and no restart is expected.
     pub unreachable: Option<String>,
-    /// The name of the remote server this window shows, which said it is stopping and has not
-    /// answered again within `directory::RESTART_GRACE`.
-    pub restarting: Option<String>,
+    /// Every restart this window shows: its own server's, and one it asked for.
+    pub restarts: Vec<Restarting>,
     /// wheeld's last refusal of a layout op this window sent.
     pub layout_error: Option<String>,
+}
+
+/// One server's restart as a window's notice shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Restarting {
+    pub server: String,
+    /// The server's name, for one this window does not show.
+    pub name: Option<String>,
+    pub restart: Restart,
+    /// Restart Server can be run on it now.
+    pub can_retry: bool,
+}
+
+fn checklist(r: &Restarting) -> Toast {
+    let of = |own: &str, named: &str| r.name.as_ref().map_or_else(|| own.to_owned(), |name| named.replace("{}", name));
+    let (level, text) = match r.restart.phase() {
+        Phase::Back => (Level::Notice, of("Server restarted", "{} restarted")),
+        Phase::Failed if r.restart.kept_old() => (Level::Warning, of("Server kept its old version", "{} kept its old version")),
+        Phase::Failed if !r.restart.blocks() => (Level::Warning, of("Server did not restart", "{} did not restart")),
+        Phase::Failed => (Level::Warning, of("Server did not come back", "{} did not come back")),
+        _ => (Level::Notice, of("Restarting server", "Restarting {}")),
+    };
+    // A failure with the server answering can be closed; the panes under a server that is gone stay dark.
+    let closable = r.restart.phase() == Phase::Failed && !r.restart.blocks();
+    let mut toast = Toast::notice(&format!("restart:{}", r.server), level, text, Dismiss::Restart(r.server.clone()), closable);
+    if r.restart.phase() != Phase::Back {
+        toast.steps = r.restart.steps().to_vec();
+    }
+    if r.restart.phase() == Phase::Failed && r.can_retry {
+        toast.actions = vec![Action { id: "retry", title: "Retry", act: Act::RetryRestart(r.server.clone()) }];
+    }
+    toast
 }
 
 /// Every notice now, in the order they stack from the top: the client update, the server update,
@@ -192,7 +230,10 @@ pub fn stack(sources: &Sources, posted: &[Toast], pane_exists: impl Fn(&str) -> 
             ..Toast::notice("client-update", Level::Notice, "A newer Wheel is installed", Dismiss::ClientUpdate(installed), true)
         });
     }
+    let restarting = sources.restarts.iter().any(|r| r.name.is_none());
+    list.extend(sources.restarts.iter().map(checklist));
     if let Some(key) = &sources.server_updated
+        && !restarting
         && Some(key) != sources.server_update_dismissed.as_ref()
     {
         list.push(Toast {
@@ -206,9 +247,7 @@ pub fn stack(sources: &Sources, posted: &[Toast], pane_exists: impl Fn(&str) -> 
             countdown: Some((offer.from, offer.deadline)),
             ..Toast::notice("rollback", Level::Warning, "Rolling back", Dismiss::Posted, false)
         });
-    } else if let Some(name) = &sources.restarting {
-        list.push(Toast::notice("restarting", Level::Notice, format!("{name} is restarting"), Dismiss::Posted, false));
-    } else if let Some(reason) = &sources.unreachable {
+    } else if let Some(reason) = sources.unreachable.as_ref().filter(|_| !restarting) {
         list.push(Toast::notice("unreachable", Level::Warning, format!("wheeld unreachable: {reason}. Retrying every 2 seconds."), Dismiss::Posted, false));
     }
     if let Some(target) = &sources.rolled_back_to {
@@ -294,12 +333,26 @@ mod tests {
         assert_eq!(list.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["rollback", "rolled-back"]);
         assert_eq!((list[0].text.as_str(), list[0].actions[0].title, list[0].closable, list[0].countdown), ("Rolling back", "Cancel", false, Some((10, 20))));
         assert_eq!((list[1].text.as_str(), list[1].closable), ("Rolled back to v0", true));
-        let restarting = Sources { restarting: Some("dev".into()), ..Sources::default() };
-        let list = stack(&restarting, &[], |_| false);
-        assert_eq!((list[0].id.as_str(), list[0].text.as_str(), list[0].closable), ("restarting", "dev is restarting", false));
         let down = Sources { unreachable: Some("refused".into()), ..Sources::default() };
         let list = stack(&down, &[], |_| false);
         assert_eq!((list[0].id.as_str(), list[0].text.as_str(), list[0].closable), ("unreachable", "wheeld unreachable: refused. Retrying every 2 seconds.", false));
+    }
+
+    #[test]
+    fn a_restart_is_a_checklist_that_offers_retry_only_once_it_failed() {
+        let mut restart = Restart::default();
+        restart.begin(0, true, false);
+        let of = |restart| Sources { restarts: vec![Restarting { server: "s".into(), name: Some("dev".into()), restart, can_retry: true }], unreachable: Some("refused".into()), ..Sources::default() };
+        let list = stack(&of(restart), &[], |_| false);
+        assert_eq!((list[0].text.as_str(), list[0].steps.len(), list[0].actions.len()), ("Restarting dev", 3, 0));
+        let mut refused = restart;
+        refused.fail();
+        let list = stack(&of(refused), &[], |_| false);
+        assert_eq!((list[0].text.as_str(), list[0].closable), ("dev did not restart", true), "the server still answers");
+        restart.down();
+        restart.fail();
+        let list = stack(&of(restart), &[], |_| false);
+        assert_eq!((list[0].text.as_str(), list[0].actions[0].title, list[0].closable), ("dev did not come back", "Retry", false));
     }
 
     #[test]

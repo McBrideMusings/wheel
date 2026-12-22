@@ -86,6 +86,8 @@ pub struct SlotIvars {
     shown: Cell<usize>,
     /// The slot's page is as tall as its document, so a scroll over it scrolls the GPUI page around it.
     passes_scroll: Cell<bool>,
+    /// Takes no click or scroll: its server is restarting.
+    inert: Cell<bool>,
 }
 
 define_class!(
@@ -105,7 +107,7 @@ define_class!(
         #[unsafe(method(hitTest:))]
         fn hit_test(&self, point: NSPoint) -> *mut NSView {
             let local = self.convertPoint_fromView(point, unsafe { self.superview() }.as_deref());
-            if self.ivars().holes.borrow().iter().any(|h| contains(*h, local)) {
+            if self.ivars().inert.get() || self.ivars().holes.borrow().iter().any(|h| contains(*h, local)) {
                 return std::ptr::null_mut();
             }
             // SAFETY: NSView's own hitTest:, which returns an autoreleased view or nil.
@@ -388,6 +390,12 @@ impl Host for PaneHost {
         let Some(layer) = self.slots.borrow().get(pane).and_then(|s| s.layer()) else { return };
         layer.setCornerRadius(radius);
         layer.setMasksToBounds(radius > 0.);
+    }
+
+    fn inert(&self, pane: &str, inert: bool) {
+        if let Some(slot) = self.slots.borrow().get(pane) {
+            slot.ivars().inert.set(inert);
+        }
     }
 
     fn hole_radii(&self, pane: &str, radii: &[f64]) {

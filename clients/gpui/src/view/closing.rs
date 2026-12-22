@@ -142,7 +142,7 @@ impl Client {
             "host" if target != crate::daemon::LOCAL => {
                 let groups = crate::directory::groups();
                 let group = groups.iter().find(|g| g.key == target);
-                sidebar::host_menu(group.and_then(|g| g.update), group.is_some_and(|g| g.up), group.is_some_and(|g| g.restarting))
+                sidebar::host_menu(group.and_then(|g| g.update), group.is_some_and(|g| g.up), group.is_some_and(|g| g.restart.blocks()))
             }
             _ => vec![],
         }

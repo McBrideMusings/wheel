@@ -384,6 +384,9 @@ impl Client {
 
     /// Text the keyboard layout or an input method made, typed into the pane's term.
     fn term_text(&mut self, pane: &str, text: &str) {
+        if self.paused() {
+            return;
+        }
         self.terms.marked = None;
         self.terms.blink_from = Some(Instant::now());
         let Some(model) = self.terms.panes.get(pane).and_then(|p| self.terms.models.get_mut(&p.term)) else { return };

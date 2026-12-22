@@ -20,6 +20,8 @@ pub trait Host {
     fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64);
     /// The corner radius of each of `pane`'s holes, in the order `place` gave them (0 for a square one); cuts again when it changed.
     fn hole_radii(&self, pane: &str, radii: &[f64]);
+    /// The pane's view takes no click or scroll.
+    fn inert(&self, _pane: &str, _inert: bool) {}
     /// Round `pane`'s slot itself, as the `clipShape` of the view it stands in for does (0 is square).
     fn corner_radius(&self, pane: &str, radius: f64);
     /// Cut `rect` (the palette's, a sheet's) out of every slot, or close the cut with None.
@@ -248,10 +250,12 @@ pub struct Native {
     host: std::cell::RefCell<Option<Rc<dyn Host>>>,
     /// The window shows another client: nothing is placed, focused or claimed until `unpark`.
     parked: Cell<bool>,
+    /// The panes are darkened: no slot takes a click or the keyboard.
+    frozen: Cell<bool>,
 }
 impl Native {
     pub fn new() -> Rc<Self> {
-        Rc::new(Self { ns_view: Cell::new(0), host: std::cell::RefCell::new(None), parked: Cell::new(false) })
+        Rc::new(Self { ns_view: Cell::new(0), host: std::cell::RefCell::new(None), parked: Cell::new(false), frozen: Cell::new(false) })
     }
     /// The window's pane host, given once its content view `ns_view` exists.
     pub fn set_host(&self, host: Rc<dyn Host>, ns_view: *mut c_void) {
@@ -436,12 +440,17 @@ impl Native {
     pub fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64) {
         if let Some(host) = self.host() {
             host.place(pane, rect, hidden || self.parked.get(), holes, alpha);
+            host.inert(pane, self.frozen.get());
         }
     }
     pub fn corner_radius(&self, pane: &str, radius: f64) {
         if let Some(host) = self.host() {
             host.corner_radius(pane, radius);
         }
+    }
+    /// Every slot placed from now on takes no click, and `focus` gives the keyboard to the GPUI view.
+    pub fn freeze(&self, frozen: bool) {
+        self.frozen.set(frozen);
     }
     /// Round `pane`'s holes: `radii` by hole, in the order `place` takes them.
     pub fn hole_radii(&self, pane: &str, radii: &[f64]) {
@@ -459,7 +468,7 @@ impl Native {
     /// Give `pane`'s native view the keyboard; a pane with none (GPUI draws it) gives it to the GPUI view.
     pub fn focus(&self, pane: &str) {
         if let Some(host) = self.host().filter(|_| !self.parked.get()) {
-            host.focus(pane);
+            host.focus(if self.frozen.get() { "" } else { pane });
         }
     }
     pub fn park(&self) {
