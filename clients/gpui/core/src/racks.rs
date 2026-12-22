@@ -151,6 +151,30 @@ pub const DROP_BAR_RGBA: u32 = (ACCENT << 8) | 0x99;
 pub const ON_ACCENT_HINT_RGBA: u32 = 0xFFFFFFB3;
 /// Chart series colours, in order.
 pub const CHART_SERIES: [u32; 6] = [0x7FB89A, 0x6AA6D6, 0xD9A55B, 0xC47FB8, 0xD07A6A, 0x9A8FD6];
+/// The square behind each Settings section's icon.
+pub mod settings_tile {
+    pub const GENERAL: u32 = 0x67788A;
+    pub const INTERFACE: u32 = 0x426BAA;
+    pub const AGENTS: u32 = 0x7654A8;
+    pub const USAGE: u32 = 0x3F796E;
+    pub const KEYS: u32 = 0x715A7B;
+    pub const CHAT: u32 = 0x3B71A6;
+    pub const TERMINAL: u32 = 0x4F7158;
+    pub const ARTIFACTS: u32 = 0x996735;
+    pub const GUIDANCE: u32 = 0x5E65A3;
+    pub const PROJECT: u32 = 0x3D7795;
+    pub const SPEECH: u32 = 0x88537A;
+    pub const CONNECTIONS: u32 = 0x3F7A9A;
+    pub const DEVICES: u32 = 0x467784;
+    /// The icon on any of them.
+    pub const ICON: u32 = 0xFFFFFF;
+}
+/// The floating chat / terminal button over a pane, and under the pointer, as `0xRRGGBBAA`.
+pub const VIEW_SWITCH_RGBA: u32 = 0x00000099;
+pub const VIEW_SWITCH_HOVER_RGBA: u32 = 0x000000CC;
+/// The wash behind a sidebar row that needs the person or has stopped, as `0xRRGGBBAA`.
+pub const NEEDS_YOU_ROW_RGBA: u32 = (NEEDS_YOU << 8) | 0x14;
+pub const STOPPED_ROW_RGBA: u32 = (STOPPED << 8) | 0x14;
 /// The floating pane pill's fill: surface.control at 88%, as `0xRRGGBBAA`.
 pub const FLOATING_CONTROL_RGBA: u32 = (SURFACE_CONTROL << 8) | 0xE0;
 
