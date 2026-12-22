@@ -129,7 +129,7 @@ impl AppState {
                 }
                 PresetAction::Rm => {
                     let removed = path.exists()
-                        && rewrite(&path, None, "presets", |doc| Ok(unput(doc.as_table_mut(), &format!("presets.{}.{name}", area_name(area)))))?;
+                        && rewrite(&path, None, "presets", |doc| Ok(unput_path(doc.as_table_mut(), &["presets", area_name(area), &name])))?;
                     if !removed {
                         return Err(missing());
                     }

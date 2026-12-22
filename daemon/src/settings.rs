@@ -1700,13 +1700,21 @@ fn which(command: &str, path: &str) -> Result<PathBuf, String> {
 /// Remove a dotted key from `table`, and every table on its way that is left empty. Whether
 /// there was a key to remove; a parent that is not a table holds no such key.
 fn unput(table: &mut dyn toml_edit::TableLike, id: &str) -> bool {
-    let Some((head, rest)) = id.split_once('.') else {
-        return table.remove(id).is_some();
+    unput_path(table, &id.split('.').collect::<Vec<_>>())
+}
+
+/// `unput` for a key given part by part, so a part may itself hold a dot.
+fn unput_path(table: &mut dyn toml_edit::TableLike, path: &[&str]) -> bool {
+    let Some((head, rest)) = path.split_first() else {
+        return false;
     };
+    if rest.is_empty() {
+        return table.remove(head).is_some();
+    }
     let Some(inner) = table.get_mut(head).and_then(|i| i.as_table_like_mut()) else {
         return false;
     };
-    let removed = unput(inner, rest);
+    let removed = unput_path(inner, rest);
     if removed && inner.is_empty() {
         table.remove(head);
     }

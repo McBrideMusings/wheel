@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # § Presets on the Mac: Settings › Chat lists presets, saving, using and removing one there reaches
-# the server, and a used preset reaches the transcript's face. Saves the page to WHEEL_SHOTS
+# the server, and using one writes its face to this machine's file (chat-type.sh covers the transcript). Saves the page to WHEEL_SHOTS
 # (`presets.png`) to be looked at.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SHOTS="${WHEEL_SHOTS:-$SCR/shots}"

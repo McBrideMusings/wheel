@@ -12,6 +12,8 @@ pub struct SettingsReqs {
     pub homes: HashMap<u64, (Field, String)>,
     pub status: Option<u64>,
     pub presets: Option<u64>,
+    /// The save whose reply clears the typed name.
+    pub preset_save: Option<u64>,
     /// The 5 s re-ask of `status` while the window is open, whose reply carries only log shipping news.
     pub status_poll: Option<u64>,
     pub files: HashMap<u64, Layer>,
@@ -215,6 +217,9 @@ impl Client {
         }
         let req = self.settings_req();
         self.settings_reqs.presets = Some(req);
+        if action != PresetAction::Ls {
+            self.preset_refusal = None;
+        }
         self.send(&ClientMsg::Preset { req: Some(req), action, area, name });
     }
 
@@ -225,7 +230,8 @@ impl Client {
             return;
         }
         self.preset_action(PresetAction::Save, preset_area(topic), name);
-        self.preset_name.clear();
+        // The name stays typed until wheeld takes it.
+        self.settings_reqs.preset_save = self.settings_reqs.presets;
         self.settings_edit = None;
     }
 
@@ -256,6 +262,9 @@ impl Client {
         rows = rows.child(div().flex().items_center().gap_2().px_3().py_2().child(field)
             .child(div().id("preset-save").flex_none().p_1().rounded_sm().cursor_pointer().hover(|d| d.bg(rgb(SELECTED))).tooltip(crate::tooltip::tip("Save these settings as a preset")).children(self.symbol("plus", 13., TEXT))
                 .on_mouse_down(MouseButton::Left, click(cx, move |this| this.save_preset(topic)))));
+        if let Some(refusal) = &self.preset_refusal {
+            rows = rows.child(div().px_3().pb_2().text_xs().text_color(rgb(RED)).child(format!("✗ {refusal}")));
+        }
         Some(boxed(rows))
     }
 
@@ -632,6 +641,9 @@ impl Client {
                 if Some(*req) == self.settings_reqs.presets {
                     self.settings_reqs.presets = None;
                     self.presets = presets.clone();
+                    if self.settings_reqs.preset_save.take() == Some(*req) {
+                        self.preset_name.clear();
+                    }
                     return true;
                 }
                 false
@@ -640,6 +652,12 @@ impl Client {
                 if Some(*req) == self.settings_reqs.list {
                     self.settings_reqs.list = None;
                     self.settings.list_failed(message);
+                } else if Some(*req) == self.settings_reqs.presets {
+                    self.settings_reqs.presets = None;
+                    self.settings_reqs.preset_save = None;
+                    self.preset_refusal = Some(message.clone());
+                    // Another client may have removed what was pressed.
+                    self.ask_presets();
                 } else if let Some(field) = self.settings_reqs.changes.remove(req) {
                     self.settings.refused(&field, message);
                 } else if let Some(name) = self.settings_reqs.builtins.remove(req) {
@@ -1677,7 +1695,7 @@ impl Client {
                     this.clear_setting(&field);
                 }
             })));
-        let mut form = div().flex().flex_col().gap_3().child(head).children(self.presets_box(topic, cx)).child(body).child(footer);
+        let mut form = div().flex().flex_col().gap_3().child(head).children((layer == Layer::Global).then(|| self.presets_box(topic, cx)).flatten()).child(body).child(footer);
         if show_toml {
             form = form.child(div().p_2().rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(LINE)).font_family("Menlo").text_xs().child(self.settings.topic_toml(topic)));
         }
@@ -1778,7 +1796,7 @@ impl Client {
             }));
         let mut col = div().flex().flex_col().gap_1().px_3().py_2()
             .child(div().flex().items_start().gap_3()
-                .child(div().flex_1().flex().flex_col().child(div().font_weight(FontWeight::MEDIUM).child(model::topic_title(&setting.key))).child(div().text_xs().text_color(rgb(DIM)).child(setting.help.clone())))
+                .child(div().flex_1().min_w_0().flex().flex_col().child(div().font_weight(FontWeight::MEDIUM).child(model::topic_title(&setting.key))).child(div().text_xs().text_color(rgb(DIM)).child(setting.help.clone())))
                 .child(control)
                 .child(reset));
         if stored.is_some() {
