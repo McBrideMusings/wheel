@@ -98,6 +98,8 @@ impl<N> PluginHosts<N> {
 #[derive(Default)]
 pub struct PluginHost<N> {
     pub pane: PluginPane,
+    /// The text the person has selected on the page.
+    pub select: crate::select::Selecting,
     /// The `<plugin>/<pane>` it runs and the directory of its pane's space: a pane that comes to name
     /// another, or to sit in another space, runs afresh.
     pub runs: (String, String),

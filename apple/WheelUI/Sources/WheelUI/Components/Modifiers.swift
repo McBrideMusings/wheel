@@ -513,7 +513,7 @@ struct PaneModifiers: ViewModifier {
             if arg.boolValue == true { return AnyView(v.fixedSize()) } else { return v }
         case "multilineTextAlignment":
             return AnyView(v.multilineTextAlignment(arg.stringValue == "trailing" ? .trailing : arg.stringValue == "center" ? .center : .leading))
-        case "textSelection": if arg.boolValue == true { return AnyView(v.textSelection(.enabled)) } else { return v }
+        case "textSelection": if arg.boolValue == false { return AnyView(v.textSelection(.disabled)) } else { return AnyView(v.textSelection(.enabled)) }
         case "textCase": return AnyView(v.textCase(arg.stringValue == "uppercase" ? .uppercase : arg.stringValue == "lowercase" ? .lowercase : nil))
         case "tracking": if let n = arg.numberValue { return AnyView(v.tracking(n)) }
         case "help": if let s = arg.stringValue { return AnyView(v.help(s)) }

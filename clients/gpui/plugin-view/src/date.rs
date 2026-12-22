@@ -321,7 +321,7 @@ impl<C: PluginClient> Draw<'_, C> {
             h
         };
         let arrows = div().flex().flex_col().rounded(px(4.)).bg(rgba(CONTROL_BG)).child(half(true, "chevron.up", cx)).child(half(false, "chevron.down", cx));
-        div().flex().flex_row().items_center().gap(px(8.)).child(div().whitespace_nowrap().child(n.string("label").unwrap_or("").to_owned()))
+        div().flex().flex_row().items_center().gap(px(8.)).child(self.words(n, "label", n.string("label").unwrap_or("").to_owned()).whitespace_nowrap())
             .child(div().flex().flex_row().items_center().gap(px(3.)).child(field).child(arrows)).into_any_element()
     }
 }
