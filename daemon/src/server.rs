@@ -3842,11 +3842,11 @@ async fn handle(
                 tokio::task::spawn_blocking(move || state.plugin_source(&pane)).await
             };
             match read {
-                Ok(Ok((plugin, plugin_pane, script))) => req.map(|_| ServerMsg::PluginSource {
+                Ok(Ok((host, script))) => req.map(|_| ServerMsg::PluginSource {
                     req,
                     pane,
-                    plugin,
-                    plugin_pane,
+                    plugin: host.plugin,
+                    plugin_pane: host.entry,
                     chunk: script.chunk,
                     source: script.source,
                     modules: script.modules,

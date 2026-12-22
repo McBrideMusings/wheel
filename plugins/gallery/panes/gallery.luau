@@ -209,7 +209,7 @@ local function content_class(data, state)
             { "transport and edit names draw on both clients", icons({ "backward.end.fill", "forward.end.fill", "backward.frame", "forward.frame", "arrow.uturn.backward", "arrow.uturn.forward", "arrow.down.to.line", "eye.slash", "speaker.wave.2", "speaker.slash", "slider.horizontal.3", "scissors" }) },
             { "a name no client knows draws the red warning mark naming it", icons({ "no.such.icon" }) },
             { "a component no client knows draws the same mark", put("Nope", nil, {}) },
-            { "an SF Symbol with no Lucide match draws as the platform's symbol: on the Mac and the phone; nothing on Linux", icons({ "figure.walk", "tortoise" }) },
+            { "an SF Symbol with no Lucide match draws as the platform's symbol: on the Mac and the phone; the red warning mark where wheeld draws the page", icons({ "figure.walk", "tortoise" }) },
         } },
         { "Image, Video, AudioPlayer", "Image, VideoPlayer", {
             { "each needs a URL", secondary("Image takes url and draws at its own pixel size, as SwiftUI's Image does; with resizable it takes the size it is offered, which scaledToFit, scaledToFill or aspectRatio shape (see Modifiers). VideoPlayer takes url and is as large as the frame it is given. A frame modifier sizes each and clipShape rounds it; the client sets neither.") },

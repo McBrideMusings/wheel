@@ -609,10 +609,25 @@ pub(crate) enum HostKind {
 #[derive(Debug, Clone)]
 pub(crate) struct Host {
     pub space: String,
+    /// The project the plugin resolves in.
     pub cwd: String,
+    /// The folder the script's `data.cwd` names, as the Mac client gives it: the pane's own as
+    /// stored, not its project; empty for a pane that holds none.
+    pub dir: String,
     pub plugin: String,
     pub entry: String,
     pub kind: HostKind,
+}
+
+impl Host {
+    /// What a client gives the script's `view` as `data` beside its feeds, for the pane `pane`.
+    pub fn context(&self, pane: &str) -> serde_json::Map<String, serde_json::Value> {
+        let text = |v: &str| if v.is_empty() { serde_json::Value::Null } else { v.into() };
+        [("pane", pane), ("space", &self.space), ("cwd", &self.dir), ("plugin", &self.plugin), ("plugin_pane", &self.entry)]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), text(v)))
+            .collect()
+    }
 }
 
 /// The host `pane` names: a pane id, a view's address or a plugin address. A view's or a plugin
@@ -623,6 +638,7 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
         return Ok(Host {
             space: String::new(),
             cwd: std::env::var("HOME").unwrap_or_else(|_| "/".into()),
+            dir: String::new(),
             plugin: plugin.to_string(),
             entry: entry.to_string(),
             kind: HostKind::Remote,
@@ -634,6 +650,7 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
         return Ok(Host {
             space: found.id.clone(),
             cwd: found.dir(),
+            dir: found.first_cwd().unwrap_or_default().to_owned(),
             plugin: plugin.to_string(),
             entry: entry.to_string(),
             kind: HostKind::Pane,
@@ -645,6 +662,7 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
         return Ok(Host {
             space: space.id.clone(),
             cwd: dir,
+            dir: space.pane_cwd(agent_pane).unwrap_or_default().to_owned(),
             plugin: plugin.to_string(),
             entry: entry.to_string(),
             kind: HostKind::Pane,
@@ -655,6 +673,7 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
         return Ok(Host {
             space: found.id.clone(),
             cwd: found.dir(),
+            dir: found.first_cwd().unwrap_or_default().to_owned(),
             plugin: plugin.to_string(),
             entry: view.to_string(),
             kind: HostKind::View,
@@ -665,6 +684,7 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
     Ok(Host {
         space: space.id.clone(),
         cwd: dir,
+        dir: space.pane_cwd(pane).unwrap_or_default().to_owned(),
         plugin,
         entry,
         kind: if matches!(kind, PaneKind::Agent { .. }) { HostKind::Agent } else { HostKind::Pane },
@@ -1103,12 +1123,12 @@ impl AppState {
         find_pane(package, plugin_pane).map(|_| ())
     }
 
-    /// The script a plugin pane shows, read now: `(plugin, plugin_pane, script)`. It records
-    /// nothing: only the watch decides what clients last had.
-    pub fn plugin_source(&self, pane: &str) -> Result<(String, String, Script), String> {
+    /// The script a plugin pane shows, read now, with the host it runs in. It records nothing:
+    /// only the watch decides what clients last had.
+    pub(crate) fn plugin_source(&self, pane: &str) -> Result<(Host, Script), String> {
         let host = script_host(&self.spaces.lock().unwrap(), pane)?;
         let script = self.plugin_script(&host.cwd, &host.plugin, &host.entry, host.kind == HostKind::View)?;
-        Ok((host.plugin, host.entry, script))
+        Ok((host, script))
     }
 
     fn plugin_script(&self, cwd: &str, plugin: &str, entry: &str, view: bool) -> Result<Script, String> {
@@ -1724,6 +1744,21 @@ actions = ["go"]
         assert_eq!(pane.actions, ["wheel.usage.refresh"]);
         let script = read_script(usage, pane).unwrap();
         assert!(script.source.contains("wheel.usage") && script.source.contains("wheel.usage.refresh"));
+    }
+
+    #[test]
+    fn a_script_reads_its_panes_own_folder_not_the_project_above_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let below = tmp.path().join("sub");
+        std::fs::create_dir_all(&below).unwrap();
+        std::fs::write(tmp.path().join("wheel.toml"), "").unwrap();
+        let below = below.display().to_string();
+        let spaces: Spaces = serde_json::from_value(serde_json::json!({"spaces": [{"id": "s1", "name": "n", "root":
+            {"node": "pane", "id": "p1", "cwd": below, "kind": "plugin", "plugin": "g", "pane": "e"}}]}))
+        .unwrap();
+        let host = script_host(&spaces, "p1").unwrap();
+        assert_eq!(host.context("p1")["cwd"], below.as_str());
+        assert_ne!(host.cwd, below, "the plugin still resolves in the project");
     }
 
     #[test]

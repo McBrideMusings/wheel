@@ -110,6 +110,15 @@ impl Profile {
         }
     }
 
+    /// What the client on this device paints behind a plugin page: the Mac's pane frame, or the
+    /// iPhone app's screen.
+    fn background(self) -> u32 {
+        match self {
+            Profile::Phone | Profile::Tablet => wheel_gpui_core::racks::BG_PANE,
+            Profile::Desktop | Profile::Custom => wheel_gpui_core::racks::PANE_BG,
+        }
+    }
+
     /// Points covered at the top and the bottom.
     fn insets(self) -> (f32, f32) {
         match self {
@@ -156,12 +165,15 @@ impl Spec {
     }
 }
 
-/// What a render draws: a plugin pane's script, with what each feed it reads answered. Its
+/// What a render draws: a plugin pane's script, with the context a client gives it and what each
+/// feed it reads answered. Its
 /// actions do not run: a headless page is never pressed.
 pub struct Page {
     pub source: String,
     pub modules: std::collections::HashMap<String, String>,
     pub chunk: String,
+    /// `data.pane`, `data.space`, `data.cwd`, `data.plugin` and `data.plugin_pane`.
+    pub context: serde_json::Map<String, serde_json::Value>,
     pub feeds: Vec<Answered>,
 }
 
@@ -378,7 +390,7 @@ impl Render for Pane {
         let (w, h) = (self.spec.width, self.spec.height - top - bottom);
         div()
             .size_full()
-            .bg(rgb(wheel_gpui_core::racks::BG_PANE))
+            .bg(rgb(self.spec.profile.background()))
             .pt(px(top))
             .pb(px(bottom))
             .children(self.plugin_element(PANE, w, h.max(0.), window, cx))
@@ -395,6 +407,7 @@ fn host(page: Page) -> Result<PluginHost<()>, String> {
 /// Runs the script and gives it each answer. Only a script that does not load fails: a refused
 /// feed is drawn as a client draws it.
 fn run_page(pane: &mut wheel_luau::pane::PluginPane, page: &Page) -> Result<(), String> {
+    pane.context = page.context.clone();
     pane.load(&page.source, page.modules.clone(), &page.chunk);
     if let Some(e) = pane.error() {
         return Err(format!("{}: {e}", page.chunk));
@@ -565,8 +578,8 @@ impl crate::server::AppState {
             let pane = pane.to_owned();
             tokio::task::spawn_blocking(move || state.plugin_source(&pane)).await
         };
-        let (_, _, script) = read.map_err(|e| format!("reading the pane's script failed: {e}"))??;
-        let page = Page { source: script.source, modules: script.modules.into_iter().collect(), chunk: script.chunk, feeds: Vec::new() };
+        let (host, script) = read.map_err(|e| format!("reading the pane's script failed: {e}"))??;
+        let page = Page { source: script.source, modules: script.modules.into_iter().collect(), chunk: script.chunk, context: host.context(pane), feeds: Vec::new() };
         let page = self.answer_feeds(pane, page).await?;
         let drawn = self.headless.render(page, spec).await?;
         let dir = self.instance_dir.join(crate::server::DRAWINGS);
@@ -632,6 +645,12 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_paints_what_its_device_paints_behind_a_page() {
+        assert_eq!(Profile::Desktop.background(), 0x0D1015, "the Mac's pane.bg");
+        assert_eq!(Profile::Phone.background(), 0x0E111A, "the iPhone's bg.pane");
+    }
+
+    #[test]
     fn a_profile_fills_in_what_was_not_given() {
         let phone = Spec::new(Profile::Phone, None, None, None).unwrap();
         assert_eq!(phone.device(), (1170, 2532));
@@ -656,6 +675,7 @@ mod tests {
             source: r#"return { view = function() return ui.Column{ ui.Text("Hello"), ui.Button{ child = ui.Text("Go") } } end }"#.into(),
             modules: Default::default(),
             chunk: "t.luau".into(),
+            context: Default::default(),
             feeds: Vec::new(),
         };
         let spec = Spec::new(Profile::Custom, Some(200.), Some(100.), Some(1.5)).unwrap();
@@ -678,7 +698,7 @@ mod tests {
             if type(v) == "table" then data.feed("t.second", { of = v.msg }) end
             return ui.Text("x")
         end }"#;
-        let mut page = Page { source: source.into(), modules: Default::default(), chunk: "t.luau".into(), feeds: Vec::new() };
+        let mut page = Page { source: source.into(), modules: Default::default(), chunk: "t.luau".into(), context: Default::default(), feeds: Vec::new() };
         let asked = unanswered(&page).unwrap();
         assert_eq!(asked, vec![("t.f".to_owned(), serde_json::json!({"n": 1.0}))]);
         page.feeds.push(("t.f".into(), serde_json::json!({"n": 1}), Ok((Some(serde_json::json!({"msg": "hi"})), false))));
@@ -688,10 +708,21 @@ mod tests {
         assert!(unanswered(&page).unwrap().is_empty());
     }
 
+    #[test]
+    fn a_page_reads_the_context_a_client_would_give_it() {
+        let host = crate::plugins::Host { space: "s1".into(), cwd: "/".into(), dir: "/p".into(), plugin: "g".into(), entry: "e".into(), kind: crate::plugins::HostKind::Pane };
+        let source = r#"return { view = function(_, data)
+            assert(data.pane == "p7" and data.space == "s1" and data.cwd == "/p" and data.plugin == "g" and data.plugin_pane == "e")
+            return ui.Text("x")
+        end }"#;
+        let page = Page { source: source.into(), modules: Default::default(), chunk: "t.luau".into(), context: host.context("p7"), feeds: Vec::new() };
+        assert!(unanswered(&page).is_ok(), "{:?}", unanswered(&page));
+    }
+
     #[tokio::test]
     async fn a_page_that_fails_to_run_is_an_error_not_a_panic() {
         let headless = Headless::from_env();
-        let page = Page { source: "error('broken page')".into(), modules: Default::default(), chunk: "bad.luau".into(), feeds: Vec::new() };
+        let page = Page { source: "error('broken page')".into(), modules: Default::default(), chunk: "bad.luau".into(), context: Default::default(), feeds: Vec::new() };
         let e = headless.render(page, Spec::new(Profile::Desktop, None, None, Some(1.)).unwrap()).await.err().unwrap();
         assert!(e.contains("broken page") || e.starts_with("no renderer:"), "{e}");
     }

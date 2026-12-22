@@ -79,6 +79,8 @@ const ALIASES: &[(&str, &str, bool)] = &[
     ("chevron.left", "chevron-left", false),
     ("chevron.down", "chevron-down", false),
     ("chevron.up", "chevron-up", false),
+    ("chevron.up.chevron.down", "chevrons-up-down", false),
+    ("questionmark.square.dashed", "circle-question-mark", false),
     ("paperplane", "send", false),
     ("square.and.arrow.up", "share", false),
     ("square.and.arrow.down", "download", false),
@@ -86,6 +88,7 @@ const ALIASES: &[(&str, &str, bool)] = &[
     ("doc.plaintext", "file-text", false),
     ("doc.richtext", "file-type", false),
     ("doc.on.doc", "copy", false),
+    ("doc.on.clipboard", "clipboard", false),
     ("folder", "folder", false),
     ("folder.fill", "folder", true),
     ("sidebar.left", "panel-left", false),
@@ -193,7 +196,7 @@ mod tests {
         assert_eq!(resolve("play.fill"), Some(("play", true)));
         assert_eq!(resolve("git-branch"), Some(("git-branch", false)));
         assert_eq!(resolve("no.such.symbol"), None);
-        for name in ["backward.end.fill", "forward.end.fill", "backward.frame", "forward.frame", "arrow.uturn.backward", "arrow.uturn.forward", "arrow.down.to.line", "eye.slash", "speaker.wave.2", "speaker.slash", "slider.horizontal.3", "scissors"] {
+        for name in ["backward.end.fill", "forward.end.fill", "backward.frame", "forward.frame", "arrow.uturn.backward", "arrow.uturn.forward", "arrow.down.to.line", "eye.slash", "speaker.wave.2", "speaker.slash", "slider.horizontal.3", "scissors", "square.and.arrow.up", "doc.on.clipboard", "chevron.up.chevron.down", "questionmark.square.dashed"] {
             assert!(svg(name, 14., 0xffffff).is_some(), "{name}");
         }
     }
