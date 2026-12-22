@@ -389,6 +389,32 @@ pub struct BackendInfo {
     pub error: Option<String>,
 }
 
+/// What a plugin pane renders from (`pane_data`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PaneData {
+    pub pane: String,
+    pub plugin: String,
+    pub plugin_pane: String,
+    /// The directory the script gets as `data.cwd`.
+    pub dir: String,
+    pub feeds: Vec<PaneFeed>,
+}
+
+/// One feed of a plugin pane, as `data.feed(feed, params)` reads it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PaneFeed {
+    pub feed: String,
+    pub params: serde_json::Value,
+    /// A connection reads it for the pane now; false for one only wheeld's own run of the
+    /// script reads.
+    pub open: bool,
+    pub value: Option<serde_json::Value>,
+    /// The feed's backend is down and `value` is the last one it sent.
+    pub stale: bool,
+    /// Why there is no value.
+    pub error: Option<String>,
+}
+
 /// One `[[pane]]` of a plugin's manifest.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginPaneInfo {
@@ -1847,6 +1873,14 @@ pub enum ClientMsg {
         scale: Option<f32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<String>,
+    },
+    /// What plugin pane `pane` renders from: every feed its script reads, with its params and
+    /// value, and any other a connection is reading for the pane now. wheeld runs the script
+    /// itself, so no client has to be attached. Replies `pane_data`.
+    PaneData {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
     },
     /// Run JavaScript in the page of browser pane `pane` (`action` `eval`, `arg` the script; the reply
     /// `inspected` text is the result as JSON), read its HTML (`action` `dom`, `arg` an optional CSS
@@ -3639,6 +3673,12 @@ pub enum ServerMsg {
         renderer: String,
         ms: u64,
     },
+    /// What `pane_data` read.
+    PaneData {
+        req: u64,
+        #[serde(flatten)]
+        data: PaneData,
+    },
     /// Sent to one connection that sent `render_offer`: draw `pane` as a PNG and answer with its
     /// bytes in `PUT /render/<id>` ([`render_target`]) or with `render_refused`, naming this `id`.
     RenderPane {
@@ -3792,6 +3832,7 @@ impl ServerMsg {
             | ServerMsg::Console { req, .. }
             | ServerMsg::PaneShot { req, .. }
             | ServerMsg::PaneRendered { req, .. }
+            | ServerMsg::PaneData { req, .. }
             | ServerMsg::LeaseClaimed { req, .. }
             | ServerMsg::StoreValue { req, .. }
             | ServerMsg::StoreValues { req, .. }

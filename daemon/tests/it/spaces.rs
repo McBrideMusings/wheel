@@ -8464,6 +8464,49 @@ async fn plugin_space(dir: &std::path::Path, plugin: (&str, &str)) -> (Ws, commo
     (ws, daemon, pane)
 }
 
+/// `pane_data` gives the feeds a plugin pane's script reads, with their values, with no client
+/// attached; a feed a connection reads for the pane beyond those is listed too, marked open.
+#[tokio::test(flavor = "multi_thread")]
+async fn pane_data_gives_what_a_plugin_pane_reads_with_no_client() {
+    let dir = std::env::temp_dir().join(format!("wheel-pane-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let package = dir.join("a/.wheel/plugins/demo");
+    std::fs::create_dir_all(&package).unwrap();
+    let manifest = format!("{}reads = [\"wheel.panes\", \"wheel.spaces\"]\n", plugin_manifest("demo"));
+    std::fs::write(package.join("wheel-plugin.toml"), manifest).unwrap();
+    // A wheel.toml makes the folder its own project, whatever sits above the temporary directory.
+    std::fs::write(dir.join("a/wheel.toml"), "").unwrap();
+    std::fs::write(
+        package.join("main.luau"),
+        r#"return { view = function(_, data) data.feed("wheel.panes", {}) return ui.Text("x") end }"#,
+    )
+    .unwrap();
+    let (mut ws, _daemon, pane) = plugin_space(&dir, ("demo", "main")).await;
+    let ask = |pane: &str| ClientMsg::PaneData { req: Some(70), pane: pane.into() };
+
+    let ServerMsg::PaneData { data, .. } = call(&mut ws, ask(&pane)).await else { panic!("expected pane_data") };
+    assert_eq!((data.plugin.as_str(), data.plugin_pane.as_str()), ("demo", "main"));
+    let [feed] = data.feeds.as_slice() else { panic!("expected one feed, got {:?}", data.feeds) };
+    assert_eq!((feed.feed.as_str(), feed.open, feed.error.as_deref()), ("wheel.panes", false, None));
+    assert!(feed.value.as_ref().unwrap().to_string().contains(&pane), "{:?}", feed.value);
+
+    // A second connection reads another feed for the pane, as a client drawing another state would.
+    let subscribe = ClientMsg::FeedSubscribe {
+        req: Some(71),
+        pane: pane.clone(),
+        feed: "wheel.spaces".into(),
+        params: serde_json::json!({}),
+    };
+    assert!(matches!(call(&mut ws, subscribe).await, ServerMsg::FeedUpdate { .. }));
+    let ServerMsg::PaneData { data, .. } = call(&mut ws, ask(&pane)).await else { panic!("expected pane_data") };
+    let read: Vec<_> = data.feeds.iter().map(|f| (f.feed.as_str(), f.open, f.value.is_some())).collect();
+    assert_eq!(read, [("wheel.panes", false, true), ("wheel.spaces", true, true)]);
+
+    let refused = call(&mut ws, ask("p999999")).await;
+    assert!(matches!(refused, ServerMsg::Error { .. }), "{refused:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_source_request_inside_the_debounce_does_not_stop_the_push() {
     let dir = std::env::temp_dir().join(format!("wheel-plugin-debounce-{}", std::process::id()));
