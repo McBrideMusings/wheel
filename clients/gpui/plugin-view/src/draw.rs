@@ -556,13 +556,15 @@ impl<C: PluginClient> Draw<'_, C> {
         let justify = n.string("justify").unwrap_or("start");
         let align = n.string("align");
         let mut s = div().flex().gap(px(spacing));
+        // A stack takes its content's height unless a child takes the height.
+        if self.tree.takes_height(n) {
+            s = tall(s, outer);
+        }
         s = if row {
             match align { Some("start") => s.flex_row().items_start(), Some("end") => s.flex_row().items_end(), _ => s.flex_row().items_center() }
         } else {
             // A Column hugs its widest child unless a child takes the width, as a VStack does.
             let s = if takes_width(self.tree, n) { greedy(s.flex_col(), outer) } else { s.flex_col() };
-            // ... and its content's height unless a child takes the height.
-            let s = if self.tree.takes_height(n) { tall(s, outer) } else { s };
             match align { Some("center") => s.items_center(), Some("end") => s.items_end(), _ => s.items_start() }
         };
         let spacer = || div().flex_1().min_w_0().min_h_0();
@@ -711,6 +713,8 @@ impl<C: PluginClient> Draw<'_, C> {
         let mut el = body;
         let mut wide = takes_width(self.tree, n);
         let mut fills = self.tree.takes_height(n);
+        // Every wrapper made here sits inside the node's own, a column, so it takes height down that column even in a Row.
+        let within = Env { in_row: false, ..env };
         for (i, m) in n.modifiers().enumerate() {
             let Some((name, arg)) = m.iter().next() else { continue };
             let (inner_wide, inner_fills) = (wide, fills);
@@ -746,14 +750,14 @@ impl<C: PluginClient> Draw<'_, C> {
             let spec = matches!(name.as_str(), "opacity" | "offset" | "frame").then(|| n.modifiers().skip(i + 1).find_map(|m| m.get("animation").and_then(Json::as_object))).flatten();
             let (tweened, moving) = spec.map_or((None, false), |s| self.tween(&format!("{}#{i}", n.id), name.as_str(), arg, s));
             let arg = tweened.as_ref().unwrap_or(arg);
-            el = match self.modifier(n, i, name, arg, el, env, inner_wide, inner_fills, cx) {
+            el = match self.modifier(n, i, name, arg, el, within, inner_wide, inner_fills, cx) {
                 Ok(e) => e,
-                Err(e) => div().relative().when(wide, |d| greedy(d, Env { in_row: false, ..env })).when(fills, |d| tall(d, env)).child(e).child(div().absolute().top_0().right_0().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(format!("⚠︎ {name}"))).into_any_element(),
+                Err(e) => div().relative().when(wide, |d| greedy(d, within)).when(fills, |d| tall(d, within)).child(e).child(div().absolute().top_0().right_0().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(format!("⚠︎ {name}"))).into_any_element(),
             };
             // A tween in progress asks for the next frame, which draws the next step of it.
             if moving {
                 let probe = gpui::canvas(|_, _, _| (), |_, _, window, _| window.request_animation_frame()).absolute().top_0().left_0().size_full();
-                el = div().relative().when(wide, |d| greedy(d, Env { in_row: false, ..env })).when(fills, |d| tall(d, env)).child(el).child(probe).into_any_element();
+                el = div().relative().when(wide, |d| greedy(d, within)).when(fills, |d| tall(d, within)).child(el).child(probe).into_any_element();
             }
         }
         (el, wide, fills)
@@ -820,7 +824,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 Some([t, r, b, l]) => wrap().pt(px(t)).pr(px(r)).pb(px(b)).pl(px(l)).child(el).into_any_element(),
                 None => return Err(el),
             },
-            "frame" => match arg.as_object() { Some(d) => frame(d, el, Env { in_row: false, ..env }, env.in_row, wide, fills), None => return Err(el) },
+            "frame" => match arg.as_object() { Some(d) => frame(d, el, env, wide, fills), None => return Err(el) },
             "containerRelativeFrame" => match container_relative(arg) {
                 Some(r) => {
                     let (cw, ch) = self.container_of(n);
@@ -832,7 +836,7 @@ impl<C: PluginClient> Draw<'_, C> {
                         d.insert("height".into(), Json::from(r.length(ch)));
                     }
                     d.insert("alignment".into(), Json::from(r.alignment));
-                    frame(&d, el, Env { in_row: false, ..env }, env.in_row, wide && !r.horizontal, fills && !r.vertical)
+                    frame(&d, el, env, wide && !r.horizontal, fills && !r.vertical)
                 }
                 None => return Err(el),
             },
@@ -1652,7 +1656,7 @@ fn alignment_edges(name: &str) -> Option<(Edge, Edge)> {
     })
 }
 
-fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wide: bool, fills: bool) -> gpui::AnyElement {
+fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, wide: bool, fills: bool) -> gpui::AnyElement {
     let len = |k: &str| d.get(k).and_then(|v| if v.as_str() == Some("infinity") { Some(f32::INFINITY) } else { v.as_f64().map(|f| f as f32) });
     let mut b = div().flex().flex_col();
     let (across, down) = d.get("alignment").and_then(Json::as_str).and_then(alignment_edges).unwrap_or((Edge::Start, Edge::Center));
@@ -1680,10 +1684,10 @@ fn frame(d: &Map<String, Json>, el: gpui::AnyElement, env: Env, in_row: bool, wi
         None => {}
     }
     match len("maxHeight") {
-        Some(h) if h.is_infinite() => b = if in_row { b.h_full() } else { b.flex_1().min_h_0() },
+        Some(h) if h.is_infinite() => b = b.flex_1().min_h_0(),
         Some(h) => b = b.max_h(px(h)),
         // Content that takes the height passes it on when the frame sets none of its own.
-        None if fills && len("height").is_none() => b = tall(b, Env { in_row, ..env }),
+        None if fills && len("height").is_none() => b = tall(b, env),
         None => {}
     }
     b.child(el).into_any_element()
@@ -2104,7 +2108,7 @@ mod tests {
             let fit = Proportioned { id: format!("{name}-fit").into(), key: Some(name.into()), child: Some(div().size_full().flex().flex_col().items_center().justify_center().child(stretch).into_any_element()),
                 natural: Natural::Known(natural), ratio: None, mode: ContentMode::Fit, naturals };
             let fills = d.get("maxHeight").is_some();
-            let framed = frame(d.as_object().unwrap(), fit.into_any_element(), ENV, false, true, fills);
+            let framed = frame(d.as_object().unwrap(), fit.into_any_element(), ENV, true, fills);
             let node = greedy(div().relative().flex().flex_col().items_start(), ENV);
             if fills { tall(node, ENV) } else { node }.child(framed)
         }
@@ -2142,7 +2146,7 @@ mod tests {
                 let image = Proportioned { id: "small".into(), key: None, child: Some(div().size_full().relative().child(probe).into_any_element()),
                     natural: Natural::Known((100., 50.)), ratio: None, mode: ContentMode::Stretch, naturals: Rc::default() };
                 const ENV: Env = Env { color: 0, size: BODY, disabled: false, in_row: false, in_form: false, plain_fields: false, ideal: false, control: ControlSize::Regular, tint: None };
-                let framed = frame(serde_json::json!({"width": 300, "height": 150, "alignment": "center"}).as_object().unwrap(), image.into_any_element(), ENV, false, false, false);
+                let framed = frame(serde_json::json!({"width": 300, "height": 150, "alignment": "center"}).as_object().unwrap(), image.into_any_element(), ENV, false, false);
                 div().size_full().flex().flex_col().items_start().child(framed)
             }
         }
