@@ -124,6 +124,7 @@ pub fn kind_tile(kind: &str, harness: Option<&str>) -> Tile {
         "web" => "≡",
         "plugin" => "◇",
         "files" => "F",
+        "settings" => return Tile::Glyph(tab_icons::own("settings")),
         "browser" => return Tile::Glyph(tab_icons::own("browser")),
         _ => return Tile::Glyph(tab_icons::own("terminal")),
     })
@@ -422,6 +423,14 @@ mod tests {
     }
     fn at(r: &Row, id: &str) -> Rect {
         r.chips.iter().find(|c| frame_id(&c.hit).as_deref() == Some(id)).unwrap_or_else(|| panic!("no {id} in {:?}", ids(r))).rect
+    }
+
+    #[test]
+    fn every_pane_kind_has_a_tile() {
+        for kind in ["terminal", "agent", "web", "browser", "files", "plugin", "settings", "empty", "unknown"] {
+            assert!(!super::kind_tile(kind, None).name().is_empty(), "{kind}");
+        }
+        assert_eq!(super::kind_tile("settings", None).name(), "settings");
     }
 
     #[test]

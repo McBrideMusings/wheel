@@ -270,6 +270,7 @@ impl Phone {
         let pane_id = pane.to_owned();
         let message = match item.kind {
             Kind::Terminal => ClientMsg::PaneSetKind { req: Some(req), pane: pane_id, kind: NewPaneKind::Terminal, artifact: None, scope: None, url: None, home: None, plugin: None, files: None },
+            Kind::Settings => ClientMsg::PaneSetKind { req: Some(req), pane: pane_id, kind: NewPaneKind::Settings, artifact: None, scope: None, url: None, home: None, plugin: None, files: None },
             Kind::Browser => {
                 return native::alert(&format!("confirm:{server}:{pane}"), "Open a page", "", false, Some(native::Field { placeholder: "Address", text: "", url: true }), &[AlertButton { id: "kind-browser", title: "Open", style: 0 }, AlertButton { id: "cancel", title: "Cancel", style: 1 }]);
             }

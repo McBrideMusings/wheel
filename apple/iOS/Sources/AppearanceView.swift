@@ -1,5 +1,6 @@
 import SwiftUI
 import WheelKit
+import WheelUI
 
 /// Settings › Appearance: pickers over the `terminal.*`, `chat.*` and `code.*` keys, writing the same
 /// `wheel.toml` keys the Mac's Settings window writes, to this machine's file or the chosen project's.
@@ -91,6 +92,12 @@ struct AppearanceView: View {
                     .accessibilityIdentifier("appearance-chat-thinking")
             }
             if layer == .global { PresetSection(model: model, area: .chat, title: "Chat presets") }
+            Section("Chat sample") {
+                ChatSampleView(look: ChatAppearance(settings: model.settings))
+                    // wheeld draws the diagram, as it does for a reply.
+                    .environment(\.chatLinks, model.links)
+                    .accessibilityIdentifier("appearance-chat-sample")
+            }
             // This machine's only, so a project's page has no section.
             if layer == .global {
                 Section("Interface") {

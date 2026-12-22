@@ -1308,7 +1308,7 @@ enum PaneCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Change what a pane shows: empty, terminal, web (an artifact, given by --artifact),
+    /// Change what a pane shows: empty, terminal, settings, web (an artifact, given by --artifact),
     /// browser (a page, given by --page), plugin (a plugin's pane, given by --plugin and
     /// --plugin-pane) or files (a folder given by --dir, or one file given by --file).
     Kind {

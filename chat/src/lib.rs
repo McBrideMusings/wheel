@@ -12,6 +12,7 @@ pub mod marks;
 pub mod metrics;
 pub mod pane_chips;
 pub mod rows;
+pub mod sample;
 pub mod words;
 
 pub use agents::{agent_groups, card_heading, card_mark, CardMark, AgentCard, AgentEntry, AgentGroup, CardState};

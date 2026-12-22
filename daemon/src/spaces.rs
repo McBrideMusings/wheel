@@ -1252,6 +1252,7 @@ impl AppState {
             PaneKind::Plugin { .. }
             | PaneKind::Mirror { .. }
             | PaneKind::Files { .. }
+            | PaneKind::Settings { .. }
             | PaneKind::Empty { .. }
             | PaneKind::Unknown(_) => {}
         }
@@ -2203,6 +2204,7 @@ impl AppState {
             }
             (NewPaneKind::Files, _) => return Err("a files pane is set with pane_set_files".into()),
             (NewPaneKind::Empty, _) => PaneKind::empty(),
+            (NewPaneKind::Settings, _) => PaneKind::Settings { extra: Extra::default() },
             (NewPaneKind::Terminal, _) => self.new_terminal_kind(pane, None).await?,
         };
         let shown = self.install(pane, new, watching);
@@ -3822,6 +3824,7 @@ fn pane_kind_name(kind: &PaneKind) -> &str {
         PaneKind::Agent { .. } => "agent",
         PaneKind::Mirror { .. } => "mirror",
         PaneKind::Files { .. } => "files",
+        PaneKind::Settings { .. } => "settings",
         PaneKind::Unknown(unknown) => unknown.kind(),
     }
 }

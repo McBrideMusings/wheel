@@ -153,6 +153,7 @@ impl AppState {
                 PaneKind::Browser { .. } => Some("a browser pane runs no process for wheeld to start"),
                 PaneKind::Files { .. } => Some("a files pane runs no process for wheeld to start"),
                 PaneKind::Empty { .. } => Some("an empty pane runs no process"),
+                PaneKind::Settings { .. } => Some("a settings pane runs no process"),
                 PaneKind::Mirror { .. } => None,
                 PaneKind::Unknown(_) => Some("wheeld does not know this kind of pane"),
             };
@@ -179,7 +180,7 @@ impl AppState {
                 tracing::info!(%pane, "web pane reloaded");
                 Ok(Reloaded::Done)
             }
-            PaneKind::Browser { .. } | PaneKind::Plugin { .. } | PaneKind::Files { .. } => {
+            PaneKind::Browser { .. } | PaneKind::Plugin { .. } | PaneKind::Files { .. } | PaneKind::Settings { .. } => {
                 let _ = self.global.send(ServerMsg::PaneReload { pane: pane.into() });
                 tracing::info!(%pane, "pane reload sent to clients");
                 Ok(Reloaded::Done)

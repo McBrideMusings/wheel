@@ -535,6 +535,7 @@ fn unrenderable(kind: &wheel_proto::PaneKind) -> Option<&'static str> {
         PaneKind::Files { .. } => Some("the Files pane's drawing is not yet in a crate wheeld shares with the clients"),
         PaneKind::Mirror { .. } => Some("a mirror shows another machine's pane, which wheeld does not hold"),
         PaneKind::Empty { .. } => Some("an empty pane draws its chooser in the client"),
+        PaneKind::Settings { .. } => Some("the settings pane's drawing is in each client"),
         PaneKind::Unknown(_) => Some("this wheeld does not know the pane's kind"),
     }
 }

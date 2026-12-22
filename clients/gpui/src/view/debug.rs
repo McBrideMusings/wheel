@@ -415,6 +415,12 @@ impl Client {
                         }
                         self.grant_since_start = Some(started);
                     }
+                    Some("scroll") if !self.settings_open => match (q("to").as_deref(), q("y").map(|y| y.parse::<f32>())) {
+                        (Some("bottom"), None) => self.settings_pane_scroll.scroll_to_bottom(),
+                        (Some("top"), None) => self.settings_pane_scroll.set_offset(gpui::Point::default()),
+                        (None, Some(Ok(y))) if y >= 0. => self.settings_pane_scroll.set_offset(gpui::point(px(0.), px(-y))),
+                        _ => return refuse(BAD, "give to=top|bottom or y=<points from the top>"),
+                    },
                     Some("scroll") => match (q("to").as_deref(), q("y").map(|y| y.parse::<f32>())) {
                         (Some("bottom"), None) => self.settings_scroll.scroll_to_bottom(),
                         (Some("top"), None) => self.settings_scroll.set_offset(gpui::Point::default()),
@@ -467,7 +473,7 @@ impl Client {
             "/builtins" => {
                 let name = q("name").unwrap_or_default();
                 let action = q("action");
-                if matches!(action.as_deref(), Some("install" | "update" | "remove")) && name.is_empty() {
+                if matches!(action.as_deref(), Some("install" | "update" | "remove" | "ask-remove")) && name.is_empty() {
                     return refuse(BAD, "name= is required");
                 }
                 match action.as_deref() {
@@ -475,6 +481,8 @@ impl Client {
                     Some("install") => self.install_builtin(&name),
                     Some("update") => self.update_builtin(&name, wheel_proto::OnEdited::Ask),
                     Some("remove") => self.remove_builtin(&name),
+                    // The Remove button: asks first.
+                    Some("ask-remove") => self.ask_remove_builtin(&name, &[]),
                     Some("edited") => {
                         let Some((shown, _)) = self.settings.builtins.edited.clone() else { return refuse(MISSING, "no edited-files sheet is open") };
                         match q("choice").as_deref() {
@@ -484,7 +492,7 @@ impl Client {
                             _ => return refuse(BAD, "choice must be replace, keep or cancel"),
                         }
                     }
-                    _ => return refuse(BAD, "action must be ls, install, update, remove or edited"),
+                    _ => return refuse(BAD, "action must be ls, install, update, remove, ask-remove or edited"),
                 }
                 None
             }

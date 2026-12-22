@@ -47,6 +47,41 @@ final class PresetsUITests: XCTestCase {
         XCTAssertTrue(interface.isHittable, "the interface size shows")
         sync("interface")
         sync("interface-large")
+
+        // The sample of every element sits under the chat presets.
+        let sample = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "A sample reply")).firstMatch
+        for _ in 0..<12 where !sample.isHittable { app.swipeDown() }
+        if !sample.isHittable { dump(app) }
+        XCTAssertTrue(sample.isHittable, "the chat sample shows")
+        sync("sample")
+        app.swipeUp()
+        sync("sample-more")
+        app.swipeUp()
+        sync("sample-end")
+    }
+
+    /// A pane set to `settings` draws the settings as its page.
+    func testSettingsPane() throws {
+        let pair = try XCTUnwrap(env["WHEEL_PAIR_JSON"], "WHEEL_PAIR_JSON")
+        let app = XCUIApplication.paired(pair)
+        app.launch()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        if allow.waitForExistence(timeout: 10) { allow.tap() }
+
+        let space = app.staticTexts.matching(NSPredicate(format: "label == %@", "panework")).firstMatch
+        if !space.waitForExistence(timeout: 120) { dump(app) }
+        XCTAssertTrue(space.exists, "home lists the space")
+        space.tap()
+        let row = app.buttons["picker row settings"]
+        if !row.waitForExistence(timeout: 30) { dump(app) }
+        XCTAssertTrue(row.exists, "the empty pane lists Settings")
+        sync("picker")
+        row.tap()
+        let speech = app.buttons["settings speech"]
+        if !speech.waitForExistence(timeout: 30) { dump(app) }
+        XCTAssertTrue(speech.exists, "the pane draws the settings")
+        XCTAssertFalse(app.buttons["Done"].exists, "a pane has nothing to dismiss")
+        sync("pane")
     }
 
     private func wait(_ element: XCUIElement, selected: Bool) -> Bool {

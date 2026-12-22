@@ -14,6 +14,7 @@ pub enum Kind {
     Agent,
     Plugin,
     Artifact,
+    Settings,
 }
 impl Kind {
     /// The word a list row shows at its right.
@@ -24,6 +25,7 @@ impl Kind {
             Kind::Agent => "agent",
             Kind::Plugin => "plugin",
             Kind::Artifact => "artifact",
+            Kind::Settings => "wheel",
         }
     }
 }
@@ -50,6 +52,7 @@ impl Item {
             Kind::Agent => "agent",
             Kind::Plugin => "plugin",
             Kind::Artifact => "web",
+            Kind::Settings => "settings",
         };
         header::kind_tile(kind, self.agent())
     }
@@ -73,6 +76,11 @@ pub fn buttons(agents: &[wheel_proto::AgentInfo]) -> Vec<(Item, bool)> {
     }));
     out.push((Item::new("browser", Kind::Browser, "Browser", "Browser"), true));
     out
+}
+
+/// The list's own entry for Wheel's settings.
+pub fn settings_item() -> Item {
+    Item::new("settings", Kind::Settings, "Settings", "Settings")
 }
 
 /// An artifact's item id: `artifact:<scope>/<name>`.

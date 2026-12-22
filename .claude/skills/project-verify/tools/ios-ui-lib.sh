@@ -68,5 +68,6 @@ ios_ui_finish() {
   for f in "$SHOTS"/"$1"-*.png; do echo "shot $f"; done
   plog . && cp "$PLOG" "$SHOTS/$1-phone.log" && echo "phone.log $SHOTS/$1-phone.log"
   cp "$SCR/xcodebuild.log" "$SHOTS/$1-xcodebuild.log" && echo "xcodebuild.log $SHOTS/$1-xcodebuild.log"
-  finish
+  # A script with another test to run sets IOS_MORE and calls this again for its last one.
+  [ -n "${IOS_MORE:-}" ] || finish
 }

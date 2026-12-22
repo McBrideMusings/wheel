@@ -5818,6 +5818,9 @@ pub enum PaneKind {
         free: bool,
         extra: Extra,
     },
+    /// Wheel's settings, drawn by each client from the settings ops; wheeld holds only that the
+    /// pane shows them.
+    Settings { extra: Extra },
     /// A kind this build does not know (saved by a newer one), kept whole so saving the
     /// layout writes it back unchanged.
     Unknown(UnknownPane),
@@ -6030,6 +6033,7 @@ enum KnownPaneKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         free: bool,
     },
+    Settings,
     Agent {
         agent: String,
         /// A pane saved before panes named their agent ran Claude Code.
@@ -6149,6 +6153,7 @@ impl Serialize for PaneKind {
                 },
                 extra,
             ),
+            PaneKind::Settings { extra } => (KnownPaneKind::Settings, extra),
             PaneKind::Unknown(UnknownPane(raw)) => return raw.serialize(serializer),
         };
         let mut fields = known_fields(&known).map_err(serde::ser::Error::custom)?;
@@ -6173,7 +6178,7 @@ impl<'de> Deserialize<'de> for PaneKind {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
         match raw.get("kind").and_then(|k| k.as_str()) {
-            Some("empty" | "terminal" | "web" | "browser" | "plugin" | "mirror" | "files" | "agent") => {}
+            Some("empty" | "terminal" | "web" | "browser" | "plugin" | "mirror" | "files" | "settings" | "agent") => {}
             Some(_) => return Ok(PaneKind::Unknown(UnknownPane(raw))),
             None => return Err(serde::de::Error::custom("pane has no string `kind`")),
         }
@@ -6233,6 +6238,7 @@ impl<'de> Deserialize<'de> for PaneKind {
                 extra,
             },
             KnownPaneKind::Mirror { source } => PaneKind::Mirror { source, extra },
+            KnownPaneKind::Settings => PaneKind::Settings { extra },
             KnownPaneKind::Files { root, file, free } => PaneKind::Files { root, file, free, extra },
             KnownPaneKind::Agent {
                 agent,
@@ -6285,6 +6291,8 @@ pub enum NewPaneKind {
     Plugin,
     /// A Files pane; needs `files`, the folder or the one file it shows.
     Files,
+    /// Wheel's settings.
+    Settings,
 }
 
 /// The two ways a pane shows a Claude Code conversation: wheel's agent chat, or the Claude Code

@@ -233,6 +233,7 @@ impl Client {
             return self.keyboard_field();
         }
         self.keyboard_field().or_else(|| if self.typing_elsewhere() { None } else { self.plugin_field_input() })
+            .or_else(|| (!self.typing_elsewhere()).then(|| self.settings_pane_input()).flatten())
             .or_else(|| self.composer_agent().and_then(|a| self.inputs.get(&a).cloned()))
             .or_else(|| (!self.typing_elsewhere()).then(|| self.files_input()).flatten())
     }

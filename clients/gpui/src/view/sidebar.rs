@@ -1137,6 +1137,7 @@ impl Client {
             "web" | "plugin" => leaf.label.clone(),
             "browser" => "Browser".into(),
             "empty" => crate::tray::NEW_PANE.into(),
+            "settings" => "Settings".into(),
             _ => leaf.id.clone(),
         }
     }

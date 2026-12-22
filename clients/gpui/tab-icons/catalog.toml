@@ -14,6 +14,13 @@ bg = "#1F8A5B"
 fg = "#FFFFFF"
 
 [[glyph]]
+id = "settings"
+name = "Settings"
+kind = "own"
+symbol = "gearshape"
+bg = "#5B6472"
+
+[[glyph]]
 id = "inspector"
 name = "Inspector"
 symbol = "magnifyingglass"

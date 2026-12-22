@@ -232,6 +232,10 @@ impl Leaf {
                         leaf.label = format!("{plugin}/{pane}");
                     }
                     PaneKind::Mirror { .. } => leaf.kind = "mirror".into(),
+                    PaneKind::Settings { .. } => {
+                        leaf.kind = "settings".into();
+                        leaf.label = "Settings".into();
+                    }
                     PaneKind::Files { root, file, free, .. } => {
                         leaf.kind = "files".into();
                         leaf.label = file.clone().unwrap_or_else(|| root.clone());

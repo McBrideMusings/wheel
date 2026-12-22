@@ -99,7 +99,7 @@ impl Client {
             Some(SettingsEdit::Field(f)) => open.push((FieldId::SettingValue(f.clone()), self.settings.text(f), String::new())),
             Some(SettingsEdit::Search(t)) => open.push((FieldId::SettingsSearch(*t), self.settings.page(*t).query.clone(), "Search section".into())),
             Some(SettingsEdit::PresetName(t)) => open.push((FieldId::PresetName(*t), self.preset_name.clone(), "New preset name".into())),
-            None => {}
+            Some(SettingsEdit::Filter) | None => {}
         }
         open.push((FieldId::SettingsFilter, self.settings_query.clone(), "Search Settings".into()));
         open
@@ -141,8 +141,8 @@ impl Client {
             FieldId::SidebarFilter => self.filter_sidebar(text),
             FieldId::SettingsFilter => {
                 self.settings_query = text;
-                self.settings_edit = None;
-                self.settings_scroll.set_offset(gpui::point(px(0.), px(0.)));
+                self.settings_edit = Some(SettingsEdit::Filter);
+                self.scroll_settings_to_top();
             }
             FieldId::SettingsSearch(topic) => self.settings.page_mut(*topic).query = text,
             FieldId::PresetName(_) => self.preset_name = text,
@@ -208,7 +208,7 @@ impl Client {
 
     /// Each open field and the text the client holds for it, keyboard holder first, for `/state`.
     pub fn fields_json(&self) -> serde_json::Value {
-        serde_json::Value::Array(self.open_fields().into_iter().chain(self.settings_open.then(|| self.settings_fields()).into_iter().flatten()).map(|(id, text, _)| serde_json::json!({"field": format!("{id:?}"), "text": text})).collect())
+        serde_json::Value::Array(self.open_fields().into_iter().chain((self.settings_open || self.settings_pane_input().is_some()).then(|| self.settings_fields()).into_iter().flatten()).map(|(id, text, _)| serde_json::json!({"field": format!("{id:?}"), "text": text})).collect())
     }
 
     /// The input of the field that holds the keyboard, when a field is open.

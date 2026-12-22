@@ -113,7 +113,7 @@ impl Control {
 pub const LEVELS: std::ops::RangeInclusive<u8> = 0..=4;
 
 /// The pane kinds this client knows.
-const KINDS: [&str; 6] = ["terminal", "agent", "web", "browser", "files", "empty"];
+const KINDS: [&str; 7] = ["terminal", "agent", "web", "browser", "files", "empty", "settings"];
 
 /// The name a pane kind goes by: one of the known kinds, else `unknown`.
 pub fn kind_name(kind: &str) -> &str {

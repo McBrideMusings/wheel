@@ -35,6 +35,8 @@ pub enum SettingsEdit {
     Search(Topic),
     /// The name a preset of this topic's settings is saved under.
     PresetName(Topic),
+    /// The sidebar's "Search Settings", which is always drawn.
+    Filter,
 }
 
 pub(super) const PANEL: u32 = crate::racks::SURFACE_SHEET;
@@ -51,6 +53,17 @@ pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// Where the settings page is drawn.
+#[derive(Clone, Copy)]
+enum SettingsPlace<'a> {
+    /// The settings window, which holds its own focus and keys.
+    Window(&'a FocusHandle),
+    Pane { width: f32 },
+}
+
+/// Narrower than this, a settings pane's sections are icons alone.
+const NARROW_PANE: f32 = 640.;
+
 /// The preference window borrows its workspace's model without keeping that workspace alive.
 struct SettingsWindow {
     client: gpui::WeakEntity<Client>,
@@ -61,7 +74,7 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.focus.clone();
         self.client.update(cx, |client, cx| {
-            client.settings_page(window, &focus, cx)
+            client.settings_page(window, SettingsPlace::Window(&focus), cx)
         }).unwrap_or_else(|_| div())
     }
 }
@@ -157,9 +170,14 @@ impl Client {
         }
     }
 
+    pub(super) fn scroll_settings_to_top(&mut self) {
+        self.settings_scroll.set_offset(gpui::Point::default());
+        self.settings_pane_scroll.set_offset(gpui::Point::default());
+    }
+
     pub fn settings_tab(&mut self, tab: Tab) {
         if self.settings.tab != tab || !self.settings_query.is_empty() {
-            self.settings_scroll.set_offset(gpui::point(px(0.), px(0.)));
+            self.scroll_settings_to_top();
         }
         self.settings.tab = tab;
         self.settings_query.clear();
@@ -628,10 +646,10 @@ impl Client {
                 if req.is_none() {
                     if *space == self.settings.space && self.settings.loaded {
                         self.settings.show(settings.clone(), space.clone());
-                    } else if self.settings_open && self.settings_reqs.list.is_none() {
+                    } else if self.settings_live() && self.settings_reqs.list.is_none() {
                         self.ask_settings();
                     }
-                    if self.settings_open {
+                    if self.settings_live() {
                         self.ask_presets();
                     }
                 }
@@ -791,7 +809,7 @@ impl Client {
             self.settings.usage = (**usage_board).clone();
             if self.settings.login_path.as_ref() != Some(login_path) {
                 self.settings.login_path = Some(login_path.clone());
-                if self.settings_open && self.settings.command_line.detail.is_some() {
+                if self.settings_live() && self.settings.command_line.detail.is_some() {
                     self.check_command_line();
                 }
             }
@@ -831,7 +849,7 @@ impl Client {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
             let open = this.update(cx, |client, cx| {
-                if !client.settings_open {
+                if !client.settings_live() {
                     client.settings_status_poll = false;
                     return false;
                 }
@@ -910,7 +928,8 @@ impl Client {
         // Another connection, maybe to another host: what was refused or reported on the old one is not its.
         self.settings.devices.tailnet = Default::default();
         self.settings.devices.tailnet_refusal = None;
-        if self.settings_open {
+        self.settings_pane_asked = self.settings_in_pane().then(|| self.space_id.clone());
+        if self.settings_live() {
             self.ask_settings();
             self.ask_settings_status();
             self.ask_remote();
@@ -951,6 +970,13 @@ impl Client {
                 "enter" => self.save_preset(topic),
                 _ => {}
             },
+            Some(SettingsEdit::Filter) => {
+                if key == "escape" && !self.settings_query.is_empty() {
+                    self.settings_query.clear();
+                } else if matches!(key, "escape" | "enter") {
+                    self.settings_edit = None;
+                }
+            }
             Some(SettingsEdit::Search(_)) => {
                 if matches!(key, "escape" | "enter") {
                     self.settings_edit = None;
@@ -962,6 +988,44 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// The focused pane of this window shows the settings.
+    fn settings_pane_focused(&self) -> bool {
+        self.layers().iter().any(|l| l.leaves.iter().any(|p| p.leaf.kind == "settings" && Some(&p.leaf.id) == self.focus.current.as_ref()))
+    }
+
+    /// The input the focused settings pane is editing, which takes the keyboard.
+    pub(super) fn settings_pane_input(&self) -> Option<gpui::Entity<InputState>> {
+        if self.settings_edit.is_none() || self.settings_confirmation.is_some() || !self.settings_pane_focused() {
+            return None;
+        }
+        self.settings_fields().first().and_then(|(id, _, _)| self.fields.get(id)).map(|f| f.input.clone())
+    }
+
+    /// A key the focused settings pane answers: Return and Escape for its field or confirmation.
+    /// `Some(false)` leaves an editing key to the field.
+    pub(super) fn settings_pane_key(&mut self, key: &gpui::Keystroke) -> Option<bool> {
+        if !self.settings_pane_focused() {
+            return None;
+        }
+        let editing = self.settings_edit.is_some();
+        if editing && super::fields::edits_text(key) {
+            return Some(false);
+        }
+        if key.modifiers.platform || key.modifiers.control || !matches!(key.key.as_str(), "escape" | "enter") {
+            return None;
+        }
+        if self.settings_confirmation.is_some() {
+            self.answer_settings_confirmation(key.key == "enter");
+        } else if self.settings.builtins.edited.is_some() && key.key == "escape" {
+            self.settings.builtins.edited = None;
+        } else if editing {
+            self.settings_key(&key.key);
+        } else {
+            return None;
+        }
+        Some(true)
     }
 
     /// A topic control's write: a switch, a choice, a number, an ordered list.
@@ -988,10 +1052,46 @@ impl Client {
 
     // Drawing
 
-    fn settings_page(&mut self, window: &mut Window, focus: &FocusHandle, cx: &mut Context<Self>) -> gpui::Div {
+    /// Whether a pane of this window shows the settings.
+    fn settings_in_pane(&self) -> bool {
+        self.layers().iter().any(|l| l.leaves.iter().any(|p| p.leaf.kind == "settings"))
+    }
+
+    /// Whether settings are on screen at all, in their window or in a pane.
+    fn settings_live(&self) -> bool {
+        self.settings_open || self.settings_in_pane()
+    }
+
+    /// Ask for what the page draws once, when the first settings pane comes on screen.
+    pub(super) fn sync_settings_pane(&mut self) {
+        // The settings window keeps the project it was opened on, so a pane takes over after it closes.
+        let shown = (self.settings_in_pane() && self.link == Link::Up && !self.settings_open).then(|| self.space_id.clone());
+        if shown.is_some() && self.settings_pane_asked != shown {
+            self.settings.project = self.space_id.clone().or_else(|| self.spaces.first().map(|s| s.id.clone()));
+            self.settings_edit = None;
+            self.ask_settings();
+            self.ask_settings_status();
+            self.ask_remote();
+            self.check_command_line();
+        }
+        self.settings_pane_asked = shown;
+    }
+
+    /// The settings in a pane `width` points wide.
+    pub(super) fn settings_pane(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        self.settings_page(window, SettingsPlace::Pane { width }, cx)
+    }
+
+    fn settings_page(&mut self, window: &mut Window, place: SettingsPlace<'_>, cx: &mut Context<Self>) -> gpui::Div {
         use super::fields::FieldId;
         self.sync_settings_fields(window, cx);
-        if let Some((id, _, _)) = self.settings_fields().first()
+        // The window holds its own keys; a pane's go through `wanted_input` with the other panes'.
+        let focus = match place {
+            SettingsPlace::Window(focus) => Some(focus),
+            SettingsPlace::Pane { .. } => None,
+        };
+        let narrow = matches!(place, SettingsPlace::Pane { width, .. } if width < NARROW_PANE);
+        if focus.is_some() && let Some((id, _, _)) = self.settings_fields().first()
             && *id != FieldId::SettingsFilter
             && let Some(field) = self.fields.get(id)
         {
@@ -999,7 +1099,7 @@ impl Client {
             if !input.is_focused(window) {
                 input.focus(window, cx);
             }
-        } else if self.focused_input(window, cx).is_none() && !focus.is_focused(window) {
+        } else if let Some(focus) = focus && self.focused_input(window, cx).is_none() && !focus.is_focused(window) {
             // A section switch can remove the focused field. Put focus on the
             // window so Escape and the window shortcuts still have a target.
             focus.focus(window, cx);
@@ -1034,14 +1134,15 @@ impl Client {
                 .when(active, |d| d.bg(rgb(SELECTED)).font_weight(FontWeight::SEMIBOLD))
                 .child(div().size(px(23.)).rounded_md().bg(rgb(tint)).flex().items_center().justify_center()
                     .children(self.symbol(icon, 13., tile::ICON)))
-                .child(if tab == Tab::Keys { "Shortcuts" } else { tab.title() })
+                .children((!narrow).then(|| if tab == Tab::Keys { "Shortcuts" } else { tab.title() }))
+                .when(narrow, |d| d.tooltip(crate::tooltip::tip(tab.title())))
                 .on_mouse_down(MouseButton::Left, click(cx, move |this| this.settings_tab(tab))));
         }
-        let sidebar = div().w(px(216.)).flex_none().h_full().flex().flex_col().bg(rgb(PANEL))
-            .border_r_1().border_color(rgb(LINE)).p_3().gap_3()
-            .child(div().flex().items_center().gap_2().bg(rgb(BOX)).border_1().border_color(rgb(LINE)).rounded_md().px_2()
+        let sidebar = div().w(px(if narrow { 48. } else { 216. })).flex_none().h_full().flex().flex_col().bg(rgb(PANEL))
+            .border_r_1().border_color(rgb(LINE)).p(px(if narrow { 6. } else { 12. })).gap_3()
+            .children((!narrow).then(|| div().flex().items_center().gap_2().bg(rgb(BOX)).border_1().border_color(rgb(LINE)).rounded_md().px_2()
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                    this.settings_edit = None;
+                    this.settings_edit = Some(SettingsEdit::Filter);
                     search_focus.focus(window, cx);
                     cx.notify();
                 }))
@@ -1050,7 +1151,7 @@ impl Client {
                 .children((!self.settings_query.is_empty()).then(|| {
                     div().flex_none().cursor_pointer().text_color(rgb(DIM)).child("×")
                         .on_mouse_down(MouseButton::Left, click(cx, |this| this.settings_query.clear()))
-                })))
+                }))))
             .child(div().id("settings-sidebar").flex_1().min_h_0().overflow_y_scroll().child(nav));
         let searching = !self.settings_query.trim().is_empty();
         let page = if searching {
@@ -1074,14 +1175,14 @@ impl Client {
             (false, tab) => tab.title(),
         };
         let mut root = div().size_full().relative().flex().bg(rgb(crate::racks::BG_PANE)).text_color(rgb(TEXT)).text_sm()
-            .track_focus(focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-                if this.settings_window_key(&e.keystroke, window, cx) {
-                    this.sync_settings_window(cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
+            .when_some(focus, |d, focus| d.track_focus(focus)
+                .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                    if this.settings_window_key(&e.keystroke, window, cx) {
+                        this.sync_settings_window(cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                })))
             .on_action(|_: &crate::main_menu::Cut, window, cx| window.dispatch_action(Box::new(gpui_component::input::Cut), cx))
             .on_action(|_: &crate::main_menu::Copy, window, cx| window.dispatch_action(Box::new(gpui_component::input::Copy), cx))
             .on_action(|_: &crate::main_menu::Paste, window, cx| window.dispatch_action(Box::new(gpui_component::input::Paste), cx))
@@ -1091,13 +1192,14 @@ impl Client {
             .child(sidebar)
             .child(div().flex_1().min_w_0().flex().flex_col()
                 .child(div().px_6().py_3().border_b_1().border_color(rgb(LINE)).text_lg().font_weight(FontWeight::SEMIBOLD).child(heading))
-                .child(div().id("settings-page").overflow_y_scroll().track_scroll(&self.settings_scroll).flex_1().min_h_0().px_6().py_4().child(page)));
+                .child(div().id("settings-page").overflow_y_scroll().track_scroll(if focus.is_some() { &self.settings_scroll } else { &self.settings_pane_scroll }).flex_1().min_h_0().px_6().py_4().child(page)));
         if let Some((name, files)) = self.settings.builtins.edited.clone() {
             root = root.child(self.edited_sheet(&name, &files, cx));
         }
         if let Some(c) = &self.settings_confirmation {
             let size = window.viewport_size();
-            root = root.child(super::commands::confirmation_overlay(c, vec![], size.width.into(), size.height.into(), Client::answer_settings_confirmation, cx));
+            let overlay = super::commands::confirmation_overlay(c, vec![], size.width.into(), size.height.into(), Client::answer_settings_confirmation, cx);
+            root = root.child(gpui::deferred(gpui::anchored().position(gpui::Point::default()).child(overlay)));
         }
         root
     }
@@ -1126,7 +1228,7 @@ impl Client {
             self.settings.builtins.edited = None;
         } else if let Some(input) = self.focused_input(window, cx) {
             self.catch_up_field(&input, cx);
-            if self.settings_edit.is_some() {
+            if self.settings_edit.as_ref().is_some_and(|e| *e != SettingsEdit::Filter) {
                 self.settings_key(&key.key);
             } else if key.key == "escape" {
                 if self.settings_query.is_empty() {
@@ -1651,6 +1753,25 @@ impl Client {
         col.child(titled("Actions", boxed(rows)))
     }
 
+    /// The shared sample reply, drawn by the chat's own renderer in the type the rows below set.
+    fn type_sample(&mut self, layer: Layer, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        const KEY: &str = "settings-sample";
+        const DIR: &str = "/settings-sample";
+        self.images.loads.borrow_mut().entry((DIR.to_owned(), wheel_chat::sample::PICTURE.to_owned())).or_insert_with(|| {
+            let svg = wheel_chat::sample::chat_sample_picture().into_bytes();
+            super::images::Load::Loaded { path: wheel_chat::sample::PICTURE.to_owned(), bytes: svg.len(), image: std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Svg, svg)), width: 320, height: 140, version: None }
+        });
+        let project = (layer == Layer::Project).then(|| self.settings.project.clone()).flatten();
+        let look = self.chat_types.get(&project).or_else(|| self.chat_types.get(&None)).copied().unwrap_or_default();
+        let blocks = markdown::parse(&wheel_chat::marks::reply_markdown(wheel_chat::sample::chat_sample(), String::new()));
+        // Nothing in the sample leads anywhere.
+        let open_link: wheel_views::chat::OpenLink = std::rc::Rc::new(|_, _, _, _, _| {});
+        let mut texts = Texts { agent: KEY.to_owned(), row: 0, next: 0, selection: None, hover: None, drawn: &self.drawn, kept: None, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir: DIR.to_owned(), open_link, body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let column = super::blocks_el(&blocks, &mut texts, &self.highlights, cx);
+        div().id("settings-type-sample").flex_none().max_h(px(360.)).overflow_y_scroll().p_3().rounded_md().border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).bg(rgb(crate::racks::SURFACE_SHEET))
+            .child(super::rem::RemScope::new(px(crate::transcript::chat_rem(look.size))).w_full().font_family(look.family).line_height(gpui::relative(look.line_height as f32)).child(column))
+    }
+
     /// The Chat and Terminal tabs: every key of the topic, drawn from its schema with a control
     /// by kind, over a Machine or a Project file, with a search, a count of what changed, Reset
     /// all and Show wheel.toml (TopicSettings.swift).
@@ -1695,7 +1816,8 @@ impl Client {
                     this.clear_setting(&field);
                 }
             })));
-        let mut form = div().flex().flex_col().gap_3().child(head).children((layer == Layer::Global).then(|| self.presets_box(topic, cx)).flatten()).child(body).child(footer);
+        let sample = (topic == Topic::Chat).then(|| self.type_sample(layer, cx));
+        let mut form = div().flex().flex_col().gap_3().child(head).children(sample).children((layer == Layer::Global).then(|| self.presets_box(topic, cx)).flatten()).child(body).child(footer);
         if show_toml {
             form = form.child(div().p_2().rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(LINE)).font_family("Menlo").text_xs().child(self.settings.topic_toml(topic)));
         }
