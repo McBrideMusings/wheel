@@ -1,7 +1,7 @@
 //! A plugin pane's WheelUI tree drawn by GPUI (wheel-4d1o.2): Column, Row, Text, Divider, Button,
 //! TextField, List, Icon, Image, Link, ProgressView, Card and their modifiers, with the defaults
 //! WheelUI's `Basics.swift` and `Modifiers.swift` give them; `controls.rs` draws the rest.
-//! A name neither draws draws nothing, as WheelUI's catalog does for a name it lacks.
+//! A name outside `COMPONENTS` that neither draws shows the warning mark; one inside it draws nothing.
 use crate::prelude::*;
 use serde_json::{Map, Value as Json};
 use wheel_luau::tree::{ViewNode, ViewTree, ancestors, child_id, relative_axes, text as json_text};
