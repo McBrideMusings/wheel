@@ -59,16 +59,15 @@ impl AppState {
     }
 
     /// The agent an agent pane names for `target` (the pane's id, a mirror of it, or the agent's
-    /// name) while that agent is not running: a restore keeps it until the login shell answers.
-    pub(crate) fn unstarted_pane_agent(&self, target: &str) -> Option<String> {
-        let name = {
-            let spaces = self.spaces.lock().unwrap();
-            match wheel_proto::shown_pane(&spaces.spaces, target) {
-                Some((_, PaneKind::Agent { agent, .. })) => agent.clone(),
-                _ => spaces.spaces.iter().find_map(|s| agent_panes(s).into_iter().find(|p| p.agent == target).map(|p| p.agent))?,
-            }
-        };
-        self.agent(&name).is_err().then_some(name)
+    /// name), running or not: a restore keeps it unstarted until the login shell answers. Says
+    /// nothing of whether it runs, so a caller that read `agent` first and found none never takes an
+    /// agent starting in between for a pane that names none.
+    pub(crate) fn pane_named_agent(&self, target: &str) -> Option<String> {
+        let spaces = self.spaces.lock().unwrap();
+        match wheel_proto::shown_pane(&spaces.spaces, target) {
+            Some((_, PaneKind::Agent { agent, .. })) => Some(agent.clone()),
+            _ => spaces.spaces.iter().find_map(|s| agent_panes(s).into_iter().find(|p| p.agent == target).map(|p| p.agent)),
+        }
     }
 
     /// The agent `target` names: an agent pane's id, a mirror of one, or an agent name.
