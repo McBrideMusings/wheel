@@ -105,6 +105,13 @@ await_mark "$B_ID" "Restart to Update" "a refused update leaves the offer"
 kill -9 "$B_PID"
 await_mark "$B_ID" "Not connected" "a host whose wheeld is gone reads Not connected"
 shot host-gone
+# Back again, then told to stop: the heading turns while it restarts.
+start "$T/b" "$T/b/root/current/wheeld" "$BL" "$BR"
+B_PID=${PIDS[${#PIDS[@]} - 1]}
+await_mark "$B_ID" "Restart to Update" "the host back up offers the update again"
+kill "$B_PID"
+await_mark "$B_ID" "Restarting…" "a wheeld told to stop reads Restarting"
+shot restarting
 grep -rq "usage logins found" "$T/a/logs" "$T/b/logs" && fail "a wheeld read the Claude logins" || pass "neither wheeld read a Claude login"
 echo "$FAILS failed"
 [ "$FAILS" = 0 ]
