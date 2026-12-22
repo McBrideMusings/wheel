@@ -231,9 +231,12 @@ private struct DrawnTextRecorder: ViewModifier {
             .overlayPreferenceValue(Text.LayoutKey.self) { value in
                 GeometryReader { geometry in
                     let _ = selection.record(main: value.map { DrawnLayout(layout: $0.layout, origin: geometry[$0.origin]) }, prose: prose, id: id)
-                    Color.clear
+                    #if os(iOS)
+                    LinkTargets(prose: prose, drawn: selection.drawn[id], chat: chat, row: id)
+                    #else
+                    Color.clear.allowsHitTesting(false)
+                    #endif
                 }
-                .allowsHitTesting(false)
             }
             .onDisappear { selection.forgetDrawn(id) }
     }
