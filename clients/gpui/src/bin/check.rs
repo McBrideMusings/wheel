@@ -6924,8 +6924,8 @@ async fn plugin_settled(connection: &mut Connection, layouts: &mut usize, window
         let nodes: Vec<(String, String)> = ours.iter().map(|(id, kind, _)| (id.clone(), kind.clone())).collect();
         if p["error"].is_null() && plugin_drawn(what, &ours) && last.as_ref() == Some(&nodes) {
             // A name the client does not list draws nothing; Unsupported and AudioPlayer draw its placeholder.
-            // A TableRow is the view tree's node for one row of a Table, which draws it.
-            let missing: Vec<&PluginEntry> = ours.iter().filter(|(_, t, _)| matches!(t.as_str(), "Unsupported" | "AudioPlayer") || (t != "TableRow" && !PLUGIN_COMPONENTS.contains(&t.as_str()))).collect();
+            // A TableRow is the view tree's node for one row of a Table, which draws it. The gallery's `Nope` shows the unknown mark.
+            let missing: Vec<&PluginEntry> = ours.iter().filter(|(_, t, _)| matches!(t.as_str(), "Unsupported" | "AudioPlayer") || (!matches!(t.as_str(), "TableRow" | "Nope") && !PLUGIN_COMPONENTS.contains(&t.as_str()))).collect();
             ensure!(missing.is_empty(), "GPUI's {what} asked for components the client lacks: {missing:?}");
             return Ok(ours);
         }
