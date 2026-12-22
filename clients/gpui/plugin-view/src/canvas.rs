@@ -7,7 +7,7 @@ use crate::draw::{ACCENT, Draw, Env, SECONDARY, el_id, greedy, pane_color};
 use crate::prelude::*;
 use gpui::{Bounds, DispatchPhase, FillOptions, Hitbox, HitboxBehavior, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, ScrollDelta, ScrollWheelEvent, StrokeOptions, TextAlign, TextRun, canvas, point};
 use serde_json::{Value as Json, json};
-use std::sync::Arc;
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 use wheel_luau::CanvasFont;
 use wheel_luau::canvas::{self as cv, Camera, Color, Paint, Scene, Seg};
 use wheel_luau::tree::ViewNode;
@@ -356,6 +356,19 @@ impl<C: PluginClient> Draw<'_, C> {
         }
     }
 
+    /// The source for the picture at `url`: a file on wheeld's machine through wheeld, as an Image's is, or a web address GPUI
+    /// fetches; None for any other address, and for a file still on its way or that failed.
+    fn url_source(&self, url: &str) -> Option<gpui::ImageSource> {
+        match crate::draw::page_file(url) {
+            Some((server, path)) => match self.images.page_on(&server, &path) {
+                crate::images::Load::Loaded { image, .. } => Some(crate::images::source(image)),
+                _ => None,
+            },
+            None if url.starts_with("http://") || url.starts_with("https://") => Some(url.to_owned().into()),
+            None => None,
+        }
+    }
+
     /// A Canvas drawn from a recorded command list: `height` tall, as wide as it is offered,
     /// clipped to its rect, with no camera, controls, background or border.
     fn command_canvas(&self, n: &ViewNode, list: &[Json], outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
@@ -371,6 +384,11 @@ impl<C: PluginClient> Draw<'_, C> {
             }
         }
         let paints = state.borrow().played.as_ref().map(|p| p.1.clone()).unwrap_or_default();
+        // Each picture a `drawImage{url}` names, as the source an Image of that address would use; one not loaded yet, or that failed, draws nothing.
+        let sources: Rc<HashMap<String, gpui::ImageSource>> = Rc::new(paints.iter().filter_map(|p| match p {
+            Paint::Url { url, .. } => self.url_source(url).map(|s| (url.clone(), s)),
+            _ => None,
+        }).collect());
         let client = cx.entity().downgrade();
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
         let stage = canvas(
@@ -396,7 +414,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
                     let mut texts = Vec::new();
                     for p in paints.iter() {
-                        paint_command(p, bounds.origin, &mut texts, window, cx);
+                        paint_command(p, bounds.origin, &sources, &mut texts, window, cx);
                     }
                     state.borrow_mut().texts = texts;
                 });
@@ -669,8 +687,19 @@ impl<C: PluginClient> Draw<'_, C> {
     }
 }
 
+/// The pixels `source` has loaded, started on the first ask; None until then, and for a picture that failed.
+fn loaded(source: &gpui::ImageSource, window: &mut Window, cx: &mut App) -> Option<Arc<gpui::RenderImage>> {
+    let answer = match source {
+        gpui::ImageSource::Resource(r) => window.use_asset::<gpui::ImgResourceLoader>(r, cx),
+        gpui::ImageSource::Custom(f) => f(window, cx),
+        gpui::ImageSource::Render(r) => Some(Ok(r.clone())),
+        gpui::ImageSource::Image(_) => None,
+    };
+    answer.and_then(Result::ok)
+}
+
 /// One replayed paint at `origin`; a label records its drawn and measured widths in `texts`.
-fn paint_command(p: &Paint, origin: Point<Pixels>, texts: &mut Vec<(String, f32, f64)>, window: &mut Window, cx: &mut App) {
+fn paint_command(p: &Paint, origin: Point<Pixels>, sources: &HashMap<String, gpui::ImageSource>, texts: &mut Vec<(String, f32, f64)>, window: &mut Window, cx: &mut App) {
     match p {
         Paint::Fill(segs, c) => paint_segs(segs, origin, Some(color(c)), None, window),
         Paint::Stroke(segs, c, w) => paint_segs(segs, origin, None, Some((color(c), *w, false, &[])), window),
@@ -686,6 +715,13 @@ fn paint_command(p: &Paint, origin: Point<Pixels>, texts: &mut Vec<(String, f32,
             let top = pt(origin, dx, dy - f64::from(f32::from(line.ascent)));
             let _ = line.paint(top, line.ascent + line.descent, TextAlign::Left, None, window, cx);
             texts.push((text.clone(), f32::from(line.width) / k.max(1e-9) as f32, font.measure(text).width));
+        }
+        Paint::Url { url, rect, transform } => {
+            let Some(picture) = sources.get(url).and_then(|s| loaded(s, window, cx)) else { return };
+            let (x0, y0) = transform.apply(rect[0], rect[1]);
+            let (x1, y1) = transform.apply(rect[0] + rect[2], rect[1] + rect[3]);
+            let b = Bounds { origin: pt(origin, x0.min(x1), y0.min(y1)), size: gpui::size(px((x1 - x0).abs() as f32), px((y1 - y0).abs() as f32)) };
+            let _ = window.paint_image(b, gpui::Corners::default(), picture, 0, false);
         }
         Paint::Image { key, width, height, rect, transform, alpha } => {
             let (x0, y0) = transform.apply(rect[0], rect[1]);

@@ -162,6 +162,18 @@ private func n(_ values: Double...) -> [JSONValue] { values.map(JSONValue.number
         withExtendedLifetime(runtime) {}
     }
 
+    @Test func drawImageByAddressRecordsTheUrlAndItsBox() throws {
+        let runtime = try pane(#"ctx:drawImage({ url = "file:///tmp/a.png" }, 3, 4, 20, 10)"#)
+        #expect(commands(try runtime.view()) == [.array([.string("drawImageUrl"), .string("file:///tmp/a.png")] + n(3, 4, 20, 10))])
+        let boxless = try pane(#"ctx:drawImage({ url = "https://x/a.png" }, 3, 4)"#)
+        #expect {
+            try boxless.view()
+        } throws: { error in
+            let message = "\(error)"
+            return message.contains("drawImage") && message.contains("w and h")
+        }
+    }
+
     @Test func aMismatchedImageBufferRaisesAnErrorNamingTheSizes() throws {
         let runtime = try pane("ctx:drawImage({ width = 2, height = 2, data = buffer.create(8) }, 0, 0)")
         #expect {

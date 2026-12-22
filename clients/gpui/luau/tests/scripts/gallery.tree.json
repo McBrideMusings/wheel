@@ -46445,6 +46445,30 @@
                                         "drawImage: 16x16 RGBA, 1x and 3x",
                                         110,
                                         214
+                                      ],
+                                      [
+                                        "drawImageUrl",
+                                        "file:\/\/\/System\/Library\/CoreServices\/DefaultDesktop.heic",
+                                        300,
+                                        190,
+                                        64,
+                                        48
+                                      ],
+                                      [
+                                        "set",
+                                        "font",
+                                        "10px sans-serif"
+                                      ],
+                                      [
+                                        "set",
+                                        "fillStyle",
+                                        "faint"
+                                      ],
+                                      [
+                                        "fillText",
+                                        "drawImage {url}: the picture at an address",
+                                        372,
+                                        214
                                       ]
                                     ],
                                     "component" : "Canvas",
@@ -46910,6 +46934,30 @@
                                     "fillText",
                                     "drawImage: 16x16 RGBA, 1x and 3x",
                                     110,
+                                    214
+                                  ],
+                                  [
+                                    "drawImageUrl",
+                                    "file:\/\/\/System\/Library\/CoreServices\/DefaultDesktop.heic",
+                                    300,
+                                    190,
+                                    64,
+                                    48
+                                  ],
+                                  [
+                                    "set",
+                                    "font",
+                                    "10px sans-serif"
+                                  ],
+                                  [
+                                    "set",
+                                    "fillStyle",
+                                    "faint"
+                                  ],
+                                  [
+                                    "fillText",
+                                    "drawImage {url}: the picture at an address",
+                                    372,
                                     214
                                   ]
                                 ],
