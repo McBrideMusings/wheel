@@ -7,7 +7,7 @@ mod alone;
 pub use alone::draw_alone;
 mod card_rows;
 mod body;
-pub(crate) use wheel_plugin_view::scoped;
+pub(crate) use wheel_plugin_view::{scoped, timing};
 pub use card_rows::PAGE_H as CARD_PAGE_H;
 mod closing;
 mod commands;
@@ -3046,6 +3046,9 @@ impl Client {
     /// Draw pane `pane`'s body, for its cached view: what it records while drawing replaces what it
     /// recorded last time it drew.
     pub(super) fn draw_body(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        timing::span(&pane.into(), None, || self.draw_body_here(pane, window, cx))
+    }
+    fn draw_body_here(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let page = self.bodies.pages.get(pane).copied();
         let placed = self.bodies.placed.get(pane).cloned();
         if page.is_none() && placed.is_none() {
@@ -3082,6 +3085,18 @@ impl Client {
     /// (its working arc, its scroll) redraws that body alone.
     pub fn observe_bodies(client: &gpui::Entity<Client>, cx: &mut App) {
         client.update(cx, |_, cx| cx.observe_self(|client: &mut Client, cx| client.invalidate_changed_bodies(cx)).detach());
+        client.update(cx, |_, cx| Self::log_frame_summaries(cx));
+    }
+    /// Once a minute, what the window drew in it goes to the app log.
+    fn log_frame_summaries(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
+            let Ok(line) = this.update(cx, |this, _| this.metrics.borrow_mut().summary()) else { return };
+            if let Some(line) = line {
+                wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &line);
+            }
+        })
+        .detach();
     }
     /// Every pane body draws again on the next frame.
     pub fn invalidate_bodies(&mut self, cx: &mut App) {
@@ -3097,7 +3112,9 @@ impl Client {
         let r = p.rect;
         let native = self.native_panes.contains(&p.leaf.id);
         crate::crash_guard::mark_pane(&p.leaf.id);
-        let body = if self.quarantine.isolates_pane(&p.leaf.id) { self.quarantine_card(&p.leaf.id, &p.leaf.kind, cx) } else { match p.leaf.kind.as_str() {
+        let key: Rc<str> = p.leaf.id.as_str().into();
+        timing::label(&key, self.plugins.get(&p.leaf.id).map_or(p.leaf.kind.as_str(), |h| h.runs.0.as_str()));
+        let body = timing::span(&key, None, || if self.quarantine.isolates_pane(&p.leaf.id) { self.quarantine_card(&p.leaf.id, &p.leaf.kind, cx) } else { match p.leaf.kind.as_str() {
             "browser" if native => {
                 let state = self.browsers.get(&p.leaf.id).cloned().unwrap_or_default();
                 let editing = self.address_edit.as_ref().filter(|(pane, _)| pane == &p.leaf.id).map(|(pane, d)| self.field_element(&fields::FieldId::Address(pane.clone()), d));
@@ -3129,7 +3146,8 @@ impl Client {
             // The picker draws over the body (`picker_element`).
             "empty" => div(),
             other => div().child(format!("unimplemented: {other} pane\n{}", p.leaf.label)),
-        } };
+        } });
+        let body = timing::timed(key, None, body.into_any_element());
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::PANE_BG)).rounded(px(crate::racks::desktop::PANE_RADIUS)).overflow_hidden()
             .border_1().border_color(rgb(if self.focus.current.as_ref() == Some(&p.leaf.id) { crate::racks::PANE_BORDER_FOCUSED } else { crate::racks::PANE_BORDER }))
             .on_mouse_down(MouseButton::Left, cx.listener({
@@ -3304,6 +3322,7 @@ fn divider_element(d: &Divider, cx: &mut Context<Client>) -> gpui::Div {
 impl Render for Client {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_began = std::time::Instant::now();
+        timing::begin_frame();
         let mut stages = metrics::Stages::begin(frame_began);
         let v = window.viewport_size();
         self.win.viewport = (f32::from(v.width), f32::from(v.height));
@@ -3567,7 +3586,8 @@ stages.mark("chrome");
             root = root.children(self.tray_elements(window, cx));
         }
         if !little && self.sidebar_shown() && self.session_id.is_some() && !matches!(self.link, Link::Incompatible { .. }) {
-            root = root.child(self.sidebar_cached(cx)).child(self.sidebar_resize_strip(cx));
+            let sidebar = self.sidebar_cached(cx).into_any_element();
+            root = root.child(timing::timed("sidebar".into(), None, sidebar)).child(self.sidebar_resize_strip(cx));
         }
         root = root.children(self.preview_card(cx)).children(self.pane_menu_overlay(cx)).children(self.message_menu_overlay(cx)).children(self.link_menu_overlay(cx)).children(self.title_overlays(cx)).children(self.space_menu_overlay(cx)).children(self.sidebar_more_menu(cx)).children(self.space_drop_outline()).children(self.drag_chip()).children(self.space_drag_capture(cx));
         self.request_agents_frame(window, cx);
@@ -3677,13 +3697,14 @@ stages.mark("chrome");
         let built_ms = frame_began.elapsed().as_secs_f64() * 1000.;
         let worst = if built_ms > metrics::SLOW_FRAME_MS { stages.worst() } else { String::new() };
         let (metrics, space) = (self.metrics.clone(), self.space_id.clone());
-        // The last child: its prepaint ends the frame's layout and its paint ends the frame.
-        root = root.child(gpui::canvas(move |_, _, _| frame_began.elapsed().as_secs_f64() * 1000., move |_, prepainted_ms, _, _| {
-            let lines = metrics.borrow_mut().painted(frame_began, built_ms, prepainted_ms, &worst, space.as_deref());
+        // The last child, deferred past every popover's own deferred draw: its prepaint ends the
+        // frame's layout and its paint ends the frame.
+        root = root.child(deferred(gpui::canvas(move |_, _, _| frame_began.elapsed().as_secs_f64() * 1000., move |_, prepainted_ms, _, _| {
+            let lines = metrics.borrow_mut().painted(frame_began, built_ms, prepainted_ms, &worst, space.as_deref(), &timing::end_frame());
             for line in lines {
                 wheel_gpui_core::applog::warn(wheel_gpui_core::applog::area::UI, &line);
             }
-        }).absolute().size_0());
+        }).absolute().size_0()).with_priority(usize::MAX));
         root
     }
 }

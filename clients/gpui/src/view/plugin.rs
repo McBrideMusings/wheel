@@ -2,6 +2,7 @@
 //! (ADR-0056, ADR-0052): the source, its feeds and its actions travel as `plugin_source`,
 //! `feed_subscribe`, `feed_update` and `plugin_action`, and `wheel-plugin-view` (`clients/gpui/plugin-view`) draws the tree. Every
 //! plugin pane runs this way, and so does an agent pane shown as its `agent/view` page.
+use super::timing;
 use super::*;
 use super::local_store;
 use serde_json::Value as Json;
@@ -281,7 +282,7 @@ impl Client {
                 o.drawn.set(Some(self.frames));
             }
         }
-        self.bodies.page(pane, size, cx)
+        timing::timed(pane.into(), None, self.bodies.page(pane, size, cx))
     }
 
     /// Page `pane` drawn `w` by `h` for its cached body: an embed counts as painted only when

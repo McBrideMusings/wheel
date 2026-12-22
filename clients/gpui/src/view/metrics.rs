@@ -9,6 +9,7 @@
 //! come back from `painted` as a line for the app log, at most one frame line a second.
 use std::collections::HashMap;
 use std::time::Instant;
+use wheel_plugin_view::timing::PaneCost;
 
 /// A frame this long (render to the end of paint) is a dropped frame at 60 Hz.
 pub const SLOW_FRAME_MS: f64 = 20.;
@@ -69,8 +70,36 @@ impl Stages {
     }
 }
 
+/// The frames drawn since the last summary line.
+#[derive(Default)]
+struct Minute {
+    since: Option<Instant>,
+    frames: Vec<f64>,
+    /// Each pane's label, summed ms and the frames it drew in.
+    panes: HashMap<String, (String, f64, u32)>,
+}
+
+fn named(pane: &str, label: &str) -> String {
+    if label.is_empty() { pane.to_owned() } else { format!("{pane} {label}") }
+}
+
+/// The slow line's culprits: the three costliest panes of at least 2 ms, each with its two
+/// costliest components and what no component accounts for.
+fn culprits(panes: &[PaneCost]) -> String {
+    let each = panes.iter().filter(|p| p.ms >= 2.).take(3).map(|p| {
+        let mut kinds: Vec<String> = p.kinds.iter().filter(|(_, ms)| *ms >= 2.).take(2).map(|(kind, ms)| format!("{kind} {ms:.0}")).collect();
+        if !kinds.is_empty() && p.other >= 2. {
+            kinds.push(format!("layout and other {:.0}", p.other));
+        }
+        let inside = if kinds.is_empty() { String::new() } else { format!(" ({})", kinds.join(", ")) };
+        format!("{} {:.0}{inside}", named(&p.pane, &p.label), p.ms)
+    }).collect::<Vec<_>>().join(", ");
+    if each.is_empty() { each } else { format!(": {each}") }
+}
+
 #[derive(Default)]
 pub struct Metrics {
+    minute: Minute,
     recording: bool,
     started: Option<Instant>,
     stopped: Option<Instant>,
@@ -117,7 +146,8 @@ impl Metrics {
     }
 
     pub fn start(&mut self, bodies: HashMap<String, u64>, resizes: HashMap<String, usize>) {
-        *self = Metrics { recording: true, started: Some(Instant::now()), cpu_at_start: thread_cpu_ms(), bodies_at_start: bodies, resizes_at_start: resizes, ..Metrics::default() };
+        let minute = std::mem::take(&mut self.minute);
+        *self = Metrics { minute, recording: true, started: Some(Instant::now()), cpu_at_start: thread_cpu_ms(), bodies_at_start: bodies, resizes_at_start: resizes, ..Metrics::default() };
     }
 
     pub fn stop(&mut self, bodies: HashMap<String, u64>, resizes: HashMap<String, usize>) {
@@ -139,10 +169,18 @@ impl Metrics {
     /// A frame begun at `began` whose render returned after `built_ms` and whose layout ended
     /// after `prepainted_ms`, showing `space`, finished painting now. The lines the app log should take: a slow frame (once a second)
     /// and a slow space switch.
-    pub fn painted(&mut self, began: Instant, built_ms: f64, prepainted_ms: f64, stages: &str, space: Option<&str>) -> Vec<String> {
+    pub fn painted(&mut self, began: Instant, built_ms: f64, prepainted_ms: f64, stages: &str, space: Option<&str>, panes: &[PaneCost]) -> Vec<String> {
         let now = Instant::now();
         let ms = ms_between(began, now);
         let mut lines = vec![];
+        self.minute.since.get_or_insert(began);
+        self.minute.frames.push(ms);
+        for p in panes {
+            let seen = self.minute.panes.entry(p.pane.clone()).or_default();
+            seen.0.clone_from(&p.label);
+            seen.1 += p.ms;
+            seen.2 += 1;
+        }
         if self.recording {
             self.frames.push(ms);
             if ms > 34. {
@@ -152,7 +190,7 @@ impl Metrics {
         if ms > SLOW_FRAME_MS {
             if self.last_slow.is_none_or(|at| now.saturating_duration_since(at).as_secs_f64() >= 1.) {
                 let more = std::mem::take(&mut self.unlogged_slow);
-                lines.push(format!("slow frame: {ms:.0} ms (render {built_ms:.0}{}, layout and paint {:.0}: layout {:.0}, paint {:.0}) in space {}{}", if stages.is_empty() { String::new() } else { format!(": {stages}") }, ms - built_ms, prepainted_ms - built_ms, ms - prepainted_ms, space.unwrap_or("none"), if more > 0 { format!(", {more} more since the last line") } else { String::new() }));
+                lines.push(format!("slow frame: {ms:.0} ms (render {built_ms:.0}{}, layout and paint {:.0}: layout {:.0}, paint {:.0}) in space {}{}{}", if stages.is_empty() { String::new() } else { format!(": {stages}") }, ms - built_ms, prepainted_ms - built_ms, ms - prepainted_ms, space.unwrap_or("none"), culprits(panes), if more > 0 { format!(", {more} more since the last line") } else { String::new() }));
                 self.last_slow = Some(now);
             } else {
                 self.unlogged_slow += 1;
@@ -171,6 +209,18 @@ impl Metrics {
             self.pressed = None;
         }
         lines
+    }
+
+    /// What was drawn since the last summary, or nothing when no frame was.
+    pub fn summary(&mut self) -> Option<String> {
+        let minute = std::mem::take(&mut self.minute);
+        let span = minute.since?.elapsed().as_secs_f64();
+        let mut frames = minute.frames;
+        frames.sort_by(f64::total_cmp);
+        let at = |p: f64| frames[((frames.len() as f64 * p) as usize).min(frames.len() - 1)];
+        let slowest = minute.panes.iter().max_by(|a, b| (a.1.1 / f64::from(a.1.2)).total_cmp(&(b.1.1 / f64::from(b.1.2))));
+        let slowest = slowest.map_or_else(String::new, |(pane, (label, ms, n))| format!("; slowest pane {} {:.0} ms a frame over {n} frames", named(pane, label), ms / f64::from(*n)));
+        Some(format!("frames: {} in {span:.0} s, typical {:.0} ms, 95th {:.0} ms, worst {:.0} ms, {} over {SLOW_FRAME_MS:.0} ms{slowest}", frames.len(), at(0.5), at(0.95), at(1.), frames.iter().filter(|m| **m > SLOW_FRAME_MS).count()))
     }
 
     /// The report: `bodies` and `resizes` are the window's counts now, read while recording.
@@ -226,8 +276,8 @@ mod tests {
         m.start(before, HashMap::from([("t1".to_owned(), 3)]));
         m.pressed("s2");
         let began = Instant::now();
-        m.painted(began, 0., 0., "", Some("s1"));
-        m.painted(began, 0., 0., "", Some("s2"));
+        m.painted(began, 0., 0., "", Some("s1"), &[]);
+        m.painted(began, 0., 0., "", Some("s2"), &[]);
         m.stop(HashMap::from([("p1".to_owned(), 7), ("p2".to_owned(), 2), ("p3".to_owned(), 1)]), HashMap::from([("t1".to_owned(), 4), ("t2".to_owned(), 1)]));
         // Counted after stop: the report reads the counts stop took.
         let later = HashMap::from([("p1".to_owned(), 99)]);
@@ -280,11 +330,28 @@ mod tests {
         let long_ago = Instant::now() - std::time::Duration::from_millis(150);
         m.pressed = Some(("s2".to_owned(), long_ago));
         // Pressed 150 ms ago and drawn now: a slow frame and a slow switch.
-        let lines = m.painted(long_ago, 30., 100., "sync_columns 25", Some("s2"));
+        let lines = m.painted(long_ago, 30., 100., "sync_columns 25", Some("s2"), &[]);
         assert!(lines[0].starts_with("slow frame: ") && lines[0].contains("space s2") && lines[0].contains("render 30: sync_columns 25") && lines[0].contains("layout 70, paint "), "{lines:?}");
         assert!(lines[1].starts_with("slow switch: ") && lines[1].contains("space s2"), "{lines:?}");
         // A second slow frame within the second is counted, not logged; a fast one never is.
-        assert!(m.painted(long_ago, 30., 100., "sync_columns 25", Some("s2")).is_empty());
-        assert!(m.painted(Instant::now(), 0., 0., "", Some("s2")).is_empty());
+        assert!(m.painted(long_ago, 30., 100., "sync_columns 25", Some("s2"), &[]).is_empty());
+        assert!(m.painted(Instant::now(), 0., 0., "", Some("s2"), &[]).is_empty());
+    }
+
+    #[test]
+    fn a_slow_frame_names_its_panes_and_the_minute_names_the_slowest() {
+        let mut m = Metrics::default();
+        assert_eq!(m.summary(), None);
+        let pane = |id: &str, label: &str, ms, kinds| PaneCost { pane: id.into(), label: label.into(), ms, kinds, other: 2.4 };
+        let panes = [pane("p9", "audio-player/player", 180., vec![("Canvas", 177.6), ("Text", 0.4)]), pane("p8", "agent", 4., vec![])];
+        let began = Instant::now() - std::time::Duration::from_millis(190);
+        let lines = m.painted(began, 1., 100., "", Some("s1"), &panes);
+        assert!(lines[0].ends_with("space s1: p9 audio-player/player 180 (Canvas 178, layout and other 2), p8 agent 4"), "{lines:?}");
+        // A recording started for a check keeps the minute so far.
+        m.start(HashMap::new(), HashMap::new());
+        m.painted(Instant::now(), 0., 0., "", Some("s1"), &panes[1..]);
+        let line = m.summary().unwrap();
+        assert!(line.starts_with("frames: 2 in ") && line.contains("1 over 20 ms; slowest pane p9 audio-player/player 180 ms a frame over 1 frames"), "{line}");
+        assert_eq!(m.summary(), None);
     }
 }
