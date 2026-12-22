@@ -2466,6 +2466,11 @@ impl AppState {
             .await
             .map_err(|e| e.to_string())??;
         }
+        // The fork starts on the model picked in the agent it copies; a Codex chat keeps its own.
+        let model = match Harness::parse(&harness) {
+            Some(Harness::Codex) => model,
+            _ => self.agent(&agent)?.launch_model(),
+        };
         let (new, _) = self.pane_split(&pane, Some(Dir::Right), None)?;
         let source = ForkSource {
             conversation,
