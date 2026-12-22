@@ -21,7 +21,7 @@ w pane focus "$PA" >/dev/null
 
 ios_ui_start LinkMenuUITests/testLongPressOnALinkOpensItsMenu
 check "the phone pairs" poll 600 plog "connected to wss://127.0.0.1:$RPORT/ws"
-w agent send "$PA" "read https://example.com/page and notes.md today" >/dev/null
+w agent send "$PA" $'read https://example.com/page and notes.md today\n\n- item https://example.com/in-list\n\n| where |\n|---|\n| https://example.com/in-table |\n\nlong https://example.com/a/very/long/path/that/has/to/wrap/onto/a/second/line/of/the/phone' >/dev/null
 if step web; then
   xcrun simctl io "$UDID" screenshot "$SHOTS/link-web.png" >/dev/null 2>&1
   ack web

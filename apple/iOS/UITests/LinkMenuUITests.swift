@@ -31,6 +31,21 @@ final class LinkMenuUITests: XCTestCase {
         copyLink.tap()
         XCTAssertTrue(copyLink.waitForNonExistence(timeout: 10))
 
+        // Every shape a reply draws a link in has its target: a list item, a table cell, and a
+        // link wrapped over two lines, which has one per line.
+        func target(_ url: String) -> XCUIElementQuery { targets.matching(NSPredicate(format: "label == %@", url)) }
+        for url in ["https://example.com/in-list", "https://example.com/in-table"] {
+            if !target(url).firstMatch.waitForExistence(timeout: 10) { dump(app) }
+            XCTAssertTrue(target(url).firstMatch.exists, url)
+        }
+        let long = "https://example.com/a/very/long/path/that/has/to/wrap/onto/a/second/line/of/the/phone"
+        XCTAssertGreaterThanOrEqual(target(long).count, 2, "a wrapped link has a target on each line")
+        target("https://example.com/in-table").firstMatch.press(forDuration: 1.2)
+        XCTAssertTrue(copyLink.waitForExistence(timeout: 10), "a table cell's link opens its menu")
+        XCTAssertFalse(app.buttons["Copy message"].exists)
+        copyLink.tap()
+        XCTAssertTrue(copyLink.waitForNonExistence(timeout: 10))
+
         let file = targets.matching(NSPredicate(format: "label ENDSWITH %@", "/proj/notes.md")).firstMatch
         XCTAssertTrue(file.waitForExistence(timeout: 10), "the file link has its own target")
         file.press(forDuration: 1.2)
