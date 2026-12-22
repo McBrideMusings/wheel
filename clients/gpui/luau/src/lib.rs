@@ -876,13 +876,26 @@ fn to_json(marks: &Marks, value: &Value, depth: usize, visited: &mut usize, limi
                 let mut own = 0;
                 return to_json(marks, value, depth, &mut own, MAX_CANVAS_VALUES, true);
             }
-            // A `ui.state` or `ui.computed` is its value.
-            if let Ok(Value::Table(record)) = t.raw_get::<Value>(marks.record.clone()) {
+            // A `ui.state` or `ui.computed` is its value; a Canvas's commands hold none, so its tables skip the lookup.
+            if !in_canvas && let Ok(Value::Table(record)) = t.raw_get::<Value>(marks.record.clone()) {
                 let inner: Value = record.raw_get("value").unwrap_or(Value::Nil);
                 return to_json(marks, &inner, depth + 1, visited, limit, in_canvas);
             }
+            // A recorded command is a plain list the recorder built, so it reads by position, not by walking pairs.
+            if in_canvas && depth > 0 {
+                let len = t.raw_len();
+                if len > 0 {
+                    let mut list = Vec::with_capacity(len);
+                    for i in 1..=len {
+                        let v: Value = t.raw_get(i).unwrap_or(Value::Nil);
+                        list.push(to_json(marks, &v, depth + 1, visited, limit, in_canvas)?);
+                    }
+                    return Ok(Json::Array(list));
+                }
+            }
             let mut by_index: BTreeMap<i64, Json> = BTreeMap::new();
             let mut fields: Map<String, Json> = Map::new();
+            let mut other_numbers: Vec<(String, Json)> = vec![];
             for pair in t.pairs::<Value, Value>() {
                 let Ok((k, v)) = pair else { continue };
                 let item = to_json(marks, &v, depth + 1, visited, limit, in_canvas)?;
@@ -896,13 +909,20 @@ fn to_json(marks: &Marks, value: &Value, depth: usize, visited: &mut usize, limi
                     _ => continue,
                 };
                 if n >= 1.0 && n == n.round() && n <= f64::from(i32::MAX) {
-                    by_index.insert(n as i64, item.clone());
+                    by_index.insert(n as i64, item);
+                } else {
+                    other_numbers.push((key(n), item));
                 }
-                fields.insert(key(n), item);
             }
-            if by_index.len() == fields.len() && by_index.keys().copied().eq(1..=by_index.len() as i64) {
+            if fields.is_empty() && other_numbers.is_empty() && by_index.keys().copied().eq(1..=by_index.len() as i64) {
                 Json::Array(by_index.into_values().collect())
             } else {
+                for (n, item) in by_index {
+                    fields.insert(n.to_string(), item);
+                }
+                for (k, item) in other_numbers {
+                    fields.insert(k, item);
+                }
                 Json::Object(fields)
             }
         }
