@@ -38,6 +38,7 @@ mod metrics;
 pub use menubar::{MenuBar, Popover, focused_client, menu_bar, reopen, start as start_menu_bar};
 pub use little::{MIN_SIZE as LITTLE_MIN_SIZE, SIZE as LITTLE_SIZE};
 mod pane_image;
+mod prebuild;
 mod rem;
 mod pane_info;
 mod pairing_copy;
@@ -331,6 +332,12 @@ pub struct Client {
     awaiting_layout: bool,
     /// Every pane that has a native view, with its kind, and where it was last placed.
     opened: HashMap<String, String>,
+    /// The host was asked to start the web content process, in a frame that then made no view.
+    web_warmed: bool,
+    /// A timer for the next view made ahead of time is running (`prebuild.rs`).
+    prebuild_armed: bool,
+    /// Panes whose view was made ahead of time and not yet shown here.
+    made_ahead: HashSet<String>,
     placed: HashMap<String, Placement>,
     /// Where each plugin page and `agent/view` page this frame draws lies, as `placed` holds a native
     /// view's: the page's embed slots are placed and hidden with it. A page not drawn has no entry.
@@ -736,7 +743,7 @@ impl Client {
         Self {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
-            native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
+            native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, prebuild_armed: false, made_ahead: HashSet::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_fonts: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
@@ -2637,7 +2644,7 @@ impl Client {
     /// The kind of native view `leaf` is bound to: a browser, or an artifact with its scope, name and the pane's directory (its store and scheme handler); none for any other pane.
     fn native_view_kind(&self, leaf: &Leaf) -> Option<String> {
         match leaf.kind.as_str() {
-            "web" => Some(format!("web:{}:{}:{}", leaf.scope.as_deref().unwrap_or("project"), leaf.label, self.space().and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default())),
+            "web" => Some(format!("web:{}:{}:{}", leaf.scope.as_deref().unwrap_or("project"), leaf.label, self.space_of(&leaf.id).and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default())),
             "browser" => Some("browser".to_owned()),
             _ => None,
         }
@@ -2653,7 +2660,7 @@ impl Client {
         ViewGate {
             parked: self.parked,
             pane_isolated: self.quarantine.isolates_pane(pane),
-            space_isolated: self.space_id.as_deref().is_some_and(|s| self.quarantine.isolates_space(s)),
+            space_isolated: self.space_of(pane).is_some_and(|s| self.quarantine.isolates_space(&s.id)),
             grid_off: self.grid_off(),
             server_stopped: !self.is_little() && self.server_stopped_notice(),
             incompatible: matches!(self.link, Link::Incompatible { .. }),
@@ -2671,8 +2678,9 @@ impl Client {
         match leaf.kind.as_str() {
             "browser" => self.native.open_browser(&leaf.id, leaf.url.as_deref().unwrap_or("about:blank"), self.daemon_is_remote()),
             _ => {
-                let cwd = self.space().and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default().to_owned();
-                self.native.open_artifact(&leaf.id, &leaf.label, leaf.scope.as_deref().unwrap_or("project"), self.space_id.as_deref(), &cwd, &self.endpoint.daemon());
+                let space = self.space_of(&leaf.id);
+                let cwd = space.and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default();
+                self.native.open_artifact(&leaf.id, &leaf.label, leaf.scope.as_deref().unwrap_or("project"), space.map(|s| s.id.as_str()), cwd, &self.endpoint.daemon());
             }
         }
         wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("pane {}: native {} view opened in {:.0} ms", leaf.id, leaf.kind, opening.elapsed().as_secs_f64() * 1000.));
@@ -2693,7 +2701,7 @@ impl Client {
     /// A view in a layer has every card above it cut out of it, and its own card's resize corner.
     /// The plugin panes and `agent/view` panes shown get their scripts here, as the pane host opened
     /// the views it was shown; each keeps running while its space is hidden.
-    fn sync_native(&mut self, layers: &[Layer], cx: &mut Context<Self>) {
+    fn sync_native(&mut self, layers: &[Layer], warmed: bool, cx: &mut Context<Self>) {
         self.native_panes.clear();
         self.pages.clear();
         self.files.places.clear();
@@ -2703,8 +2711,8 @@ impl Client {
         // The tray chip and its list, the edge bar and the toasts draw over every layer.
         let over_all: Vec<Rect> = self.tray_holes().into_iter().chain(self.edge_bar()).chain(self.toast_frames.borrow().iter().copied()).chain(self.sidebar_more_rect()).collect();
         let area = self.grid_area();
-        // A WKWebView costs the main thread 26 to 52 ms to make, so a frame makes one and the next frame the next.
-        let mut views = metrics::ViewBudget::default();
+        // A WKWebView costs the main thread 25 to 110 ms to make, so a frame makes one and the next frame the next.
+        let mut views = metrics::ViewBudget::after(warmed);
         for (n, layer) in layers.iter().enumerate() {
             let over: Vec<[f64; 4]> = layers[n + 1..].iter().filter_map(|l| l.card.as_ref().map(|c| c.frame)).chain(layer.card.as_ref().map(|c| c.grip)).chain(over_all.iter().copied()).map(at).collect();
             for p in &layer.leaves {
@@ -2753,12 +2761,14 @@ impl Client {
                     self.native.place(&p.leaf.id, rect, failed, &holes, alpha);
                     self.placed.insert(p.leaf.id.clone(), (rect, failed, holes.clone(), alpha));
                 }
+                self.made_ahead.remove(&p.leaf.id);
                 self.native_panes.push(p.leaf.id.clone());
             }
         }
         if views.waiting {
             self.redraw_in(0, cx);
         }
+        self.schedule_prebuild(cx);
         // The view drawn over the grid area is its embeds' page, under what draws over every layer.
         if let Some(address) = self.view_drawn.clone() {
             self.pages.insert(address, (at(area), false, over_all.iter().copied().map(at).collect(), 1.));
@@ -2773,7 +2783,10 @@ impl Client {
         // A pane that left, or that switched to a kind with no page view, closes its view.
         let pages: HashSet<String> = self.spaces.iter().flat_map(|s| s.shown()).chain(self.solo_leaf()).filter(|l| matches!(l.kind.as_str(), "web" | "browser")).map(|l| l.id.clone()).collect();
         for id in self.opened.keys().cloned().collect::<Vec<_>>() {
-            if !self.awaiting_layout && !pages.contains(&id) {
+            // A view made ahead and never shown closes once another window takes its space, so no page is held twice.
+            let taken = self.made_ahead.contains(&id) && self.space_of(&id).is_some_and(|s| self.held_elsewhere(&s.id));
+            if !self.awaiting_layout && (taken || !pages.contains(&id)) {
+                self.made_ahead.remove(&id);
                 self.native.close(&id);
                 self.opened.remove(&id);
                 self.placed.remove(&id);
@@ -3354,10 +3367,20 @@ impl Render for Client {
             let all: HashSet<&str> = self.spaces.iter().flat_map(|s| s.all()).map(|l| l.id.as_str()).collect();
             self.last_sizes.retain(|pane, _| all.contains(pane.as_str()));
         }
+        let mut warmed = false;
         if self.spaces.iter().any(|s| s.all().any(|l| matches!(l.kind.as_str(), "browser" | "web"))) {
-            self.native.warm_web();
+            // Started after this frame, which then makes no view: the two never share a frame.
+            warmed = !std::mem::replace(&mut self.web_warmed, true);
+            if warmed {
+                cx.spawn(async move |this, cx| {
+                    let _ = this.update(cx, |client, _| client.native.warm_web());
+                })
+                .detach();
+            } else {
+                self.native.warm_web();
+            }
         }
-        self.sync_native(&layers, cx);
+        self.sync_native(&layers, warmed, cx);
         stages.mark("sync_native");
         self.count_drawn_embeds();
         stages.mark("count_embeds");
@@ -3652,8 +3675,9 @@ stages.mark("chrome");
         let built_ms = frame_began.elapsed().as_secs_f64() * 1000.;
         let worst = if built_ms > metrics::SLOW_FRAME_MS { stages.worst() } else { String::new() };
         let (metrics, space) = (self.metrics.clone(), self.space_id.clone());
-        root = root.child(gpui::canvas(|_, _, _| {}, move |_, _, _, _| {
-            let lines = metrics.borrow_mut().painted(frame_began, built_ms, &worst, space.as_deref());
+        // The last child: its prepaint ends the frame's layout and its paint ends the frame.
+        root = root.child(gpui::canvas(move |_, _, _| frame_began.elapsed().as_secs_f64() * 1000., move |_, prepainted_ms, _, _| {
+            let lines = metrics.borrow_mut().painted(frame_began, built_ms, prepainted_ms, &worst, space.as_deref());
             for line in lines {
                 wheel_gpui_core::applog::warn(wheel_gpui_core::applog::area::UI, &line);
             }

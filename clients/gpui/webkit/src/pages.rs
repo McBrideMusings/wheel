@@ -26,6 +26,7 @@ use objc2_foundation::{
     NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
 };
 use objc2_web_kit::{
+    WKAudiovisualMediaTypes,
     WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
@@ -140,6 +141,8 @@ pub struct Pages {
     pages: RefCell<HashMap<String, Page>>,
     /// The view [`Pages::warm`] made to start the web content process.
     warm: RefCell<Option<Retained<WKWebView>>>,
+    /// Views made while this is set play nothing with sound until pressed.
+    pub quiet: std::cell::Cell<bool>,
     /// What the browsers logged, the last 200 lines, for the check's report.
     logs: RefCell<VecDeque<String>>,
     errors: RefCell<Vec<String>>,
@@ -425,6 +428,7 @@ impl Pages {
             frames,
             pages: RefCell::default(),
             warm: RefCell::default(),
+            quiet: Default::default(),
             logs: RefCell::default(),
             errors: RefCell::default(),
             waiting: RefCell::default(),
@@ -502,6 +506,12 @@ impl Pages {
         self.pages.borrow().get(pane).is_some_and(|p| p.browser.is_some())
     }
 
+    fn quieten(&self, configuration: &WKWebViewConfiguration) {
+        if self.quiet.get() {
+            unsafe { configuration.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::Audio) };
+        }
+    }
+
     /// Launch the web content process: a view with a blank page, kept and shown nowhere, so the first
     /// pane's view finds the process running. Does nothing once done.
     pub fn warm(&self) {
@@ -545,6 +555,7 @@ impl Pages {
         let delegate = PageDelegate::new(pane, self.me.clone());
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
         no_popups_unasked(&configuration);
+        self.quieten(&configuration);
         let scheme = loopback.filter(|_| browser).map(|daemon| PageScheme::loopback(pane, daemon.clone(), self.me.clone()));
         if let Some(scheme) = &scheme {
             unsafe {
@@ -661,6 +672,7 @@ impl Pages {
         let store = artifact_page::store_id(cwd, scope == "machine", name);
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
         no_popups_unasked(&configuration);
+        self.quieten(&configuration);
         if let Some(id) = NSUUID::from_string(&NSString::from_str(&store)) {
             unsafe { configuration.setWebsiteDataStore(&WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm)) };
         }

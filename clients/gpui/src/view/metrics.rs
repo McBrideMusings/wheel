@@ -15,7 +15,7 @@ pub const SLOW_FRAME_MS: f64 = 20.;
 /// A space switch this long, press to the frame that draws the space, is noticed.
 pub const SLOW_SWITCH_MS: f64 = 100.;
 
-/// A WKWebView costs the main thread 25 to 55 ms to make, so a frame makes one native view and the next frame the next.
+/// A WKWebView costs the main thread 25 to 110 ms to make, so a frame makes one native view and the next frame the next.
 #[derive(Default)]
 pub struct ViewBudget {
     made: bool,
@@ -24,6 +24,11 @@ pub struct ViewBudget {
 }
 
 impl ViewBudget {
+    /// A frame's budget: spent already in the frame that started the web content process.
+    pub fn after(warmed: bool) -> Self {
+        ViewBudget { made: warmed, waiting: false }
+    }
+
     /// Whether this frame may make another view. A view the window may not make (`allowed` false)
     /// takes no turn and waits for nothing; one that is allowed but comes second asks for another frame.
     pub fn take(&mut self, allowed: bool) -> bool {
@@ -131,10 +136,10 @@ impl Metrics {
         self.pressed = Some((space.to_owned(), Instant::now()));
     }
 
-    /// A frame begun at `began` whose render returned after `built_ms`, showing `space`,
-    /// finished painting now. The lines the app log should take: a slow frame (once a second)
+    /// A frame begun at `began` whose render returned after `built_ms` and whose layout ended
+    /// after `prepainted_ms`, showing `space`, finished painting now. The lines the app log should take: a slow frame (once a second)
     /// and a slow space switch.
-    pub fn painted(&mut self, began: Instant, built_ms: f64, stages: &str, space: Option<&str>) -> Vec<String> {
+    pub fn painted(&mut self, began: Instant, built_ms: f64, prepainted_ms: f64, stages: &str, space: Option<&str>) -> Vec<String> {
         let now = Instant::now();
         let ms = ms_between(began, now);
         let mut lines = vec![];
@@ -147,7 +152,7 @@ impl Metrics {
         if ms > SLOW_FRAME_MS {
             if self.last_slow.is_none_or(|at| now.saturating_duration_since(at).as_secs_f64() >= 1.) {
                 let more = std::mem::take(&mut self.unlogged_slow);
-                lines.push(format!("slow frame: {ms:.0} ms (render {built_ms:.0}{}, layout and paint {:.0}) in space {}{}", if stages.is_empty() { String::new() } else { format!(": {stages}") }, ms - built_ms, space.unwrap_or("none"), if more > 0 { format!(", {more} more since the last line") } else { String::new() }));
+                lines.push(format!("slow frame: {ms:.0} ms (render {built_ms:.0}{}, layout and paint {:.0}: layout {:.0}, paint {:.0}) in space {}{}", if stages.is_empty() { String::new() } else { format!(": {stages}") }, ms - built_ms, prepainted_ms - built_ms, ms - prepainted_ms, space.unwrap_or("none"), if more > 0 { format!(", {more} more since the last line") } else { String::new() }));
                 self.last_slow = Some(now);
             } else {
                 self.unlogged_slow += 1;
@@ -221,8 +226,8 @@ mod tests {
         m.start(before, HashMap::from([("t1".to_owned(), 3)]));
         m.pressed("s2");
         let began = Instant::now();
-        m.painted(began, 0., "", Some("s1"));
-        m.painted(began, 0., "", Some("s2"));
+        m.painted(began, 0., 0., "", Some("s1"));
+        m.painted(began, 0., 0., "", Some("s2"));
         m.stop(HashMap::from([("p1".to_owned(), 7), ("p2".to_owned(), 2), ("p3".to_owned(), 1)]), HashMap::from([("t1".to_owned(), 4), ("t2".to_owned(), 1)]));
         // Counted after stop: the report reads the counts stop took.
         let later = HashMap::from([("p1".to_owned(), 99)]);
@@ -246,6 +251,9 @@ mod tests {
         // The frame it asked for starts a fresh budget.
         let mut next = ViewBudget::default();
         assert!(next.take(true) && !next.waiting);
+        // The frame that warmed the web process makes none and asks for the next.
+        let mut warming = ViewBudget::after(true);
+        assert!(!warming.take(true) && warming.waiting);
     }
 
     #[test]
@@ -272,11 +280,11 @@ mod tests {
         let long_ago = Instant::now() - std::time::Duration::from_millis(150);
         m.pressed = Some(("s2".to_owned(), long_ago));
         // Pressed 150 ms ago and drawn now: a slow frame and a slow switch.
-        let lines = m.painted(long_ago, 30., "sync_columns 25", Some("s2"));
-        assert!(lines[0].starts_with("slow frame: ") && lines[0].contains("space s2") && lines[0].contains("render 30: sync_columns 25"), "{lines:?}");
+        let lines = m.painted(long_ago, 30., 100., "sync_columns 25", Some("s2"));
+        assert!(lines[0].starts_with("slow frame: ") && lines[0].contains("space s2") && lines[0].contains("render 30: sync_columns 25") && lines[0].contains("layout 70, paint "), "{lines:?}");
         assert!(lines[1].starts_with("slow switch: ") && lines[1].contains("space s2"), "{lines:?}");
         // A second slow frame within the second is counted, not logged; a fast one never is.
-        assert!(m.painted(long_ago, 30., "sync_columns 25", Some("s2")).is_empty());
-        assert!(m.painted(Instant::now(), 0., "", Some("s2")).is_empty());
+        assert!(m.painted(long_ago, 30., 100., "sync_columns 25", Some("s2")).is_empty());
+        assert!(m.painted(Instant::now(), 0., 0., "", Some("s2")).is_empty());
     }
 }

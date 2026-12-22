@@ -199,6 +199,17 @@ pub fn grow(ptr: *mut c_void, from: [f64; 4], point: [f64; 2], still: bool) -> b
     true
 }
 
+/// Seconds since the app last took an event from its queue: a press, a key, a scroll or a pointer move.
+/// None while a mouse button is held: a drag held still sends nothing.
+pub fn seconds_since_input() -> f64 {
+    let Some(mtm) = objc2::MainThreadMarker::new() else { return 0. };
+    if objc2_app_kit::NSEvent::pressedMouseButtons() != 0 {
+        return 0.;
+    }
+    let event = objc2_app_kit::NSApplication::sharedApplication(mtm).currentEvent();
+    event.map_or(f64::INFINITY, |e| objc2_foundation::NSProcessInfo::processInfo().systemUptime() - e.timestamp())
+}
+
 /// Put the window holding `view` on screen where nobody sees it or reaches it, as WebKit's test
 /// runner puts its pages: fully clear, deaf to the pointer, out of the window cycle and Mission
 /// Control, behind every window, past every screen's right edge, and never key or the app active.
