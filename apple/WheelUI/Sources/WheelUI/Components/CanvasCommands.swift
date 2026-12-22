@@ -12,6 +12,7 @@ import AppKit
 // ["arc", x, y, r, a0, a1, ccw], ["rect", x, y, w, h], ["roundRect", x, y, w, h, r], ["closePath"], ["fill"], ["stroke"],
 // ["save"], ["restore"], ["translate", x, y], ["scale", x, y], ["rotate", a], ["fillText", text, x, y],
 // ["drawImage", {"image": key}, iw, ih, x, y, w, h], the key naming RGBA bytes in `CanvasImages`. A command with the wrong
+// ["drawImageUrl", url, x, y, w, h], the picture at that address (CanvasUrlImages), drawn once it has loaded. A command with the wrong
 // arguments is dropped.
 
 enum CanvasCommand: Equatable {
@@ -26,6 +27,7 @@ enum CanvasCommand: Equatable {
     case translate(Double, Double), scale(Double, Double), rotate(Double)
     case fillText(String, Double, Double)
     case drawImage(String, Int, Int, Double, Double, Double, Double)
+    case drawImageUrl(String, Double, Double, Double, Double)
 }
 
 /// The commands in `list` that parse, in order.
@@ -77,6 +79,10 @@ func canvasCommands(_ list: [JSONValue]) -> [CanvasCommand] {
             // The sizes the Luau side allows: whole numbers 1...2048, so the pixel count can neither trap nor overflow.
             guard v.count == 6, (1...2048).contains(v[0]), (1...2048).contains(v[1]), v[0] == v[0].rounded(), v[1] == v[1].rounded() else { return nil }
             return .drawImage(data, Int(v[0]), Int(v[1]), v[2], v[3], v[4], v[5])
+        case "drawImageUrl":
+            guard rest.count == 5, let url = rest[0].stringValue else { return nil }
+            let v = rest.dropFirst().compactMap { $0.numberValue }
+            return v.count == 4 ? .drawImageUrl(url, v[0], v[1], v[2], v[3]) : nil
         default: return nil
         }
     }
@@ -174,6 +180,8 @@ enum CanvasPaint {
     case stroke(Path, Color, Double)
     case text(String, CanvasFont, Color, CGAffineTransform, CGPoint)
     case image(CGImage, CGRect, CGAffineTransform, Double)
+    /// The picture at an address, drawn when `CanvasUrlImages` has it.
+    case imageUrl(String, CGRect, CGAffineTransform)
 }
 
 /// drawImage pixels made into images by their key, so a redraw makes nothing it has made before; it holds at most 64 MB of
@@ -207,6 +215,53 @@ final class CanvasImageCache: @unchecked Sendable {
     }
 }
 
+/// The pictures `drawImageUrl` names, by address: loaded as an Image's are (a web address from its server, a file through wheeld), kept
+/// until 64 are held, and asked for once each; one that failed draws nothing and is not asked for again.
+final class CanvasUrlImages: @unchecked Sendable {
+    static let shared = CanvasUrlImages()
+    private static let most = 64
+    private let lock = NSLock()
+    private var store: [String: CGImage] = [:]
+    private var asked: Set<String> = []
+
+    func image(_ url: String) -> CGImage? {
+        lock.lock(); defer { lock.unlock() }
+        return store[url]
+    }
+
+    /// Marks `url` asked for; false when it already was.
+    private func claim(_ url: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return asked.insert(url).inserted
+    }
+
+    private func keep(_ image: CGImage, for url: String) {
+        lock.lock(); defer { lock.unlock() }
+        if store.count >= Self.most { store.removeAll(); asked = [url] }
+        store[url] = image
+    }
+
+    /// Loads each of `urls` not asked for before; true when one arrived, so the stage draws again.
+    @MainActor func load(_ urls: [String], links: ChatLinkResolver?) async -> Bool {
+        var arrived = false
+        for url in urls where claim(url) {
+            let got = await PaneImage.load(url, links: links)
+            guard let image = got.image, let cg = Self.cgImage(image) else { continue }
+            keep(cg, for: url)
+            arrived = true
+        }
+        return arrived
+    }
+
+    private static func cgImage(_ image: PlatformImage) -> CGImage? {
+        #if canImport(UIKit)
+        image.cgImage
+        #else
+        image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        #endif
+    }
+}
+
 /// The commands run once with Canvas 2D semantics into the paints they make: the path is kept in device space (each point mapped by
 /// the transform current when it was added), and save/restore push and pop the transform and the styles.
 struct CanvasPlayer {
@@ -218,6 +273,8 @@ struct CanvasPlayer {
     }
 
     private(set) var paints: [CanvasPaint] = []
+    /// Each address a `drawImageUrl` names, once, in first-use order.
+    private(set) var urls: [String] = []
     /// The path as it stands after the last command, for a check.
     private(set) var path = Path()
 
@@ -281,6 +338,9 @@ struct CanvasPlayer {
             case let .scale(x, y): st.transform = CGAffineTransform(scaleX: x, y: y).concatenating(st.transform)
             case let .rotate(a): st.transform = CGAffineTransform(rotationAngle: a).concatenating(st.transform)
             case let .fillText(text, x, y): paints.append(.text(text, st.font, st.fill.opacity(st.alpha), st.transform, CGPoint(x: x, y: y)))
+            case let .drawImageUrl(url, x, y, w, h):
+                paints.append(.imageUrl(url, CGRect(x: x, y: y, width: w, height: h), st.transform))
+                if !urls.contains(url) { urls.append(url) }
             case let .drawImage(data, iw, ih, x, y, w, h):
                 if let img = CanvasImageCache.shared.image(data, width: iw, height: ih) {
                     paints.append(.image(img, CGRect(x: x, y: y, width: w, height: h), st.transform, st.alpha))
@@ -305,6 +365,11 @@ struct CanvasPlayer {
                 // Canvas 2D puts (x, y) on the alphabetic baseline at the text's left end.
                 let ascent = Self.ascent(font)
                 c.draw(resolved, at: CGPoint(x: at.x, y: at.y - ascent), anchor: .topLeading)
+            case let .imageUrl(url, rect, transform):
+                guard let image = CanvasUrlImages.shared.image(url) else { continue }
+                var c = ctx
+                c.concatenate(transform)
+                c.draw(Image(decorative: image, scale: 1), in: rect)
             case let .image(image, rect, transform, alpha):
                 var c = ctx
                 c.concatenate(transform)
@@ -411,6 +476,9 @@ struct CanvasCommandStage: View {
     @State private var touches = CanvasTouchState()
     #endif
     @Environment(\.paneCanvasSizes) private var reportsSize
+    @Environment(\.chatLinks) private var links
+    /// Counts the pictures that arrived, so the stage draws again.
+    @State private var arrivals = 0
 
     init(commands: [JSONValue], height: Double, key: String, pointerAction: String?, fire: @escaping (String, [String: JSONValue]) -> Void) {
         self.commands = commands
@@ -444,8 +512,9 @@ struct CanvasCommandStage: View {
     var body: some View {
         let player = players.player(for: commands, fg: WebTheme.shared.label)
         return GeometryReader { geo in
-            Canvas { ctx, _ in player.draw(&ctx) }
+            Canvas { ctx, _ in _ = arrivals; player.draw(&ctx) }
                 .frame(width: geo.size.width, height: geo.size.height)
+                .task(id: player.urls) { if await CanvasUrlImages.shared.load(player.urls, links: links) { arrivals += 1 } }
                 .contentShape(Rectangle())
                 #if os(iOS)
                 // VoiceOver hands the fingers to a view only when it takes direct interaction.

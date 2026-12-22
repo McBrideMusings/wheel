@@ -1010,6 +1010,8 @@ local CANVAS_COMMANDS = {
     { "drawImage", canvas_gradient(), 16, 16, 20, 190, 16, 16 },
     { "drawImage", canvas_gradient(), 16, 16, 50, 190, 48, 48 },
     { "set", "font", "10px sans-serif" }, { "set", "fillStyle", "faint" }, { "fillText", "drawImage: 16x16 RGBA, 1x and 3x", 110, 214 },
+    { "drawImageUrl", "file:///System/Library/CoreServices/DefaultDesktop.heic", 300, 190, 64, 48 },
+    { "set", "font", "10px sans-serif" }, { "set", "fillStyle", "faint" }, { "fillText", "drawImage {url}: the picture at an address", 372, 214 },
 }
 
 local function own_class(data, state)

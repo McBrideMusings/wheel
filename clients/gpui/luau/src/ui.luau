@@ -573,9 +573,17 @@ local function recorder(commands)
         add({ "fillText", text, x, y })
     end
     methods.drawImage = function(_, img, x, y, w, h)
+        if type(img) == "table" and type(img.url) == "string" then
+            if img.url == "" or #img.url > 2048 then error("ctx:drawImage: url is 1 to 2048 characters", 2) end
+            if w == nil or h == nil then error("ctx:drawImage({ url }, x, y, w, h) needs the box's w and h", 2) end
+            numbers("drawImage", x, y)
+            numbers("drawImage", w, h)
+            add({ "drawImageUrl", img.url, x, y, w, h })
+            return
+        end
         if type(img) ~= "table" or type(img.width) ~= "number" or type(img.height) ~= "number"
             or type_of(img.data) ~= "buffer" then
-            error("ctx:drawImage expects { width, height, data = buffer }", 2)
+            error("ctx:drawImage expects { width, height, data = buffer } or { url }", 2)
         end
         numbers("drawImage", x, y)
         if w ~= nil or h ~= nil then numbers("drawImage", w, h) end

@@ -38,13 +38,13 @@ private func close(_ a: (Double, Double, Double, Double)?, _ b: (Double, Double,
         [["set","fillStyle","red"],["set","strokeStyle","#fff"],["set","lineWidth",3],["set","font","12px serif"],["set","globalAlpha",0.5],
          ["beginPath"],["moveTo",1,2],["lineTo",3,4],["bezierCurveTo",1,2,3,4,5,6],["quadraticCurveTo",1,2,3,4],
          ["arc",1,2,3,0,6.28,false],["rect",1,2,3,4],["roundRect",1,2,3,4,5],["closePath"],["fill"],["stroke"],["save"],["restore"],
-         ["translate",1,2],["scale",1,2],["rotate",0.5],["fillText","hi",1,2],["drawImage",{"image":"k"},1,1,0,0,1,1]]
+         ["translate",1,2],["scale",1,2],["rotate",0.5],["fillText","hi",1,2],["drawImage",{"image":"k"},1,1,0,0,1,1],["drawImageUrl","file:///a.png",1,2,3,4]]
         """#)
         #expect(canvasCommands(list) == [
             .fillStyle("red"), .strokeStyle("#fff"), .lineWidth(3), .font("12px serif"), .globalAlpha(0.5),
             .beginPath, .moveTo(1, 2), .lineTo(3, 4), .bezierCurveTo(1, 2, 3, 4, 5, 6), .quadraticCurveTo(1, 2, 3, 4),
             .arc(1, 2, 3, 0, 6.28, false), .rect(1, 2, 3, 4), .roundRect(1, 2, 3, 4, 5), .closePath, .fill, .stroke, .save, .restore,
-            .translate(1, 2), .scale(1, 2), .rotate(0.5), .fillText("hi", 1, 2), .drawImage("k", 1, 1, 0, 0, 1, 1),
+            .translate(1, 2), .scale(1, 2), .rotate(0.5), .fillText("hi", 1, 2), .drawImage("k", 1, 1, 0, 0, 1, 1), .drawImageUrl("file:///a.png", 1, 2, 3, 4),
         ])
     }
 
@@ -52,7 +52,7 @@ private func close(_ a: (Double, Double, Double, Double)?, _ b: (Double, Double,
         let list = try cmds(#"""
         [["moveTo",1],["moveTo",1,2,3],["moveTo","a",2],["lineTo"],["rect",1,2,3],["arc",1,2,3,0,1],["arc",1,2,3,0,1,"no"],
          ["fillText",1,2,3],["fillText","t","x",2],["fillStyle","red"],["set","fillStyle",3],["set","lineWidth","3"],["set","bogus",1],
-         ["set","fillStyle"],["beginPath",1],["save",0],["drawImage",{"image":"k"},0,1,0,0,1,1],["drawImage",{"image":"k"},1,1,0,0],["drawImage","AA==",1,1,0,0,1,1],["nope"],[],"text",
+         ["set","fillStyle"],["beginPath",1],["save",0],["drawImage",{"image":"k"},0,1,0,0,1,1],["drawImage",{"image":"k"},1,1,0,0],["drawImage","AA==",1,1,0,0,1,1],["drawImageUrl","u",1,2,3],["drawImageUrl",5,1,2,3,4],["nope"],[],"text",
          ["fill"]]
         """#)
         #expect(canvasCommands(list) == [.fill])

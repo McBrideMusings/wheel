@@ -212,6 +212,16 @@ fn draw_image_names_the_buffer_by_its_hash_and_holds_its_bytes() {
 }
 
 #[test]
+fn draw_image_by_address_records_the_url_and_its_box() {
+    let mut runtime = pane(r#"ctx:drawImage({ url = "file:///tmp/a.png" }, 3, 4, 20, 10)"#);
+    let node = runtime.view(&null()).unwrap();
+    same(&Json::Array(commands(&node)), json!([["drawImageUrl", "file:///tmp/a.png", 3, 4, 20, 10]]));
+    let mut boxless = pane(r#"ctx:drawImage({ url = "https://x/a.png" }, 3, 4)"#);
+    let message = view_err(&mut boxless).to_string();
+    assert!(message.contains("drawImage") && message.contains("w and h"), "{message}");
+}
+
+#[test]
 fn a_mismatched_image_buffer_raises_an_error_naming_the_sizes() {
     let mut runtime = pane("ctx:drawImage({ width = 2, height = 2, data = buffer.create(8) }, 0, 0)");
     let message = view_err(&mut runtime).to_string();
