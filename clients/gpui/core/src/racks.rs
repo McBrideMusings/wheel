@@ -22,6 +22,8 @@ pub const TONES: &[(&str, u32)] = &[
     ("text.secondary", 0x8E9199),
     ("text.tertiary", 0x6E727A),
     ("text.code", 0xC9CCD1),
+    ("text.reply", 0xC4C5C7),
+    ("text.strong", 0xFFFFFF),
     ("accent", 0x3B82F6),
     ("select.navy", 0x1B2B47),
     ("codeChip.text", 0x7FB2FF),
@@ -97,6 +99,8 @@ pub const TEXT_PRIMARY: u32 = tone("text.primary");
 pub const TEXT_SECONDARY: u32 = tone("text.secondary");
 pub const TEXT_TERTIARY: u32 = tone("text.tertiary");
 pub const TEXT_CODE: u32 = tone("text.code");
+pub const TEXT_REPLY: u32 = tone("text.reply");
+pub const TEXT_STRONG: u32 = tone("text.strong");
 pub const ACCENT: u32 = tone("accent");
 pub const SELECT_NAVY: u32 = tone("select.navy");
 pub const CODE_CHIP_TEXT: u32 = tone("codeChip.text");

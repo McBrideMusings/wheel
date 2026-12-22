@@ -17,6 +17,7 @@ public enum Racks {
         case lineHairline = "line.hairline", lineDivider = "line.divider", lineSeparator = "line.separator"
         case textPrimary = "text.primary", textSecondary = "text.secondary"
         case textTertiary = "text.tertiary", textCode = "text.code", textOnAccent = "text.onAccent"
+        case textReply = "text.reply", textStrong = "text.strong"
         case accent = "accent", selectNavy = "select.navy"
         case codeChipText = "codeChip.text", codeChipBg = "codeChip.bg", codeChipBorder = "codeChip.border"
         case needsYou = "status.needsYou", working = "status.working", done = "status.done"
@@ -45,6 +46,8 @@ public enum Racks {
             case .textTertiary: 0x6E727A
             case .textCode: 0xC9CCD1
             case .textOnAccent: 0xFFFFFF
+            case .textReply: 0xC4C5C7
+            case .textStrong: 0xFFFFFF
             case .accent, .working: 0x3B82F6
             case .selectNavy: 0x1B2B47
             case .codeChipText: 0x7FB2FF

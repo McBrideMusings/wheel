@@ -497,6 +497,7 @@ struct AgentText: View {
             // a row that grows chunk by chunk.
             StructuredText(markdown: shown, syntaxExtensions: rich.syntax)
                 .font(look.body)
+                .foregroundStyle(Racks.Tone.textReply.color)
                 .chatMarkdownStyle(look, agent: chat.name, settled: settled)
                 .textual.imageAttachmentLoader(
                     ChatImageLoader(agent: chat.name, row: id, maxHeight: look.imageMaxHeight, resolver: links))
@@ -605,9 +606,19 @@ extension View {
             .textual.unorderedListMarker(ChatListMarker(bullet: look.listBullet))
             .textual.listItemSpacing(.fontScaled(top: look.blockGap(look.listSpacing) / look.size))
             .textual.blockQuoteStyle(ChatBlockQuoteStyle(style: look.quoteStyle))
+            .textual.tableCellStyle(ChatTableCellStyle())
             .textual.codeBlockStyle(ChatCodeBlockStyle(look: look, agent: agent, settled: settled))
             .textual.highlighterTheme(look.codeTheme.highlighter)
             .textual.overflowMode(look.codeWrap == .wrap ? .wrap : .scroll)
+    }
+}
+
+/// Textual's default cell, with the header row in the strong colour and weight.
+struct ChatTableCellStyle: StructuredText.TableCellStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        StructuredText.DefaultTableCellStyle().makeBody(configuration: configuration)
+            .fontWeight(configuration.row == 0 ? .bold : .regular)
+            .foregroundStyle(configuration.row == 0 ? Racks.Tone.textStrong.color : Racks.Tone.textReply.color)
     }
 }
 
@@ -624,7 +635,8 @@ struct ChatHeadingStyle: StructuredText.HeadingStyle {
         configuration.label
             .textual.fontScale(Self.fontScales[min(configuration.headingLevel, 6) - 1])
             .textual.blockSpacing(StructuredText.BlockSpacing(top: spacing * 1.5 + lead, bottom: spacing * 0.5))
-            .fontWeight(.semibold)
+            .fontWeight(.bold)
+            .foregroundStyle(Racks.Tone.textStrong.color)
     }
 }
 
@@ -651,7 +663,7 @@ extension InlineStyle {
         let style = look.inlineCode == .tint
             ? InlineStyle().code(font, scale, .backgroundColor(Color.primary.opacity(0.07)))
             : InlineStyle().code(font, scale)
-        return style.strong(.fontWeight(.semibold)).linked(look)
+        return style.strong(.fontWeight(.bold), .foregroundColor(Racks.Tone.textStrong.color)).linked(look)
     }
 }
 

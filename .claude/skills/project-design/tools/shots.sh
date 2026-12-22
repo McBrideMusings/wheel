@@ -7,7 +7,7 @@
 #            sidebar-sessions (two sessions of two tabs, the second folded to its divider),
 #            add-host (the Add Remote Host panel), add-host-error (it after Return with no address),
 #            add-host-code (it after an https:// address, asking for the pairing code)
-#   chat   : empty, finished, working, request
+#   chat   : empty, finished, markdown (bold, heading, list, table, quote, alert, code), working, request
 #
 # Runs its own daemon and the GPUI app from `python3 clients/gpui/tools/build.py` (project-verify's mac-lib.sh),
 # never touching the person's Wheel. PNGs go to $WHEEL_SHOTS, default
@@ -18,7 +18,7 @@ source "$VERIFY_TOOLS/lib.sh"
 SHOTS="${WHEEL_SHOTS:-/private/tmp/claude/wheel/shots}"
 mkdir -p "$SHOTS"
 
-ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:sidebar-sessions window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:working chat:request"
+ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:sidebar-sessions window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:markdown chat:working chat:request"
 want=()
 if [ $# -eq 0 ]; then want=($ALL); else
   for a in "$@"; do
@@ -61,6 +61,7 @@ setup() {
       FOLD_SESSION="$n2"; FOCUS="$s" ;;
     chat:empty)    s="$(w space new --dir "$d")"; w pane start "$(pane_of "$s")" agent >/dev/null; FOCUS="$s" ;;
     chat:finished) s="$(w space new --dir "$d")"; w pane start "$(pane_of "$s")" agent --message "hello" >/dev/null; FOCUS="$s" ;;
+    chat:markdown) s="$(w space new --dir "$d")"; w pane start "$(pane_of "$s")" agent --message $'**My deploy shipped unfinished work.** I told you it was a clean build of `main`. It was not.\n\n## What happened\n\n- Agents on both **restarted once**. Terminals kept running.\n- [a link](https://example.com)\n\n| Machine | State |\n|---|---|\n| mac | **current** |\n| dev | mixed |\n\n> quoted **bold** line' >/dev/null; FOCUS="$s" ;;
     chat:working)  s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
                    bg w agent send "$p" "work slowly 600" >/dev/null 2>&1; FOCUS="$s" ;;
     chat:request)  s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null

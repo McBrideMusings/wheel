@@ -119,6 +119,8 @@ pub struct Texts<'a> {
     /// How many chart blocks this row has drawn so far.
     pub chart: usize,
     pub open_link: OpenLink,
+    /// The colour of body text: a reply is muted against its bold, a file preview is not.
+    pub body: u32,
     /// SF Symbols drawn so far, and the platform's raster for them.
     pub symbols: &'a Symbols,
     pub raster: Raster,
@@ -239,7 +241,10 @@ pub fn highlight_runs(text: &str, runs: &[Run], selected: Option<Range<usize>>, 
 fn style_of(mark: &Mark, base: u32) -> HighlightStyle {
     let mut style = HighlightStyle { color: Some(rgb(mark.color.unwrap_or(base)).into()), ..HighlightStyle::default() };
     if mark.bold {
-        style.font_weight = Some(FontWeight::SEMIBOLD);
+        style.font_weight = Some(FontWeight::BOLD);
+        if mark.color.is_none() {
+            style.color = Some(rgb(racks::TEXT_STRONG).into());
+        }
     }
     if mark.italic {
         style.font_style = Some(FontStyle::Italic);
@@ -342,14 +347,14 @@ pub fn blocks_el(blocks: &[Block], texts: &mut Texts, highlights: &Highlights, c
 /// One block of a reply, drawn as WheelUI's `ChatRich` does.
 pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &mut App) -> gpui::Div {
     match block {
-        Block::Paragraph(t) => div().child(texts.inline("reply", t, racks::TEXT_PRIMARY)),
+        Block::Paragraph(t) => div().text_color(rgb(texts.body)).child(texts.inline("reply", t, texts.body)),
         Block::Heading { level, text: t } => {
             let scale = match level {
                 1 => 1.25,
                 2 => 1.125,
                 _ => 1.,
             };
-            div().font_weight(FontWeight::SEMIBOLD).text_size(px(METRICS.size as f32 * scale)).child(texts.inline("heading", t, racks::TEXT_PRIMARY))
+            div().font_weight(FontWeight::BOLD).text_color(rgb(racks::TEXT_STRONG)).text_size(px(METRICS.size as f32 * scale)).child(texts.inline("heading", t, racks::TEXT_STRONG))
         }
         Block::List(items) => {
             let size = METRICS.size as f32;
@@ -358,14 +363,14 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
                 // The item's text two ems in, a bullet just inside its edge (`ChatListMarker.inset`).
                 // The marker sits on the item's first line, a line box tall.
                 let marker = if item.marker == "•" {
-                    div().h(px(size * METRICS.line_height as f32)).flex().items_center().child(div().size(px(size * 0.4)).rounded_full().bg(rgb(racks::TEXT_PRIMARY)))
+                    div().h(px(size * METRICS.line_height as f32)).flex().items_center().child(div().size(px(size * 0.4)).rounded_full().bg(rgb(texts.body)))
                 } else {
-                    div().child(item.marker.clone())
+                    div().text_color(rgb(texts.body)).child(item.marker.clone())
                 };
                 let line = div().flex().pl(px(2. * size * item.depth as f32)).child(div().w(px(2. * size)).flex_none().pl(px(size * 0.55)).child(marker));
                 list = list.child(match &item.block {
                     Some(b) => line.child(div().flex_1().min_w_0().child(block_el(b, texts, highlights, cx))),
-                    None => line.child(div().flex_1().min_w_0().child(texts.inline("list", &item.text, racks::TEXT_PRIMARY))),
+                    None => line.child(div().flex_1().min_w_0().text_color(rgb(texts.body)).child(texts.inline("list", &item.text, texts.body))),
                 });
             }
             list
@@ -399,9 +404,11 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
                         .border_color(rgb(TABLE_RULE))
                         .when(k + 1 < columns, |c| c.border_r_1())
                         .when(n > 0, |c| c.border_t_1())
-                        .when(n == 0, |c| c.font_weight(FontWeight::SEMIBOLD));
+                        .when(n == 0, |c| c.font_weight(FontWeight::BOLD));
+                    let colour = if n == 0 { racks::TEXT_STRONG } else { texts.body };
+                    let cell = cell.text_color(rgb(colour));
                     table = table.child(match r.get(k) {
-                        Some(t) => cell.child(texts.inline("table", t, racks::TEXT_PRIMARY)),
+                        Some(t) => cell.child(texts.inline("table", t, colour)),
                         None => cell,
                     });
                 }
@@ -511,6 +518,16 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bold_is_strong_unless_the_run_has_its_own_colour() {
+        let bold = |mark: Mark| style_of(&mark, racks::TEXT_REPLY);
+        let plain = bold(Mark { bold: true, ..Mark::default() });
+        assert_eq!((plain.color, plain.font_weight), (Some(rgb(racks::TEXT_STRONG).into()), Some(FontWeight::BOLD)));
+        assert_eq!(bold(Mark { bold: true, color: Some(0xff0000), ..Mark::default() }).color, Some(rgb(0xff0000).into()));
+        assert_eq!(bold(Mark { bold: true, link: Some("https://a.b".into()), ..Mark::default() }).color, Some(rgb(LINK).into()));
+        assert_eq!(bold(Mark::default()).color, Some(rgb(racks::TEXT_REPLY).into()));
+    }
 
     #[test]
     fn spacing_matches_wheelui() {

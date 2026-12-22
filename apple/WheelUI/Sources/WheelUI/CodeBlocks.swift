@@ -33,7 +33,7 @@ struct ChatBlockQuoteStyle: StructuredText.BlockQuoteStyle {
             let filled = style == .fill && !inside
             HStack(alignment: .top, spacing: 8) {
                 Rectangle().fill(Color.secondary.opacity(0.5)).frame(width: 2)
-                content.foregroundStyle(.secondary)
+                content.foregroundStyle(Color.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, filled ? 6 : 0)

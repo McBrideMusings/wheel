@@ -447,6 +447,7 @@ impl Phone {
         });
         let lines = LineCtx { agent: key, lines: Some(&chat.lines), open: Some(&chat.open), toggle, linked: Box::new(|text| self.linked_text(key, text)), edit: None };
         let mut texts = Texts {
+            body: wheel_gpui_core::racks::TEXT_REPLY,
             agent: key.to_owned(),
             row: ix,
             next: 0,

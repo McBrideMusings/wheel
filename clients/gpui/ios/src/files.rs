@@ -743,6 +743,7 @@ impl Phone {
     /// Markdown blocks drawn as a reply draws them.
     fn blocks(&self, key: &str, blocks: &[Block], dir: String, cx: &mut Context<Self>) -> gpui::Div {
         let mut texts = Texts {
+            body: wheel_gpui_core::racks::TEXT_PRIMARY,
             agent: format!("files:{key}"),
             row: 0,
             next: 0,

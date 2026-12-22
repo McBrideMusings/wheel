@@ -75,6 +75,8 @@ Typography: use **SF Pro** (the mockups use Inter as a stand-in) and **SF Mono**
 | `text.secondary` | `#8E9199` | Section headers, subtitles, tool rows |
 | `text.tertiary` | `#6E727A` | Placeholders, chevrons, timestamps |
 | `text.code` | `#C9CCD1` | Mono text |
+| `text.reply` | `#C4C5C7` | An agent reply's body text |
+| `text.strong` | `#FFFFFF` | Bold, headings and table headers in a reply |
 | `accent` | `#3B82F6` | Allow button, selected eye, context ring, links ("2 running tasks") |
 | `select.navy` | `#1B2B47` | Highlighted row in palette, slash menu, tree |
 | `codeChip.text` / `.bg` / `.border` | `#7FB2FF` / `#16203A` / `#233258` | Inline code in messages |
