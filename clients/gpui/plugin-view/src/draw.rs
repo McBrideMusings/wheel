@@ -1015,8 +1015,7 @@ impl<C: PluginClient> Draw<'_, C> {
             // Files from Finder dropped on the view; `for` is `"files"`, the one kind a drop takes.
             "dropDestination" if arg.get("for").and_then(Json::as_str) == Some("files") => {
                 let (pane, id) = (self.pane.to_owned(), n.id.clone());
-                let client = cx.entity();
-                client.update(cx, |this, cx| this.plugin_drop_target(&pane, &id, i, wrap(), el, cx))
+                C::plugin_drop_target(&pane, &id, i, wrap(), el, cx)
             }
             // The picker opens on the draw that first reads `presented` true; the script puts it back to false from the action.
             "fileImporter" if arg.is_object() => {

@@ -126,7 +126,7 @@ pub trait PluginClient: Sized + 'static {
 
     /// Node `id`'s `fileImporter` was presented: open the file picker, put each pick on wheeld's machine, and raise `key` with `{paths}` (empty when cancelled; `error` when an upload failed).
     /// `el` as a place files from Finder drop on: `wrapper` holds it, and a drag over it raises the node's `modifiers.<i>.dropDestination.isTargeted`, a drop its `action` with `paths` (on wheeld's machine) and the drop's `x` and `y` in points.
-    fn plugin_drop_target(&mut self, _pane: &str, _id: &str, _i: usize, wrapper: gpui::Div, el: gpui::AnyElement, _cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn plugin_drop_target(_pane: &str, _id: &str, _i: usize, wrapper: gpui::Div, el: gpui::AnyElement, _cx: &mut Context<Self>) -> gpui::AnyElement {
         gpui::IntoElement::into_any_element(gpui::ParentElement::child(wrapper, el))
     }
 

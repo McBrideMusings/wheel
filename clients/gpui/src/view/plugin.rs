@@ -95,7 +95,7 @@ impl wheel_plugin_view::PluginClient for Client {
     fn plugin_pick_files(&mut self, pane: &str, id: &str, key: &str, multiple: bool, cx: &mut Context<Self>) {
         Client::plugin_pick_files(self, pane, id, key, multiple, cx)
     }
-    fn plugin_drop_target(&mut self, pane: &str, id: &str, i: usize, wrapper: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn plugin_drop_target(pane: &str, id: &str, i: usize, wrapper: gpui::Div, el: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
         let key = drop_key(pane, id, i);
         super::composer::drop_target(Some(&key), false, |c, key, paths, at, cx| c.plugin_dropped(key, paths, at, cx), wrapper.child(el), cx).into_any_element()
     }
