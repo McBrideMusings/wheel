@@ -169,8 +169,8 @@ impl Phone {
         if let Load::Failed { error, .. } = &load {
             log::error!("wheel-ios: page image {}: {error}", key.1);
         }
-        let retired = self.images.put(key, load);
-        images::release(retired, cx);
+        let replaced = self.images.put(key, load);
+        images::release(replaced, cx);
         self.plugins.mark_all();
     }
 }

@@ -83,8 +83,8 @@ impl Client {
         }
         // The row grows to the picture's height: the columns reading paths from its directory are measured again.
         self.links.moved_in(&key.0);
-        let retired = self.images.put(key, load);
-        release(retired, cx);
+        let replaced = self.images.put(key, load);
+        release(replaced, cx);
         // A plugin page drawing the file lays out again.
         self.plugins.mark_all();
     }
