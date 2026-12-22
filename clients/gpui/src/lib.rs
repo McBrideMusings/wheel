@@ -244,6 +244,7 @@ pub fn create_window(
             titlebar: Some(gpui::TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(point(px(wheel_gpui_core::header::LIGHTS_X), px(wheel_gpui_core::header::LIGHTS_Y))) }),
             ..Default::default()
         },
+        appkit::window::host_full_screen_lights();
         |_, cx| new_client(cx, window_id, connection_out, endpoint, prefer_session, prefer_space, hidden, |client| client.win.little = little),
     )?;
     HANDLES.with(|h| h.borrow_mut().insert(registered.clone(), window));

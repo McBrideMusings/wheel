@@ -8,7 +8,7 @@
 //! resize callback borrows the app, which the caller holds while it runs.
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{MainThreadMarker, MainThreadOnly as _, rc::Retained};
-use objc2_app_kit::{NSAnimatablePropertyContainer as _, NSAnimationContext, NSApplication, NSColor, NSScreen, NSView, NSWindow, NSFloatingWindowLevel, NSNormalWindowLevel, NSPopUpMenuWindowLevel, NSWindowCollectionBehavior, NSWindowStyleMask};
+use objc2_app_kit::{NSAnimatablePropertyContainer as _, NSAnimationContext, NSApplication, NSButton, NSColor, NSScreen, NSView, NSWindow, NSWindowButton, NSFloatingWindowLevel, NSNormalWindowLevel, NSPopUpMenuWindowLevel, NSWindowCollectionBehavior, NSWindowStyleMask};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use std::ffi::c_void;
 
@@ -89,6 +89,90 @@ pub fn watch_full_screen_title_bar() {
         let observer = unsafe { objc2_foundation::NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(name), None, Some(&queue), &block) };
         // The observer lives as long as the app.
         std::mem::forget(observer);
+    }
+}
+
+/// A window's real close, minimize and zoom buttons while they sit in its content, and where each
+/// belongs.
+struct Hosted {
+    window: Retained<NSWindow>,
+    buttons: Vec<(Retained<NSButton>, Retained<NSView>, NSRect)>,
+}
+
+thread_local! {
+    static HOSTED: std::cell::RefCell<Vec<Hosted>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// In full screen macOS keeps the real lights in its title bar, which the client hides so it never
+/// covers the grid. From the moment a window starts to enter full screen its three real buttons
+/// live in the content view, where they sat, until it has left, so the lights are the same objects
+/// in both modes and macOS never lays them out while the window animates: same look, hover
+/// glyphs and clicks, and no jump at either end.
+pub fn host_full_screen_lights() {
+    let queue = objc2_foundation::NSOperationQueue::mainQueue();
+    let center = objc2_foundation::NSNotificationCenter::defaultCenter();
+    let window_of = |note: std::ptr::NonNull<objc2_foundation::NSNotification>| -> Option<Retained<NSWindow>> {
+        // SAFETY: the notification is live for the block's call, and window notifications name their window.
+        let object = unsafe { note.as_ref() }.object()?;
+        object.downcast::<NSWindow>().ok()
+    };
+    let enter = block2::RcBlock::new(move |note: std::ptr::NonNull<objc2_foundation::NSNotification>| {
+        if let Some(window) = window_of(note) {
+            move_lights_into_content(window);
+        }
+    });
+    let exit = block2::RcBlock::new(move |note: std::ptr::NonNull<objc2_foundation::NSNotification>| {
+        if let Some(window) = window_of(note) {
+            return_lights_to_title_bar(&window);
+        }
+    });
+    // SAFETY: both blocks only touch the window's buttons, from the main queue they are given.
+    unsafe {
+        let enter_observer = center.addObserverForName_object_queue_usingBlock(Some(objc2_app_kit::NSWindowWillEnterFullScreenNotification), None, Some(&queue), &enter);
+        let exit_observer = center.addObserverForName_object_queue_usingBlock(Some(objc2_app_kit::NSWindowDidExitFullScreenNotification), None, Some(&queue), &exit);
+        std::mem::forget(enter_observer);
+        std::mem::forget(exit_observer);
+    }
+}
+
+fn move_lights_into_content(window: Retained<NSWindow>) {
+    let Some(content) = window.contentView() else { return };
+    if HOSTED.with(|h| h.borrow().iter().any(|e| Retained::as_ptr(&e.window) == Retained::as_ptr(&window))) {
+        return;
+    }
+    let mut buttons = Vec::new();
+    for kind in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+        let Some(button) = window.standardWindowButton(kind) else { continue };
+        // SAFETY: the button is a live window button; its superview is the title bar's view.
+        let Some(home) = (unsafe { button.superview() }) else { continue };
+        let frame = button.frame();
+        // The distance from the title bar's top edge, which the content view keeps from its own.
+        let top = if home.isFlipped() { frame.origin.y } else { home.bounds().size.height - frame.origin.y - frame.size.height };
+        button.removeFromSuperview();
+        let content_flipped = content.isFlipped();
+        let y = if content_flipped { top } else { content.bounds().size.height - top - frame.size.height };
+        button.setFrameOrigin(NSPoint::new(frame.origin.x, y));
+        button.setAutoresizingMask(if content_flipped {
+            objc2_app_kit::NSAutoresizingMaskOptions::ViewMaxXMargin | objc2_app_kit::NSAutoresizingMaskOptions::ViewMaxYMargin
+        } else {
+            objc2_app_kit::NSAutoresizingMaskOptions::ViewMaxXMargin | objc2_app_kit::NSAutoresizingMaskOptions::ViewMinYMargin
+        });
+        content.addSubview(&button);
+        buttons.push((button, home, frame));
+    }
+    HOSTED.with(|h| h.borrow_mut().push(Hosted { window, buttons }));
+}
+
+fn return_lights_to_title_bar(window: &NSWindow) {
+    let hosted = HOSTED.with(|h| {
+        let mut h = h.borrow_mut();
+        let at = h.iter().position(|e| std::ptr::eq(Retained::as_ptr(&e.window), window))?;
+        Some(h.remove(at))
+    });
+    for (button, home, frame) in hosted.into_iter().flat_map(|h| h.buttons) {
+        button.removeFromSuperview();
+        home.addSubview(&button);
+        button.setFrame(frame);
     }
 }
 
