@@ -823,6 +823,7 @@ impl Driver {
                     value: value.clone(),
                     name: if name.is_empty() { value.clone() } else { name.clone() },
                     description: None,
+                    is_default: false,
                 })
                 .collect();
             options.push(select("model", "Model", "model", &self.model, choices));
@@ -835,6 +836,7 @@ impl Driver {
                     value: (*value).into(),
                     name: (*name).into(),
                     description: None,
+                    is_default: false,
                 })
                 .collect();
             options.push(select("mode", "Approvals", "mode", &self.mode, choices));
@@ -859,6 +861,7 @@ impl Driver {
                         value: level.clone(),
                         name: level.clone(),
                         description: None,
+                        is_default: false,
                     })
                     .collect(),
             },

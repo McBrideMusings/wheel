@@ -4117,7 +4117,7 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, t
     let (agent_id, option_id) = (agent.to_owned(), option.id.clone());
     let mut control = div().id(gpui::ElementId::Name(format!("control-{pane}-{}", option.id).into())).tooltip(crate::tooltip::tip(&help)).relative().flex().flex_none().items_center().px(px(CONTROL_PAD / 2.)).gap_1p5().rounded_full().bg(rgb(crate::racks::SURFACE_RAISED)).text_size(px(CONTROL_TEXT)).text_color(rgb(if settable { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY }))
         .children(tile)
-        .child(if footer::is_model(option) { footer::model_name(option) } else { footer::control_text(option) })
+        .child(footer::control_text(option))
         .child(recorded(agent, &option.id, controls));
     if settable {
         control = control.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -4134,6 +4134,7 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, t
             .child(recorded(agent, &format!("menu:{}", option.id), controls))
             .child(div().px_2().py_1().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(option.name.clone()));
         let current = footer::control_current(option);
+        let default = footer::default_choice(option);
         for (row, (value, name)) in choices.into_iter().enumerate() {
             let (agent_id, option_id, value_id) = (agent.to_owned(), option.id.clone(), value.clone());
             let unchanged = value == current;
@@ -4143,7 +4144,8 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, t
             }
             list = list.child(entry
                 .child(div().w(px(12.)).child(if unchanged { "✓" } else { "" }))
-                .child(name)
+                .child(div().flex_1().whitespace_nowrap().child(name))
+                .when(default == Some(value.as_str()), |d| d.child(div().pl_3().text_color(rgb(if row == menu_at { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_SECONDARY })).child("Default")))
                 .child(recorded(agent, &format!("{}:{value}", option.id), controls))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -4192,7 +4194,7 @@ fn composer_extras_for(window: &Window, t: Option<&Transcript>, raw: bool, pane_
 
 /// The model chip's width: its name, the harness tile and the chip's padding.
 fn model_chip_w(window: &Window, t: Option<&Transcript>) -> f32 {
-    row_model(t).map_or(0., |o| title::text_width(window, &footer::model_name(o), CONTROL_TEXT).ceil() + CONTROL_PAD + 14. + 6. + ROW_GAP)
+    row_model(t).map_or(0., |o| title::text_width(window, &footer::control_text(o), CONTROL_TEXT).ceil() + CONTROL_PAD + 14. + 6. + ROW_GAP)
 }
 
 /// The context ring in the composer row: the share of the window in use as an arc from the top,

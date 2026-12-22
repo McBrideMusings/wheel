@@ -116,6 +116,7 @@ fn choice(value: &str, name: &str, description: Option<&str>) -> ConfigChoice {
         value: value.into(),
         name: name.into(),
         description: description.filter(|d| !d.is_empty()).map(Into::into),
+        is_default: false,
     }
 }
 

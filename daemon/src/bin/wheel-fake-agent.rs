@@ -20,6 +20,7 @@
 //!
 //! It answers `initialize` with three models (`default`, `sonnet`, `haiku`) and permission mode
 //! `default` (or the `--permission-mode` it was started with), takes `set_permission_mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`) and
+//! `apply_flag_settings` (`sonnet` alone has effort levels, which `get_settings` reports, and fast mode) and
 //! `set_model` for those values and refuses any other (answering 3 s late when its config directory
 //! holds a file `slow-model`), and stops the running turn on `interrupt`:
 //! the turn ends at its next step with `[Request interrupted by user]`. Each prompt
@@ -315,6 +316,7 @@ impl Out {
 struct State {
     mode: Mutex<String>,
     model: Mutex<String>,
+    effort: Mutex<Option<String>>,
     /// Permission answers waiting, by the request id this process asked under.
     answers: Mutex<HashMap<String, oneshot::Sender<String>>>,
     /// Rules an "always" answer added, as `(tool, ruleContent)`; a call one matches is not asked.
@@ -1127,6 +1129,7 @@ async fn main() {
                 .unwrap_or_else(|| "default".into()),
         ),
         model: Mutex::new(args.model.clone().unwrap_or_else(|| "default".into())),
+        effort: Mutex::new(None),
         answers: Mutex::new(HashMap::new()),
         rules: Mutex::new(Vec::new()),
         refusal: Mutex::new(None),
@@ -1404,11 +1407,28 @@ fn control(out: &Out, state: &State, message: &Value) {
                 .collect();
             let models: Vec<Value> = MODELS
                 .iter()
-                .map(|(value, resolved, name)| json!({"value": value, "resolvedModel": resolved, "displayName": name, "description": format!("{name} model")}))
+                .map(|(value, resolved, name)| {
+                    let mut model = json!({"value": value, "resolvedModel": resolved, "displayName": name, "description": format!("{name} model")});
+                    if *value == "sonnet" {
+                        model["supportsFastMode"] = json!(true);
+                        model["supportedEffortLevels"] = json!(["low", "medium", "high"]);
+                    }
+                    model
+                })
                 .collect();
             success(
-                json!({"models": models, "commands": [{"name": "clear", "description": "", "argumentHint": ""}, {"name": "compact", "description": "", "argumentHint": ""}, {"name": "review", "description": "", "argumentHint": ""}], "current_permission_mode": *state.mode.lock().unwrap(), "claude_code_version": "fake"}),
+                json!({"models": models, "commands": [{"name": "clear", "description": "", "argumentHint": ""}, {"name": "compact", "description": "", "argumentHint": ""}, {"name": "review", "description": "", "argumentHint": ""}], "current_permission_mode": *state.mode.lock().unwrap(), "claude_code_version": "fake", "available_output_styles": ["default", "Concise"], "output_style": "default", "fast_mode_state": "off"}),
             );
+        }
+        Some("get_settings") => {
+            let model = state.resolved_model();
+            // Only the `sonnet` model takes an effort level.
+            let effort = (model == "fake-sonnet").then(|| state.effort.lock().unwrap().clone().unwrap_or_else(|| "medium".into()));
+            success(json!({"effective": {}, "applied": {"model": model, "effort": effort}}));
+        }
+        Some("apply_flag_settings") => {
+            *state.effort.lock().unwrap() = request["settings"]["effortLevel"].as_str().map(String::from);
+            success(json!({}));
         }
         Some("set_permission_mode") => {
             let mode = request["mode"].as_str().unwrap_or_default();

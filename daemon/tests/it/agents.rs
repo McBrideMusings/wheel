@@ -950,7 +950,7 @@ async fn the_agents_config_options_arrive_and_a_set_moves_one() {
     let options = config_of(&mut ws, &agent, 1).await;
     let mut ids: Vec<&str> = options.iter().map(|o| o.id.as_str()).collect();
     ids.sort_unstable();
-    assert_eq!(ids, ["mode", "model"]);
+    assert_eq!(ids, ["mode", "model", "output_style"]);
     assert_eq!(current(&options, "model"), "default");
 
     send_config_set(&mut ws, &agent, 2, "model", "sonnet").await;
@@ -989,6 +989,24 @@ async fn the_agents_config_options_arrive_and_a_set_moves_one() {
 
     // An option the agent never named never reaches it.
     config_set_refused(&mut ws, &agent, 6, "not-an-option", "x", "not-an-option").await;
+
+    // The model now set takes effort levels, so their control arrives and takes a set.
+    let mut req = 7;
+    while !config_of(&mut ws, &agent, req).await.iter().any(|o| o.id == "effort") {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        req += 1;
+        assert!(req < 200, "no effort control after choosing a model with effort levels");
+    }
+    let options = config_of(&mut ws, &agent, 299).await;
+    assert_eq!(options.iter().filter(|o| o.id == "effort").count(), 1, "{options:?}");
+    send_config_set(&mut ws, &agent, 300, "effort", "high").await;
+    while !matches!(recv(&mut ws).await, ServerMsg::Ok { req: 300 }) {}
+    assert_eq!(current(&config_of(&mut ws, &agent, 301).await, "effort"), "high");
+    for (req, id, value) in [(302, "output_style", "Concise"), (304, "fast_mode", "on")] {
+        send_config_set(&mut ws, &agent, req, id, value).await;
+        while !matches!(recv(&mut ws).await, ServerMsg::Ok { req: ok } if ok == req) {}
+        assert_eq!(current(&config_of(&mut ws, &agent, req + 1).await, id), value);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
