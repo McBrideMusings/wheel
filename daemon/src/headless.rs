@@ -613,18 +613,25 @@ impl crate::server::AppState {
             if asked.is_empty() {
                 break;
             }
+            // Every feed is subscribed before any is waited for, so a slow one takes no time from
+            // the others.
+            let mut reads = Vec::new();
             for (feed, params) in asked {
-                let answer = if feed == LOCAL_FEED {
+                let read = if feed == LOCAL_FEED {
                     Err("device-local values live in each client, not in wheeld".to_owned())
                 } else {
-                    // The subscription ends when dropped here: each feed is read once.
-                    match self.feed_subscribe(pane, &feed, &params).await {
-                        Ok((subscription, value, stale, rx)) => match wait {
-                            Some(deadline) => crate::pane_data::first_value(&subscription, value, stale, rx, deadline).await,
-                            None => Ok((value, stale)),
-                        },
-                        Err(why) => Err(why),
-                    }
+                    self.feed_subscribe(pane, &feed, &params).await
+                };
+                reads.push((feed, params, read));
+            }
+            for (feed, params, read) in reads {
+                // The subscription ends when dropped here: each feed is read once.
+                let answer = match read {
+                    Ok((subscription, value, stale, rx)) => match wait {
+                        Some(deadline) => crate::pane_data::first_value(&subscription, value, stale, rx, deadline).await,
+                        None => Ok((value, stale)),
+                    },
+                    Err(why) => Err(why),
                 };
                 if let Err(why) = &answer {
                     tracing::info!(%pane, %feed, %why, "feed not answered");

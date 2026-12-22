@@ -1,7 +1,7 @@
 //! `pane_data`: the feeds a plugin pane renders from, with their params and values, for a reader
 //! that wants the data and not a picture of it. No client has to be attached.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 use wheel_proto::PaneFeed;
 
-use crate::backends::{Subscription, Update, canonical};
+use crate::backends::{Subscription, Update};
 use crate::headless::Page;
 use crate::server::AppState;
 
@@ -45,8 +45,9 @@ impl Drop for PaneRead {
     }
 }
 
+/// Keyed as the pane runtime keys a feed, where the script's `1.0` is a client's `1`.
 fn read_key(pane: &str, feed: &str, params: &Value) -> (String, String) {
-    (pane.to_owned(), format!("{feed} {}", canonical(params)))
+    (pane.to_owned(), wheel_luau::feed_key(feed, params))
 }
 
 impl AppState {
@@ -81,30 +82,20 @@ impl AppState {
         let deadline = Instant::now() + VALUE_WAIT;
         let page = self.answer_feeds(pane, page, Some(deadline)).await?;
 
-        let held: Vec<(String, String, Value)> = {
+        // Keyed by `wheel_luau::feed_key`, in its order.
+        let mut held: BTreeMap<String, (String, Value)> = {
             let reads = self.pane_reads.0.lock().unwrap();
-            let mut held: Vec<_> = reads
-                .iter()
-                .filter(|((p, _), _)| p == pane)
-                .map(|((_, key), h)| (key.clone(), h.feed.clone(), h.params.clone()))
-                .collect();
-            held.sort_by(|a, b| a.0.cmp(&b.0));
-            held
+            reads.iter().filter(|((p, _), _)| p == pane).map(|((_, key), h)| (key.clone(), (h.feed.clone(), h.params.clone()))).collect()
         };
         let mut feeds: Vec<PaneFeed> = page
             .feeds
             .into_iter()
             .map(|(feed, params, answer)| {
-                let key = read_key(pane, &feed, &params).1;
-                let open = held.iter().any(|h| h.0 == key);
+                let open = held.remove(&wheel_luau::feed_key(&feed, &params)).is_some();
                 pane_feed(feed, params, open, answer)
             })
             .collect();
-        let listed: Vec<String> = feeds.iter().map(|f| read_key(pane, &f.feed, &f.params).1).collect();
-        for (key, feed, params) in held {
-            if listed.contains(&key) {
-                continue;
-            }
+        for (feed, params) in held.into_values() {
             let answer = match self.feed_subscribe(pane, &feed, &params).await {
                 Ok((subscription, value, stale, rx)) => first_value(&subscription, value, stale, rx, deadline).await,
                 Err(why) => Err(why),
@@ -142,7 +133,7 @@ pub(crate) async fn first_value(
         return Ok((value, stale));
     }
     match tokio::time::timeout_at(deadline, rx.recv()).await {
-        Err(_) => Err(format!("its backend sent no value within {}s", VALUE_WAIT.as_secs())),
+        Err(_) => Err(format!("no value from its backend before the {}s wait ended", VALUE_WAIT.as_secs())),
         Ok(Ok(Update::Value(value))) => Ok((Some(value), false)),
         Ok(Ok(Update::Stale(value))) => Ok((Some(value), true)),
         Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => Err("the feed closed before it had a value".into()),
