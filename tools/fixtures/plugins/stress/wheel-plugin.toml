@@ -1,0 +1,10 @@
+[plugin]
+id = "stress"
+version = "0.1.0"
+
+[[pane]]
+id = "main"
+title = "Stress"
+script = "main.luau"
+reads = []
+actions = []

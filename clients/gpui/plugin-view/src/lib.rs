@@ -17,6 +17,7 @@ pub mod scoped;
 #[cfg(feature = "shot")]
 pub mod shot;
 pub mod symbols;
+pub mod timing;
 pub mod tooltip;
 
 pub use canvas::CanvasView;

@@ -369,7 +369,9 @@ impl<C: PluginClient> Draw<'_, C> {
             }
         }
         // Inside the node's own wrapper, a column, a greedy piece stretches across; only the wrapper sits in the parent.
-        let body = self.component(n, Env { in_row: false, ..inner }, Env { in_row: false, ..env }, cx);
+        let kind = COMPONENTS.iter().copied().find(|c| *c == n.component).unwrap_or("Unsupported");
+        let pane: std::rc::Rc<str> = self.pane.into();
+        let body = crate::timing::span(&pane, Some(kind), || self.component(n, Env { in_row: false, ..inner }, Env { in_row: false, ..env }, cx));
         let (modified, wide, fills) = self.modify(n, body, env, cx);
         // A borderless Button lights up under the pointer unless a `hoverEffect` modifier says otherwise.
         let lit = n.component == "Button" && n.string("variant") == Some("borderless") && !n.modifiers().any(|m| m.contains_key("hoverEffect")) && !inner.disabled;
@@ -388,11 +390,12 @@ impl<C: PluginClient> Draw<'_, C> {
         let wrapped = if inner.disabled && !env.disabled { wrapped.child(div().id(el_id(self.pane, &n.id, "disabled")).absolute().inset_0().occlude()) } else { wrapped };
         // A borderless Button takes its click across its frame and padding, the box its hover lights, not only on its label.
         let pressed = n.component == "Button" && n.string("variant") == Some("borderless") && !inner.disabled;
-        match (lit, pressed) {
+        let drawn = match (lit, pressed) {
             (true, _) => self.press(n, self.highlight(n, "hover", outer(div().flex().flex_col().items_start()), false, cx).child(wrapped), pressed, cx),
             (false, true) => self.press(n, wrapped.id(el_id(self.pane, &n.id, "press")), true, cx),
             (false, false) => wrapped.into_any_element(),
-        }
+        };
+        crate::timing::timed(pane, Some(kind), drawn)
     }
 
     /// `d`, taking Button `n`'s click when `pressed`.

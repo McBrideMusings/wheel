@@ -75,6 +75,11 @@ window, say the window used in UTC beside their local time, and filter on the pr
   context=…`, which says why a blank agent pane is blank), pane builds and panics (the place,
   never the message). A URL becomes `<url>` and a double-quoted span `"…"`; lines that name a
   space, a host, a path or typed text stay in memory.
+- **Frame times:** a frame over 20 ms leaves `slow frame: <ms> ms (render …, layout and paint <ms>)
+  in space <s>: <pane> <plugin/pane or kind> <ms> (<component> <ms>, …, layout and other <ms>), …`
+  (the three costliest panes, at most one line a second), and each minute in which the window drew
+  leaves `frames: <n> in <s> s, typical <ms>, 95th <ms>, worst <ms>, <n> over 20 ms; slowest pane …`.
+  A pane's number holds the layout of its cached body; the window's own layout is in no pane.
 - **File:** its spool is `~/Library/Logs/<wheel|wheel-dev>/mac-app/spool.jsonl`, where lines wait
   while Loki is unreachable. The last 200 lines of each log are also in memory, read with
   `WHEEL_DEBUG_PORT` set from `GET /state`'s `log` arrays (the window's, its `server` block's and

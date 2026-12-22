@@ -4,7 +4,7 @@
 //! working arc turning, another pane's scroll, a terminal's output) replays it instead of laying it
 //! out again. The window's frame and every pane's header still draw each frame.
 use super::{Client, Placed};
-use gpui::{AnyElement, AnyView, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, StyleRefinement, Styled as _, WeakEntity, Window, px};
+use gpui::{AnyElement, AnyView, AppContext as _, Context, Entity, IntoElement, Render, StyleRefinement, Styled as _, WeakEntity, Window, px};
 use std::collections::{HashMap, HashSet};
 
 pub struct PaneBody {
@@ -55,7 +55,19 @@ impl Bodies {
     pub fn page(&mut self, pane: &str, size: (f32, f32), cx: &mut Context<Client>) -> AnyElement {
         let (view, style, fresh) = self.body(pane, Some(size), size, cx);
         if fresh || self.stale.remove(pane) {
-            return gpui::div().flex_none().w(px(size.0)).h(px(size.1)).child(view).into_any_element();
+            // Uncached, and still laid out as its own root, so a slow frame charges this page's layout to it.
+            let mut view = Some(view);
+            let lay_out = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut gpui::App| {
+                let mut page = view.take().map(IntoElement::into_any_element)?;
+                page.layout_as_root(bounds.size.into(), window, cx);
+                page.prepaint_at(bounds.origin, window, cx);
+                Some(page)
+            };
+            return gpui::canvas(lay_out, |_, page, window, cx| {
+                if let Some(mut page) = page {
+                    page.paint(window, cx);
+                }
+            }).flex_none().w(px(size.0)).h(px(size.1)).into_any_element();
         }
         view.cached(style).into_any_element()
     }
