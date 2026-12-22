@@ -1549,7 +1549,7 @@ impl Agent {
         self.announce_config(&inner);
     }
 
-    fn launch_model(&self) -> Option<String> {
+    pub(crate) fn launch_model(&self) -> Option<String> {
         self.launch_model.lock().unwrap().clone()
     }
 

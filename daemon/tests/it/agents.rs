@@ -4740,6 +4740,25 @@ async fn a_relaunched_agent_keeps_the_model_picked_mid_chat() {
     switch_of(&mut ws, &agent, 11, None).await.unwrap();
     let text = reply(&mut ws, &agent, "show model").await;
     assert!(text.contains("model: sonnet"), "{text:?}");
+    // So is the agent of a pane forked from it.
+    send(&mut ws, ClientMsg::AgentFork { req: Some(14), agent: agent.clone(), turns: 1 }).await;
+    let forked = loop {
+        match recv(&mut ws).await {
+            ServerMsg::Started { req: 14, agent, .. } => break agent.expect("a fork starts an agent"),
+            ServerMsg::Error { req: Some(14), message, .. } => panic!("{message}"),
+            _ => {}
+        }
+    };
+    let mut fork_ws = connect(&url).await;
+    config_of(&mut fork_ws, &forked, 15).await;
+    let text = reply(&mut fork_ws, &forked, "show model").await;
+    assert!(text.contains("model: sonnet"), "{text:?}");
+    // Picking the agent's default names no model at the next launch.
+    send_config_set(&mut ws, &agent, 12, "model", "default").await;
+    while !matches!(recv(&mut ws).await, ServerMsg::Ok { req: 12 }) {}
+    switch_of(&mut ws, &agent, 13, None).await.unwrap();
+    let text = reply(&mut ws, &agent, "show model").await;
+    assert!(text.contains("model: -"), "{text:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
