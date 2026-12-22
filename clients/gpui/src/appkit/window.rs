@@ -104,10 +104,10 @@ thread_local! {
 }
 
 /// In full screen macOS keeps the real lights in its title bar, which the client hides so it never
-/// covers the grid. When a window has entered full screen its three real buttons move into the
-/// content view where they sat, and go back to their bar before it leaves, so the lights are the
-/// same objects in both modes: same look, hover glyphs and clicks, and no swap while the window
-/// animates.
+/// covers the grid. From the moment a window starts to enter full screen its three real buttons
+/// live in the content view, where they sat, until it has left, so the lights are the same objects
+/// in both modes and macOS never lays them out while the window animates: same look, hover
+/// glyphs and clicks, and no jump at either end.
 pub fn host_full_screen_lights() {
     let queue = objc2_foundation::NSOperationQueue::mainQueue();
     let center = objc2_foundation::NSNotificationCenter::defaultCenter();
@@ -128,8 +128,8 @@ pub fn host_full_screen_lights() {
     });
     // SAFETY: both blocks only touch the window's buttons, from the main queue they are given.
     unsafe {
-        let enter_observer = center.addObserverForName_object_queue_usingBlock(Some(objc2_app_kit::NSWindowDidEnterFullScreenNotification), None, Some(&queue), &enter);
-        let exit_observer = center.addObserverForName_object_queue_usingBlock(Some(objc2_app_kit::NSWindowWillExitFullScreenNotification), None, Some(&queue), &exit);
+        let enter_observer = center.addObserverForName_object_queue_usingBlock(Some(objc2_app_kit::NSWindowWillEnterFullScreenNotification), None, Some(&queue), &enter);
+        let exit_observer = center.addObserverForName_object_queue_usingBlock(Some(objc2_app_kit::NSWindowDidExitFullScreenNotification), None, Some(&queue), &exit);
         std::mem::forget(enter_observer);
         std::mem::forget(exit_observer);
     }
