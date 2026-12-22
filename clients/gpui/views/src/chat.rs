@@ -520,13 +520,15 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
     match texts.images.shown(&texts.agent, texts.row, &texts.dir, &path) {
         Load::Loaded { path: full, image, width, height, .. } => {
             let (w, h) = fitted(width, height);
+            // GPUI plays an animated picture only when it has an id; naming the picture keeps its frame number from outliving it.
+            let playing = gpui::ElementId::Name(format!("picture-{}", image.id).into());
             let (agent, address, open) = (texts.agent.clone(), Target::File { path: full, line: None }.address(), texts.open_link.clone());
             div().child(
                 div()
                     .id(gpui::ElementId::Name(format!("chat-image-{}-{}-{src}", texts.agent, texts.row).into()))
                     .cursor_pointer()
                     .when(!alt.is_empty(), |d| d.tooltip(wheel_plugin_view::tooltip::tip(alt)))
-                    .child(gpui::img(source(image)).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain))
+                    .child(gpui::img(source(image)).id(playing).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain))
                     .on_mouse_down(MouseButton::Left, move |e: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         let m = &e.modifiers;

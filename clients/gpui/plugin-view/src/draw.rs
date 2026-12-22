@@ -489,17 +489,22 @@ impl<C: PluginClient> Draw<'_, C> {
                 // SwiftUI's Image: its own pixel size, or with `resizable` the size it is offered, which `aspectRatio`,
                 // `scaledToFit` and `scaledToFill` shape and `frame` bounds.
                 let Some(url) = n.string("url") else { return div().into_any_element() };
-                let (src, natural): (gpui::ImageSource, _) = match page_file(url) {
-                    None => (url.to_owned().into(), None),
+                let (src, natural, drawn): (gpui::ImageSource, _, _) = match page_file(url) {
+                    None => (url.to_owned().into(), None, url.to_owned()),
                     // A file is on wheeld's machine, which may not be this one: wheeld sends its bytes.
                     Some((server, path)) => match self.images.page_on(&server, &path) {
-                        crate::images::Load::Loaded { image, width, height, .. } => (crate::images::source(image), Some((width as f32, height as f32))),
+                        crate::images::Load::Loaded { image, width, height, .. } => {
+                            let drawn = image.id.to_string();
+                            (crate::images::source(image), Some((width as f32, height as f32)), drawn)
+                        }
                         crate::images::Load::Failed { error, .. } => return div().text_color(rgba(SECONDARY)).child(format!("\u{1F5BC} {error}")).into_any_element(),
                         crate::images::Load::Waiting => return div().into_any_element(),
                     },
                 };
+                // GPUI plays an animated picture only when it has an id, which names the picture too: its frame number must not outlive it.
+                let playing = el_id(self.pane, &n.id, &format!("picture-{drawn}"));
                 if !resizable(n) {
-                    return gpui::img(src).into_any_element();
+                    return gpui::img(src).id(playing).into_any_element();
                 }
                 // A web image's pixel size is known only once GPUI has loaded it: an img of its own size measures it.
                 let natural = match natural {
@@ -507,7 +512,7 @@ impl<C: PluginClient> Draw<'_, C> {
                     None => Natural::Measure(gpui::img(src.clone()).into_any_element()),
                 };
                 // `<id>#image` records where the picture drew, for a check.
-                let picture = div().size_full().relative().child(gpui::img(src).object_fit(gpui::ObjectFit::Fill).size_full())
+                let picture = div().size_full().relative().child(gpui::img(src).id(playing).object_fit(gpui::ObjectFit::Fill).size_full())
                     .child(recorded(self.pane, &format!("{}#image", n.id), self.controls));
                 Proportioned { id: el_id(self.pane, &n.id, "image"), key: None, child: Some(picture.into_any_element()), natural, ratio: None, mode: ContentMode::Stretch, naturals: self.host.naturals.clone() }.into_any_element()
             }

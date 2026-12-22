@@ -31,6 +31,7 @@ test:
 
 test-ui:
 	cargo +stable test --manifest-path Cargo.toml --lib -p wheel-gpui -p wheel-plugin-view -p wheel-views
+	cargo +stable test --manifest-path Cargo.toml --lib --test layout -p wheel-plugin-view --features shot
 
 # The gallery's page drawn with no window by wheel-plugin-view's shot harness: from its script, and again
 # from the tree the script returned.
