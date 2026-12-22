@@ -11,6 +11,7 @@ use serde::Deserialize;
 pub enum Kind {
     Terminal,
     Browser,
+    Bookmark,
     Agent,
     Plugin,
     Artifact,
@@ -22,6 +23,7 @@ impl Kind {
         match self {
             Kind::Terminal => "terminal",
             Kind::Browser => "browser",
+            Kind::Bookmark => "bookmark",
             Kind::Agent => "agent",
             Kind::Plugin => "plugin",
             Kind::Artifact => "artifact",
@@ -48,7 +50,7 @@ impl Item {
     pub fn tile(&self) -> header::Tile {
         let kind = match self.kind {
             Kind::Terminal => "terminal",
-            Kind::Browser => "browser",
+            Kind::Browser | Kind::Bookmark => "browser",
             Kind::Agent => "agent",
             Kind::Plugin => "plugin",
             Kind::Artifact => "web",
@@ -59,6 +61,9 @@ impl Item {
     /// The agent an `agent:<name>` item starts.
     pub fn agent(&self) -> Option<&str> {
         self.id.strip_prefix("agent:")
+    }
+    pub fn url(&self) -> Option<&str> {
+        self.id.strip_prefix("bookmark:")
     }
     /// The title is a line of its own only when it says something the name does not.
     pub fn has_title(&self) -> bool {
@@ -76,6 +81,11 @@ pub fn buttons(agents: &[wheel_proto::AgentInfo]) -> Vec<(Item, bool)> {
     }));
     out.push((Item::new("browser", Kind::Browser, "Browser", "Browser"), true));
     out
+}
+
+/// The folder's bookmarks as rows: the title, with the address under it.
+pub fn bookmarks(entries: &[wheel_proto::BookmarkInfo]) -> Vec<Item> {
+    entries.iter().map(|b| Item::new(format!("bookmark:{}", b.url), Kind::Bookmark, b.title.clone(), b.url.clone())).collect()
 }
 
 /// The list's own entry for Wheel's settings.
@@ -325,6 +335,14 @@ mod tests {
         assert_eq!(count("bead", 10, 161), "10 of 161");
         assert_eq!(byte_ranges("é-beads", &[2, 3, 4, 5]), [3..7]);
         assert_eq!(byte_ranges("beads", &[0, 3]), [0..1, 3..4]);
+    }
+
+    #[test]
+    fn a_bookmark_opens_its_address_and_is_found_by_title_or_address() {
+        let mark = wheel_proto::BookmarkInfo { title: "Portal".into(), url: "https://proto.test/".into(), origin: wheel_proto::SettingOrigin::Machine };
+        let items = bookmarks(&[mark]);
+        assert_eq!((items[0].url(), items[0].tile().name(), items[0].has_title()), (Some("https://proto.test/"), "browser", true));
+        assert_eq!([rank(&items, "portal").len(), rank(&items, "proto.te").len(), rank(&items, "zzz").len()], [1, 1, 0]);
     }
 
     #[test]
