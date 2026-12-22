@@ -137,9 +137,9 @@ struct Entry {
     out: Outbox,
     spaces: Vec<layout::Space>,
     layout_sessions: Vec<layout::Session>,
-    /// `session_new` requests in flight: req, the window that asked.
     /// The window whose Retry is being tried.
     redialled_by: Option<String>,
+    /// `session_new` requests in flight: req, the window that asked.
     pending: Vec<(u64, String)>,
     /// `server_update` requests in flight: req, the window that asked.
     updating: Vec<(u64, String)>,
@@ -507,7 +507,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
         switch(cx, &window, key, &session);
     }
     if let Some((window, message)) = failed {
-        tell(cx, &window, message);
+        tell(cx, &window, key, message);
     }
     if changed {
         settle(cx, key.to_owned());
@@ -989,7 +989,7 @@ fn new_session(cx: &mut App, window: String, server: String) {
         });
         if let Some(window) = dropped {
             log(format!("server {server}: no answer to New Session (req {req}) for window {window} in {}s", NEW_SESSION_WAIT.as_secs()));
-            cx.update(|cx| tell(cx, &window, format!("{} did not answer New Session", name_of(&server))));
+            cx.update(|cx| tell(cx, &window, &server, format!("{} did not answer New Session", name_of(&server))));
         }
     })
     .detach();
@@ -1022,10 +1022,10 @@ fn listed(cx: &mut App, job: Task<Result<servers::Server>>, verb: &'static str) 
 }
 
 /// An error a window should see as a notice.
-fn tell(cx: &mut App, window: &str, text: String) {
+fn tell(cx: &mut App, window: &str, server: &str, text: String) {
     if let Some(handle) = crate::window_handle(window) {
         let _ = handle.update(cx, |client, _, cx| {
-            client.directory_error(text);
+            client.directory_error(server, text);
             cx.notify();
         });
     }
