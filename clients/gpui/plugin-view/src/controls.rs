@@ -769,6 +769,9 @@ impl<C: PluginClient> Draw<'_, C> {
         let kids = self.kids(n.parts());
         let sizes = self.host.splits.get(&n.id).filter(|s| s.len() == kids.len());
         let mut s = greedy(div().flex(), outer);
+        if across && self.tree.takes_height(n) {
+            s = tall(s, outer);
+        }
         s = if across { s.flex_row() } else { s.flex_col().flex_1().min_h_0() };
         for (i, k) in kids.into_iter().enumerate() {
             if i > 0 {

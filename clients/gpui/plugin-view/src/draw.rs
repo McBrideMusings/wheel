@@ -556,13 +556,15 @@ impl<C: PluginClient> Draw<'_, C> {
         let justify = n.string("justify").unwrap_or("start");
         let align = n.string("align");
         let mut s = div().flex().gap(px(spacing));
+        // A stack takes its content's height unless a child takes the height.
+        if self.tree.takes_height(n) {
+            s = tall(s, outer);
+        }
         s = if row {
             match align { Some("start") => s.flex_row().items_start(), Some("end") => s.flex_row().items_end(), _ => s.flex_row().items_center() }
         } else {
             // A Column hugs its widest child unless a child takes the width, as a VStack does.
             let s = if takes_width(self.tree, n) { greedy(s.flex_col(), outer) } else { s.flex_col() };
-            // ... and its content's height unless a child takes the height.
-            let s = if self.tree.takes_height(n) { tall(s, outer) } else { s };
             match align { Some("center") => s.items_center(), Some("end") => s.items_end(), _ => s.items_start() }
         };
         let spacer = || div().flex_1().min_w_0().min_h_0();
