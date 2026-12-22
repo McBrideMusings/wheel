@@ -283,6 +283,19 @@ struct PaneModifiers: ViewModifier {
         var view = AnyView(content)
         for (i, entry) in list.enumerated() {
             guard let d = entry.dictionaryValue, let (name, arg) = d.first else { continue }
+            if name == "draggable", let d = arg.dictionaryValue {
+                let payload = PanePayload(value: d["payload"] ?? .null)
+                if let preview = node.embedded["modifiers.\(i).draggable.preview"] {
+                    view = AnyView(view.draggable(payload) { PaneNodeView(node: preview, tree: tree) })
+                } else {
+                    view = AnyView(view.draggable(payload))
+                }
+                continue
+            }
+            if name == "dropDestination", let d = arg.dictionaryValue, d["for"]?.stringValue == "payload" {
+                view = AnyView(view.modifier(PanePayloadDrop(node: node, tree: tree, index: i)))
+                continue
+            }
             if name == "dropDestination", let d = arg.dictionaryValue, d["for"]?.stringValue == "files" {
                 view = AnyView(view.modifier(PaneDropDestination(node: node, tree: tree, index: i)))
                 continue
@@ -880,6 +893,33 @@ struct PaneFileImporter: ViewModifier {
         var fields: [String: JSONValue] = ["paths": .array(stored)]
         if let failure { fields["error"] = .string(failure) }
         tree.raise(node, keyPath, fields)
+    }
+}
+
+/// What a `draggable` node carries: the script's `payload`, as JSON.
+struct PanePayload: Transferable {
+    var value: JSONValue
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(contentType: .json) { try JSONSerialization.data(withJSONObject: $0.value.foundation, options: [.fragmentsAllowed]) }
+            importing: { PanePayload(value: try JSONDecoder().decode(JSONValue.self, from: $0)) }
+    }
+}
+
+/// SwiftUI's `dropDestination(for:)` for a `draggable`'s payload: a drag over raises `isTargeted` with `targeted`; a drop raises `action` with
+/// `payload` and `x`, `y` in the view's points.
+struct PanePayloadDrop: ViewModifier {
+    let node: ViewNode
+    let tree: ViewTree
+    let index: Int
+
+    func body(content: Content) -> some View {
+        content.dropDestination(for: PanePayload.self) { items, location in
+            guard let item = items.first else { return false }
+            tree.raise(node, "modifiers.\(index).dropDestination.action", ["payload": item.value, "x": .number(location.x), "y": .number(location.y)])
+            return true
+        } isTargeted: { over in
+            tree.raise(node, "modifiers.\(index).dropDestination.isTargeted", ["targeted": .bool(over)])
+        }
     }
 }
 

@@ -43954,6 +43954,462 @@
                                         "fontWeight" : "semibold"
                                       }
                                     ],
+                                    "text" : "draggable"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "payload (a table; label names the Mac's drag chip), preview (a node, drawn on the iPhone); dropped on a dropDestination for = payload"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "align" : "center",
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "Drag me"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "modifiers" : [
+                                      {
+                                        "padding" : 10
+                                      },
+                                      {
+                                        "background" : "#ffffff1f"
+                                      },
+                                      {
+                                        "clipShape" : {
+                                          "cornerRadius" : 6
+                                        }
+                                      },
+                                      {
+                                        "draggable" : {
+                                          "payload" : {
+                                            "item" : 3,
+                                            "label" : "item 3"
+                                          }
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "draggable"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "payload (a table; label names the Mac's drag chip), preview (a node, drawn on the iPhone); dropped on a dropDestination for = payload"
+                              },
+                              {
+                                "align" : "center",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "text" : "Drag me"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "padding" : 10
+                                  },
+                                  {
+                                    "background" : "#ffffff1f"
+                                  },
+                                  {
+                                    "clipShape" : {
+                                      "cornerRadius" : 6
+                                    }
+                                  },
+                                  {
+                                    "draggable" : {
+                                      "payload" : {
+                                        "item" : 3,
+                                        "label" : "item 3"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : "dropDestination"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 150
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "for = payload: the action gets payload, x and y; isTargeted gets targeted"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 250
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "align" : "center",
+                                    "children" : [
+                                      {
+                                        "component" : "Text",
+                                        "text" : "Drop the dragged item here"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "maxWidth" : "infinity",
+                                          "minHeight" : 48
+                                        }
+                                      },
+                                      {
+                                        "background" : "#ffffff1f"
+                                      },
+                                      {
+                                        "clipShape" : {
+                                          "cornerRadius" : 6
+                                        }
+                                      },
+                                      {
+                                        "dropDestination" : {
+                                          "action" : {
+                                            "type" : "act"
+                                          },
+                                          "for" : "payload",
+                                          "isTargeted" : {
+                                            "type" : "act"
+                                          }
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "fontWeight" : "semibold"
+                                  }
+                                ],
+                                "text" : "dropDestination"
+                              },
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "for = payload: the action gets payload, x and y; isTargeted gets targeted"
+                              },
+                              {
+                                "align" : "center",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "text" : "Drop the dragged item here"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "maxWidth" : "infinity",
+                                      "minHeight" : 48
+                                    }
+                                  },
+                                  {
+                                    "background" : "#ffffff1f"
+                                  },
+                                  {
+                                    "clipShape" : {
+                                      "cornerRadius" : 6
+                                    }
+                                  },
+                                  {
+                                    "dropDestination" : {
+                                      "action" : {
+                                        "type" : "act"
+                                      },
+                                      "for" : "payload",
+                                      "isTargeted" : {
+                                        "type" : "act"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
                                     "text" : "dropDestination"
                                   }
                                 ],
