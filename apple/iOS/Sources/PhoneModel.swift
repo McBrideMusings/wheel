@@ -223,6 +223,11 @@ final class PhoneModel {
     /// The pane each unanswered listing is for, by request.
     private var artifactReqs: [UInt64: String] = [:]
     private var pluginReqs: [UInt64: String] = [:]
+    /// The bookmarks each browser pane's `wheel.toml` files gave it when its panel last asked.
+    private(set) var bookmarks: [String: [BookmarkInfo]] = [:]
+    private var bookmarkReqs: [UInt64: String] = [:]
+    /// Why each pane's last `bookmark_ls` was refused, for its panel to say.
+    private(set) var bookmarkFailures: [String: String] = [:]
     private var pickerAsked: [String: Date] = [:]
     private var pickerLater: Task<Void, Never>?
     /// Pane-menu ops sent and not yet answered, so only their refusals reach `menuError`.
@@ -1005,6 +1010,12 @@ final class PhoneModel {
                 pickers[pane, default: PickerListing()].plugins = list
                 Log.info("picker listing \(pane): \(list.count) plugins")
             }
+        case let .bookmarks(req, list):
+            if let req, let pane = bookmarkReqs.removeValue(forKey: req) {
+                bookmarks[pane] = list
+                bookmarkFailures[pane] = nil
+                Log.info("browser pane \(pane): \(list.count) bookmarks")
+            }
         case let .ok(req):
             for files in filesPanes.values { files.rootAnswered(req: req, error: nil) }
             if let task = taskStopAsks.removeValue(forKey: req) { Log.info("task stop \(task): taken") }
@@ -1041,6 +1052,11 @@ final class PhoneModel {
             case nil: break
             }
         case let .error(req, _, message):
+            if let req, let pane = bookmarkReqs.removeValue(forKey: req) {
+                bookmarks[pane] = []
+                bookmarkFailures[pane] = message
+                Log.info("browser pane \(pane): bookmarks refused: \(message)")
+            }
             if let req, presetReqs.remove(req) != nil {
                 presetRefusal = message
                 Log.info("preset refused: \(message)")
@@ -1213,6 +1229,14 @@ final class PhoneModel {
         guard let browser = browsers[pane] else { return }
         Log.info("browser pane \(pane) URL bar submitted: \(browser.urlText)")
         browse(pane, browser.urlText)
+    }
+
+    /// Ask for browser pane `pane`'s bookmarks: the files are read on every request.
+    func listBookmarks(forPane pane: String) {
+        guard let client, client.connection == .connected, serverOffer.has("bookmark_ls") else { return }
+        let req = client.req()
+        bookmarkReqs[req] = pane
+        client.send(.bookmarkLs(req: req, pane: pane))
     }
 
     /// The agents of the agent panes `chat`'s transcript carries cards for: their requests show above its composer.
@@ -2595,6 +2619,9 @@ final class PhoneModel {
     private func forgetListingRequests() {
         artifactReqs = [:]
         pluginReqs = [:]
+        bookmarkReqs = [:]
+        bookmarks = [:]
+        bookmarkFailures = [:]
         pickerAsked = [:]
         pickerLater?.cancel()
     }

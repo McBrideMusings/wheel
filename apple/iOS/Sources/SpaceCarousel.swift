@@ -37,7 +37,7 @@ struct SpaceCarousel: View {
             // out inside the safe area. A pinned pane's sheet ends the pages above it instead.
             let browser = shownBrowser(pages: pages)
             let bleed = browser != nil && model.activeSpace.flatMap { model.sheet(in: $0.id) } == nil
-            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, bottom: KeyboardWatch.homeInset)
+            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top)
             // A plugin page runs under the home indicator, so a bar its script pins to the foot (`safeAreaInset`) can fill that
             // strip; a pinned pane's sheet ends the pages above it, and with one showing the pages stop short of the indicator.
             let pluginFoot = !bleed && model.activeSpace.flatMap { model.sheet(in: $0.id) } == nil && panes.contains { model.pluginPanes[$0.id] != nil }
@@ -200,43 +200,20 @@ struct SpaceCarousel: View {
         return goHome
     }
 
-    /// A page: a browser fills it under its own toolbar; an agent chat draws its own header; any other pane gets the page
+    /// A page: a browser fills it under a header that hides on scroll; an agent chat draws its own header; any other pane gets the page
     /// header over it (a mirror's names what it shows).
     @ViewBuilder private func paneView(_ pane: (id: String, kind: PaneKind), _ frame: PageFrame) -> some View {
         if isBrowser(pane) {
-            BrowserPage(model: model, pane: model.mirror(pane.id)?.source ?? pane.id, top: frame.bleed ? frame.top : 0,
-                        lift: frame.browserLift,
-                        keyboardUp: keyboardUp) {
-                PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
-                    browserItems(model.mirror(pane.id)?.source ?? pane.id)
-                    Divider()
-                    Button("Panes", systemImage: "rectangle.on.rectangle", action: openPanes)
-                    Button("Overview", systemImage: "square.grid.2x2", action: openOverview)
-                    Button(openTray == pane.id && page == Pages.trayID ? "Back to Backgrounded" : "Back to Spaces",
-                           systemImage: "chevron.backward", action: back(from: pane.id))
-                    Divider()
-                } label: {
-                    BrowserMore()
-                }
+            let source = model.mirror(pane.id)?.source ?? pane.id
+            BrowserPage(model: model, pane: source, top: frame.bleed ? frame.top : 0, pageTyping: keyboardUp) {
+                pageHeader(pane, title: browserTitle(pane.id, source: source), panel: AnyView(BrowserPanel(model: model, pane: source)))
             }
         } else if case .agent = pane.kind, model.mirror(pane.id) == nil {
             kindView(pane)
                 .padding(.top, frame.keptTop)
         } else {
             VStack(spacing: 0) {
-                PageHeader(title: model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id,
-                           subtitle: model.pageSubtitle,
-                           kind: pane.kind,
-                           back: back(from: pane.id)) {
-                    StackPill(stack: stack(shown: pane)) {
-                        PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
-                            Button("Overview", systemImage: "square.grid.2x2", action: openOverview)
-                            Divider()
-                        } label: {
-                            HeaderPillIcon(symbol: "ellipsis")
-                        }
-                    }
-                }
+                pageHeader(pane, title: model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id)
                 kindView(pane)
             }
             .padding(.top, frame.keptTop)
@@ -255,16 +232,25 @@ struct SpaceCarousel: View {
         return model.browsers[model.mirror(id)?.source ?? id]
     }
 
-    @ViewBuilder private func browserItems(_ pane: String) -> some View {
-        Button("Forward", systemImage: BrowserButton.forward.symbol) { model.press(.forward, in: pane) }
-            .disabled(model.browsers[pane]?.enabled(.forward) != true)
-            .accessibilityIdentifier(BrowserButton.forward.accessibilityID)
-        Button("Reload", systemImage: BrowserButton.reload.symbol) { model.press(.reload, in: pane) }
-            .accessibilityIdentifier(BrowserButton.reload.accessibilityID)
-        if let url = model.browsers[pane].flatMap({ URL(string: $0.address) }), url.scheme?.hasPrefix("http") == true {
-            Button("Open in Default Browser", systemImage: "safari") { UIApplication.shared.open(url) }
-                .accessibilityIdentifier("browser-open-external")
+    /// The standard header of `pane`'s page. A kind with more to show gives it as `panel`, which a tap on the name opens.
+    private func pageHeader(_ pane: (id: String, kind: PaneKind), title: String, panel: AnyView? = nil) -> some View {
+        PageHeader(title: title, subtitle: model.pageSubtitle, kind: pane.kind, panel: panel, back: back(from: pane.id)) {
+            StackPill(stack: stack(shown: pane)) {
+                PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
+                    Button("Overview", systemImage: "square.grid.2x2", action: openOverview)
+                    Divider()
+                } label: {
+                    HeaderPillIcon(symbol: "ellipsis")
+                }
+            }
         }
+    }
+
+    /// A browser pane's name: a mirror's title or the one it was given, else the site the phone's browser is on.
+    private func browserTitle(_ pane: String, source: String) -> String {
+        if let name = model.mirror(pane)?.title ?? model.activeSpace?.paneNames[pane] { return name }
+        let site = model.browsers[source]?.site ?? ""
+        return site.isEmpty ? "Browser" : site
     }
 
     private func openOverview() {
@@ -335,13 +321,10 @@ struct SpaceCarousel: View {
         } else if case .empty = pane.kind {
             PanePickerView(model: model, pane: pane.id, shown: page && keysPane == pane.id).id(pane.id)
         } else if case .browser = pane.kind {
-            // Only the pin sheet draws a browser through here, and its header holds the pane's menu.
+            // Only the pin sheet draws a browser through here, and its header holds the pane's menu and panel.
             // A mirror draws its source's browser: wheeld knows only the source as a browser pane.
             let source = model.mirror(pane.id)?.source ?? pane.id
-            BrowserPage(model: model, pane: source, top: 0, lift: Racks.Browser.gap, keyboardUp: keyboardUp) {
-                Menu { browserItems(source) } label: { BrowserMore() }
-                    .accessibilityLabel("Browser menu")
-            }
+            BrowserPage(model: model, pane: source, top: 0, pageTyping: false) { EmptyView() }
         } else {
             PanePlaceholder(id: pane.id, kind: pane.kind)
         }
@@ -598,14 +581,17 @@ struct SpaceCarousel: View {
     }
 }
 
-/// The one header a page that is neither an agent chat nor a browser draws, laid out as the chat's (HANDOFF.md §4.2): a round back button,
-/// the pane's icon with its name over a second line, both left-aligned plain text with no tap action, and the pill it is given.
+/// The one header a page that is not an agent chat draws, laid out as the chat's (HANDOFF.md §4.2): a round back button,
+/// the pane's icon with its name over a second line, both left-aligned plain text, and the pill it is given.
 struct PageHeader<Menu: View>: View {
     let title: String
     let subtitle: String
     var kind: PaneKind?
+    /// What a tap on the name opens, for a pane with more to show than the header holds. A panel closes itself with `dismiss`.
+    var panel: AnyView?
     let back: (() -> Void)?
     @ViewBuilder var menu: () -> Menu
+    @State private var panelShown = false
 
     var body: some View {
         HStack(spacing: Racks.Space.gapSmall) {
@@ -633,6 +619,12 @@ struct PageHeader<Menu: View>: View {
             .padding(.leading, Racks.Space.gapSmall)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("page title")
+            .contentShape(Rectangle())
+            .onTapGesture { if panel != nil { panelShown = true } }
+            .accessibilityAddTraits(panel == nil ? [] : .isButton)
+            .popover(isPresented: $panelShown) {
+                panel.presentationCompactAdaptation(.popover).presentationBackground(Racks.Tone.bgPane.color)
+            }
             menu()
         }
         .padding(.horizontal, Racks.Chat.headerSide)
@@ -653,7 +645,7 @@ struct PageMore: View {
 
 extension PageHeader where Menu == EmptyView {
     init(title: String, subtitle: String, back: @escaping () -> Void) {
-        self.init(title: title, subtitle: subtitle, kind: nil, back: back) { EmptyView() }
+        self.init(title: title, subtitle: subtitle, kind: nil, panel: nil, back: back) { EmptyView() }
     }
 }
 
@@ -989,7 +981,7 @@ enum SwipeArea {
     static let tint = Color.primary.opacity(0.08)
 }
 
-/// Keeps `up` true while an on-screen keyboard covers part of the screen, for the browser toolbar to give way.
+/// Keeps `up` true while a web page field's keyboard covers part of the screen: the browser's header steps aside for it.
 private struct KeyboardWatch: ViewModifier {
     @Binding var up: Bool
 
@@ -999,18 +991,12 @@ private struct KeyboardWatch: ViewModifier {
                 let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
                 let responder = FirstResponder.find()
                 Log.info("keyboard up, top \(Int(frame.minY.rounded())), for \(responder.map { String(describing: type(of: $0)) } ?? "none")")
-                // Only a text field's keyboard counts: an opening menu takes first responder and posts this notice too. A hardware keyboard reports a frame below the screen.
-                // A field on a web page answers as its `WKWebView`, which takes no key input itself.
-                up = (responder is UIKeyInput || responder is WKWebView) && Self.coversScreen(frame)
+                // A field on a web page answers as its `WKWebView`; the app's own fields, the browser panel's among them, do not count.
+                // A hardware keyboard reports a frame below the screen.
+                up = responder is WKWebView && Self.coversScreen(frame)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in up = false }
-            .onChange(of: up) { _, up in Log.info("keyboard \(up ? "up over a text field" : "down")") }
-    }
-
-    /// The home indicator's inset. The window's, because a view's safe area also holds the keyboard's height.
-    static var homeInset: CGFloat {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.safeAreaInsets.bottom ?? 0
+            .onChange(of: up) { _, up in Log.info("keyboard \(up ? "up over a page field" : "down")") }
     }
 
     /// The screen's size in points; zero before a scene connects.
@@ -1042,25 +1028,10 @@ extension UIResponder {
     @MainActor @objc fileprivate func wheelReportFirstResponder() { FirstResponder.report(self) }
 }
 
-/// While the pages run edge to edge (`bleed`), what a page that is not a browser keeps clear of as it slides past.
+/// While the pages run edge to edge (`bleed`), what each page keeps clear of as it slides past.
 private struct PageFrame {
     let bleed: Bool
     let top: CGFloat
-    let bottom: CGFloat
 
-    /// The browser toolbar rides on the home indicator's edge when the page fills the screen.
-    var browserLift: CGFloat { bleed ? max(bottom, Racks.Browser.gap) : Racks.Browser.gap }
     var keptTop: CGFloat { bleed ? top : 0 }
-}
-
-/// The browser toolbar's round ⋯.
-private struct BrowserMore: View {
-    var body: some View {
-        Image(systemName: "ellipsis").font(.system(size: Racks.Browser.icon, weight: .semibold))
-            .foregroundStyle(Racks.Tone.textPrimary.color)
-            .frame(width: Racks.Browser.bar, height: Racks.Browser.bar)
-            .contentShape(Circle())
-            .floating(Circle())
-            .accessibilityIdentifier("browser-more")
-    }
 }

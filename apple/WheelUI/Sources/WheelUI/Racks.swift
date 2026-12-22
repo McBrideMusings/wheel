@@ -183,22 +183,21 @@ public enum Racks {
 
     /// The phone's browser toolbar, floating over the page.
     public enum Browser {
-        public static let bar: CGFloat = 48
-        public static let button: CGFloat = 40
+        /// The width of the panel a tap on the pane's name opens.
+        public static let panel: CGFloat = 300
         public static let gap: CGFloat = 8
         public static let side: CGFloat = 12
         public static let icon: CGFloat = 18
         public static let address: CGFloat = 15
-        /// The small address label the bars shrink to, and how far it sits from the bottom.
+        /// The small address label the header shrinks to.
         public static let label: CGFloat = 30
-        public static let labelBottom: CGFloat = 18
         public static let labelText: CGFloat = 13
         /// The dark fade under the status bar, past the bar itself.
         public static let fade: CGFloat = 24
         public static let fadeOpacity = 0.55
     }
 
-    /// The floating shadow the browser toolbar draws.
+    /// The floating shadow the browser's address label draws.
     public enum Pill {
         public static let shadowRadius: CGFloat = 12
         public static let shadowY: CGFloat = 8

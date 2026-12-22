@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Phone browser drags (wheel-zpa4.2.10.21): on a browser pane, left and right drags reach the page
-# and never change pane or go back; the toolbar and an agent page still change pane; a swipe on the
-# toolbar and a scroll of a tall page tuck it. Driven with
+# and never change pane or go back; the header and an agent page still change pane; a swipe up on the
+# header and a scroll of a tall page tuck it; a tap on the pane's name opens the panel, whose bookmark
+# opens its page. Driven with
 # real drags by WheelPhoneUITests/BrowserDragUITests against this script's own wheeld. At each step
 # the test writes `$SYNC/step-<name>`; this script checks wheeld, the page and phone.log, then
 # acknowledges.
@@ -15,6 +16,7 @@ PORT="$(pick_port)"; RPORT="$(PORT=$((PORT + 1)); while ! port_free "$PORT"; do 
 SPORT="$(PORT=$((RPORT + 1)); while ! port_free "$PORT"; do PORT=$((PORT + 1)); done; echo "$PORT")"
 use_fake_agent
 printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
+printf '[[bookmarks]]\ntitle = "Tall"\nurl = "http://localhost:%s/tall.html"\n' "$SPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 
 # A page that records how far a finger travels left and right, on the Mac's loopback.
@@ -76,8 +78,8 @@ if step dragged-from-edge; then
   ack dragged-from-edge
 fi
 if step top-bar; then
-  expect_phone "a drag along the toolbar moved the phone to $P2" "$P2"
-  check "phone.log has the toolbar drag's page change" plog "page $P2: keyboard"
+  expect_phone "a drag along the header moved the phone to $P2" "$P2"
+  check "phone.log has the header drag's page change" plog "page $P2: keyboard"
   ack top-bar
 fi
 if step agent-swipe; then
@@ -86,13 +88,17 @@ if step agent-swipe; then
 fi
 if step tucked; then
   check "phone.log has the swipe's tuck" plog "browser pane $P1 bars collapsed by swipe"
-  check "the swipe started on Home and pressed nothing: the page is still /two.html" sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane where '$P1' --on phone 2>&1 | grep -q 'two.html'"
+  check "the swipe started on the name and opened nothing: the page is still /two.html" sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane where '$P1' --on phone 2>&1 | grep -q 'two.html'"
   ack tucked
 fi
-if step tall; then
+if step panel; then
   check "phone.log has the label's tap" plog "browser pane $P1 bars shown by tap"
-  w pane page "$P1" "http://localhost:$SPORT/tall.html" --on phone >/dev/null
-  check "the phone is on the tall page" poll 20 sh -c "[ \"\$('$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane dom '$P1' h1 --on phone 2>&1)\" = '<h1>Tall</h1>' ]"
+  check "the panel got the pane's one bookmark" poll 20 plog "browser pane $P1: 1 bookmarks"
+  ack panel
+fi
+if step tall; then
+  check "phone.log has the bookmark's tap" plog "browser pane $P1 bookmark 0 opened"
+  check "the bookmark took the phone to the tall page" poll 20 sh -c "[ \"\$('$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane dom '$P1' h1 --on phone 2>&1)\" = '<h1>Tall</h1>' ]"
   sleep 1
   ack tall
 fi
@@ -103,5 +109,9 @@ fi
 if step scrolled-up; then
   check "phone.log has the scroll up's return" plog "browser pane $P1 bars shown by scroll"
   ack scrolled-up
+fi
+if step pinned; then
+  check "pinning the browser pane left the app running and the sheet up" plog "pin sheet: .*showing $P1"
+  ack pinned
 fi
 ios_ui_finish browser-drag

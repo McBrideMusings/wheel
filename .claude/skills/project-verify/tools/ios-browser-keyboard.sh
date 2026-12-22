@@ -49,15 +49,16 @@ if step keyboard; then
   echo "keyboard up, innerHeight visualViewport.height offsetTop scrollY: $now"
   cat "$SHOTS/keyboard-frames.txt"
   plog "keyboard up, top"
-  check "the web field's keyboard was seen up over a text field" poll 10 plog "keyboard up over a text field"
+  check "the web field's keyboard was seen up over a text field" poll 10 plog "keyboard up over a page field"
   grep "keyboard up, top" "$PLOG"
   top="$(grep -o 'keyboard up, top [0-9]*' "$PLOG" | tail -1 | awk '{print $4}')"
   webtop="$(awk '/^web/{print $2}' "$SHOTS/keyboard-frames.txt")"
-  # The page's viewport starts under the status bar, which the app's debug route reports as covered.
+  # The page's viewport starts under the status bar, which the app's debug route reports as covered. The page's offset
+  # does not count as room taken: WebKit pushing the viewport down is the band this looks for.
   printf '%s state' "$P1" >"$(dirname "$PLOG")/toolbar-press"
   poll 10 plog "toolbar $P1: back="
   bar="$(grep "toolbar $P1: back=" "$PLOG" | tail -1 | sed -E 's/.*covered=([0-9]+),.*/\1/')"
-  band="$(echo "$now" | awk -v top="$top" -v webtop="$webtop" -v bar="$bar" '{printf "%d", top - webtop - bar - $2 - $3}')"
+  band="$(echo "$now" | awk -v top="$top" -v webtop="$webtop" -v bar="$bar" '{printf "%d", top - webtop - bar - $2}')"
   check "the page reaches the keyboard: band of $band pt (at most 2)" test "$band" -le 2 -a "$band" -ge -2
   peval 'document.activeElement.blur()' >/dev/null
   check "closing the keyboard was seen down" poll 10 plog "keyboard down"
