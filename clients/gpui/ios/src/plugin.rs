@@ -151,7 +151,7 @@ impl Phone {
                 let answer = cx.background_spawn(async move { endpoint.fetch(&ask) }).await;
                 let _ = this.update(cx, |this, cx| {
                     if this.images.connection == connection {
-                        this.on_image(key, answer);
+                        this.on_image(key, answer, cx);
                         cx.notify();
                     }
                 });
@@ -160,7 +160,7 @@ impl Phone {
         }
     }
 
-    fn on_image(&mut self, key: (String, String), answer: Result<wheel_proto::fetch::Reply, String>) {
+    fn on_image(&mut self, key: (String, String), answer: Result<wheel_proto::fetch::Reply, String>, cx: &mut Context<Self>) {
         self.images.fetching.remove(&key);
         if matches!(&answer, Ok(reply) if reply.status == 304) {
             return;
@@ -169,7 +169,8 @@ impl Phone {
         if let Load::Failed { error, .. } = &load {
             log::error!("wheel-ios: page image {}: {error}", key.1);
         }
-        self.images.loads.borrow_mut().insert(key, load);
+        let replaced = self.images.put(key, load);
+        images::release(replaced, cx);
         self.plugins.mark_all();
     }
 }

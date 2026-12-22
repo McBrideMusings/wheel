@@ -632,7 +632,7 @@ impl<C: PluginClient> Draw<'_, C> {
         let control = |label: &'static str, tag: &str, act: CanvasAct| {
             let (state, scene) = (state.clone(), scene.clone());
             div().id(el_id(self.pane, &n.id, tag)).occlude().relative().child(recorded(self.pane, &format!("{}#{tag}", n.id), self.controls)).px(px(8.)).h(px(24.)).flex().items_center().text_size(px(12.)).text_color(rgba(FG))
-                .bg(rgba(GROUP)).rounded(px(6.)).border_1().border_color(rgba(LINE)).child(label)
+                .bg(rgba(GROUP)).rounded(px(6.)).border_1().border_color(rgba(LINE)).child(self.button_words(n, tag, label))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     act(&mut state.borrow_mut(), &scene);
                     cx.notify();

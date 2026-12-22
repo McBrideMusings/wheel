@@ -523,7 +523,10 @@ local function modifiers_class(state, data)
         mrow("tracking, textCase", "points; uppercase or lowercase", mod("heading", { tracking = 2 }, { textCase = "uppercase" }, { font = "caption" })),
         mrow("lineLimit", "a number", mod("A long line of text that is cut off where it stops fitting", { lineLimit = 1 })),
         mrow("multilineTextAlignment", "leading, center, trailing", mod("Right-aligned across a wide frame", { multilineTextAlignment = "trailing" }, { frame = { maxWidth = "infinity", alignment = "trailing" } })),
-        mrow("textSelection", "true", mod("Select this text", { textSelection = true })),
+        mrow("textSelection", "on everywhere; false keeps a view's text from being selected", col({
+            txt("Drag over this text and press ⌘C"),
+            mod("This text cannot be selected", { textSelection = false }),
+        }, { align = "start" })),
         mrow("foregroundStyle", "primary, secondary, tertiary, red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray, black, white, tint", row(colours, { justify = "start" })),
         mrow("background", "a colour name, or separator, windowBackground, controlBackground, textBackground, or a CSS colour", mod("controlBackground", { padding = 8 }, { background = "controlBackground" })),
         mrow("overlay lineWidth", "overlay = {stroke, cornerRadius?, lineWidth?}: the stroke is lineWidth points wide (1 when absent)", mod("lineWidth 3", { padding = 8 }, { overlay = { stroke = "blue", cornerRadius = 8, lineWidth = 3 } })),

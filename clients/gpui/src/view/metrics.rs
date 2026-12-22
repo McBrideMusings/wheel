@@ -73,6 +73,9 @@ impl Stages {
 /// The frames drawn since the last summary line.
 #[derive(Default)]
 struct Minute {
+    causes: HashMap<(&'static str, u32), u32>,
+    /// The picture frames on the GPU at the last draw, and their bytes.
+    pictures: (usize, u64),
     since: Option<Instant>,
     frames: Vec<f64>,
     /// Each pane's label, summed ms and the frames it drew in.
@@ -211,6 +214,18 @@ impl Metrics {
         lines
     }
 
+    /// Draws each place in the code asked for (`Window::take_draw_causes`), for the next summary.
+    pub fn asked(&mut self, causes: impl IntoIterator<Item = (&'static std::panic::Location<'static>, u32)>) {
+        for (at, n) in causes {
+            *self.minute.causes.entry((at.file(), at.line())).or_default() += n;
+        }
+    }
+
+    /// What the window holds on the GPU in pictures (`Window::image_memory`), for the next summary.
+    pub fn holds(&mut self, pictures: (usize, u64)) {
+        self.minute.pictures = pictures;
+    }
+
     /// What was drawn since the last summary, or nothing when no frame was.
     pub fn summary(&mut self) -> Option<String> {
         let minute = std::mem::take(&mut self.minute);
@@ -220,7 +235,7 @@ impl Metrics {
         let at = |p: f64| frames[((frames.len() as f64 * p) as usize).min(frames.len() - 1)];
         let slowest = minute.panes.iter().max_by(|a, b| (a.1.1 / f64::from(a.1.2)).total_cmp(&(b.1.1 / f64::from(b.1.2))));
         let slowest = slowest.map_or_else(String::new, |(pane, (label, ms, n))| format!("; slowest pane {} {:.0} ms a frame over {n} frames", named(pane, label), ms / f64::from(*n)));
-        Some(format!("frames: {} in {span:.0} s, typical {:.0} ms, 95th {:.0} ms, worst {:.0} ms, {} over {SLOW_FRAME_MS:.0} ms{slowest}", frames.len(), at(0.5), at(0.95), at(1.), frames.iter().filter(|m| **m > SLOW_FRAME_MS).count()))
+        Some(format!("frames: {} in {span:.0} s, typical {:.0} ms, 95th {:.0} ms, worst {:.0} ms, {} over {SLOW_FRAME_MS:.0} ms{slowest}", frames.len(), at(0.5), at(0.95), at(1.), frames.iter().filter(|m| **m > SLOW_FRAME_MS).count()) + &asked_by(&minute.causes) + &format!("; {} pictures, {} MB on the GPU", minute.pictures.0, minute.pictures.1 >> 20))
     }
 
     /// The report: `bodies` and `resizes` are the window's counts now, read while recording.
@@ -263,6 +278,18 @@ impl Metrics {
             "term_resizes_by_pane": by_pane,
         })
     }
+}
+
+/// The six places that asked for the most draws, each `file:line count`.
+fn asked_by(causes: &HashMap<(&str, u32), u32>) -> String {
+    let mut top: Vec<_> = causes.iter().collect();
+    top.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    let top: Vec<_> = top.iter().take(6).map(|((file, line), n)| {
+        // The last two parts of the path: a build's absolute paths say where it was built, which nobody reading this needs.
+        let start = file.rmatch_indices('/').nth(1).map_or(0, |(i, _)| i + 1);
+        format!("{}:{line} {n}", &file[start..])
+    }).collect();
+    if top.is_empty() { String::new() } else { format!("; drawn for {}", top.join(", ")) }
 }
 
 #[cfg(test)]
@@ -353,5 +380,11 @@ mod tests {
         let line = m.summary().unwrap();
         assert!(line.starts_with("frames: 2 in ") && line.contains("1 over 20 ms; slowest pane p9 audio-player/player 180 ms a frame over 1 frames"), "{line}");
         assert_eq!(m.summary(), None);
+        let here = std::panic::Location::caller();
+        m.painted(Instant::now(), 0., 0., "", Some("s1"), &[]);
+        m.asked([(here, 3)]);
+        m.holds((2, 3 << 20));
+        let line = m.summary().unwrap();
+        assert!(line.ends_with(&format!("; drawn for view/metrics.rs:{} 3; 2 pictures, 3 MB on the GPU", here.line())), "{line}");
     }
 }

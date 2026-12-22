@@ -90,6 +90,13 @@ pub fn source(image: Arc<gpui::Image>) -> gpui::ImageSource {
 
 pub enum Frames {}
 
+/// Drop the decoded frames of a picture no longer kept: GPUI caches an asset until it is told to.
+pub fn release(image: Option<Arc<gpui::Image>>, cx: &mut gpui::App) {
+    if let Some(image) = image {
+        cx.remove_asset::<Frames>(&image);
+    }
+}
+
 impl gpui::Asset for Frames {
     type Source = Arc<gpui::Image>;
     type Output = Result<Arc<gpui::RenderImage>, gpui::ImageCacheError>;
@@ -134,6 +141,15 @@ pub fn fitted(width: u32, height: u32) -> (f32, f32) {
 }
 
 impl ImageState {
+    /// Store the answer for `key`. Returns the picture it replaces, for [`release`].
+    #[must_use]
+    pub fn put(&mut self, key: (String, String), load: Load) -> Option<Arc<gpui::Image>> {
+        match self.loads.get_mut().insert(key, load) {
+            Some(Load::Loaded { image, .. }) => Some(image),
+            _ => None,
+        }
+    }
+
     /// What the image `src` in reply `row` of `agent`, read against `dir`, shows now; a file not
     /// asked about yet is queued for wheeld.
     pub fn shown(&self, agent: &str, row: usize, dir: &str, path: &str) -> Load {
@@ -334,6 +350,14 @@ mod tests {
         assert!(!same(&loaded(b"x"), &loaded(b"y")));
         assert!(same(&failed("No image"), &failed("No image")));
         assert!(!same(&failed("No image"), &loaded(b"x")));
+    }
+
+    #[test]
+    fn a_new_answer_hands_back_the_picture_it_replaces() {
+        let key = || (String::new(), "a".to_owned());
+        let mut images = ImageState::default();
+        assert!(images.put(key(), loaded(b"a")).is_none());
+        assert_eq!(images.put(key(), loaded(b"a2")).unwrap().bytes, b"a");
     }
 
     #[gpui::test]

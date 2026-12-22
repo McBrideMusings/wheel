@@ -212,8 +212,8 @@ impl<C: PluginClient> Draw<'_, C> {
         n.embedded.get(key).and_then(|r| self.tree.node(&r.id))
     }
 
-    fn label(text: impl Into<gpui::SharedString>) -> gpui::Div {
-        div().whitespace_nowrap().child(text.into())
+    fn label(&self, n: &ViewNode, part: &str, text: impl Into<gpui::SharedString>) -> gpui::Div {
+        self.words(n, part, text).whitespace_nowrap()
     }
 
     /// A component outside `draw.rs`'s basic set, or None for a name nothing draws.
@@ -234,7 +234,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 let mut s = greedy(div().flex().flex_col().gap(px(6.)), outer);
                 let header = match self.embedded(n, "header") {
                     Some(h) => Some(self.node(h, col(inner), cx)),
-                    None => n.string("title").filter(|t| !t.is_empty()).map(|t| div().font_weight(FontWeight::SEMIBOLD).child(t.to_owned()).into_any_element()),
+                    None => n.string("title").filter(|t| !t.is_empty()).map(|t| div().font_weight(FontWeight::SEMIBOLD).child(self.words(n, "title", t.to_owned())).into_any_element()),
                 };
                 s = s.children(header);
                 let mut body = div().flex().flex_col().gap(px(6.));
@@ -251,9 +251,9 @@ impl<C: PluginClient> Draw<'_, C> {
                 s.into_any_element()
             }
             "LabeledContent" => {
-                let mut r = greedy(div().flex().flex_row().items_center().gap(px(8.)), outer).child(Self::label(n.string("title").unwrap_or("").to_owned())).child(div().flex_1());
+                let mut r = greedy(div().flex().flex_row().items_center().gap(px(8.)), outer).child(self.label(n, "title", n.string("title").unwrap_or("").to_owned())).child(div().flex_1());
                 r = match n.props.get("value") {
-                    Some(v) if v.is_string() => r.child(div().text_color(rgba(SECONDARY)).child(json_text(v))),
+                    Some(v) if v.is_string() => r.child(div().text_color(rgba(SECONDARY)).child(self.words(n, "value", json_text(v)))),
                     _ => r.children(self.kids(n.parts()).into_iter().map(|k| self.node(k, row(inner), cx))),
                 };
                 r.into_any_element()
@@ -337,7 +337,7 @@ impl<C: PluginClient> Draw<'_, C> {
                         cx.notify();
                     }));
                 }
-                div().flex().flex_row().items_center().gap(px(8.)).child(Self::label(n.string("title").unwrap_or("").to_owned())).child(well).into_any_element()
+                div().flex().flex_row().items_center().gap(px(8.)).child(self.label(n, "title", n.string("title").unwrap_or("").to_owned())).child(well).into_any_element()
             }
             "DateTimeInput" => self.date_input(n, inner, cx),
             "Tabs" => self.tabs(n, inner, outer, cx),
@@ -385,7 +385,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 let name = match n.component.as_str() { "Unsupported" => n.string("name").unwrap_or("?").to_owned(), other => other.to_owned() };
                 div().flex().flex_row().items_center().gap(px(4.)).p(px(6.)).rounded(px(6.)).border_1().border_dashed().border_color(rgba(0xffffff46)).text_size(px(12.)).text_color(rgba(SECONDARY))
                     .children(self.symbol("questionmark.square.dashed", 12., SECONDARY >> 8))
-                    .child(format!("Unsupported component: {name}"))
+                    .child(self.words(n, "unsupported", format!("Unsupported component: {name}")))
                     .into_any_element()
             }
             _ => return None,
@@ -396,7 +396,7 @@ impl<C: PluginClient> Draw<'_, C> {
     #[allow(clippy::type_complexity)]
     fn push_button(&self, n: &ViewNode, symbol: &str, title: String, inner: Env, on: Option<Box<dyn Fn(&mut C, &mut Context<C>)>>, cx: &mut Context<C>) -> gpui::AnyElement {
         let b = div().id(el_id(self.pane, &n.id, "push")).flex().flex_row().items_center().gap(px(4.)).px(px(8.)).py(px(3.)).rounded(px(5.)).bg(rgba(CONTROL_BG))
-            .children(self.symbol(symbol, 12., inner.color >> 8)).child(Self::label(title));
+            .children(self.symbol(symbol, 12., inner.color >> 8)).child(self.label(n, "push", title));
         let pane = self.pane.to_owned();
         match on {
             Some(on) if !inner.disabled => b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
@@ -439,7 +439,7 @@ impl<C: PluginClient> Draw<'_, C> {
         for (ci, c) in cols.iter().enumerate() {
             let key = c.get("key").and_then(Json::as_str).unwrap_or("").to_owned();
             let label = c.get("label").and_then(Json::as_str).unwrap_or("").to_owned();
-            let mut h = column_sized(div(), c).id(el_id(self.pane, &n.id, &format!("head{ci}"))).relative().flex().flex_row().items_center().gap(px(4.)).px(px(CELL_PAD)).overflow_hidden().child(Self::label(label)).child(recorded(self.pane, &format!("{}#col:{key}", n.id), self.controls));
+            let mut h = column_sized(div(), c).id(el_id(self.pane, &n.id, &format!("head{ci}"))).relative().flex().flex_row().items_center().gap(px(4.)).px(px(CELL_PAD)).overflow_hidden().child(self.words_as(n, &format!("head{ci}"), label.into(), vec![], false, |t| t.into_any_element()).whitespace_nowrap()).child(recorded(self.pane, &format!("{}#col:{key}", n.id), self.controls));
             let arrow = sort.as_ref().filter(|(k, _)| sortable && *k == key).map(|(_, asc)| if *asc { "chevron.up" } else { "chevron.down" });
             h = h.children(arrow.and_then(|a| self.symbol(a, 9., SECONDARY >> 8)));
             if sortable && c.get("sortable").and_then(Json::as_bool) == Some(true) {
@@ -462,7 +462,7 @@ impl<C: PluginClient> Draw<'_, C> {
             this.plugin_table_click(&pane, &id, "", 1, false, false, cx);
             cx.notify();
         }));
-        let empty = (count == 0).then(|| div().absolute().inset_0().flex().items_center().justify_center().text_color(rgba(SECONDARY)).child(n.string("empty").unwrap_or("Nothing matches the search and filters.").to_owned()));
+        let empty = (count == 0).then(|| div().absolute().inset_0().flex().items_center().justify_center().text_color(rgba(SECONDARY)).child(self.words(n, "empty", n.string("empty").unwrap_or("Nothing matches the search and filters.").to_owned())));
         greedy(div().relative().flex().flex_col().flex_1().min_h(px(120.)), outer).child(header).child(rows).children(empty).child(recorded(self.pane, &format!("{}#rows", n.id), self.controls)).into_any_element()
     }
 
@@ -523,7 +523,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 Line::Title(title) => {
                     for c in &cols {
                         let key = c.get("key").and_then(Json::as_str).unwrap_or("");
-                        r = r.child(column_sized(div().px(px(CELL_PAD)).overflow_hidden(), c).font_weight(FontWeight::SEMIBOLD).when(key == first, |d| d.child(Self::label(title.clone()))));
+                        r = r.child(column_sized(div().px(px(CELL_PAD)).overflow_hidden(), c).font_weight(FontWeight::SEMIBOLD).when(key == first, |d| d.child(self.label(n, &format!("line{ix}"), title.clone()))));
                     }
                 }
                 Line::Row(row_id) => {
@@ -585,7 +585,7 @@ impl<C: PluginClient> Draw<'_, C> {
         }
         let cell = found.map(|(_, c)| c.clone()).unwrap_or_default();
         let text = cell.get("text").map(json_text).unwrap_or_default();
-        let mut t = div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(rgba(tone(&cell, row.bool("dim") == Some(true)))).child(text);
+        let mut t = div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(rgba(tone(&cell, row.bool("dim") == Some(true)))).child(self.words(row, key, text));
         // A cell's `size`, `weight` and `mono` set its font; what it leaves out comes from the Table's.
         if let Some(size) = cell.get("size").and_then(Json::as_f64) {
             t = t.text_size(px(size as f32));
@@ -676,7 +676,7 @@ impl<C: PluginClient> Draw<'_, C> {
         let on = n.value().and_then(Json::as_bool).unwrap_or(false);
         let mut boxed = div().size(px(14.)).rounded(px(3.)).flex().items_center().justify_center();
         boxed = if on { boxed.bg(rgb(ACCENT)).children(self.symbol("checkmark", 9., 0xffffff)) } else { boxed.bg(rgba(CONTROL_BG)).border_1().border_color(rgba(0xffffff40)) };
-        let c = div().id(el_id(self.pane, &n.id, "check")).flex().flex_row().items_center().gap(px(6.)).child(boxed).child(Self::label(n.string("label").unwrap_or("").to_owned()));
+        let c = div().id(el_id(self.pane, &n.id, "check")).flex().flex_row().items_center().gap(px(6.)).child(boxed).child(self.label(n, "label", n.string("label").unwrap_or("").to_owned()));
         if inner.disabled {
             return c.opacity(0.4).into_any_element();
         }
@@ -705,7 +705,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 }))
         };
         let arrows = div().flex().flex_col().rounded(px(4.)).bg(rgba(CONTROL_BG)).child(half(1., "chevron.up", cx)).child(half(-1., "chevron.down", cx));
-        div().flex().flex_row().items_center().gap(px(6.)).child(Self::label(n.string("title").unwrap_or("").to_owned())).child(arrows).into_any_element()
+        div().flex().flex_row().items_center().gap(px(6.)).child(self.label(n, "title", n.string("title").unwrap_or("").to_owned())).child(arrows).into_any_element()
     }
 
     fn slider(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
@@ -757,7 +757,7 @@ impl<C: PluginClient> Draw<'_, C> {
             }));
         let label = n.string("label").unwrap_or("");
         let row = greedy(div().flex().flex_row().items_center().gap(px(8.)), outer);
-        let row = if label.is_empty() { row } else { row.child(Self::label(label.to_owned())) };
+        let row = if label.is_empty() { row } else { row.child(self.label(n, "label", label.to_owned())) };
         row.child(area).into_any_element()
     }
 
@@ -860,7 +860,7 @@ impl<C: PluginClient> Draw<'_, C> {
         let body: gpui::AnyElement = if inner.in_form && multiple {
             let mut c = greedy(div().flex().flex_col(), outer);
             for (i, (l, v)) in shown.iter().enumerate() {
-                let row = div().id(el_id(self.pane, &n.id, &format!("opt{i}"))).flex().flex_row().items_center().py(px(3.)).child(Self::label(l.clone())).child(div().flex_1())
+                let row = div().id(el_id(self.pane, &n.id, &format!("opt{i}"))).flex().flex_row().items_center().py(px(3.)).child(self.label(n, &format!("opt{i}"), l.clone())).child(div().flex_1())
                     .children(value.contains(v).then(|| self.symbol("checkmark", 11., ACCENT)).flatten());
                 c = c.child(set(v.clone(), toggled(v), row, cx));
             }
@@ -869,7 +869,7 @@ impl<C: PluginClient> Draw<'_, C> {
             let mut r = div().flex().flex_row().flex_wrap().gap(px(6.));
             for (i, (l, v)) in shown.iter().enumerate() {
                 let on = value.contains(v);
-                let chip = div().id(el_id(self.pane, &n.id, &format!("opt{i}"))).px(px(8.)).py(px(3.)).rounded(px(5.)).when(on, |d| d.bg(rgb(ACCENT)).text_color(rgb(0xffffff))).when(!on, |d| d.bg(rgba(CONTROL_BG))).child(Self::label(l.clone()));
+                let chip = div().id(el_id(self.pane, &n.id, &format!("opt{i}"))).px(px(8.)).py(px(3.)).rounded(px(5.)).when(on, |d| d.bg(rgb(ACCENT)).text_color(rgb(0xffffff))).when(!on, |d| d.bg(rgba(CONTROL_BG))).child(self.label(n, &format!("opt{i}"), l.clone()));
                 r = r.child(set(v.clone(), toggled(v), chip, cx));
             }
             r.into_any_element()
@@ -879,7 +879,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 let on = value.contains(v);
                 let mut boxed = div().size(px(14.)).rounded(px(3.)).flex().items_center().justify_center();
                 boxed = if on { boxed.bg(rgb(ACCENT)).children(self.symbol("checkmark", 9., 0xffffff)) } else { boxed.bg(rgba(CONTROL_BG)).border_1().border_color(rgba(0xffffff40)) };
-                let row = div().id(el_id(self.pane, &n.id, &format!("opt{i}"))).flex().flex_row().items_center().gap(px(6.)).child(boxed).child(Self::label(l.clone()));
+                let row = div().id(el_id(self.pane, &n.id, &format!("opt{i}"))).flex().flex_row().items_center().gap(px(6.)).child(boxed).child(self.label(n, &format!("opt{i}"), l.clone()));
                 c = c.child(set(v.clone(), toggled(v), row, cx));
             }
             c.into_any_element()
@@ -887,7 +887,7 @@ impl<C: PluginClient> Draw<'_, C> {
             let mut seg = div().flex().flex_row().p(px(2.)).rounded(px(6.)).bg(rgba(0xffffff14));
             for (i, (l, v)) in shown.iter().enumerate() {
                 let on = value.contains(v);
-                let s = div().id(el_id(self.pane, &n.id, &format!("opt{i}"))).px(px(10.)).py(px(2.)).rounded(px(5.)).when(on, |d| d.bg(rgba(0xffffff33))).child(Self::label(l.clone()));
+                let s = div().id(el_id(self.pane, &n.id, &format!("opt{i}"))).px(px(10.)).py(px(2.)).rounded(px(5.)).when(on, |d| d.bg(rgba(0xffffff33))).child(self.label(n, &format!("opt{i}"), l.clone()));
                 seg = seg.child(set(v.clone(), json!([v]), s, cx));
             }
             seg.into_any_element()
@@ -895,7 +895,7 @@ impl<C: PluginClient> Draw<'_, C> {
             let current = options.iter().find(|(_, v)| value.contains(v)).map(|(l, _)| l.clone()).unwrap_or_default();
             let picks: Vec<Entry> = shown.iter().map(|(l, v)| Entry::new(l.clone(), value.contains(v), Pick::Set(n.id.clone(), json!([v])))).collect();
             let menu = self.popup(n, current, picks, inner, cx);
-            if inner.in_form { div().flex().flex_row().items_center().gap(px(8.)).child(Self::label(label)).child(menu).into_any_element() } else { menu }
+            if inner.in_form { div().flex().flex_row().items_center().gap(px(8.)).child(self.label(n, "label", label)).child(menu).into_any_element() } else { menu }
         };
         out.child(body).into_any_element()
     }
@@ -903,7 +903,7 @@ impl<C: PluginClient> Draw<'_, C> {
     /// A pop-up button showing `title` whose press opens a menu of `items`.
     fn popup(&self, n: &ViewNode, title: String, items: Vec<Entry>, inner: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let b = div().id(el_id(self.pane, &n.id, "popup")).flex().flex_row().items_center().gap(px(6.)).pl(px(8.)).pr(px(4.)).py(px(2.)).rounded(px(5.)).bg(rgba(CONTROL_BG))
-            .child(Self::label(title)).children(self.symbol("chevron.up.chevron.down", 9., inner.color >> 8));
+            .child(self.label(n, "picked", title)).children(self.symbol("chevron.up.chevron.down", 9., inner.color >> 8));
         if inner.disabled {
             return b.opacity(0.4).into_any_element();
         }
@@ -932,7 +932,7 @@ impl<C: PluginClient> Draw<'_, C> {
     fn menu_button(&self, n: &ViewNode, inner: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let items = self.entries(n);
         let b = div().id(el_id(self.pane, &n.id, "menu")).flex().flex_row().items_center().gap(px(6.)).pl(px(8.)).pr(px(4.)).py(px(2.)).rounded(px(5.)).bg(rgba(CONTROL_BG))
-            .child(Self::label(n.string("title").unwrap_or("").to_owned())).children(self.symbol("chevron.down", 9., inner.color >> 8));
+            .child(self.label(n, "title", n.string("title").unwrap_or("").to_owned())).children(self.symbol("chevron.down", 9., inner.color >> 8));
         let pane = self.pane.to_owned();
         b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| { this.plugin_taken(&pane); this.plugin_open_menu(&pane, items.clone(), cx) })).into_any_element()
     }
@@ -966,7 +966,7 @@ impl<C: PluginClient> Draw<'_, C> {
         for (i, t) in titles.iter().enumerate() {
             let (pane, id, picked, scripted) = (self.pane.to_owned(), n.id.clone(), tab_key(i), selection.is_some());
             let icon = icons.get(i).cloned().flatten().and_then(|name| self.symbol(&name, 12., inner.color >> 8));
-            let label = div().flex().flex_row().items_center().gap(px(4.)).children(icon).child(Self::label(t.clone()));
+            let label = div().flex().flex_row().items_center().gap(px(4.)).children(icon).child(self.label(n, &format!("tab{i}"), t.clone()));
             bar = bar.child(div().id(el_id(self.pane, &n.id, &format!("tab{i}"))).px(px(10.)).py(px(2.)).rounded(px(5.)).when(i == at, |d| d.bg(rgba(0xffffff33))).cursor_pointer().child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.plugin_taken(&pane);
@@ -1013,12 +1013,12 @@ impl<C: PluginClient> Draw<'_, C> {
                     arc(frac, rgb(ACCENT).into(), window);
                 }).size(px(44.));
                 div().flex().flex_col().items_center().gap(px(2.)).child(div().relative().size(px(44.)).child(ring)
-                    .child(div().absolute().inset_0().flex().items_center().justify_center().text_size(px(11.)).child(format!("{}", (v * 100.).round() / 100.))))
-                    .when(!title.is_empty(), |d| d.child(div().text_size(px(11.)).child(title))).into_any_element()
+                    .child(div().absolute().inset_0().flex().items_center().justify_center().text_size(px(11.)).child(self.words(n, "value", format!("{}", (v * 100.).round() / 100.)))))
+                    .when(!title.is_empty(), |d| d.child(div().text_size(px(11.)).child(self.words(n, "title", title.clone())))).into_any_element()
             }
             _ => {
                 let bar = div().h(px(6.)).rounded(px(3.)).bg(rgba(0xffffff1a)).child(div().h_full().rounded(px(3.)).bg(rgb(ACCENT)).w(gpui::relative(frac)));
-                greedy(div().flex().flex_col().gap(px(4.)), outer).when(!title.is_empty(), |d| d.child(title)).child(bar).into_any_element()
+                greedy(div().flex().flex_col().gap(px(4.)), outer).when(!title.is_empty(), |d| d.child(self.words(n, "title", title.clone()))).child(bar).into_any_element()
             }
         }
     }
@@ -1032,7 +1032,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 let spec = Rc::new(spec);
                 let mut legend = div().flex().flex_wrap().gap_3().text_size(px(11.)).text_color(rgba(SECONDARY));
                 for (si, s) in spec.series.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
-                    legend = legend.child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(crate::charts::series_color(si))).child(s.clone()));
+                    legend = legend.child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(crate::charts::series_color(si))).child(self.words(n, &format!("legend{si}"), s.clone())));
                 }
                 greedy(div().flex().flex_col().gap(px(4.)), outer).child(div().h(px(120.)).w_full().child(crate::charts::plot(spec))).child(legend).into_any_element()
             }
@@ -1114,7 +1114,7 @@ impl<C: PluginClient> Draw<'_, C> {
     fn sheet(&self, n: &ViewNode, env: Env, cx: &mut Context<C>) -> gpui::AnyElement {
         let content = self.part(n, 1).map(|c| self.node(c, env, cx));
         let (pane, id) = (self.pane.to_owned(), n.id.clone());
-        let done = div().id(el_id(self.pane, &n.id, "done")).px(px(10.)).py(px(3.)).rounded(px(5.)).bg(rgb(ACCENT)).text_color(rgb(0xffffff)).cursor_pointer().child("Done")
+        let done = div().id(el_id(self.pane, &n.id, "done")).px(px(10.)).py(px(3.)).rounded(px(5.)).bg(rgb(ACCENT)).text_color(rgb(0xffffff)).cursor_pointer().child(self.words(n, "done", "Done"))
             .child(recorded(self.pane, &format!("{}#done", n.id), self.controls))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.plugin_taken(&pane);
@@ -1122,7 +1122,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 cx.notify();
             }));
         let bar = div().flex().flex_row().items_center().h(px(38.)).px(px(10.)).border_b_1().border_color(rgba(pane_color("separator").unwrap()))
-            .child(div().flex_1()).child(div().font_weight(FontWeight::SEMIBOLD).child(n.string("title").unwrap_or("").to_owned())).child(div().flex_1().flex().justify_end().child(done));
+            .child(div().flex_1()).child(div().font_weight(FontWeight::SEMIBOLD).child(self.words(n, "sheet", n.string("title").unwrap_or("").to_owned()))).child(div().flex_1().flex().justify_end().child(done));
         let card = div().id(el_id(self.pane, &n.id, "sheet")).occlude().flex().flex_col().max_h_full().rounded(px(10.)).bg(rgb(0x2a2a2a)).border_1().border_color(rgba(0xffffff1a)).shadow_xl()
             .child(bar).child(div().relative().flex().flex_col().items_start().flex_1().children(content).children(self.measure(&n.id, cx))).child(recorded(self.pane, &format!("{}#sheet", n.id), self.controls));
         div().absolute().inset_0().child(self.scrim(n, 0x00000033, false, cx)).child(div().absolute().inset_0().flex().flex_col().items_center().pt(px(8.)).child(card)).into_any_element()
@@ -1143,7 +1143,7 @@ impl<C: PluginClient> Draw<'_, C> {
         let default = buttons.iter().position(|(_, r, _)| r.is_none());
         for (i, (title, role, key)) in buttons.into_iter().enumerate() {
             let (pane, id) = (self.pane.to_owned(), n.id.clone());
-            let mut b = div().id(el_id(self.pane, &n.id, &format!("button{i}"))).flex_1().flex().justify_center().py(px(5.)).rounded(px(6.)).cursor_pointer().child(Self::label(title));
+            let mut b = div().id(el_id(self.pane, &n.id, &format!("button{i}"))).flex_1().flex().justify_center().py(px(5.)).rounded(px(6.)).cursor_pointer().child(self.label(n, &format!("button{i}"), title));
             b = match role.as_deref() {
                 Some("destructive") => b.bg(rgba(CONTROL_BG)).text_color(rgba(pane_color("red").unwrap())),
                 _ if Some(i) == default => b.bg(rgb(ACCENT)).text_color(rgb(0xffffff)),
@@ -1160,8 +1160,8 @@ impl<C: PluginClient> Draw<'_, C> {
             row = row.child(b);
         }
         let card = div().id(el_id(self.pane, &n.id, "alert")).occlude().w(px(260.)).flex().flex_col().items_center().gap(px(4.)).p(px(16.)).rounded(px(12.)).bg(rgb(0x323232)).border_1().border_color(rgba(0xffffff1f)).shadow_xl()
-            .child(div().font_weight(FontWeight::BOLD).text_center().child(n.string("title").unwrap_or("").to_owned()))
-            .when(n.string("message").is_some_and(|m| !m.is_empty()), |d| d.child(div().text_size(px(11.)).text_center().child(n.string("message").unwrap_or("").to_owned())))
+            .child(div().font_weight(FontWeight::BOLD).text_center().child(self.words(n, "title", n.string("title").unwrap_or("").to_owned())))
+            .when(n.string("message").is_some_and(|m| !m.is_empty()), |d| d.child(div().text_size(px(11.)).text_center().child(self.words(n, "message", n.string("message").unwrap_or("").to_owned()))))
             .child(row).child(recorded(self.pane, &format!("{}#card", n.id), self.controls));
         div().absolute().inset_0().child(self.scrim(n, 0x00000033, false, cx)).child(div().absolute().inset_0().flex().items_center().justify_center().child(card)).into_any_element()
     }

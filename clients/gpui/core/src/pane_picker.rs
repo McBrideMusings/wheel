@@ -91,7 +91,9 @@ pub fn artifact_id(a: &wheel_proto::ArtifactInfo) -> String {
 /// The list at rest for a folder: its project's plugin panes, then its artifacts by name (a
 /// project's ahead of a machine's of the same name).
 pub fn listed(plugins: &[wheel_proto::PluginInfo], artifacts: &[wheel_proto::ArtifactInfo]) -> (Vec<Item>, Vec<Item>) {
-    let plugins = plugins.iter().flat_map(|p| p.panes.iter().map(move |pane| Item::new(format!("plugin:{}/{}", p.id, pane.id), Kind::Plugin, pane.title.clone(), pane.title.clone()))).collect();
+    // `plugin_ls` lists every copy of an id, the one a pane runs first.
+    let mut seen = std::collections::HashSet::new();
+    let plugins = plugins.iter().filter(|p| seen.insert(&p.id)).flat_map(|p| p.panes.iter().map(move |pane| Item::new(format!("plugin:{}/{}", p.id, pane.id), Kind::Plugin, pane.title.clone(), pane.title.clone()))).collect();
     let mut sorted: Vec<&wheel_proto::ArtifactInfo> = artifacts.iter().collect();
     sorted.sort_by(|a, b| a.name.cmp(&b.name).then((a.scope != wheel_proto::ArtifactScope::Project).cmp(&(b.scope != wheel_proto::ArtifactScope::Project))));
     let artifacts = sorted.into_iter().map(|a| Item::new(artifact_id(a), Kind::Artifact, a.name.clone(), a.title.clone())).collect();
@@ -265,6 +267,13 @@ mod tests {
     struct Case {
         query: String,
         expect: Vec<String>,
+    }
+
+    #[test]
+    fn a_plugin_id_with_two_copies_lists_the_first_once() {
+        let package = |scope: &str, title: &str| serde_json::from_value::<wheel_proto::PluginInfo>(serde_json::json!({"id": "demo", "version": "1", "scope": scope, "panes": [{"id": "main", "title": title, "script": "main.luau"}]})).unwrap();
+        let (plugins, _) = listed(&[package("project", "Mine"), package("machine", "Theirs")], &[]);
+        assert_eq!(plugins.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Mine"]);
     }
 
     #[test]
