@@ -911,22 +911,23 @@ impl Client {
 
         let search = self.fields[&FieldId::SettingsFilter].input.clone();
         let search_focus = search.read(cx).focus_handle(cx);
+        use crate::racks::settings_tile as tile;
         let mut nav = div().flex().flex_col().gap_1();
         for tab in Tab::ALL {
             let (icon, tint) = match tab {
-                Tab::General => ("gearshape", 0x67788a),
-                Tab::Interface => ("macwindow", 0x426baa),
-                Tab::Agents => ("sparkles", 0x7654a8),
-                Tab::Usage => ("chart.bar", 0x3f796e),
-                Tab::Keys => ("command", 0x715a7b),
-                Tab::Chat => ("bubble.left", 0x3b71a6),
-                Tab::Terminal => ("terminal", 0x4f7158),
-                Tab::Artifacts => ("shippingbox", 0x996735),
-                Tab::Guidance => ("book", 0x5e65a3),
-                Tab::Project => ("folder", 0x3d7795),
-                Tab::Speech => ("waveform", 0x88537a),
-                Tab::Connections => ("point.3.connected.trianglepath.dotted", 0x3f7a9a),
-                Tab::Devices => ("desktopcomputer", 0x467784),
+                Tab::General => ("gearshape", tile::GENERAL),
+                Tab::Interface => ("macwindow", tile::INTERFACE),
+                Tab::Agents => ("sparkles", tile::AGENTS),
+                Tab::Usage => ("chart.bar", tile::USAGE),
+                Tab::Keys => ("command", tile::KEYS),
+                Tab::Chat => ("bubble.left", tile::CHAT),
+                Tab::Terminal => ("terminal", tile::TERMINAL),
+                Tab::Artifacts => ("shippingbox", tile::ARTIFACTS),
+                Tab::Guidance => ("book", tile::GUIDANCE),
+                Tab::Project => ("folder", tile::PROJECT),
+                Tab::Speech => ("waveform", tile::SPEECH),
+                Tab::Connections => ("point.3.connected.trianglepath.dotted", tile::CONNECTIONS),
+                Tab::Devices => ("desktopcomputer", tile::DEVICES),
             };
             let active = self.settings.tab == tab && self.settings_query.trim().is_empty();
             if matches!(tab, Tab::Agents | Tab::Artifacts | Tab::Speech) {
@@ -936,7 +937,7 @@ impl Client {
                 .cursor_pointer().hover(|d| d.bg(rgb(BOX)))
                 .when(active, |d| d.bg(rgb(SELECTED)).font_weight(FontWeight::SEMIBOLD))
                 .child(div().size(px(23.)).rounded_md().bg(rgb(tint)).flex().items_center().justify_center()
-                    .children(self.symbol(icon, 13., 0xffffff)))
+                    .children(self.symbol(icon, 13., tile::ICON)))
                 .child(if tab == Tab::Keys { "Shortcuts" } else { tab.title() })
                 .on_mouse_down(MouseButton::Left, click(cx, move |this| this.settings_tab(tab))));
         }

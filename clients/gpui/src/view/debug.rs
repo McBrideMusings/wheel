@@ -620,13 +620,18 @@ impl Client {
                             let host = q("host").unwrap_or_else(|| self.server().to_owned());
                             self.fold_host(&host);
                         }
+                        // A host's update mark.
+                        Some("update") => {
+                            let host = q("host").unwrap_or_else(|| self.server().to_owned());
+                            self.press_host_update(&host);
+                        }
                         // A session divider's New Tab and fold: `session=` names it, on `host=` or this window's host.
                         Some(id @ ("new-tab" | "fold-session")) => {
                             let host = q("host").unwrap_or_else(|| self.server().to_owned());
                             let Some(session) = q("session") else { return refuse(BAD, "session= is required with new-tab and fold-session") };
                             if id == "new-tab" { self.sidebar_new_tab(&host, &session) } else { self.fold_session(&host, &session) }
                         }
-                        _ => return refuse(BAD, "id is toggle, views, palette, new, settings, add-host, new-session, fold, new-tab or fold-session, or space= with host="),
+                        _ => return refuse(BAD, "id is toggle, views, palette, new, settings, add-host, new-session, fold, update, new-tab or fold-session, or space= with host="),
                     }
                 }
                 None
@@ -1194,7 +1199,7 @@ impl Client {
         out["main_menu"] = crate::appkit::main_menu();
         out["toasts_hidden"] = json!(crate::toasts::hidden(&self.toasts()).map(|h| json!({"count": h.count, "label": h.label(), "level": h.level.name()})));
         out["toasts_all"] = json!(self.toasts_all);
-        out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "restarting": g.restart.blocks(), "restart": format!("{:?}", g.restart.phase()), "update": g.update, "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());
+        out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "restarting": g.restart.blocks(), "restart": format!("{:?}", g.restart.phase()), "update": g.update, "failed": g.failed, "behind": g.behind, "mark": self.host_mark(g).map(|m| m.words()), "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());
         out["link_opacity"] = json!(self.link_opacity());
                 out["modes"] = self.modes_json();
         out["last_link"] = json!(self.links.last);

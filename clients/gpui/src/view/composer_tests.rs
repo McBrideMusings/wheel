@@ -460,7 +460,7 @@ fn a_client_the_window_leaves_closes_its_cards_and_takes_only_its_own(cx: &mut T
 fn with_servers(rig: &mut Rig) {
     crate::directory::clear();
     let endpoint = rig.window.update(&mut rig.cx, |c, _, _| c.endpoint.clone()).unwrap();
-    let group = |key: &str, id: &str, name: &str, platform: &str| crate::directory::Group { key: key.into(), id: id.into(), name: name.into(), color: None, platform: platform.into(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, sessions: vec![], tabs: vec![] };
+    let group = |key: &str, id: &str, name: &str, platform: &str| crate::directory::Group { key: key.into(), id: id.into(), name: name.into(), color: None, platform: platform.into(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
     let space = |id: &str, root: Tree| Space { id: id.into(), name: id.into(), dirs: Default::default(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false, muted: false };
     let mut shell = leaf("p2", "terminal", None);
     shell.name = Some("shell".into());

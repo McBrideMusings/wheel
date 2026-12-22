@@ -189,24 +189,32 @@ impl Client {
     /// line of flowing pieces; None when the message holds no reference block.
     pub(super) fn history_pieces(&self, text: &str, mut inline: impl FnMut(&str) -> gpui::Div, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let pieces = pane_mention::history(text)?;
-        let mut row = div().flex().flex_wrap().items_center().gap_x(px(4.)).gap_y(px(2.));
-        for piece in pieces {
-            row = match piece {
-                pane_mention::Piece::Text(t) => row.child(inline(&t)),
-                pane_mention::Piece::Pane(r) => {
-                    let face = self.chip_face(&r, cx);
-                    row.child(div().id(gpui::ElementId::Name(format!("pane-chip-{}-{}", r.server_id, r.pane).into())).flex_none().h(px(20.)).cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                            this.press(format!("pane chip {}/{}", r.server_id, r.pane));
-                            this.open_pane_ref(&r, cx);
-                            cx.stop_propagation();
-                            cx.notify();
-                        }))
-                        .child(chip_element(&face)))
-                }
-            };
+        let mut column = div().flex().flex_col();
+        for pieces in pane_mention::rows(pieces) {
+            let mut row = div().flex().flex_wrap().items_center().gap_x(px(4.)).gap_y(px(2.));
+            if pieces.is_empty() {
+                // A blank line keeps its height.
+                row = row.child(inline("\u{a0}"));
+            }
+            for piece in pieces {
+                row = match piece {
+                    pane_mention::Piece::Text(t) => row.child(inline(&t)),
+                    pane_mention::Piece::Pane(r) => {
+                        let face = self.chip_face(&r, cx);
+                        row.child(div().id(gpui::ElementId::Name(format!("pane-chip-{}-{}", r.server_id, r.pane).into())).flex_none().h(px(20.)).cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                this.press(format!("pane chip {}/{}", r.server_id, r.pane));
+                                this.open_pane_ref(&r, cx);
+                                cx.stop_propagation();
+                                cx.notify();
+                            }))
+                            .child(chip_element(&face)))
+                    }
+                };
+            }
+            column = column.child(row);
         }
-        Some(row)
+        Some(column)
     }
 
     /// The view the input paints over each chip in `agent`'s draft: the tile and name of the pane

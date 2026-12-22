@@ -140,6 +140,7 @@ const CARD_BG: u32 = crate::racks::SURFACE_SHEET;
 const CARD_BORDER: u32 = crate::racks::LINE_HAIRLINE;
 const DIM: u32 = crate::racks::TEXT_SECONDARY;
 const RED: u32 = crate::racks::STOPPED;
+const ORANGE: u32 = crate::racks::NEEDS_YOU;
 
 impl Client {
     /// The sidebar's rectangle: the window's left edge, from the top over the title row's height down to the bottom row.
@@ -234,7 +235,7 @@ impl Client {
     /// A press outside the ••• menu closes it, and one outside the filter's row takes the keyboard from it.
     pub(super) fn sidebar_press_outside(&mut self, x: f32, y: f32) -> bool {
         let mut changed = false;
-        let on_more = sidebar::top(self.sidebar_rect(), self.win.fullscreen).more;
+        let on_more = sidebar::top(self.sidebar_rect()).more;
         if self.sidebar_more_rect().is_some_and(|r| !sidebar::contains(r, x, y) && !sidebar::contains(on_more, x, y)) {
             self.sidebar_more = false;
             changed = true;
@@ -260,7 +261,7 @@ impl Client {
     /// Where the open ••• menu is.
     pub(super) fn sidebar_more_rect(&self) -> Option<Rect> {
         let r = self.sidebar_rect();
-        (self.sidebar_more && self.sidebar_shown() && sidebar::top(r, self.win.fullscreen).collapsed).then(|| sidebar::more_menu(r, self.win.fullscreen))
+        (self.sidebar_more && self.sidebar_shown() && sidebar::top(r).collapsed).then(|| sidebar::more_menu(r))
     }
     pub(super) fn sidebar_more_menu(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let at = self.sidebar_more_rect()?;
@@ -1516,7 +1517,7 @@ impl Client {
         }).collect();
         let r = self.sidebar_rect();
         let placed = self.sidebar_layout();
-        let top = sidebar::top(r, self.win.fullscreen);
+        let top = sidebar::top(r);
         let rect = |r: Rect| json!([r.x, r.y, r.w, r.h]);
         let foot = sidebar::foot(r, self.win.sidebar_filter.is_some());
         json!({
@@ -1608,7 +1609,7 @@ impl Client {
             .flex().items_center().justify_center().rounded(px(rect.w / 2.));
 
         // The top row: the toggle after the traffic lights, then ⌘ and + that left the title row.
-        let top = sidebar::top(r, self.win.fullscreen);
+        let top = sidebar::top(r);
         bar = bar.child(at(top.toggle, "sidebar-toggle", "Hide the sidebar").cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
             .children(self.symbol("sidebar.left", 14., racks::TEXT_SECONDARY))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -1678,6 +1679,7 @@ impl Client {
             let group = groups.iter().find(|g| &g.key == key);
             let up = group.is_none_or(|g| g.up);
             let restarting = group.is_some_and(|g| g.restart.blocks());
+            let mark = group.and_then(|g| self.host_mark(g));
             let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
             let name = host_name(&groups, key);
             let folded = self.win.sidebar_collapsed.contains(key);
@@ -1696,8 +1698,8 @@ impl Client {
                 }))
                 .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
                     .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
-                    .child(div().min_w(px(0.)).when(restarting, |d| d.flex_none()).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query)))
-                    .when(restarting, |d| d.child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5)).text_color(rgb(racks::TEXT_TERTIARY)).child(group.map_or("Restarting…", |g| g.restart.word())))))
+                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query)))
+                    .children(mark.map(|mark| self.host_mark_el(key, mark, cx))))
                 .when(up, |d| d.child(button(format!("sidebar-host-new-{key}"), new, "New Session")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -1881,6 +1883,56 @@ impl Client {
         bar.when(over_new, |d| d.child(drop_outline()))
     }
 
+    /// What `g`'s heading marks. This Mac stages no version beside its wheeld, so its update is
+    /// the one the app carries.
+    pub(super) fn host_mark(&self, g: &crate::directory::Group) -> Option<sidebar::HostMark> {
+        let update = if g.key == crate::daemon::LOCAL {
+            let bundled = super::server::with(|sv| sv.control.service().and_then(|s| s.bundled_source.clone())).flatten();
+            // `id` is set by the first `status`; before it the source says nothing.
+            crate::server::restart_waiting(g.up, (!g.id.is_empty()).then_some(g.source.as_str()), bundled.as_deref(), 0)
+        } else {
+            g.update == Some(true)
+        };
+        // A restart that gave up on a server still down reads as not connected.
+        let lost = g.restart.blocks() && g.restart.phase() == crate::restart::Phase::Failed;
+        sidebar::HostMark::of(g.key == crate::daemon::LOCAL, g.up && !lost, g.restart.blocks() && !lost, g.failed || lost, g.behind, update)
+    }
+
+    /// The mark at the right of a heading; only an update can be pressed.
+    fn host_mark_el(&self, key: &str, mark: sidebar::HostMark, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use sidebar::HostMark::*;
+        let glyph = match mark {
+            Connecting | Restarting => Some(crate::status::arc(crate::racks::TEXT_SECONDARY).into_any_element()),
+            Unreachable => self.symbol("wifi.slash", 13., ORANGE),
+            Update => self.symbol("arrow.up.circle", 14., ORANGE),
+            OtherLevel { .. } => self.symbol("arrow.up.circle", 14., crate::racks::TEXT_TERTIARY),
+        };
+        let el = div().id(gpui::SharedString::from(format!("sidebar-host-mark-{key}"))).tooltip(crate::tooltip::tip(mark.words()))
+            .ml_auto().flex_none().size(px(20.)).rounded_full().flex().items_center().justify_center().children(glyph);
+        if mark != Update {
+            return el.into_any_element();
+        }
+        let key = key.to_owned();
+        el.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.press_host_update(&key);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn press_host_update(&mut self, host: &str) {
+        self.press(format!("sidebar update {host}"));
+        if host == crate::daemon::LOCAL {
+            // The app's own control, whichever server this window shows.
+            let spaces = crate::directory::groups().iter().find(|g| g.key == host).map_or(0, |g| g.tabs.iter().map(|(_, tabs)| tabs.len()).sum());
+            super::server::restart(spaces);
+        } else {
+            crate::directory::ask(crate::directory::Ask::Update { window: self.window_id.clone(), server: host.to_owned() });
+        }
+    }
+
     fn sidebar_session_name(&self, host: &str, session: &str) -> String {
         let name = if host == self.server() {
             self.sessions.iter().find(|s| s.id == session).map(|s| s.name.clone())
@@ -1999,8 +2051,8 @@ impl Client {
         for p in leaves {
             let focused = self.focus.current.as_deref() == Some(p.leaf.id.as_str());
             let (frame, wash) = match &p.leaf.status {
-                Some(PaneStatus::NeedsYou { .. }) => (racks::NEEDS_YOU, Some(0xFF9F0A14)),
-                Some(PaneStatus::Stopped { .. }) => (racks::STOPPED, Some(0xFF696114)),
+                Some(PaneStatus::NeedsYou { .. }) => (racks::NEEDS_YOU, Some(racks::NEEDS_YOU_ROW_RGBA)),
+                Some(PaneStatus::Stopped { .. }) => (racks::STOPPED, Some(racks::STOPPED_ROW_RGBA)),
                 _ if focused => (ACCENT, None),
                 _ => (CARD_BORDER, None),
             };
@@ -2100,9 +2152,6 @@ pub struct SidebarFilter {
 }
 
 pub(super) fn host_name(groups: &[crate::directory::Group], key: &str) -> String {
-    if key == "local" {
-        return "This Mac".into();
-    }
     groups.iter().find(|g| g.key == key).map_or_else(|| key.to_owned(), |g| g.name.clone())
 }
 

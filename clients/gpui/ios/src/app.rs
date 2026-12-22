@@ -304,7 +304,8 @@ impl Phone {
             }
             Event::Message(message) => self.on_message(server, &message),
             Event::Refused { op } => log::error!("wheel-ios: wheeld does not offer {op}"),
-            Event::DrawAlone { .. } => {}
+            // The phone's home says a machine is down; it draws no connecting state.
+            Event::Failed | Event::DrawAlone { .. } => {}
         }
         cx.notify();
     }

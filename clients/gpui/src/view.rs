@@ -1104,6 +1104,8 @@ impl Client {
                 self.drop_earlier();
                 false
             }
+            // The sidebar draws it from the directory's record.
+            Event::Failed => false,
             // `crate::deliver_to` hands it to `crate::shot` before any client hears it.
             Event::DrawAlone { .. } => false,
             Event::Refused { op } => {
@@ -3702,6 +3704,10 @@ stages.mark("chrome");
         // An image first drawn this frame was queued after this frame asked wheeld: ask now.
         if self.images.unasked() {
             self.ask_images(cx);
+        }
+        // Over the sidebar and the grid, which cover the corner the lights sit in.
+        if !little {
+            root = root.children(self.full_screen_lights(cx));
         }
         // Painted last, so a frame's time runs to the end of its paint.
         stages.mark("overlays");

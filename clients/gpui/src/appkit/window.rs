@@ -62,6 +62,36 @@ fn later(view: Retained<NSView>, f: impl FnOnce(&NSView, &NSWindow, MainThreadMa
     });
 }
 
+/// In full screen macOS puts its title bar in a separate opaque 32 pt window over the top of the
+/// content, lays nothing out around it (the layout rect stays the whole window) and re-shows it
+/// on its own reveals, which covers the title row and the grid's top controls. The client draws
+/// the lights itself in full screen (`title::full_screen_lights`), so after each window update
+/// that bar is made invisible and click-through.
+pub fn watch_full_screen_title_bar() {
+    let queue = objc2_foundation::NSOperationQueue::mainQueue();
+    let block = block2::RcBlock::new(|_: std::ptr::NonNull<objc2_foundation::NSNotification>| {
+        // SAFETY: the main queue runs on the main thread.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        for bar in NSApplication::sharedApplication(mtm).windows().iter() {
+            let is_bar = bar.frame().size.height < 100. && bar.class().name().to_str().is_ok_and(|n| n.contains("FullScreenWindow"));
+            if is_bar && (bar.alphaValue() > 0. || !bar.ignoresMouseEvents()) {
+                bar.setAlphaValue(0.);
+                bar.setIgnoresMouseEvents(true);
+            }
+        }
+    });
+    // The bar's own reveal on a pointer move raises no window update, so the app's update after
+    // each event hides it too.
+    // SAFETY: both are AppKit's notification-name constants.
+    let names = unsafe { [objc2_app_kit::NSWindowDidUpdateNotification, objc2_app_kit::NSApplicationDidUpdateNotification] };
+    for name in names {
+        // SAFETY: the block only reads and sets the app's windows, from the main queue it is given.
+        let observer = unsafe { objc2_foundation::NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(name), None, Some(&queue), &block) };
+        // The observer lives as long as the app.
+        std::mem::forget(observer);
+    }
+}
+
 /// Where the window holding `view` shows its content, and its place front to back.
 pub fn frame(ptr: *mut c_void) -> Option<Placed> {
     let view = view(ptr)?;

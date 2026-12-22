@@ -225,6 +225,7 @@ pub fn create_window(
     }
     // A window edge being dragged holds every window's terminal resizes until it is let go.
     if !cx.has_global::<appkit::live_resize::LiveResize>() {
+        appkit::window::watch_full_screen_title_bar();
         appkit::live_resize::watch(cx);
         // The terminal's own face, JetBrains Mono, as Ghostty bundles it.
         if let Err(e) = cx.text_system().add_fonts(view::terminal::fonts()) {

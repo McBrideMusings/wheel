@@ -328,11 +328,12 @@ fn garbage_from_an_earlier_entry_does_not_count_against_the_next() {
                 for i = 1, 200000 do t[i] = string.rep("x", 100) .. i end
                 return { n = #t }
             end,
-            update = function(state) state.n += #string.rep("y", 15 * 1024 * 1024) - 15 * 1024 * 1024 + 1 end,
+            update = function(state) state.n += #string.rep("y", 40 * 1024 * 1024) - 40 * 1024 * 1024 + 1 end,
             view = function(state) return ui.Text(tostring(state.n)) end,
         }
         "#,
-        Limits { memory: 40 << 20, steps: 100_000_000 },
+        // init peaks near 38 MiB: well under the limit, over half of it, and too much to leave beside update's 40 MiB.
+        Limits { memory: 64 << 20, steps: 100_000_000 },
     );
     pane.send(&null()).unwrap();
     assert_eq!(text(&pane.view(&null()).unwrap()).as_deref(), Some("200001"));

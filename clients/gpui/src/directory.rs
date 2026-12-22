@@ -39,6 +39,12 @@ pub struct Group {
     /// connection is its own machine's, over ssh, and wheeld stages versions), and if so whether
     /// that version differs from the one running.
     pub update: Option<bool>,
+    /// A try to open the link has failed since it was last up.
+    pub failed: bool,
+    /// The (wheeld, app) compatibility levels while they differ.
+    pub behind: Option<(u32, u32)>,
+    /// The `host.source` it reported: the code its wheeld runs.
+    pub source: String,
     /// (id, name) of each session, in wheeld's order.
     pub sessions: Vec<(String, String)>,
     /// (session id, its tabs in order).
@@ -361,7 +367,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
         }
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
-    let group = Group { key, id: String::new(), name, color: None, platform: String::new(), icon: String::new(), up: false, restart: Restart::default(), asked: None, update: None, sessions: vec![], tabs: vec![] };
+    let group = Group { key, id: String::new(), name, color: None, platform: String::new(), icon: String::new(), up: false, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
     ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, relays: vec![], relay_actions: vec![], _pump: pump }));
     crate::refresh_windows(cx);
 }
@@ -382,6 +388,8 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 entry.endpoint = *endpoint;
                 entry.group.up = true;
                 entry.group.restart.up(now_ms());
+                entry.group.failed = false;
+                entry.group.behind = None;
                 // wheeld forgot every subscription with the old socket.
                 for i in 0..entry.relays.len() {
                     subscribe_relay(entry, i);
@@ -392,12 +400,16 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     log(format!("server {key}: down: {reason}"));
                 }
                 entry.group.lose_link();
+                entry.group.behind = None;
                 entry.group.restart.down();
                 lose_relays(entry, &mut handed);
             }
+            Event::Failed => entry.group.failed = true,
             Event::Incompatible { server, client } => {
                 log(format!("server {key}: at compatibility level {server}, this app at {client}"));
                 entry.group.lose_link();
+                entry.group.failed = false;
+                entry.group.behind = Some((server, client));
                 lose_relays(entry, &mut handed);
             }
             Event::Refused { op } => log(format!("server {key}: refused `{op}`")),
@@ -413,6 +425,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     entry.group.color = Some(host.color.clone()).filter(|c| !c.is_empty());
                     entry.group.platform = host.platform.clone();
                     entry.group.icon = host.icon.clone();
+                    entry.group.source = host.source.clone();
                     let updates = entry.endpoint.manages() && message.offer().is_some_and(|o| o.has("server_update"));
                     entry.group.update = host.staged.as_ref().filter(|_| updates).map(|staged| *staged != host.source);
                     if entry.group.update == Some(true) {
@@ -1010,7 +1023,7 @@ mod relay_tests {
     fn server_b() -> std::sync::mpsc::Receiver<String> {
         clear();
         let (out, sent) = Outbox::detached();
-        let group = Group { key: "b".into(), id: "b".into(), name: "mac".into(), color: None, platform: String::new(), icon: String::new(), up: true, restart: Restart::default(), asked: None, update: None, sessions: vec![], tabs: vec![] };
+        let group = Group { key: "b".into(), id: "b".into(), name: "mac".into(), color: None, platform: String::new(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
         let endpoint = Endpoint::remote("wss://b/ws", "b", "t", "");
         ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
         sent

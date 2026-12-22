@@ -244,8 +244,8 @@ pub const MORE_ITEMS: [(&str, &str); 2] = [("palette", "Command Palette"), ("new
 pub const MORE_MENU_W: f32 = 170.0;
 
 /// Where that menu opens: under the ••• button, over the grid.
-pub fn more_menu(sidebar: Rect, fullscreen: bool) -> Rect {
-    let more = top(sidebar, fullscreen).more;
+pub fn more_menu(sidebar: Rect) -> Rect {
+    let more = top(sidebar).more;
     Rect { x: more.x + 1.0, y: more.y + more.h + 4.0, w: MORE_MENU_W, h: MORE_ITEMS.len() as f32 * MENU_ROW_H + 8.0 }
 }
 
@@ -294,11 +294,11 @@ pub fn filtered(sections: Vec<Section>, query: &str, host: impl Fn(&str) -> Stri
     }).collect()
 }
 
-pub fn top(sidebar: Rect, fullscreen: bool) -> Top {
+pub fn top(sidebar: Rect) -> Top {
     let y = sidebar.y + (TOP_H - BUTTON) / 2.0;
     let at = |x: f32| Rect { x, y, w: BUTTON, h: BUTTON };
     let right = sidebar.x + sidebar.w - PAD;
-    let toggle = at(sidebar.x + crate::header::toggle_x(fullscreen));
+    let toggle = at(sidebar.x + crate::header::toggle_x());
     let palette = at(right - 2.0 * BUTTON - 4.0);
     let collapsed = palette.x < toggle.x + toggle.w + 8.0;
     Top {
@@ -763,6 +763,45 @@ pub fn host_menu(update: Option<bool>, up: bool, restarting: bool) -> Vec<MenuIt
     items
 }
 
+/// What a machine's heading says about its link, beside its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostMark {
+    /// The first try after launch or a dropped link is under way.
+    Connecting,
+    Restarting,
+    Unreachable,
+    /// A newer version waits on the machine: the mark is a button that runs it.
+    Update,
+    /// Its wheeld is at another compatibility level than this app, older or newer.
+    OtherLevel { older: bool },
+}
+
+impl HostMark {
+    /// `behind`: the (wheeld, app) compatibility levels when they differ. `local`: this Mac, whose
+    /// newer wheeld the app carries, so it updates from any older level.
+    pub fn of(local: bool, up: bool, restarting: bool, failed: bool, behind: Option<(u32, u32)>, update: bool) -> Option<Self> {
+        match (restarting, up, behind) {
+            (true, ..) => Some(Self::Restarting),
+            (_, true, _) => update.then_some(Self::Update),
+            (_, _, Some((server, client))) if local && server < client => Some(Self::Update),
+            (_, _, Some((server, client))) => Some(Self::OtherLevel { older: server < client }),
+            _ if failed => Some(Self::Unreachable),
+            _ => Some(Self::Connecting),
+        }
+    }
+    /// The tooltip.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Connecting => "Connecting…",
+            Self::Restarting => "Restarting…",
+            Self::Unreachable => "Not connected",
+            Self::Update => "Restart to Update",
+            Self::OtherLevel { older: true } => "Needs a deploy",
+            Self::OtherLevel { older: false } => "This app needs an update",
+        }
+    }
+}
+
 /// The menu's width and the height of each of its rows.
 pub const MENU_W: f32 = 240.0;
 pub const MENU_ROW_H: f32 = 24.0;
@@ -906,17 +945,15 @@ mod tests {
 
     #[test]
     fn the_top_row_holds_the_toggle_and_two_buttons_inside_48pt() {
-        let t = top(bar(), false);
+        let t = top(bar());
         assert!(t.toggle.x >= crate::header::LIGHTS_W && t.toggle.x + t.toggle.w < t.palette.x);
         assert!(t.toggle.x + t.toggle.w < t.agents.x && t.agents.x + t.agents.w < t.palette.x, "the Agents button sits between the toggle and ⌘");
-        let full = top(bar(), true);
-        assert_eq!(full.toggle.x, crate::header::MARGIN, "in full screen the toggle sits at the left edge");
-        let narrow = top(Rect { x: 0., y: 0., w: MIN_WIDTH, h: 600. }, false);
+        let narrow = top(Rect { x: 0., y: 0., w: MIN_WIDTH, h: 600. });
         assert!(!t.collapsed && narrow.collapsed, "the narrowest sidebar folds the two into one button");
         assert!(narrow.toggle.x + narrow.toggle.w < narrow.more.x, "the narrowest sidebar keeps its buttons apart");
         assert!(narrow.toggle.x + narrow.toggle.w < narrow.agents.x && narrow.agents.x + narrow.agents.w < narrow.more.x, "the Agents button stays beside the •••");
-        assert!(!top(Rect { x: 0., y: 0., w: 194., h: 600. }, false).collapsed);
-        assert!(top(Rect { x: 0., y: 0., w: 193., h: 600. }, false).collapsed);
+        assert!(!top(Rect { x: 0., y: 0., w: 194., h: 600. }).collapsed);
+        assert!(top(Rect { x: 0., y: 0., w: 193., h: 600. }).collapsed);
         let list = list_rect(bar());
         for width in [MIN_WIDTH, WIDTH] {
             let at = Rect { w: width, ..bar() };
@@ -1190,5 +1227,19 @@ mod tests {
         assert_eq!(rename_check("  wheel ", true, false), Ok("wheel".into()));
         // An empty pane name clears it.
         assert_eq!(rename_check("  ", true, true), Ok(String::new()));
+    }
+
+    #[test]
+    fn a_heading_marks_each_link_state() {
+        let mark = |up, restarting, failed, behind, update| HostMark::of(false, up, restarting, failed, behind, update);
+        assert_eq!(mark(true, false, false, None, false), None);
+        assert_eq!(mark(true, false, false, None, true), Some(HostMark::Update));
+        assert_eq!(mark(false, false, false, None, false), Some(HostMark::Connecting));
+        assert_eq!(mark(false, false, true, None, true), Some(HostMark::Unreachable));
+        assert_eq!(mark(false, true, true, None, false), Some(HostMark::Restarting));
+        assert_eq!(mark(false, false, false, Some((13, 14)), false), Some(HostMark::OtherLevel { older: true }));
+        assert_eq!(mark(false, false, false, Some((15, 14)), true), Some(HostMark::OtherLevel { older: false }));
+        assert_eq!(HostMark::of(true, false, false, false, Some((13, 14)), false), Some(HostMark::Update));
+        assert_eq!(HostMark::of(true, false, false, false, Some((15, 14)), false), Some(HostMark::OtherLevel { older: false }));
     }
 }
