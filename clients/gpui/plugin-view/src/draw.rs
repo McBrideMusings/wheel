@@ -94,11 +94,6 @@ fn text_style(name: &str) -> Option<(f32, f32)> {
     })
 }
 
-/// The red mark an unknown component, icon or modifier name draws, naming it.
-fn warning_mark(name: &str) -> gpui::AnyElement {
-    div().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(format!("⚠︎ {name}")).into_any_element()
-}
-
 /// A Material icon name WheelUI maps to an SF Symbol; any other name is an SF Symbol's own.
 fn symbol_name(name: &str) -> &str {
     match name {
@@ -485,7 +480,7 @@ impl<C: PluginClient> Draw<'_, C> {
             "Terminal" | "AgentChat" | "WebView" | "Map" | "Video" | "VideoStream" => C::draw_embed(self, n, outer, cx),
             "Icon" => {
                 let name = symbol_name(n.string("name").unwrap_or(""));
-                self.symbol(name, inner.size, inner.color >> 8).unwrap_or_else(|| warning_mark(n.string("name").unwrap_or("")))
+                self.symbol(name, inner.size, inner.color >> 8).unwrap_or_else(|| self.warning_mark(n, "mark", n.string("name").unwrap_or("")).into_any_element())
             }
             "Image" => {
                 // SwiftUI's Image: its own pixel size, or with `resizable` the size it is offered, which `aspectRatio`,
@@ -553,8 +548,13 @@ impl<C: PluginClient> Draw<'_, C> {
                 }
                 card.into_any_element()
             }
-            _ => self.control(n, inner, outer, cx).unwrap_or_else(|| if COMPONENTS.contains(&n.component.as_str()) { div().into_any_element() } else { warning_mark(&n.component) }),
+            _ => self.control(n, inner, outer, cx).unwrap_or_else(|| if COMPONENTS.contains(&n.component.as_str()) { div().into_any_element() } else { self.warning_mark(n, "mark", &n.component).into_any_element() }),
         }
+    }
+
+    /// The red mark an unknown component, icon or modifier name draws, naming it.
+    fn warning_mark(&self, n: &ViewNode, part: &str, name: &str) -> gpui::Div {
+        div().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(self.words(n, part, format!("⚠︎ {name}")))
     }
 
     fn stack(&self, n: &ViewNode, inner: Env, outer: Env, cx: &mut Context<C>) -> gpui::AnyElement {
@@ -759,7 +759,7 @@ impl<C: PluginClient> Draw<'_, C> {
             let arg = tweened.as_ref().unwrap_or(arg);
             el = match self.modifier(n, i, name, arg, el, within, inner_wide, inner_fills, cx) {
                 Ok(e) => e,
-                Err(e) => div().relative().when(wide, |d| greedy(d, within)).when(fills, |d| tall(d, within)).child(e).child(div().absolute().top_0().right_0().text_size(px(10.)).text_color(rgba(pane_color("red").unwrap())).child(format!("⚠︎ {name}"))).into_any_element(),
+                Err(e) => div().relative().when(wide, |d| greedy(d, within)).when(fills, |d| tall(d, within)).child(e).child(self.warning_mark(n, &format!("mark{i}"), name).absolute().top_0().right_0()).into_any_element(),
             };
             // A tween in progress asks for the next frame, which draws the next step of it.
             if moving {

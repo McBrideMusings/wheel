@@ -290,7 +290,7 @@ impl<C: PluginClient> Draw<'_, C> {
         for (i, &seg) in segs.iter().enumerate() {
             let lit = keyboard && i == edit.segment;
             let text = if lit && !edit.typed.is_empty() && !typed_complete(seg, &m, &edit.typed) { edit.typed.clone() } else { m.text(seg) };
-            let mut cell = div().id(el_id(self.pane, &n.id, seg.tag())).relative().w(px(seg.width())).flex().flex_row().rounded(px(3.)).child(text)
+            let mut cell = div().id(el_id(self.pane, &n.id, seg.tag())).relative().w(px(seg.width())).flex().flex_row().rounded(px(3.)).child(self.tight_words(n, seg.tag(), text, i > 0))
                 .child(recorded(self.pane, &format!("{}#{}", n.id, seg.tag()), self.controls));
             cell = if seg == Seg::AmPm { cell.justify_center() } else { cell.justify_end() };
             if lit {
@@ -305,7 +305,10 @@ impl<C: PluginClient> Draw<'_, C> {
                     cx.notify();
                 }));
             }
-            field = field.child(cell).child(if i + 1 < segs.len() { seg.after() } else { "" });
+            field = field.child(cell);
+            if i + 1 < segs.len() {
+                field = field.child(self.tight_words(n, &format!("{}-after", seg.tag()), seg.after(), true));
+            }
         }
         let half = |up: bool, sym: &str, cx: &mut Context<C>| {
             let mut h = div().id(el_id(self.pane, &n.id, if up { "up" } else { "down" })).h(px(11.)).w(px(14.)).flex().items_center().justify_center()

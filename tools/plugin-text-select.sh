@@ -5,6 +5,7 @@
 # Case 2: a drag over two Texts and a Button label selects all three, lines joined by a newline, and presses nothing.
 # Case 3: a plain click on the Button presses it and leaves nothing selected.
 # Case 4: a drag over a `textSelection = false` Text selects nothing.
+# Case 6: a date field copies as it reads, and the red mark naming a failed modifier can be selected.
 # Case 5: a short drag on a Text with a LongPressGesture, released before its second is up, raises no long press.
 #
 #   tools/plugin-text-select.sh [path to wheel-gpui]
@@ -44,6 +45,8 @@ return {
             ui.Text("presses " .. state.presses),
             ui.Text({ text = "locked words", modifiers = { { textSelection = false } } }),
             ui.Text({ text = "hold these words", modifiers = { { simultaneousGesture = { LongPressGesture = { minimumDuration = 1, onEnded = { type = "held" } } } } } }),
+            ui.DateTimeInput({ value = "2026-12-22", enableDate = true }),
+            ui.Text({ text = "a long line that the red mark is drawn over", modifiers = { { padding = "wrong" } } }),
         }, align = "start" })
     end,
 }
@@ -128,5 +131,11 @@ drag((hold["x"] + 1, y), (hold["x"] + 9, y))
 time.sleep(1.5)
 state = plugin("state")
 check("a released drag raises no long press", count(state, "held") == 0, state["state"])
+month, year = box("12"), box("2026")
+got = drag(left(month), right(year))["selected"]
+check("a date field copies as it reads", got == "12/22/2026", got)
+mark = box("\u26a0\ufe0e padding")
+got = drag(left(mark), right(mark))["selected"]
+check("the mark naming a failed modifier", got == "\u26a0\ufe0e padding", got)
 sys.exit(1 if fails else 0)
 PY

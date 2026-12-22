@@ -21,6 +21,8 @@ struct Drawn {
     hitbox: Hitbox,
     /// Whether a press on it starts a selection: not where a drag belongs to the page.
     starts: bool,
+    /// Copied straight after the text before it, with no space.
+    tight: bool,
 }
 
 /// One text in reading order, kept while a selection lasts so a copy has the rows a list scrolled away.
@@ -30,6 +32,8 @@ pub struct Known {
     pub text: SharedString,
     /// Drawn on the same line as the text before it.
     pub joins: bool,
+    /// Joined with no space, as a date's digits are.
+    pub tight: bool,
 }
 
 #[derive(Default)]
@@ -58,6 +62,7 @@ pub fn merge(known: &mut Vec<Known>, frame: &[Known]) {
                 known[p].text = item.text.clone();
                 if i > 0 {
                     known[p].joins = item.joins;
+                    known[p].tight = item.tight;
                 }
                 after = Some(p);
             }
@@ -118,7 +123,11 @@ pub fn copied(known: &[Known], ends: &(At, At)) -> Option<String> {
     for (i, k) in known.iter().enumerate() {
         if let Some(r) = slice(range, i, &k.text) {
             if !out.is_empty() {
-                out.push(if k.joins { ' ' } else { '\n' });
+                match (k.joins, k.tight) {
+                    (true, true) => {}
+                    (true, false) => out.push(' '),
+                    (false, _) => out.push('\n'),
+                }
             }
             out.push_str(&k.text[r]);
         }
@@ -134,7 +143,7 @@ impl State {
             let b = d.layout.bounds();
             let joins = above.is_some_and(|a| b.top() < a.bottom() && a.top() < b.bottom() && b.left() >= a.left());
             above = Some(b);
-            frame.push(Known { key: d.key.clone(), text: d.text.clone(), joins });
+            frame.push(Known { key: d.key.clone(), text: d.text.clone(), joins, tight: d.tight });
         }
         if self.known == frame {
             return;
@@ -154,13 +163,14 @@ impl State {
     /// The place under `point`: in the text whose box holds it, else the end of the last text
     /// before it, else the start of the first.
     fn at(&self, point: Point<Pixels>) -> Option<At> {
+        // Where one text is drawn over another, the later one is on top.
+        if let Some(d) = self.drawn.iter().rev().find(|d| d.layout.bounds().contains(&point)) {
+            let offset = d.layout.index_for_position(point).unwrap_or_else(|i| i);
+            return Some(At { key: d.key.clone(), offset: offset.min(d.text.len()) });
+        }
         let mut before: Option<&Drawn> = None;
         for d in &self.drawn {
             let b = d.layout.bounds();
-            if b.contains(&point) {
-                let offset = d.layout.index_for_position(point).unwrap_or_else(|i| i);
-                return Some(At { key: d.key.clone(), offset: offset.min(d.text.len()) });
-            }
             if b.bottom() <= point.y || (b.top() <= point.y && b.right() <= point.x) {
                 before = Some(d);
             }
@@ -190,7 +200,7 @@ impl Selecting {
     /// for a test that draws no page.
     pub fn hold(&self, texts: &[(&str, &str)], from: usize, to: usize) {
         let mut s = self.0.borrow_mut();
-        s.known = texts.iter().map(|(k, t)| Known { key: (*k).to_owned(), text: (*t).to_owned().into(), joins: false }).collect();
+        s.known = texts.iter().map(|(k, t)| Known { key: (*k).to_owned(), text: (*t).to_owned().into(), joins: false, tight: false }).collect();
         let end = |i: usize, offset| At { key: s.known[i].key.clone(), offset };
         s.ends = Some((end(0, from), end(s.known.len() - 1, to)));
         s.place();
@@ -238,16 +248,28 @@ impl<C: PluginClient> Draw<'_, C> {
     /// text already means something else.
     pub(crate) fn words_as(&self, n: &ViewNode, part: &str, text: SharedString, highlights: Vec<(Range<usize>, HighlightStyle)>, starts: bool, draw: impl FnOnce(StyledText) -> gpui::AnyElement) -> gpui::Div {
         let (selectable, free, clicks) = traits(self.tree, n);
-        self.selectable_text(format!("{}#{part}", n.id), text, highlights, selectable, starts && free, clicks, draw)
+        self.selectable_text(format!("{}#{part}", n.id), text, highlights, selectable, starts && free, clicks, false, draw)
+    }
+
+    /// A date field's digits or separator: copied with no space before it.
+    pub(crate) fn tight_words(&self, n: &ViewNode, part: &str, text: impl Into<SharedString>, tight: bool) -> gpui::Div {
+        let (selectable, starts, clicks) = traits(self.tree, n);
+        self.selectable_text(format!("{}#{part}", n.id), text.into(), vec![], selectable, starts, clicks, tight, |styled| styled.into_any_element())
+    }
+
+    /// The label of a button the page itself draws, such as a Canvas's zoom buttons.
+    pub(crate) fn button_words(&self, n: &ViewNode, part: &str, text: impl Into<SharedString>) -> gpui::Div {
+        let (selectable, starts, _) = traits(self.tree, n);
+        self.selectable_text(format!("{}#{part}", n.id), text.into(), vec![], selectable, starts, true, false, |styled| styled.into_any_element())
     }
 
     /// Text no node of the tree holds, such as the script's error.
     pub(crate) fn page_words(&self, key: &str, text: impl Into<SharedString>) -> gpui::Div {
-        self.selectable_text(key.to_owned(), text.into(), vec![], true, true, false, |styled| styled.into_any_element())
+        self.selectable_text(key.to_owned(), text.into(), vec![], true, true, false, false, |styled| styled.into_any_element())
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn selectable_text(&self, key: String, text: SharedString, highlights: Vec<(Range<usize>, HighlightStyle)>, selectable: bool, starts: bool, clicks: bool, draw: impl FnOnce(StyledText) -> gpui::AnyElement) -> gpui::Div {
+    fn selectable_text(&self, key: String, text: SharedString, highlights: Vec<(Range<usize>, HighlightStyle)>, selectable: bool, starts: bool, clicks: bool, tight: bool, draw: impl FnOnce(StyledText) -> gpui::AnyElement) -> gpui::Div {
         let selected = selectable.then(|| self.host.select.highlight(&key, &text)).flatten();
         let highlights = match selected {
             Some(r) => {
@@ -268,7 +290,7 @@ impl<C: PluginClient> Draw<'_, C> {
                 move |bounds, window, _| {
                     let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
                     let mut s = state.borrow_mut();
-                    let drawn = Drawn { key, text, layout, hitbox, starts };
+                    let drawn = Drawn { key, text, layout, hitbox, starts, tight };
                     // A list may prepaint a row twice in one frame.
                     match s.drawn.iter_mut().find(|d| d.key == drawn.key) {
                         Some(old) => *old = drawn,
@@ -382,7 +404,7 @@ mod tests {
     use super::*;
 
     fn known(rows: &[(&str, &str, bool)]) -> Vec<Known> {
-        rows.iter().map(|(k, t, joins)| Known { key: (*k).into(), text: (*t).to_owned().into(), joins: *joins }).collect()
+        rows.iter().map(|(k, t, joins)| Known { key: (*k).into(), text: (*t).to_owned().into(), joins: *joins, tight: false }).collect()
     }
 
     fn at(key: &str, offset: usize) -> At {
@@ -396,6 +418,14 @@ mod tests {
         // Dragged backwards, from inside one text to inside another.
         assert_eq!(copied(&k, &(at("b", 2), at("a", 5))).as_deref(), Some("mp4 0:"));
         assert_eq!(copied(&k, &(at("a", 3), at("a", 3))), None);
+    }
+
+    #[test]
+    fn a_dates_parts_are_copied_with_no_space_between_them() {
+        let mut k = known(&[("m", "12", false), ("s", "/", true), ("d", "22", true)]);
+        k[1].tight = true;
+        k[2].tight = true;
+        assert_eq!(copied(&k, &(at("m", 0), at("d", 2))).as_deref(), Some("12/22"));
     }
 
     #[test]
