@@ -894,7 +894,7 @@ public struct ConfigChoice: Sendable, Equatable, Identifiable, Decodable {
 public enum PresetAction: String, Sendable { case ls, save, use, rm }
 
 /// Which settings a preset holds: the terminal's look, or the chat's.
-public enum PresetArea: String, Sendable, Decodable { case terminal, chat }
+public enum PresetArea: String, Sendable, Decodable { case terminal, chat, interface }
 
 public struct PresetInfo: Sendable, Equatable, Identifiable, Decodable {
     public var id: String { "\(area.rawValue)/\(name)" }

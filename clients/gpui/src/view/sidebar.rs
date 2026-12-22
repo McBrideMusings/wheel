@@ -2,6 +2,7 @@
 //! (a space) with its panes' tiles stacked and its name; a press shows the tab and a press that
 //! moves drags it; a right press or the row's ••• opens its menu; a pane's header dragged onto a
 //! row moves the pane there; a pointer held over a row opens a preview of its grid.
+use gpui::rems;
 use super::*;
 use super::settings::now_ms;
 use crate::menu::MenuItem;
@@ -1632,7 +1633,7 @@ impl Client {
             bar = bar.child(button(top.more, "sidebar-more", "More", Self::toggle_sidebar_more, cx).children(self.symbol("ellipsis", 14., racks::TEXT_PRIMARY)));
         } else {
             bar = bar.child(button(top.palette, "sidebar-palette", "Command palette", |c| c.press_title(&header::Hit::Palette), cx)
-                .child(div().text_size(px(15.)).line_height(px(15.)).text_color(rgb(racks::TEXT_CODE)).child("⌘")));
+                .child(div().text_size(rems(15. / 16.)).line_height(rems(15. / 16.)).text_color(rgb(racks::TEXT_CODE)).child("⌘")));
             bar = bar.child(button(top.new, "sidebar-new", "New space", |c| c.press_title(&header::Hit::NewSpace), cx).children(self.symbol("plus", 13., racks::TEXT_PRIMARY)));
         }
 
@@ -1641,7 +1642,7 @@ impl Client {
         if self.win.sidebar_filter.is_some() {
             let f = foot.filter;
             bar = bar.child(div().id("sidebar-filter-field").absolute().left(px(f.x - r.x)).top(px(f.y - r.y)).w(px(f.w)).h(px(f.h)).rounded_full().bg(rgb(racks::SURFACE_RAISED))
-                .px(px(7.)).flex().items_center().gap(px(5.)).text_size(px(13.)).cursor_text()
+                .px(px(7.)).flex().items_center().gap(px(5.)).text_size(rems(13. / 16.)).cursor_text()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_sidebar_filter();
@@ -1698,7 +1699,7 @@ impl Client {
                 }))
                 .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(8.))
                     .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour)))
-                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query)))
+                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(rems(13. / 16.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query)))
                     .children(mark.map(|mark| self.host_mark_el(key, mark, cx))))
                 .when(up, |d| d.child(button(format!("sidebar-host-new-{key}"), new, "New Session")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
@@ -1745,7 +1746,7 @@ impl Client {
                     cx.notify();
                 }))
                 .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center()
-                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_TERTIARY))
+                    .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(rems(11.5 / 16.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_TERTIARY))
                         .child(lit(&self.sidebar_session_name(&label.host, &label.session), &query))))
                 .when(up, |d| d.child(button(format!("sidebar-session-new-{}-{}", label.host, label.session), new, "New Tab")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
@@ -1811,7 +1812,7 @@ impl Client {
                     cx.notify();
                 }))
                 .child(name)
-                .child(div().w(px(more.w)).h(px(more.h)).flex_none().rounded_full().flex().items_center().justify_center().text_size(px(11.)).text_color(rgb(racks::TEXT_SECONDARY)).cursor_pointer()
+                .child(div().w(px(more.w)).h(px(more.h)).flex_none().rounded_full().flex().items_center().justify_center().text_size(rems(11. / 16.)).text_color(rgb(racks::TEXT_SECONDARY)).cursor_pointer()
                     .hover(|s| s.bg(rgb(racks::SURFACE_RAISED)))
                     .when(!away, |d| d.invisible().group_hover(group, |s| s.visible()))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -1862,7 +1863,7 @@ impl Client {
                     cx.notify();
                 }))
                 .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol("plus.rectangle.on.rectangle", 14., racks::TEXT_SECONDARY)))
-                .child(div().text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY)).child("New Session")));
+                .child(div().text_size(rems(13. / 16.)).text_color(rgb(racks::TEXT_SECONDARY)).child("New Session")));
         }
 
         if let Some(bar_rect) = insertion.and_then(|(session, i)| sidebar::bar_rect(placed.lists.iter().find(|l| l.session == session)?, i)) {
@@ -2170,7 +2171,7 @@ fn lit(name: &str, query: &str) -> gpui::StyledText {
 
 /// A tab row's name, cut with an ellipsis so it never moves the ••• beside it.
 fn sidebar_name(name: &str, query: &str, colour: u32) -> gpui::AnyElement {
-    div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).text_color(rgb(colour)).child(lit(name, query)).into_any_element()
+    div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(rems(13. / 16.)).text_color(rgb(colour)).child(lit(name, query)).into_any_element()
 }
 
 fn away_tab<'a>(groups: &'a [crate::directory::Group], host: &str, space: &str) -> Option<&'a crate::directory::Tab> {

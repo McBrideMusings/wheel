@@ -124,4 +124,14 @@ import Testing
         ])
         #expect(text == "[chat.font]\nfamily = \"serif\"\nsize = 17\n\n[chat]\ntimestamps = true\n\n[code]\nwrap = \"wrap\"")
     }
+
+    @Test func interfaceTypeReadsItsKeysAndStepsFromFourteen() {
+        #expect(InterfaceType().typeSteps == 0)
+        let list = [("interface.font.size", "16"), ("interface.font.family", "serif")].map { key, value in
+            SettingInfo(key: key, value: value, origin: .machine, default: "", help: "")
+        }
+        let type = InterfaceType(settings: list)
+        #expect(type.typeSteps == 2)
+        #expect(type.family == "serif")
+    }
 }

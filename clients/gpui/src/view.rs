@@ -77,7 +77,7 @@ pub use title::{BOTTOM, MenuRow, Symbols, TitleMenu, symbol};
 pub use debug::Answer as DebugAnswer;
 pub use settings::{SettingsEdit, SettingsReqs};
 use crate::{browser::{self, CHROME, Press}, command_palette::CommandPalette, daemon::{Endpoint, Event}, focus::Focus, footer, header::{self, Hit}, keymap::Keymap, layout::*, markdown::{self, Block, Text}, native::{Answer, BrowserEvent, BrowserState, Frame, Native}, pane_picker, popped::{Card, CardDrag, GRIP, Layer}, status, transcript::{Kind, Transcript}};
-use gpui::{Anchor, App, Bounds, ClipboardItem, Context, FocusHandle, FollowMode, FontStyle, FontWeight, HighlightStyle, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, StyledText, UnderlineStyle, Window, anchored, canvas, deferred, div, list, prelude::*, px, rgb, rgba};
+use gpui::{rems, Anchor, App, Bounds, ClipboardItem, Context, FocusHandle, FollowMode, FontStyle, FontWeight, HighlightStyle, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, StyledText, UnderlineStyle, Window, anchored, canvas, deferred, div, list, prelude::*, px, rgb, rgba};
 use wheel_proto::{PluginInfo, TitleButtonInfo, AgentInfo, ArtifactInfo, ClientMsg, NewPaneKind, PaneStatus, RecentDir, ServerMsg};
 use gpui_component::{Root, input::{Input, InputEvent, InputState}};
 use std::{cell::RefCell, collections::{BTreeMap, HashMap, HashSet}, ops::Range, rc::Rc};
@@ -413,6 +413,8 @@ pub struct Client {
     pub links: links::LinkState,
     /// The `chat.*` text settings as resolved for each space (`None`: the machine's).
     pub chat_types: HashMap<Option<String>, ChatType>,
+    /// This machine's `interface.font.*`, put on the theme by `apply_interface_type`.
+    pub interface_type: Option<InterfaceType>,
     /// The `chat.tools.*`, `chat.work.*`, `chat.thinking` and `chat.edits.*` values as resolved for
     /// each space (`None`: the machine's), by key; `wheel_chat` reads them.
     pub chat_layouts: HashMap<Option<String>, HashMap<String, String>>,
@@ -752,7 +754,7 @@ impl Client {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, prebuild_armed: false, made_ahead: HashSet::new(), placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
-            drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
+            drawn: Rc::default(), selection: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
@@ -766,6 +768,19 @@ impl Client {
             name_edit: None, pending_show: None, pending_pane: None, pump: None, term_pump: None,
         }
     }
+    /// Put the app's own font on gpui-component's theme, which every window's root draws from.
+    pub(crate) fn apply_interface_type(&self, cx: &mut gpui::App) {
+        // Only this Mac's own wheeld says how the app looks: a connection that has heard nothing leaves it.
+        let Some(look) = &self.interface_type else { return };
+        let (family, size) = (look.family, px(look.rem()));
+        let theme = gpui_component::Theme::global_mut(cx);
+        if theme.font_size != size || theme.font_family != family {
+            theme.font_size = size;
+            theme.font_family = family.into();
+            cx.refresh_windows();
+        }
+    }
+
     /// Take one thing the connection reported. Returns true when it was a layout.
     pub fn on_event(&mut self, event: Event) -> bool {
         if let Event::Message(message) = &event && self.on_settings_poll(message.as_ref()) {
@@ -965,6 +980,11 @@ impl Client {
                                     key if key.starts_with("chat.links.") || key.starts_with("links.") => self.link_setting(space.as_deref(), key, &s.value),
                                     key if chat_lines::is_layout_key(key) => {
                                         self.chat_layouts.entry(space.clone()).or_default().insert(key.to_owned(), s.value.clone());
+                                    }
+                                    key if key.starts_with("interface.") => {
+                                        if self.on_local_server() {
+                                            self.interface_type.get_or_insert_default().apply(key, &s.value);
+                                        }
                                     }
                                     "chat.font.size" | "chat.font.family" | "chat.line_height" | "chat.paragraph_spacing" | "chat.bold.weight" | "chat.bold.color" | "chat.text.color" => {
                                         self.chat_types.entry(space.clone()).or_default().apply(&s.key, &s.value);
@@ -3208,7 +3228,7 @@ impl Client {
                     cx.notify();
                 }
             }))
-            .child(div().h(px(TITLE)).w(px(r.w)).pl(px(panes::HEADER_LEAD - panes::HANDLE_PAD)).pr(px(6.)).gap(px(7.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(rgb(crate::racks::TEXT_PRIMARY)).flex().items_center().justify_between().overflow_hidden()
+            .child(div().h(px(TITLE)).w(px(r.w)).pl(px(panes::HEADER_LEAD - panes::HANDLE_PAD)).pr(px(6.)).gap(px(7.)).text_size(rems(12.5 / 16.)).font_weight(FontWeight::MEDIUM).text_color(rgb(crate::racks::TEXT_PRIMARY)).flex().items_center().justify_between().overflow_hidden()
                 .on_mouse_down(MouseButton::Left, cx.listener({
                     let id = p.leaf.id.clone();
                     move |this, e: &MouseDownEvent, _, cx| {
@@ -3859,7 +3879,7 @@ fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, em
     // Swift's AgentBody stack is.
     // As wide as the pane, so a long line (a task's output path, the footer's) truncates
     // instead of widening the body past the pane's edge.
-    div().relative().flex().flex_col().w_full().h(px(height.max(1.))).overflow_hidden()
+    let body = div().relative().flex().flex_col().w_full().h(px(height.max(1.))).overflow_hidden()
         .child(div().flex_none().h(px(LABEL)))
         .child(col)
         .children(tasks.strip)
@@ -3885,8 +3905,13 @@ fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, em
                 draft_mark: agent.map(|a| recorded(a, "draft", controls).into_any_element()),
                 box_mark: agent.map(|a| recorded(a, "composer", controls).into_any_element()),
             }).mt(px(COMPOSER_ABOVE))), cx)))
-        .child(footer_row(agent.unwrap_or(""), footer, controls))
+        .child(footer_row(agent.unwrap_or(""), footer, controls));
+    // `interface.font.*` stops at a chat: its composer and cards are measured in these points.
+    div().child(rem::RemScope::new(px(CHAT_PANE_REM)).w_full().font_family(".SystemUIFont").child(body))
 }
+
+/// The rem a chat pane draws in outside its transcript, whatever the interface's size.
+const CHAT_PANE_REM: f32 = 16.;
 
 use wheel_views::status::STATUS_LINE;
 
@@ -4140,7 +4165,7 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, t
     let settable = !choices.is_empty() && !locked;
     let help = if locked { footer::locked_help(option) } else { footer::control_help(option) };
     let (agent_id, option_id) = (agent.to_owned(), option.id.clone());
-    let mut control = div().id(gpui::ElementId::Name(format!("control-{pane}-{}", option.id).into())).tooltip(crate::tooltip::tip(&help)).relative().flex().flex_none().items_center().px(px(CONTROL_PAD / 2.)).gap_1p5().rounded_full().bg(rgb(crate::racks::SURFACE_RAISED)).text_size(px(CONTROL_TEXT)).text_color(rgb(if settable { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY }))
+    let mut control = div().id(gpui::ElementId::Name(format!("control-{pane}-{}", option.id).into())).tooltip(crate::tooltip::tip(&help)).relative().flex().flex_none().items_center().px(px(CONTROL_PAD / 2.)).gap_1p5().rounded_full().bg(rgb(crate::racks::SURFACE_RAISED)).text_size(rems(CONTROL_TEXT / 16.)).text_color(rgb(if settable { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY }))
         .children(tile)
         .child(footer::control_text(option))
         .child(recorded(agent, &option.id, controls));
@@ -4248,7 +4273,7 @@ fn context_ring(pane: &str, agent: &str, t: Option<&Transcript>, raw: bool, figu
 }
 
 
-use wheel_gpui_core::transcript::ChatType;
+use wheel_gpui_core::transcript::{ChatType, InterfaceType};
 use wheel_views::chat::{Texts, blocks_el, user_bubble};
 
 /// What stops a window from making a native view.

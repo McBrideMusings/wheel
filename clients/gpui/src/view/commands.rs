@@ -2,6 +2,7 @@
 //! the command palette's operations, the shortcut sheet and the confirmations a
 //! close asks. The palette, a key and a check all run an action through `run_action`, so an
 //! action has one procedure.
+use gpui::rems;
 use super::*;
 use crate::{actions::{self, Action}, command_palette::{CommandPalette, Item, Mode, MoveSpace, OpenPane, OpenSpace, PaletteAction, Verb}, keymap::{KeyChord, Keymap}};
 use gpui::Keystroke;
@@ -1094,7 +1095,7 @@ pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, wid
             .child(label)
     };
     let w = 300f32.min(width - 32.);
-    let mut card = div().w(px(w)).flex().flex_col().gap(px(8.)).p(px(14.)).rounded(px(14.)).bg(rgb(racks::SURFACE_SHEET)).border_1().border_color(rgb(racks::LINE_DIVIDER)).shadow_lg().text_size(px(13.)).text_color(rgb(racks::TEXT_PRIMARY))
+    let mut card = div().w(px(w)).flex().flex_col().gap(px(8.)).p(px(14.)).rounded(px(14.)).bg(rgb(racks::SURFACE_SHEET)).border_1().border_color(rgb(racks::LINE_DIVIDER)).shadow_lg().text_size(rems(13. / 16.)).text_color(rgb(racks::TEXT_PRIMARY))
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(c.title.clone()));
     if !c.message.is_empty() {
@@ -1112,7 +1113,7 @@ pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, wid
             }))
             .children(mark)
             .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(line.clone()))
-            .child(div().flex_none().size(px(14.)).rounded_full().flex().items_center().justify_center().bg(rgb(racks::TEXT_SECONDARY)).text_size(px(10.)).font_weight(FontWeight::BOLD).text_color(rgb(racks::SURFACE_SHEET)).child("→")));
+            .child(div().flex_none().size(px(14.)).rounded_full().flex().items_center().justify_center().bg(rgb(racks::TEXT_SECONDARY)).text_size(rems(10. / 16.)).font_weight(FontWeight::BOLD).text_color(rgb(racks::SURFACE_SHEET)).child("→")));
     }
     if !c.rows.is_empty() {
         card = card.child(list);

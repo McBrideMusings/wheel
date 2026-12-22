@@ -2,6 +2,7 @@
 //! filter field, a section per host the app knows with a new-session button and its sessions,
 //! then New Session and Add Remote Host…. The rows and their places are `crate::switcher`; this
 //! draws them, takes the keys and runs the row chosen.
+use gpui::rems;
 use super::fields::FieldId;
 use super::title::TitleMenu;
 use super::*;
@@ -191,7 +192,7 @@ impl Client {
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
         let (fx, fy) = rel(placed.field);
         el = el.child(div().absolute().left(px(fx)).top(px(fy)).w(px(placed.field.w)).h(px(placed.field.h)).rounded(px(8.)).bg(rgb(racks::SURFACE_RAISED)).px(px(8.)).flex().items_center().gap(px(6.))
-            .text_size(px(13.)).text_color(rgb(racks::TEXT_PRIMARY))
+            .text_size(rems(13. / 16.)).text_color(rgb(racks::TEXT_PRIMARY))
             .children(self.symbol("magnifyingglass", 12., racks::TEXT_SECONDARY))
             .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(self.field_element(&FieldId::SwitcherFilter, &self.switcher.filter))));
         let (lx, ly) = rel(placed.list);
@@ -210,7 +211,7 @@ impl Client {
         let at = |d: gpui::Div| d.absolute().left(px(rect.x - list.x)).top(px(rect.y - list.y)).w(px(rect.w)).h(px(rect.h));
         if row.kind == Kind::Heading {
             let colour = super::title::tint(row.color.as_deref()).unwrap_or(racks::TEXT_SECONDARY);
-            let mut head = at(div()).pl(px(6.)).pr(px(2.)).flex().items_center().gap(px(6.)).text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY))
+            let mut head = at(div()).pl(px(6.)).pr(px(2.)).flex().items_center().gap(px(6.)).text_size(rems(13. / 16.)).text_color(rgb(racks::TEXT_SECONDARY))
                 .child(div().w(px(18.)).flex_none().flex().justify_center().children(self.symbol(&row.icon, 13., colour)))
                 .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(row.title.clone()));
             if let Some((button, on)) = row.button.clone() {
@@ -244,18 +245,18 @@ impl Client {
         let id = row.id.clone();
         let text = if row.enabled { racks::TEXT_PRIMARY } else { racks::TEXT_TERTIARY };
         let lead = match row.kind {
-            Kind::Session => div().w(px(18.)).flex_none().flex().justify_center().text_size(px(12.)).child(if row.checked { "✓" } else { "" }).into_any_element(),
+            Kind::Session => div().w(px(18.)).flex_none().flex().justify_center().text_size(rems(12. / 16.)).child(if row.checked { "✓" } else { "" }).into_any_element(),
             _ => div().w(px(18.)).flex_none().flex().justify_center().children(self.symbol(&row.icon, 13., racks::TEXT_CODE)).into_any_element(),
         };
         // The name and its mark sit together, as Rex's blue dot follows the session's name.
         let name = div().flex_1().min_w(px(0.)).flex().items_center().gap(px(6.))
             .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(row.title.clone()))
             .children(row.status.as_ref().and_then(|s| crate::status::dot(s, &self.status_dots, gpui::ElementId::Name(format!("switcher-dot-{}", row.id).into()))));
-        let el = at(div()).px(px(6.)).rounded(px(7.)).flex().items_center().gap(px(6.)).text_size(px(13.)).font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(text))
+        let el = at(div()).px(px(6.)).rounded(px(7.)).flex().items_center().gap(px(6.)).text_size(rems(13. / 16.)).font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(text))
             .when(selected, |d| d.bg(rgb(racks::MENU_SELECTED)))
             .child(lead)
             .child(name)
-            .child(div().flex_none().text_size(px(12.)).text_color(if selected { rgba(racks::ON_ACCENT_HINT_RGBA) } else { rgb(racks::TEXT_SECONDARY) }).child(row.trailing.clone()));
+            .child(div().flex_none().text_size(rems(12. / 16.)).text_color(if selected { rgba(racks::ON_ACCENT_HINT_RGBA) } else { rgb(racks::TEXT_SECONDARY) }).child(row.trailing.clone()));
         if !row.enabled {
             return el.into_any_element();
         }

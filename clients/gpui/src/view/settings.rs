@@ -1058,7 +1058,7 @@ impl Client {
         } else {
             match self.settings.tab {
                 Tab::General | Tab::Agents | Tab::Usage | Tab::Keys => self.topic_page(self.settings.tab.topic().unwrap(), cx),
-                Tab::Interface => div().flex().flex_col().gap_4().child(self.views_box(cx)).child(self.pane_header_box(cx)).child(self.view_button_box(cx)),
+                Tab::Interface => div().flex().flex_col().gap_4().child(self.interface_font_section(cx)).child(self.views_box(cx)).child(self.pane_header_box(cx)).child(self.view_button_box(cx)),
                 Tab::Chat | Tab::Terminal => self.chat_like_page(self.settings.tab.topic().unwrap(), cx),
                 Tab::Artifacts => self.builtins_page(cx),
                 Tab::Guidance => self.guidance_page(cx),
@@ -1161,7 +1161,7 @@ impl Client {
         let mut found = false;
         for (tab, keywords) in [
             (Tab::General, "launch restore windows at launch dock badge permissions server restart command line folder access"),
-            (Tab::Interface, "views pins title row pane header split interface layout buttons"),
+            (Tab::Interface, "font text size preset views pins title row pane header split interface layout buttons"),
             (Tab::Agents, "agent homes"),
             (Tab::Usage, "usage labels agents"),
             (Tab::Keys, "shortcuts keyboard key bindings keymap"),
@@ -1700,6 +1700,28 @@ impl Client {
             form = form.child(div().p_2().rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(LINE)).font_family("Menlo").text_xs().child(self.settings.topic_toml(topic)));
         }
         self.content(layer, form, cx)
+    }
+
+    /// The app's own font: its presets and keys, or why another machine's window cannot set it.
+    fn interface_font_section(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        if !self.on_local_server() {
+            return boxed(div().px_3().py_2().text_color(rgb(DIM)).child("The app's font is set on this Mac's server. Switch to it to change it."));
+        }
+        div().flex().flex_col().gap_4().children(self.presets_box(Topic::Interface, cx)).child(self.interface_font_box(cx))
+    }
+
+    /// This machine's `interface.*` keys, as the Chat and Terminal pages draw theirs.
+    fn interface_font_box(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let settings: Vec<wheel_proto::SettingInfo> = self.settings.settings_in(Layer::Global, Topic::Interface).into_iter().cloned().collect();
+        let mut rows = div().flex().flex_col();
+        for (index, setting) in settings.iter().enumerate() {
+            if index > 0 {
+                rows = rows.child(divider());
+            }
+            let field = self.settings.field(Layer::Global, &setting.key);
+            rows = rows.child(self.topic_row(setting, field, cx));
+        }
+        boxed(rows)
     }
 
     /// One key: its title and description, the control for its kind, and where the shown file
@@ -2380,6 +2402,7 @@ fn preset_area(topic: Topic) -> Option<PresetArea> {
     match topic {
         Topic::Chat => Some(PresetArea::Chat),
         Topic::Terminal => Some(PresetArea::Terminal),
+        Topic::Interface => Some(PresetArea::Interface),
         _ => None,
     }
 }

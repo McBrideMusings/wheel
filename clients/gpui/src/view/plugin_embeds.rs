@@ -10,6 +10,7 @@
 //! its own key, `<host pane>#<node id>`: a terminal pane and agent body GPUI draws, or the native
 //! slot a WebView, Map or VideoStream is placed in on the embed's drawn rect, cut to the page's
 //! visible body.
+use gpui::rems;
 use super::*;
 use wheel_plugin_view::draw::{Draw, Env, SECONDARY, greedy};
 use wheel_plugin_view::embeds::{Overlay, embed_key};
@@ -291,7 +292,7 @@ fn markers(n: &ViewNode) -> Vec<(String, f64, f64)> {
 /// An artifact embed's words while it has no page: "Opening <name>", or wheeld's refusal, in the
 /// footnote style `ArtifactEmbedView` draws them in.
 fn opening(text: String) -> gpui::Div {
-    over(div().p(px(8.)).flex().items_center().justify_center().text_center().text_size(px(10.)).text_color(rgba(SECONDARY)).child(text))
+    over(div().p(px(8.)).flex().items_center().justify_center().text_center().text_size(rems(10. / 16.)).text_color(rgba(SECONDARY)).child(text))
 }
 
 /// `words` laid over the embed's frame, taking no room of their own. An embed is as wide as it is
@@ -330,7 +331,7 @@ pub(super) fn note(text: &str) -> gpui::Div {
     if text.is_empty() {
         return div().size_full();
     }
-    over(div().p(px(8.)).flex().items_center().justify_center().text_center().text_size(px(12.)).text_color(rgba(SECONDARY))
+    over(div().p(px(8.)).flex().items_center().justify_center().text_center().text_size(rems(12. / 16.)).text_color(rgba(SECONDARY))
         .rounded(px(6.)).border_1().border_dashed().border_color(rgba(NOTE_BORDER)).child(text.to_owned()))
 }
 

@@ -38,6 +38,7 @@ struct PhoneApp: App {
                     }
                 }
             }
+            .modifier(InterfaceFont(type: servers.shown?.interfaceType ?? InterfaceType()))
             // Voice mode's turns and its audio's own stops reach the shown server's session wherever the pane is.
             .onChange(of: Voice.shared.said) { _, said in servers.shown?.voice.heard(said) }
             .onChange(of: Voice.shared.phase) { _, phase in servers.shown?.voice.audioStopped(phase: phase, problem: Voice.shared.problem) }
@@ -55,5 +56,53 @@ struct PhoneApp: App {
                 if ask { PushCenter.shared.start() }
             }
         }
+    }
+}
+
+/// This machine's `interface.font.*` over the app: its family as the font design, its size as that
+/// many Dynamic Type steps from the phone's own setting. Chat and terminal text have their own.
+private struct InterfaceFont: ViewModifier {
+    let type: InterfaceType
+    @Environment(\.dynamicTypeSize) private var system
+
+    private var size: DynamicTypeSize {
+        let all = DynamicTypeSize.allCases
+        let index = (all.firstIndex(of: system) ?? 0) + type.typeSteps
+        return all[min(max(index, 0), all.count - 1)]
+    }
+
+    private var design: Font.Design? {
+        switch type.family {
+        case "serif": .serif
+        case "rounded": .rounded
+        case "mono": .monospaced
+        default: nil
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content.fontDesign(design).dynamicTypeSize(size).environment(\.phoneTypeSize, system)
+    }
+}
+
+private struct PhoneTypeSizeKey: EnvironmentKey {
+    static let defaultValue: DynamicTypeSize? = nil
+}
+
+extension EnvironmentValues {
+    /// The phone's own text setting, under the interface's steps.
+    var phoneTypeSize: DynamicTypeSize? {
+        get { self[PhoneTypeSizeKey.self] }
+        set { self[PhoneTypeSizeKey.self] = newValue }
+    }
+}
+
+/// A chat pane's text is its own: the interface's face and steps come off again.
+struct ChatPaneType: ViewModifier {
+    @Environment(\.phoneTypeSize) private var phone
+    @Environment(\.dynamicTypeSize) private var current
+
+    func body(content: Content) -> some View {
+        content.fontDesign(nil).dynamicTypeSize(phone ?? current)
     }
 }

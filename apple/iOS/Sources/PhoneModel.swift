@@ -251,6 +251,8 @@ final class PhoneModel {
     private(set) var settingsLoaded = false
     /// The ranks `status.dots` lists: the statuses that draw a dot. Every rank until the daemon says.
     private(set) var statusDots = Set(StatusRank.allCases)
+    /// The shown server's `interface.font.*`, put on the app's root.
+    private(set) var interfaceType = InterfaceType()
     /// The settings list asked at connect for `status.dots`, so the dots follow the setting with
     /// the Settings sheet closed.
     private var statusDotsReq: UInt64?
@@ -2446,6 +2448,11 @@ final class PhoneModel {
                 Log.info("server renamed by its settings: name \(renamed.name ?? "none") colour \(renamed.color ?? "none")")
                 named(renamed)
             }
+        }
+        if list.contains(where: { $0.key == "interface.font.size" }) {
+            let type = InterfaceType(settings: list)
+            if type != interfaceType { Log.info("interface.font: \(type.family) \(type.size)") }
+            interfaceType = type
         }
         if let dots = list.first(where: { $0.key == "status.dots" }) {
             let ranks = StatusRank.listed(dots.value)

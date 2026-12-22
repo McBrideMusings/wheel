@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # § iPhone presets: the machine's Appearance page saves a chat preset, unmarks it when a value
 # changes elsewhere, and using it writes the value back. PresetsUITests drives the page.
-# Shot in `$WHEEL_SHOTS`: `presets-used.png`.
+# Then the Interface size and face reach the phone.
+# Shots in `$WHEEL_SHOTS`: `presets-used.png`, `interface-14.png`, `interface-17.png`.
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of WheelPhone (project-verify § iPhone home).
 # Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
@@ -28,6 +29,18 @@ if step used; then
   check "using it on the phone writes the face" poll 10 value chat.font.family serif
   xcrun simctl io "$UDID" screenshot "$SHOTS/presets-used.png" >/dev/null 2>&1
   ack used
+fi
+if step interface; then
+  xcrun simctl io "$UDID" screenshot "$SHOTS/interface-14.png" >/dev/null 2>&1
+  w config set --machine interface.font.size 17 >/dev/null
+  w config set --machine interface.font.family serif >/dev/null
+  ack interface
+fi
+if step interface-large; then
+  check "the interface font reaches the phone" poll 10 plog "interface.font: serif 17"
+  sleep 1
+  xcrun simctl io "$UDID" screenshot "$SHOTS/interface-17.png" >/dev/null 2>&1
+  ack interface-large
 fi
 cp "$SYNC/tree.txt" "$SHOTS/presets-tree.txt" 2>/dev/null
 ios_ui_finish presets

@@ -27,7 +27,7 @@ impl Client {
         let quick = self.picker_buttons();
         // A button too narrow for its name shows the tile and its key alone.
         let named = (column - 8. * (quick.len() as f32 - 1.)) / quick.len() as f32 >= 56.;
-        let mut buttons = div().flex().gap(px(8.)).h(px(BUTTONS_H)).w(px(column)).relative();
+        let mut buttons = div().flex().gap(px(8.)).h(rems(BUTTONS_H / 16.)).w(px(column)).relative();
         for (n, (item, found)) in quick.into_iter().enumerate() {
             // At rest Terminal is what Return opens, so it carries the accent border.
             let ready = item.kind == Kind::Terminal && !typing && keyed;

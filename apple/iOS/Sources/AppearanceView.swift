@@ -91,6 +91,20 @@ struct AppearanceView: View {
                     .accessibilityIdentifier("appearance-chat-thinking")
             }
             if layer == .global { PresetSection(model: model, area: .chat, title: "Chat presets") }
+            // This machine's only, so a project's page has no section.
+            if layer == .global {
+                Section("Interface") {
+                    Picker("Font", selection: binding("interface.font.family")) {
+                        ForEach(choices("interface.font.family", fallback: ["system", "serif", "rounded", "mono"]), id: \.self) { Text($0.capitalized).tag($0) }
+                    }
+                    .accessibilityIdentifier("appearance-interface-font")
+                    Picker("Size", selection: sizeBinding("interface.font.size")) {
+                        ForEach(sizes("interface.font.size", fallback: 12...18), id: \.self) { Text("\($0) pt").tag($0) }
+                    }
+                    .accessibilityIdentifier("appearance-interface-size")
+                }
+                PresetSection(model: model, area: .interface, title: "Interface presets")
+            }
             Section("Code theme") {
                 ForEach(choices("code.theme", fallback: ["wheel-muted", "xcode", "github", "mono", "solarized"]), id: \.self) { name in
                     Button {

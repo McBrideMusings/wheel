@@ -2706,12 +2706,13 @@ pub enum PresetAction {
     Rm,
 }
 
-/// Which settings a preset holds: the terminal's look, or the chat's.
+/// Which settings a preset holds: the terminal's look, the chat's, or the rest of the app's.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PresetArea {
     Terminal,
     Chat,
+    Interface,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

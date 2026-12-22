@@ -321,6 +321,7 @@ struct SpaceCarousel: View {
             AgentPane(model: model, pane: pane.id, agent: agent, harness: harness, chat: chat,
                       back: back(from: pane.id), stack: page ? stack(shown: pane) : nil, settings: page ? { settingsShown = SettingsOpening(route: nil) } : nil,
                       overview: page ? { openOverview() } : nil)
+                .modifier(ChatPaneType())
                 // Behind the page, so what scrolls sideways on its own fill (a code block) stays untinted.
                 .background(SwipeArea.tint)
         } else if let link = model.pluginPanes[pane.id] {
@@ -827,6 +828,7 @@ private struct PluginEmbed: View {
                 model.artifactEmbed(host: host, name: embed.pane)
             case let (.agentChat, .agent(agent, harness, _)?) where model.chats[agent] != nil:
                 AgentPane(model: model, pane: embed.pane, agent: agent, harness: harness, chat: model.chats[agent]!)
+                    .modifier(ChatPaneType())
             case let (.terminal, .terminal(term, _)?):
                 // A new identity per term: a pane that starts another shell gets a new surface.
                 TerminalEmbed(model: model, host: host, term: term).id(term)

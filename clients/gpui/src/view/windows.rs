@@ -2,6 +2,7 @@
 //! TitleRow.swift's WindowTitle, SessionMenu.swift): the record it writes to the app's list of
 //! windows, its name and the title field that edits it, closing it, Rename Session…, and placing
 //! a space in this window for `wheel window space-move`.
+use gpui::rems;
 use super::*;
 use super::settings::{DIM, LINE, TEXT};
 use crate::windows::{self, Record};
@@ -502,11 +503,11 @@ impl Client {
             (false, None, Some(host)) => (format!("Paste the pairing code from {host}"), racks::TEXT_SECONDARY),
             (false, None, None) => ("Type an ssh:// login or https:// address".to_owned(), racks::TEXT_SECONDARY),
         };
-        let field = div().h(px(28.)).rounded(px(8.)).bg(rgb(racks::SURFACE_RAISED)).px(px(8.)).flex().items_center().gap(px(6.)).text_size(px(13.)).text_color(rgb(racks::TEXT_PRIMARY))
+        let field = div().h(px(28.)).rounded(px(8.)).bg(rgb(racks::SURFACE_RAISED)).px(px(8.)).flex().items_center().gap(px(6.)).text_size(rems(13. / 16.)).text_color(rgb(racks::TEXT_PRIMARY))
             .children(self.symbol("magnifyingglass", 12., racks::TEXT_SECONDARY))
             .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(self.field_element(&super::fields::FieldId::WindowName, &edit.draft)));
         // A fixed-height line: Pairing… or an error replaces the hint without resizing the panel.
-        let hint = div().h(px(44.)).px(px(8.)).flex().items_center().justify_center().text_size(px(13.)).text_color(rgb(colour))
+        let hint = div().h(px(44.)).px(px(8.)).flex().items_center().justify_center().text_size(rems(13. / 16.)).text_color(rgb(colour))
             .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(line));
         let panel = div().absolute().top(px(HEADER + 34.)).left(px(((width - 328.) / 2.).max(16.))).w(px(328f32.min(width - 32.))).p(px(4.))
             .rounded(px(racks::desktop::MENU_RADIUS)).bg(rgba(racks::MENU_BG_RGBA)).border_1().border_color(rgb(racks::MENU_BORDER)).shadow_lg()

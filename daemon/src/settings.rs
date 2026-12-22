@@ -515,8 +515,8 @@ pub(crate) const SESSIONS_CLOSE_EMPTY: &str = "sessions.close_empty";
 pub(crate) const KEYBIND: &str = "keybind";
 
 /// The keys only this machine's file sets: what the usage strip shows, the programs the agents run,
-/// whether the daemon listens for remote clients, which status dots show, where its logs go and
-/// which keys do what belong to the machine, not to any one space.
+/// whether the daemon listens for remote clients, which status dots show, where its logs go, the
+/// app's own font and which keys do what belong to the machine, not to any one space.
 fn machine_only(id: &str) -> bool {
     id == KEYBIND
         || id.starts_with("usage.")
@@ -528,13 +528,14 @@ fn machine_only(id: &str) -> bool {
         || id.starts_with("push.")
         || id.starts_with("spaces.")
         || id.starts_with("sessions.")
+        || id.starts_with("interface.")
 }
 
 /// Every setting wheel has. A key absent here does not exist: a `get` or a `set` naming one is
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 91] = [
+const KEYS: [Key; 93] = [
     Key {
         id: TAILNET_ENABLED,
         accepts: Accepts::Bool,
@@ -744,6 +745,18 @@ const KEYS: [Key; 91] = [
         accepts: Accepts::Keybind,
         default: "",
         help: "Key bindings over Wheel's own, comma separated, written as Ghostty writes them: cmd+shift+d=split-down binds a key, cmd+d=unbind frees one, and clear drops every binding before it. Modifiers are cmd, ctrl, opt and shift; keys are a letter, a digit, f1–f12 or a name (enter, tab, escape, arrow_left, comma, equal, minus, bracket_left). Read from this machine's file only.",
+    },
+    Key {
+        id: "interface.font.family",
+        accepts: Accepts::Choice(&["system", "serif", "rounded", "mono"]),
+        default: "system",
+        help: "The typeface of the app outside chats and terminals: system, serif, rounded or mono. The Mac draws rounded as system. Read from this machine's file only.",
+    },
+    Key {
+        id: "interface.font.size",
+        accepts: Accepts::Int(12, 18),
+        default: "14",
+        help: "The size of the app's own text in points, 12 to 18; chats and terminals have their own. Read from this machine's file only.",
     },
     Key {
         id: "terminal.font.family",

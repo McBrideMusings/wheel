@@ -14,6 +14,13 @@ set_ chat.font.family serif
 w preset save chat "Big serif" >/dev/null
 check "a saved preset is current" current chat "Big serif"
 w preset save terminal Plain >/dev/null
+set_ interface.font.size 16
+w preset save interface Roomy >/dev/null
+set_ interface.font.size 14
+w preset use interface Roomy >/dev/null
+check "an interface preset writes its size" value interface.font.size 16
+check "and leaves chat alone" value chat.font.size 18
+check "a project file cannot set the interface's font" test "$(w config set interface.font.size 15 2>&1 | grep -ci 'machine')" -ge 1
 set_ chat.font.size 12
 set_ chat.density compact
 set_ terminal.font.size 20

@@ -25,12 +25,13 @@ const CHAT: [&str; 14] = [
     "chat.list.bullet",
 ];
 
-const AREAS: [PresetArea; 2] = [PresetArea::Terminal, PresetArea::Chat];
+const AREAS: [PresetArea; 3] = [PresetArea::Terminal, PresetArea::Chat, PresetArea::Interface];
 
 fn area_name(area: PresetArea) -> &'static str {
     match area {
         PresetArea::Terminal => "terminal",
         PresetArea::Chat => "chat",
+        PresetArea::Interface => "interface",
     }
 }
 
@@ -38,6 +39,7 @@ fn keys(area: PresetArea) -> impl Iterator<Item = &'static Key> {
     KEYS.iter().filter(move |k| match area {
         PresetArea::Terminal => k.id.starts_with("terminal.") && k.id != SHELL,
         PresetArea::Chat => k.id.starts_with("code.") || CHAT.contains(&k.id),
+        PresetArea::Interface => k.id.starts_with("interface."),
     })
 }
 
@@ -84,7 +86,7 @@ impl AppState {
         if action == PresetAction::Ls {
             return presets_in(&path);
         }
-        let area = area.ok_or("name the preset's area: terminal or chat")?;
+        let area = area.ok_or("name the preset's area: terminal, chat or interface")?;
         let name = Accepts::Name.take(name)?;
         if name.is_empty() {
             return Err("name the preset".into());

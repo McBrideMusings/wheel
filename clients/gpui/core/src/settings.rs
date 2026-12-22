@@ -24,10 +24,11 @@ pub enum Topic {
     Keys,
     Chat,
     Terminal,
+    Interface,
 }
 
 impl Topic {
-    pub const ALL: [Topic; 6] = [Topic::General, Topic::Agents, Topic::Usage, Topic::Keys, Topic::Chat, Topic::Terminal];
+    pub const ALL: [Topic; 7] = [Topic::General, Topic::Interface, Topic::Agents, Topic::Usage, Topic::Keys, Topic::Chat, Topic::Terminal];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -37,6 +38,7 @@ impl Topic {
             Topic::Keys => "Keys",
             Topic::Chat => "Chat",
             Topic::Terminal => "Terminal",
+            Topic::Interface => "Interface",
         }
     }
 
@@ -50,6 +52,7 @@ impl Topic {
             Some("keybind") => Topic::Keys,
             Some("chat") | Some("code") => Topic::Chat,
             Some("terminal") => Topic::Terminal,
+            Some("interface") => Topic::Interface,
             _ => Topic::General,
         }
     }
@@ -117,10 +120,11 @@ impl Tab {
         Tab::ALL.into_iter().find(|t| t.id() == id)
     }
 
-    /// The topic a machine page draws, for the six that are one.
+    /// The topic a machine page draws, for the seven that are one.
     pub fn topic(self) -> Option<Topic> {
         match self {
             Tab::General => Some(Topic::General),
+            Tab::Interface => Some(Topic::Interface),
             Tab::Agents => Some(Topic::Agents),
             Tab::Usage => Some(Topic::Usage),
             Tab::Keys => Some(Topic::Keys),
@@ -1042,6 +1046,7 @@ mod tests {
         assert_eq!(Topic::of("terminal.shell"), Topic::General);
         assert_eq!(Topic::of("terminal.font"), Topic::Terminal);
         assert_eq!(Topic::of("keybind"), Topic::Keys);
+        assert_eq!(Topic::of("interface.font.size"), Topic::Interface);
         assert_eq!(Topic::of("browser.homepage"), Topic::General);
     }
 

@@ -516,19 +516,19 @@ enum PresetCommand {
     },
     /// Keep this machine's settings for an area under a name, replacing a preset of that name.
     Save {
-        /// terminal or chat.
+        /// terminal, chat or interface.
         area: String,
         name: String,
     },
     /// Write a preset's values into this machine's wheel.toml.
     Use {
-        /// terminal or chat.
+        /// terminal, chat or interface.
         area: String,
         name: String,
     },
     /// Remove a preset.
     Rm {
-        /// terminal or chat.
+        /// terminal, chat or interface.
         area: String,
         name: String,
     },
@@ -5652,7 +5652,8 @@ async fn preset(conn: &mut Conn, command: PresetCommand) -> Result<(), Fail> {
         None => None,
         Some("terminal") => Some(PresetArea::Terminal),
         Some("chat") => Some(PresetArea::Chat),
-        Some(other) => return Err(Fail::Other(format!("no preset area {other}: terminal or chat"))),
+        Some("interface") => Some(PresetArea::Interface),
+        Some(other) => return Err(Fail::Other(format!("no preset area {other}: terminal, chat or interface"))),
     };
     let req = conn.req();
     let presets = match conn.call(ClientMsg::Preset { req: Some(req), action, area, name }, req).await? {
@@ -5666,8 +5667,9 @@ async fn preset(conn: &mut Conn, command: PresetCommand) -> Result<(), Fail> {
             let area = match p.area {
                 PresetArea::Terminal => "terminal",
                 PresetArea::Chat => "chat",
+                PresetArea::Interface => "interface",
             };
-            println!("{} {area:<8} {}", if p.current { "*" } else { " " }, p.name);
+            println!("{} {area:<9} {}", if p.current { "*" } else { " " }, p.name);
         }
     }
     Ok(())

@@ -7,7 +7,7 @@ use super::*;
 use super::settings::{SELECTED, BOX, DIM, LINE, PANEL, TEXT, button, click};
 use crate::racks;
 use crate::strip::{self, Item};
-use gpui::{Image, TextRun, relative};
+use gpui::{rems, Image, TextRun, relative};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use wheel_proto::{TitleSide, UsageAccount, UsageAgent, UsageMeterLevel};
@@ -560,13 +560,13 @@ impl Client {
                     let name = if self.renaming_window() {
                         div().min_w(px(0.)).overflow_hidden().child(self.window_title_element(&chip.label))
                     } else {
-                        div().overflow_hidden().text_ellipsis().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(chip.label.clone())
+                        div().overflow_hidden().text_ellipsis().text_size(rems(12.5 / 16.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_PRIMARY)).child(chip.label.clone())
                     };
                     el = el.justify_start().gap(px(8.)).px(px(8.)).rounded(px(8.)).cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
                         .children(self.symbol(&chip.icon, 16., racks::TEXT_SECONDARY))
-                        .child(div().flex().flex_col().min_w(px(0.)).overflow_hidden().line_height(px(13.))
+                        .child(div().flex().flex_col().min_w(px(0.)).overflow_hidden().line_height(px((13. * self.interface_type.as_ref().map_or(16., |t| t.rem()) / 16.).min(r.h / 2.)))
                             .child(name)
-                            .child(div().overflow_hidden().text_ellipsis().text_size(px(10.5)).text_color(rgb(racks::TEXT_SECONDARY)).child(chip.detail.clone())));
+                            .child(div().overflow_hidden().text_ellipsis().text_size(rems(10.5 / 16.)).text_color(rgb(racks::TEXT_SECONDARY)).child(chip.detail.clone())));
                 }
                 Hit::Tab(space) => {
                     let space = space.clone();
@@ -577,10 +577,10 @@ impl Client {
                     let label: gpui::AnyElement = match &renaming {
                         Some(rn) => div().flex_1().min_w(px(0.)).h(px(20.)).px(px(4.)).rounded_sm().bg(rgb(racks::BG_PANE)).border_1().border_color(rgb(if rn.error.is_some() { racks::STOPPED } else { racks::ACCENT }))
                             .overflow_hidden().whitespace_nowrap().text_xs().flex().items_center().child(self.field_element(&super::fields::FieldId::SpaceName, &rn.draft)).into_any_element(),
-                        None => div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(px(12.5)).text_color(rgb(if chip.active { racks::TEXT_PRIMARY } else { racks::TEXT_SECONDARY })).child(chip.label.clone()).into_any_element(),
+                        None => div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().text_size(rems(12.5 / 16.)).text_color(rgb(if chip.active { racks::TEXT_PRIMARY } else { racks::TEXT_SECONDARY })).child(chip.label.clone()).into_any_element(),
                     };
                     let (close_id, menu_id, control_id) = (space.clone(), space.clone(), space.clone());
-                    let close = div().w(px(header::TAB_CLOSE)).h(px(header::TAB_CLOSE)).flex_none().rounded(px(5.)).flex().items_center().justify_center().text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY))
+                    let close = div().w(px(header::TAB_CLOSE)).h(px(header::TAB_CLOSE)).flex_none().rounded(px(5.)).flex().items_center().justify_center().text_size(rems(13. / 16.)).text_color(rgb(racks::TEXT_SECONDARY))
                         .hover(|s| s.bg(rgb(racks::TITLEBAR_BUTTON)))
                         .when(!chip.active && !away, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -623,7 +623,7 @@ impl Client {
                         .bg(rgb(if chip.active { racks::TITLEBAR_SESSION_PILL } else { racks::WINDOW_BG }))
                         .when(!chip.active, |d| d.hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL))))
                         .when(shown > 0, |d| d.child(div().relative().flex_none().w(px(stack_w)).h(px(header::TILE)).children(tiles)))
-                        .when(more > 0, |d| d.child(div().flex_none().text_size(px(10.)).text_color(rgb(racks::TEXT_TERTIARY)).child(format!("+{more}"))))
+                        .when(more > 0, |d| d.child(div().flex_none().text_size(rems(10. / 16.)).text_color(rgb(racks::TEXT_TERTIARY)).child(format!("+{more}"))))
                         .child(label)
                         .child(close);
                 }
@@ -632,7 +632,7 @@ impl Client {
                     // in the accent with its glyph on it. A badge is a count pill or a dot at its corner; the Agents button's is always a dot.
                     let colour = if chip.active { racks::ON_ACCENT } else if chip.enabled { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
                     let face: gpui::AnyElement = match &chip.hit {
-                        Hit::Palette => div().text_size(px(14.)).line_height(px(14.)).text_color(rgb(colour)).child("⌘").into_any_element(),
+                        Hit::Palette => div().text_size(rems(14. / 16.)).line_height(rems(14. / 16.)).text_color(rgb(colour)).child("⌘").into_any_element(),
                         _ => self.symbol(&chip.icon, 14., colour).unwrap_or_else(|| div().child(chip.icon.clone()).into_any_element()),
                     };
                     let dot = tint(chip.tint.as_deref()).unwrap_or(racks::NEEDS_YOU);
@@ -826,14 +826,14 @@ impl Client {
         for ((row, r), at_y) in rows.into_iter().zip(placed) {
             let at = div().absolute().left(px(r.x - frame.x)).top(px(at_y.y)).w(px(r.w)).h(px(r.h)).opacity(at_y.alpha);
             let Some(harness) = row.icon.clone() else {
-                inner = inner.child(at.px(px(8.)).flex().items_center().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_TERTIARY)).child(row.title.clone()));
+                inner = inner.child(at.px(px(8.)).flex().items_center().text_size(rems(11.5 / 16.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_TERTIARY)).child(row.title.clone()));
                 continue;
             };
             let current = row.id.strip_prefix("agent:").and_then(|r| r.rsplit_once(':'))
                 .is_some_and(|(server, pane)| server == here && self.focus.current.as_deref() == Some(pane));
             let id = row.id.clone();
             let tile = self.pane_tile(header::kind_tile("agent", Some(&harness)), 22., 6., 9., cx);
-            let text = |size: f32, colour: u32, words: String| div().w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(size)).line_height(px(size + 4.)).text_color(rgb(colour)).child(words);
+            let text = |size: f32, colour: u32, words: String| div().w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(rems(size / 16.)).line_height(rems((size + 4.) / 16.)).text_color(rgb(colour)).child(words);
             let asks = row.mark == Some(CardMark::Request);
             let mark: Option<gpui::AnyElement> = match row.mark {
                 Some(CardMark::Request) => self.symbol("hand.raised.fill", 13., racks::NEEDS_YOU),
@@ -863,7 +863,7 @@ impl Client {
                     animating |= fade < 1. || row.note_phase.is_some();
                     let words: String = if note.chars().count() > 38 { note.chars().take(37).chain(std::iter::once('…')).collect() } else { note.clone() };
                     let pill = div().min_w(px(0.)).h(px(20.)).px(px(8.)).rounded_full().bg(rgb(racks::SURFACE_SELECTED)).opacity(fade)
-                        .whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(11.5)).line_height(px(20.)).text_color(rgb(DIM));
+                        .whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(rems(11.5 / 16.)).line_height(rems(20. / 16.)).text_color(rgb(DIM));
                     let pill = match row.note_phase {
                         Some(phase) => pill.child(wheel_views::status::shimmer_words(&words, wheel_views::status::mix(racks::TEXT_SECONDARY, phase.tint(), 0.55), wheel_gpui_core::transcript::now_secs())),
                         None => pill.child(note),
@@ -970,7 +970,7 @@ impl Client {
         let (w, h) = self.win.viewport;
         let marks = self.connection_marks();
         let hosted = self.sync_row_host();
-        let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 4.)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().overflow_hidden().whitespace_nowrap().text_size(px(ROW_TEXT)).text_color(rgb(TEXT));
+        let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 4.)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().overflow_hidden().whitespace_nowrap().text_size(rems(ROW_TEXT / 16.)).text_color(rgb(TEXT));
         let (shown, more) = stack_split(marks.iter().map(|(_, up, _)| *up).collect::<Vec<_>>().as_slice());
         let words = marks.iter().map(|(_, _, words)| words.as_str()).collect::<Vec<_>>().join("\n");
         let (step, stack_w) = stack_layout(shown.len(), more);

@@ -6,7 +6,7 @@ use super::*;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::list::ListItem;
 use gpui_component::tree::{tree, TreeItem, TreeState};
-use gpui::{img, Focusable as _, ImageSource};
+use gpui::{rems, img, Focusable as _, ImageSource};
 use std::collections::BTreeSet;
 use std::time::Instant;
 use std::cell::Cell;
@@ -857,7 +857,7 @@ impl Client {
     }
 
     fn files_tree(&self, pane: &str, p: &FilesPane, (w, h): (f32, f32), cx: &mut Context<Self>) -> gpui::Div {
-        let col = div().w(px(w)).h(px(h)).flex_none().flex().flex_col().border_r_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_size(px(12.5));
+        let col = div().w(px(w)).h(px(h)).flex_none().flex().flex_col().border_r_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_size(rems(12.5 / 16.));
         let col = if p.free { col.child(self.files_path_bar(pane, p, cx)) } else { col };
         if let Some(error) = p.errors.get("") {
             return col.child(div().p_2().text_color(rgb(crate::racks::STOPPED)).child(error.clone()));
@@ -972,7 +972,7 @@ impl Client {
         let body = div().flex_1().min_h(px(0.)).w_full().overflow_hidden();
         let diff_view = open.diff.as_ref().and_then(|d| d.as_ref()).and(open.diff_view.as_ref());
         let body = match (&open.shows, diff_view) {
-            (_, Some(view)) => body.child(Input::new(view).appearance(false).disabled(true).h_full().font_family("Menlo").text_size(px(12.))),
+            (_, Some(view)) => body.child(Input::new(view).appearance(false).disabled(true).h_full().font_family("Menlo").text_size(rems(12. / 16.))),
             (Shows::Loading, _) => body.p_3().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("Loading…"),
             (Shows::Failed(error), _) => body.p_3().text_color(rgb(crate::racks::STOPPED)).child(error.clone()),
             (Shows::Binary, _) => body,
@@ -998,7 +998,7 @@ impl Client {
             (Shows::Markdown, _) if !open.source => body.child(div().id(gpui::ElementId::Name(format!("files-md-{pane}").into())).size_full().overflow_y_scroll().p_3()
                 .child(self.files_blocks(pane, p, &open.markdown_blocks(cx), cx))),
             _ => match &open.editor {
-                Some(editor) => body.child(Input::new(editor).appearance(false).disabled(open.read_only).h_full().font_family("Menlo").text_size(px(12.))),
+                Some(editor) => body.child(Input::new(editor).appearance(false).disabled(open.read_only).h_full().font_family("Menlo").text_size(rems(12. / 16.))),
                 None => body,
             },
         };

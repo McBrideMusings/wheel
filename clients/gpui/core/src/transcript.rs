@@ -790,14 +790,7 @@ impl ChatType {
             "chat.font.size" => chat_font_size(value).map(|v| self.size = v),
             "chat.line_height" => number(1.1, 2.0).map(|v| self.line_height = v),
             "chat.paragraph_spacing" => number(0., 24.).map(|v| self.paragraph_spacing = v),
-            "chat.font.family" => match value {
-                // The Mac loads no rounded face with a bold by name, so rounded draws as the system's.
-                "system" | "rounded" => Some(".SystemUIFont"),
-                "serif" => Some("Charter"),
-                "mono" => Some("Menlo"),
-                _ => None,
-            }
-            .map(|v| self.family = v),
+            "chat.font.family" => font_family(value).map(|v| self.family = v),
             "chat.bold.weight" => match value {
                 "600" => Some(600.),
                 "700" => Some(700.),
@@ -822,6 +815,49 @@ impl ChatType {
     }
 }
 
+/// The app's own font, outside chats and terminals (`interface.font.*`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct InterfaceType {
+    pub size: f32,
+    pub family: &'static str,
+}
+
+impl Default for InterfaceType {
+    fn default() -> Self {
+        InterfaceType { size: INTERFACE_FONT_SIZE, family: ".SystemUIFont" }
+    }
+}
+
+const INTERFACE_FONT_SIZE: f32 = 14.;
+
+impl InterfaceType {
+    /// Take one setting's value; false when `key` is not one of these or the value is not one wheeld accepts.
+    pub fn apply(&mut self, key: &str, value: &str) -> bool {
+        match key {
+            "interface.font.size" => value.trim().parse().ok().filter(|v| (12. ..=18.).contains(v)).map(|v| self.size = v),
+            "interface.font.family" => font_family(value).map(|v| self.family = v),
+            _ => None,
+        }
+        .is_some()
+    }
+
+    /// The window's rem size: 16 points at the default size.
+    pub fn rem(&self) -> f32 {
+        16. * self.size / INTERFACE_FONT_SIZE
+    }
+}
+
+/// The face a `*.font.family` value draws in.
+fn font_family(value: &str) -> Option<&'static str> {
+    match value {
+        // The Mac loads no rounded face with a bold by name, so rounded draws as the system's.
+        "system" | "rounded" => Some(".SystemUIFont"),
+        "serif" => Some("Charter"),
+        "mono" => Some("Menlo"),
+        _ => None,
+    }
+}
+
 /// The rem size that draws the transcript's body text at `size` points; everything else in it
 /// (tool lines, times, headings, gaps) is in rems too and keeps its proportion to the body.
 pub fn chat_rem(size: f32) -> f32 {
@@ -830,6 +866,16 @@ pub fn chat_rem(size: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn interface_type_scales_the_rem_from_fourteen_points() {
+        let mut t = super::InterfaceType::default();
+        assert_eq!(t.rem(), 16.);
+        assert!(t.apply("interface.font.size", "18"));
+        assert!(!t.apply("interface.font.size", "30"));
+        assert!(t.apply("interface.font.family", "serif"));
+        assert_eq!((t.size, t.family), (18., "Charter"));
+    }
+
     #[test]
     fn the_shared_chat_library_links_and_reads_an_event() {
         assert_eq!(

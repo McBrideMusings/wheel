@@ -5,7 +5,7 @@
 use super::*;
 use crate::composer::{self, Command, Picker, PlusAction, Tray};
 use serde_json::{Value, json};
-use gpui::{ExternalPaths, Focusable as _, img};
+use gpui::{rems, ExternalPaths, Focusable as _, img};
 use std::path::PathBuf;
 
 /// The row of chips above the composer's text, while it holds any.
@@ -779,7 +779,7 @@ fn slider(agent: &str, option: &wheel_proto::ConfigOption, choices: &[(String, S
             .when(!locked, |d| d.cursor_pointer())
             .on_mouse_down(MouseButton::Left, pick_listener(agent, &option.id, value, locked, cx))
             .child(div().w(px(14.)).h(px(14.)).rounded_full().border_2().border_color(rgb(crate::racks::PANE_BG)).bg(rgb(if on { crate::racks::TEXT_PRIMARY } else { crate::racks::SURFACE_RAISED })))
-            .child(div().text_size(px(10.)).text_color(rgb(if on { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY })).child(name.clone()))
+            .child(div().text_size(rems(10. / 16.)).text_color(rgb(if on { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY })).child(name.clone()))
             .child(recorded(agent, &format!("{}:{value}", option.id), controls)));
     }
     stops

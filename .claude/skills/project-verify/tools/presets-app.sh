@@ -31,5 +31,15 @@ app_post "/window/snapshot?path=$SHOTS/presets.png&of=settings" >/dev/null
 check "the page was drawn" test -s "$SHOTS/presets.png"
 press rm Reading
 check "a removed preset leaves the list" poll 5 listed ""
+app_post "/settings?action=tab&tab=interface" >/dev/null
+sleep 1
+app_post "/window/snapshot?path=$SHOTS/interface-14.png&of=settings" >/dev/null
+app_post "/window/snapshot?path=$SHOTS/window-14.png" >/dev/null
+w config set --machine interface.font.size 18 >/dev/null
+w config set --machine interface.font.family serif >/dev/null
+sleep 1
+app_post "/window/snapshot?path=$SHOTS/interface-18.png&of=settings" >/dev/null
+app_post "/window/snapshot?path=$SHOTS/window-18.png" >/dev/null
+check "the interface pages were drawn" test -s "$SHOTS/interface-18.png" -a -s "$SHOTS/window-18.png"
 echo "shots: $SHOTS"
 finish

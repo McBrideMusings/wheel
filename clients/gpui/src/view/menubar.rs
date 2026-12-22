@@ -11,7 +11,7 @@ use super::*;
 use crate::server::{Facts, LinkKind, Listener};
 use crate::menubar::{self, CARD_HEAD, CARD_PAD, Card, GAP, PAD, ROW, ROW_GAP, WIDTH};
 use futures::StreamExt as _;
-use gpui::{Entity, Image, ImageFormat, ImageSource, SharedString, WindowBounds, WindowHandle, WindowKind, WindowOptions, img, point, size};
+use gpui::{rems, Entity, Image, ImageFormat, ImageSource, SharedString, WindowBounds, WindowHandle, WindowKind, WindowOptions, img, point, size};
 use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 use std::{cell::Cell, collections::HashSet, sync::Arc};
 use serde_json::{Value, json};
@@ -835,7 +835,7 @@ impl MenuBar {
     /// A window's numbered mark (PlaceGlyph `.window`): a frame with a title bar and the number.
     fn window_glyph(number: usize) -> gpui::Div {
         div().w(px(15.)).h(px(12.)).rounded(px(2.)).border_1().border_color(rgb(DIM)).border_t_2().flex().items_center().justify_center()
-            .text_color(rgb(DIM)).text_size(px(7.)).font_weight(gpui::FontWeight::BOLD).child(number.to_string())
+            .text_color(rgb(DIM)).text_size(rems(7. / 16.)).font_weight(gpui::FontWeight::BOLD).child(number.to_string())
     }
 
     /// A little window's mark (PlaceGlyph `.little`): a frame with the small window in its lower right.
@@ -965,7 +965,7 @@ impl Popover {
         line = line.children(menu.spaces.iter().find(|s| s.id == space).and_then(|s| crate::status::space_dots(s, &menu.status_dots)));
         if row.waiting > 0 {
             line = line.child(div().min_w(px(16.)).h(px(16.)).px(px(4.)).rounded_full().bg(rgb(ORANGE)).flex().items_center().justify_center()
-                .text_size(px(10.)).font_weight(gpui::FontWeight::BOLD).text_color(rgb(crate::racks::ON_ACCENT)).child(row.waiting.to_string()));
+                .text_size(rems(10. / 16.)).font_weight(gpui::FontWeight::BOLD).text_color(rgb(crate::racks::ON_ACCENT)).child(row.waiting.to_string()));
         } else if row.shown {
             line = line.child(div().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(GREEN)));
         }
@@ -1111,13 +1111,17 @@ impl Popover {
 }
 
 impl Render for Popover {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // This window has no gpui-component root, which puts the app's font on the others.
+        let theme = gpui_component::Theme::global(cx);
+        let family = theme.font_family.clone();
+        window.set_rem_size(theme.font_size);
         let menu = self.menu.read(cx);
         let cards = menu.cards();
         let devices = menu.pairing_devices(cx);
         // Each control records its frame again as it is laid out: one that is gone drops out.
         self.controls.borrow_mut().clear();
-        let mut col = div().w_full().flex().flex_col().gap(px(GAP)).p(px(PAD)).text_sm().text_color(rgb(TEXT))
+        let mut col = div().w_full().flex().flex_col().gap(px(GAP)).p(px(PAD)).font_family(family).text_sm().text_color(rgb(TEXT))
             .child(self.server_line(menu))
             .child(div().h(px(1.)).bg(rgb(LINE)))
             .child(self.pairing_rows(menu, &devices));

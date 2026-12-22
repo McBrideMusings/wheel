@@ -27,6 +27,7 @@ final class PresetsUITests: XCTestCase {
         appearance.tap()
 
         let name = app.textFields["preset-name-chat"]
+        let interface = app.buttons["appearance-interface-size"]
         for _ in 0..<8 where !name.isHittable { app.swipeUp() }
         if !name.isHittable { dump(app) }
         XCTAssertTrue(name.isHittable, "the chat preset name field shows")
@@ -40,6 +41,12 @@ final class PresetsUITests: XCTestCase {
         preset.tap()
         XCTAssertTrue(wait(preset, selected: true), "using it marks it")
         sync("used")
+
+        for _ in 0..<8 where !interface.isHittable { app.swipeUp() }
+        if !interface.isHittable { dump(app) }
+        XCTAssertTrue(interface.isHittable, "the interface size shows")
+        sync("interface")
+        sync("interface-large")
     }
 
     private func wait(_ element: XCUIElement, selected: Bool) -> Bool {
