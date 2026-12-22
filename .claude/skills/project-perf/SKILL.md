@@ -1,6 +1,6 @@
 ---
 name: project-perf
-description: "wheel: the cost scenarios (chat, live, spaces, hidden turns, layout, build, plugin keystroke) a diff must run after project-verify, and the limits that fail it."
+description: "wheel: the cost scenarios (chat, live, spaces, hidden turns, layout, build, plugin keystroke, plugin components) a diff must run after project-verify, and the limits that fail it."
 ---
 
 # Performance
@@ -30,6 +30,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | transcript links | `python3 clients/gpui/tools/check.py` (its `chat_links` step; `target/check/links-cost.json`) | `clients/gpui/src/chat_links.rs`, `clients/gpui/src/view/links.rs`, or how the GPUI transcript caches and measures rows |
 | terminal output | `cargo test -p wheeld --release --lib program_status::tests::scan_throughput -- --ignored --nocapture` | `daemon/src/program_status.rs`, or how `daemon/src/pty.rs`'s reader thread handles output |
 | plugin keystroke | `bash .claude/skills/project-verify/tools/perf-plugin.sh` | anything under `apple/WheelUI/Sources/WheelUI/Plugin` or `Components`, `apple/WheelLuau`, or `clients/gpui/src/view/plugin*.rs` |
+| plugin components | `bash .claude/skills/project-verify/tools/perf-components.sh` | anything under `clients/gpui/plugin-view`; a change to how the client draws or lays out a plugin page |
 | canvas drag | `cargo test -p wheel-luau --release --test canvas_perf -- --ignored --nocapture` (limit: median under 4 ms per pointer event over 500 rounded rectangles with text; 2.7 ms measured, 8.4 ms before the command list read by position) | `clients/gpui/luau/src/lib.rs` `to_json`, `clients/gpui/luau/src/ui.luau`'s recorder, `clients/gpui/luau/src/canvas.rs` |
 | chat layout | `make chat-lib && swift test --package-path apple/WheelKit --filter aLongTranscriptLaysOutWithinTheLimit` | anything under `chat/`; how WheelKit hands transcript rows to it (`ChatRows.swift`, `AgentChat.rebuildItems`) |
 
@@ -222,6 +223,19 @@ not.
 | view-tree nodes written per keystroke or press, past one per row the event adds (a row that comes back is a new node) | 20 | 0-1 | 96 (every component rewritten each render) |
 | frames drawn in the second after an event, idle included | 8 | idle 3, keystroke 5, press 4-5 | |
 | nodes built in the second after an event | 400 | idle 18, keystroke 30, press 24-30 | |
+
+## plugin components
+
+`perf-components.sh` (needs `clients/gpui/tools/build.py release`) opens the
+`stress` fixture plugin's pane (`tools/fixtures/plugins/stress`: a heavy version of every component) in the hidden GPUI
+app against its own wheeld, and for each name in `COMPONENTS` presses a button ten times that changes its data. It takes
+each press's worst frame and judges the median of the ten; a name with no heavy version and no exemption fails, and so
+does a pane that drew nothing. An empty page is measured first, and the run is refused when that is over the limit.
+A component over the limit is fixed or filed, never given less data.
+
+| Measure | Limit | Broken |
+| --- | --- | --- |
+| median worst frame per component | 16.7 ms | Canvas with every fill swept top to bottom |
 
 ## chat layout
 
