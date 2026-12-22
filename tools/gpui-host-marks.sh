@@ -77,7 +77,8 @@ b.pop("answered", None)
 json.dump(servers + [silent], open(path, "w"), indent=2)
 PY
 security add-generic-password -U -s "Wheel App Server" -a c-silent -w unused -A > /dev/null 2>&1
-WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$AL/ws" WHEEL_TOKEN_FILE="$T/a/support/token" \
+# The far end of the ssh route is B, not whatever wheel this account's PATH finds.
+WHEEL_SSH_REMOTE_WHEEL="'$WHEEL' --url ws://127.0.0.1:$BL/ws --token-file '$T/b/support/token'" WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$AL/ws" WHEEL_TOKEN_FILE="$T/a/support/token" \
   WHEEL_GPUI_SERVERS_FILE="$T/servers.json" WHEEL_GPUI_WINDOWS_FILE="$T/windows.json" \
   "$APP/Contents/MacOS/Wheel" > "$T/app2.out" 2>&1 &
 APP_PID=$!
@@ -92,7 +93,9 @@ shot not-connected
 debug POST "/sidebarpress?id=update&host=$B_ID" > /dev/null
 for _ in $(seq 1 50); do grep -q "Restart Server for window .* refused\|asked to run its staged version" "$T/app2.out" && break; sleep 0.2; done
 grep -q "asked to run its staged version" "$T/app2.out" && pass "pressing the mark sends server_update" || fail "no server_update in the app's output"
-kill "$B_PID"
+await_mark "$B_ID" "Restart to Update" "a refused update leaves the offer"
+# Gone without a word, as a machine that slept: a wheeld told to stop says so and reads Restarting.
+kill -9 "$B_PID"
 await_mark "$B_ID" "Not connected" "a host whose wheeld is gone reads Not connected"
 shot host-gone
 echo "$FAILS failed"
