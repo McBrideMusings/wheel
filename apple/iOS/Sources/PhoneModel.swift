@@ -405,8 +405,7 @@ final class PhoneModel {
 
     /// Where the phone's own browser opens `page` (`BrowserPanes.externalPage`).
     func externalPage(_ page: URL) -> URL? {
-        guard let pairing = pageDaemon.pairing else { return page }
-        return BrowserPanes.externalPage(page, daemon: HostAddress(pairing))
+        pageDaemon.externalPage(page)
     }
 
     /// Apple's push token for this install, once it has given one.
@@ -2332,6 +2331,7 @@ final class PhoneModel {
     /// over its client, and a click that opens a pane asks the daemon for it.
     @ObservationIgnored lazy var links: ChatLinkResolver = {
         let resolver = ChatLinkResolver()
+        resolver.externalPage = { [unowned self] in externalPage($0) }
         resolver.locate = { [unowned self] agent in
             ChatLinks.place(ofAgent: agent, in: spaces).map { .init(space: $0.space, cwd: $0.cwd, pane: $0.pane) }
         }
@@ -2384,7 +2384,7 @@ final class PhoneModel {
         case let .openArtifact(name): beside(artifact: name)
         case let .openFile(path, line): beside(url: ChatLinks.fileURL(path: path, line: line))
         case let .openInSystemBrowser(url):
-            if let url = URL(string: url) { UIApplication.shared.open(url) }
+            if let url = URL(string: url) { UIApplication.shared.open(externalPage(url) ?? url) }
         case let .runCommand(command):
             runCommand(command, beside: agent)
         case let .copyText(text):

@@ -40,7 +40,7 @@ public enum BrowserPanes {
     /// host is wheeld's own tailnet node, which serves nothing but wheeld.
     public static func externalPage(_ page: URL, daemon: HostAddress) -> URL? {
         guard var c = URLComponents(url: page, resolvingAgainstBaseURL: false),
-              let host = c.host?.lowercased(), loopbackHosts.contains(host) else { return page }
+              ["http", "https"].contains(c.scheme?.lowercased()), let host = c.host?.lowercased(), loopbackHosts.contains(host) else { return page }
         guard daemon.route != .tailnet,
               let mac = URLComponents(url: daemon.url, resolvingAgainstBaseURL: false)?.percentEncodedHost else { return nil }
         c.percentEncodedHost = mac

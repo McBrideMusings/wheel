@@ -13,9 +13,11 @@ final class WebPane: NSObject, WKNavigationDelegate {
     let view: WKWebView
     private var url: URL?
     private var status: Int?
+    private let daemon: PageDaemon
 
     init(pane: String, artifact: ArtifactRef, store: UUID, daemon: PageDaemon) {
         self.pane = pane
+        self.daemon = daemon
         self.artifact = artifact
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: store)
@@ -49,7 +51,7 @@ final class WebPane: NSObject, WKNavigationDelegate {
         if target.scheme == url.scheme, target.host == url.host, path.hasPrefix("/artifacts/\(pane)/") { return .allow }
         if action.navigationType == .linkActivated {
             Log.info("web pane \(pane) opening \(WebPanes.withoutQuery(target)) in Safari")
-            await UIApplication.shared.open(target)
+            await UIApplication.shared.open(daemon.externalPage(target) ?? target)
         } else {
             Log.info("web pane \(pane) refused navigation to \(WebPanes.withoutQuery(target))")
         }

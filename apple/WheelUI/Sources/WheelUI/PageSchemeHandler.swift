@@ -15,6 +15,12 @@ public final class PageDaemon {
     public var feed: PageFeed?
 
     public init() {}
+
+    /// The address the phone's own browser opens `page` at (`BrowserPanes.externalPage`).
+    public func externalPage(_ page: URL) -> URL? {
+        guard let pairing else { return page }
+        return BrowserPanes.externalPage(page, daemon: HostAddress(pairing))
+    }
 }
 
 /// Answers one web pane's requests under `WebPanes.scheme` by fetching them from the daemon with the
