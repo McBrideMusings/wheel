@@ -121,7 +121,7 @@ idle. A hidden space stays mounted, so whatever animates in it would redraw the 
 The script records 4 s idle with the sidebar rows' working marks turning and 4 s with them off
 (`status.dots` without `working`), and requires that no pane of a hidden space drew its body in either. It then shows a
 space with a running turn for 4 s: its arcs turn in Core Animation layers (`gpui_macos`'s `spinner.rs`), so the window
-draws no frames for them, and `/state` `spinners` must list the pane header's arc, and with the sidebar open an arc for
+draws no frames for them (the running line's shimmer is layers too, `gpui_metal`'s `shimmer.rs`), and `/state` `spinners` must list the pane header's arc, and with the sidebar open an arc for
 each hidden running turn. Then `ROUNDS`
 rounds (default 8) each tap a space with the sidebar open (`POST /spacetap`) and show another with it closed (`POST
 /focus`), and require `/state` `.sidebar.rows` to list every space and `.active` to be the space asked for.
@@ -131,7 +131,7 @@ rounds (default 8) each tap a space with the sidebar open (`POST /spacetap`) and
 | idle 4 s main-thread CPU, working marks turning | 400 ms | 1 ms, 0 frames |
 | idle 4 s main-thread CPU, working marks off | 250 ms | 3 ms |
 | panes of a hidden space that draw their body, either idle recording | none | none |
-| frames in 4 s idle with a running turn on screen | 12 | 0 (31 before the arcs moved to layers) |
+| frames in 4 s idle with a running turn on screen | 12 | 4, one a second for the elapsed times (46 with the running line's shimmer redrawing) |
 | switch rounds that lose a sidebar row or show another space | 0 | 0 |
 
 ## layout

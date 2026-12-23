@@ -1250,6 +1250,7 @@ impl Client {
         out["frames"] = json!(self.frames);
         // The turning arcs the window's layers show, and those the last snapshot drew, `[x, y, w, h]` in device pixels.
         out["spinners"] = json!({"layers": gpui_macos::shown_spinners(), "snapshot": gpui_macos::imaged_spinners()});
+        out["shimmers"] = json!({"layers": gpui_macos::shown_shimmers(), "snapshot": gpui_macos::imaged_shimmers()});
         out["header_layout"] = self.header_layout.borrow().choices_json();
         out["builtins"] = self.builtins_json();
         out["grid_motion"] = self.motion_json();

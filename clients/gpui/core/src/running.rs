@@ -357,11 +357,16 @@ pub fn turn_started(t: &crate::transcript::Transcript) -> Option<f64> {
     t.rows.iter().rev().find(|r| matches!(r.kind, Kind::User { queued: false, .. })).and_then(|r| r.started)
 }
 
+/// Seconds one sweep of the shimmer takes.
+pub const SHIMMER_PERIOD: f32 = 1.6;
+/// How far to white a letter at the band's middle goes.
+pub const SHIMMER_LIGHT: f32 = 0.8;
+
 /// How bright the shimmer is at character `i` of `n` at `secs` into the animation: a soft band
-/// sweeping left to right once every 1.6 s, 0 outside it and 1 at its middle.
+/// sweeping left to right once every `SHIMMER_PERIOD`, 0 outside it and 1 at its middle.
 pub fn shimmer(i: usize, n: usize, secs: f32) -> f32 {
     let span = n as f32 + 6.;
-    let at = (secs / 1.6).fract() * span - 3.;
+    let at = (secs / SHIMMER_PERIOD).fract() * span - 3.;
     let d = (i as f32 - at).abs();
     (1. - d / 3.).max(0.)
 }

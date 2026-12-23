@@ -1,7 +1,7 @@
 //! The line under a transcript's last message while a turn runs, and the turning arc it starts
 //! with where the drawing backend has none of its own.
 use gpui::{AnyElement, IntoElement, ParentElement as _, PathBuilder, Styled as _, canvas, div, point, prelude::FluentBuilder as _, px, rgb};
-use wheel_gpui_core::{racks, running::{Phase, shimmer}, transcript::now_secs};
+use wheel_gpui_core::{racks, running::{Phase, SHIMMER_LIGHT, shimmer}, transcript::now_secs};
 
 /// Points the status line is tall.
 pub const STATUS_LINE: f32 = 22.;
@@ -11,23 +11,31 @@ pub const STATUS_LINE: f32 = 22.;
 pub const AMBIENT_FRAME: std::time::Duration = std::time::Duration::from_millis(80);
 
 thread_local! {
-    /// The views with an ambient frame already waiting, so a view painting several ambient parts asks once.
-    static WAITING: std::cell::RefCell<std::collections::HashSet<gpui::EntityId>> = Default::default();
+    /// The views and waits with a frame already asked for, so a view painting several ambient parts asks once.
+    static WAITING: std::cell::RefCell<std::collections::HashSet<(gpui::EntityId, std::time::Duration)>> = Default::default();
 }
 
 /// Redraw the view being painted after `AMBIENT_FRAME`, instead of at the next display refresh as
 /// `Window::request_animation_frame` does: something that only shimmers needs no more.
 pub fn request_ambient_frame(window: &mut gpui::Window, cx: &mut gpui::App) {
+    request_frame_after(AMBIENT_FRAME, window, cx);
+}
+
+fn request_frame_after(wait: std::time::Duration, window: &mut gpui::Window, cx: &mut gpui::App) {
     let view = window.current_view();
-    if !WAITING.with(|w| w.borrow_mut().insert(view)) {
+    if !WAITING.with(|w| w.borrow_mut().insert((view, wait))) {
         return;
     }
     window.spawn(cx, async move |cx| {
-        cx.background_executor().timer(AMBIENT_FRAME).await;
-        WAITING.with(|w| w.borrow_mut().remove(&view));
+        cx.background_executor().timer(wait).await;
+        WAITING.with(|w| w.borrow_mut().remove(&(view, wait)));
         cx.update(|_, cx| cx.notify(view)).ok();
     }).detach();
 }
+
+/// Marks letter `i` of `n`, painted in a colour and filling some bounds, for a drawing backend that
+/// sweeps the band across the letters itself.
+pub type MarkLetter = fn(gpui::Bounds<gpui::Pixels>, gpui::Hsla, usize, usize, &mut gpui::Window);
 
 /// `a` moved `by` (0 to 1) of the way to `b`, channel by channel.
 pub fn mix(a: u32, b: u32, by: f32) -> u32 {
@@ -46,7 +54,18 @@ pub fn shimmer_words(words: &str, base: u32, now: f64) -> gpui::Div {
     let mut text = div().relative().flex().flex_none();
     for (i, c) in chars.into_iter().enumerate() {
         let lit = shimmer(i, n, secs);
-        text = text.child(div().text_color(rgb(mix(base, 0xffffff, lit * 0.8))).child(c.to_string()));
+        text = text.child(div().text_color(rgb(mix(base, 0xffffff, lit * SHIMMER_LIGHT))).child(c.to_string()));
+    }
+    text
+}
+
+/// `words` one character per box in `base`, each over its `mark`: the backend animates the band.
+fn marked_words(words: &str, base: u32, mark: MarkLetter) -> gpui::Div {
+    let n = words.chars().count();
+    let mut text = div().relative().flex().flex_none();
+    for (i, c) in words.chars().enumerate() {
+        let under = canvas(|_, _, _| (), move |bounds, _, window, _| mark(bounds, rgb(base).into(), i, n, window)).absolute().top_0().left_0().size_full();
+        text = text.child(div().relative().text_color(rgb(base)).child(under).child(c.to_string()));
     }
     text
 }
@@ -54,13 +73,25 @@ pub fn shimmer_words(words: &str, base: u32, now: f64) -> gpui::Div {
 /// The status line: `arc`, then the turn's current work in words, a bright band sweeping across
 /// them in the colour of that kind of work, then how long the step (`since`) and the turn (`turn`)
 /// have run and how many background tasks run. `mark` rides on the words (a client's test hook).
-/// It asks for an ambient frame (`AMBIENT_FRAME`) at a time.
-pub fn live_status(phase: Phase, words: &str, since: Option<f64>, turn: Option<f64>, tasks: Option<String>, arc: AnyElement, mark: AnyElement) -> gpui::Div {
+/// With `letters` the backend sweeps the band, and the line draws again once a second for its
+/// times; without, it asks for an ambient frame (`AMBIENT_FRAME`) at a time.
+pub fn live_status(phase: Phase, words: &str, since: Option<f64>, turn: Option<f64>, tasks: Option<String>, arc: AnyElement, mark: AnyElement, letters: Option<MarkLetter>) -> gpui::Div {
     let now = now_secs();
     let tint = phase.tint();
     let base = mix(racks::TEXT_SECONDARY, tint, 0.55);
-    let text = shimmer_words(words, base, now);
-    let probe = canvas(|_, _, _| (), |_, _, window, cx| request_ambient_frame(window, cx)).absolute().top_0().left_0().size_full();
+    let text = match letters {
+        Some(letters) => marked_words(words, base, letters),
+        None => shimmer_words(words, base, now),
+    };
+    let wait = match letters {
+        None => Some(AMBIENT_FRAME),
+        Some(_) => (since.is_some() || turn.is_some()).then_some(std::time::Duration::from_secs(1)),
+    };
+    let probe = canvas(|_, _, _| (), move |_, _, window, cx| {
+        if let Some(wait) = wait {
+            request_frame_after(wait, window, cx);
+        }
+    }).absolute().top_0().left_0().size_full();
     let length = |from: f64| wheel_chat::format_elapsed((now - from).max(0.));
     div()
         .h(px(STATUS_LINE))

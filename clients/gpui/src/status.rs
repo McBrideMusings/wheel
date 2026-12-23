@@ -31,6 +31,15 @@ pub fn arc(color: u32) -> impl IntoElement {
     canvas(move |_, _, _| (), move |bounds, _, window, _| window.paint_quad(gpui_macos::spinner_mark(bounds, rgb(color).into()))).w(px(12.)).h(px(12.))
 }
 
+/// Letter `i` of `n` of the running line: the drawing backend sweeps the band over it
+/// (`gpui_macos::shimmer_mark`), so it asks for no frames.
+pub fn shimmer_letter(bounds: gpui::Bounds<gpui::Pixels>, color: gpui::Hsla, i: usize, n: usize, window: &mut gpui::Window) {
+    use wheel_gpui_core::running::{SHIMMER_LIGHT, SHIMMER_PERIOD, shimmer};
+    let step = wheel_views::status::AMBIENT_FRAME.as_secs_f32();
+    let curve = gpui_macos::Shimmer { brightness: |i, n, secs| shimmer(i, n, secs) * SHIMMER_LIGHT, period: SHIMMER_PERIOD, step };
+    window.paint_quad(gpui_macos::shimmer_mark(bounds, color, i, n, curve));
+}
+
 /// A space's agents as marks: one per agent pane, most urgent first, the 12 px slots overlapping
 /// by 2 px, at most `AGENT_DOT_LIMIT` and then `+N`; the space's own status when no pane sent
 /// one. None when nothing draws a mark.

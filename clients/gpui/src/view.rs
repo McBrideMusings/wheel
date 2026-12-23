@@ -4005,7 +4005,7 @@ impl Client {
             let waiting = crate::perms::waiting(&self.perms, agent).is_some();
             let (_, tasks) = crate::running::status_words(waiting, t.footer.as_ref().map_or(0, |f| f.tasks.len()));
             let (phase, words, since) = crate::running::live_line(t, waiting);
-            return wheel_views::status::live_status(phase, &words, since, crate::running::turn_started(t), tasks, crate::status::arc(phase.tint()).into_any_element(), recorded(agent, "status", &self.controls).into_any_element());
+            return wheel_views::status::live_status(phase, &words, since, crate::running::turn_started(t), tasks, crate::status::arc(phase.tint()).into_any_element(), recorded(agent, "status", &self.controls).into_any_element(), Some(crate::status::shimmer_letter));
         };
         // An earlier conversation's rows key their texts and caches apart from the live ones.
         let key = past.map_or_else(|| agent.to_owned(), |id| format!("{agent}~{id}"));
