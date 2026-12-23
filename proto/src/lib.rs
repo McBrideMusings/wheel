@@ -1980,6 +1980,18 @@ pub enum ClientMsg {
         pane: String,
         dir: String,
     },
+    /// Move `pane`, whatever it shows, to the folder `dir`, given as `pane_set_dir`'s. A terminal at
+    /// its prompt is sent `cd`; a terminal running something and an agent pane are ended and started
+    /// again there, so a client asks first (`pane_running`); an empty pane only keeps it.
+    PaneChangeDir {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+        dir: String,
+        /// End what the pane runs: the person said yes. Without it a running pane is refused.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
     /// Give every pane of a space's grid and popped-out windows an even share, letting go of
     /// their placed dividers.
     SpaceEqualize {

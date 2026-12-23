@@ -7889,3 +7889,21 @@ async fn a_page_opens_an_agent_chat_with_its_prompt_beside_its_own_pane() {
     assert!(root["b"]["agent"].is_string(), "the new pane runs an agent: {root}");
     assert_eq!(root["b"]["pane_title"], "settle wh-ahm", "the prompt was its first message: {root}");
 }
+
+/// `pane_change_dir` on an agent pane starts a new agent of the same harness in the folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_an_agent_pane_to_a_folder_starts_a_new_agent_there() {
+    let dir = Scratch::new("agent-move");
+    let to = std::fs::canonicalize(&dir.0).unwrap().display().to_string();
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let (pane, agent) = agent_pane(&url, None).await;
+    let unasked = ClientMsg::PaneChangeDir { req: Some(3), pane: pane.clone(), dir: to.clone(), force: false };
+    assert!(matches!(ok_or_error(&mut ws, unasked, 3).await, ServerMsg::Error { .. }), "a live agent is not ended unasked");
+    let move_to = ClientMsg::PaneChangeDir { req: Some(2), pane: pane.clone(), dir: to.clone(), force: true };
+    assert_eq!(ok_or_error(&mut ws, move_to, 2).await, ServerMsg::Ok { req: 2 });
+    let again = layout(&url).await["spaces"][0]["root"].clone();
+    assert_eq!(again["kind"], "agent", "{again}");
+    assert_ne!(again["agent"], agent.as_str(), "{again}");
+    assert_eq!(again["cwd"], to.as_str(), "{again}");
+}

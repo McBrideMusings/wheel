@@ -3359,7 +3359,25 @@ async fn handle(
             None
         }
         ClientMsg::SpaceEqualize { req, space } => done(req, state.space_equalize(&space)),
-        ClientMsg::PaneSetDir { req, pane, dir } => done(req, state.pane_set_dir(&pane, &dir)),
+        // Spawned: an agent pane moved to a folder waits for its new agent.
+        ClientMsg::PaneSetDir { req, pane, dir } => {
+            let (state, out) = (state.clone(), out.clone());
+            tokio::spawn(async move {
+                if let Some(reply) = done(req, state.pane_set_dir(&pane, &dir).await) {
+                    let _ = out.send(reply).await;
+                }
+            });
+            None
+        }
+        ClientMsg::PaneChangeDir { req, pane, dir, force } => {
+            let (state, out) = (state.clone(), out.clone());
+            tokio::spawn(async move {
+                if let Some(reply) = done(req, state.pane_change_dir(&pane, &dir, force).await) {
+                    let _ = out.send(reply).await;
+                }
+            });
+            None
+        }
         ClientMsg::SplitRatio { req, split, ratio } => done(req, state.split_ratio(&split, ratio)),
         ClientMsg::ArtifactNew {
             req,

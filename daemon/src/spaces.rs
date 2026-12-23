@@ -872,8 +872,8 @@ impl AppState {
         self.pane_dir(pane).map(|d| project_root(&d))
     }
 
-    /// Set the folder of empty pane `pane`.
-    pub(crate) fn pane_set_dir(&self, pane: &str, dir: &str) -> Result<(), String> {
+    /// The folder empty pane `pane` is about to open in (`ClientMsg::PaneSetDir`).
+    pub(crate) async fn pane_set_dir(&self, pane: &str, dir: &str) -> Result<(), String> {
         {
             let spaces = self.spaces.lock().unwrap();
             let space = &spaces.spaces[spaces.holding(pane)?];
@@ -881,13 +881,82 @@ impl AppState {
                 return Err(format!("{pane} is not an empty pane"));
             }
         }
+        self.pane_change_dir(pane, dir, false).await
+    }
+
+    /// Move `pane` to folder `dir` (`ClientMsg::PaneChangeDir`). A terminal with nothing running is
+    /// sent `cd`; a terminal running something, and an agent pane, end what they hold and start the
+    /// same kind again in `dir`, which the client has asked the person about. A files pane shows
+    /// `dir`; a web, browser or plugin pane is reloaded there; an empty pane only keeps it.
+    pub(crate) async fn pane_change_dir(&self, pane: &str, dir: &str, force: bool) -> Result<(), String> {
         let expanded = crate::dirs::expand_home(dir.trim());
         let path = Path::new(&expanded);
         if !path.is_absolute() || !path.is_dir() {
             return Err(format!("no folder at {expanded}"));
         }
-        self.set_pane_cwd(pane, &real_dir(&expanded));
-        Ok(())
+        let dir = real_dir(&expanded);
+        let (space, kind) = {
+            let spaces = self.spaces.lock().unwrap();
+            let space = &spaces.spaces[spaces.holding(pane)?];
+            let kind = space_find(space, pane).cloned().ok_or_else(|| format!("no pane {pane}"))?;
+            (space.id.clone(), kind)
+        };
+        // Read once, so the refusal and the `cd` below agree on whether the shell is busy.
+        let busy = !self.pane_running(&[pane.to_string()]).is_empty();
+        if busy && !force {
+            return Err(format!("{pane} is running something, so it was not moved"));
+        }
+        let restart = |kind, agent, model, permissions| {
+            let options = StartOptions { message: None, agent, model, permissions, dir: Some(dir.clone()) };
+            (kind, options)
+        };
+        let (kind, options) = match kind {
+            PaneKind::Terminal { term, .. } => {
+                let held = self.term(&term).filter(|t| t.info().alive);
+                match held {
+                    Some(held) if !busy => {
+                        // The line editor reads a control character as a key press, quoted or not.
+                        if dir.contains(char::is_control) {
+                            return Err(format!("{dir:?} holds a control character, so it cannot be typed into a shell"));
+                        }
+                        // ^E^U first: bash's ^U keeps what follows the cursor, which would run after the `cd`.
+                        let line = format!("\x05\x15cd -- '{}'\r", dir.replace('\'', "'\\''"));
+                        held.write(line.into_bytes()).map_err(|e| e.to_string())?;
+                        self.set_pane_cwd(pane, &dir);
+                        tracing::info!(%pane, term = %term, %dir, "pane folder changed: typed cd at the prompt");
+                        return Ok(());
+                    }
+                    _ => restart(StartKind::Terminal, None, None, Default::default()),
+                }
+            }
+            PaneKind::Agent { harness, model, permissions, .. } => restart(StartKind::Agent, Some(harness), model, permissions.map(|p| *p).unwrap_or_default()),
+            PaneKind::Mirror { source, .. } => return Err(format!("{pane} is a mirror; move its source, {source}")),
+            PaneKind::Settings { .. } | PaneKind::Unknown(_) => return Err(format!("{pane} has no folder to change")),
+            other => {
+                if matches!(other, PaneKind::Files { .. }) {
+                    let mut spaces = self.spaces.lock().unwrap();
+                    let index = spaces.holding(pane)?;
+                    if let Some(PaneKind::Files { root, file, .. }) = space_find_mut(&mut spaces.spaces[index], pane) {
+                        *root = dir.clone();
+                        *file = None;
+                    }
+                }
+                self.set_pane_cwd(pane, &dir);
+                match other {
+                    PaneKind::Web { artifact, .. } => {
+                        self.pane_set_kind(pane, NewPaneKind::Web, Some(artifact.name().to_string()), Some(artifact.scope()), None, None).await?;
+                    }
+                    PaneKind::Browser { .. } | PaneKind::Plugin { .. } => {
+                        let _ = self.global.send(ServerMsg::PaneReload { pane: pane.into() });
+                    }
+                    _ => {}
+                }
+                tracing::info!(%pane, %dir, "pane folder changed");
+                return Ok(());
+            }
+        };
+        tracing::info!(%pane, %dir, ?kind, "pane folder changed: starting again there");
+        self.pane_start(&space, Some(pane.to_string()), kind, options).await.map(|_| ())
     }
 
     /// The project of `pane` when it is one `space` holds, else `fallback`: a pane named beside

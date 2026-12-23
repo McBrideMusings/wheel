@@ -9674,3 +9674,70 @@ async fn a_restart_never_runs_an_exec_pane_again() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `pane_change_dir` on a terminal: a shell at its prompt is sent `cd` and kept; one running a
+/// program is ended and a new shell starts in the folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_a_terminal_to_a_folder_keeps_an_idle_shell_and_restarts_a_busy_one() {
+    let base = std::env::temp_dir().join(format!("wheel-pane-move-{}", std::process::id()));
+    let (first, second) = (base.join("it's one"), base.join("two"));
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    let (first, second) = (resolved(&first.to_string_lossy()), resolved(&second.to_string_lossy()));
+    let (url, _daemon) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space("/tmp")).await;
+    let pane = first_pane(&layout(&mut ws).await.0[0].root);
+    ok(&mut ws, terminal(&pane)).await;
+    let term = term_of(&layout(&mut ws).await.0[0], &pane).unwrap();
+    // The shell has started once it answers.
+    common::term_type(&url, TOKEN, &term, b"echo up-$((6*7))\n").await;
+    assert!(term_text(&url, &term, "up-42").await.contains("up-42"));
+    let move_to = |dir: &str, force| ClientMsg::PaneChangeDir { req: Some(3), pane: pane.clone(), dir: dir.into(), force };
+
+    // A prompt hook of the person's shell counts as running for a moment, so a refusal is asked again.
+    let move_idle = |dir: String| {
+        let msg = move_to(&dir, false);
+        let url = url.clone();
+        async move {
+            let mut ws = connect(&url).await;
+            for _ in 0..100 {
+                match call(&mut ws, msg.clone()).await {
+                    ServerMsg::Error { message, .. } if message.contains("is running something") => {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    reply => return reply,
+                }
+            }
+            panic!("the shell never went idle");
+        }
+    };
+    let reply = move_idle(first.clone()).await;
+    assert!(!matches!(reply, ServerMsg::Error { .. }), "{reply:?}");
+    common::term_type(&url, TOKEN, &term, b"echo \"at:$PWD:\"\n").await;
+    let mark = format!("at:{first}:");
+    let text = term_text(&url, &term, &mark).await;
+    assert!(text.contains(&mark), "the idle shell moved: {text}");
+    assert_eq!(term_of(&layout(&mut ws).await.0[0], &pane).unwrap(), term);
+
+    // ^U in a folder's name would clear the `cd` in the line editor and run the rest of the name.
+    let hostile = base.join("x\u{15}touch pwned '");
+    std::fs::create_dir_all(&hostile).unwrap();
+    let reply = move_idle(hostile.to_string_lossy().into_owned()).await;
+    common::term_type(&url, TOKEN, &term, b"echo after-$((6*7))\n").await;
+    assert!(term_text(&url, &term, "after-42").await.contains("after-42"));
+    assert!(!std::path::Path::new(&first).join("pwned").exists(), "the folder's name ran as a command: {reply:?}");
+    assert!(matches!(reply, ServerMsg::Error { .. }), "{reply:?}");
+
+    common::term_type(&url, TOKEN, &term, b"echo busy-$((6*7)); sleep 300\n").await;
+    assert!(term_text(&url, &term, "busy-42").await.contains("busy-42"));
+    assert!(!wait_running(&mut ws, &pane, true).await.is_empty());
+    let reply = call(&mut ws, move_to(&second, false)).await;
+    assert!(matches!(reply, ServerMsg::Error { .. }), "a running program is not ended unasked: {reply:?}");
+    assert_eq!(term_of(&layout(&mut ws).await.0[0], &pane).unwrap(), term);
+    ok(&mut ws, move_to(&second, true)).await;
+    let (spaces, _) = layout(&mut ws).await;
+    assert_ne!(term_of(&spaces[0], &pane).unwrap(), term, "a running program ends with its shell");
+    assert_eq!(spaces[0].pane_cwd(&pane), Some(second.as_str()));
+    let _ = std::fs::remove_dir_all(&base);
+}
