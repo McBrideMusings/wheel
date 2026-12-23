@@ -2662,7 +2662,7 @@ impl Client {
             "groups": groups.iter().map(|g| serde_json::json!({"plugin": g.plugin, "title": g.title, "icon": g.icon, "panes": g.items.iter().map(|i| i.name.clone()).collect::<Vec<_>>()})).collect::<Vec<_>>(),
             "rows": rows.iter().map(|i| serde_json::json!({"id": i.id, "kind": i.kind.word(), "name": i.name, "tile": i.tile().name()})).collect::<Vec<_>>(),
             "buttons": self.picker_buttons(pane).iter().map(|(i, found)| serde_json::json!({"id": i.id, "enabled": found, "tile": i.tile().name()})).collect::<Vec<_>>(),
-            "button_row": frame("picker-buttons"), "field": frame("picker-field"), "artifact_error": self.picker_artifact_error(pane),
+            "body": frame("picker-body"), "column": frame("picker-column"), "dir_rect": frame("picker-dir"), "button_row": frame("picker-buttons"), "field": frame("picker-field"), "artifact_error": self.picker_artifact_error(pane),
         }))
     }
     /// Open `item` in empty pane `pane`: Terminal and Browser set the kind, an agent starts, a
@@ -4001,11 +4001,10 @@ impl Client {
             if !(live && t.busy()) {
                 return div();
             }
-            // HANDOFF.md §4.7: what the turn waits on, then its running background tasks.
+            // HANDOFF.md §4.7: what the turn waits on.
             let waiting = crate::perms::waiting(&self.perms, agent).is_some();
-            let (_, tasks) = crate::running::status_words(waiting, t.footer.as_ref().map_or(0, |f| f.tasks.len()));
             let (phase, words, since) = crate::running::live_line(t, waiting);
-            return wheel_views::status::live_status(phase, &words, since, crate::running::turn_started(t), tasks, crate::status::arc(phase.tint()).into_any_element(), recorded(agent, "status", &self.controls).into_any_element());
+            return wheel_views::status::live_status(phase, &words, since, crate::running::turn_started(t), crate::status::arc(phase.tint()).into_any_element(), recorded(agent, "status", &self.controls).into_any_element());
         };
         // An earlier conversation's rows key their texts and caches apart from the live ones.
         let key = past.map_or_else(|| agent.to_owned(), |id| format!("{agent}~{id}"));

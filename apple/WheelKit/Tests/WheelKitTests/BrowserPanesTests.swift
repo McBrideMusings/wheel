@@ -19,6 +19,7 @@ struct BrowserPanesTests {
         #expect(open("http://127.0.0.1/x", "wss://mac.local:7430/ws") == "http://mac.local/x")
         #expect(open("http://[::1]:3000/", "wss://[fd7a:115c::1]:7430/ws") == "http://[fd7a:115c::1]:3000/")
         #expect(open("https://example.com/", "wss://192.168.1.4:7430/ws") == "https://example.com/")
+        #expect(open("file://localhost/tmp/x", "wss://192.168.1.4:7430/ws") == "file://localhost/tmp/x")
         #expect(open("http://localhost:5173/", "wss://node.example/ws", .tailnet) == nil)
         #expect(open("https://example.com/", "wss://node.example/ws", .tailnet) == "https://example.com/")
     }

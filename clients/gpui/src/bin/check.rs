@@ -6062,6 +6062,19 @@ fn picker_ids(state: &Value) -> Vec<String> {
     state["rows"].as_array().map(|r| r.iter().map(|x| x["id"].as_str().unwrap_or("").to_owned()).collect()).unwrap_or_default()
 }
 
+/// Check empty pane `pane`'s drawn picker: a column at most 560 x 640, centred in the pane's body
+/// with at least a 13 pt margin, the folder bar as wide as the column. Returns the column's size.
+fn picker_column(window: ClientWindow, pane: &str, cx: &mut AsyncApp) -> Result<(f64, f64)> {
+    draw(window, None, cx)?;
+    let state = picker_state(window, pane, cx)?;
+    let rect = |key: &str| -> Result<[f64; 4]> { Ok(serde_json::from_value(state[key].clone())?) };
+    let ([bx, by, bw, bh], [x, y, w, h], dir) = (rect("body")?, rect("column")?, rect("dir_rect")?);
+    let close = |a: f64, b: f64| (a - b).abs() <= 1.;
+    ensure!(close(w, (bw - 26.).min(560.)) && close(h, (bh - 26.).min(640.)), "the picker's column is {w} x {h} in a body {bw} x {bh}");
+    ensure!(close(x - bx, (bw - w) / 2.) && close(y - by, (bh - h) / 2.), "the picker's column at {x},{y} is not centred in the body at {bx},{by} {bw} x {bh}");
+    ensure!(close(dir[0], x) && close(dir[1], y) && close(dir[2], w), "the folder bar {dir:?} is not the top of the column at {x},{y} {w} wide");
+    Ok((w, h))
+}
 /// Wait until empty pane `pane`'s picker lists the space's artifacts and has drawn its rects;
 /// answers its state and the number of items it searches.
 async fn picker_listed(pane: &str, connection: &mut Connection, layouts: &mut usize, window: ClientWindow, cx: &mut AsyncApp) -> Result<(Value, usize)> {
@@ -6150,6 +6163,25 @@ async fn web_panes(run: Run, webs: Vec<&String>, cli_path: String, before: Value
     // The pane picker: the empty pane lists the space's plugin panes and artifacts, its field has
     // the keys from the start, and the button row and the field keep one rect in every state.
     // Zoomed, the picker has the room a person's pane gives it, for the states the shots keep.
+    // Its column is capped at 560 x 640 and centred: unzoomed the pane is under a limit and is
+    // filled, and a window taller and wider than the limits draws the capped column.
+    picker_listed(&new_pane, &mut connection, &mut layouts, window, cx).await?;
+    picker_column(window, &new_pane, cx)?;
+    let size = window.update(cx, |_, w, _| w.viewport_size())?;
+    window.update(cx, |c, win, _| {
+        win.resize(gpui::size(gpui::px(1500.), gpui::px(1000.)));
+        c.toggle_zoom(&new_pane);
+    })?;
+    for _ in 0..20 {
+        tick(cx, 50).await;
+        draw(window, None, cx)?;
+    }
+    let large = picker_column(window, &new_pane, cx)?;
+    ensure!(large == (560., 640.), "in a 1500 x 1000 window the picker's column is {large:?}");
+    window.update(cx, |c, win, _| {
+        win.resize(size);
+        c.toggle_zoom(&new_pane);
+    })?;
     window.update(cx, |c, _, _| c.toggle_zoom(&new_pane))?;
     let (mut rest, total) = picker_listed(&new_pane, &mut connection, &mut layouts, window, cx).await?;
     // The zoom animates the pane into place; the rects are measured once two frames agree.
