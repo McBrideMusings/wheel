@@ -48,12 +48,13 @@ final class ChatR3UITests: XCTestCase {
         // The name is the pane's menu and ⋯ the space's.
         header.tap()
         XCTAssertTrue(app.buttons["Voice mode"].waitForExistence(timeout: 5), "the pane's menu leads with the chat's items")
-        XCTAssertTrue(app.buttons["Split Right"].exists, "and holds the pane's")
+        XCTAssertTrue(app.buttons["Pane info"].exists, "and holds the pane's")
+        XCTAssertFalse(app.buttons["Split Right"].exists, "New Pane under the space menu makes panes")
         shot("pane-menu")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
         more.tap()
         XCTAssertTrue(app.buttons["Rename Space"].waitForExistence(timeout: 5), "⋯ holds the space's actions")
-        XCTAssertFalse(app.buttons["Split Right"].exists, "and none of the pane's")
+        XCTAssertFalse(app.buttons["Pane info"].exists, "and none of the pane's")
         shot("space-menu")
         app.buttons["Rename Space"].tap()
         let rename = app.alerts["Rename space"]

@@ -1,11 +1,12 @@
 import Foundation
 
 /// One thing the pane picker can open: `terminal`, `browser`, `agent:<name>`,
+/// `bookmark:<url>`,
 /// `plugin:<plugin>/<pane>`, `artifact:<scope>/<name>` or `settings`.
 public struct PickerItem: Sendable, Equatable, Identifiable, Decodable {
     /// What a picked item turns the pane into. The order is the ranker's tie-break.
     public enum Kind: String, Sendable, Comparable, CaseIterable, Decodable {
-        case terminal, browser, agent, plugin, artifact, settings
+        case terminal, browser, bookmark, agent, plugin, artifact, settings
 
         public static func < (a: Kind, b: Kind) -> Bool { a.rank < b.rank }
 
@@ -27,6 +28,14 @@ public struct PickerItem: Sendable, Equatable, Identifiable, Decodable {
 
     /// The title is a line of its own only when it says something the name does not.
     public var hasTitle: Bool { !title.unicodeScalars.elementsEqual(name.unicodeScalars) }
+
+    /// The address a `bookmark` row opens.
+    public var url: String? { kind == .bookmark ? String(id.dropFirst("bookmark:".count)) : nil }
+
+    /// A folder's bookmarks as rows: the title, with the address under it.
+    public static func bookmarks(_ entries: [BookmarkInfo]) -> [PickerItem] {
+        entries.map { PickerItem(id: "bookmark:\($0.url)", kind: .bookmark, name: $0.title, title: $0.url) }
+    }
 
     public static let terminal = PickerItem(id: "terminal", kind: .terminal, name: "Terminal")
     public static let browser = PickerItem(id: "browser", kind: .browser, name: "Browser")
@@ -68,13 +77,15 @@ public struct PanePicker: Sendable, Equatable {
     public private(set) var buttons: [Button] = []
     public private(set) var plugins: [PickerItem] = []
     public private(set) var artifacts: [PickerItem] = []
+    public private(set) var bookmarks: [PickerItem] = []
 
-    public init(agents: [AgentInfo] = [], plugins: [PluginInfo] = [], artifacts: [ArtifactInfo] = []) {
-        list(agents: agents, plugins: plugins, artifacts: artifacts)
+    public init(agents: [AgentInfo] = [], plugins: [PluginInfo] = [], artifacts: [ArtifactInfo] = [], bookmarks: [BookmarkInfo] = []) {
+        list(agents: agents, plugins: plugins, artifacts: artifacts, bookmarks: bookmarks)
     }
 
     /// Takes a new listing; what is typed stays.
-    public mutating func list(agents: [AgentInfo], plugins packages: [PluginInfo], artifacts listed: [ArtifactInfo]) {
+    public mutating func list(agents: [AgentInfo], plugins packages: [PluginInfo], artifacts listed: [ArtifactInfo], bookmarks marks: [BookmarkInfo] = []) {
+        bookmarks = PickerItem.bookmarks(marks)
         buttons = [Button(item: .terminal, found: true)]
             + agents.map { Button(item: PickerItem(id: "agent:\($0.name)", kind: .agent, name: $0.title), found: $0.found) }
             + [Button(item: .browser, found: true)]
@@ -90,8 +101,8 @@ public struct PanePicker: Sendable, Equatable {
         hits = Self.rank(items, query)
     }
 
-    /// Everything the field searches: the found quick buttons, Settings, the plugin panes, the artifacts.
-    public var items: [PickerItem] { buttons.filter(\.found).map(\.item) + [.settings] + plugins + artifacts }
+    /// Everything the field searches: the found quick buttons, Settings, the bookmarks, the plugin panes, the artifacts.
+    public var items: [PickerItem] { buttons.filter(\.found).map(\.item) + [.settings] + bookmarks + plugins + artifacts }
     public var typing: Bool { !query.isEmpty }
 
     /// What Return opens: Terminal at rest, the best row while typing, nothing with no match.

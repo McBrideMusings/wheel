@@ -79,6 +79,13 @@ struct PanePickerTests {
             == #"{"kind":"plugin","op":"pane_set_kind","pane":"p2","plugin":{"pane":"beads","plugin":"work"},"req":5}"#)
     }
 
+    @Test func aBookmarkOpensItsAddressAndIsFoundByTitleOrAddress() {
+        let picker = PanePicker(bookmarks: [BookmarkInfo(title: "Portal", url: "https://proto.test/")])
+        #expect(picker.bookmarks.map(\.url) == ["https://proto.test/"])
+        #expect(["portal", "proto.te", "zzz"].map { PanePicker.rank(picker.bookmarks, $0).count } == [1, 1, 0])
+        #expect(picker.items.contains(picker.bookmarks[0]))
+    }
+
     @Test func bookmarksAreAskedForByPaneAndRead() throws {
         #expect(try ClientMsg.bookmarkLs(req: 6, pane: "p2").json() == #"{"op":"bookmark_ls","pane":"p2","req":6}"#)
         let text = #"{"ev":"bookmarks","req":6,"bookmarks":[{"title":"Portal","url":"https://example.com/","origin":"machine"}]}"#

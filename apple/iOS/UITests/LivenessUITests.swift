@@ -7,7 +7,7 @@ import XCTest
 final class LivenessUITests: XCTestCase {
     private let env = ProcessInfo.processInfo.environment
     private var app: XCUIApplication!
-    private static let asksWheeld = ["Pane info", "Split Right", "Split Down", "Change kind", "Close"]
+    private static let asksWheeld = ["Pane info", "Change kind", "Close"]
     private static let phonesOwn = ["Pin"]
 
     override func setUp() { continueAfterFailure = false }
@@ -34,7 +34,7 @@ final class LivenessUITests: XCTestCase {
 
     private func openMenu(shot name: String) {
         app.paneMenu.tap()
-        XCTAssertTrue(app.buttons["Split Right"].waitForExistence(timeout: 10), "the pane menu opens")
+        XCTAssertTrue(app.buttons["Pane info"].waitForExistence(timeout: 10), "the pane menu opens")
         guard let dir = env["WHEEL_SHOTS"] else { return }
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/menu-\(name).png"))
     }

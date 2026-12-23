@@ -17,6 +17,7 @@ mkdir -p "$SCR/wheel/.wheel/plugins"
 ln -s "$REPO/plugins/gallery" "$SCR/wheel/.wheel/plugins/gallery"
 S="$(w space new --dir "$SCR/wheel")"
 P="$(w space ls | jq -r --arg s "$S" '[.spaces[] | select(.id==$s) | .root | .. | select(.node? == "pane")][0].id')"
+printf '\n[[bookmarks]]\ntitle = "Handbook"\nurl = "https://example.org/docs"\n' >>"$SCR/wheel/wheel.toml"
 for a in bead-board voice-beads dash; do (cd "$SCR/wheel" && w artifact new "$a" --space "$S" >/dev/null); done
 
 sed -i '' '/^\[artifacts\.dash\]/,/^$/s/^title = .*/title = "Build numbers"/' "$SCR/wheel/wheel.toml"
@@ -40,7 +41,7 @@ rects() {
 ios_ui_start PanePickerUITests/testPanePicker
 if step rest; then
   REST="$(rects)"; echo "at rest: $REST"
-  check "the listing holds the gallery and the two built-in plugin panes, and the three artifacts" plog "picker $P: query=\"\" .*plugins=3 artifacts=3"
+  check "the listing holds the gallery and built-in plugin panes, the three artifacts and the bookmark" plog "picker $P: query=\"\" .*plugins=5 artifacts=3 bookmarks=1"
   ack rest
 fi
 if step typing; then
@@ -51,6 +52,12 @@ if step no-match; then
   eq "no match moves neither" "$(rects)" "$REST"
   eq "Return with no match left the pane empty" "$(kind_of)" empty
   ack no-match
+fi
+if step bookmark; then
+  expect_kind "a tap on a bookmark opens a browser pane" browser
+  check "on the bookmark's address" sh -c "'$WHEEL' --url 'ws://127.0.0.1:$PORT/ws' --token-file '$INST/token' space ls | grep -q 'https://example.org/docs'"
+  w pane kind "$P" empty >/dev/null
+  ack bookmark
 fi
 if step plugin; then
   expect_kind "a tap on the plugin row shows the plugin pane" plugin

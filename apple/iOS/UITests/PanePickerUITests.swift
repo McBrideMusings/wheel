@@ -52,6 +52,15 @@ final class PanePickerUITests: XCTestCase {
         shot("title")
 
         clear(field, 5)
+        field.typeText("handbook")
+        let mark = row("bookmark:https://example.org/docs")
+        XCTAssertTrue(mark.waitForExistence(timeout: 5), "a bookmark is found by its title")
+        shot("bookmark")
+        mark.tap()
+        sync("bookmark")
+
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil { self.focused(field) })
         field.typeText("gall")
         XCTAssertTrue(row("plugin:gallery/gallery").waitForExistence(timeout: 5))
         row("plugin:gallery/gallery").tap()
@@ -66,8 +75,9 @@ final class PanePickerUITests: XCTestCase {
         // Emptied again: Return while typing opens the best row.
         XCTAssertTrue(field.waitForExistence(timeout: 20))
         XCTAssertTrue(waitUntil { self.focused(field) })
-        XCTAssertTrue(waitUntil { self.row("artifact:project/bead-board").exists })
-        field.typeText("voice\n")
+        field.typeText("voice")
+        XCTAssertTrue(row("artifact:project/voice-beads").waitForExistence(timeout: 10))
+        field.typeText("\n")
         sync("artifact")
 
         // Emptied again: the Browser button asks for an address as the menu does.

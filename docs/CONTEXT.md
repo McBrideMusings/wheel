@@ -38,7 +38,7 @@ A pane that owns one agent and shows its conversation as a chat. Every agent in 
 _Avoid_: lead, agent card
 
 **Pane picker**:
-What an empty pane shows: quick buttons for Terminal, each agent and Browser, a search field that has the keys from the moment the pane is empty, and one list of every plugin pane and artifact of the space and, on the Mac, every `[[bookmarks]]` entry of the pane's folder, ranked as the field is typed in. Return with nothing typed opens Terminal.
+What an empty pane shows: quick buttons for Terminal, each agent and Browser, a search field that has the keys from the moment the pane is empty, and one list of every plugin pane and artifact of the space and every `[[bookmarks]]` entry of the pane's folder, ranked as the field is typed in. Return with nothing typed opens Terminal.
 _Avoid_: artifact palette, chooser
 _applies-to_: clients/gpui/src/pane_picker.rs, apple/iOS/Sources/PanePickerView.swift
 

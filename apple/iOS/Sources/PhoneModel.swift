@@ -223,10 +223,10 @@ final class PhoneModel {
     /// The pane each unanswered listing is for, by request.
     private var artifactReqs: [UInt64: String] = [:]
     private var pluginReqs: [UInt64: String] = [:]
-    /// The bookmarks each browser pane's `wheel.toml` files gave it when its panel last asked.
+    /// The bookmarks each pane's `wheel.toml` files gave it when its browser panel or picker last asked.
     private(set) var bookmarks: [String: [BookmarkInfo]] = [:]
     private var bookmarkReqs: [UInt64: String] = [:]
-    /// Why each pane's last `bookmark_ls` was refused, for its panel to say.
+    /// Why each pane's last `bookmark_ls` was refused, for its panel or picker to say.
     private(set) var bookmarkFailures: [String: String] = [:]
     private var pickerAsked: [String: Date] = [:]
     private var pickerLater: Task<Void, Never>?
@@ -1014,7 +1014,7 @@ final class PhoneModel {
             if let req, let pane = bookmarkReqs.removeValue(forKey: req) {
                 bookmarks[pane] = list
                 bookmarkFailures[pane] = nil
-                Log.info("browser pane \(pane): \(list.count) bookmarks")
+                Log.info("pane \(pane): \(list.count) bookmarks")
             }
         case let .ok(req):
             for files in filesPanes.values { files.rootAnswered(req: req, error: nil) }
@@ -1055,7 +1055,7 @@ final class PhoneModel {
             if let req, let pane = bookmarkReqs.removeValue(forKey: req) {
                 bookmarks[pane] = []
                 bookmarkFailures[pane] = message
-                Log.info("browser pane \(pane): bookmarks refused: \(message)")
+                Log.info("pane \(pane): bookmarks refused: \(message)")
             }
             if let req, presetReqs.remove(req) != nil {
                 presetRefusal = message
@@ -1231,7 +1231,7 @@ final class PhoneModel {
         browse(pane, browser.urlText)
     }
 
-    /// Ask for browser pane `pane`'s bookmarks: the files are read on every request.
+    /// Ask for `pane`'s bookmarks: the files are read on every request.
     func listBookmarks(forPane pane: String) {
         guard let client, client.connection == .connected, serverOffer.has("bookmark_ls") else { return }
         let req = client.req()
@@ -2588,6 +2588,7 @@ final class PhoneModel {
     func listPicker(forPane pane: String) {
         guard let client, client.connection == .connected else { return }
         pickerAsked[pane] = Date()
+        listBookmarks(forPane: pane)
         let req = client.req()
         artifactReqs[req] = pane
         client.send(.artifactLs(req: req, space: nil, pane: pane))
@@ -2632,6 +2633,7 @@ final class PhoneModel {
         case .settings: setKind(pane, .settings)
         case .terminal: setKind(pane, .terminal)
         case .browser: setKind(pane, .browser)
+        case .bookmark: openBrowser(pane, item.url ?? "")
         case .agent: startPane(pane, .agent, agent: String(item.id.dropFirst("agent:".count)))
         case .plugin:
             let parts = item.id.dropFirst("plugin:".count).split(separator: "/", maxSplits: 1).map(String.init)

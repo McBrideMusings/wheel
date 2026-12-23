@@ -2,6 +2,18 @@
   "about": "The pane picker's ranker cases. Read by clients/gpui/src/pane_picker.rs and the Swift ranker's test; both must rank every query exactly as `expect` lists.",
   "items": [
     {
+      "id": "bookmark:https://bl.test/",
+      "kind": "bookmark",
+      "name": "Browserling",
+      "title": "https://bl.test/"
+    },
+    {
+      "id": "bookmark:https://harness.test/",
+      "kind": "bookmark",
+      "name": "Harness docs",
+      "title": "https://harness.test/"
+    },
+    {
       "id": "terminal",
       "kind": "terminal",
       "name": "Terminal",
@@ -177,6 +189,22 @@
     }
   ],
   "cases": [
+    {
+      "query": "browser",
+      "expect": [
+        "browser",
+        "bookmark:https://bl.test/",
+        "artifact:project/browser-home-model",
+        "artifact:project/arrow-keys-browser"
+      ]
+    },
+    {
+      "query": "harn",
+      "expect": [
+        "bookmark:https://harness.test/",
+        "plugin:harness/harness"
+      ]
+    },
     {
       "query": "bead",
       "expect": [

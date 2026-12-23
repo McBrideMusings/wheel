@@ -2,7 +2,7 @@ import SwiftUI
 import WheelKit
 import WheelUI
 
-/// An empty pane's page: one list of the space's plugin panes and artifacts stacking up from the
+/// An empty pane's page: one list of the folder's bookmarks and the space's plugin panes and artifacts stacking up from the
 /// quick buttons, and the search field on the bottom edge. Nothing under the list moves with it.
 struct PanePickerView: View {
     let model: PhoneModel
@@ -27,12 +27,15 @@ struct PanePickerView: View {
     private struct Listed: Equatable {
         var agents: [AgentInfo]
         var listing: PhoneModel.PickerListing
+        var bookmarks: [BookmarkInfo]
+        var bookmarkFailure: String?
     }
 
     var body: some View {
-        let listed = Listed(agents: model.agents, listing: model.pickerListing(of: pane))
+        let listed = Listed(agents: model.agents, listing: model.pickerListing(of: pane),
+                            bookmarks: model.bookmarks[pane] ?? [], bookmarkFailure: model.bookmarkFailures[pane])
         VStack(spacing: Self.gap) {
-            list(listing: listed.listing)
+            list(listing: listed.listing, bookmarkFailure: listed.bookmarkFailure)
             buttons
             folderLine
             field
@@ -43,7 +46,7 @@ struct PanePickerView: View {
         .background(Racks.Tone.bgPane.color)
         .disabled(!model.isConnected)
         .onChange(of: listed, initial: true) { _, new in
-            picker.list(agents: new.agents, plugins: new.listing.plugins, artifacts: new.listing.artifacts ?? [])
+            picker.list(agents: new.agents, plugins: new.listing.plugins, artifacts: new.listing.artifacts ?? [], bookmarks: new.bookmarks)
         }
         .onChange(of: shown ? logged : "", initial: true) { _, line in
             if !line.isEmpty { Log.info(line) }
@@ -56,7 +59,10 @@ struct PanePickerView: View {
             await drive()
             #endif
         }
-        .addressAlert(isPresented: $askingForAddress) { model.openBrowser(pane, $0) }
+        .addressAlert(isPresented: $askingForAddress) {
+            picker.query = ""
+            model.openBrowser(pane, $0)
+        }
         .sheet(isPresented: $choosingFolder) { NewSpaceSheet(model: model) { model.setDir(ofPane: pane, to: $0) } }
     }
 
@@ -84,14 +90,14 @@ struct PanePickerView: View {
 
     /// The state a check reads from the log.
     private var logged: String {
-        "picker \(pane): query=\"\(picker.query)\" rows=\(picker.typing ? picker.hits.count : 1 + picker.plugins.count + picker.artifacts.count) " +
-            "count=\"\(picker.count)\" plugins=\(picker.plugins.count) artifacts=\(picker.artifacts.count) " +
+        "picker \(pane): query=\"\(picker.query)\" rows=\(picker.typing ? picker.hits.count : 1 + picker.bookmarks.count + picker.plugins.count + picker.artifacts.count) " +
+            "count=\"\(picker.count)\" plugins=\(picker.plugins.count) artifacts=\(picker.artifacts.count) bookmarks=\(picker.bookmarks.count) " +
             "off=\(picker.buttons.filter { !$0.found }.map(\.id).joined(separator: ",")) first=\(picker.returnOpens?.id ?? "none")"
     }
 
     // MARK: List
 
-    @ViewBuilder private func list(listing: PhoneModel.PickerListing) -> some View {
+    @ViewBuilder private func list(listing: PhoneModel.PickerListing, bookmarkFailure: String?) -> some View {
         if picker.typing, picker.hits.isEmpty {
             VStack(spacing: 4) {
                 Text(picker.noMatch).foregroundStyle(Racks.Tone.textPrimary.color)
@@ -112,9 +118,13 @@ struct PanePickerView: View {
                             // The first group and the first item of each sit nearest the thumb.
                             group("Artifacts", picker.artifacts)
                             group("Plugin panes", picker.plugins)
+                            group("Bookmarks", picker.bookmarks)
                             group("Wheel", [.settings])
+                            if let bookmarkFailure {
+                                failure("bookmarks", bookmarkFailure)
+                            }
                             if let error = listing.error {
-                                failure(error)
+                                failure("artifacts", error)
                             } else if listing.artifacts == nil {
                                 ProgressView().padding()
                             }
@@ -127,7 +137,7 @@ struct PanePickerView: View {
                 }
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.immediately)
-                .onChange(of: [picker.query, "\(picker.plugins.count) \(picker.artifacts.count)"]) { _, _ in
+                .onChange(of: [picker.query, "\(picker.plugins.count) \(picker.artifacts.count) \(picker.bookmarks.count)"]) { _, _ in
                     // Once the new rows are laid out.
                     Task { @MainActor in scroll.scrollTo(Self.end, anchor: .bottom) }
                 }
@@ -171,7 +181,7 @@ struct PanePickerView: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    Text(hit.item.kind == .settings ? "wheel" : hit.item.kind.rawValue).font(.footnote).foregroundStyle(Racks.Tone.textSecondary.color)
+                    Text(word(hit.item.kind)).font(.footnote).foregroundStyle(Racks.Tone.textSecondary.color)
                     Text(hit.id == best ? Self.asText("↩") : "").font(.footnote).foregroundStyle(Racks.Tone.textSecondary.color)
                         .frame(width: 14)
                 }
@@ -190,9 +200,18 @@ struct PanePickerView: View {
         }
     }
 
-    private func failure(_ message: String) -> some View {
+    /// The word a row shows at its right; a bookmark's address under its name already says what it is.
+    private func word(_ kind: PickerItem.Kind) -> String {
+        switch kind {
+        case .settings: "wheel"
+        case .bookmark: ""
+        default: kind.rawValue
+        }
+    }
+
+    private func failure(_ what: String, _ message: String) -> some View {
         VStack(spacing: 8) {
-            Text("Couldn’t list artifacts: \(message)").font(.footnote).foregroundStyle(Racks.Tone.stopped.color)
+            Text("Couldn’t list \(what): \(message)").font(.footnote).foregroundStyle(Racks.Tone.stopped.color)
             Button("Try Again") {
                 Log.info("picker \(pane): try again")
                 model.listPicker(forPane: pane)
@@ -216,7 +235,7 @@ struct PanePickerView: View {
     private func tile(_ item: PickerItem) -> PaneTile {
         switch item.kind {
         case .terminal: .terminal
-        case .browser: .browser
+        case .browser, .bookmark: .browser
         case .agent: .agent(String(item.id.dropFirst("agent:".count)))
         case .plugin: .plugin
         case .artifact: .artifact
@@ -283,9 +302,12 @@ struct PanePickerView: View {
 
     private func open(_ item: PickerItem) {
         Log.info("picker \(pane): open \(item.id)")
+        // The browser button only asks for an address; every other row opens now, which ends the search: this view
+        // keeps its state through a browser pane that is emptied again.
         if item.kind == .browser {
             askingForAddress = true
         } else {
+            picker.query = ""
             model.open(item, in: pane)
         }
     }

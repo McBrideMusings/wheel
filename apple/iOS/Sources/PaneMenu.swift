@@ -18,7 +18,7 @@ final class PaneAsk {
     }
 }
 
-/// A pane's menu: what the Mac's pane header offers for the page on screen. Under the pane's name on a page, under ⋯ in the overview.
+/// A pane's menu: what acts on the page on screen. Under the pane's name on a page, under ⋯ in the overview.
 struct PaneMenu<Label: View, Extra: View>: View {
     let model: PhoneModel
     let pane: String
@@ -64,10 +64,6 @@ struct PaneItems: View {
                     model.requestPaneInfo(pane)
                     ask.showingInfo = true
                 }
-            }
-            if case .unknown = kind {} else {
-                Button("Split Right", systemImage: "square.split.2x1") { ask.run { model.split(pane, .right) } }
-                Button("Split Down", systemImage: "square.split.1x2") { ask.run { model.split(pane, .down) } }
             }
             // A submenu ignores `disabled`, so with no server it gives way to a button that is off.
             if model.isConnected {
@@ -265,7 +261,7 @@ struct SpaceItems: View {
 
 enum PaneMenuDrive {
     /// Runs one menu item without the confirmation a finger would answer, for the debug launch
-    /// variable `WHEEL_MENU`: `wait:<seconds>`, `split-right`, `split-down`, `close`, `view-chat`, `view-terminal`,
+    /// variable `WHEEL_MENU`: `wait:<seconds>`, `split-right`, `close`, `view-chat`, `view-terminal`,
     /// `kind-empty`, `kind-terminal`, `kind-agent:<name>`, `kind-web:<artifact name>`,
     /// `kind-browser[:<url>]`, `pin`, `push-on`, `push-off`.
     @MainActor static func drive(_ item: String, model: PhoneModel, pane: String, kind: PaneKind) async {
@@ -274,7 +270,6 @@ enum PaneMenuDrive {
         let arg = parts.count > 1 ? parts[1] : nil
         switch parts.first ?? "" {
         case "split-right": model.split(pane, .right)
-        case "split-down": model.split(pane, .down)
         case "close": model.closePane(pane)
         case "pin": model.pin(pane)
         case "push-on": model.setPush(pane, on: true)
