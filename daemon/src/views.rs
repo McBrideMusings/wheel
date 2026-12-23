@@ -302,6 +302,7 @@ impl AppState {
             agent: Some(Box::new(agent)),
             env: picked,
             command: None,
+            command_root: false,
             program: None,
             exec: None,
             extra: Extra::default(),

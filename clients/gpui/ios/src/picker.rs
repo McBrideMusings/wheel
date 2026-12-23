@@ -274,6 +274,7 @@ impl Phone {
             Kind::Browser => {
                 return native::alert(&format!("confirm:{server}:{pane}"), "Open a page", "", false, Some(native::Field { placeholder: "Address", text: "", url: true }), &[AlertButton { id: "kind-browser", title: "Open", style: 0 }, AlertButton { id: "cancel", title: "Cancel", style: 1 }]);
             }
+            Kind::Bookmark => ClientMsg::PaneSetKind { req: Some(req), pane: pane_id, kind: NewPaneKind::Browser, artifact: None, scope: None, url: item.url().map(str::to_owned), home: None, plugin: None, files: None },
             Kind::Agent => ClientMsg::PaneStart { req: Some(req), pane: pane_id, kind: StartKind::Agent, message: None, agent: item.agent().map(str::to_owned), model: None, permission_mode: None, sandbox: None, dir: None },
             Kind::Plugin => {
                 let Some((plugin, plugin_pane)) = item.id.trim_start_matches("plugin:").split_once('/') else { return };

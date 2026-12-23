@@ -102,6 +102,7 @@ struct SessionOverview: View {
                 } label: {
                     PageMore()
                 }
+                .accessibilityLabel("Pane menu")
             }
         }
         .padding(.horizontal, Racks.Chat.headerSide)

@@ -389,6 +389,32 @@ pub struct BackendInfo {
     pub error: Option<String>,
 }
 
+/// What a plugin pane renders from (`pane_data`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PaneData {
+    pub pane: String,
+    pub plugin: String,
+    pub plugin_pane: String,
+    /// The directory the script gets as `data.cwd`.
+    pub dir: String,
+    pub feeds: Vec<PaneFeed>,
+}
+
+/// One feed of a plugin pane, as `data.feed(feed, params)` reads it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PaneFeed {
+    pub feed: String,
+    pub params: serde_json::Value,
+    /// A connection reads it for the pane now; false for one only wheeld's own run of the
+    /// script reads.
+    pub open: bool,
+    pub value: Option<serde_json::Value>,
+    /// The feed's backend is down and `value` is the last one it sent.
+    pub stale: bool,
+    /// Why there is no value.
+    pub error: Option<String>,
+}
+
 /// One `[[pane]]` of a plugin's manifest.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginPaneInfo {
@@ -1847,6 +1873,14 @@ pub enum ClientMsg {
         scale: Option<f32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<String>,
+    },
+    /// What plugin pane `pane` renders from: every feed its script reads, with its params and
+    /// value, and any other a connection is reading for the pane now. wheeld runs the script
+    /// itself, so no client has to be attached. Replies `pane_data`.
+    PaneData {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
     },
     /// Run JavaScript in the page of browser pane `pane` (`action` `eval`, `arg` the script; the reply
     /// `inspected` text is the result as JSON), read its HTML (`action` `dom`, `arg` an optional CSS
@@ -3639,6 +3673,12 @@ pub enum ServerMsg {
         renderer: String,
         ms: u64,
     },
+    /// What `pane_data` read.
+    PaneData {
+        req: u64,
+        #[serde(flatten)]
+        data: PaneData,
+    },
     /// Sent to one connection that sent `render_offer`: draw `pane` as a PNG and answer with its
     /// bytes in `PUT /render/<id>` ([`render_target`]) or with `render_refused`, naming this `id`.
     RenderPane {
@@ -3792,6 +3832,7 @@ impl ServerMsg {
             | ServerMsg::Console { req, .. }
             | ServerMsg::PaneShot { req, .. }
             | ServerMsg::PaneRendered { req, .. }
+            | ServerMsg::PaneData { req, .. }
             | ServerMsg::LeaseClaimed { req, .. }
             | ServerMsg::StoreValue { req, .. }
             | ServerMsg::StoreValues { req, .. }
@@ -5746,13 +5787,15 @@ pub enum PaneKind {
     /// `env` is the environment values picked for the shell (`pane_reload`'s `set`), set again
     /// after the person's startup files at every start. `command` is the line `pane_run` or a
     /// runner typed into the shell, kept while it runs so a restart types it again; the daemon
-    /// drops it once the shell is back at its prompt. `program` is what holds the terminal's
+    /// drops it once the shell is back at its prompt. `command_root` says it was seen running as
+    /// root, so a restart does not type it again unless a rule allows it. `program` is what holds the terminal's
     /// foreground, sampled with `cwd`; a client draws the pane's tile from it.
     Terminal {
         term: String,
         agent: Option<Box<TermAgent>>,
         env: std::collections::BTreeMap<String, String>,
         command: Option<String>,
+        command_root: bool,
         program: Option<Box<TermProgram>>,
         /// Set when the pane's process is a command run with `pane_run`'s `exec`: it replaces the
         /// shell, and the record says how it ended.
@@ -6011,6 +6054,8 @@ enum KnownPaneKind {
         env: std::collections::BTreeMap<String, String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        command_root: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         program: Option<Box<TermProgram>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6077,6 +6122,7 @@ impl Serialize for PaneKind {
                 agent,
                 env,
                 command,
+                command_root,
                 program,
                 exec,
                 extra,
@@ -6086,6 +6132,7 @@ impl Serialize for PaneKind {
                     agent: agent.clone(),
                     env: env.clone(),
                     command: command.clone(),
+                    command_root: *command_root,
                     program: program.clone(),
                     exec: exec.clone(),
                 },
@@ -6213,6 +6260,7 @@ impl<'de> Deserialize<'de> for PaneKind {
                 agent,
                 env,
                 command,
+                command_root,
                 program,
                 exec,
             } => PaneKind::Terminal {
@@ -6220,6 +6268,7 @@ impl<'de> Deserialize<'de> for PaneKind {
                 agent,
                 env,
                 command,
+                command_root,
                 program,
                 exec,
                 extra,

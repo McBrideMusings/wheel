@@ -8,7 +8,7 @@ final class LivenessUITests: XCTestCase {
     private let env = ProcessInfo.processInfo.environment
     private var app: XCUIApplication!
     private static let asksWheeld = ["Pane info", "Split Right", "Split Down", "Change kind", "Close"]
-    private static let phonesOwn = ["Pin", "Settings"]
+    private static let phonesOwn = ["Pin"]
 
     override func setUp() { continueAfterFailure = false }
 

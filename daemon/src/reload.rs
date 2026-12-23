@@ -26,6 +26,7 @@ pub(crate) struct Shell {
     pub(crate) dir: String,
     pub(crate) agent: Option<Box<TermAgent>>,
     pub(crate) command: Option<String>,
+    pub(crate) command_root: bool,
     pub(crate) outcome: String,
 }
 
@@ -38,6 +39,7 @@ pub(crate) struct Before {
     pub(crate) cwd: Option<String>,
     pub(crate) agent: Option<Box<TermAgent>>,
     pub(crate) command: Option<String>,
+    pub(crate) command_root: bool,
     pub(crate) message: Option<String>,
 }
 
@@ -439,7 +441,7 @@ impl AppState {
         if let Some(state) = self.me.upgrade() {
             let _ = tokio::task::spawn_blocking(move || state.sample_terminals()).await;
         }
-        let (old, cwd, mut agent, command, picked) = {
+        let (old, cwd, mut agent, command, command_root, picked) = {
             let spaces = self.spaces.lock().unwrap();
             let space = &spaces.spaces[spaces.holding(pane)?];
             match space_find(space, pane) {
@@ -448,12 +450,14 @@ impl AppState {
                     agent,
                     env,
                     command,
+                    command_root,
                     ..
                 }) => (
                     term.clone(),
                     space.pane_cwd(pane).map(str::to_string),
                     agent.clone(),
                     command.clone(),
+                    *command_root,
                     change.apply(env),
                 ),
                 _ => return Err(format!("{pane} no longer shows a terminal")),
@@ -533,6 +537,7 @@ impl AppState {
                     cwd,
                     agent,
                     command,
+                    command_root,
                     message: None,
                 },
                 &picked,
@@ -553,6 +558,7 @@ impl AppState {
                     agent,
                     env,
                     command,
+                    command_root,
                     exec,
                     ..
                 }),
@@ -565,6 +571,7 @@ impl AppState {
                 }
                 *agent = shell.agent;
                 *command = shell.command;
+                *command_root = shell.command_root;
                 // The new shell is not the exec process, which the reload ended.
                 *exec = None;
                 *env = picked;
@@ -596,8 +603,9 @@ impl AppState {
     /// values `picked` for it: in `before.cwd` when it still exists, else the home directory,
     /// typing the resume command of `before.agent`'s conversation (with `before.message` as its
     /// first message) when the conversation is still there and `resumed` does not hold it already.
-    /// A pane with no agent types `before.command` again; a pane that ran an agent leaves that to
-    /// the resume, so the agent never starts twice.
+    /// A pane with no agent types `before.command` again unless [`crate::retype`] refuses it, which
+    /// the new shell's screen then says; a pane that ran an agent leaves that to the resume, so the
+    /// agent never starts twice.
     pub(crate) async fn reopen_shell(
         &self,
         pane: &str,
@@ -605,6 +613,7 @@ impl AppState {
             cwd,
             agent,
             command,
+            command_root,
             message,
         }: Before,
         picked: &BTreeMap<String, String>,
@@ -669,14 +678,24 @@ impl AppState {
             }
         }
         if let (false, Some(command)) = (ran_agent, command) {
-            match term.type_line(&command) {
-                Ok(()) => {
-                    outcome = format!("{outcome}; reran {command}");
-                    kept_command = Some(command);
-                }
-                Err(e) => {
-                    tracing::warn!(%pane, %command, error = %e, "could not type the pane's command again");
-                    outcome = format!("{outcome}; could not rerun {command}");
+            let project = crate::spaces::project_files(&crate::spaces::project_root(&dir));
+            let rules = crate::retype::Rules::read(&self.machine_file(), &project);
+            if let Some(why) = crate::retype::refusal(&command, command_root, &rules) {
+                tracing::warn!(%pane, %why, "not typing the pane's command again");
+                // Control characters in a command must not drive the screen it is shown on.
+                let shown: String = command.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+                term.notice(&format!("wheel did not run this again: {shown}\r\nbecause {why}\r\n"));
+                outcome = format!("{outcome}; did not rerun the pane's command: {why}");
+            } else {
+                match term.type_line(&command) {
+                    Ok(()) => {
+                        outcome = format!("{outcome}; reran {command}");
+                        kept_command = Some(command);
+                    }
+                    Err(e) => {
+                        tracing::warn!(%pane, %command, error = %e, "could not type the pane's command again");
+                        outcome = format!("{outcome}; could not rerun {command}");
+                    }
                 }
             }
         }
@@ -684,6 +703,7 @@ impl AppState {
             term,
             dir,
             agent: kept,
+            command_root: command_root && kept_command.is_some(),
             command: kept_command,
             outcome,
         })

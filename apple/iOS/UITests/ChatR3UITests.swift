@@ -22,7 +22,7 @@ final class ChatR3UITests: XCTestCase {
 
         // The header: a 44pt round back button, the left-aligned tile and name, and the pill with the panes stack and •••.
         let back = app.buttons["page back"], header = app.pageTitle
-        let ring = app.buttons["context ring"], stack = app.buttons["panes button"], more = app.buttons["agent more"]
+        let ring = app.buttons["context ring"], stack = app.buttons["panes button"], more = app.buttons["Space menu"]
         XCTAssertTrue(header.waitForExistence(timeout: 20), "the chat has its header")
         XCTAssertTrue(back.exists && stack.exists && more.exists, "back, the panes stack and ••• are in the header")
         XCTAssertEqual(back.frame.width, 44, accuracy: 0.5, "the back button is 44 wide")
@@ -45,6 +45,23 @@ final class ChatR3UITests: XCTestCase {
         XCTAssertTrue(plus.exists && model.exists && ring.exists && mic.exists, "row 2 holds +, the model pill, the ring and the mic")
         XCTAssertFalse(app.buttons["hide keyboard"].exists, "row 2 has no hide-keyboard button")
         shot("idle-empty")
+        // The name is the pane's menu and ⋯ the space's.
+        header.tap()
+        XCTAssertTrue(app.buttons["Voice mode"].waitForExistence(timeout: 5), "the pane's menu leads with the chat's items")
+        XCTAssertTrue(app.buttons["Split Right"].exists, "and holds the pane's")
+        shot("pane-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
+        more.tap()
+        XCTAssertTrue(app.buttons["Rename Space"].waitForExistence(timeout: 5), "⋯ holds the space's actions")
+        XCTAssertFalse(app.buttons["Split Right"].exists, "and none of the pane's")
+        shot("space-menu")
+        app.buttons["Rename Space"].tap()
+        let rename = app.alerts["Rename space"]
+        let asked = rename.waitForExistence(timeout: 5)
+        shot("rename-space")
+        XCTAssertTrue(asked, "Rename Space asks for the name")
+        rename.buttons["Cancel"].tap()
+        XCTAssertTrue(waitGone(rename), "Cancel closes the question")
         // An element's frame is its hit area, which reaches past the 40pt circle it draws, so the order is by centres.
         XCTAssertLessThan(plus.frame.midX, model.frame.midX, "+ then the model pill")
         XCTAssertLessThan(model.frame.midX, ring.frame.midX, "the model pill then the ring")

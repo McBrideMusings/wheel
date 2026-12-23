@@ -210,7 +210,7 @@ pub struct WindowState {
     pub sidebar_width: f32,
     /// The sidebar's filter, while its field is open.
     pub sidebar_filter: Option<sidebar::SidebarFilter>,
-    /// The window is full screen (read each frame): the traffic lights are hidden.
+    /// The window is full screen (read each frame).
     pub fullscreen: bool,
     /// What the body draws: one of `header::MODES`' ids (`WindowMode`).
     pub mode: String,
@@ -382,9 +382,11 @@ pub struct Client {
     pub pane_info: Option<pane_info::PaneInfo>,
     /// Copy Pane Image: the renders asked of the pane host, what came back, and when the notice goes.
     pane_images: pane_image::PaneImages,
-    /// The bookmarks wheeld last listed for each browser pane, and the requests waiting for a list.
+    /// The bookmarks wheeld last listed for each browser or empty pane, and the requests waiting for a list.
     bookmarks: HashMap<String, Vec<wheel_proto::BookmarkInfo>>,
     bookmark_reqs: HashMap<u64, String>,
+    /// The folder each empty pane's bookmarks were last asked for, and when.
+    bookmarks_asked: HashMap<String, (String, std::time::Instant)>,
     /// wheeld's last refusal of a request about an agent's messages, shown under its composer.
     composer_errors: HashMap<String, String>,
     /// Each agent's composer text input, made when its composer is first drawn. `drafts` stays
@@ -769,7 +771,7 @@ impl Client {
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
+            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
             name_edit: None, pending_show: None, pending_pane: None, pump: None, term_pump: None,
         }
     }
@@ -2519,7 +2521,7 @@ impl Client {
     fn picker_dir(&self, pane: &str) -> String {
         self.spaces.iter().find_map(|s| s.pane_dir(pane)).map_or_else(|| "~".to_owned(), str::to_owned)
     }
-    /// Ask wheeld for the plugins and artifacts of each folder an empty pane of the shown space is in (its picker lists
+    /// Ask wheeld for the plugins and artifacts of each folder an empty pane of the shown space is in, and each such pane's bookmarks (its picker lists
     /// them), at most every 2 s on a layout change, so a plugin added to the project shows up, and once when the pane first
     /// shows.
     fn ask_plugins(&mut self, refresh: bool) {
@@ -2534,6 +2536,13 @@ impl Client {
         const WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
         if self.link != Link::Up {
             return;
+        }
+        let empty: Vec<(String, String)> = space.shown().filter(|l| l.kind == "empty").map(|l| (l.id.clone(), space.pane_dir(&l.id).unwrap_or("~").to_owned())).collect();
+        for (pane, dir) in empty {
+            if self.bookmarks_asked.get(&pane).is_none_or(|(asked, at)| *asked != dir || (refresh && at.elapsed() >= WINDOW)) {
+                self.bookmarks_asked.insert(pane.clone(), (dir, std::time::Instant::now()));
+                self.ask_bookmarks(&pane);
+            }
         }
         for dir in dirs {
             if let Some(at) = self.plugins_asked.get(&dir) {
@@ -2590,6 +2599,10 @@ impl Client {
         let space = self.picker_dir(pane);
         pane_picker::listed(self.plugin_packages.get(&space).map_or(&[][..], Vec::as_slice), self.artifacts.get(&space).map_or(&[][..], Vec::as_slice))
     }
+    /// The bookmarks the picker of empty pane `pane` lists.
+    pub fn picker_bookmarks(&self, pane: &str) -> Vec<pane_picker::Item> {
+        self.bookmarks.get(pane).map_or_else(Vec::new, |b| pane_picker::bookmarks(b))
+    }
     /// wheeld's refusal of the artifacts of the folder `pane` is in, if the last listing failed.
     pub fn picker_artifact_error(&self, pane: &str) -> Option<String> {
         self.artifact_errors.get(&self.picker_dir(pane)).cloned()
@@ -2598,12 +2611,13 @@ impl Client {
     pub fn picker_relist(&mut self, pane: &str) {
         let dir = self.picker_dir(pane);
         self.plugins_asked.remove(&dir);
+        self.bookmarks_asked.remove(pane);
         self.ask_plugins(false);
     }
-    /// Everything `pane`'s picker searches: the found quick buttons, the plugin panes, the artifacts.
+    /// Everything `pane`'s picker searches: the found quick buttons, Settings, the bookmarks, the plugin panes, the artifacts.
     fn picker_items(&self, pane: &str) -> Vec<pane_picker::Item> {
         let (plugins, artifacts) = self.picker_list(pane);
-        self.picker_buttons().into_iter().filter(|(_, found)| *found).map(|(i, _)| i).chain([pane_picker::settings_item()]).chain(plugins).chain(artifacts).collect()
+        self.picker_buttons().into_iter().filter(|(_, found)| *found).map(|(i, _)| i).chain([pane_picker::settings_item()]).chain(self.picker_bookmarks(pane)).chain(plugins).chain(artifacts).collect()
     }
     /// The rows `pane`'s picker shows while typing, best first.
     pub fn picker_hits(&self, pane: &str) -> Vec<pane_picker::Hit> {
@@ -2617,7 +2631,7 @@ impl Client {
         let total = self.picker_items(pane).len();
         let (rows, shown) = if picker.query.is_empty() {
             let (plugins, artifacts) = self.picker_list(pane);
-            ([pane_picker::settings_item()].into_iter().chain(plugins).chain(artifacts).collect::<Vec<_>>(), total)
+            ([pane_picker::settings_item()].into_iter().chain(self.picker_bookmarks(pane)).chain(plugins).chain(artifacts).collect::<Vec<_>>(), total)
         } else {
             let hits: Vec<_> = self.picker_hits(pane).into_iter().map(|h| h.item).collect();
             let n = hits.len();
@@ -2639,6 +2653,10 @@ impl Client {
             pane_picker::Kind::Settings => self.set_kind(pane, NewPaneKind::Settings),
             pane_picker::Kind::Terminal => self.set_kind(pane, NewPaneKind::Terminal),
             pane_picker::Kind::Browser => self.set_kind(pane, NewPaneKind::Browser),
+            pane_picker::Kind::Bookmark => {
+                let (pane, url) = (pane.to_owned(), item.url().map(str::to_owned));
+                self.send_layout(|req| ClientMsg::PaneSetKind { files: None, req: Some(req), pane, kind: NewPaneKind::Browser, artifact: None, scope: None, url, home: None, plugin: None });
+            }
             pane_picker::Kind::Agent => self.ask_start_agent(pane, item.agent().unwrap_or_default()),
             pane_picker::Kind::Plugin => {
                 if let Some((plugin, plugin_pane)) = item.id.trim_start_matches("plugin:").split_once('/') {
@@ -3774,10 +3792,6 @@ stages.mark("chrome");
         // An image first drawn this frame was queued after this frame asked wheeld: ask now.
         if self.images.unasked() {
             self.ask_images(cx);
-        }
-        // Over the sidebar and the grid, which cover the corner the lights sit in.
-        if !little {
-            root = root.children(self.full_screen_lights(cx));
         }
         // Painted last, so a frame's time runs to the end of its paint.
         stages.mark("overlays");

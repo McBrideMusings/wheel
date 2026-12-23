@@ -22,11 +22,16 @@ const TOKEN: &str = "spaces-test-token";
 /// Start a daemon; the handle stops it serving when aborted. Its instance directory is the one
 /// holding the state file, as it is in production, so `machine` artifacts land beside the layout.
 async fn start_daemon(state_file: Option<PathBuf>) -> (String, common::Daemon) {
+    start_daemon_logging(state_file, "/dev/null".into()).await
+}
+
+/// [`start_daemon`] with a log path: plugin backends write their logs beside it.
+async fn start_daemon_logging(state_file: Option<PathBuf>, log: String) -> (String, common::Daemon) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let instance = instance_dir(state_file.as_deref());
     let state = wheeld::AppState::new(
-        "/dev/null".into(),
+        log,
         TOKEN.into(),
         instance,
         env!("CARGO_BIN_EXE_wheeld").into(),
@@ -907,6 +912,73 @@ async fn a_restored_pane_runs_its_still_running_command_again_and_a_hand_made_on
     assert_eq!(lines_when(&marker, 2).await, ["ran", "ran"]);
     assert_eq!(command_of(&mut ws, &run).await.as_deref(), Some(command.as_str()));
     assert_eq!(command_of(&mut ws, &hand).await, None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_does_not_type_again_a_command_that_runs_sudo_or_a_deny_rule_matches() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("wheel-refused-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state_file = dir.join("spaces.json");
+    // A stand-in named sudo, so nothing runs as root.
+    let script = "#!/bin/sh\necho ran >> \"$1\"\nsleep 30\n";
+    for name in ["sudo", "serve"] {
+        std::fs::write(dir.join(name), script).unwrap();
+        std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let commands = ["sudo", "serve", "serve"]
+        .into_iter()
+        .zip(["privileged", "plain", "denied"])
+        .map(|(program, marker)| (format!("{}/{program} '{}'", dir.display(), dir.join(marker).display()), dir.join(marker)))
+        .collect::<Vec<_>>();
+
+    let (url, first_daemon) = start_daemon(Some(state_file.clone())).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(dir.to_str().unwrap())).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let hand = first_pane(&spaces[0].root);
+    let mut panes = Vec::new();
+    for (req, (command, marker)) in (3..).zip(&commands) {
+        let run = ClientMsg::PaneRun {
+            req: Some(req),
+            pane: hand.clone(),
+            command: command.clone(),
+            focus: false,
+            site: None,
+            exec: false,
+        };
+        panes.push(created(&mut ws, run).await);
+        lines_when(marker, 1).await;
+    }
+    drop(ws);
+    first_daemon.abort();
+    std::fs::write(dir.join("wheel.toml"), "[restore]\ndeny = [\"*/serve */denied\"]\n").unwrap();
+
+    let (url, _) = start_daemon(Some(state_file)).await;
+    let mut ws = connect(&url).await;
+    assert_eq!(lines_when(&commands[1].1, 2).await, ["ran", "ran"]);
+    assert_eq!(command_of(&mut ws, &panes[1]).await.as_deref(), Some(commands[1].0.as_str()));
+    for (at, why) in [(0, "it runs sudo"), (2, "the deny rule")] {
+        assert_eq!(command_of(&mut ws, &panes[at]).await, None);
+        let (spaces, _) = layout(&mut ws).await;
+        let term = spaces.iter().find_map(|s| term_of(s, &panes[at])).expect("still a terminal pane");
+        let mut stream = common::term_attach(&url, TOKEN, &term).await;
+        let mut shown = String::new();
+        while !shown.contains(why) {
+            match common::term_next(&mut stream).await {
+                common::TermFrame::Bytes(bytes) => shown.push_str(&String::from_utf8_lossy(&bytes)),
+                common::TermFrame::Closed => panic!("the stream closed before saying why: {shown}"),
+                _ => {}
+            }
+        }
+    }
+    // Long enough for a shell to have read and run a typed line.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for at in [0, 2] {
+        assert_eq!(lines_when(&commands[at].1, 1).await, ["ran"]);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -8455,13 +8527,126 @@ async fn plugin_space(dir: &std::path::Path, plugin: (&str, &str)) -> (Ws, commo
     std::fs::create_dir_all(&space).unwrap();
     let inst = dir.join("inst");
     std::fs::create_dir_all(&inst).unwrap();
-    let (url, daemon) = start_daemon(Some(inst.join("spaces.json"))).await;
+    let (url, daemon) = start_daemon_logging(Some(inst.join("spaces.json")), inst.join("wheeld.log").to_string_lossy().into_owned()).await;
     let mut ws = connect(&url).await;
     created(&mut ws, new_space(space.to_str().unwrap())).await;
     let (spaces, _) = layout(&mut ws).await;
     let pane = first_pane(&spaces[0].root);
     ok(&mut ws, set_plugin(&pane, Some(plugin))).await;
     (ws, daemon, pane)
+}
+
+/// `pane_data` gives the feeds a plugin pane's script reads, with their values, with no client
+/// attached; a feed a connection reads for the pane beyond those is listed too, marked open.
+#[tokio::test(flavor = "multi_thread")]
+async fn pane_data_gives_what_a_plugin_pane_reads_with_no_client() {
+    let dir = std::env::temp_dir().join(format!("wheel-pane-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let package = dir.join("a/.wheel/plugins/demo");
+    std::fs::create_dir_all(&package).unwrap();
+    let manifest = format!("{}reads = [\"wheel.panes\", \"wheel.spaces\"]\n", plugin_manifest("demo"));
+    std::fs::write(package.join("wheel-plugin.toml"), manifest).unwrap();
+    // A wheel.toml makes the folder its own project, whatever sits above the temporary directory.
+    std::fs::write(dir.join("a/wheel.toml"), "").unwrap();
+    std::fs::write(
+        package.join("main.luau"),
+        r#"return { view = function(_, data) data.feed("wheel.panes", { n = 1 }) return ui.Text("x") end }"#,
+    )
+    .unwrap();
+    let (mut ws, _daemon, pane) = plugin_space(&dir, ("demo", "main")).await;
+    let ask = |pane: &str| ClientMsg::PaneData { req: Some(70), pane: pane.into() };
+
+    let ServerMsg::PaneData { data, .. } = call(&mut ws, ask(&pane)).await else { panic!("expected pane_data") };
+    assert_eq!((data.plugin.as_str(), data.plugin_pane.as_str()), ("demo", "main"));
+    let [feed] = data.feeds.as_slice() else { panic!("expected one feed, got {:?}", data.feeds) };
+    assert_eq!((feed.feed.as_str(), feed.open, feed.error.as_deref()), ("wheel.panes", false, None));
+    assert!(feed.value.as_ref().unwrap().to_string().contains(&pane), "{:?}", feed.value);
+
+    // A second connection reads another feed for the pane, as a client drawing another state would.
+    let subscribe = ClientMsg::FeedSubscribe {
+        req: Some(71),
+        pane: pane.clone(),
+        feed: "wheel.spaces".into(),
+        params: serde_json::json!({}),
+    };
+    assert!(matches!(call(&mut ws, subscribe).await, ServerMsg::FeedUpdate { .. }));
+    let ServerMsg::PaneData { data, .. } = call(&mut ws, ask(&pane)).await else { panic!("expected pane_data") };
+    let read: Vec<_> = data.feeds.iter().map(|f| (f.feed.as_str(), f.open, f.value.is_some())).collect();
+    assert_eq!(read, [("wheel.panes", false, true), ("wheel.spaces", true, true)]);
+
+    // The iPhone writes the script's 1 as `1`, not `1.0`: the same feed, listed once.
+    let same = ClientMsg::FeedSubscribe {
+        req: Some(72),
+        pane: pane.clone(),
+        feed: "wheel.panes".into(),
+        params: serde_json::json!({"n": 1}),
+    };
+    assert!(matches!(call(&mut ws, same).await, ServerMsg::FeedUpdate { .. }));
+    let ServerMsg::PaneData { data, .. } = call(&mut ws, ask(&pane)).await else { panic!("expected pane_data") };
+    let read: Vec<_> = data.feeds.iter().map(|f| (f.feed.as_str(), f.open)).collect();
+    assert_eq!(read, [("wheel.panes", true), ("wheel.spaces", true)]);
+
+    let refused = call(&mut ws, ask("p999999")).await;
+    assert!(matches!(refused, ServerMsg::Error { .. }), "{refused:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every feed is subscribed before any is waited for, so one a backend is slow to answer takes no
+/// time from the others. This backend sends `first`'s value only once `second` is subscribed.
+#[tokio::test(flavor = "multi_thread")]
+async fn pane_data_subscribes_every_feed_before_it_waits_for_one() {
+    let dir = std::env::temp_dir().join(format!("wheel-pane-data-wait-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let package = dir.join("a/.wheel/plugins/demo");
+    std::fs::create_dir_all(&package).unwrap();
+    let manifest = format!(
+        "{}reads = [\"demo.*\"]\n\n[backend]\ncommand = \"exec python3 backend.py\"\n",
+        plugin_manifest("demo")
+    );
+    std::fs::write(package.join("wheel-plugin.toml"), manifest).unwrap();
+    std::fs::write(dir.join("a/wheel.toml"), "").unwrap();
+    std::fs::write(
+        package.join("backend.py"),
+        r#"import json, sys
+
+def send(message):
+    body = json.dumps(dict(message, jsonrpc="2.0")).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    sys.stdout.buffer.flush()
+
+while True:
+    length = 0
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            sys.exit()
+        if not line.strip():
+            break
+        name, _, value = line.decode().partition(":")
+        if name.lower() == "content-length":
+            length = int(value)
+    message = json.loads(sys.stdin.buffer.read(length))
+    method = message.get("method")
+    if method == "initialize":
+        send({"id": message["id"], "result": {"feeds": ["first", "second"], "actions": []}})
+    elif method == "feed/subscribe" and message["params"]["feed"] == "second":
+        for feed in ("first", "second"):
+            send({"method": "feed/update", "params": {"feed": feed, "params": {}, "value": feed}})
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("main.luau"),
+        r#"return { view = function(_, data) data.feed("demo.first", {}) data.feed("demo.second", {}) return ui.Text("x") end }"#,
+    )
+    .unwrap();
+    let (mut ws, _daemon, pane) = plugin_space(&dir, ("demo", "main")).await;
+
+    let reply = call(&mut ws, ClientMsg::PaneData { req: Some(70), pane }).await;
+    let ServerMsg::PaneData { data, .. } = reply else { panic!("expected pane_data, got {reply:?}") };
+    let read: Vec<_> = data.feeds.iter().map(|f| (f.value.clone(), f.error.clone())).collect();
+    assert_eq!(read, [(Some("first".into()), None), (Some("second".into()), None)]);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]

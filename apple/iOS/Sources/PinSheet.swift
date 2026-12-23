@@ -1,4 +1,5 @@
 import SwiftUI
+import WheelUI
 import WheelKit
 
 /// The shown space's pinned pane as a bottom sheet over the carousel. It sits full (everything under the top bar),
@@ -20,6 +21,7 @@ struct PinSheetView<Content: View>: View {
     /// leave its composer with no room for the chat above it: while it is up the sheet sits full, and it goes back
     /// to its own position when the keyboard goes down.
     @State private var keyboard = false
+    @State private var panelShown = false
 
     static var headerHeight: CGFloat { 44 }
 
@@ -85,6 +87,20 @@ struct PinSheetView<Content: View>: View {
                 .accessibilityIdentifier("pin sheet menu")
                 .accessibilityValue(title(of: pane.id))
                 Spacer()
+                if case .browser = pane.kind, model.pluginPanes[pane.id] == nil, model.webPanes[pane.id] == nil {
+                    // The title is the pinned panes' menu here, so the browser's panel has its own button.
+                    Button { panelShown = true } label: {
+                        Image(systemName: "globe").font(.subheadline.weight(.semibold))
+                            .frame(width: Self.headerHeight, height: 24).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Browser controls")
+                    .accessibilityIdentifier("pin sheet browser")
+                    .popover(isPresented: $panelShown) {
+                        BrowserPanel(model: model, pane: model.mirror(pane.id)?.source ?? pane.id)
+                            .presentationCompactAdaptation(.popover).presentationBackground(Racks.Tone.bgPane.color)
+                    }
+                }
             }
             .padding(.horizontal, 16)
         }

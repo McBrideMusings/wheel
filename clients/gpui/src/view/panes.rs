@@ -18,6 +18,7 @@ const SUB_W: f32 = 160.0;
 const MORE_W: f32 = 214.0;
 const MORE_STRIP_H: f32 = 52.0;
 const MORE_ROW_H: f32 = 28.0;
+const MORE_HEADING_H: f32 = 20.0;
 
 /// The glyph a ⋯ popover's icon strip draws for a navigation item, none for a row.
 fn more_strip_glyph(id: &str) -> Option<&'static str> {
@@ -408,12 +409,16 @@ impl Client {
     /// Open the menu `header_menu` lists for `level`, which may be `BROWSER_MENU`.
     /// The browser row's ⋯, pressed at (`x`, `y`): its popover hangs under it, right-aligned.
     pub fn open_browser_more(&mut self, pane: &str, x: f32, y: f32) {
+        self.ask_bookmarks(pane);
+        self.open_pane_menu_at(pane, x - MORE_W + 13., y + 16., BROWSER_MORE);
+    }
+    /// Ask wheeld for the bookmarks `pane`'s `wheel.toml` files give it.
+    pub(super) fn ask_bookmarks(&mut self, pane: &str) {
         if self.server_has("bookmark_ls") {
             let req = self.req();
             self.bookmark_reqs.insert(req, pane.to_owned());
             self.send(&ClientMsg::BookmarkLs { req: Some(req), pane: pane.to_owned() });
         }
-        self.open_pane_menu_at(pane, x - MORE_W + 13., y + 16., BROWSER_MORE);
     }
     /// Whether `pane`'s browser row is too narrow to draw Forward, Reload and Home.
     fn browser_row_narrow(&self, pane: &str) -> bool {
@@ -442,7 +447,13 @@ impl Client {
         if level == BROWSER_MORE {
             let strip = items.iter().any(|i| more_strip_glyph(&i.id).is_some());
             let marks = items.iter().any(|i| i.id.starts_with("bookmark:"));
-            return items.iter().filter(|i| more_strip_glyph(&i.id).is_none()).count() as f32 * MORE_ROW_H + if strip { MORE_STRIP_H + 8. } else { 0. } + if marks { 32. } else { 0. } + 16.;
+            let rows = items.iter().filter(|i| more_strip_glyph(&i.id).is_none()).count();
+            // As `browser_more_popover` draws it: each child's height, a 2 pt gap between children, padding and border.
+            // The strip is its cells, the padding and line under them and the margin; the heading comes with its divider.
+            let children = rows + usize::from(strip) + if marks { 2 } else { 0 };
+            let strip_h = if strip { MORE_STRIP_H + 8. + 1. + 6. } else { 0. };
+            let marks_h = if marks { 9. + MORE_HEADING_H } else { 0. };
+            return rows as f32 * MORE_ROW_H + strip_h + marks_h + children.saturating_sub(1) as f32 * 2. + 16. + 2.;
         }
         crate::menu::height(&items, MENU_ROW_H)
     }
@@ -475,7 +486,7 @@ impl Client {
             if item.id.starts_with("bookmark:") && !heading_drawn {
                 heading_drawn = true;
                 panel = panel.child(div().h(px(1.)).my(px(4.)).bg(rgb(crate::racks::LINE_DIVIDER)))
-                    .child(div().px(px(8.)).py(px(2.)).text_color(rgb(crate::racks::TEXT_TERTIARY)).child("BOOKMARKS"));
+                    .child(div().h(px(MORE_HEADING_H)).px(px(8.)).flex().items_center().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("BOOKMARKS"));
             }
             let colour = if item.enabled { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY };
             let mut row = div().h(px(MORE_ROW_H)).px(px(8.)).rounded_md().flex().items_center().whitespace_nowrap().overflow_hidden().text_color(rgb(colour)).child(item.title.clone());
@@ -681,7 +692,11 @@ impl Client {
         match message {
             ServerMsg::Bookmarks { req, bookmarks } => {
                 let Some(pane) = self.bookmark_reqs.remove(req) else { return false };
-                self.bookmarks.insert(pane, bookmarks.clone());
+                self.bookmarks.insert(pane.clone(), bookmarks.clone());
+                // The open popover grew: place it again, or the web page covers the rows the hole cut for it misses.
+                if let Some((open, x, y, level)) = self.pane_menu.clone().filter(|m| m.0 == pane && m.3 == BROWSER_MORE) {
+                    self.open_pane_menu_at(&open, x, y, level);
+                }
                 true
             }
             ServerMsg::Created { req, id, .. } if self.split_reqs.remove(req) => {

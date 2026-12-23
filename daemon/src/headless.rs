@@ -580,7 +580,7 @@ impl crate::server::AppState {
         };
         let (host, script) = read.map_err(|e| format!("reading the pane's script failed: {e}"))??;
         let page = Page { source: script.source, modules: script.modules.into_iter().collect(), chunk: script.chunk, context: host.context(pane), feeds: Vec::new() };
-        let page = self.answer_feeds(pane, page).await?;
+        let page = self.answer_feeds(pane, page, None).await?;
         let drawn = self.headless.render(page, spec).await?;
         let dir = self.instance_dir.join(crate::server::DRAWINGS);
         let png = drawn.png;
@@ -593,8 +593,14 @@ impl crate::server::AppState {
 
     /// `page` with every feed its script reads answered as wheeld answers a client's
     /// `feed_subscribe`: the value it holds now, or why not. A feed asked for because of another's
-    /// value is answered in the next round, up to [`FEED_ROUNDS`].
-    async fn answer_feeds(self: &Arc<Self>, pane: &str, mut page: Page) -> Result<Page, String> {
+    /// value is answered in the next round, up to [`FEED_ROUNDS`]. With `wait`, a feed with no
+    /// value yet is waited for until then; without, it is answered as it is.
+    pub(crate) async fn answer_feeds(
+        self: &Arc<Self>,
+        pane: &str,
+        mut page: Page,
+        wait: Option<tokio::time::Instant>,
+    ) -> Result<Page, String> {
         for _ in 0..FEED_ROUNDS {
             let (back, asked) = tokio::task::spawn_blocking(move || {
                 let asked = unanswered(&page);
@@ -607,15 +613,28 @@ impl crate::server::AppState {
             if asked.is_empty() {
                 break;
             }
+            // Every feed is subscribed before any is waited for, so a slow one takes no time from
+            // the others.
+            let mut reads = Vec::new();
             for (feed, params) in asked {
-                let answer = if feed == LOCAL_FEED {
+                let read = if feed == LOCAL_FEED {
                     Err("device-local values live in each client, not in wheeld".to_owned())
                 } else {
-                    // The subscription ends when dropped here: a render reads each feed once.
-                    self.feed_subscribe(pane, &feed, &params).await.map(|(_, value, stale, _)| (value, stale))
+                    self.feed_subscribe(pane, &feed, &params).await
+                };
+                reads.push((feed, params, read));
+            }
+            for (feed, params, read) in reads {
+                // The subscription ends when dropped here: each feed is read once.
+                let answer = match read {
+                    Ok((subscription, value, stale, rx)) => match wait {
+                        Some(deadline) => crate::pane_data::first_value(&subscription, value, stale, rx, deadline).await,
+                        None => Ok((value, stale)),
+                    },
+                    Err(why) => Err(why),
                 };
                 if let Err(why) = &answer {
-                    tracing::info!(%pane, %feed, %why, "render: feed not answered");
+                    tracing::info!(%pane, %feed, %why, "feed not answered");
                 }
                 page.feeds.push((feed, params, answer));
             }

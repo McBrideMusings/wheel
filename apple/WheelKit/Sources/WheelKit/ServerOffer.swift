@@ -32,7 +32,7 @@ public struct ServerOffer: Equatable, Sendable {
         "activity_register", "agent_attach", "agent_cancel", "agent_clear_queue", "agent_config_set",
         "agent_conversation_history", "agent_conversation_ls", "agent_conversation_new",
         "agent_conversation_resume", "agent_detach", "agent_fork", "agent_homes", "agent_notice_dismiss",
-        "agent_send", "agent_send_now", "agent_unsend", "agent_voice", "artifact_ls", "builtin_install",
+        "agent_send", "agent_send_now", "agent_unsend", "agent_voice", "artifact_ls", "bookmark_ls", "builtin_install",
         "builtin_ls", "builtin_remove", "builtin_update", "client_ls", "device_list", "device_revoke",
         "diagram", "dir_list", "dir_roots", "feed_subscribe", "feed_unsubscribe", "file_peek",
         "focus", "fs_list", "fs_set_root", "fs_watch", "guidance_ls", "guidance_path", "inspected", "lease_claim", "lease_release",

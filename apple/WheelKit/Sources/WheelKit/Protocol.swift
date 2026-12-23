@@ -177,6 +177,8 @@ public enum ClientMsg: Sendable, Equatable {
     case artifactLs(req: UInt64?, space: String?, pane: String? = nil)
     /// Every plugin package `space` can use; replies `plugins`.
     case pluginLs(req: UInt64?, space: String?, pane: String? = nil)
+    /// The `[[bookmarks]]` `pane`'s `wheel.toml` files give it; replies `bookmarks`.
+    case bookmarkLs(req: UInt64?, pane: String)
     /// The script plugin pane `pane` shows, read off disk now; replies `pluginSource`.
     case pluginSource(req: UInt64?, pane: String)
     /// Plugin pane `pane` reads `feed` with `params`; replies `feedUpdate` with the current value, then
@@ -435,6 +437,8 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "plugin_ls"]; put(req)
             if let space { o["space"] = space }
             if let pane { o["pane"] = pane }
+        case let .bookmarkLs(req, pane):
+            o = ["op": "bookmark_ls", "pane": pane]; put(req)
         case let .pluginSource(req, pane):
             o = ["op": "plugin_source", "pane": pane]; put(req)
         case let .feedSubscribe(req, pane, feed, params):
@@ -1515,6 +1519,8 @@ public enum ServerMsg: Sendable {
     case artifacts(req: UInt64?, artifacts: [ArtifactInfo])
     /// Every plugin package `pluginLs` asked for.
     case plugins(req: UInt64?, plugins: [PluginInfo])
+    /// The bookmarks `bookmarkLs` asked for.
+    case bookmarks(req: UInt64?, bookmarks: [BookmarkInfo])
     /// A plugin pane's script and its package's other `.luau` files by path: the reply to `pluginSource`
     /// (with its `req`), and sent unasked to every connection when the script or a module changes on disk.
     /// `chunk` names the script in error messages (`<plugin>/<script>`).
@@ -1602,7 +1608,7 @@ public enum ServerMsg: Sendable {
 
 extension ServerMsg: Decodable {
     private enum K: String, CodingKey {
-        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins, views, presets
+        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins, bookmarks, views, presets
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -1729,6 +1735,7 @@ extension ServerMsg: Decodable {
         case "presets": self = .presets(req: req, presets: try c.decode([PresetInfo].self, forKey: .presets))
         case "artifacts": self = .artifacts(req: req, artifacts: try c.decode([ArtifactInfo].self, forKey: .artifacts))
         case "plugins": self = .plugins(req: req, plugins: try c.decode([PluginInfo].self, forKey: .plugins))
+        case "bookmarks": self = .bookmarks(req: req, bookmarks: try c.decode([BookmarkInfo].self, forKey: .bookmarks))
         case "plugin_source":
             self = .pluginSource(req: req, pane: try c.decode(String.self, forKey: .pane), plugin: try c.decode(String.self, forKey: .plugin),
                                  pluginPane: try c.decode(String.self, forKey: .plugin_pane), chunk: try c.decodeIfPresent(String.self, forKey: .chunk) ?? "pane",
