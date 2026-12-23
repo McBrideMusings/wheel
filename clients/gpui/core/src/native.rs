@@ -60,8 +60,6 @@ pub trait Host {
     fn open_page(&self, pane: &str, browser: bool, url: &str, remote: bool);
     /// Start the web content process before the first page needs it (a page's first view otherwise waits for the process to launch).
     fn warm_web(&self);
-    /// Whether web views made from now on wait for a press before playing anything with sound.
-    fn quiet_new_views(&self, on: bool);
     /// Drop `pane`'s browser or web page, keeping its slot.
     fn close_page(&self, pane: &str);
     /// Show artifact `name` (`scope`) of the space at `cwd` in `pane`'s slot, fetched from `daemon`.
@@ -394,11 +392,6 @@ impl Native {
     /// artifact in the space at `cwd`.
     pub fn open_artifact(&self, pane: &str, name: &str, scope: &str, space: Option<&str>, cwd: &str, daemon: &Daemon) {
         self.call(json!({"op":"open","pane":pane,"kind":"web","artifact":name,"scope":scope,"space":space,"cwd":cwd,"ws":daemon.ws,"pin":daemon.pin,"slot":self.slot(pane)}));
-    }
-    pub fn quiet_new_views(&self, on: bool) {
-        if let Some(h) = self.host() {
-            h.quiet_new_views(on);
-        }
     }
     /// Start the web content process now, so the first browser or web pane a space shows does not wait for it. Asking again does nothing.
     pub fn warm_web(&self) {
