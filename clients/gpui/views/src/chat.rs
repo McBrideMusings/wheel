@@ -420,9 +420,12 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
             }
             list
         }
-        Block::Code { language, code, open: false } if diagrams::is_mermaid(language.as_deref()) => match diagrams::diagram_el(code, texts, cx) {
+        Block::Code { language, code, open: false } if let Some(kind) = diagrams::Kind::of(language.as_deref()) => match diagrams::diagram_el(kind, code, texts, cx) {
             Ok(el) => el,
-            Err(error) => code_el(language.as_deref(), code, texts, highlights).child(code_error(format!("Mermaid could not draw this: {error}"))),
+            Err(error) => {
+                let what = if kind == diagrams::Kind::Svg { "The SVG" } else { "Mermaid" };
+                code_el(language.as_deref(), code, texts, highlights).child(code_error(format!("{what} could not draw this: {error}")))
+            }
         },
         Block::Code { language, code, open: false } if charts::is_chart(language.as_deref()) => match charts::chart_el(code, texts) {
             Ok(el) => el,

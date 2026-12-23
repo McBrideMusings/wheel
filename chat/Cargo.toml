@@ -14,6 +14,8 @@ path = "src/bin/chat-lines.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+# For the SVG sanitiser; 0.21.1 overflows the stack on deep nesting.
+roxmltree = "0.21.2"
 unicode-segmentation = "1.13"
 # The same exact version as chat/bindgen, whose generator must match the scaffolding.
 uniffi = "=0.33.0"

@@ -1,4 +1,5 @@
-//! A reply's Mermaid diagrams: a ```mermaid block is laid out as SVG by `wheel-diagrams`
+//! A reply's Mermaid diagrams and SVG pictures: a ```svg block is cleaned and drawn as it is; a
+//! ```mermaid block is laid out as SVG by `wheel-diagrams`
 //! and drawn to a picture by GPUI's SVG renderer once per source, in the client, in the chat's palette, and shown in the code block's frame
 //! in place of its source. A block that does not parse keeps its source with the parse error under
 //! it. `/state` lists every diagram a reply drew under `chat_diagrams`, by agent.
@@ -22,12 +23,36 @@ type Shown = BTreeMap<(usize, usize), Value>;
 /// Every diagram the transcripts drew, by source, and what each reply showed.
 #[derive(Default)]
 pub struct Diagrams {
-    drawn: RefCell<HashMap<String, Rc<Drawing>>>,
+    drawn: RefCell<HashMap<(Kind, String), Rc<Drawing>>>,
     /// Per agent, each (row, nth Mermaid block in it) a reply drew: whether it is a picture, its drawn size, its error.
     shown: RefCell<HashMap<String, Shown>>,
 }
 
 pub use wheel_diagrams::is_mermaid;
+
+/// The fences drawn as pictures.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Mermaid,
+    Svg,
+}
+
+impl Kind {
+    /// The kind a fence's language hint names, if either.
+    pub fn of(language: Option<&str>) -> Option<Kind> {
+        if is_mermaid(language) {
+            return Some(Kind::Mermaid);
+        }
+        language.is_some_and(|l| l.trim().eq_ignore_ascii_case("svg")).then_some(Kind::Svg)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Mermaid => "mermaid",
+            Kind::Svg => "svg",
+        }
+    }
+}
 
 /// The chat's palette (`block_el`'s colours).
 fn palette() -> wheel_diagrams::Palette {
@@ -60,6 +85,27 @@ fn draw(source: &str, cx: &App) -> Drawing {
     }
 }
 
+/// The widest an SVG is drawn, in points.
+const MAX_WIDTH: f32 = 1200.;
+
+/// An agent's SVG cleaned (`wheel_chat::svg`) and drawn to a picture at the size it shows.
+fn draw_svg(source: &str, cx: &App) -> Drawing {
+    let clean = match wheel_chat::svg::clean(source) {
+        Ok(clean) => clean,
+        Err(e) => return Drawing::Failed(e),
+    };
+    let (width, height) = match wheel_diagrams::svg_size(&clean) {
+        Ok(size) => size,
+        Err(e) => return Drawing::Failed(e),
+    };
+    let wide = (MAX_WIDTH / width.max(1.)).min(1.);
+    let scale = wide.min(MAX_HEIGHT / height.max(1.));
+    match cx.svg_renderer().render_single_frame(clean.as_bytes(), scale) {
+        Ok(image) => Drawing::Drawn { image, width: width * wide, height: height * wide },
+        Err(e) => Drawing::Failed(format!("Cannot draw the SVG: {e}")),
+    }
+}
+
 /// The drawn size of a `width` by `height` diagram: its own, scaled down to `MAX_HEIGHT` tall.
 pub fn fitted(width: f32, height: f32) -> (f32, f32) {
     let scale = (MAX_HEIGHT / height.max(1.)).min(1.);
@@ -68,12 +114,15 @@ pub fn fitted(width: f32, height: f32) -> (f32, f32) {
 
 impl Diagrams {
     /// The drawing of `source`, made once per source while a reply streams and redraws.
-    fn drawing(&self, source: &str, cx: &App) -> Rc<Drawing> {
+    fn drawing(&self, kind: Kind, source: &str, cx: &App) -> Rc<Drawing> {
         let mut drawn = self.drawn.borrow_mut();
         if drawn.len() > 64 {
             drawn.clear();
         }
-        drawn.entry(source.to_owned()).or_insert_with(|| Rc::new(draw(source, cx))).clone()
+        drawn
+            .entry((kind, source.to_owned()))
+            .or_insert_with(|| Rc::new(if kind == Kind::Svg { draw_svg(source, cx) } else { draw(source, cx) }))
+            .clone()
     }
 
     /// Every diagram each agent's replies drew, as `/state` lists them.
@@ -82,13 +131,13 @@ impl Diagrams {
     }
 }
 
-/// The element a closed Mermaid block in a reply draws (an open one, still streaming, stays code): the diagram in the code block's frame, or the
+/// The element a closed Mermaid or SVG block in a reply draws (an open one, still streaming, stays code): the diagram in the code block's frame, or the
 /// parse error, under which the caller draws the source as a code block.
-pub fn diagram_el(code: &str, texts: &mut Texts, cx: &App) -> Result<gpui::Div, String> {
-    let drawing = texts.diagrams.drawing(code, cx);
+pub fn diagram_el(kind: Kind, code: &str, texts: &mut Texts, cx: &App) -> Result<gpui::Div, String> {
+    let drawing = texts.diagrams.drawing(kind, code, cx);
     let nth = texts.diagram;
     texts.diagram += 1;
-    let mut entry = json!({"row": texts.row, "block": nth, "drawn": false, "width": 0, "height": 0, "error": null, "lines": code.lines().count()});
+    let mut entry = json!({"row": texts.row, "block": nth, "kind": kind.name(), "drawn": false, "width": 0, "height": 0, "error": null, "lines": code.lines().count()});
     let el = match &*drawing {
         Drawing::Drawn { image, width, height } => {
             let (w, h) = fitted(*width, *height);
@@ -96,7 +145,7 @@ pub fn diagram_el(code: &str, texts: &mut Texts, cx: &App) -> Result<gpui::Div, 
             entry["width"] = json!(w);
             entry["height"] = json!(h);
             let picture = div().p_2().child(gpui::img(gpui::ImageSource::Render(image.clone())).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain));
-            Ok(code_frame("mermaid", code.to_owned(), format!("copy-diagram-{}-{nth}", texts.row), picture, texts))
+            Ok(code_frame(kind.name(), code.to_owned(), format!("copy-diagram-{}-{nth}", texts.row), picture, texts))
         }
         Drawing::Failed(error) => {
             entry["error"] = json!(error);
@@ -119,5 +168,6 @@ mod tests {
         assert!(!error.is_empty());
         assert!(is_mermaid(Some("Mermaid")) && !is_mermaid(Some("rust")) && !is_mermaid(None));
         assert_eq!(fitted(200., 840.), (100., 420.));
+        assert!(Kind::of(Some("SVG")) == Some(Kind::Svg) && Kind::of(Some("mermaid")) == Some(Kind::Mermaid) && Kind::of(Some("xml")).is_none());
     }
 }
