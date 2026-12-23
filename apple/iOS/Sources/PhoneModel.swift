@@ -403,6 +403,12 @@ final class PhoneModel {
         return (client, pairing.url, token)
     }
 
+    /// Where the phone's own browser opens `page` (`BrowserPanes.externalPage`).
+    func externalPage(_ page: URL) -> URL? {
+        guard let pairing = pageDaemon.pairing else { return page }
+        return BrowserPanes.externalPage(page, daemon: HostAddress(pairing))
+    }
+
     /// Apple's push token for this install, once it has given one.
     private var apnsToken: String?
 

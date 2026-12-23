@@ -462,8 +462,12 @@ struct BrowserPanel: View {
                 }
                 if let url = URL(string: browser.address), url.scheme?.hasPrefix("http") == true {
                     Divider()
-                    row("safari", "Open in Default Browser", id: "browser-open-external") {
-                        UIApplication.shared.open(url)
+                    let target = model.externalPage(url)
+                    row("safari", "Open in Default Browser", id: "browser-open-external",
+                        reason: target == nil ? "Only Wheel can reach this machine" : nil) {
+                        guard let target else { return }
+                        Log.info("browser pane \(pane) opens \(target.host() ?? "?"):\(target.port ?? 0) in the default browser")
+                        UIApplication.shared.open(target)
                         dismiss()
                     }
                 }
@@ -540,11 +544,18 @@ struct BrowserPanel: View {
         .accessibilityIdentifier(which.accessibilityID)
     }
 
-    private func row(_ symbol: String, _ title: String, id: String, action: @escaping () -> Void) -> some View {
+    /// A `reason` greys the row out and says under its title why it does nothing.
+    private func row(_ symbol: String, _ title: String, id: String, reason: String? = nil,
+                     action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: Racks.Browser.side) {
                 Image(systemName: symbol).frame(width: Racks.Browser.icon + 4)
-                Text(title).lineLimit(1)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).lineLimit(1)
+                    if let reason {
+                        Text(reason).font(.system(size: Racks.Browser.labelText)).lineLimit(1)
+                    }
+                }
                 Spacer(minLength: 0)
             }
             .font(.system(size: Racks.Browser.address))
@@ -553,6 +564,8 @@ struct BrowserPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(reason != nil)
+        .opacity(reason == nil ? 1 : 0.4)
         .accessibilityIdentifier(id)
     }
 }
