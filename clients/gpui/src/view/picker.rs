@@ -1,5 +1,5 @@
-//! The pane picker an empty pane draws: the folder across the top, the shortcut tiles, the search
-//! field, one list of every pane type under it, and the key hints at the foot.
+//! The pane picker an empty pane draws, a capped column centred in the pane: the folder, the shortcut
+//! tiles, the search field, one list of every pane type under it, and the key hints at the foot.
 use super::*;
 use crate::pane_picker::{self, Hit, Item, Kind};
 
@@ -9,8 +9,15 @@ const FIELD_H: f32 = 36.;
 const GAP: f32 = 10.;
 const DIR_H: f32 = 36.;
 const ROW_H: f32 = 30.;
+const MAX_W: f32 = 560.;
+const MAX_H: f32 = 640.;
 /// The icon of a plugin that names none, or one Lucide lacks.
 const PLUGIN_ICON: &str = "puzzle";
+
+/// The picker's width and height in a pane body: capped, else the body less a margin all round.
+fn column_size(width: f32, height: f32) -> (f32, f32) {
+    ((width - 2. * MARGIN).clamp(0., MAX_W), (height - 2. * MARGIN).clamp(0., MAX_H))
+}
 
 /// What a list row leads with: the item's tile, or the indent of a pane under its plugin.
 #[derive(Clone, Copy, PartialEq)]
@@ -23,7 +30,7 @@ impl Client {
     /// Empty pane `pane`'s picker over its body (`width` × `height`, under the pane's title row).
     pub(super) fn picker_element(&self, pane: &str, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
         let picker = self.pane_pickers.get(pane).cloned().unwrap_or_default();
-        let column = (width - 2. * MARGIN).max(0.);
+        let (column, tall) = column_size(width, height);
         let typing = !picker.query.is_empty();
         // The field draws as holding the keys only in the pane that has them.
         let keyed = picker.field_focused && self.focus.current.as_deref() == Some(pane);
@@ -166,12 +173,13 @@ impl Client {
                 .child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("▾"))
                 .child(recorded(pane, "picker-dir", &self.controls)),
         );
-        div().absolute().left_0().top(px(TITLE)).w(px(width)).h(px(height)).flex().flex_col().items_center().pb(px(4.)).gap(px(GAP))
-            .child(dir)
-            .child(buttons)
-            .child(field)
-            .child(div().w(px(column)).flex_1().min_h(px(0.)).flex().flex_col().child(list))
-            .child(hints)
+        div().absolute().left_0().top(px(TITLE)).w(px(width)).h(px(height)).flex().flex_col().items_center().justify_center()
+            .child(div().w(px(column)).h(px(tall)).flex().flex_col().items_center().gap(px(GAP))
+                .child(div().w(px(column)).flex_none().rounded_md().overflow_hidden().child(dir))
+                .child(buttons)
+                .child(field)
+                .child(div().w(px(column)).flex_1().min_h(px(0.)).flex().flex_col().child(list))
+                .child(hints))
     }
 
     /// A plugin's square: its manifest's Lucide icon on the control surface.
@@ -221,5 +229,17 @@ impl Client {
                 div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(what.to_owned())
             }))
             .child(div().flex_none().w(px(12.)).text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(if selected { "↩" } else { "" }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_pane_caps_the_column_and_a_small_one_is_filled() {
+        assert_eq!(column_size(1576., 1060.), (MAX_W, MAX_H));
+        assert_eq!(column_size(400., 500.), (374., 474.));
+        assert_eq!(column_size(10., 10.), (0., 0.));
     }
 }
