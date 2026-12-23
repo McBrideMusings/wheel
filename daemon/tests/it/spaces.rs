@@ -916,6 +916,73 @@ async fn a_restored_pane_runs_its_still_running_command_again_and_a_hand_made_on
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_restore_does_not_type_again_a_command_that_runs_sudo_or_a_deny_rule_matches() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("wheel-refused-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state_file = dir.join("spaces.json");
+    // A stand-in named sudo, so nothing runs as root.
+    let script = "#!/bin/sh\necho ran >> \"$1\"\nsleep 30\n";
+    for name in ["sudo", "serve"] {
+        std::fs::write(dir.join(name), script).unwrap();
+        std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let commands = ["sudo", "serve", "serve"]
+        .into_iter()
+        .zip(["privileged", "plain", "denied"])
+        .map(|(program, marker)| (format!("{}/{program} '{}'", dir.display(), dir.join(marker).display()), dir.join(marker)))
+        .collect::<Vec<_>>();
+
+    let (url, first_daemon) = start_daemon(Some(state_file.clone())).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(dir.to_str().unwrap())).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let hand = first_pane(&spaces[0].root);
+    let mut panes = Vec::new();
+    for (req, (command, marker)) in (3..).zip(&commands) {
+        let run = ClientMsg::PaneRun {
+            req: Some(req),
+            pane: hand.clone(),
+            command: command.clone(),
+            focus: false,
+            site: None,
+            exec: false,
+        };
+        panes.push(created(&mut ws, run).await);
+        lines_when(marker, 1).await;
+    }
+    drop(ws);
+    first_daemon.abort();
+    std::fs::write(dir.join("wheel.toml"), "[restore]\ndeny = [\"*/serve */denied\"]\n").unwrap();
+
+    let (url, _) = start_daemon(Some(state_file)).await;
+    let mut ws = connect(&url).await;
+    assert_eq!(lines_when(&commands[1].1, 2).await, ["ran", "ran"]);
+    assert_eq!(command_of(&mut ws, &panes[1]).await.as_deref(), Some(commands[1].0.as_str()));
+    for (at, why) in [(0, "it runs sudo"), (2, "the deny rule")] {
+        assert_eq!(command_of(&mut ws, &panes[at]).await, None);
+        let (spaces, _) = layout(&mut ws).await;
+        let term = spaces.iter().find_map(|s| term_of(s, &panes[at])).expect("still a terminal pane");
+        let mut stream = common::term_attach(&url, TOKEN, &term).await;
+        let mut shown = String::new();
+        while !shown.contains(why) {
+            match common::term_next(&mut stream).await {
+                common::TermFrame::Bytes(bytes) => shown.push_str(&String::from_utf8_lossy(&bytes)),
+                common::TermFrame::Closed => panic!("the stream closed before saying why: {shown}"),
+                _ => {}
+            }
+        }
+    }
+    // Long enough for a shell to have read and run a typed line.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for at in [0, 2] {
+        assert_eq!(lines_when(&commands[at].1, 1).await, ["ran"]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_command_that_ended_is_dropped_and_a_restore_does_not_run_it() {
     let dir = std::env::temp_dir().join(format!("wheel-oneshot-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

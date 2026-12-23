@@ -1127,18 +1127,26 @@ impl Client {
     }
     /// A pane's name for the chip that follows the pointer (AppModel.paneLabel).
     pub fn pane_label(&self, leaf: &Leaf) -> String {
-        if let Some(named) = leaf.name.as_ref().or(leaf.title.as_ref()) {
-            return named.clone();
+        let (word, capitalize) = Self::pane_label_source(leaf);
+        let mut c = word.chars();
+        match c.next() {
+            Some(first) if capitalize => first.to_uppercase().collect::<String>() + c.as_str(),
+            _ => word.to_owned(),
         }
-        let capitalized = |s: &str| { let mut c = s.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() };
+    }
+    /// The one value `pane_label` reads, borrowed, and whether it is shown capitalized.
+    pub(super) fn pane_label_source(leaf: &Leaf) -> (&str, bool) {
+        if let Some(named) = leaf.name.as_ref().or(leaf.title.as_ref()) {
+            return (named, false);
+        }
         match leaf.kind.as_str() {
-            "terminal" => "Terminal".into(),
-            "agent" => capitalized(leaf.harness.as_deref().unwrap_or("agent")),
-            "web" | "plugin" => leaf.label.clone(),
-            "browser" => "Browser".into(),
-            "empty" => crate::tray::NEW_PANE.into(),
-            "settings" => "Settings".into(),
-            _ => leaf.id.clone(),
+            "terminal" => ("Terminal", false),
+            "agent" => (leaf.harness.as_deref().unwrap_or("agent"), true),
+            "web" | "plugin" => (&leaf.label, false),
+            "browser" => ("Browser", false),
+            "empty" => (crate::tray::NEW_PANE, false),
+            "settings" => ("Settings", false),
+            _ => (&leaf.id, false),
         }
     }
 

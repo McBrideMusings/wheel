@@ -142,6 +142,8 @@ pub struct Transcript {
     replaced: bool,
     /// How many times an attach replaced the rows.
     pub attaches: u64,
+    /// Counts the tool calls and updates taken, so `tools_done` is walked only after one.
+    pub tool_events: u64,
     /// This client's clock minus the daemon's, in seconds, as of the last attach: event stamps are
     /// on the daemon's clock.
     clock_offset: f64,
@@ -186,8 +188,8 @@ impl MessageAction {
 impl Transcript {
     /// Each finished tool call's id and the text it names files in (title, what it ran on, its
     /// text output and the paths it changed): what may have made or removed a file, so the files
-    /// these texts name are asked about again. The text is built only when called, as this is
-    /// walked on every frame and nearly every call has been taken before.
+    /// these texts name are asked about again. The text is built only when called, as every
+    /// finished call is walked again after each tool event and nearly all have been taken before.
     pub fn tools_done(&self) -> impl Iterator<Item = (&str, impl FnOnce() -> String + '_)> + '_ {
         self.rows.iter().filter_map(|r| match &r.kind {
             Kind::Tool { id, title, status, content, detail, .. } if is_final(status) => {
@@ -577,6 +579,7 @@ impl Transcript {
                 }
             }
             AgentEvent::ToolCall { id, title, tool_kind, status, content, detail } => {
+                self.tool_events += 1;
                 // A second call with the same id takes over the id; the earlier row gets no more updates.
                 if let Some(&earlier) = self.tool_rows.get(id) {
                     self.close(earlier, at);
@@ -591,6 +594,7 @@ impl Transcript {
             }
             AgentEvent::ToolUpdate { id, title: new_title, status: new_status, content: new_content, .. } => {
                 let Some(&row) = self.tool_rows.get(id) else { return };
+                self.tool_events += 1;
                 let Row { kind: Kind::Tool { title, status, content, .. }, .. } = &mut self.rows[row] else { return };
                 if let Some(t) = new_title {
                     *title = t.clone();
@@ -1093,9 +1097,15 @@ mod tests {
         ev(&mut t, json!({"kind":"tool_call","id":"c1","title":"Edit src/a.rs","tool_kind":"edit","status":"running"}));
         ev(&mut t, json!({"kind":"tool_call","id":"c2","title":"ls","tool_kind":"execute","status":"running"}));
         assert_eq!(t.tools_done().count(), 0);
+        let taken = t.tool_events;
         ev(&mut t, json!({"kind":"tool_update","id":"c1","status":"completed","content":[{"type":"diff","path":"src/b.rs","new_text":"x"},{"type":"text","text":"wrote docs/c.md"}]}));
         let done: Vec<(&str, String)> = t.tools_done().map(|(id, text)| (id, text())).collect();
         assert_eq!(done, vec![("c1", "Edit src/a.rs\nsrc/b.rs\nwrote docs/c.md".to_owned())]);
+        // The client walks the calls again only when this moved: a finished call moves it, text does not.
+        assert!(t.tool_events > taken);
+        let taken = t.tool_events;
+        ev(&mut t, json!({"kind":"text","text":"done"}));
+        assert_eq!(t.tool_events, taken);
     }
 
     #[test]

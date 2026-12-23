@@ -5783,13 +5783,15 @@ pub enum PaneKind {
     /// `env` is the environment values picked for the shell (`pane_reload`'s `set`), set again
     /// after the person's startup files at every start. `command` is the line `pane_run` or a
     /// runner typed into the shell, kept while it runs so a restart types it again; the daemon
-    /// drops it once the shell is back at its prompt. `program` is what holds the terminal's
+    /// drops it once the shell is back at its prompt. `command_root` says it was seen running as
+    /// root, so a restart does not type it again unless a rule allows it. `program` is what holds the terminal's
     /// foreground, sampled with `cwd`; a client draws the pane's tile from it.
     Terminal {
         term: String,
         agent: Option<Box<TermAgent>>,
         env: std::collections::BTreeMap<String, String>,
         command: Option<String>,
+        command_root: bool,
         program: Option<Box<TermProgram>>,
         /// Set when the pane's process is a command run with `pane_run`'s `exec`: it replaces the
         /// shell, and the record says how it ended.
@@ -6048,6 +6050,8 @@ enum KnownPaneKind {
         env: std::collections::BTreeMap<String, String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        command_root: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         program: Option<Box<TermProgram>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6114,6 +6118,7 @@ impl Serialize for PaneKind {
                 agent,
                 env,
                 command,
+                command_root,
                 program,
                 exec,
                 extra,
@@ -6123,6 +6128,7 @@ impl Serialize for PaneKind {
                     agent: agent.clone(),
                     env: env.clone(),
                     command: command.clone(),
+                    command_root: *command_root,
                     program: program.clone(),
                     exec: exec.clone(),
                 },
@@ -6250,6 +6256,7 @@ impl<'de> Deserialize<'de> for PaneKind {
                 agent,
                 env,
                 command,
+                command_root,
                 program,
                 exec,
             } => PaneKind::Terminal {
@@ -6257,6 +6264,7 @@ impl<'de> Deserialize<'de> for PaneKind {
                 agent,
                 env,
                 command,
+                command_root,
                 program,
                 exec,
                 extra,

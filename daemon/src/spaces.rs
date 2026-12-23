@@ -2237,6 +2237,7 @@ impl AppState {
             agent: None,
             env: Default::default(),
             command: None,
+            command_root: false,
             program: None,
             exec: exec.map(|command| Box::new(wheel_proto::TermExec { command: command.into(), end: None })),
             extra: Extra::default(),
@@ -2541,11 +2542,12 @@ impl AppState {
 
     /// Type `command` into terminal pane `pane`'s shell. With `keep`, also keep it as the pane's
     /// command, saved with the layout, so a restored pane types it again while it was still
-    /// running ([`Self::sample_terminals`] drops it once the shell is back at its prompt).
+    /// running ([`Self::sample_terminals`] drops it once the shell is back at its prompt) and
+    /// [`crate::retype`] lets it.
     pub(crate) fn start_command(&self, pane: &str, command: &str, keep: bool) -> Result<(), String> {
         let mut spaces = self.spaces.lock().unwrap();
         let index = spaces.holding(pane)?;
-        let Some(PaneKind::Terminal { term, command: kept, .. }) = space_find_mut(&mut spaces.spaces[index], pane) else {
+        let Some(PaneKind::Terminal { term, command: kept, command_root, .. }) = space_find_mut(&mut spaces.spaces[index], pane) else {
             return Err(format!("pane {pane} did not start a terminal"));
         };
         self.term(term)
@@ -2554,6 +2556,7 @@ impl AppState {
             .map_err(|e| e.to_string())?;
         if keep {
             *kept = Some(command.to_string());
+            *command_root = false;
             self.changed(&mut spaces);
         }
         Ok(())
@@ -3325,12 +3328,14 @@ impl AppState {
                         agent,
                         env,
                         command,
+                        command_root,
                         ..
                     }) => (
                         Before {
                             cwd: space.pane_cwd(&pane).map(str::to_string),
                             agent: agent.clone(),
                             command: command.clone(),
+                            command_root: *command_root,
                             message: self.turn_ended.lock().unwrap().remove(&pane),
                         },
                         env.clone(),
@@ -3356,6 +3361,7 @@ impl AppState {
                             term: id,
                             agent,
                             command,
+                            command_root,
                             exec,
                             ..
                         } = slot
@@ -3370,6 +3376,7 @@ impl AppState {
                             *leaf_cwd = Some(shell.dir);
                             *agent = shell.agent;
                             *command = shell.command;
+                            *command_root = shell.command_root;
                         }
                         shell.outcome
                     }
@@ -3585,6 +3592,18 @@ impl AppState {
                 (t.id.clone(), (sample, settled, t.at_prompt(), program))
             })
             .collect();
+        // The foreground group of each pane command not yet seen as root.
+        let mut unrooted: HashMap<String, u32> = HashMap::new();
+        for space in &self.spaces.lock().unwrap().spaces {
+            for (_, kind) in space_panes(space) {
+                if let PaneKind::Terminal { term, command: Some(_), command_root: false, .. } = kind {
+                    if let Some(group) = terms.iter().find(|t| t.id == *term).and_then(|t| t.foreground()) {
+                        unrooted.insert(term.clone(), group);
+                    }
+                }
+            }
+        }
+        let root = crate::retype::root_groups(&unrooted.values().copied().collect());
         let mut changed = false;
         let mut context_changed = false;
         let mut spaces = self.spaces.lock().unwrap();
@@ -3598,6 +3617,7 @@ impl AppState {
                         term,
                         agent,
                         command,
+                        command_root,
                         program,
                         ..
                     } = kind
@@ -3614,12 +3634,18 @@ impl AppState {
                         *program = found.clone().map(Box::new);
                         context_changed = true;
                     }
+                    if command.is_some() && !*command_root && unrooted.get(term.as_str()).is_some_and(|g| root.contains(g)) {
+                        tracing::info!(%term, "terminal pane's command runs as root; a restore will not run it again unless a rule allows it");
+                        *command_root = true;
+                        changed = true;
+                    }
                     // The pane's command ended once the shell has its prompt back, read the way an
                     // agent's end is: after a program has held the terminal, or after the grace a new
                     // shell gets to read the line. A command that ended is not typed again on restore.
                     if *settled && *at_prompt {
                         if let Some(ended) = command.take() {
                             tracing::info!(%term, command = %ended, "terminal pane's command ended; a restore will not run it again");
+                            *command_root = false;
                             changed = true;
                         }
                     }

@@ -616,3 +616,23 @@ fn command_c_copies_a_plugin_pages_selection_only_while_its_pane_has_the_keyboar
     rig.window.update(&mut rig.cx, |c, _, _| c.focus.current = Some("p2".into())).unwrap();
     assert!(!copy(&mut rig), "the keyboard moved to another pane");
 }
+
+#[gpui::test]
+fn links_are_read_again_only_when_a_chip_or_a_directory_changes(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.window.update(&mut rig.cx, |c, _, _| {
+        c.spaces[0].root = Tree::Pane(leaf("p1", "terminal", None));
+        c.ask_probes();
+        let generation = c.links.generation();
+        let Tree::Pane(pane) = &mut c.spaces[0].root else { unreachable!() };
+        // A terminal's label follows its directory; its chip says "Terminal" whatever it is.
+        pane.label = "/tmp".into();
+        c.ask_probes();
+        assert_eq!(c.links.generation(), generation);
+        let Tree::Pane(pane) = &mut c.spaces[0].root else { unreachable!() };
+        pane.title = Some("build".into());
+        c.ask_probes();
+        assert!(c.links.generation() > generation);
+    })
+    .unwrap();
+}
