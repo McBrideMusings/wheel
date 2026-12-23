@@ -764,7 +764,7 @@ pub fn chat_font_size(value: &str) -> Option<f32> {
 }
 
 /// How the transcript's text is set: `chat.font.size`, `chat.line_height`,
-/// `chat.paragraph_spacing`, `chat.font.family`, `chat.bold.*` and `chat.text.color`.
+/// `chat.paragraph_spacing`, `chat.font.family`, `chat.bold.*`, `chat.text.color` and `chat.images.*`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChatType {
     pub size: f32,
@@ -778,11 +778,15 @@ pub struct ChatType {
     pub accent_bold: bool,
     /// Body text as strong as the bold rather than muted.
     pub strong_text: bool,
+    /// A reply's images are drawn rather than linked.
+    pub images_inline: bool,
+    /// The tallest a reply's image is drawn, in points.
+    pub image_max_height: f32,
 }
 
 impl Default for ChatType {
     fn default() -> Self {
-        ChatType { size: CHAT_FONT_SIZE, line_height: wheel_chat::METRICS.line_height, paragraph_spacing: wheel_chat::METRICS.paragraph_spacing, family: ".SystemUIFont", bold_weight: 700., accent_bold: false, strong_text: false }
+        ChatType { size: CHAT_FONT_SIZE, line_height: wheel_chat::METRICS.line_height, paragraph_spacing: wheel_chat::METRICS.paragraph_spacing, family: ".SystemUIFont", bold_weight: 700., accent_bold: false, strong_text: false, images_inline: true, image_max_height: wheel_chat::METRICS.image_max_height as f32 }
     }
 }
 
@@ -803,6 +807,8 @@ impl ChatType {
             .map(|v| self.bold_weight = v),
             "chat.bold.color" => ["strong", "accent"].contains(&value).then(|| self.accent_bold = value == "accent"),
             "chat.text.color" => ["muted", "strong"].contains(&value).then(|| self.strong_text = value == "strong"),
+            "chat.images.inline" => ["true", "false"].contains(&value).then(|| self.images_inline = value == "true"),
+            "chat.images.max_height" => number(60., 600.).map(|v| self.image_max_height = v as f32),
             _ => None,
         }
         .is_some()
@@ -903,10 +909,10 @@ mod tests {
     #[test]
     fn chat_type_takes_each_setting_and_refuses_what_wheeld_would() {
         let mut t = super::ChatType::default();
-        for (key, value) in [("chat.font.size", "18"), ("chat.line_height", "1.2"), ("chat.paragraph_spacing", "4"), ("chat.font.family", "serif"), ("chat.bold.weight", "600"), ("chat.bold.color", "accent"), ("chat.text.color", "strong")] {
+        for (key, value) in [("chat.font.size", "18"), ("chat.line_height", "1.2"), ("chat.paragraph_spacing", "4"), ("chat.font.family", "serif"), ("chat.bold.weight", "600"), ("chat.bold.color", "accent"), ("chat.text.color", "strong"), ("chat.images.inline", "false"), ("chat.images.max_height", "300")] {
             assert!(t.apply(key, value), "{key}");
         }
-        assert_eq!(t, super::ChatType { size: 18., line_height: 1.2, paragraph_spacing: 4., family: "Charter", bold_weight: 600., accent_bold: true, strong_text: true });
+        assert_eq!(t, super::ChatType { size: 18., line_height: 1.2, paragraph_spacing: 4., family: "Charter", bold_weight: 600., accent_bold: true, strong_text: true, images_inline: false, image_max_height: 300. });
         assert!(!t.apply("chat.bold.weight", "900"));
         assert!(!t.apply("chat.bold.color", "red"));
         assert!(!t.apply("chat.line_height", "3"));

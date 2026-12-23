@@ -165,7 +165,7 @@ fn option(line: &str) -> Option<String> {
     Some(format!("{lead}**[{bold}]({PICK}{key}){tail}"))
 }
 
-/// A line that is only a local picture path, bare or in backticks.
+/// A line that is only a local picture path, bare or in backticks, or a picture's web address.
 fn picture(line: &str) -> Option<String> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     if indent > 3 {
@@ -176,13 +176,16 @@ fn picture(line: &str) -> Option<String> {
     if quoted {
         path = &path[1..path.len() - 1];
     }
+    let web = !quoted && (path.starts_with("http://") || path.starts_with("https://"));
     let local = path.starts_with('/') || path.starts_with("~/") || path.starts_with("./");
     let spaced = !quoted && path.contains(char::is_whitespace);
-    let kind = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
-    if !local || spaced || path.contains('`') || !matches!(kind.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
+    let named = if web { &path[..path.find(['?', '#']).unwrap_or(path.len())] } else { path };
+    let kind = named.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
+    if !(local || web) || spaced || path.contains('`') || !matches!(kind.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
         return None;
     }
-    Some(format!("{}![]({})", &line[..indent], encode(path)))
+    let target = if web { path.replace('(', "%28").replace(')', "%29") } else { encode(path) };
+    Some(format!("{}![]({target})", &line[..indent]))
 }
 
 /// Percent-encodes what a Markdown destination or a URL path reads specially.
@@ -251,7 +254,8 @@ mod tests {
     fn a_picture_path_alone_on_a_line_is_an_image() {
         assert_eq!(drawn("/tmp/a.png"), "![](/tmp/a.png)");
         assert_eq!(drawn("`~/My Shots/b (1).PNG`"), "![](~/My%20Shots/b%20%281%29.PNG)");
-        for stays in ["see /tmp/a.png", "/tmp/a.txt", "a.png", "https://x.dev/a.png", "/tmp/a b.png", "    /tmp/a.png"] {
+        assert_eq!(drawn("https://x.dev/a_(1).png?w=2"), "![](https://x.dev/a_%281%29.png?w=2)");
+        for stays in ["see /tmp/a.png", "/tmp/a.txt", "a.png", "https://x.dev/a", "see https://x.dev/a.png", "/tmp/a b.png", "    /tmp/a.png"] {
             assert_eq!(drawn(stays), stays);
         }
     }
