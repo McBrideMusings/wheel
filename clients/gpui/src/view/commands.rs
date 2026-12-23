@@ -40,6 +40,8 @@ pub enum Pending {
     CloseSession(String),
     /// Start an agent's conversation over (the composer's + menu).
     ClearChat(String),
+    /// Move a pane to a folder; true once the person said yes to ending what it runs.
+    MovePane(String, String, bool),
 }
 
 /// The requests the open palette has out, so their answers are told apart.
@@ -147,6 +149,7 @@ impl Client {
             "toggle-sidebar" | "usage" | "pin-on-top" => true,
             "processes" => self.space_id.is_some(),
             "zoom-pane" => self.zoom_enabled(),
+            "change-pane-folder" => if routing { has_pane() } else { self.focused_leaf().is_some_and(|l| self.can_change_folder(&l.kind)) },
             "switch-view" => self.focused_leaf().is_some_and(|l| self.other_view(&l).is_some()),
             // Voice talks to another agent and the keyboard is in an agent pane (spike voice-away-mac, Moved).
             "voice-here" => self.focused_leaf().and_then(|l| l.agent).is_some_and(|a| self.voice_slot(&a) == crate::voice::Slot::Hidden),
@@ -232,6 +235,11 @@ impl Client {
             "new-window" => self.new_window(cx),
             "new-session" => self.new_session_named(None),
             "new-space" => self.create_space_here(),
+            "change-pane-folder" => {
+                if let Some(pane) = focused {
+                    self.pick_pane_folder(&pane);
+                }
+            }
             "close-pane" => {
                 if let Some(pane) = focused {
                     self.ask_close_pane(&pane);
@@ -539,6 +547,11 @@ impl Client {
             Pending::RemoveBuiltin(name) => self.remove_builtin(&name),
             Pending::CloseSession(session) => self.send_layout(|req| ClientMsg::SessionClose { req: Some(req), session }),
             Pending::ClearChat(agent) => self.clear_chat(&agent),
+            Pending::MovePane(pane, dir, force) => {
+                let empty = self.leaf(&pane).is_some_and(|l| l.kind == "empty");
+                // An empty pane keeps the older op, so it works on a wheeld without `pane_change_dir`.
+                self.send_layout(|req| if empty { ClientMsg::PaneSetDir { req: Some(req), pane, dir } } else { ClientMsg::PaneChangeDir { req: Some(req), pane, dir, force } });
+            }
         }
     }
 
@@ -845,18 +858,32 @@ impl Client {
     /// Make a space for `dir` in the session shown, and show it.
     pub fn create_space(&mut self, dir: &str) {
         if let Some(pane) = self.folder_target.take() {
-            self.send(&ClientMsg::PaneSetDir { req: None, pane, dir: dir.to_owned() });
+            // Asks only when the pane runs something (`ask_ending`).
+            let title = self.leaf(&pane).and_then(|l| Self::ending_question(&l.kind)).unwrap_or(REPLACE_QUESTION);
+            let run = Pending::MovePane(pane.clone(), dir.to_owned(), false);
+            self.ask_ending(vec![pane], title, "Move Pane", run);
             return;
         }
         self.create_space_in(Some(dir));
     }
-    /// Open the New Space folder picker to choose the folder empty pane `pane` is about to open in.
+    /// Whether a pane of `kind` has a folder wheeld can change.
+    fn can_change_folder(&self, kind: &str) -> bool {
+        match kind {
+            "empty" => self.server_has("pane_set_dir"),
+            "terminal" | "web" | "browser" | "agent" | "plugin" | "files" => self.server_has("pane_change_dir"),
+            _ => false,
+        }
+    }
+    /// Open the folder picker to choose pane `pane`'s folder.
     pub fn pick_pane_folder(&mut self, pane: &str) {
-        if !self.server_has("pane_set_dir") {
+        if !self.leaf(pane).is_some_and(|l| self.can_change_folder(&l.kind)) {
             return;
         }
         self.open_new_space_palette();
         self.folder_target = Some(pane.to_owned());
+        if let Some(p) = &mut self.command_palette {
+            p.for_pane = true;
+        }
     }
     /// Make a space where the focused pane is, or in home when no pane is focused or it holds no
     /// directory, and show it.
@@ -990,7 +1017,7 @@ pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement
                     cx.notify();
                 }))
                 .child(div().w(px(18.)).flex_none().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(icon(&row.item)))
-                .child(div().overflow_hidden().whitespace_nowrap().child(row.item.title()));
+                .child(div().overflow_hidden().whitespace_nowrap().child(palette.row_title(&row.item)));
             if !detail.is_empty() {
                 r = r.child(div().flex_1().min_w_0()).child(div().min_w_0().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(detail));
             }

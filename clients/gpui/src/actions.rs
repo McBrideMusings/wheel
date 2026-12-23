@@ -52,6 +52,7 @@ pub fn fixed() -> Vec<Action> {
     }
     list.extend([
         action("equalize-splits", "Equalize Panes", Some("ctrl+cmd+equal")),
+        action("change-pane-folder", "Change Pane Folder…", Some("cmd+l")),
         action("zoom-pane", "Zoom Pane", Some("shift+cmd+enter")),
         action("switch-view", "Switch Agent Pane Between Chat and Terminal", Some("shift+cmd+t")),
         action("duplicate-pane", "Duplicate Pane", None),
@@ -106,7 +107,7 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
     spaces.extend((1..=8).map(|n| format!("space-{n}")));
     spaces.push("last-space".into());
     vec![
-        ("Panes", ["split-right", "split-down", "close-pane", "focus-previous", "focus-next", "focus-left", "focus-right", "focus-up", "focus-down",
+        ("Panes", ["split-right", "split-down", "change-pane-folder", "close-pane", "focus-previous", "focus-next", "focus-left", "focus-right", "focus-up", "focus-down",
             "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane", "duplicate-pane", "pop-out-pane", "background-pane",
             "copy-pane-image", "record-pane", "pane-info"].map(String::from).to_vec()),
         ("Browser", ["browser-back", "browser-forward", "browser-reload", "browser-home"].map(String::from).to_vec()),
