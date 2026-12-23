@@ -2662,7 +2662,7 @@ impl Client {
             "groups": groups.iter().map(|g| serde_json::json!({"plugin": g.plugin, "title": g.title, "icon": g.icon, "panes": g.items.iter().map(|i| i.name.clone()).collect::<Vec<_>>()})).collect::<Vec<_>>(),
             "rows": rows.iter().map(|i| serde_json::json!({"id": i.id, "kind": i.kind.word(), "name": i.name, "tile": i.tile().name()})).collect::<Vec<_>>(),
             "buttons": self.picker_buttons(pane).iter().map(|(i, found)| serde_json::json!({"id": i.id, "enabled": found, "tile": i.tile().name()})).collect::<Vec<_>>(),
-            "button_row": frame("picker-buttons"), "field": frame("picker-field"), "artifact_error": self.picker_artifact_error(pane),
+            "body": frame("picker-body"), "column": frame("picker-column"), "dir_rect": frame("picker-dir"), "button_row": frame("picker-buttons"), "field": frame("picker-field"), "artifact_error": self.picker_artifact_error(pane),
         }))
     }
     /// Open `item` in empty pane `pane`: Terminal and Browser set the kind, an agent starts, a

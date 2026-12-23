@@ -174,12 +174,14 @@ impl Client {
                 .child(recorded(pane, "picker-dir", &self.controls)),
         );
         div().absolute().left_0().top(px(TITLE)).w(px(width)).h(px(height)).flex().flex_col().items_center().justify_center()
-            .child(div().w(px(column)).h(px(tall)).flex().flex_col().items_center().gap(px(GAP))
-                .child(div().w(px(column)).flex_none().rounded_md().overflow_hidden().child(dir))
+            .child(div().w(px(column)).h(px(tall)).relative().flex().flex_col().items_center().gap(px(GAP))
+                .child(recorded(pane, "picker-column", &self.controls))
+                .child(dir)
                 .child(buttons)
                 .child(field)
                 .child(div().w(px(column)).flex_1().min_h(px(0.)).flex().flex_col().child(list))
                 .child(hints))
+            .child(recorded(pane, "picker-body", &self.controls))
     }
 
     /// A plugin's square: its manifest's Lucide icon on the control surface.
