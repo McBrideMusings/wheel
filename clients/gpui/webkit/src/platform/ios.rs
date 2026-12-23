@@ -54,6 +54,10 @@ impl WKWebView {
         #[unsafe(method_family = none)]
         pub unsafe fn loadRequest(&self, request: &NSURLRequest) -> Option<Retained<WKNavigation>>;
 
+        #[unsafe(method(loadHTMLString:baseURL:))]
+        #[unsafe(method_family = none)]
+        pub unsafe fn loadHTMLString_baseURL(&self, string: &NSString, base_url: Option<&NSURL>) -> Option<Retained<WKNavigation>>;
+
         #[unsafe(method(loadFileURL:allowingReadAccessToURL:))]
         #[unsafe(method_family = none)]
         pub unsafe fn loadFileURL_allowingReadAccessToURL(&self, url: &NSURL, read_access_url: &NSURL) -> Option<Retained<WKNavigation>>;
