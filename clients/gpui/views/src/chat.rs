@@ -10,7 +10,10 @@ use gpui::{
     Styled as _, StyledImage as _, StyledText, TextLayout, UnderlineStyle, Window, canvas, div, prelude::FluentBuilder as _, px, relative, rgb, IntoElement as _,
 };
 use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
-use wheel_chat::metrics::ChatMetrics;
+use wheel_chat::{
+    fences::{DiffFenceKind, DiffFenceLine, diff_fence},
+    metrics::ChatMetrics,
+};
 use wheel_gpui_core::{
     transcript::ChatType,
     chat_links::{Held, Target},
@@ -39,6 +42,9 @@ pub const FILE_CHIP: u32 = racks::CODE_CHIP_BG;
 pub const CODE_BG: u32 = 0x232325;
 pub const CODE_DIM: u32 = 0x7a7a7e;
 pub const CODE_PLAIN: u32 = 0xd6d6d6;
+/// The tints of a diff fence's added and removed rows: WheelUI's `DiffFenceView`.
+const ADDED_ROW: u32 = 0x30d15824;
+const REMOVED_ROW: u32 = 0xff453a24;
 /// The rules between a table's cells (Textual's `grayTertiary` in the dark).
 pub const TABLE_RULE: u32 = 0x424242;
 /// The family inline code and code blocks are set in.
@@ -126,6 +132,8 @@ pub struct Texts<'a> {
     pub body: u32,
     /// The `chat.*` text settings the row draws with.
     pub look: ChatType,
+    /// The layout of the text `styled` made last.
+    pub last_layout: Option<TextLayout>,
     /// SF Symbols drawn so far, and the platform's raster for them.
     pub symbols: &'a Symbols,
     pub raster: Raster,
@@ -137,6 +145,11 @@ impl Texts<'_> {
     pub fn styled(&mut self, kind: &'static str, text: &str, runs: &[Run], base: u32, language: Option<&str>, highlighted: bool) -> gpui::Div {
         let block = self.next;
         self.next += 1;
+        let roomed = markdown::swatch_room(text, runs);
+        let (text, runs, swatches) = match &roomed {
+            Some((text, runs, swatches)) => (text.as_str(), runs.as_slice(), swatches.clone()),
+            None => (text, runs, vec![]),
+        };
         let selected = self.selection.and_then(|s| s.slice(self.row, block, text.len()));
         let mut highlights = highlight_runs(text, runs, selected, base, self.look);
         if let Some((_, lit)) = self.hover.as_ref().filter(|(b, _)| *b == block) {
@@ -149,14 +162,39 @@ impl Texts<'_> {
         }
         let code = code_ranges(runs);
         let styled = StyledText::new(text.to_owned()).with_highlights(highlights).with_font_family_overrides(code.iter().map(|r| (r.clone(), MONO.into())).collect::<Vec<_>>());
+        self.last_layout = Some(styled.layout().clone());
         if let Some(kept) = &mut self.kept {
             kept.push(text.to_owned());
         }
         let entry = Drawn { agent: self.agent.clone(), row: self.row, block, kind, language: language.map(str::to_owned), highlighted, text: text.to_owned(), links: wheel_gpui_core::chat_links::links_of(runs), layout: styled.layout().clone() };
         let (drawn, scope) = (self.drawn.clone(), self.drawn.scope());
         let (layout, words) = (styled.layout().clone(), text.to_owned());
+        let swatch_at = styled.layout().clone();
         div()
             .relative()
+            .when_some((!swatches.is_empty()).then_some(swatches), |d, swatches| {
+                d.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, window, _| {
+                            let size = window.text_style().font_size.to_pixels(window.rem_size());
+                            let side = size * 0.8;
+                            for (at, rgba) in &swatches {
+                                let Some(p) = swatch_at.position_for_index(*at) else { continue };
+                                let origin = gpui::point(p.x + size * 0.4, p.y + (swatch_at.line_height() - side) / 2.);
+                                window.paint_quad(
+                                    gpui::fill(gpui::Bounds::new(origin, gpui::size(side, side)), gpui::rgba(*rgba))
+                                        .corner_radii(px(2.5))
+                                        .border_widths(px(0.5))
+                                        .border_color(gpui::rgba(racks::TEXT_PRIMARY << 8 | 0x40)),
+                                );
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+            })
             .when(!code.is_empty(), |d| {
                 d.child(
                     canvas(
@@ -391,7 +429,10 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
             Err(error) => code_el(language.as_deref(), code, texts, highlights).child(code_error(format!("The chart could not draw: {error}"))),
         },
         Block::Code { .. } if is_suggestions(block) => div(),
-        Block::Code { language, code, .. } => code_el(language.as_deref(), code, texts, highlights),
+        Block::Code { language, code, .. } => match diff_fence(language.clone(), code.clone()) {
+            Some(lines) => diff_el(language.as_deref(), code, &lines, texts),
+            None => code_el(language.as_deref(), code, texts, highlights),
+        },
         Block::Quote(t) => div()
             .flex()
             .gap(px(8.))
@@ -507,6 +548,51 @@ pub fn code_el(language: Option<&str>, code: &str, texts: &mut Texts, highlights
         div().px(px(12.)).pt(px(4.)).pb(px(10.)).font_family(MONO).text_size(px(size)).line_height(relative(1.5)).child(body),
         texts,
     )
+}
+
+/// A diff fence: its code with added and removed lines on tinted rows, file headers bold and
+/// dimmed, hunk lines dimmed. One text, so a selection across it copies the diff as written.
+fn diff_el(language: Option<&str>, code: &str, lines: &[DiffFenceLine], texts: &mut Texts) -> gpui::Div {
+    let mut runs = vec![];
+    let mut rows = vec![];
+    let mut at = 0;
+    for line in lines {
+        let range = at..at + line.text.len();
+        at = range.end + 1;
+        match line.kind {
+            DiffFenceKind::Added => rows.push((range, ADDED_ROW)),
+            DiffFenceKind::Removed => rows.push((range, REMOVED_ROW)),
+            DiffFenceKind::File => runs.push(Run { range, mark: Mark { bold: true, color: Some(CODE_DIM), ..Mark::default() } }),
+            DiffFenceKind::Hunk => runs.push(Run { range, mark: Mark { color: Some(CODE_DIM), ..Mark::default() } }),
+            DiffFenceKind::Context => {}
+        }
+    }
+    let id = format!("copy-{}-{}", texts.row, texts.next);
+    let text = texts.styled("code", code, &runs, CODE_PLAIN, language, false);
+    let layout = texts.last_layout.clone();
+    let tints = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let Some(layout) = &layout else { return };
+            for (range, rgba) in &rows {
+                let (Some(top), Some(end)) = (layout.position_for_index(range.start), layout.position_for_index(range.end)) else { continue };
+                let row = gpui::Bounds::from_corners(gpui::point(bounds.left(), top.y), gpui::point(bounds.right(), end.y + layout.line_height()));
+                window.paint_quad(gpui::fill(row, gpui::rgba(*rgba)));
+            }
+        },
+    )
+    .absolute()
+    .size_full();
+    let body = div()
+        .relative()
+        .pt(px(4.))
+        .pb(px(10.))
+        .font_family(MONO)
+        .text_size(px(METRICS.code_size as f32))
+        .line_height(relative(1.5))
+        .child(tints)
+        .child(div().px(px(12.)).child(text));
+    code_frame(language.unwrap_or_default(), code.to_owned(), id, body, texts)
 }
 
 /// The element a reply's image draws: the picture, a press on it opening the file through the

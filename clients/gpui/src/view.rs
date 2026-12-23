@@ -1611,7 +1611,7 @@ impl Client {
                 }
             }
         }
-        (!parts.is_empty()).then(|| parts.join("\n"))
+        (!parts.is_empty()).then(|| wheel_gpui_core::markdown::without_swatch_room(&parts.join("\n")))
     }
     /// What the last frame drew for `agent`'s transcript, text by text.
     pub fn drawn_texts(&self, agent: &str) -> Vec<Drawn> {
@@ -4001,11 +4001,10 @@ impl Client {
             if !(live && t.busy()) {
                 return div();
             }
-            // HANDOFF.md §4.7: what the turn waits on, then its running background tasks.
+            // HANDOFF.md §4.7: what the turn waits on.
             let waiting = crate::perms::waiting(&self.perms, agent).is_some();
-            let (_, tasks) = crate::running::status_words(waiting, t.footer.as_ref().map_or(0, |f| f.tasks.len()));
             let (phase, words, since) = crate::running::live_line(t, waiting);
-            return wheel_views::status::live_status(phase, &words, since, crate::running::turn_started(t), tasks, crate::status::arc(phase.tint()).into_any_element(), recorded(agent, "status", &self.controls).into_any_element(), Some(crate::status::shimmer_letter));
+            return wheel_views::status::live_status(phase, &words, since, crate::running::turn_started(t), crate::status::arc(phase.tint()).into_any_element(), recorded(agent, "status", &self.controls).into_any_element(), Some(crate::status::shimmer_letter));
         };
         // An earlier conversation's rows key their texts and caches apart from the live ones.
         let key = past.map_or_else(|| agent.to_owned(), |id| format!("{agent}~{id}"));
@@ -4016,7 +4015,7 @@ impl Client {
         let (space, dir) = self.agent_place(agent).map(|p| (p.0, p.2)).unzip();
         let (dir, look) = (dir.unwrap_or_default(), self.chat_type_in(space));
         let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
-        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, last_layout: None, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
         // What the shared chat library laid this row out into: on its own, the first row of a
         // work line, and/or the last of a turn that ends with an edits card. A row folded into an
         // earlier line draws nothing.

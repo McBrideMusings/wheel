@@ -427,9 +427,8 @@ impl Phone {
             if !t.busy() {
                 return div();
             }
-            let (_, tasks) = running::status_words(false, t.footer.as_ref().map_or(0, |f| f.tasks.len()));
             let (phase, words, since) = running::live_line(t, false);
-            return live_status(phase, &words, since, running::turn_started(t), tasks, drawn_arc(phase.tint()).into_any_element(), div().into_any_element(), None);
+            return live_status(phase, &words, since, running::turn_started(t), drawn_arc(phase.tint()).into_any_element(), div().into_any_element(), None);
         };
         let plan = chat.lines.draws.get(ix).cloned().unwrap_or_else(|| vec![Draw::Row]);
         if plan.is_empty() {
@@ -458,6 +457,7 @@ impl Phone {
             hover: None,
             drawn: &self.drawn,
             kept: None,
+            last_layout: None,
             images: &self.images,
             dir: String::new(),
             diagrams: &self.diagrams,

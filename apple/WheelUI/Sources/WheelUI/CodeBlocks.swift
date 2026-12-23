@@ -221,8 +221,8 @@ private struct CodeBlockView: View {
 
     /// The fence's lines as a diff, when its language says diff or patch.
     private var diff: [DiffFenceLine]? {
-        guard DiffFence.handles(language), let read else { return nil }
-        return DiffFence.parse(read)
+        guard let read else { return nil }
+        return diffFence(language: language, code: read)
     }
 
     /// The fence's SVG drawn as an image after scripts, handlers and external references are
@@ -525,7 +525,7 @@ private struct DiffFenceView: View {
         .textSelection(.enabled)
     }
 
-    private func tint(_ kind: DiffFenceLine.Kind) -> Color {
+    private func tint(_ kind: DiffFenceKind) -> Color {
         switch kind {
         case .added: Color.green.opacity(0.14)
         case .removed: Color.red.opacity(0.14)

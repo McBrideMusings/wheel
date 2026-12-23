@@ -257,19 +257,6 @@ pub fn tint(task: &BackgroundTask, now: u64) -> u32 {
     if quiet_secs(task, now).is_some() { 0xff9f0a } else { 0x30d158 }
 }
 
-/// The status line under the last message while a turn runs (HANDOFF.md §4.7): "Waiting on
-/// you" while the agent `waiting` on a request, else "Working…", then how many background tasks
-/// run, when any do.
-pub fn status_words(waiting: bool, running: usize) -> (&'static str, Option<String>) {
-    let lead = if waiting { "Waiting on you" } else { "Working…" };
-    let tasks = match running {
-        0 => None,
-        1 => Some("1 running task".to_owned()),
-        n => Some(format!("{n} running tasks")),
-    };
-    (lead, tasks)
-}
-
 /// What the running turn is doing right now, which sets the status line's words and colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Phase {
@@ -419,13 +406,6 @@ mod tests {
         t.rows.push(user(1, false, 20.));
         t.rows.push(user(2, true, 30.));
         assert_eq!(turn_started(&t), Some(20.));
-    }
-
-    #[test]
-    fn the_status_line_leads_with_what_the_turn_waits_on() {
-        assert_eq!(status_words(true, 2), ("Waiting on you", Some("2 running tasks".to_owned())));
-        assert_eq!(status_words(false, 1), ("Working…", Some("1 running task".to_owned())));
-        assert_eq!(status_words(false, 0), ("Working…", None));
     }
 
     #[test]

@@ -72,10 +72,10 @@ fn marked_words(words: &str, base: u32, mark: MarkLetter) -> gpui::Div {
 
 /// The status line: `arc`, then the turn's current work in words, a bright band sweeping across
 /// them in the colour of that kind of work, then how long the step (`since`) and the turn (`turn`)
-/// have run and how many background tasks run. `mark` rides on the words (a client's test hook).
+/// have run. `mark` rides on the words (a client's test hook).
 /// With `letters` the backend sweeps the band, and the line draws again once a second for its
 /// times; without, it asks for an ambient frame (`AMBIENT_FRAME`) at a time.
-pub fn live_status(phase: Phase, words: &str, since: Option<f64>, turn: Option<f64>, tasks: Option<String>, arc: AnyElement, mark: AnyElement, letters: Option<MarkLetter>) -> gpui::Div {
+pub fn live_status(phase: Phase, words: &str, since: Option<f64>, turn: Option<f64>, arc: AnyElement, mark: AnyElement, letters: Option<MarkLetter>) -> gpui::Div {
     let now = now_secs();
     let tint = phase.tint();
     let base = mix(racks::TEXT_SECONDARY, tint, 0.55);
@@ -103,7 +103,6 @@ pub fn live_status(phase: Phase, words: &str, since: Option<f64>, turn: Option<f
         .child(text.child(probe).child(mark))
         .when_some(since.map(length), |d, step| d.child(div().text_color(rgb(racks::TEXT_TERTIARY)).child(step)))
         .when_some(turn.map(length), |d, whole| d.child(div().text_color(rgb(racks::TEXT_TERTIARY)).child(format!("· turn {whole}"))))
-        .when_some(tasks, |d, tasks| d.child(div().text_color(rgb(racks::TEXT_TERTIARY)).child("·")).child(div().text_color(rgb(racks::ACCENT)).child(tasks)))
 }
 
 /// The 3/4 arc, 1.8 px wide, turning clockwise once a second in eight steps, drawn as a path; for
