@@ -211,7 +211,7 @@ pub struct Top {
     pub agents: Rect,
     pub palette: Rect,
     pub new: Rect,
-    /// The ••• that stands for the two when they would reach the toggle.
+    /// The ••• that stands for the two when Agents, left of them, would reach the toggle.
     pub more: Rect,
     pub collapsed: bool,
 }
@@ -300,11 +300,12 @@ pub fn top(sidebar: Rect) -> Top {
     let right = sidebar.x + sidebar.w - PAD;
     let toggle = at(sidebar.x + crate::header::toggle_x());
     let palette = at(right - 2.0 * BUTTON - 4.0);
-    let collapsed = palette.x < toggle.x + toggle.w + 8.0;
+    let agents = at(palette.x - BUTTON - 4.0);
+    let collapsed = agents.x < toggle.x + toggle.w + 4.0;
     Top {
         collapsed,
         // The Agents button stays while ⌘ and + fold into the •••: it takes ⌘'s place then.
-        agents: if collapsed { palette } else { at(palette.x - BUTTON - 4.0) },
+        agents: if collapsed { palette } else { agents },
         toggle,
         new: at(right - BUTTON),
         palette,
@@ -952,8 +953,13 @@ mod tests {
         assert!(!t.collapsed && narrow.collapsed, "the narrowest sidebar folds the two into one button");
         assert!(narrow.toggle.x + narrow.toggle.w < narrow.more.x, "the narrowest sidebar keeps its buttons apart");
         assert!(narrow.toggle.x + narrow.toggle.w < narrow.agents.x && narrow.agents.x + narrow.agents.w < narrow.more.x, "the Agents button stays beside the •••");
-        assert!(!top(Rect { x: 0., y: 0., w: 194., h: 600. }).collapsed);
-        assert!(top(Rect { x: 0., y: 0., w: 193., h: 600. }).collapsed);
+        assert!(!top(Rect { x: 0., y: 0., w: 222., h: 600. }).collapsed);
+        assert!(top(Rect { x: 0., y: 0., w: 221., h: 600. }).collapsed);
+        for width in MIN_WIDTH as u32..=MAX_WIDTH as u32 {
+            let t = top(Rect { x: 0., y: 0., w: width as f32, h: 600. });
+            let drawn = if t.collapsed { vec![t.toggle, t.agents, t.more] } else { vec![t.toggle, t.agents, t.palette, t.new] };
+            assert!(drawn.windows(2).all(|p| p[0].x + p[0].w <= p[1].x), "buttons overlap at width {width}: {drawn:?}");
+        }
         let list = list_rect(bar());
         for width in [MIN_WIDTH, WIDTH] {
             let at = Rect { w: width, ..bar() };
