@@ -50,7 +50,7 @@ fn playback_fields(time: f64, duration: Option<f64>, playing: bool) -> serde_jso
     serde_json::json!({"time": time, "duration": duration.unwrap_or(0.), "playing": playing})
 }
 
-/// The gain a `VideoStream`'s audio plays at, as `PaneVideoStreamView.gain`: `volume` held to 0...1
+/// The gain a `Video`'s or `VideoStream`'s audio plays at, as `PaneVideoStreamView.gain`: `volume` held to 0...1
 /// (1 when absent), 0 while `muted`.
 pub(super) fn stream_gain(volume: Option<f64>, muted: Option<bool>) -> f32 {
     if muted == Some(true) { 0. } else { volume.unwrap_or(1.).clamp(0., 1.) as f32 }
@@ -577,6 +577,7 @@ impl Client {
                 e["controls"] = controls.into();
                 e["playing"] = playing.into();
                 e["seek"] = seek.into();
+                e["gain"] = stream_gain(n.number("volume"), n.bool("muted")).into();
                 return (n.id.clone(), e);
             }
             if n.component == "Map" {
@@ -897,7 +898,7 @@ impl Client {
                             continue;
                         };
                         let (controls, playing, seek) = video_play(&n.props);
-                        Embedded::Video { url, media, controls, playing, seek }
+                        Embedded::Video { url, media, controls, playing, seek, gain: stream_gain(n.number("volume"), n.bool("muted")) }
                     }
                     "VideoStream" => {
                         let embed = host.native.embeds.get(&n.id);

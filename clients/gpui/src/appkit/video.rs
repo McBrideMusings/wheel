@@ -1,5 +1,5 @@
 //! A plugin page's `ui.Video` in its embed slot, as WheelUI's `PaneVideo`: an AVPlayerView, with
-//! its own controls unless the page sets `controls = false`. The page's `playing` and `seek` drive
+//! its own controls unless the page sets `controls = false`. The page's `playing`, `seek` and `volume` drive
 //! the player when they change, and an [`Observer`] reports where it is as `playback` frames. A web address plays as AVPlayer plays it. A file is on wheeld's machine:
 //! AVFoundation asks this loader for the byte ranges it wants, and each is a `GET /file` with
 //! wheeld's token and certificate trust, so seeking fetches only what is shown.
@@ -232,8 +232,8 @@ pub struct VideoEmbed {
     shown: (String, Option<Daemon>),
     observer: Retained<Observer>,
     time_observer: Retained<AnyObject>,
-    /// The page's `controls` and `seek` as last applied.
-    applied: (bool, Option<f64>),
+    /// The page's `controls`, `seek` and gain as last applied.
+    applied: (bool, Option<f64>, f32),
 }
 
 impl VideoEmbed {
@@ -259,19 +259,23 @@ impl VideoEmbed {
             let tick = observer.clone();
             let block = RcBlock::new(move |_: CMTime| tick.report());
             let time_observer = player.addPeriodicTimeObserverForInterval_queue_usingBlock(CMTime::with_seconds(0.25, 600), None, &block);
-            Some(Self { view, player, item, output, _loader: loader, shown: (url.to_owned(), media.cloned()), observer, time_observer, applied: (true, None) })
+            Some(Self { view, player, item, output, _loader: loader, shown: (url.to_owned(), media.cloned()), observer, time_observer, applied: (true, None, 1.) })
         }
     }
 
-    /// Apply the page's `controls`, its `seek` when it changed since last applied, and its
+    /// Apply the page's `controls`, its `seek` and gain when they changed since last applied, and its
     /// `playing` when it differs from what the player last did.
-    pub fn apply(&mut self, controls: bool, playing: Option<bool>, seek: Option<f64>) {
-        let (was_controls, was_seek) = self.applied;
+    pub fn apply(&mut self, controls: bool, playing: Option<bool>, seek: Option<f64>, gain: f32) {
+        let (was_controls, was_seek, was_gain) = self.applied;
         let was_playing = self.observer.ivars().playing.get();
         // SAFETY: AVKit and AVFoundation calls on the main thread.
         unsafe {
             if controls != was_controls {
                 self.view.setControlsStyle(if controls { AVPlayerViewControlsStyle::Default } else { AVPlayerViewControlsStyle::None });
+            }
+            // Before it plays, so a quiet video never starts loud.
+            if gain != was_gain {
+                self.player.setVolume(gain);
             }
             if seek != was_seek && let Some(seconds) = seek {
                 self.observer.seek(seconds);
@@ -292,7 +296,7 @@ impl VideoEmbed {
                 }
             }
         }
-        self.applied = (controls, seek);
+        self.applied = (controls, seek, gain);
     }
 
     pub fn shows(&self, url: &str, media: Option<&Daemon>) -> bool {
@@ -320,9 +324,9 @@ impl VideoEmbed {
         };
         let seconds = (duration.timescale > 0).then(|| duration.value as f64 / f64::from(duration.timescale));
         // SAFETY: as above.
-        let (time, rate) = unsafe { (self.player.currentTime().seconds(), self.player.rate()) };
+        let (time, rate, gain) = unsafe { (self.player.currentTime().seconds(), self.player.rate(), self.player.volume()) };
         json!({"url": self.shown.0, "status": status, "seconds": seconds, "time": time.is_finite().then_some(time), "playing": rate != 0.,
-            "controls": self.applied.0})
+            "controls": self.applied.0, "gain": gain})
     }
 }
 
