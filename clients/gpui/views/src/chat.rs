@@ -210,12 +210,106 @@ impl Texts<'_> {
                     .size_0(),
                 )
             })
-            .child(styled)
+            .child(timed(format!("{}-{}-{block}", self.agent, self.row), text, styled))
             .child(canvas(move |_, _, _| drawn.push(&scope, entry), |_, _, _, _| ()).absolute().size_0())
     }
     pub fn inline(&mut self, kind: &'static str, text: &Text, base: u32) -> gpui::Div {
         self.styled(kind, &text.text, &text.runs, base, None, false)
     }
+}
+
+/// `styled`, saying this Mac's time under the pointer on each timestamp written in `text`.
+fn timed(id: String, text: &str, styled: StyledText) -> gpui::AnyElement {
+    let times = hover_times(text);
+    if times.is_empty() {
+        return styled.into_any_element();
+    }
+    Timed { id, text: text.to_owned(), styled, times }.into_any_element()
+}
+
+/// A text with a hover area of its own over each timestamp: one tooltip for the whole text would
+/// keep the first time it showed until the pointer left the text.
+struct Timed {
+    id: String,
+    text: String,
+    styled: StyledText,
+    times: Vec<(Range<usize>, String)>,
+}
+
+impl gpui::IntoElement for Timed {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for Timed {
+    type RequestLayoutState = ();
+    /// The hover areas, laid out where this frame put their times.
+    type PrepaintState = Vec<gpui::AnyElement>;
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, id: Option<&gpui::GlobalElementId>, inspector: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
+        self.styled.request_layout(id, inspector, window, cx)
+    }
+
+    fn prepaint(&mut self, id: Option<&gpui::GlobalElementId>, inspector: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<gpui::Pixels>, state: &mut (), window: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
+        self.styled.prepaint(id, inspector, bounds, state, window, cx);
+        let layout = self.styled.layout().clone();
+        let mut areas = vec![];
+        for (n, (range, says)) in self.times.iter().enumerate() {
+            for (line, area) in line_spans(&layout, &self.text, range).into_iter().enumerate() {
+                let mut el = div()
+                    .id(gpui::SharedString::from(format!("time-{}-{n}-{line}", self.id)))
+                    .w(area.size.width)
+                    .h(area.size.height)
+                    .tooltip(wheel_plugin_view::tooltip::tip(says))
+                    .into_any_element();
+                el.prepaint_as_root(area.origin, area.size.map(gpui::AvailableSpace::Definite), window, cx);
+                areas.push(el);
+            }
+        }
+        areas
+    }
+
+    fn paint(&mut self, id: Option<&gpui::GlobalElementId>, inspector: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<gpui::Pixels>, state: &mut (), areas: &mut Vec<gpui::AnyElement>, window: &mut Window, cx: &mut App) {
+        self.styled.paint(id, inspector, bounds, state, &mut (), window, cx);
+        for area in areas {
+            area.paint(window, cx);
+        }
+    }
+}
+
+/// The box `range` of `text` covers on each line `layout` draws it on.
+fn line_spans(layout: &TextLayout, text: &str, range: &Range<usize>) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    // (top, first x, last char's x) of each line.
+    let mut lines: Vec<(gpui::Pixels, gpui::Pixels, gpui::Pixels)> = vec![];
+    for (ix, _) in text[range.clone()].char_indices() {
+        let Some(p) = layout.position_for_index(range.start + ix) else { continue };
+        match lines.last_mut() {
+            Some(line) if line.0 == p.y => line.2 = p.x,
+            _ => lines.push((p.y, p.x, p.x)),
+        }
+    }
+    let end = layout.position_for_index(range.end);
+    let height = layout.line_height();
+    lines.into_iter().map(|(y, x0, last)| {
+        let right = end.filter(|e| e.y == y).map_or(last + height / 2., |e| e.x);
+        gpui::Bounds::from_corners(gpui::point(x0, y), gpui::point(right, y + height))
+    }).collect()
+}
+
+/// The timestamps written in `text` and what hovering each says.
+pub fn hover_times(text: &str) -> Vec<(Range<usize>, String)> {
+    use wheel_gpui_core::strip::{hover_time, local_time, timestamps};
+    timestamps(text).into_iter().map(|(r, unix)| (r.clone(), hover_time(&text[r], &local_time(unix)))).collect()
 }
 
 /// The byte ranges of `runs` set as inline code, sorted and merged.
