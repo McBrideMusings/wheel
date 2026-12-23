@@ -8,6 +8,7 @@ use super::open_file::{FileAt, How};
 use crate::chat_links::{self, Held, Knowledge, Probe, Settings, Target, in_dir};
 use serde_json::{Value, json};
 use std::cell::Cell;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 /// What the client knows and is waiting for about the links of every transcript.
 #[derive(Default)]
@@ -20,7 +21,7 @@ pub struct LinkState {
     probes: chat_links::Probes,
     /// Each agent's attach count and the finished tool calls already taken from it
     /// (`Transcript::tools_done`), by call id.
-    tools_seen: HashMap<String, (u64, HashSet<String>)>,
+    tools_seen: HashMap<String, (u64, u64, HashSet<String>)>,
     /// Directories where a tool call finished since the last sweep (`SWEEP`).
     dirty: HashSet<String>,
     /// When the last sweep asked again about files answered before.
@@ -36,7 +37,7 @@ pub struct LinkState {
     dirs: std::cell::RefCell<HashMap<String, u64>>,
     /// What the links last read from the layout: every pane's chip, every agent's space and
     /// directory. The generation moves only when it differs.
-    read_from_layout: Vec<String>,
+    read_from_layout: u64,
     /// Replies whose links were made again, and columns measured again from their first row
     /// because the generation moved: counts for `/state` `links`.
     pub(super) relinked: Cell<u64>,
@@ -172,9 +173,22 @@ impl Client {
     /// Move the generation when what links read from the layout changed: a pane's chip, or an
     /// agent's space or directory.
     fn read_layout(&mut self) {
-        let mut read: Vec<String> = self.spaces.iter().flat_map(|s| s.all().map(|l| format!("{} · {}", l.id, self.pane_label(l)))).collect();
-        read.extend(self.transcripts.keys().filter_map(|agent| self.agent_place(agent).map(|(space, _, dir)| format!("{agent} {space} {dir}"))));
-        read.sort();
+        // Runs every frame: one hash, summed so neither pane nor map order counts.
+        let one = |value: &dyn Fn(&mut DefaultHasher)| {
+            let mut h = DefaultHasher::new();
+            value(&mut h);
+            h.finish()
+        };
+        let mut read = 0u64;
+        for s in &self.spaces {
+            for l in s.all() {
+                read = read.wrapping_add(one(&|h| (&l.id, Self::pane_label_source(l)).hash(h)));
+                // Where an agent's paths resolve (`agent_place`).
+                let Some((agent, t)) = l.agent.as_ref().and_then(|a| Some((a, self.transcripts.get(a)?))) else { continue };
+                let dir = t.footer.as_ref().map(|f| f.directory.as_str()).filter(|d| !d.is_empty()).or_else(|| s.pane_dir(&l.id));
+                read = read.wrapping_add(one(&|h| (agent, &s.id, dir).hash(h)));
+            }
+        }
         if read != self.links.read_from_layout {
             self.links.read_from_layout = read;
             self.links.moved();
@@ -193,7 +207,11 @@ impl Client {
         for agent in agents {
             let Some((space, _, dir)) = self.agent_place(&agent) else { continue };
             let t = &self.transcripts[&agent];
-            let (attaches, seen) = self.links.tools_seen.entry(agent.clone()).or_default();
+            let (attaches, events, seen) = self.links.tools_seen.entry(agent.clone()).or_default();
+            if (*attaches, *events) == (t.attaches, t.tool_events) {
+                continue;
+            }
+            *events = t.tool_events;
             // The calls an attach brought are history: taken without asking. A re-attach marks the
             // directory, as calls may have finished while the client was away.
             if *attaches != t.attaches {

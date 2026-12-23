@@ -103,6 +103,13 @@ impl Client {
                 for item in self.picker_wheel() {
                     list = list.child(self.picker_row(pane, &plain(item), false, Lead::Tile, column, cx));
                 }
+                let bookmarks = self.picker_bookmarks(pane);
+                if !bookmarks.is_empty() {
+                    list = list.child(heading("Bookmarks"));
+                }
+                for item in bookmarks {
+                    list = list.child(self.picker_row(pane, &plain(item), false, Lead::Tile, column, cx));
+                }
                 if !groups.is_empty() {
                     list = list.child(heading("Plugins"));
                 }

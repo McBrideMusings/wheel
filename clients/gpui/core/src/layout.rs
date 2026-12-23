@@ -70,7 +70,10 @@ pub struct SplitStep {
 impl Tree {
     /// Whether `pane` is one of this tree's panes.
     pub fn holds(&self, pane: &str) -> bool {
-        leaves_of(self).iter().any(|l| l.id == pane)
+        match self {
+            Tree::Pane(leaf) => leaf.id == pane,
+            Tree::Split { a, b, .. } => a.holds(pane) || b.holds(pane),
+        }
     }
     /// The splits from the root down to `pane`. None when the pane is not in this tree.
     pub fn splits_to(&self, pane: &str) -> Option<Vec<SplitStep>> {
@@ -428,10 +431,19 @@ pub fn place(tree: &Tree, rect: Rect, overrides: &HashMap<String, f64>, leaves: 
 
 /// Every pane of a tree, in layout order.
 pub fn leaves_of(tree: &Tree) -> Vec<&Leaf> {
-    match tree {
-        Tree::Pane(leaf) => vec![leaf],
-        Tree::Split { a, b, .. } => leaves_of(a).into_iter().chain(leaves_of(b)).collect(),
+    // One list for the whole tree: this runs many times a frame.
+    fn push<'a>(tree: &'a Tree, out: &mut Vec<&'a Leaf>) {
+        match tree {
+            Tree::Pane(leaf) => out.push(leaf),
+            Tree::Split { a, b, .. } => {
+                push(a, out);
+                push(b, out);
+            }
+        }
     }
+    let mut out = vec![];
+    push(tree, &mut out);
+    out
 }
 
 /// The ratio a resize key's `step` asks of a split at `ratio`, within the daemon's 0.1 to 0.9

@@ -78,4 +78,12 @@ struct PanePickerTests {
         #expect(try ClientMsg.paneSetKind(req: 5, pane: "p2", kind: .plugin, plugin: PluginPaneRef(plugin: "work", pane: "beads")).json()
             == #"{"kind":"plugin","op":"pane_set_kind","pane":"p2","plugin":{"pane":"beads","plugin":"work"},"req":5}"#)
     }
+
+    @Test func bookmarksAreAskedForByPaneAndRead() throws {
+        #expect(try ClientMsg.bookmarkLs(req: 6, pane: "p2").json() == #"{"op":"bookmark_ls","pane":"p2","req":6}"#)
+        let text = #"{"ev":"bookmarks","req":6,"bookmarks":[{"title":"Portal","url":"https://example.com/","origin":"machine"}]}"#
+        guard case let .bookmarks(req, list) = try ServerMsg.decode(text) else { Issue.record("wrong case"); return }
+        #expect(req == 6)
+        #expect(list == [BookmarkInfo(title: "Portal", url: "https://example.com/")])
+    }
 }

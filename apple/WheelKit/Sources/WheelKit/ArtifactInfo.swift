@@ -34,6 +34,17 @@ public struct ArtifactInfo: Sendable, Equatable, Identifiable, Decodable {
     }
 }
 
+/// One `[[bookmarks]]` entry as `bookmark_ls` lists it.
+public struct BookmarkInfo: Sendable, Equatable, Decodable {
+    public let title: String
+    public let url: String
+
+    public init(title: String, url: String) {
+        self.title = title
+        self.url = url
+    }
+}
+
 /// A plugin package as `plugin_ls` lists it (proto/src/lib.rs `PluginInfo`), cut to what a client
 /// picks a pane by.
 public struct PluginInfo: Sendable, Equatable, Decodable {

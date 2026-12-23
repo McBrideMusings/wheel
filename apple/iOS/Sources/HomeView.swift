@@ -364,30 +364,9 @@ struct HomeView: View {
         .contextMenu { spaceActions(space, of: server).disabled(!server.isConnected) }
     }
 
-    @ViewBuilder private func spaceActions(_ space: SpaceInfo, of server: PhoneModel) -> some View {
-        Button("Rename", systemImage: "pencil") { renaming = (server, space.id, space.name) }
-        Button("New pane", systemImage: "plus.square.on.square") { server.newPane(in: space.id) }
-        let others = server.sessions.filter { $0.id != server.sessions.session(of: space.id)?.id }
-        // A submenu ignores `disabled`, so with no server it gives way to a button that is off.
-        if server.isConnected {
-            Menu("Move to session…", systemImage: "arrow.left.arrow.right") {
-                if others.isEmpty { Text("No other session") }
-                ForEach(others) { session in
-                    Button(session.name) { server.moveSpace(space.id, toSession: session.id) }
-                }
-            }
-        } else {
-            Button("Move to session…", systemImage: "arrow.left.arrow.right") {}
-        }
-        Divider()
-        Button("Close space", systemImage: "xmark", role: .destructive) {
-            if let question = SessionCaption.closeQuestion(space) {
-                closing = (server, space.id, question)
-            } else {
-                Log.info("close \(space.id): no agent working, closed at once")
-                server.closeSpace(space.id)
-            }
-        }
+    private func spaceActions(_ space: SpaceInfo, of server: PhoneModel) -> some View {
+        SpaceItems(model: server, space: space, rename: { renaming = (server, space.id, space.name) },
+                   confirmClose: { closing = (server, space.id, $0) })
     }
 
     // MARK: Bottom bar

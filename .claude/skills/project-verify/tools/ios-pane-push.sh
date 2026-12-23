@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# iPhone pane menu push switch (wheel-zxts.8): the ⋯ menu's Turn Notifications Off / On sets the pane's `quiet` in
+# iPhone pane menu push switch (wheel-zxts.8): the pane menu's Turn Notifications Off / On sets the pane's `quiet` in
 # wheeld (`pane_push`), driven with real taps by the WheelPhoneUITests target (apple/iOS/UITests/PushMenuUITests.swift)
 # against this script's own wheeld: one space holding one pane. Shots of the open menu go to $WHEEL_SHOTS.
 #
