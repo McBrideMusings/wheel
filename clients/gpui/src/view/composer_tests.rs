@@ -601,6 +601,35 @@ fn command_c_on_a_terminal_copies_the_terminal_selection(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_shortcut_slots_filter_takes_typing_and_return_picks_the_top_match(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let draw = |rig: &mut Rig| {
+        for _ in 0..3 {
+            rig.cx.run_until_parked();
+            rig.cx.update(|window, cx| window.draw(cx).clear());
+        }
+    };
+    rig.window.update(&mut rig.cx, |c, _, cx| {
+        c.spaces[0].root = Tree::Pane(leaf("p1", "settings", None));
+        cx.notify();
+    }).unwrap();
+    draw(&mut rig);
+    // The click on a slot, on a page that has drawn.
+    rig.window.update(&mut rig.cx, |c, _, cx| {
+        c.settings_edit = Some(SettingsEdit::Shortcut(0));
+        cx.notify();
+    }).unwrap();
+    draw(&mut rig);
+    rig.typed("files");
+    let query = rig.window.update(&mut rig.cx, |c, _, _| c.shortcut_query.clone()).unwrap();
+    assert_eq!(query, "files", "the slot's filter does not hold the keyboard");
+    rig.keys("enter");
+    let (first, open) = rig.window.update(&mut rig.cx, |c, _, _| (c.shortcuts.borrow().0.first().cloned(), c.settings_edit.clone())).unwrap();
+    assert_eq!(first.as_deref(), Some("files"));
+    assert_eq!(open, None, "Return leaves the list open");
+}
+
+#[gpui::test]
 fn command_c_copies_a_plugin_pages_selection_only_while_its_pane_has_the_keyboard(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.window.update(&mut rig.cx, |c, _, _| {

@@ -1,6 +1,7 @@
 [plugin]
 id = "sample"
 version = "0.1.0"
+icon = "flask-conical"
 
 [[pane]]
 id = "counter"

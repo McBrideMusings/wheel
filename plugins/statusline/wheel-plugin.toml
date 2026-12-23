@@ -1,6 +1,7 @@
 [plugin]
 id = "statusline"
 version = "0.1.0"
+icon = "panel-bottom"
 
 # What the git host and the papercut log say about a directory: `info` is the GitHub address of the repo and the number
 # of papercuts logged; `pr` is the open pull request of the branch, its own feed because `gh` takes seconds. A footer pane passes `target` (the agent's directory).

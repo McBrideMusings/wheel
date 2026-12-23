@@ -1,6 +1,7 @@
 [plugin]
 id = "kennel"
 version = "0.1.0"
+icon = "bot"
 
 # kennel's own commands, run by Wheel's command backend (docs/plugin-runtime.md, Command backend). kennel prints text
 # for routes, which and doctor, and JSON for harness show and vault ls. A pane passes `dir` (its space's directory), so

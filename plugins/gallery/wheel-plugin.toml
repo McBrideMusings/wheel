@@ -1,6 +1,7 @@
 [plugin]
 id = "gallery"
 version = "0.1.0"
+icon = "layout-grid"
 
 # Serves the stream VideoStream shows (`gallery.demo`) and the last input sent on it (`gallery.input`).
 [backend]

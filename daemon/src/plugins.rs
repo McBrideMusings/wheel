@@ -190,6 +190,7 @@ struct RawBackend {
 pub(crate) struct Manifest {
     pub id: String,
     pub version: String,
+    pub icon: Option<String>,
     pub panes: Vec<PluginPaneInfo>,
     pub views: Vec<PluginViewInfo>,
     pub backend: Option<BackendInfo>,
@@ -202,6 +203,7 @@ pub(crate) struct Manifest {
 struct RawPlugin {
     id: String,
     version: String,
+    icon: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -410,6 +412,7 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
     Ok(Manifest {
         id: raw.plugin.id,
         version: raw.plugin.version,
+        icon: raw.plugin.icon.map(|i| i.trim().to_string()).filter(|i| !i.is_empty()),
         panes,
         views,
         backend,
@@ -431,6 +434,7 @@ fn package(text: Result<String, String>, fallback_id: &str, scope: PluginScope, 
             version: manifest.version,
             scope,
             dir,
+            icon: manifest.icon,
             panes: manifest.panes,
             views: manifest.views,
             backend: manifest.backend,
@@ -443,6 +447,7 @@ fn package(text: Result<String, String>, fallback_id: &str, scope: PluginScope, 
             version: String::new(),
             scope,
             dir,
+            icon: None,
             panes: Vec::new(),
             views: Vec::new(),
             backend: None,
@@ -1106,6 +1111,7 @@ impl AppState {
                     version: String::new(),
                     scope: ext.scope,
                     dir: Some(ext.file.display().to_string()),
+                    icon: None,
                     panes: Vec::new(),
                     views: Vec::new(),
                     backend: Some(self.backends.external_info(ext)),
@@ -1438,6 +1444,14 @@ pub(crate) type Seen = HashMap<String, ((String, String), Script)>;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_manifests_icon_is_trimmed_and_a_blank_one_is_none() {
+        let icon = |line: &str| parse_manifest(&format!("[plugin]\nid = \"demo\"\nversion = \"1\"\n{line}")).unwrap().icon;
+        assert_eq!(icon("icon = \" rss \"").as_deref(), Some("rss"));
+        assert_eq!(icon("icon = \"  \""), None);
+        assert_eq!(icon(""), None);
+    }
+
     #[test]
     fn a_machine_folder_lists_its_linked_packages_with_their_backends() {
         let tmp = tempfile::tempdir().unwrap();

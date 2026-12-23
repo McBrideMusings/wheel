@@ -55,6 +55,7 @@ use wheel_plugin_view::{DateActions, DrawActions, KeyActions};
 mod plugin_embeds;
 mod modes;
 mod picker;
+mod shortcuts;
 mod procs;
 mod voice;
 mod restart;
@@ -614,6 +615,10 @@ pub struct Client {
     pub views: HashMap<String, Vec<wheel_proto::ViewInfo>>,
     /// The views pinned to the title row, shared by every window (ADR-0064).
     view_pins: Rc<RefCell<crate::view_pins::Store>>,
+    /// The person's shortcut tiles of the empty pane, one for every window.
+    shortcuts: Rc<RefCell<wheel_gpui_core::prefs::Store<pane_picker::Shortcuts>>>,
+    /// The text of the open shortcut slot's filter (`SettingsEdit::Shortcut`).
+    shortcut_query: String,
     /// Each view's badge feed this connection reads, by the view's address: the feed, and its last value.
     pub(super) view_badges: HashMap<String, (String, Option<serde_json::Value>)>,
     /// The address of the view this frame draws over the grid area: its embeds are placed and attached as a drawn plugin pane's are.
@@ -767,7 +772,7 @@ impl Client {
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_pane_asked: None, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), settings_pane_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
-            posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), usage_open: false, usage_refreshing: false,
+            posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), shortcuts: wheel_gpui_core::prefs::Store::shared((!hidden).then(wheel_gpui_core::prefs::Store::<pane_picker::Shortcuts>::default_file)), shortcut_query: String::new(), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), usage_open: false, usage_refreshing: false,
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
@@ -2554,15 +2559,19 @@ impl Client {
                     continue;
                 }
             }
-            self.plugins_asked.insert(dir.clone(), std::time::Instant::now());
-            let req = self.req();
-            self.plugin_reqs.insert(req, dir.clone());
-            self.send(&ClientMsg::PluginLs { req: Some(req), space: None, pane: None, dir: Some(dir.clone()) });
-            let req = self.next_req;
-            self.next_req += 1;
-            self.artifact_reqs.insert(req, dir.clone());
-            self.send(&ClientMsg::ArtifactLs { req: Some(req), space: None, pane: None, dir: Some(dir) });
+            self.list_folder(dir);
         }
+    }
+    /// Ask wheeld for the plugins and artifacts of folder `dir`.
+    fn list_folder(&mut self, dir: String) {
+        self.plugins_asked.insert(dir.clone(), std::time::Instant::now());
+        let req = self.req();
+        self.plugin_reqs.insert(req, dir.clone());
+        self.send(&ClientMsg::PluginLs { req: Some(req), space: None, pane: None, dir: Some(dir.clone()) });
+        let req = self.next_req;
+        self.next_req += 1;
+        self.artifact_reqs.insert(req, dir.clone());
+        self.send(&ClientMsg::ArtifactLs { req: Some(req), space: None, pane: None, dir: Some(dir) });
     }
     /// The wait for the ask the throttle held back, once: the host sets a timer for it and calls `plugins_timer_fired`.
     pub fn take_plugins_due(&mut self) -> Option<std::time::Duration> {
@@ -2589,15 +2598,23 @@ impl Client {
     pub fn pane_picker(&self, pane: &str) -> Option<&pane_picker::Picker> {
         self.pane_pickers.get(pane)
     }
-    /// The picker's quick buttons, in order: Terminal, every agent wheeld knows (with whether it
-    /// was found), Browser. Button k answers ⌘k.
-    pub fn picker_buttons(&self) -> Vec<(pane_picker::Item, bool)> {
-        pane_picker::buttons(&self.agents)
+    /// The picker's shortcut tiles for `pane`, in order, each with whether it can open there. Tile k answers ⌘k.
+    pub fn picker_buttons(&self, pane: &str) -> Vec<(pane_picker::Item, bool)> {
+        let builtins = pane_picker::builtins(&self.agents);
+        pane_picker::shortcuts(&self.shortcuts.borrow(), &builtins, &self.picker_items(pane))
     }
-    /// The list at rest for the folder `pane` is in: its project's plugin panes, then its artifacts, each by name.
-    pub fn picker_list(&self, pane: &str) -> (Vec<pane_picker::Item>, Vec<pane_picker::Item>) {
+    /// What `pane`'s folder adds to the list: its project's plugins with their panes, then its artifacts by name.
+    pub fn picker_list(&self, pane: &str) -> (Vec<pane_picker::Group>, Vec<pane_picker::Item>) {
         let space = self.picker_dir(pane);
         pane_picker::listed(self.plugin_packages.get(&space).map_or(&[][..], Vec::as_slice), self.artifacts.get(&space).map_or(&[][..], Vec::as_slice))
+    }
+    /// Wheel's own rows of the list: every built-in type that can open, then Settings.
+    pub fn picker_wheel(&self) -> Vec<pane_picker::Item> {
+        pane_picker::builtins(&self.agents).into_iter().filter(|(_, found)| *found).map(|(i, _)| i).chain([pane_picker::settings_item()]).collect()
+    }
+    /// What Return opens at rest: the first tile, else Terminal.
+    pub fn picker_at_rest(&self, pane: &str) -> pane_picker::Item {
+        self.picker_buttons(pane).into_iter().next().filter(|(_, found)| *found).map_or_else(|| pane_picker::Item::new("terminal", pane_picker::Kind::Terminal, "Terminal", "Terminal"), |(i, _)| i)
     }
     /// The bookmarks the picker of empty pane `pane` lists.
     pub fn picker_bookmarks(&self, pane: &str) -> Vec<pane_picker::Item> {
@@ -2614,10 +2631,11 @@ impl Client {
         self.bookmarks_asked.remove(pane);
         self.ask_plugins(false);
     }
-    /// Everything `pane`'s picker searches: the found quick buttons, Settings, the bookmarks, the plugin panes, the artifacts.
+    /// Everything `pane`'s picker searches.
     fn picker_items(&self, pane: &str) -> Vec<pane_picker::Item> {
-        let (plugins, artifacts) = self.picker_list(pane);
-        self.picker_buttons().into_iter().filter(|(_, found)| *found).map(|(i, _)| i).chain([pane_picker::settings_item()]).chain(self.picker_bookmarks(pane)).chain(plugins).chain(artifacts).collect()
+        let (groups, artifacts) = self.picker_list(pane);
+        let others: Vec<_> = self.picker_bookmarks(pane).into_iter().chain(artifacts).collect();
+        pane_picker::every(&pane_picker::builtins(&self.agents), &groups, &others)
     }
     /// The rows `pane`'s picker shows while typing, best first.
     pub fn picker_hits(&self, pane: &str) -> Vec<pane_picker::Hit> {
@@ -2629,9 +2647,9 @@ impl Client {
     pub fn picker_json(&self, pane: &str) -> Option<serde_json::Value> {
         let picker = self.pane_pickers.get(pane)?;
         let total = self.picker_items(pane).len();
+        let (groups, artifacts) = self.picker_list(pane);
         let (rows, shown) = if picker.query.is_empty() {
-            let (plugins, artifacts) = self.picker_list(pane);
-            ([pane_picker::settings_item()].into_iter().chain(self.picker_bookmarks(pane)).chain(plugins).chain(artifacts).collect::<Vec<_>>(), total)
+            (self.picker_wheel().into_iter().chain(self.picker_bookmarks(pane)).chain(groups.iter().flat_map(|g| g.items.clone())).chain(artifacts).collect::<Vec<_>>(), total)
         } else {
             let hits: Vec<_> = self.picker_hits(pane).into_iter().map(|h| h.item).collect();
             let n = hits.len();
@@ -2640,9 +2658,10 @@ impl Client {
         let frame = |id: &str| self.controls.borrow().iter().rev().find(|c| c.agent == pane && c.id == id).map(|c| [f32::from(c.bounds.origin.x), f32::from(c.bounds.origin.y), f32::from(c.bounds.size.width), f32::from(c.bounds.size.height)]);
         Some(serde_json::json!({
             "query": picker.query, "dir": self.picker_dir(pane), "selected": picker.selected, "field_focused": picker.field_focused,
-            "count": pane_picker::count(&picker.query, shown, total), "placeholder": pane_picker::placeholder(total),
+            "count": pane_picker::count(&picker.query, shown, total, &self.picker_at_rest(pane).name), "placeholder": pane_picker::PLACEHOLDER, "total": total,
+            "groups": groups.iter().map(|g| serde_json::json!({"plugin": g.plugin, "title": g.title, "icon": g.icon, "panes": g.items.iter().map(|i| i.name.clone()).collect::<Vec<_>>()})).collect::<Vec<_>>(),
             "rows": rows.iter().map(|i| serde_json::json!({"id": i.id, "kind": i.kind.word(), "name": i.name, "tile": i.tile().name()})).collect::<Vec<_>>(),
-            "buttons": self.picker_buttons().iter().map(|(i, found)| serde_json::json!({"id": i.id, "enabled": found, "tile": i.tile().name()})).collect::<Vec<_>>(),
+            "buttons": self.picker_buttons(pane).iter().map(|(i, found)| serde_json::json!({"id": i.id, "enabled": found, "tile": i.tile().name()})).collect::<Vec<_>>(),
             "button_row": frame("picker-buttons"), "field": frame("picker-field"), "artifact_error": self.picker_artifact_error(pane),
         }))
     }
@@ -2653,6 +2672,7 @@ impl Client {
             pane_picker::Kind::Settings => self.set_kind(pane, NewPaneKind::Settings),
             pane_picker::Kind::Terminal => self.set_kind(pane, NewPaneKind::Terminal),
             pane_picker::Kind::Browser => self.set_kind(pane, NewPaneKind::Browser),
+            pane_picker::Kind::Files => self.set_kind(pane, NewPaneKind::Files),
             pane_picker::Kind::Bookmark => {
                 let (pane, url) = (pane.to_owned(), item.url().map(str::to_owned));
                 self.send_layout(|req| ClientMsg::PaneSetKind { files: None, req: Some(req), pane, kind: NewPaneKind::Browser, artifact: None, scope: None, url, home: None, plugin: None });
@@ -2675,7 +2695,7 @@ impl Client {
     }
     /// Quick button `n` (⌘n, from 1) of `pane`'s picker, when it is there and its agent was found.
     fn picker_button(&mut self, pane: &str, n: usize) -> bool {
-        let Some((item, found)) = self.picker_buttons().into_iter().nth(n.wrapping_sub(1)) else { return false };
+        let Some((item, found)) = self.picker_buttons(pane).into_iter().nth(n.wrapping_sub(1)) else { return false };
         if found {
             self.picker_open(pane, &item);
         }
@@ -2692,15 +2712,16 @@ impl Client {
     /// field does not have the keys.
     fn picker_field_key(&mut self, pane: &str, key: &str, text: Option<&str>) -> bool {
         let count = self.picker_hits(pane).len();
+        let at_rest = self.picker_at_rest(pane);
         let Some(picker) = self.pane_pickers.get_mut(pane).filter(|p| p.field_focused) else { return false };
         match key {
             "escape" => picker.escape(),
             "up" => picker.move_by(-1, count),
             "down" => picker.move_by(1, count),
-            // Return: Terminal at rest, the selected row while typing.
+            // Return: the first tile at rest, the selected row while typing.
             "enter" => {
                 let item = if picker.query.is_empty() {
-                    Some(pane_picker::Item::new("terminal", pane_picker::Kind::Terminal, "Terminal", "Terminal"))
+                    Some(at_rest)
                 } else {
                     let selected = picker.selected;
                     self.picker_hits(pane).into_iter().nth(selected).map(|h| h.item)
