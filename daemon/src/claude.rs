@@ -1591,6 +1591,7 @@ fn tool_title(tool: &str, input: &Value) -> (String, &'static str) {
         "WebSearch" => (format!("Search {}", input_str(input, "query")), "fetch"),
         "Task" | "Agent" => (input_str(input, "description").to_string(), "subagent"),
         "Skill" => (format!("Skill {}", input_str(input, "skill")), "skill"),
+        "Workflow" => (format!("Workflow {}", workflow_name(input).unwrap_or_default()), "other"),
         other if other.starts_with("mcp__") => (other.to_string(), "mcp"),
         other => (other.to_string(), "other"),
     };
@@ -1601,6 +1602,67 @@ fn tool_title(tool: &str, input: &Value) -> (String, &'static str) {
         title
     };
     (title, kind)
+}
+
+/// The workflow a `Workflow` call runs. Claude Code takes `scriptPath` over `script`, and either
+/// over `name`.
+fn workflow_name(input: &Value) -> Option<String> {
+    let path = input_str(input, "scriptPath");
+    if !path.is_empty() {
+        // A relative path is the session's, not wheeld's.
+        let path = std::path::Path::new(path);
+        return meta_name(&std::fs::read_to_string(path.is_absolute().then_some(path)?).ok()?);
+    }
+    match input_str(input, "script") {
+        "" => Some(input_str(input, "name").to_string()).filter(|n| !n.is_empty()),
+        script => meta_name(script),
+    }
+}
+
+/// The `name` of a workflow script's `meta` object itself, not one nested in it or quoted in it.
+fn meta_name(script: &str) -> Option<String> {
+    let mut rest = script.split_once("export const meta")?.1;
+    let (mut depth, mut key) = (0, "");
+    while let Some(c) = rest.chars().next() {
+        let mut len = c.len_utf8();
+        if rest.starts_with("//") {
+            len = rest.find('\n').unwrap_or(rest.len());
+        } else if rest.starts_with("/*") {
+            len = rest.find("*/")? + 2;
+        } else if matches!(c, '\'' | '"' | '`') {
+            let mut escaped = false;
+            let end = rest[1..].find(|q| {
+                let closes = q == c && !escaped;
+                escaped = q == '\\' && !escaped;
+                closes
+            })?;
+            len = end + 2;
+            if depth == 1 && key == "name:" {
+                return Some(rest[1..=end].to_string()).filter(|n| !n.is_empty());
+            }
+            // A quoted key.
+            key = if depth == 1 && &rest[1..=end] == "name" { "name" } else { "" };
+        } else if c.is_alphabetic() || c == '_' {
+            len = rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len());
+            key = if depth == 1 && &rest[..len] == "name" { "name" } else { "" };
+        } else if c == ':' && key == "name" {
+            key = "name:";
+        } else if !c.is_whitespace() {
+            key = "";
+            match c {
+                '{' | '[' => depth += 1,
+                '}' | ']' => {
+                    depth -= 1;
+                    if depth <= 0 {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        rest = &rest[len..];
+    }
+    None
 }
 
 /// A tool call's line: `tool_title`, except that a command the agent described is titled by the
@@ -2156,6 +2218,25 @@ mod tests {
         assert_eq!(tasks[0].command.as_deref(), Some("sleep 9"));
         bg.set(&json!({"tasks": []}), 1);
         assert!(bg.list().is_empty());
+    }
+
+    #[test]
+    fn a_workflow_call_is_titled_with_the_workflow_it_runs() {
+        let title = |input: serde_json::Value| super::tool_title("Workflow", &input).0;
+        let script = "export const meta = {\n  // name: 'comment'\n  description: 'says name: \\'quoted\\'',\n  phases: [{ name: 'nested' }],\n  name: 'wrap-up',\n}\nreturn 1";
+        assert_eq!(title(json!({"script": script})), "Workflow wrap-up");
+        assert_eq!(title(json!({"script": "export const meta = {\"name\": `quoted-key`}"})), "Workflow quoted-key");
+        assert_eq!(title(json!({"name": "saved"})), "Workflow saved");
+        assert_eq!(title(json!({"name": "saved", "script": script})), "Workflow wrap-up");
+
+        let file = std::env::temp_dir().join(format!("wheel-workflow-{}.js", std::process::id()));
+        std::fs::write(&file, "export const meta = { name: 'from-file' }").unwrap();
+        assert_eq!(title(json!({"scriptPath": file, "script": script, "name": "saved"})), "Workflow from-file");
+        std::fs::remove_file(&file).unwrap();
+
+        assert_eq!(title(json!({"scriptPath": "relative.js", "name": "saved"})), "Workflow");
+        assert_eq!(title(json!({"script": "export const meta = { description: 'x' }\nconst a = { name: 'no' }"})), "Workflow");
+        assert_eq!(title(json!({})), "Workflow");
     }
 
     #[test]
