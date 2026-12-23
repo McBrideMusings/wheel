@@ -1591,7 +1591,7 @@ fn tool_title(tool: &str, input: &Value) -> (String, &'static str) {
         "WebSearch" => (format!("Search {}", input_str(input, "query")), "fetch"),
         "Task" | "Agent" => (input_str(input, "description").to_string(), "subagent"),
         "Skill" => (format!("Skill {}", input_str(input, "skill")), "skill"),
-        "Workflow" => (format!("Workflow {}", workflow_name(input).unwrap_or_default()), "other"),
+        "Workflow" => (format!("Workflow {}", workflow_meta(input).as_ref().and_then(|m| m["name"].as_str()).unwrap_or_default()), "other"),
         other if other.starts_with("mcp__") => (other.to_string(), "mcp"),
         other => (other.to_string(), "other"),
     };
@@ -1604,31 +1604,33 @@ fn tool_title(tool: &str, input: &Value) -> (String, &'static str) {
     (title, kind)
 }
 
-/// The workflow a `Workflow` call runs. Claude Code takes `scriptPath` over `script`, and either
-/// over `name`.
-fn workflow_name(input: &Value) -> Option<String> {
+/// The `meta` of the workflow a `Workflow` call runs. Claude Code takes `scriptPath` over `script`,
+/// and either over `name`.
+fn workflow_meta(input: &Value) -> Option<Value> {
     let path = input_str(input, "scriptPath");
     if !path.is_empty() {
         // A relative path is the session's, not wheeld's.
         let path = std::path::Path::new(path);
-        return meta_name(&std::fs::read_to_string(path.is_absolute().then_some(path)?).ok()?);
+        return script_meta(&std::fs::read_to_string(path.is_absolute().then_some(path)?).ok()?);
     }
     match input_str(input, "script") {
-        "" => Some(input_str(input, "name").to_string()).filter(|n| !n.is_empty()),
-        script => meta_name(script),
+        "" => Some(input_str(input, "name")).filter(|n| !n.is_empty()).map(|name| serde_json::json!({"name": name})),
+        script => script_meta(script),
     }
 }
 
-/// The `name` of a workflow script's `meta` object itself, not one nested in it or quoted in it.
-fn meta_name(script: &str) -> Option<String> {
-    let mut rest = script.split_once("export const meta")?.1;
-    let (mut depth, mut key) = (0, "");
-    while let Some(c) = rest.chars().next() {
-        let mut len = c.len_utf8();
-        if rest.starts_with("//") {
-            len = rest.find('\n').unwrap_or(rest.len());
+/// The object literal after `export const meta`, which Claude Code requires to be a plain one.
+fn script_meta(script: &str) -> Option<Value> {
+    let source = script.split_once("export const meta")?.1;
+    let source = &source[source.find('{')?..];
+    let (mut depth, mut at) = (0, 0);
+    let mut json5 = String::new();
+    while let Some(c) = source[at..].chars().next() {
+        let rest = &source[at..];
+        let len = if rest.starts_with("//") {
+            rest.find('\n').unwrap_or(rest.len())
         } else if rest.starts_with("/*") {
-            len = rest.find("*/")? + 2;
+            rest.find("*/")? + 2
         } else if matches!(c, '\'' | '"' | '`') {
             let mut escaped = false;
             let end = rest[1..].find(|q| {
@@ -1636,33 +1638,43 @@ fn meta_name(script: &str) -> Option<String> {
                 escaped = q == '\\' && !escaped;
                 closes
             })?;
-            len = end + 2;
-            if depth == 1 && key == "name:" {
-                return Some(rest[1..=end].to_string()).filter(|n| !n.is_empty());
-            }
-            // A quoted key.
-            key = if depth == 1 && &rest[1..=end] == "name" { "name" } else { "" };
-        } else if c.is_alphabetic() || c == '_' {
-            len = rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len());
-            key = if depth == 1 && &rest[..len] == "name" { "name" } else { "" };
-        } else if c == ':' && key == "name" {
-            key = "name:";
-        } else if !c.is_whitespace() {
-            key = "";
+            end + 2
+        } else {
             match c {
-                '{' | '[' => depth += 1,
-                '}' | ']' => {
+                '{' => depth += 1,
+                '}' => {
                     depth -= 1;
-                    if depth <= 0 {
-                        return None;
+                    if depth == 0 {
+                        json5.push(c);
+                        return json5::from_str(&json5).ok();
                     }
                 }
                 _ => {}
             }
+            c.len_utf8()
+        };
+        // JSON5 has no template literals; meta's can hold no interpolation.
+        if c == '`' {
+            json5.push_str(&Value::from(&rest[1..len - 1]).to_string());
+        } else {
+            json5.push_str(&rest[..len]);
         }
-        rest = &rest[len..];
+        at += len;
     }
     None
+}
+
+/// A workflow's phases, one numbered line each, with what the script says each does.
+fn workflow_phases(meta: &Value) -> String {
+    let phases = meta["phases"].as_array().into_iter().flatten();
+    let lines = phases.filter_map(|p| Some((p["title"].as_str()?, p["detail"].as_str()))).enumerate();
+    lines
+        .map(|(i, (title, detail))| match detail {
+            Some(detail) => format!("{}. {title}: {detail}", i + 1),
+            None => format!("{}. {title}", i + 1),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A tool call's line: `tool_title`, except that a command the agent described is titled by the
@@ -1693,6 +1705,12 @@ fn tool_input_content(tool: &str, input: &Value) -> Vec<ToolContent> {
             .map(|e| diff(&e["old_string"], &e["new_string"]))
             .collect(),
         "Write" => vec![diff(&Value::Null, &input["content"])],
+        "Workflow" => workflow_meta(input)
+            .map(|meta| workflow_phases(&meta))
+            .filter(|text| !text.is_empty())
+            .map(|text| ToolContent::Text { text })
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -2225,7 +2243,9 @@ mod tests {
         let title = |input: serde_json::Value| super::tool_title("Workflow", &input).0;
         let script = "export const meta = {\n  // name: 'comment'\n  description: 'says name: \\'quoted\\'',\n  phases: [{ name: 'nested' }],\n  name: 'wrap-up',\n}\nreturn 1";
         assert_eq!(title(json!({"script": script})), "Workflow wrap-up");
-        assert_eq!(title(json!({"script": "export const meta = {\"name\": `quoted-key`}"})), "Workflow quoted-key");
+        let meta = super::workflow_meta(&json!({"script": "export const meta = {name: 'w', phases: [{title: 'Assess', detail: 'what changed'}, {title: 'Land'}]}"})).unwrap();
+        assert_eq!(super::workflow_phases(&meta), "1. Assess: what changed\n2. Land");
+        assert_eq!(title(json!({"script": "export const meta = {name: `ticked`, description: `two\nlines`}"})), "Workflow ticked");
         assert_eq!(title(json!({"name": "saved"})), "Workflow saved");
         assert_eq!(title(json!({"name": "saved", "script": script})), "Workflow wrap-up");
 
@@ -2880,6 +2900,9 @@ fn workflow_steps(rows: &[Value]) -> Vec<wheel_proto::TaskStep> {
                 phase: r["phaseTitle"].as_str().map(String::from).or_else(|| r["phaseIndex"].as_u64().and_then(phase_title)),
                 state,
                 tokens: r["tokens"].as_u64(),
+                model: r["model"].as_str().map(String::from),
+                started_ms: r["startedAt"].as_u64(),
+                duration_ms: r["durationMs"].as_u64(),
             }
         })
         .collect()

@@ -150,7 +150,7 @@ impl Client {
             "progress_bar_drawn": self.control_bounds(agent, &format!("task-progress:{}", task.id)).is_some(),
             "expanded": state.expanded.contains(&task.id), "output_read_bytes": state.outputs.get(&task.id).map(|(text, _)| text.len()),
             "output_read": state.outputs.get(&task.id).map(|(text, _)| text),
-            "detail": state.expanded.contains(&task.id).then(|| running::detail_lines(task)),
+            "detail": state.expanded.contains(&task.id).then(|| running::detail_lines(task, now)),
             "strip_row_drawn": self.control_bounds(agent, &format!("task-row:{}", task.id)).is_some(),
         })).collect();
         let marks: Vec<Value> = self.transcripts.get(agent).map(|t| t.rows.iter().enumerate().filter_map(|(ix, row)| {
@@ -216,11 +216,11 @@ impl Client {
                 .child(recorded(agent, &format!("task-row:{}", task.id), &self.controls));
             let mut row = div().flex_none().flex().flex_col().child(header);
             if open {
-                let lines = running::detail_lines(task);
+                let lines = running::detail_lines(task, now);
                 let lines_box = div().flex_none().h(px(8. + running::LINE * lines.len() as f32)).px(px(7.)).py(px(4.)).rounded(px(5.)).bg(rgb(crate::racks::SURFACE_CONTROL)).overflow_hidden()
                     .flex().flex_col().text_xs().font_family("Menlo").text_color(rgb(crate::racks::TEXT_PRIMARY))
                     .children(lines.into_iter().map(|l| div().flex_none().h(px(running::LINE)).truncate().child(if l.is_empty() { " ".to_owned() } else { l })));
-                row = row.child(div().flex_none().h(px(running::detail_height(running::detail_lines(task).len()))).pt(px(4.)).px(px(22.)).flex().flex_col().gap(px(4.))
+                row = row.child(div().flex_none().h(px(running::detail_height(running::detail_lines(task, now).len()))).pt(px(4.)).px(px(22.)).flex().flex_col().gap(px(4.))
                     .child(lines_box)
                     .child(div().flex_none().h(px(running::LINE)).truncate().text_xs().text_color(rgb(FAINT)).child(running::facts(task, now))));
             }
@@ -250,7 +250,7 @@ impl Client {
         let now = settings::now_ms();
         let quiet = running::quiet_secs(task, now).is_some();
         let read = state.outputs.get(&task.id);
-        let lines = running::full_lines(task, read);
+        let lines = running::full_lines(task, read, now);
         let button = |label: &'static str, id: String, enabled: bool, run: Box<dyn Fn(&mut Client)>, cx: &mut Context<Self>| {
             let el = div().id(gpui::ElementId::Name(format!("{id}-{agent}").into())).relative().flex_none().px_2().py(px(2.)).rounded_sm().text_xs()
                 .bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(if enabled { crate::racks::TEXT_PRIMARY } else { FAINT }))

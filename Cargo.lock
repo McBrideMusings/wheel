@@ -7912,6 +7912,7 @@ dependencies = [
  "inotify",
  "jiff",
  "json-patch",
+ "json5",
  "libc",
  "mime_guess",
  "moka",

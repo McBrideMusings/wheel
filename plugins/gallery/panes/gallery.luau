@@ -158,7 +158,7 @@ end
 
 -- ============================================================ classes
 
--- The Video row's own bar: a play button, a seek Slider and the time, below a Video with no controls of its own.
+-- The Video row's own bar: a play button, a seek Slider, the time, a mute button and a volume Slider, below a Video with no controls of its own.
 local function video_bar(state, data)
     local function clock(t) return string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)) end
     local v = state.video
@@ -167,6 +167,8 @@ local function video_bar(state, data)
             key = "driven", url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/demo.mp4", height = 180, controls = false,
             playing = ui.computed(function() return v:get().playing end),
             seek = ui.computed(function() return v:get().seek end),
+            volume = ui.computed(function() return v:get().volume end),
+            muted = ui.computed(function() return v:get().muted end),
             playbackAction = { type = "video_playback" },
         }),
         row({
@@ -177,6 +179,11 @@ local function video_bar(state, data)
                 max = ui.computed(function() return math.max(v:get().duration, 0.01) end),
                 modifiers = { { frame = { maxWidth = "infinity" } } } }),
             txt(ui.computed(function() local p = v:get() return clock(p.time) .. " / " .. clock(p.duration) end), nil, { modifiers = { { monospacedDigit = true } } }),
+            put("Button", nil, { key = "mute", variant = "borderless", action = { type = "video_mute" }, modifiers = { { accessibilityLabel = ui.computed(function() return if v:get().muted then "Unmute" else "Mute" end) } },
+                child = put("Icon", nil, { name = ui.computed(function() return if v:get().muted then "speaker.slash" else "speaker.wave.2" end) }) }),
+            put("Slider", nil, { key = "volume", min = 0, max = 1, on_change = { type = "video_volume" },
+                value = ui.computed(function() return v:get().volume end),
+                modifiers = { { frame = { width = 80 } }, { accessibilityLabel = "Volume" } } }),
         }, { align = "center" }),
     }, { align = "stretch", spacing = 6 })
 end
@@ -219,7 +226,7 @@ local function content_class(data, state)
                 put("Image", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/spinner.webp", modifiers = { { resizable = true }, { scaledToFit = true }, { frame = { maxWidth = 48 } } } }) },
             { "Video plays an http(s) url, or a file:// video or audio file AVFoundation plays (MP4, MOV, M4A, MP3) on wheeld's machine, fetched in byte ranges as it plays, with the player's own controls; this one is the gallery's demo.mp4 (3 s), `height` points tall",
                 put("Video", nil, { url = "file://" .. (data.cwd or "") .. "/.wheel/plugins/gallery/demo.mp4", height = 180 }) },
-            { "controls false draws the picture alone; playing plays or pauses it when it differs from what the player last did, and seek moves it to that second when its value changes; playbackAction is raised with time, duration (seconds) and playing when it is ready, about 4 times a second while it plays, and when it starts, stops or jumps. Here the page's own bar sits below it: a play button, a Slider that seeks and the time",
+            { "controls false draws the picture alone; playing plays or pauses it when it differs from what the player last did, and seek moves it to that second when its value changes; playbackAction is raised with time, duration (seconds) and playing when it is ready, about 4 times a second while it plays, and when it starts, stops or jumps. volume (0 to 1) and muted set how loud it plays. Here the page's own bar sits below it: a play button, a Slider that seeks, the time, a mute button and a volume Slider",
                 video_bar(state, data) },
         } },
     })
@@ -1122,7 +1129,7 @@ local function init(previous)
     -- The onGeometryChange row's box: the size the client last reported.
     if not is_state(s.geometry) then s.geometry = ui.state({ width = 0, height = 0 }) end
     -- The Video row's bar: what the page asks of the player (playing, seek) and what it last reported (time, duration).
-    if not is_state(s.video) then s.video = ui.state({ playing = false, seek = 0, time = 0, duration = 0 }) end
+    if not is_state(s.video) then s.video = ui.state({ playing = false, seek = 0, time = 0, duration = 0, volume = 1, muted = false }) end
     if type(s.canvas) ~= "table" then s.canvas = { ox = 0, oy = 0, layout = { box = { x = POINTER_BOX.x, y = POINTER_BOX.y } } } end
     if not is_state(s.canvas_events) then s.canvas_events = ui.state(0) end
     return s
@@ -1162,6 +1169,14 @@ local function update(state, msg)
     elseif msg.type == "video_seek" then
         local v = table.clone(state.video:get())
         v.seek, v.time = msg.value, msg.value
+        state.video:set(v)
+    elseif msg.type == "video_volume" then
+        local v = table.clone(state.video:get())
+        v.volume, v.muted = msg.value, false
+        state.video:set(v)
+    elseif msg.type == "video_mute" then
+        local v = table.clone(state.video:get())
+        v.muted = not v.muted
         state.video:set(v)
     elseif msg.type == "geometry" then
         state.geometry:set({ width = msg.width, height = msg.height })

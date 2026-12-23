@@ -148,8 +148,8 @@ pub enum Embedded {
     /// A video: `url` is an http or https address, or with `media` the path of a file on that
     /// wheeld's machine. `controls` draws the player's own controls over the picture; `playing`
     /// plays or pauses it and `seek` moves it to that second, each when its value changes (None
-    /// leaves it to the person).
-    Video { url: String, media: Option<Daemon>, controls: bool, playing: Option<bool>, seek: Option<f64> },
+    /// leaves it to the person); `gain` is the audio's, 0 to 1.
+    Video { url: String, media: Option<Daemon>, controls: bool, playing: Option<bool>, seek: Option<f64>, gain: f32 },
     /// A Files pane's file in Quick Look: `path` is a file on this Mac (a remote file's cached
     /// copy), and a new `version` shows it again.
     QuickLook { path: String, version: Option<String> },

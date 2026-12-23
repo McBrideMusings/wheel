@@ -171,6 +171,8 @@ impl Client {
                 .children(self.symbol("folder", 14., crate::racks::TEXT_SECONDARY))
                 .child(div().min_w(px(0.)).text_ellipsis().overflow_hidden().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(crate::settings::tilde(&self.picker_dir(pane))))
                 .child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("▾"))
+                .child(div().flex_1())
+                .when_some(self.keymap.chords.get("change-pane-folder").filter(|_| can_pick), |line, chord| line.child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(chord.symbol())))
                 .child(recorded(pane, "picker-dir", &self.controls)),
         );
         div().absolute().left_0().top(px(TITLE)).w(px(width)).h(px(height)).flex().flex_col().items_center().justify_center()

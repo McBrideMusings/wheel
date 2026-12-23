@@ -67,7 +67,12 @@ impl Client {
         let button = if running.is_empty() && message.is_empty() { "Don't Save".to_owned() } else { a.button };
         let save = a.unsaved.iter().map(|(p, _)| p.clone()).collect();
         let rows = a.unsaved.into_iter().chain(running).collect();
-        self.confirmation = Some(Confirmation { title: a.title, message, button, run: a.run, rows, anchor, save });
+        // Past this point the step runs only on the person's yes.
+        let run = match a.run {
+            Pending::MovePane(pane, dir, _) => Pending::MovePane(pane, dir, true),
+            run => run,
+        };
+        self.confirmation = Some(Confirmation { title: a.title, message, button, run, rows, anchor, save });
         self.sync_overlay();
     }
 
@@ -104,7 +109,7 @@ impl Client {
             (x.x + x.w / 2., c.rect.y + c.rect.h + 4.)
         });
         let pane = self.layers().iter().flat_map(|l| &l.leaves).find(|p| &p.leaf.id == first).map(|p| (p.rect.x + p.rect.w / 2., p.rect.y + 34.));
-        let one_pane = matches!(run, Pending::ClosePane(_) | Pending::SetKind(..) | Pending::StartAgent(..));
+        let one_pane = matches!(run, Pending::ClosePane(_) | Pending::SetKind(..) | Pending::StartAgent(..) | Pending::MovePane(..));
         if one_pane && self.space_id.as_deref() == Some(space.as_str()) { pane.or(tab) } else { tab.or(pane) }
     }
 

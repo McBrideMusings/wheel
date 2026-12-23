@@ -4832,7 +4832,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "controls false draws the picture alone; playing plays or pauses it when it differs from what the player last did, and seek moves it to that second when its value changes; playbackAction is raised with time, duration (seconds) and playing when it is ready, about 4 times a second while it plays, and when it starts, stops or jumps. Here the page's own bar sits below it: a play button, a Slider that seeks and the time"
+                                    "text" : "controls false draws the picture alone; playing plays or pauses it when it differs from what the player last did, and seek moves it to that second when its value changes; playbackAction is raised with time, duration (seconds) and playing when it is ready, about 4 times a second while it plays, and when it starts, stops or jumps. volume (0 to 1) and muted set how loud it plays. Here the page's own bar sits below it: a play button, a Slider that seeks, the time, a mute button and a volume Slider"
                                   }
                                 ],
                                 "component" : "Column",
@@ -4862,12 +4862,14 @@
                                         "controls" : false,
                                         "height" : 180,
                                         "key" : "driven",
+                                        "muted" : false,
                                         "playbackAction" : {
                                           "type" : "video_playback"
                                         },
                                         "playing" : false,
                                         "seek" : 0,
-                                        "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/demo.mp4"
+                                        "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/demo.mp4",
+                                        "volume" : 1
                                       },
                                       {
                                         "align" : "center",
@@ -4908,6 +4910,43 @@
                                               }
                                             ],
                                             "text" : "0:00 \/ 0:00"
+                                          },
+                                          {
+                                            "action" : {
+                                              "type" : "video_mute"
+                                            },
+                                            "child" : {
+                                              "component" : "Icon",
+                                              "name" : "speaker.wave.2"
+                                            },
+                                            "component" : "Button",
+                                            "key" : "mute",
+                                            "modifiers" : [
+                                              {
+                                                "accessibilityLabel" : "Mute"
+                                              }
+                                            ],
+                                            "variant" : "borderless"
+                                          },
+                                          {
+                                            "component" : "Slider",
+                                            "key" : "volume",
+                                            "max" : 1,
+                                            "min" : 0,
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "width" : 80
+                                                }
+                                              },
+                                              {
+                                                "accessibilityLabel" : "Volume"
+                                              }
+                                            ],
+                                            "on_change" : {
+                                              "type" : "video_volume"
+                                            },
+                                            "value" : 1
                                           }
                                         ],
                                         "component" : "Row"
@@ -4963,7 +5002,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "controls false draws the picture alone; playing plays or pauses it when it differs from what the player last did, and seek moves it to that second when its value changes; playbackAction is raised with time, duration (seconds) and playing when it is ready, about 4 times a second while it plays, and when it starts, stops or jumps. Here the page's own bar sits below it: a play button, a Slider that seeks and the time"
+                                "text" : "controls false draws the picture alone; playing plays or pauses it when it differs from what the player last did, and seek moves it to that second when its value changes; playbackAction is raised with time, duration (seconds) and playing when it is ready, about 4 times a second while it plays, and when it starts, stops or jumps. volume (0 to 1) and muted set how loud it plays. Here the page's own bar sits below it: a play button, a Slider that seeks, the time, a mute button and a volume Slider"
                               },
                               {
                                 "align" : "stretch",
@@ -4973,12 +5012,14 @@
                                     "controls" : false,
                                     "height" : 180,
                                     "key" : "driven",
+                                    "muted" : false,
                                     "playbackAction" : {
                                       "type" : "video_playback"
                                     },
                                     "playing" : false,
                                     "seek" : 0,
-                                    "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/demo.mp4"
+                                    "url" : "file:\/\/\/Users\/me\/Projects\/wheel\/.wheel\/plugins\/gallery\/demo.mp4",
+                                    "volume" : 1
                                   },
                                   {
                                     "align" : "center",
@@ -5019,6 +5060,43 @@
                                           }
                                         ],
                                         "text" : "0:00 \/ 0:00"
+                                      },
+                                      {
+                                        "action" : {
+                                          "type" : "video_mute"
+                                        },
+                                        "child" : {
+                                          "component" : "Icon",
+                                          "name" : "speaker.wave.2"
+                                        },
+                                        "component" : "Button",
+                                        "key" : "mute",
+                                        "modifiers" : [
+                                          {
+                                            "accessibilityLabel" : "Mute"
+                                          }
+                                        ],
+                                        "variant" : "borderless"
+                                      },
+                                      {
+                                        "component" : "Slider",
+                                        "key" : "volume",
+                                        "max" : 1,
+                                        "min" : 0,
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "width" : 80
+                                            }
+                                          },
+                                          {
+                                            "accessibilityLabel" : "Volume"
+                                          }
+                                        ],
+                                        "on_change" : {
+                                          "type" : "video_volume"
+                                        },
+                                        "value" : 1
                                       }
                                     ],
                                     "component" : "Row"
@@ -13535,6 +13613,674 @@
                                 ],
                                 "component" : "Row",
                                 "justify" : "start"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "Columns holding Lists, in a Column with a frame height: the Row and each List take the height the footer leaves"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "align" : "start",
+                                        "children" : [
+                                          {
+                                            "children" : [
+                                              {
+                                                "children" : [
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 1"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 2"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 3"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 4"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 5"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 6"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 7"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 8"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 9"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 10"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 11"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 12"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 13"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 14"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 15"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 16"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 17"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 18"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 19"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "folders 20"
+                                                  }
+                                                ],
+                                                "component" : "List",
+                                                "spacing" : 2
+                                              }
+                                            ],
+                                            "component" : "Column",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "alignment" : "topLeading",
+                                                  "maxHeight" : "infinity",
+                                                  "width" : 100
+                                                }
+                                              },
+                                              {
+                                                "overlay" : {
+                                                  "stroke" : "separator"
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "children" : [
+                                              {
+                                                "children" : [
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 1"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 2"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 3"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 4"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 5"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 6"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 7"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 8"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 9"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 10"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 11"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 12"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 13"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 14"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 15"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 16"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 17"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 18"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 19"
+                                                  },
+                                                  {
+                                                    "component" : "Text",
+                                                    "text" : "songs 20"
+                                                  }
+                                                ],
+                                                "component" : "List",
+                                                "spacing" : 2
+                                              }
+                                            ],
+                                            "component" : "Column",
+                                            "modifiers" : [
+                                              {
+                                                "frame" : {
+                                                  "alignment" : "topLeading",
+                                                  "maxHeight" : "infinity",
+                                                  "maxWidth" : "infinity"
+                                                }
+                                              },
+                                              {
+                                                "overlay" : {
+                                                  "stroke" : "separator"
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ],
+                                        "component" : "Row",
+                                        "spacing" : 8
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "font" : {
+                                              "size" : 12
+                                            }
+                                          },
+                                          {
+                                            "foregroundStyle" : "secondary"
+                                          }
+                                        ],
+                                        "text" : "footer"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "height" : 140
+                                        }
+                                      }
+                                    ],
+                                    "spacing" : 4
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "Columns holding Lists, in a Column with a frame height: the Row and each List take the height the footer leaves"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "align" : "start",
+                                    "children" : [
+                                      {
+                                        "children" : [
+                                          {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 1"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 2"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 3"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 4"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 5"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 6"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 7"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 8"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 9"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 10"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 11"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 12"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 13"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 14"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 15"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 16"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 17"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 18"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 19"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "folders 20"
+                                              }
+                                            ],
+                                            "component" : "List",
+                                            "spacing" : 2
+                                          }
+                                        ],
+                                        "component" : "Column",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "alignment" : "topLeading",
+                                              "maxHeight" : "infinity",
+                                              "width" : 100
+                                            }
+                                          },
+                                          {
+                                            "overlay" : {
+                                              "stroke" : "separator"
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "children" : [
+                                          {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 1"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 2"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 3"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 4"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 5"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 6"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 7"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 8"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 9"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 10"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 11"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 12"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 13"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 14"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 15"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 16"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 17"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 18"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 19"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "songs 20"
+                                              }
+                                            ],
+                                            "component" : "List",
+                                            "spacing" : 2
+                                          }
+                                        ],
+                                        "component" : "Column",
+                                        "modifiers" : [
+                                          {
+                                            "frame" : {
+                                              "alignment" : "topLeading",
+                                              "maxHeight" : "infinity",
+                                              "maxWidth" : "infinity"
+                                            }
+                                          },
+                                          {
+                                            "overlay" : {
+                                              "stroke" : "separator"
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ],
+                                    "component" : "Row",
+                                    "spacing" : 8
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "footer"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "height" : 140
+                                    }
+                                  }
+                                ],
+                                "spacing" : 4
                               }
                             ],
                             "component" : "Column",
@@ -29320,6 +30066,304 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
+                                    "text" : "a List in each part: both take the split view's height"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "children" : [
+                                          {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "text" : "one"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "two"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "three"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "four"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "five"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "six"
+                                              }
+                                            ],
+                                            "component" : "List"
+                                          },
+                                          {
+                                            "children" : [
+                                              {
+                                                "component" : "Text",
+                                                "text" : "left"
+                                              },
+                                              {
+                                                "component" : "Text",
+                                                "text" : "right"
+                                              }
+                                            ],
+                                            "component" : "List"
+                                          }
+                                        ],
+                                        "component" : "HSplitView"
+                                      }
+                                    ],
+                                    "component" : "Column",
+                                    "modifiers" : [
+                                      {
+                                        "frame" : {
+                                          "height" : 100
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "a List in each part: both take the split view's height"
+                              },
+                              {
+                                "children" : [
+                                  {
+                                    "children" : [
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "text" : "one"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "two"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "three"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "four"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "five"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "six"
+                                          }
+                                        ],
+                                        "component" : "List"
+                                      },
+                                      {
+                                        "children" : [
+                                          {
+                                            "component" : "Text",
+                                            "text" : "left"
+                                          },
+                                          {
+                                            "component" : "Text",
+                                            "text" : "right"
+                                          }
+                                        ],
+                                        "component" : "List"
+                                      }
+                                    ],
+                                    "component" : "HSplitView"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "height" : 100
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
                                     "text" : "vertical"
                                   }
                                 ],
@@ -34145,7 +35189,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "true"
+                                    "text" : "on everywhere; false keeps a view's text from being selected"
                                   }
                                 ],
                                 "component" : "Column",
@@ -34168,13 +35212,23 @@
                                 "align" : "start",
                                 "children" : [
                                   {
-                                    "component" : "Text",
-                                    "modifiers" : [
+                                    "align" : "start",
+                                    "children" : [
                                       {
-                                        "textSelection" : true
+                                        "component" : "Text",
+                                        "text" : "Drag over this text and press ⌘C"
+                                      },
+                                      {
+                                        "component" : "Text",
+                                        "modifiers" : [
+                                          {
+                                            "textSelection" : false
+                                          }
+                                        ],
+                                        "text" : "This text cannot be selected"
                                       }
                                     ],
-                                    "text" : "Select this text"
+                                    "component" : "Column"
                                   }
                                 ],
                                 "component" : "Column",
@@ -34232,16 +35286,26 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "true"
+                                "text" : "on everywhere; false keeps a view's text from being selected"
                               },
                               {
-                                "component" : "Text",
-                                "modifiers" : [
+                                "align" : "start",
+                                "children" : [
                                   {
-                                    "textSelection" : true
+                                    "component" : "Text",
+                                    "text" : "Drag over this text and press ⌘C"
+                                  },
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "textSelection" : false
+                                      }
+                                    ],
+                                    "text" : "This text cannot be selected"
                                   }
                                 ],
-                                "text" : "Select this text"
+                                "component" : "Column"
                               }
                             ],
                             "component" : "Column",
@@ -36939,7 +38003,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told"
+                                    "text" : "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told. A size the view takes because of its own report arrives a frame later"
                                   }
                                 ],
                                 "component" : "Column",
@@ -37057,7 +38121,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told"
+                                "text" : "a table raised with width and height, in points, when the view first lays out and whenever its size changes, as SwiftUI's onGeometryChange(for: CGSize.self); here a box as wide as its cell and 32 tall, showing what it was told. A size the view takes because of its own report arrives a frame later"
                               },
                               {
                                 "children" : [
