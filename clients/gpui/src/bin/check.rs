@@ -8489,6 +8489,11 @@ async fn text_fields(run: Run, native_panes: Vec<(String, String)>, agent_pane: 
         }
         draw_handle(any, Some(output.join(format!("client-field-{name}.png"))), cx)?;
         press_handle(any, &[chord("escape")], cx)?;
+        // Command search clears its text on the first Esc and closes on the second.
+        if name == "CommandSearch" {
+            draw_handle(any, None, cx)?;
+            press_handle(any, &[chord("escape")], cx)?;
+        }
         if name == "SettingValue" || name == "SettingsSearch" || name == "ShortcutFilter" {
             window.update(cx, |c, _, _| { c.settings_edit = None; c.close_settings(); })?;
             draw(window, None, cx)?;
@@ -10088,7 +10093,8 @@ async fn pane_header(run: Run, mut debug: wheel_gpui::debug::Server, bearer: Str
         let (order, more) = (strings(&narrow["panes"][grid_a.as_str()]["header_order"]), strings(&narrow["panes"][grid_a.as_str()]["more_menu"]));
         for id in &wide_order {
             let dropped = !order.contains(id);
-            let offered = more.contains(id);
+            // Both split buttons are items of the menu's Split submenu.
+            let offered = more.contains(id) || (id.starts_with("split-") && more.contains(&"split".to_owned()));
             // A right-click offers it too (`menu`; Split and Close are listed there on their own).
             ensure!(id != "screenshot" || !dropped || strings(&narrow["panes"][grid_a.as_str()]["menu"]).contains(id), "{id} dropped and not in the right-click menu: {}", narrow["panes"][grid_a.as_str()]["menu"]);
             ensure!(!dropped || offered, "{id} dropped from a {} pt header (level {}) and not in its ⋯ menu {more:?}", frame(&narrow, &grid_a)[2], narrow["panes"][grid_a.as_str()]["header_level"]);
