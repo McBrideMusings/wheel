@@ -29,7 +29,7 @@ final class OverviewUITests: XCTestCase {
         app.swipeDown(velocity: .fast)
         XCTAssertTrue(down.waitForExistence(timeout: 5), "the chat is scrolled back")
 
-        app.paneMenu.tap()
+        app.spaceMenu.tap()
         app.buttons["Overview"].firstMatch.tap()
         let overview = app.buttons["overview close"]
         XCTAssertTrue(overview.waitForExistence(timeout: 5), "the header's button opens the overview")
@@ -44,7 +44,7 @@ final class OverviewUITests: XCTestCase {
         XCTAssertTrue(waitGone(overview), "X closes the overview")
         XCTAssertTrue(down.exists, "the chat keeps its scroll position")
 
-        app.paneMenu.tap()
+        app.spaceMenu.tap()
         app.buttons["Overview"].firstMatch.tap()
         XCTAssertTrue(overview.waitForExistence(timeout: 5), "it opens again")
         app.swipeLeft(velocity: .fast)
@@ -58,7 +58,7 @@ final class OverviewUITests: XCTestCase {
         sync("other-space")
 
         // A page that is not a chat holds Overview in its ⋯.
-        app.paneMenu.tap()
+        app.spaceMenu.tap()
         app.buttons["Overview"].firstMatch.tap()
         XCTAssertTrue(overview.waitForExistence(timeout: 5), "a terminal page opens the overview")
 

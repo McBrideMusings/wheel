@@ -209,6 +209,8 @@ public enum Racks {
         /// The header's back button, title pill and right pill.
         public static let headerControl: CGFloat = 44
         public static let headerSide: CGFloat = 14
+        /// Under a page header's controls; they sit right under the status bar.
+        public static let headerFoot: CGFloat = 6
         /// A control inside the right pill: the ring's and the •••'s tap areas.
         public static let headerInner: CGFloat = 38
         public static let headerInnerWidth: CGFloat = 40

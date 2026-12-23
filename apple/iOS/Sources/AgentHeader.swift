@@ -16,18 +16,20 @@ struct AgentHeader: View {
     let stack: PaneStackButton?
     /// Opens voice mode; nil where it is not offered.
     let voice: (() -> Void)?
-    /// Opens Settings; with it the ⋯ also holds the pane's actions. Nil where the chat is embedded in another pane.
+    /// Opens Settings; with it the name opens the pane's menu and the ⋯ is the space's. Nil where the chat is embedded in another pane.
     var settings: (() -> Void)?
     /// Opens the session overview, from the ⋯; nil where the chat is embedded in another pane.
     var overview: (() -> Void)?
 
     var body: some View {
         PageHeader(title: AgentInfo.title(of: agent), subtitle: model.pageSubtitle,
-                   kind: model.kind(ofPane: pane), back: back) {
-            if let stack {
-                StackPill(stack: stack) { more }
+                   kind: model.kind(ofPane: pane), button: nameButton, back: back) {
+            if let stack, let settings, let overview {
+                StackPill(stack: stack) { SpaceMenu(model: model, openOverview: overview, openSettings: settings) }
             } else {
-                more
+                Menu { chatItems } label: { HeaderPillIcon(symbol: "ellipsis") }
+                    .accessibilityLabel("More")
+                    .accessibilityIdentifier("agent more")
                     .padding(.horizontal, Racks.Chat.headerPillLeading)
                     .frame(height: Racks.Chat.headerControl)
                     .racksControl(Capsule())
@@ -35,24 +37,13 @@ struct AgentHeader: View {
         }
     }
 
-    @ViewBuilder private var more: some View {
-        if let settings, let kind = model.kind(ofPane: pane) {
-            PaneMenu(model: model, pane: pane, kind: kind, openSettings: settings) {
-                chatItems
-                Divider()
-            } label: {
-                HeaderPillIcon(symbol: "ellipsis")
-            }
-            .accessibilityIdentifier("agent more")
-        } else {
-            Menu { chatItems } label: { HeaderPillIcon(symbol: "ellipsis") }
-                .accessibilityLabel("More")
-                .accessibilityIdentifier("agent more")
-        }
+    /// The name opens the pane's menu, the chat's own items first. None where the chat is embedded in another pane.
+    private var nameButton: ((PageName) -> AnyView)? {
+        guard settings != nil, let kind = model.kind(ofPane: pane) else { return nil }
+        return { name in AnyView(PaneMenu(model: model, pane: pane, kind: kind) { chatItems } label: { name }) }
     }
 
     @ViewBuilder private var chatItems: some View {
-        if let overview { Button("Overview", systemImage: "square.grid.2x2", action: overview) }
         if let voice { Button("Voice mode", systemImage: "waveform", action: voice).disabled(!model.isConnected) }
         if let mode = chat.config.first(where: { $0.category == "mode" }), case let .select(current, choices) = mode.kind {
             // A picker in a menu is a submenu, which ignores `disabled`, so with no server it gives way to a button that is off.
@@ -60,6 +51,7 @@ struct AgentHeader: View {
                 Picker(mode.name, selection: Binding(get: { current }, set: { model.setConfig(chat, mode, to: $0) })) {
                     ForEach(choices) { Text($0.name).tag($0.value) }
                 }
+                .pickerStyle(.menu)
             } else {
                 Button(mode.name) {}.disabled(true)
             }

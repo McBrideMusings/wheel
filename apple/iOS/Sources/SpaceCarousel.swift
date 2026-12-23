@@ -206,7 +206,9 @@ struct SpaceCarousel: View {
         if isBrowser(pane) {
             let source = model.mirror(pane.id)?.source ?? pane.id
             BrowserPage(model: model, pane: source, top: frame.bleed ? frame.top : 0, pageTyping: keyboardUp) {
-                pageHeader(pane, title: browserTitle(pane.id, source: source), panel: AnyView(BrowserPanel(model: model, pane: source)))
+                pageHeader(pane, title: browserTitle(pane.id, source: source), button: { name in
+                    AnyView(BrowserName(model: model, pane: pane.id, kind: pane.kind, source: source, name: name))
+                })
             }
         } else if case .agent = pane.kind, model.mirror(pane.id) == nil {
             kindView(pane)
@@ -232,16 +234,13 @@ struct SpaceCarousel: View {
         return model.browsers[model.mirror(id)?.source ?? id]
     }
 
-    /// The standard header of `pane`'s page. A kind with more to show gives it as `panel`, which a tap on the name opens.
-    private func pageHeader(_ pane: (id: String, kind: PaneKind), title: String, panel: AnyView? = nil) -> some View {
-        PageHeader(title: title, subtitle: model.pageSubtitle, kind: pane.kind, panel: panel, back: back(from: pane.id)) {
+    /// The standard header of `pane`'s page. The name opens the pane's menu, or what `button` makes of it; the ⋯ is the space's menu.
+    private func pageHeader(_ pane: (id: String, kind: PaneKind), title: String, button: ((PageName) -> AnyView)? = nil) -> some View {
+        PageHeader(title: title, subtitle: model.pageSubtitle, kind: pane.kind, button: button ?? { name in
+            AnyView(PaneMenu(model: model, pane: pane.id, kind: pane.kind) { EmptyView() } label: { name })
+        }, back: back(from: pane.id)) {
             StackPill(stack: stack(shown: pane)) {
-                PaneMenu(model: model, pane: pane.id, kind: pane.kind, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
-                    Button("Overview", systemImage: "square.grid.2x2", action: openOverview)
-                    Divider()
-                } label: {
-                    HeaderPillIcon(symbol: "ellipsis")
-                }
+                SpaceMenu(model: model, openOverview: openOverview) { settingsShown = SettingsOpening(route: nil) }
             }
         }
     }
@@ -581,17 +580,50 @@ struct SpaceCarousel: View {
     }
 }
 
+/// A header's icon, name and second line; a capsule with a chevron when it is the pane's button.
+struct PageName: View {
+    let title: String
+    let subtitle: String
+    let kind: PaneKind?
+    let pressable: Bool
+
+    var body: some View {
+        let row = HStack(spacing: Racks.Space.gapSmall) {
+            if let kind { PaneIcon(kind: kind) }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 4) {
+                    Text(title).racksFont(.headerTitle)
+                    if pressable {
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                            .foregroundStyle(Racks.Tone.textSecondary.color)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .foregroundStyle(Racks.Tone.textPrimary.color)
+                if !subtitle.isEmpty {
+                    Text(subtitle).racksFont(.headerSubtitle).foregroundStyle(Racks.Tone.textSecondary.color)
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Racks.Space.gap)
+        .frame(maxWidth: .infinity, minHeight: Racks.Chat.headerControl, alignment: .leading)
+        .contentShape(Capsule())
+        if pressable { row.racksControl(Capsule()) } else { row }
+    }
+}
+
 /// The one header a page that is not an agent chat draws, laid out as the chat's (HANDOFF.md §4.2): a round back button,
 /// the pane's icon with its name over a second line, both left-aligned plain text, and the pill it is given.
 struct PageHeader<Menu: View>: View {
     let title: String
     let subtitle: String
     var kind: PaneKind?
-    /// What a tap on the name opens, for a pane with more to show than the header holds. A panel closes itself with `dismiss`.
-    var panel: AnyView?
+    /// Makes the name the button holding the pane's controls; nil on a page that shows no pane.
+    var button: ((PageName) -> AnyView)?
     let back: (() -> Void)?
     @ViewBuilder var menu: () -> Menu
-    @State private var panelShown = false
 
     var body: some View {
         HStack(spacing: Racks.Space.gapSmall) {
@@ -604,31 +636,15 @@ struct PageHeader<Menu: View>: View {
             .disabled(back == nil)
             .accessibilityLabel("Back")
             .accessibilityIdentifier("page back")
-            HStack(spacing: Racks.Space.gapSmall) {
-                if let kind { PaneIcon(kind: kind) }
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title).racksFont(.headerTitle).foregroundStyle(Racks.Tone.textPrimary.color)
-                    if !subtitle.isEmpty {
-                        Text(subtitle).racksFont(.headerSubtitle).foregroundStyle(Racks.Tone.textSecondary.color)
-                    }
-                }
-                .lineLimit(1)
-                Spacer(minLength: 0)
+            Group {
+                let name = PageName(title: title, subtitle: subtitle, kind: kind, pressable: button != nil)
+                if let button { button(name) } else { name.accessibilityElement(children: .combine) }
             }
-            .frame(maxWidth: .infinity, minHeight: Racks.Chat.headerControl, alignment: .leading)
-            .padding(.leading, Racks.Space.gapSmall)
-            .accessibilityElement(children: .combine)
             .accessibilityIdentifier("page title")
-            .contentShape(Rectangle())
-            .onTapGesture { if panel != nil { panelShown = true } }
-            .accessibilityAddTraits(panel == nil ? [] : .isButton)
-            .popover(isPresented: $panelShown) {
-                panel.presentationCompactAdaptation(.popover).presentationBackground(Racks.Tone.bgPane.color)
-            }
             menu()
         }
         .padding(.horizontal, Racks.Chat.headerSide)
-        .padding(.vertical, Racks.Space.gap)
+        .padding(.bottom, Racks.Chat.headerFoot)
         .overlay(alignment: .bottom) { Racks.Tone.lineSeparator.color.frame(height: Racks.Chat.hairline) }
     }
 
@@ -645,7 +661,7 @@ struct PageMore: View {
 
 extension PageHeader where Menu == EmptyView {
     init(title: String, subtitle: String, back: @escaping () -> Void) {
-        self.init(title: title, subtitle: subtitle, kind: nil, panel: nil, back: back) { EmptyView() }
+        self.init(title: title, subtitle: subtitle, kind: nil, button: nil, back: back) { EmptyView() }
     }
 }
 

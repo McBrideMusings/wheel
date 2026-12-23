@@ -419,13 +419,41 @@ struct BrowserPage<Header: View>: View {
 struct BrowserPanel: View {
     let model: PhoneModel
     let pane: String
+    /// The pane's own items under the browser's, where the panel is the pane's menu.
+    var items: (pane: String, kind: PaneKind, ask: PaneAsk)?
     @Environment(\.dismiss) private var dismiss
+    @State private var pending: (() -> Void)?
+    @State private var height: CGFloat = 0
     @FocusState private var typing: Bool
 
     /// Bookmarks past this many scroll.
     private static let shownRows = 6
 
     var body: some View {
+        // One scroll view as tall as its content where that fits: a second copy of the content would drop the
+        // address field's keyboard when the keyboard shrinks the popover.
+        ScrollView { content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 } }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: Racks.Browser.panel)
+        .frame(idealHeight: height, maxHeight: height)
+        .foregroundStyle(Racks.Tone.textPrimary.color)
+        .environment(\.colorScheme, .dark)
+        .onAppear {
+            model.listBookmarks(forPane: pane)
+            items?.ask.afterClosing = { show in
+                pending = show
+                dismiss()
+            }
+        }
+        .onChange(of: typing) { _, now in model.browsers[pane]?.typing = now }
+        .onDisappear {
+            model.browsers[pane]?.typing = false
+            items?.ask.afterClosing = nil
+            pending?()
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let browser = model.browsers[pane] {
                 address(browser)
@@ -467,14 +495,13 @@ struct BrowserPanel: View {
                     .frame(height: CGFloat(min(marks.count, Self.shownRows)) * Racks.Space.hitTarget)
                 }
             }
+            if let items {
+                PaneItems(model: model, pane: items.pane, kind: items.kind, ask: items.ask)
+                    .buttonStyle(PanelRow())
+                    .labelStyle(PanelLabel())
+            }
         }
         .padding(.vertical, Racks.Browser.gap)
-        .frame(width: Racks.Browser.panel)
-        .foregroundStyle(Racks.Tone.textPrimary.color)
-        .environment(\.colorScheme, .dark)
-        .onAppear { model.listBookmarks(forPane: pane) }
-        .onChange(of: typing) { _, now in model.browsers[pane]?.typing = now }
-        .onDisappear { model.browsers[pane]?.typing = false }
     }
 
     private func address(_ browser: PhoneBrowser) -> some View {
@@ -527,6 +554,53 @@ struct BrowserPanel: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(id)
+    }
+}
+
+/// A browser pane's name in its header: a tap opens the panel.
+struct BrowserName: View {
+    let model: PhoneModel
+    let pane: String
+    let kind: PaneKind
+    /// The pane whose browser is drawn: a mirror's source.
+    let source: String
+    let name: PageName
+    @State private var panelShown = false
+    @State private var ask = PaneAsk()
+
+    var body: some View {
+        Button { panelShown = true } label: { name }
+            .buttonStyle(.plain)
+            .popover(isPresented: $panelShown) {
+                BrowserPanel(model: model, pane: source, items: (pane, kind, ask))
+                    .presentationCompactAdaptation(.popover).presentationBackground(Racks.Tone.bgPane.color)
+            }
+            .modifier(PaneDialogs(model: model, pane: pane, kind: kind, ask: ask))
+    }
+}
+
+/// An icon and title spaced as the panel's other rows are.
+private struct PanelLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: Racks.Browser.side) {
+            configuration.icon.frame(width: Racks.Browser.icon + 4)
+            configuration.title.lineLimit(1)
+        }
+    }
+}
+
+/// A pane item drawn as one of the panel's rows.
+private struct PanelRow: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: Racks.Browser.address))
+            .foregroundStyle(configuration.role == .destructive ? Color.red : Racks.Tone.textPrimary.color)
+            .frame(maxWidth: .infinity, minHeight: Racks.Space.hitTarget, alignment: .leading)
+            .padding(.horizontal, Racks.Browser.side)
+            .contentShape(Rectangle())
+            .opacity(!isEnabled ? 0.3 : configuration.isPressed ? 0.6 : 1)
     }
 }
 
