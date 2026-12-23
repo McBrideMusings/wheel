@@ -119,7 +119,17 @@ struct LinkTargets: View {
             return UIMenu(children: [item(.attach), copies])
         }
         let first = UIMenu(options: .displayInline, children: [item(.attach), item(.copyLink)])
-        return UIMenu(children: [first, item(.openInBrowser)])
+        let browser = item(.openInBrowser)
+        if URL(string: address).flatMap({ external($0) }) == nil {
+            browser.attributes = .disabled
+            browser.subtitle = "Only Wheel can reach this machine"
+        }
+        return UIMenu(children: [first, browser])
+    }
+
+    private func external(_ url: URL) -> URL? {
+        guard let links else { return url }
+        return links.externalPage(url)
     }
 
     private func run(_ item: LinkMenuItem, _ address: String, _ folder: String) {
@@ -127,7 +137,7 @@ struct LinkTargets: View {
         switch item {
         case .attach: chat.attachAsContext(address)
         case .openInBrowser:
-            if let url = URL(string: address) { UIApplication.shared.open(url) }
+            if let url = URL(string: address), let target = external(url) { UIApplication.shared.open(target) }
         default: copyToPasteboard(item.text(address, folder: folder))
         }
     }

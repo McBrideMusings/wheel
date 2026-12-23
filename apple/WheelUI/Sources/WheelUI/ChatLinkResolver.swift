@@ -33,6 +33,8 @@ public final class ChatLinkResolver {
     @ObservationIgnored public var request: (_ make: (UInt64) -> ClientMsg) -> UInt64? = { _ in nil }
     /// Whether the connected wheeld handles the op named.
     @ObservationIgnored public var offers: (String) -> Bool = { _ in false }
+    /// The address the phone's own browser opens a page at; nil when nothing outside Wheel reaches it.
+    @ObservationIgnored public var externalPage: (URL) -> URL? = { $0 }
     /// Do what a click on a link asks, for the chat of `agent`.
     @ObservationIgnored public var perform: (_ action: Action, _ agent: String) -> Void = { _, _ in }
 
