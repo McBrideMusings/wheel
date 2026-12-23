@@ -194,6 +194,8 @@ private struct CodeBlockView: View {
     /// decoder (iOS); nil until it answers, or when it cannot.
     @State private var svgDrawn: (drawing: DiagramDrawing, image: PlatformImage?)?
     @State private var copied = false
+    /// A drawn diagram showing its fence's text in the picture's place.
+    @State private var showsSource = false
     @State private var labelWidth: CGFloat = 0
     @State private var heights: [Int: CGFloat] = [:]
 
@@ -284,6 +286,8 @@ private struct CodeBlockView: View {
     /// when the fence could not be drawn.
     private var drawn: String {
         if diff != nil { return "diff" }
+        if showsSource, mermaidImage != nil { return "mermaid-source" }
+        if showsSource, svgImage != nil { return "svg-source" }
         if mermaidImage != nil { return "mermaid" }
         if mermaidError != nil { return "mermaid-source" }
         if let chart { return (try? chart.get()) == nil ? "chart-source" : "chart" }
@@ -303,6 +307,20 @@ private struct CodeBlockView: View {
                     .font(look.meta)
                     .foregroundStyle(theme.dim)
                 Spacer()
+                if mermaidImage != nil || svgImage != nil {
+                    let title = showsSource ? "Show the diagram" : "Show the source"
+                    Button {
+                        showsSource.toggle()
+                    } label: {
+                        Image(systemName: showsSource ? "photo" : "chevron.left.forwardslash.chevron.right")
+                            .font(look.meta)
+                            .frame(minWidth: 16)
+                    }
+                    .buttonStyle(.chat("code-source", title))
+                    .foregroundStyle(theme.dim)
+                    .accessibilityLabel(title)
+                    .help(title)
+                }
                 Button {
                     press(code)
                 } label: {
@@ -319,9 +337,9 @@ private struct CodeBlockView: View {
             .padding(.top, 6)
             .padding(.bottom, 2)
             // A diagram scales down to the block's width, so it sits outside the code's horizontal scroller.
-            if let mermaidImage {
+            if !showsSource, let mermaidImage {
                 picture(mermaidImage, tallest: 420, kind: "mermaid")
-            } else if let svgImage {
+            } else if !showsSource, let svgImage {
                 picture(svgImage, tallest: 320, kind: "svg")
             } else {
                 Overflow {
@@ -398,6 +416,7 @@ private struct CodeBlockView: View {
         .onAppear { register(code) }
         .onChange(of: code) { register(code) }
         .onChange(of: settled) { register(code) }
+        .onChange(of: showsSource) { register(code) }
         .task(id: mermaidSource.map { "\(scheme == .dark) \(displayScale)\u{0}\($0)" }) {
             guard let source = mermaidSource else { return mermaid = nil }
             let drawing = await links?.diagram(source, palette: look.codeTheme.diagramPalette(dark: scheme == .dark), scale: displayScale)
@@ -465,7 +484,9 @@ private struct CodeBlockView: View {
         if SVGFence.handles(language), settled, let read, svgSanitize(source: read) == nil {
             UILog.info("svg in \(agent): shown as source, it did not sanitize")
         }
-        if let mermaidImage {
+        if showsSource {
+            UILog.info("code block in \(agent): shows its source")
+        } else if let mermaidImage {
             UILog.info("mermaid in \(agent): drawn \(Int(mermaidImage.width))x\(Int(mermaidImage.height))")
         } else if let mermaidError {
             UILog.info("mermaid in \(agent) could not draw: \(mermaidError)")
