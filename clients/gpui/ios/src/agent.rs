@@ -428,7 +428,7 @@ impl Phone {
                 return div();
             }
             let (phase, words, since) = running::live_line(t, false);
-            return live_status(phase, &words, since, running::turn_started(t), drawn_arc(phase.tint()).into_any_element(), div().into_any_element());
+            return live_status(phase, &words, since, running::turn_started(t), drawn_arc(phase.tint()).into_any_element(), div().into_any_element(), None);
         };
         let plan = chat.lines.draws.get(ix).cloned().unwrap_or_else(|| vec![Draw::Row]);
         if plan.is_empty() {

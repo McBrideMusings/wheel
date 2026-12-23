@@ -1236,7 +1236,7 @@ impl Client {
         out["card_views"] = self.card_views_json();
         out["fields"] = self.fields_json();
         out["agent_list"] = crate::directory::agents().iter().map(|a| json!({"server": a.server, "server_name": a.server_name, "pane": a.row.pane, "space": a.row.space, "label": a.row.label(), "status": a.row.status.as_ref().map(wheel_gpui_core::status::rank), "needs_you": a.row.needs_you()})).collect::<Vec<_>>().into();
-        out["chat_images"] = self.images.json();
+        out["chat_images"] = self.images.json(|agent| self.chat_type(agent).image_max_height);
         out["chat_diagrams"] = self.diagrams.json();
         out["chat_charts"] = self.charts.json();
         // The plugin panes each folder's empty panes offer, as `<plugin>/<pane>` (the buttons' own list), and each plugin pane's header error.
@@ -1250,6 +1250,7 @@ impl Client {
         out["frames"] = json!(self.frames);
         // The turning arcs the window's layers show, and those the last snapshot drew, `[x, y, w, h]` in device pixels.
         out["spinners"] = json!({"layers": gpui_macos::shown_spinners(), "snapshot": gpui_macos::imaged_spinners()});
+        out["shimmers"] = json!({"layers": gpui_macos::shown_shimmers(), "snapshot": gpui_macos::imaged_shimmers()});
         out["header_layout"] = self.header_layout.borrow().choices_json();
         out["builtins"] = self.builtins_json();
         out["grid_motion"] = self.motion_json();

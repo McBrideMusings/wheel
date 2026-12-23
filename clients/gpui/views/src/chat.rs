@@ -16,7 +16,7 @@ use wheel_chat::{
 };
 use wheel_gpui_core::{
     transcript::ChatType,
-    chat_links::{Held, Target},
+    chat_links::{Held, Target, in_dir},
     markdown::{self, Block, Mark, Run, Text},
     racks,
 };
@@ -25,7 +25,7 @@ use wheel_chat::metrics::{block_gap, line_spacing};
 use wheel_plugin_view::{
     Scoped,
     symbols::{Raster, Symbols, symbol},
-    images::{ImageState, Load, file_of, fitted, source},
+    images::{ImageState, Load, file_of, fitted, is_web, source},
 };
 
 /// Code blocks' highlight runs, by (language, code).
@@ -595,20 +595,43 @@ fn diff_el(language: Option<&str>, code: &str, lines: &[DiffFenceLine], texts: &
     code_frame(language.unwrap_or_default(), code.to_owned(), id, body, texts)
 }
 
+/// What starts the address of a web image's placeholder; a press on it loads the image.
+pub const LOAD_IMAGE: &str = "wheel-load-image:";
+
 /// The element a reply's image draws: the picture, a press on it opening the file through the
-/// client, or a line saying why there is none. A web image is its alt text linked to its page.
+/// client, or a line saying why there is none. A web image is a line to click before anything is
+/// fetched; with `chat.images.inline` off every image is a link.
 pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
-    let Some(path) = file_of(src) else {
-        let text = if alt.is_empty() { src.to_owned() } else { alt.to_owned() };
-        let runs = vec![Run { range: 0..text.len(), mark: Mark { link: Some(src.to_owned()), ..Mark::default() } }];
-        return div().child(texts.styled("reply", &text, &runs, racks::TEXT_PRIMARY, None, false));
+    let file = file_of(src);
+    if !texts.look.images_inline {
+        let text = if alt.is_empty() { file.clone().unwrap_or_else(|| src.to_owned()) } else { alt.to_owned() };
+        let address = match file {
+            // A file address names an absolute path, so a relative one is joined here.
+            Some(path) => Target::File { path: in_dir(Some(&texts.dir), path), line: None }.address(),
+            None => src.to_owned(),
+        };
+        return link_line(text, address, texts);
+    }
+    let load = match file {
+        Some(path) => texts.images.shown(&texts.agent, texts.row, &texts.dir, &path),
+        // A file preview and an earlier conversation take no clicks on their text.
+        None if is_web(src) && !texts.agent.starts_with("files:") && !texts.agent.contains('~') => match texts.images.web(&texts.agent, texts.row, &texts.dir, src) {
+            Some(load) => load,
+            None => {
+                let host = src.split('/').nth(2).unwrap_or(src);
+                let text = if alt.is_empty() { format!("Load image from {host}") } else { format!("Load image {alt} from {host}") };
+                return link_line(text, format!("{LOAD_IMAGE}{src}"), texts);
+            }
+        },
+        None => return link_line(if alt.is_empty() { src.to_owned() } else { alt.to_owned() }, src.to_owned(), texts),
     };
-    match texts.images.shown(&texts.agent, texts.row, &texts.dir, &path) {
+    match load {
         Load::Loaded { path: full, image, width, height, .. } => {
-            let (w, h) = fitted(width, height);
+            let (w, h) = fitted(width, height, texts.look.image_max_height);
             // GPUI plays an animated picture only when it has an id; naming the picture keeps its frame number from outliving it.
             let playing = gpui::ElementId::Name(format!("picture-{}", image.id).into());
-            let (agent, address, open) = (texts.agent.clone(), Target::File { path: full, line: None }.address(), texts.open_link.clone());
+            let address = if is_web(src) { src.to_owned() } else { Target::File { path: full, line: None }.address() };
+            let (agent, open) = (texts.agent.clone(), texts.open_link.clone());
             div().child(
                 div()
                     .id(gpui::ElementId::Name(format!("chat-image-{}-{}-{src}", texts.agent, texts.row).into()))
@@ -627,6 +650,11 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
     }
 }
 
+
+fn link_line(text: String, address: String, texts: &mut Texts) -> gpui::Div {
+    let runs = vec![Run { range: 0..text.len(), mark: Mark { link: Some(address), ..Mark::default() } }];
+    div().child(texts.styled("reply", &text, &runs, racks::TEXT_PRIMARY, None, false))
+}
 
 #[cfg(test)]
 mod tests {

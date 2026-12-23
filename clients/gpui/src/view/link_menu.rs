@@ -103,6 +103,8 @@ impl Client {
     /// Open the link menu for `address` in `agent`'s chat at the press. False, and nothing opens,
     /// when the address is neither a file nor a page.
     pub fn open_link_menu(&mut self, agent: &str, address: &str, x: f32, y: f32) -> bool {
+        // A web image's placeholder has its picture's menu.
+        let address = address.strip_prefix(wheel_views::chat::LOAD_IMAGE).unwrap_or(address);
         let dir = self.agent_place(agent).map(|p| p.2).unwrap_or_default();
         let linked = match Target::from_address(address) {
             Some(Target::Web(url)) => Linked::Web(url),

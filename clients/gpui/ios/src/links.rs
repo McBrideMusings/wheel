@@ -175,6 +175,8 @@ impl Phone {
     /// Do what a tap on `address` does from `place`: a phone has no keys held, so `links.open`
     /// alone says where a page goes.
     pub(crate) fn open_link(&mut self, place: &Place, address: &str, cx: &mut Context<Self>) {
+        // This build fetches no web images: the placeholder opens the picture's page.
+        let address = address.strip_prefix(wheel_views::chat::LOAD_IMAGE).unwrap_or(address);
         let Some(target) = Target::from_address(address) else {
             log::info!("wheel-ios: link {address} is no link");
             return;

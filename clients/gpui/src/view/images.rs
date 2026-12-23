@@ -1,7 +1,8 @@
 //! A reply's inline images, the port of WheelUI's `ChatImageLoader`: a Markdown image of a file
 //! is fetched from wheeld (`GET /file`, read against the agent's directory, so the file is the one
-//! on the daemon's machine) and drawn at its own size up to 220 points tall; a click opens the file
-//! beside the chat as a click on a link to it does. A web image stays a link to its page. `/state`
+//! on the daemon's machine) and drawn at its own size up to `chat.images.max_height`; a click opens the file
+//! beside the chat as a click on a link to it does. A web image is fetched by this app, only after a
+//! click on its placeholder. `/state`
 //! lists every image a reply drew under `chat_images`, by agent.
 use super::*;
 
@@ -10,6 +11,34 @@ pub use wheel_plugin_view::images::*;
 impl Client {
     /// Fetch from wheeld the images the last frame found.
     pub(super) fn ask_images(&mut self, cx: &mut Context<Self>) {
+        // A web image comes from its own host, so wheeld's link does not matter; one already
+        // answered is not fetched again.
+        let web: Vec<(String, String)> = {
+            let mut asks = self.images.asks.borrow_mut();
+            let (web, files) = std::mem::take(&mut *asks).into_iter().partition(|key| is_web(&key.1));
+            *asks = files;
+            web
+        };
+        for key in web {
+            if !matches!(self.images.loads.borrow().get(&key), Some(Load::Waiting)) {
+                continue;
+            }
+            self.images.fetching.insert(key.clone());
+            let connection = self.images.connection;
+            let url = key.1.clone();
+            let (done, answer) = futures::channel::oneshot::channel();
+            std::thread::spawn(move || done.send(fetch_web(&url)));
+            cx.spawn(async move |this, cx| {
+                let Ok(answer) = answer.await else { return };
+                let _ = this.update(cx, |this, cx| {
+                    if this.images.connection == connection {
+                        this.on_image(key, answer, cx);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         if self.link != Link::Up {
             // Asked again once the link is up.
             let asks: Vec<(String, String)> = self.images.asks.borrow_mut().drain(..).collect();
@@ -88,6 +117,20 @@ impl Client {
         // A plugin page drawing the file lays out again.
         self.plugins.mark_all();
     }
+}
+
+/// The largest web image fetched, in bytes.
+const WEB_LIMIT: u64 = 20 * 1024 * 1024;
+
+/// The web image at `url`, as wheeld would answer for a file.
+fn fetch_web(url: &str) -> Result<wheel_proto::fetch::Reply, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(30))).build().into();
+    let response = agent.get(url).call().map_err(|e| e.to_string())?;
+    let named = response.body().mime_type().map(str::to_owned);
+    let body = response.into_body().with_config().limit(WEB_LIMIT).read_to_vec().map_err(|e| e.to_string())?;
+    // Hosts name pictures wrongly (`binary/octet-stream`, `image/jpg`), so the bytes say what they are.
+    let mime = image::guess_format(&body).ok().map(|f| f.to_mime_type().to_owned()).or(named);
+    Ok(wheel_proto::fetch::Reply { status: 200, path: None, mime, etag: None, total: None, body })
 }
 
 /// One part of a sent message: words, or an attached picture's path.
