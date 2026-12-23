@@ -71,7 +71,7 @@ struct PaneItems: View {
             }
             // A submenu ignores `disabled`, so with no server it gives way to a button that is off.
             if model.isConnected {
-                Menu("Change kind", systemImage: "arrow.triangle.2.circlepath") {
+                Menu {
                     Button { changeKind { model.setKind(pane, .empty) } } label: { PaneTile(.empty).label("Empty") }
                     Button { changeKind { model.setKind(pane, .terminal) } } label: { PaneTile.terminal.label("Terminal") }
                     ForEach(AgentInfo.pickable(model.agents), id: \.name) { agent in
@@ -82,6 +82,17 @@ struct PaneItems: View {
                         }
                     }
                     Button { ask.run { ask.askingForAddress = true } } label: { PaneTile.browser.label("Browser…") }
+                } label: {
+                    // A menu draws a submenu's arrow itself; the browser's panel holds these as plain rows.
+                    if ask.afterClosing == nil {
+                        Label("Change kind", systemImage: "arrow.triangle.2.circlepath")
+                    } else {
+                        HStack {
+                            Label("Change kind", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(Racks.Tone.textTertiary.color)
+                        }
+                    }
                 }
             } else {
                 Button("Change kind", systemImage: "arrow.triangle.2.circlepath") {}
@@ -161,16 +172,17 @@ struct SpaceMenu: View {
     let model: PhoneModel
     let openOverview: () -> Void
     let openSettings: () -> Void
-    @State private var renaming: (space: String, name: String)?
-    @State private var closing: (space: String, question: String)?
+    @State private var renaming: SpaceRename?
+    @State private var closing: SpaceClose?
 
     var body: some View {
         Menu {
             Section(model.pageSubtitle) {
                 Button("Overview", systemImage: "square.grid.2x2", action: openOverview)
                 if let space = model.activeSpace {
-                    SpaceItems(model: model, space: space, rename: { renaming = (space.id, space.name) },
-                               confirmClose: { closing = (space.id, $0) })
+                    SpaceItems(model: model, space: space,
+                               rename: { renaming = SpaceRename(server: model, space: space.id, name: space.name) },
+                               confirmClose: { closing = SpaceClose(server: model, space: space.id, question: $0) })
                         .disabled(!model.isConnected)
                 }
             }
@@ -180,16 +192,40 @@ struct SpaceMenu: View {
             HeaderPillIcon(symbol: "ellipsis")
         }
         .accessibilityLabel("Space menu")
-        .alert("Rename space", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: Binding(get: { renaming?.name ?? "" }, set: { renaming?.name = $0 }))
-                .accessibilityIdentifier("rename field")
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") { if let renaming { model.renameSpace(renaming.space, to: renaming.name) } }
-        }
-        .alert(closing?.question ?? "", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
-            Button("Close space", role: .destructive) { if let closing { model.closeSpace(closing.space) } }
-            Button("Cancel", role: .cancel) {}
-        }
+        .modifier(SpaceDialogs(renaming: $renaming, closing: $closing))
+    }
+}
+
+struct SpaceRename {
+    let server: PhoneModel
+    let space: String
+    var name: String
+}
+
+struct SpaceClose {
+    let server: PhoneModel
+    let space: String
+    let question: String
+}
+
+/// What a space's actions ask: its new name, and a close while agents in it work.
+struct SpaceDialogs: ViewModifier {
+    @Binding var renaming: SpaceRename?
+    @Binding var closing: SpaceClose?
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Rename space", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Name", text: Binding(get: { renaming?.name ?? "" }, set: { renaming?.name = $0 }))
+                    .accessibilityIdentifier("rename field")
+                Button("Cancel", role: .cancel) {}
+                Button("Rename") { if let renaming { renaming.server.renameSpace(renaming.space, to: renaming.name) } }
+            }
+            // An alert, not a confirmation dialog: iOS 26 draws a dialog with no anchor as a card with no Cancel.
+            .alert(closing?.question ?? "", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
+                Button("Close space", role: .destructive) { if let closing { closing.server.closeSpace(closing.space) } }
+                Button("Cancel", role: .cancel) {}
+            }
     }
 }
 

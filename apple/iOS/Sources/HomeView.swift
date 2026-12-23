@@ -28,8 +28,8 @@ struct HomeView: View {
     @State private var forgetting: PhoneModel?
     @State private var newSessionOn: PhoneModel?
     @State private var newSessionName = ""
-    @State private var renaming: (server: PhoneModel, space: String, name: String)?
-    @State private var closing: (server: PhoneModel, space: String, question: String)?
+    @State private var renaming: SpaceRename?
+    @State private var closing: SpaceClose?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -114,17 +114,7 @@ struct HomeView: View {
                 }
             }
         }
-        .alert("Rename space", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: Binding(get: { renaming?.name ?? "" }, set: { renaming?.name = $0 }))
-                .accessibilityIdentifier("rename field")
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") { if let renaming { renaming.server.renameSpace(renaming.space, to: renaming.name) } }
-        }
-        // An alert, not a confirmation dialog: iOS 26 draws a dialog with no anchor as a card with no Cancel.
-        .alert(closing?.question ?? "", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
-            Button("Close space", role: .destructive) { if let closing { closing.server.closeSpace(closing.space) } }
-            Button("Cancel", role: .cancel) {}
-        }
+        .modifier(SpaceDialogs(renaming: $renaming, closing: $closing))
         // Home runs space and session ops on any server; a refusal lands on that server's model.
         .alert("Could not change the space", isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused?.spaceError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -365,8 +355,8 @@ struct HomeView: View {
     }
 
     private func spaceActions(_ space: SpaceInfo, of server: PhoneModel) -> some View {
-        SpaceItems(model: server, space: space, rename: { renaming = (server, space.id, space.name) },
-                   confirmClose: { closing = (server, space.id, $0) })
+        SpaceItems(model: server, space: space, rename: { renaming = SpaceRename(server: server, space: space.id, name: space.name) },
+                   confirmClose: { closing = SpaceClose(server: server, space: space.id, question: $0) })
     }
 
     // MARK: Bottom bar
