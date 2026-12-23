@@ -1624,9 +1624,10 @@ fn script_meta(script: &str) -> Option<Value> {
     let source = script.split_once("export const meta")?.1;
     let source = &source[source.find('{')?..];
     let (mut depth, mut at) = (0, 0);
+    let mut json5 = String::new();
     while let Some(c) = source[at..].chars().next() {
         let rest = &source[at..];
-        at += if rest.starts_with("//") {
+        let len = if rest.starts_with("//") {
             rest.find('\n').unwrap_or(rest.len())
         } else if rest.starts_with("/*") {
             rest.find("*/")? + 2
@@ -1644,13 +1645,21 @@ fn script_meta(script: &str) -> Option<Value> {
                 '}' => {
                     depth -= 1;
                     if depth == 0 {
-                        return json5::from_str(&source[..=at]).ok();
+                        json5.push(c);
+                        return json5::from_str(&json5).ok();
                     }
                 }
                 _ => {}
             }
             c.len_utf8()
         };
+        // JSON5 has no template literals; meta's can hold no interpolation.
+        if c == '`' {
+            json5.push_str(&Value::from(&rest[1..len - 1]).to_string());
+        } else {
+            json5.push_str(&rest[..len]);
+        }
+        at += len;
     }
     None
 }
@@ -2236,6 +2245,7 @@ mod tests {
         assert_eq!(title(json!({"script": script})), "Workflow wrap-up");
         let meta = super::workflow_meta(&json!({"script": "export const meta = {name: 'w', phases: [{title: 'Assess', detail: 'what changed'}, {title: 'Land'}]}"})).unwrap();
         assert_eq!(super::workflow_phases(&meta), "1. Assess: what changed\n2. Land");
+        assert_eq!(title(json!({"script": "export const meta = {name: `ticked`, description: `two\nlines`}"})), "Workflow ticked");
         assert_eq!(title(json!({"name": "saved"})), "Workflow saved");
         assert_eq!(title(json!({"name": "saved", "script": script})), "Workflow wrap-up");
 
