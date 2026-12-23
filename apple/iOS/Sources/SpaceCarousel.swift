@@ -3,8 +3,8 @@ import WebKit
 import WheelKit
 import WheelUI
 
-/// A space's panes as swipeable pages, opened from home. Each page but a browser draws one header of its own (back to home,
-/// its name over the space, ⋯); a browser page keeps those in its toolbar's ⋯. Nothing sits above either.
+/// A space's panes as swipeable pages, opened from home. Each page draws one header of its own (back to home,
+/// the pane's name over the space, ⋯). Nothing sits above it.
 struct SpaceCarousel: View {
     let model: PhoneModel
     let servers: ServerList
@@ -320,7 +320,7 @@ struct SpaceCarousel: View {
         } else if case .empty = pane.kind {
             PanePickerView(model: model, pane: pane.id, shown: page && keysPane == pane.id).id(pane.id)
         } else if case .browser = pane.kind {
-            // Only the pin sheet draws a browser through here, and its header holds the pane's menu and panel.
+            // Only the pin sheet draws a browser through here, and its header's globe button opens the browser's panel.
             // A mirror draws its source's browser: wheeld knows only the source as a browser pane.
             let source = model.mirror(pane.id)?.source ?? pane.id
             BrowserPage(model: model, pane: source, top: 0, pageTyping: false) { EmptyView() }

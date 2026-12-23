@@ -181,7 +181,7 @@ public enum Racks {
         public static let hitTarget: CGFloat = 44
     }
 
-    /// The phone's browser toolbar, floating over the page.
+    /// The phone's browser panel and the label its page header tucks into.
     public enum Browser {
         /// The width of the panel a tap on the pane's name opens.
         public static let panel: CGFloat = 300

@@ -27,7 +27,7 @@ final class PushMenuUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Turn Notifications Off"].waitForExistence(timeout: 5), "the pane pushes again")
     }
 
-    /// Open the ⋯, shoot the open menu, then tap `title`.
+    /// Open the pane's menu, shoot it, then tap `title`.
     private func choose(_ title: String, shot name: String) {
         app.paneMenu.tap()
         let item = app.buttons[title]

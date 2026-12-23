@@ -40,7 +40,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
     /// Whether the web view has a page behind and ahead of this one.
     private(set) var canGoBack = false
     private(set) var canGoForward = false
-    /// Whether the toolbar is tucked into the small address label.
+    /// Whether the header is tucked into the small address label.
     private(set) var collapsed = false
     /// What the app's bars cover of the web view, as last drawn; a check reads it.
     @ObservationIgnored var covered: UIEdgeInsets = .zero

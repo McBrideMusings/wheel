@@ -26,7 +26,7 @@ final class PanesListUITests: XCTestCase {
         allowNotifications()
         app.openSpace()
 
-        // Case 1: the list is closed; the page's title pill opens it.
+        // Case 1: the list is closed; the header's panes button opens it.
         let panes = app.panesOpener
         XCTAssertTrue(panes.waitForExistence(timeout: 10), "the page's panes opener shows")
         XCTAssertFalse(any("panes list").exists, "the list is closed")
@@ -39,7 +39,7 @@ final class PanesListUITests: XCTestCase {
         // Case 2: the button swaps the page for the list: the space's panes, then its agents, needs you, then working,
         // then idle, with the backgrounded agent hidden behind a button.
         app.panesOpener.tap()
-        XCTAssertTrue(any("panes list").waitForExistence(timeout: 5), "the title pill opens the list")
+        XCTAssertTrue(any("panes list").waitForExistence(timeout: 5), "the panes button opens the list")
         XCTAssertTrue(app.buttons["new pane"].isEnabled, "the list's + makes a pane while the server answers")
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane row '"))
         XCTAssertTrue(waitUntil { rows.count == 3 }, "a row for each of the three panes, have \(rows.count)")

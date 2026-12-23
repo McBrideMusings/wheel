@@ -2065,12 +2065,12 @@ final class PhoneModel {
     }
 
     #if DEBUG
-    /// A check drives a browser pane's row by writing `<pane> <word> [<text>]` to `Documents/toolbar-press`:
+    /// A check drives a browser pane's controls by writing `<pane> <word> [<text>]` to `Documents/toolbar-press`:
     /// `back`, `forward`, `home` or `reload` presses that button through the call its tap makes; `type <text>` puts the
     /// URL bar in the person's hands holding `<text>`, as typing does; `submit` is Return in the bar
     /// (the field's `onSubmit` call, then the keyboard let go); `blur` lets go with no Return; `state`
     /// logs `toolbar <pane>: back=on|off/image|noimage forward=… home=… reload=… bars=shown|collapsed covered=<top>,<bottom> typing=true|false field=<what the bar holds>`.
-    /// `collapse` and `show` are the swipe down on the toolbar and the tap on the label; `scroll <dy>` is a finger's scroll of `dy` points.
+    /// `collapse` and `show` are the swipe up on the header and the tap on the label; `scroll <dy>` is a finger's scroll of `dy` points.
     private func watchToolbarPresses() {
         guard !watchingPresses, let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
             .appendingPathComponent("toolbar-press") else { return }
