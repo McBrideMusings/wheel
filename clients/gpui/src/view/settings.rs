@@ -2468,9 +2468,10 @@ pub(super) fn checkbox(on: bool) -> gpui::Div {
 
 fn preference_switch(label: &'static str, detail: &'static str, on: bool, press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> gpui::Div {
     div().flex().items_center().justify_between().gap_4().px_3().py_3().cursor_pointer()
-        .child(div().flex().flex_col().gap_1().child(label)
+        // The text takes what the switch leaves and wraps; a long detail otherwise pushes the switch off the row.
+        .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_1().child(label)
             .child(div().text_xs().text_color(rgb(DIM)).child(detail)))
-        .child(switch(on))
+        .child(switch(on).flex_none())
         .on_mouse_down(MouseButton::Left, press)
 }
 
