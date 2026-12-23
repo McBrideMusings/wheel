@@ -197,7 +197,7 @@ def fixture():
         # A plugin that counts presses of its button, keeping the count across a hot reload, so a
         # `wheel pane reload` that runs the script from the top shows the count back at 0.
         (root / 'plugins/counter/panes').mkdir(parents=True)
-        (root / 'plugins/counter/wheel-plugin.toml').write_text('[plugin]\nid = "counter"\nversion = "0.1.0"\n\n[[pane]]\nid = "counter"\ntitle = "Counter"\nscript = "panes/counter.luau"\n')
+        (root / 'plugins/counter/wheel-plugin.toml').write_text('[plugin]\nid = "counter"\nversion = "0.1.0"\nicon = "rocket"\n\n[[pane]]\nid = "counter"\ntitle = "Counter"\nscript = "panes/counter.luau"\n')
         (root / 'plugins/counter/panes/counter.luau').write_text(
             'local function init(previous) return previous or { count = 0 } end\n'
             'local function update(state, msg)\n'

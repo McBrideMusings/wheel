@@ -1,5 +1,5 @@
-//! The pane picker an empty pane shows: the quick buttons, the search field and one list of every
-//! plugin pane and artifact of the space. Pure state and the ranker, so the view draws it and a
+//! The pane picker an empty pane shows: the shortcut tiles, the search field and one list of every
+//! pane type: Wheel's own, each plugin's panes under its name, and the folder's artifacts. Pure state and the ranker, so the view draws it and a
 //! check reads it back. The ranker's cases live in `clients/shared/pane-picker-ranker.json`, the
 //! fixture the Swift ranker reads too.
 use crate::header;
@@ -12,6 +12,7 @@ pub enum Kind {
     Terminal,
     Browser,
     Agent,
+    Files,
     Plugin,
     Artifact,
     Settings,
@@ -23,6 +24,7 @@ impl Kind {
             Kind::Terminal => "terminal",
             Kind::Browser => "browser",
             Kind::Agent => "agent",
+            Kind::Files => "files",
             Kind::Plugin => "plugin",
             Kind::Artifact => "artifact",
             Kind::Settings => "wheel",
@@ -39,10 +41,19 @@ pub struct Item {
     pub name: String,
     /// An artifact's title; the name for everything else.
     pub title: String,
+    /// A plugin pane's plugin icon, a Lucide name.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Text a search also matches and no row draws: a grouped pane's plugin and name.
+    #[serde(default)]
+    pub also: String,
+    /// A grouped pane's title as its plugin wrote it, for a list with no headings.
+    #[serde(default)]
+    pub own: String,
 }
 impl Item {
     pub fn new(id: impl Into<String>, kind: Kind, name: impl Into<String>, title: impl Into<String>) -> Self {
-        Self { id: id.into(), kind, name: name.into(), title: title.into() }
+        Self { id: id.into(), kind, name: name.into(), title: title.into(), icon: None, also: String::new(), own: String::new() }
     }
     /// The tile the item's pane draws once opened.
     pub fn tile(&self) -> header::Tile {
@@ -50,6 +61,7 @@ impl Item {
             Kind::Terminal => "terminal",
             Kind::Browser => "browser",
             Kind::Agent => "agent",
+            Kind::Files => "files",
             Kind::Plugin => "plugin",
             Kind::Artifact => "web",
             Kind::Settings => "settings",
@@ -66,16 +78,93 @@ impl Item {
     }
 }
 
-/// The quick buttons, in order: Terminal, every agent wheeld knows (with whether it was found),
-/// Browser.
-pub fn buttons(agents: &[wheel_proto::AgentInfo]) -> Vec<(Item, bool)> {
+/// Wheel's own pane types, in order: Terminal, every agent wheeld knows (with whether it was
+/// found), Browser, Files.
+pub fn builtins(agents: &[wheel_proto::AgentInfo]) -> Vec<(Item, bool)> {
     let mut out = vec![(Item::new("terminal", Kind::Terminal, "Terminal", "Terminal"), true)];
     out.extend(agents.iter().map(|a| {
         let name = crate::pane_menu::capitalized(&a.name);
         (Item::new(format!("agent:{}", a.name), Kind::Agent, name.clone(), name), a.found)
     }));
     out.push((Item::new("browser", Kind::Browser, "Browser", "Browser"), true));
+    out.push((Item::new("files", Kind::Files, "Files", "Files"), true));
     out
+}
+
+/// The number of shortcut tiles.
+pub const SHORTCUTS: usize = 5;
+
+/// The person's shortcut tiles, as item ids; empty until they choose, which draws the first
+/// [`SHORTCUTS`] of Wheel's own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shortcuts(pub Vec<String>);
+impl crate::prefs::Pref for Shortcuts {
+    const FILE: &'static str = "pane-shortcuts";
+    const WHAT: &'static str = "pane shortcuts";
+    fn parse(text: &str) -> Option<Self> {
+        Some(Self(text.lines().filter(|l| !l.is_empty()).take(SHORTCUTS).map(str::to_owned).collect()))
+    }
+    fn text(&self) -> String {
+        self.0.iter().map(|id| format!("{id}\n")).collect()
+    }
+}
+
+/// The tiles to draw, each with whether it can open here. `items` is everything the folder offers
+/// (an agent that was not found is left out of it); a chosen item it lacks keeps its slot, named
+/// from its id and disabled.
+pub fn shortcuts(chosen: &Shortcuts, builtins: &[(Item, bool)], items: &[Item]) -> Vec<(Item, bool)> {
+    if chosen.0.is_empty() {
+        return builtins.iter().take(SHORTCUTS).cloned().collect();
+    }
+    chosen.0.iter().map(|id| {
+        if let Some(found) = builtins.iter().find(|(i, _)| i.id == *id) {
+            return found.clone();
+        }
+        items.iter().find(|i| i.id == *id).map_or_else(|| (unlisted(id), false), |i| (i.clone(), true))
+    }).collect()
+}
+
+/// A chosen item the folder does not offer, as far as its id says what it was.
+fn unlisted(id: &str) -> Item {
+    let kind = match id.split_once(':').map_or(id, |(kind, _)| kind) {
+        "agent" => Kind::Agent,
+        "plugin" => Kind::Plugin,
+        "artifact" => Kind::Artifact,
+        _ => Kind::Terminal,
+    };
+    let name = crate::pane_menu::capitalized(id.rsplit(['/', ':']).next().unwrap_or(id));
+    Item::new(id, kind, name.clone(), name)
+}
+
+/// One plugin and the panes it registers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub plugin: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub items: Vec<Item>,
+}
+
+/// A plugin's heading: its id with hyphens as spaces, capitalized.
+fn group_title(id: &str) -> String {
+    crate::pane_menu::capitalized(&id.replace('-', " "))
+}
+
+fn group(p: &wheel_proto::PluginInfo) -> Group {
+    let title = group_title(&p.id);
+    let many = p.panes.len() > 1;
+    let items = p.panes.iter().map(|pane| {
+        // Under its plugin's heading a pane drops the heading's words from its own title.
+        let short = pane.title.strip_prefix(&title).and_then(|rest| rest.strip_prefix(' ')).filter(|_| many).unwrap_or(&pane.title);
+        let mut item = Item::new(format!("plugin:{}/{}", p.id, pane.id), Kind::Plugin, short, short);
+        item.icon = p.icon.clone();
+        if many {
+            item.also = format!("{title} {short}");
+            item.own = pane.title.clone();
+        }
+        item
+    }).collect();
+    Group { plugin: p.id.clone(), title, icon: p.icon.clone(), items }
 }
 
 /// The list's own entry for Wheel's settings.
@@ -88,16 +177,26 @@ pub fn artifact_id(a: &wheel_proto::ArtifactInfo) -> String {
     format!("artifact:{}/{}", scope_name(a.scope), a.name)
 }
 
-/// The list at rest for a folder: its project's plugin panes, then its artifacts by name (a
-/// project's ahead of a machine's of the same name).
-pub fn listed(plugins: &[wheel_proto::PluginInfo], artifacts: &[wheel_proto::ArtifactInfo]) -> (Vec<Item>, Vec<Item>) {
+/// What a folder adds to Wheel's own pane types: its plugins, each with its panes, then its
+/// artifacts by name (a project's ahead of a machine's of the same name).
+pub fn listed(plugins: &[wheel_proto::PluginInfo], artifacts: &[wheel_proto::ArtifactInfo]) -> (Vec<Group>, Vec<Item>) {
     // `plugin_ls` lists every copy of an id, the one a pane runs first.
     let mut seen = std::collections::HashSet::new();
-    let plugins = plugins.iter().filter(|p| seen.insert(&p.id)).flat_map(|p| p.panes.iter().map(move |pane| Item::new(format!("plugin:{}/{}", p.id, pane.id), Kind::Plugin, pane.title.clone(), pane.title.clone()))).collect();
+    let groups = plugins.iter().filter(|p| seen.insert(&p.id)).filter(|p| !p.panes.is_empty()).map(group).collect();
     let mut sorted: Vec<&wheel_proto::ArtifactInfo> = artifacts.iter().collect();
     sorted.sort_by(|a, b| a.name.cmp(&b.name).then((a.scope != wheel_proto::ArtifactScope::Project).cmp(&(b.scope != wheel_proto::ArtifactScope::Project))));
     let artifacts = sorted.into_iter().map(|a| Item::new(artifact_id(a), Kind::Artifact, a.name.clone(), a.title.clone())).collect();
-    (plugins, artifacts)
+    (groups, artifacts)
+}
+
+/// Everything a picker searches: Wheel's own types that can open, Settings, every plugin pane and
+/// every artifact.
+pub fn every(builtins: &[(Item, bool)], groups: &[Group], artifacts: &[Item]) -> Vec<Item> {
+    builtins.iter().filter(|(_, found)| *found).map(|(i, _)| i.clone())
+        .chain([settings_item()])
+        .chain(groups.iter().flat_map(|g| g.items.iter().cloned()))
+        .chain(artifacts.iter().cloned())
+        .collect()
 }
 
 /// A ranked item: its score (lower first) and the character offsets of its name and title the
@@ -141,6 +240,13 @@ fn score(item: &Item, want: &[char]) -> Option<Hit> {
     }
     if let Some(offsets) = title.as_deref().and_then(|t| scattered(t, want)) {
         return hit(4. + span(&offsets), vec![], offsets);
+    }
+    let also = lowered(&item.also)?;
+    if find(&also, want).is_some() {
+        return hit(2.5, vec![], vec![]);
+    }
+    if let Some(offsets) = scattered(&also, want) {
+        return hit(5. + span(&offsets), vec![], vec![]);
     }
     None
 }
@@ -224,15 +330,12 @@ pub fn scope_name(scope: wheel_proto::ArtifactScope) -> &'static str {
     }
 }
 
-pub const COUNT_AT_REST: &str = "↩ Terminal";
 pub const HINTS: [(&str, &str); 3] = [("↑↓", "move"), ("↩", "open"), ("esc", "leave empty")];
 
-pub fn placeholder(total: usize) -> String {
-    format!("Search {total}")
-}
+pub const PLACEHOLDER: &str = "Search pane types";
 /// The text at the field's right: what Return opens at rest, the count while typing.
-pub fn count(query: &str, shown: usize, total: usize) -> String {
-    if query.is_empty() { COUNT_AT_REST.to_owned() } else { format!("{shown} of {total}") }
+pub fn count(query: &str, shown: usize, total: usize, at_rest: &str) -> String {
+    if query.is_empty() { format!("↩ {at_rest}") } else { format!("{shown} of {total}") }
 }
 /// Under a query that matched nothing.
 pub const ESCAPE_HINT: &str = "esc clears";
@@ -272,8 +375,28 @@ mod tests {
     #[test]
     fn a_plugin_id_with_two_copies_lists_the_first_once() {
         let package = |scope: &str, title: &str| serde_json::from_value::<wheel_proto::PluginInfo>(serde_json::json!({"id": "demo", "version": "1", "scope": scope, "panes": [{"id": "main", "title": title, "script": "main.luau"}]})).unwrap();
-        let (plugins, _) = listed(&[package("project", "Mine"), package("machine", "Theirs")], &[]);
-        assert_eq!(plugins.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Mine"]);
+        let (groups, _) = listed(&[package("project", "Mine"), package("machine", "Theirs")], &[]);
+        assert_eq!(groups.iter().flat_map(|g| &g.items).map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Mine"]);
+    }
+
+    #[test]
+    fn a_plugins_panes_sit_under_its_name_and_are_found_by_it() {
+        let package: wheel_proto::PluginInfo = serde_json::from_value(serde_json::json!({"id": "wheelhouse", "version": "1", "scope": "machine", "icon": "ship-wheel", "panes": [{"id": "all", "title": "Wheelhouse", "script": "a.luau"}, {"id": "inbox", "title": "Wheelhouse Inbox", "script": "b.luau"}]})).unwrap();
+        let (groups, _) = listed(&[package], &[]);
+        assert_eq!((groups[0].title.as_str(), groups[0].icon.as_deref()), ("Wheelhouse", Some("ship-wheel")));
+        assert_eq!(groups[0].items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Wheelhouse", "Inbox"]);
+        assert!(groups[0].items.iter().all(|i| !i.has_title()));
+        assert_eq!(rank(&groups[0].items, "wheelhouse in")[0].item.id, "plugin:wheelhouse/inbox");
+    }
+
+    #[test]
+    fn shortcuts_are_wheels_first_five_until_chosen_and_keep_a_missing_slot() {
+        let builtins = builtins(&[]);
+        let items = every(&builtins, &[], &[]);
+        let ids = |s: &Shortcuts| shortcuts(s, &builtins, &items).into_iter().map(|(i, on)| (i.id, on)).collect::<Vec<_>>();
+        assert_eq!(ids(&Shortcuts::default()), [("terminal".to_owned(), true), ("browser".to_owned(), true), ("files".to_owned(), true)]);
+        let chosen = <Shortcuts as crate::prefs::Pref>::parse("files\nplugin:gone/x\n").unwrap();
+        assert_eq!(ids(&chosen), [("files".to_owned(), true), ("plugin:gone/x".to_owned(), false)]);
     }
 
     #[test]
@@ -321,8 +444,8 @@ mod tests {
 
     #[test]
     fn counts_and_ranges() {
-        assert_eq!(count("", 0, 161), "↩ Terminal");
-        assert_eq!(count("bead", 10, 161), "10 of 161");
+        assert_eq!(count("", 0, 161, "Terminal"), "↩ Terminal");
+        assert_eq!(count("bead", 10, 161, "Terminal"), "10 of 161");
         assert_eq!(byte_ranges("é-beads", &[2, 3, 4, 5]), [3..7]);
         assert_eq!(byte_ranges("beads", &[0, 3]), [0..1, 3..4]);
     }
@@ -331,10 +454,10 @@ mod tests {
     fn the_list_at_rest_puts_plugin_panes_then_artifacts_by_name_project_first() {
         use wheel_proto::{ArtifactInfo, ArtifactScope};
         let art = |name: &str, scope| serde_json::from_value::<ArtifactInfo>(serde_json::json!({"name": name, "title": name, "scope": scope, "dir": "/a", "entry": "index.html"})).unwrap();
-        let (plugins, artifacts) = listed(&[], &[art("b", ArtifactScope::Project), art("a", ArtifactScope::Machine), art("a", ArtifactScope::Project)]);
-        assert!(plugins.is_empty());
+        let (groups, artifacts) = listed(&[], &[art("b", ArtifactScope::Project), art("a", ArtifactScope::Machine), art("a", ArtifactScope::Project)]);
+        assert!(groups.is_empty());
         assert_eq!(artifacts.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["artifact:project/a", "artifact:machine/a", "artifact:project/b"]);
-        let found = buttons(&[]);
-        assert_eq!(found.iter().map(|(i, _)| i.id.as_str()).collect::<Vec<_>>(), ["terminal", "browser"]);
+        let found = builtins(&[]);
+        assert_eq!(found.iter().map(|(i, _)| i.id.as_str()).collect::<Vec<_>>(), ["terminal", "browser", "files"]);
     }
 }

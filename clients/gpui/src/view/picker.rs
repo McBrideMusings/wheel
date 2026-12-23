@@ -1,22 +1,29 @@
-//! The pane picker an empty pane draws: the quick buttons above the search field, one list of the
-//! space's plugin panes and artifacts under it, and the key hints at the foot.
+//! The pane picker an empty pane draws: the folder across the top, the shortcut tiles, the search
+//! field, one list of every pane type under it, and the key hints at the foot.
 use super::*;
 use crate::pane_picker::{self, Hit, Item, Kind};
 
-/// The column's widest; a narrower pane fills its width less the margins.
-const COLUMN: f32 = 560.;
 const MARGIN: f32 = 13.;
 const BUTTONS_H: f32 = 82.;
 const FIELD_H: f32 = 36.;
 const GAP: f32 = 10.;
+const DIR_H: f32 = 36.;
+const ROW_H: f32 = 30.;
+/// The icon of a plugin that names none, or one Lucide lacks.
+const PLUGIN_ICON: &str = "puzzle";
+
+/// What a list row leads with: the item's tile, or the indent of a pane under its plugin.
+#[derive(Clone, Copy, PartialEq)]
+enum Lead {
+    Tile,
+    Indent,
+}
 
 impl Client {
     /// Empty pane `pane`'s picker over its body (`width` × `height`, under the pane's title row).
     pub(super) fn picker_element(&self, pane: &str, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
         let picker = self.pane_pickers.get(pane).cloned().unwrap_or_default();
-        let column = (width - 2. * MARGIN).clamp(0., COLUMN);
-        // The buttons and the field sit at a height set by the pane's size alone, so no state moves them.
-        let top = (height * 0.15).clamp(MARGIN, 118.);
+        let column = (width - 2. * MARGIN).max(0.);
         let typing = !picker.query.is_empty();
         // The field draws as holding the keys only in the pane that has them.
         let keyed = picker.field_focused && self.focus.current.as_deref() == Some(pane);
@@ -24,18 +31,19 @@ impl Client {
         let hits = if typing { self.picker_hits(pane) } else { vec![] };
         let shown = if typing { hits.len() } else { total };
 
-        let quick = self.picker_buttons();
+        let quick = self.picker_buttons(pane);
         // A button too narrow for its name shows the tile and its key alone.
         let named = (column - 8. * (quick.len() as f32 - 1.)) / quick.len() as f32 >= 56.;
         let mut buttons = div().flex().gap(px(8.)).h(rems(BUTTONS_H / 16.)).w(px(column)).relative();
+        let at_rest = self.picker_at_rest(pane);
         for (n, (item, found)) in quick.into_iter().enumerate() {
-            // At rest Terminal is what Return opens, so it carries the accent border.
-            let ready = item.kind == Kind::Terminal && !typing && keyed;
+            // At rest the tile Return opens carries the accent border.
+            let ready = item.id == at_rest.id && !typing && keyed;
             let (pid, open) = (pane.to_owned(), item.clone());
             let mut b = div().id(gpui::ElementId::Name(format!("picker-button-{pane}-{}", item.id).into())).flex_1().min_w(px(0.)).h_full().rounded_md()
                 .flex().flex_col().items_center().justify_center().gap_1().overflow_hidden()
                 .bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(if ready { crate::racks::ACCENT } else { crate::racks::LINE_HAIRLINE })).text_color(rgb(crate::racks::TEXT_PRIMARY))
-                .child(self.pane_tile(item.tile(), 20., 5., 8., cx))
+                .child(self.picker_tile(&item, 20., 5., 8., cx))
                 .children(named.then(|| div().text_sm().whitespace_nowrap().child(item.name.clone())))
                 .child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("⌘{}", n + 1)));
             if found {
@@ -63,7 +71,7 @@ impl Client {
             if keyed {
                 text = text.child(caret()).child(div().w(px(6.)));
             }
-            text = text.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).text_ellipsis().overflow_hidden().child(pane_picker::placeholder(total)));
+            text = text.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).text_ellipsis().overflow_hidden().child(pane_picker::PLACEHOLDER));
         }
         let field_pane = pane.to_owned();
         let field = div().id(gpui::ElementId::Name(format!("picker-field-{pane}").into())).relative().h(px(FIELD_H)).w(px(column)).px_3().flex().items_center().gap_2().rounded_md()
@@ -74,7 +82,7 @@ impl Client {
                 cx.notify();
             }))
             .child(text)
-            .child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(pane_picker::count(&picker.query, shown, total)))
+            .child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(pane_picker::count(&picker.query, shown, total, &at_rest.name)))
             .child(recorded(pane, "picker-field", &self.controls));
 
         let list: gpui::AnyElement = if typing && hits.is_empty() {
@@ -85,20 +93,36 @@ impl Client {
             let mut list = div().id(gpui::ElementId::Name(format!("picker-list-{pane}").into())).flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().pb_1();
             if typing {
                 for (i, hit) in hits.iter().enumerate() {
-                    list = list.child(self.picker_row(pane, hit, i == picker.selected, column, cx));
+                    list = list.child(self.picker_row(pane, hit, i == picker.selected, Lead::Tile, column, cx));
                 }
             } else {
-                let (plugins, artifacts) = self.picker_list(pane);
-                for (heading, items) in [("Wheel", vec![pane_picker::settings_item()]), ("Plugin panes", plugins), ("Artifacts", artifacts)] {
-                    if items.is_empty() {
-                        continue;
+                let (groups, artifacts) = self.picker_list(pane);
+                let plain = |item| Hit { item, score: 0., name_match: vec![], title_match: vec![] };
+                let heading = |word: &'static str| div().flex_none().px(px(10.)).pt(px(8.)).pb(px(3.)).text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(word);
+                list = list.child(heading("Wheel"));
+                for item in self.picker_wheel() {
+                    list = list.child(self.picker_row(pane, &plain(item), false, Lead::Tile, column, cx));
+                }
+                if !groups.is_empty() {
+                    list = list.child(heading("Plugins"));
+                }
+                for group in groups {
+                    let lead = if group.items.len() == 1 { Lead::Tile } else {
+                        list = list.child(div().flex_none().h(px(ROW_H)).px(px(10.)).flex().items_center().gap_2()
+                            .child(self.plugin_tile(group.icon.as_deref(), 18., 4.))
+                            .child(div().flex_1().min_w(px(0.)).whitespace_nowrap().text_ellipsis().overflow_hidden().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(group.title.clone()))
+                            .child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(group.items.len().to_string())));
+                        Lead::Indent
+                    };
+                    for item in group.items {
+                        list = list.child(self.picker_row(pane, &plain(item), false, lead, column, cx));
                     }
-                    list = list.child(div().px(px(10.)).pt(px(8.)).pb(px(3.)).flex().gap_2().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
-                        .child(heading).child(items.len().to_string()));
-                    for item in items {
-                        let hit = Hit { item, score: 0., name_match: vec![], title_match: vec![] };
-                        list = list.child(self.picker_row(pane, &hit, false, column, cx));
-                    }
+                }
+                if !artifacts.is_empty() {
+                    list = list.child(heading("Artifacts"));
+                }
+                for item in artifacts {
+                    list = list.child(self.picker_row(pane, &plain(item), false, Lead::Tile, column, cx));
                 }
                 if let Some(error) = self.picker_artifact_error(pane) {
                     let pid = pane.to_owned();
@@ -121,20 +145,21 @@ impl Client {
         }
         let line_pane = pane.to_owned();
         let can_pick = self.server_has("pane_set_dir");
-        let dir = div().id(gpui::ElementId::Name(format!("picker-dir-{pane}").into())).flex_none().w(px(column)).flex().child(
-            div().h(px(28.)).max_w_full().px(px(10.)).flex().items_center().gap(px(6.)).rounded_md().overflow_hidden().whitespace_nowrap()
-                .bg(rgb(crate::racks::SURFACE_CONTROL)).text_sm().when(can_pick, |line| line.cursor_pointer()
+        let dir = div().id(gpui::ElementId::Name(format!("picker-dir-{pane}").into())).flex_none().w_full().flex().child(
+            div().h(px(DIR_H)).w_full().px(px(MARGIN)).flex().items_center().gap(px(8.)).overflow_hidden().whitespace_nowrap()
+                .bg(rgb(crate::racks::SURFACE_CONTROL)).border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_sm().when(can_pick, |line| line.cursor_pointer()
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.focus_pane(&line_pane);
                     this.pick_pane_folder(&line_pane);
                     cx.notify();
                 })))
+                .children(self.symbol("folder", 14., crate::racks::TEXT_SECONDARY))
                 .child(div().min_w(px(0.)).text_ellipsis().overflow_hidden().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(crate::settings::tilde(&self.picker_dir(pane))))
                 .child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("▾"))
                 .child(recorded(pane, "picker-dir", &self.controls)),
         );
-        div().absolute().left_0().top(px(TITLE)).w(px(width)).h(px(height)).flex().flex_col().items_center().pt(px(top)).pb(px(4.)).gap(px(GAP))
+        div().absolute().left_0().top(px(TITLE)).w(px(width)).h(px(height)).flex().flex_col().items_center().pb(px(4.)).gap(px(GAP))
             .child(dir)
             .child(buttons)
             .child(field)
@@ -142,9 +167,26 @@ impl Client {
             .child(hints)
     }
 
-    /// One list row: the item's pane tile, the name with its matched letters in the accent colour,
+    /// A plugin's square: its manifest's Lucide icon on the control surface.
+    pub(super) fn plugin_tile(&self, icon: Option<&str>, size: f32, radius: f32) -> gpui::Div {
+        let glyph = size - 5.;
+        let color = crate::racks::TEXT_PRIMARY;
+        div().flex_none().size(px(size)).rounded(px(radius)).flex().items_center().justify_center().bg(rgb(crate::racks::SELECT_NAVY))
+            .children(icon.and_then(|name| self.symbol(name, glyph, color)).or_else(|| self.symbol(PLUGIN_ICON, glyph, color)))
+    }
+
+    /// The square an item draws: a plugin pane its plugin's icon, everything else its pane's tile.
+    pub(super) fn picker_tile(&self, item: &Item, size: f32, radius: f32, letters: f32, cx: &App) -> gpui::Div {
+        if item.kind == Kind::Plugin {
+            self.plugin_tile(item.icon.as_deref(), size, radius)
+        } else {
+            self.pane_tile(item.tile(), size, radius, letters, cx)
+        }
+    }
+
+    /// One list row: the item's tile, the name with its matched letters in the accent colour,
     /// the title under it when it differs, the kind word at the right and ↩ on the selected row.
-    fn picker_row(&self, pane: &str, hit: &Hit, selected: bool, column: f32, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+    fn picker_row(&self, pane: &str, hit: &Hit, selected: bool, lead: Lead, column: f32, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
         let item: &Item = &hit.item;
         let lit = |text: &str, offsets: &[usize]| {
             let accent = HighlightStyle { color: Some(rgb(crate::racks::ACCENT).into()), ..Default::default() };
@@ -156,7 +198,7 @@ impl Client {
             words = words.child(div().text_xs().whitespace_nowrap().text_ellipsis().overflow_hidden().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(lit(&item.title, &hit.title_match)));
         }
         let (pid, open) = (pane.to_owned(), item.clone());
-        div().id(gpui::ElementId::Name(format!("picker-row-{pane}-{}", item.id).into())).flex_none().px(px(10.)).py(px(5.)).flex().items_center().gap_2().rounded_md().cursor_pointer()
+        div().id(gpui::ElementId::Name(format!("picker-row-{pane}-{}", item.id).into())).flex_none().min_h(px(ROW_H)).w_full().px(px(10.)).py(px(3.)).flex().items_center().gap_2().rounded_md().cursor_pointer()
             .border_1().border_color(rgb(if selected { crate::racks::ACCENT } else { crate::racks::SURFACE_SHEET }))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -164,10 +206,13 @@ impl Client {
                 this.picker_open(&pid, &open);
                 cx.notify();
             }))
-            .child(self.pane_tile(item.tile(), 16., 4., 6., cx))
+            .child(if lead == Lead::Tile { self.picker_tile(item, 18., 4., 6., cx) } else { div().flex_none().w(px(18.)) })
             .child(words)
-            // A narrow column gives the name the kind word's room.
-            .children((column >= 240.).then(|| div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(item.kind.word())))
+            // While typing the right edge says what a match is; a narrow column gives the name that room.
+            .children((!hit.name_match.is_empty() || !hit.title_match.is_empty() || !item.also.is_empty() && lead == Lead::Tile).then_some(()).filter(|_| column >= 240.).map(|_| {
+                let what = item.also.strip_suffix(item.name.as_str()).map(str::trim).filter(|w| !w.is_empty()).unwrap_or(item.kind.word());
+                div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(what.to_owned())
+            }))
             .child(div().flex_none().w(px(12.)).text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(if selected { "↩" } else { "" }))
     }
 }

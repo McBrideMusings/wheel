@@ -37,6 +37,8 @@ pub enum SettingsEdit {
     PresetName(Topic),
     /// The sidebar's "Search Settings", which is always drawn.
     Filter,
+    /// The list filter of a new pane shortcut's slot.
+    Shortcut(usize),
 }
 
 pub(super) const PANEL: u32 = crate::racks::SURFACE_SHEET;
@@ -980,6 +982,11 @@ impl Client {
                     self.settings_edit = None;
                 }
             }
+            Some(SettingsEdit::Shortcut(slot)) => match key {
+                "escape" => self.settings_edit = None,
+                "enter" => self.choose_first_shortcut(slot),
+                _ => {}
+            },
             Some(SettingsEdit::Search(_)) => {
                 if matches!(key, "escape" | "enter") {
                     self.settings_edit = None;
@@ -1284,7 +1291,8 @@ impl Client {
                 .cloned().collect();
             let restore = tab == Tab::General && matches("restore windows at launch");
             let dock = tab == Tab::General && matches("badge Dock icon unseen agent permission requests");
-            if settings.is_empty() && !restore && !dock && !matches(&format!("{} {keywords}", tab.title())) {
+            let shortcuts = tab == Tab::General && matches("new pane shortcuts empty pane picker tiles");
+            if settings.is_empty() && !restore && !dock && !shortcuts && !matches(&format!("{} {keywords}", tab.title())) {
                 continue;
             }
             found = true;
@@ -1297,6 +1305,9 @@ impl Client {
             }
             if dock {
                 section = section.child(divider()).child(self.dock_badge_row(cx));
+            }
+            if shortcuts {
+                section = section.child(divider()).child(self.shortcuts_box(cx));
             }
             for setting in settings {
                 let field = self.settings.field(Layer::Global, &setting.key);
@@ -1339,7 +1350,7 @@ impl Client {
         let form = self.settings_form(Layer::Global, topic, cx);
         let content = self.content(Layer::Global, form, cx);
         // This Mac's preferences are available while wheeld is disconnected.
-        if topic == Topic::General { div().flex().flex_col().gap_4().child(self.windows_box(cx)).child(self.dock_box(cx)).child(content) } else { content }
+        if topic == Topic::General { div().flex().flex_col().gap_4().child(self.windows_box(cx)).child(self.dock_box(cx)).child(self.shortcuts_box(cx)).child(content) } else { content }
     }
 
     /// Settings › Interface › Views (ADR-0064): how many pins the title row draws, 0 to 8, and the
@@ -2439,15 +2450,15 @@ fn notice(title: &str, detail: Option<&str>) -> gpui::Div {
     col
 }
 
-fn titled(title: &str, body: gpui::Div) -> gpui::Div {
+pub(super) fn titled(title: &str, body: gpui::Div) -> gpui::Div {
     div().flex().flex_col().gap_1().child(div().font_weight(FontWeight::SEMIBOLD).child(title.to_owned())).child(body)
 }
 
-fn boxed(rows: gpui::Div) -> gpui::Div {
+pub(super) fn boxed(rows: gpui::Div) -> gpui::Div {
     div().rounded_md().bg(rgb(BOX)).border_1().border_color(rgb(LINE)).overflow_hidden().child(rows)
 }
 
-fn divider() -> gpui::Div {
+pub(super) fn divider() -> gpui::Div {
     div().h(px(1.)).bg(rgb(LINE))
 }
 

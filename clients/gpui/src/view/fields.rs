@@ -24,11 +24,12 @@ pub enum FieldId {
     SettingsFilter,
     SettingValue(SettingField),
     PresetName(Topic),
+    ShortcutFilter,
 }
 
 impl FieldId {
     pub(super) fn is_settings(&self) -> bool {
-        matches!(self, Self::SettingsFilter | Self::SettingsSearch(_) | Self::SettingValue(_) | Self::PresetName(_))
+        matches!(self, Self::SettingsFilter | Self::SettingsSearch(_) | Self::SettingValue(_) | Self::PresetName(_) | Self::ShortcutFilter)
     }
 }
 
@@ -99,6 +100,7 @@ impl Client {
             Some(SettingsEdit::Field(f)) => open.push((FieldId::SettingValue(f.clone()), self.settings.text(f), String::new())),
             Some(SettingsEdit::Search(t)) => open.push((FieldId::SettingsSearch(*t), self.settings.page(*t).query.clone(), "Search section".into())),
             Some(SettingsEdit::PresetName(t)) => open.push((FieldId::PresetName(*t), self.preset_name.clone(), "New preset name".into())),
+            Some(SettingsEdit::Shortcut(_)) => open.push((FieldId::ShortcutFilter, self.shortcut_query.clone(), crate::pane_picker::PLACEHOLDER.into())),
             Some(SettingsEdit::Filter) | None => {}
         }
         open.push((FieldId::SettingsFilter, self.settings_query.clone(), "Search Settings".into()));
@@ -146,6 +148,7 @@ impl Client {
             }
             FieldId::SettingsSearch(topic) => self.settings.page_mut(*topic).query = text,
             FieldId::PresetName(_) => self.preset_name = text,
+            FieldId::ShortcutFilter => self.shortcut_query = text,
             FieldId::SettingValue(field) => {
                 self.settings.type_text(field, &text);
                 self.ask_homes(field);

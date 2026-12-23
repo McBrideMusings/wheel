@@ -91,9 +91,9 @@ impl Phone {
         let field = self.picker_field(server, &leaf.id, shown, window, cx);
         let query = field.read(cx).value().trim().to_owned();
         let agents = self.remotes.get(server).map(|r| r.agents.clone()).unwrap_or_default();
-        let buttons = pane_picker::buttons(&agents);
+        let buttons = phone_buttons(&agents);
         let state = &self.pickers[&key];
-        let (plugins, artifacts) = pane_picker::listed(state.plugins.as_deref().unwrap_or_default(), state.artifacts.as_deref().unwrap_or_default());
+        let (plugins, artifacts) = phone_listed(state.plugins.as_deref().unwrap_or_default(), state.artifacts.as_deref().unwrap_or_default());
         let items: Vec<Item> = buttons.iter().filter(|(_, found)| *found).map(|(i, _)| i.clone()).chain(plugins.iter().cloned()).chain(artifacts.iter().cloned()).collect();
         let typing = !query.is_empty();
         let hits = pane_picker::rank(&items, &query);
@@ -166,7 +166,7 @@ impl Phone {
         );
 
         let focused = field.read(cx).focus_handle(cx).is_focused(window);
-        let count = pane_picker::count(&query, if typing { pane_picker::rank(&items, &query).len() } else { items.len() }, items.len());
+        let count = pane_picker::count(&query, if typing { pane_picker::rank(&items, &query).len() } else { items.len() }, items.len(), "Terminal");
         let field_row = div().h(px(FIELD_H)).px(px(14.)).rounded(px(RADIUS)).bg(rgb(racks::SURFACE_CONTROL)).border(px(1.))
             .border_color(rgb(if focused { racks::ACCENT } else { racks::LINE_DIVIDER }))
             .flex().flex_row().items_center().gap(px(8.))
@@ -174,7 +174,7 @@ impl Phone {
             .child(div().text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY)).child(count.replace('↩', "↩\u{FE0E}")));
         if shown {
             field.update(cx, |state, cx| {
-                let placeholder = pane_picker::placeholder(items.len());
+                let placeholder = format!("Search {}", items.len());
                 state.set_placeholder(placeholder, window, cx);
             });
         }
@@ -249,8 +249,8 @@ impl Phone {
     fn picker_return(&mut self, server: usize, pane: &str, query: String, cx: &mut Context<Self>) {
         let state = self.pickers.get(&plugin_key(server, pane));
         let agents = self.remotes.get(server).map(|r| r.agents.clone()).unwrap_or_default();
-        let (plugins, artifacts) = pane_picker::listed(state.and_then(|s| s.plugins.as_deref()).unwrap_or_default(), state.and_then(|s| s.artifacts.as_deref()).unwrap_or_default());
-        let buttons = pane_picker::buttons(&agents);
+        let (plugins, artifacts) = phone_listed(state.and_then(|s| s.plugins.as_deref()).unwrap_or_default(), state.and_then(|s| s.artifacts.as_deref()).unwrap_or_default());
+        let buttons = phone_buttons(&agents);
         let item = if query.is_empty() {
             buttons.into_iter().next().map(|(i, _)| i)
         } else {
@@ -270,6 +270,7 @@ impl Phone {
         let pane_id = pane.to_owned();
         let message = match item.kind {
             Kind::Terminal => ClientMsg::PaneSetKind { req: Some(req), pane: pane_id, kind: NewPaneKind::Terminal, artifact: None, scope: None, url: None, home: None, plugin: None, files: None },
+            Kind::Files => ClientMsg::PaneSetKind { req: Some(req), pane: pane_id, kind: NewPaneKind::Files, artifact: None, scope: None, url: None, home: None, plugin: None, files: None },
             Kind::Settings => ClientMsg::PaneSetKind { req: Some(req), pane: pane_id, kind: NewPaneKind::Settings, artifact: None, scope: None, url: None, home: None, plugin: None, files: None },
             Kind::Browser => {
                 return native::alert(&format!("confirm:{server}:{pane}"), "Open a page", "", false, Some(native::Field { placeholder: "Address", text: "", url: true }), &[AlertButton { id: "kind-browser", title: "Open", style: 0 }, AlertButton { id: "cancel", title: "Cancel", style: 1 }]);
@@ -297,4 +298,22 @@ impl Phone {
 fn lit(text: &str, offsets: &[usize]) -> StyledText {
     let accent = HighlightStyle { color: Some(rgb(racks::ACCENT).into()), ..Default::default() };
     StyledText::new(text.to_owned()).with_highlights(pane_picker::byte_ranges(text, offsets).into_iter().map(|r| (r, accent)))
+}
+
+/// The phone's buttons: Terminal, every agent and Browser.
+fn phone_buttons(agents: &[wheel_proto::AgentInfo]) -> Vec<(Item, bool)> {
+    pane_picker::builtins(agents).into_iter().filter(|(i, _)| i.kind != Kind::Files).collect()
+}
+
+/// The phone's list is flat, so a grouped pane shows its title as its plugin wrote it.
+fn phone_listed(plugins: &[wheel_proto::PluginInfo], artifacts: &[wheel_proto::ArtifactInfo]) -> (Vec<Item>, Vec<Item>) {
+    let (groups, artifacts) = pane_picker::listed(plugins, artifacts);
+    let panes = groups.into_iter().flat_map(|g| g.items).map(|mut item| {
+        if !item.own.is_empty() {
+            item.name = std::mem::take(&mut item.own);
+            item.title = item.name.clone();
+        }
+        item
+    }).collect();
+    (panes, artifacts)
 }

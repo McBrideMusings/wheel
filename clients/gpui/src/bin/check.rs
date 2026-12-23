@@ -6043,7 +6043,7 @@ fn picker_ids(state: &Value) -> Vec<String> {
 }
 
 /// Wait until empty pane `pane`'s picker lists the space's artifacts and has drawn its rects;
-/// answers its state and the item count its placeholder names.
+/// answers its state and the number of items it searches.
 async fn picker_listed(pane: &str, connection: &mut Connection, layouts: &mut usize, window: ClientWindow, cx: &mut AsyncApp) -> Result<(Value, usize)> {
     let mut state = Value::Null;
     for _ in 0..100 {
@@ -6051,7 +6051,7 @@ async fn picker_listed(pane: &str, connection: &mut Connection, layouts: &mut us
         draw(window, None, cx)?;
         state = picker_state(window, pane, cx)?;
         if picker_ids(&state).iter().any(|id| id.starts_with("artifact:")) && state["field"].is_array() {
-            let total = state["placeholder"].as_str().and_then(|p| p.split_whitespace().nth(1)).and_then(|n| n.parse().ok()).unwrap_or(0);
+            let total = state["total"].as_u64().unwrap_or(0) as usize;
             return Ok((state, total));
         }
     }
@@ -6147,6 +6147,7 @@ async fn web_panes(run: Run, webs: Vec<&String>, cli_path: String, before: Value
     // The project's two artifacts; the fixture's machine file names none.
     ensure!(listed == ["artifact:project/fixture-html", "artifact:project/fixture-page"], "the picker listed artifacts {listed:?}");
     ensure!(picker_ids(&rest).iter().any(|id| id == "plugin:kennel/kennel"), "the picker lists no Harness plugin pane: {:?}", picker_ids(&rest));
+    ensure!(rest["groups"].as_array().is_some_and(|g| g.iter().any(|g| g["plugin"] == "counter" && g["icon"] == "rocket")), "the counter plugin's own icon is missing: {}", rest["groups"]);
     ensure!(rest["field_focused"] == true && rest["query"] == "" && rest["count"] == "↩ Terminal", "the picker at rest: {rest}");
     ensure!(rest["button_row"].is_array() && rest["field"].is_array(), "the picker recorded no rects: {rest}");
     let rects = |v: &Value| (v["button_row"].clone(), v["field"].clone());
@@ -6193,7 +6194,9 @@ async fn web_panes(run: Run, webs: Vec<&String>, cli_path: String, before: Value
     draw(window, None, cx)?;
     let no_agents = picker_state(window, &new_pane, cx)?;
     let buttons_off: Vec<bool> = no_agents["buttons"].as_array().map(|b| b.iter().map(|x| x["enabled"] == true).collect()).unwrap_or_default();
-    ensure!(buttons_off.len() == agents.len() + 2 && buttons_off[1..buttons_off.len() - 1].iter().all(|e| !e) && buttons_off[0] && buttons_off[buttons_off.len() - 1], "with no agent found the buttons are {}", no_agents["buttons"]);
+    // Five tiles: Terminal, the agents (off), then Browser and Files.
+    let want: Vec<bool> = std::iter::once(true).chain(agents.iter().map(|_| false)).chain([true, true]).take(5).collect();
+    ensure!(buttons_off == want, "with no agent found the buttons are {}", no_agents["buttons"]);
     ensure!(rects(&no_agents) == rects(&rest), "no agents moved the buttons or the field: {:?} then {:?}", rects(&rest), rects(&no_agents));
     // The field back in focus, as a press on it gives, for the no-agents shot at rest.
     let field = no_agents["field"].as_array().cloned().unwrap_or_default();
@@ -8438,12 +8441,13 @@ async fn text_fields(run: Run, native_panes: Vec<(String, String)>, agent_pane: 
         // The Chat tab draws a search field; the General tab has none, so a search opened there is never drawn.
         ("SettingsSearch", Box::new(|c, _| { c.open_settings(); c.settings_tab(Tab::Chat); c.settings_edit = Some(SettingsEdit::Search(Topic::Chat)); })),
         ("SettingValue", Box::new(|c, _| { c.open_settings(); c.settings_tab(Tab::General); let f = c.settings.field(Layer::Global, "browser.homepage"); c.edit_setting(f); })),
+        ("ShortcutFilter", Box::new(|c, _| { c.open_settings(); c.settings_tab(Tab::General); c.settings_edit = Some(SettingsEdit::Shortcut(0)); })),
     ];
     let mut report = Vec::new();
     for (name, opener) in open {
         window.update(cx, |c, _, cx| opener(c, cx))?;
-        let any = if name.starts_with("Setting") { settings_handle(window, cx)? } else { window.into() };
-        draw_handle(any, None, cx)?;
+        let any = if name.starts_with("Setting") || name == "ShortcutFilter" { settings_handle(window, cx)? } else { window.into() };
+        draw_handle(any, (name == "ShortcutFilter").then(|| output.join("client-shortcut-list.png")), cx)?;
         let fields = window.update(cx, |c, _, _| c.fields_json())?;
         ensure!(fields[0]["field"].as_str().is_some_and(|f| f.starts_with(name)), "opening {name} left the fields {fields}");
         let pasted = format!("pasted into {name}");
@@ -8465,7 +8469,7 @@ async fn text_fields(run: Run, native_panes: Vec<(String, String)>, agent_pane: 
         }
         draw_handle(any, Some(output.join(format!("client-field-{name}.png"))), cx)?;
         press_handle(any, &[chord("escape")], cx)?;
-        if name == "SettingValue" || name == "SettingsSearch" {
+        if name == "SettingValue" || name == "SettingsSearch" || name == "ShortcutFilter" {
             window.update(cx, |c, _, _| { c.settings_edit = None; c.close_settings(); })?;
             draw(window, None, cx)?;
         }

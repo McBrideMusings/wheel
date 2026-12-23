@@ -296,6 +296,9 @@ pub struct PluginInfo {
     /// The package's folder; None for a built-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
+    /// The manifest's `[plugin] icon`, a Lucide icon name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub panes: Vec<PluginPaneInfo>,
     /// The manifest's `[[view]]` entries (ADR-0064).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
