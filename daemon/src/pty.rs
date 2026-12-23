@@ -166,6 +166,8 @@ pub enum ReadEnd {
 /// Work for the thread that owns the screen. Output, exit and attach go through it in order, so
 /// an attach never misses or repeats a byte and never misses the exit.
 enum ScreenMsg {
+    /// Text wheeld puts on the screen itself.
+    Notice(Vec<u8>),
     Output(Vec<u8>),
     Resize(u16, u16),
     Exited(Option<u32>),
@@ -689,6 +691,11 @@ impl Term {
         self.write(format!("{line}\n").into_bytes())
     }
 
+    /// Write `text` on the terminal's screen as wheeld's own words; no program reads it.
+    pub(crate) fn notice(&self, text: &str) {
+        let _ = self.screen.send(ScreenMsg::Notice(text.as_bytes().to_vec()));
+    }
+
     /// The pane status this terminal's programs reported for themselves, if any did.
     pub(crate) fn program_status(&self) -> Option<wheel_proto::PaneStatus> {
         self.status.lock().unwrap().status()
@@ -920,6 +927,12 @@ fn run_screen(
                 recent.push(bytes.clone());
                 let _ = tx.send(TermEvent::Output(bytes));
                 backlog.release(n);
+            }
+            ScreenMsg::Notice(bytes) => {
+                screen.vt_write(&bytes);
+                let bytes: Arc<[u8]> = Arc::from(bytes);
+                recent.push(bytes.clone());
+                let _ = tx.send(TermEvent::Output(bytes));
             }
             ScreenMsg::Resize(cols, rows) => {
                 if let Err(e) = screen.resize(cols, rows, 0, 0) {
