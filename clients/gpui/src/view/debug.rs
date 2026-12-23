@@ -1239,6 +1239,13 @@ impl Client {
         out["chat_images"] = self.images.json(|agent| self.chat_type(agent).image_max_height);
         out["chat_diagrams"] = self.diagrams.json();
         out["chat_charts"] = self.charts.json();
+        // The text of the tooltip painted since the last read.
+        out["tooltip"] = json!(crate::tooltip::take_shown());
+        // Each drawn timestamp: what hovering it says, and the middle of its first character.
+        out["chat_times"] = self.drawn.borrow().iter().flat_map(|d| wheel_views::chat::hover_times(&d.text).into_iter().filter_map(move |(r, says)| {
+            let at = d.layout.position_for_index(r.start)?;
+            Some(json!({"agent": d.agent, "row": d.row, "kind": d.kind, "written": &d.text[r], "says": says, "at": [f32::from(at.x) + 3., f32::from(at.y + d.layout.line_height() / 2.)]}))
+        })).collect::<Vec<_>>().into();
         // The plugin panes each folder's empty panes offer, as `<plugin>/<pane>` (the buttons' own list), and each plugin pane's header error.
         out["plugins"] = self.plugin_packages.iter().map(|(space, list)| (space.clone(), serde_json::json!(list.iter().flat_map(|p| p.panes.iter().map(move |pane| format!("{}/{}", p.id, pane.id))).collect::<Vec<_>>()))).collect::<serde_json::Map<_, _>>().into();
         out["plugin_errors"] = self.spaces.iter().flat_map(|s| s.all()).filter(|l| l.kind == "plugin" && self.plugins.contains_key(&l.id)).map(|l| (l.id.clone(), json!(self.plugin_error(l)))).collect::<serde_json::Map<_, _>>().into();

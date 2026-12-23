@@ -236,6 +236,8 @@ pub struct LocalTime {
     pub month: usize,
     pub mday: u32,
     pub year: i32,
+    /// The zone's abbreviation at that time: "EDT".
+    pub zone: String,
 }
 
 /// "7:00 PM".
@@ -251,7 +253,110 @@ pub fn local_time(unix: i64) -> LocalTime {
         libc::localtime_r(&t, &mut tm);
     }
     const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    LocalTime { hour: tm.tm_hour as u32, minute: tm.tm_min as u32, weekday: DAYS[(tm.tm_wday.clamp(0, 6)) as usize], day_number: (unix + tm.tm_gmtoff).div_euclid(86_400), month: tm.tm_mon.clamp(0, 11) as usize, mday: tm.tm_mday as u32, year: tm.tm_year + 1900 }
+    // SAFETY: `tm_zone` points at the C library's static zone name, or is null.
+    let zone = if tm.tm_zone.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(tm.tm_zone) }.to_string_lossy().into_owned() };
+    LocalTime { hour: tm.tm_hour as u32, minute: tm.tm_min as u32, weekday: DAYS[(tm.tm_wday.clamp(0, 6)) as usize], day_number: (unix + tm.tm_gmtoff).div_euclid(86_400), month: tm.tm_mon.clamp(0, 11) as usize, mday: tm.tm_mday as u32, year: tm.tm_year + 1900, zone }
+}
+
+/// Each RFC 3339 time written in `text`, as (byte range, unix seconds). One with no zone is left
+/// alone: its local time is unknown.
+pub fn timestamps(text: &str) -> Vec<(std::ops::Range<usize>, i64)> {
+    const SHAPE: &[u8] = b"0000-00-00?00:00";
+    let b = text.as_bytes();
+    let mut found = vec![];
+    let mut at = 0;
+    while at + SHAPE.len() < b.len() {
+        let shaped = SHAPE.iter().zip(&b[at..]).all(|(s, c)| match s {
+            b'0' => c.is_ascii_digit(),
+            b'?' => matches!(c, b'T' | b't' | b' '),
+            s => s == c,
+        });
+        if !shaped || (at > 0 && b[at - 1].is_ascii_digit()) {
+            at += 1;
+            continue;
+        }
+        let digits = |from: usize, n: usize| b.get(from..from + n).is_some_and(|d| d.iter().all(u8::is_ascii_digit));
+        let mut end = at + SHAPE.len();
+        let mut seconds = ":00";
+        if b.get(end) == Some(&b':') && digits(end + 1, 2) {
+            seconds = "";
+            end += 3;
+            if b.get(end) == Some(&b'.') {
+                end += 1;
+                while b.get(end).is_some_and(u8::is_ascii_digit) {
+                    end += 1;
+                }
+            }
+        }
+        let zone_at = end;
+        // The zone as `parse_rfc3339` reads it: `Z` or `+hh:mm`, ISO 8601 also writing `+hhmm` and `+hh`.
+        let zone = match b.get(end) {
+            Some(b'Z' | b'z') => {
+                end += 1;
+                Some("Z".to_owned())
+            }
+            Some(&sign @ (b'+' | b'-')) if digits(end + 1, 2) => {
+                let hours = &text[end + 1..end + 3];
+                let (minutes, len) = if b.get(end + 3) == Some(&b':') && digits(end + 4, 2) {
+                    (&text[end + 4..end + 6], 6)
+                } else if digits(end + 3, 2) {
+                    (&text[end + 3..end + 5], 5)
+                } else {
+                    ("00", 3)
+                };
+                end += len;
+                Some(format!("{}{hours}:{minutes}", sign as char))
+            }
+            _ => None,
+        };
+        match zone.and_then(|zone| parse_rfc3339(&format!("{}{seconds}{zone}", &text[at..zone_at]))) {
+            Some(unix) => {
+                found.push((at..end, unix));
+                at = end;
+            }
+            None => at += 1,
+        }
+    }
+    found
+}
+
+/// What hovering the time written as `written` says, `l` being it on this Mac: "12:04pm EDT",
+/// with the day first when that is not the day written.
+pub fn hover_time(written: &str, l: &LocalTime) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let hour = if l.hour.is_multiple_of(12) { 12 } else { l.hour % 12 };
+    let time = format!("{hour}:{:02}{} {}", l.minute, if l.hour < 12 { "am" } else { "pm" }, l.zone);
+    if written.get(5..10) == Some(format!("{:02}-{:02}", l.month + 1, l.mday).as_str()) {
+        time
+    } else {
+        format!("{} {}, {time}", MONTHS[l.month], l.mday)
+    }
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::*;
+
+    #[test]
+    fn finds_zoned_times_in_text() {
+        let text = "é built 2026-10-28T16:04:58Z, again 2026-10-28 12:04:58.5-04:00. Not 2026-10-28T16:04:58 or 12026-10-28T16:04:58Z";
+        let found: Vec<(&str, i64)> = timestamps(text).into_iter().map(|(r, t)| (&text[r], t)).collect();
+        assert_eq!(found, [("2026-10-28T16:04:58Z", 1_793_203_498), ("2026-10-28 12:04:58.5-04:00", 1_793_203_498)]);
+    }
+
+    #[test]
+    fn takes_the_other_ways_iso_8601_writes_a_zoned_time() {
+        for written in ["2026-10-28T16:04Z", "2026-10-28T16:04:00+0000", "2026-10-28T11:04-05", "2026-10-28T21:34+05:30"] {
+            assert_eq!(timestamps(written), [(0..written.len(), 1_793_203_440)], "{written}");
+        }
+    }
+
+    #[test]
+    fn says_the_time_and_the_day_only_when_it_differs() {
+        let l = LocalTime { hour: 12, minute: 4, weekday: "Wed", day_number: 0, month: 9, mday: 28, year: 2026, zone: "EDT".into() };
+        assert_eq!(hover_time("2026-10-28T16:04:58Z", &l), "12:04pm EDT");
+        assert_eq!(hover_time("2026-10-29T01:04:00+09:00", &l), "Oct 28, 12:04pm EDT");
+    }
 }
 
 /// An RFC 3339 time (`2026-10-17T20:00:00Z`, `…T20:00:00.5+02:00`) as seconds since the Unix epoch.
