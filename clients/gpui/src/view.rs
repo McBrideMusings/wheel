@@ -4004,7 +4004,7 @@ impl Client {
             // HANDOFF.md §4.7: what the turn waits on.
             let waiting = crate::perms::waiting(&self.perms, agent).is_some();
             let (phase, words, since) = crate::running::live_line(t, waiting);
-            return wheel_views::status::live_status(phase, &words, since, crate::running::turn_started(t), crate::status::arc(phase.tint()).into_any_element(), recorded(agent, "status", &self.controls).into_any_element());
+            return wheel_views::status::live_status(phase, &words, since, crate::running::turn_started(t), crate::status::arc(phase.tint()).into_any_element(), recorded(agent, "status", &self.controls).into_any_element(), Some(crate::status::shimmer_letter));
         };
         // An earlier conversation's rows key their texts and caches apart from the live ones.
         let key = past.map_or_else(|| agent.to_owned(), |id| format!("{agent}~{id}"));
