@@ -561,7 +561,7 @@ struct ProtocolTests {
     }
 
     @Test func decodesTheFooterAndReadsItsBackgroundTasks() throws {
-        let json = #"{"ev":"agent_footer","agent":"w3","footer":{"directory":"/p","branch":"main","added":3,"removed":1,"tasks":[{"id":"bash-1","kind":"shell","name":"Build","command":"make","call":"c1","started_ms":1000,"output_path":"/t/b.output","tail":["a","b"],"output_bytes":4,"last_output_ms":2000},{"id":"a1","kind":"agent","name":"Explore: find","started_ms":1000,"tool_uses":2,"last_tool":"Bash","tokens":26666},{"id":"a2","kind":"agent","name":"review","started_ms":1000}]}}"#
+        let json = #"{"ev":"agent_footer","agent":"w3","footer":{"directory":"/p","branch":"main","added":3,"removed":1,"tasks":[{"id":"bash-1","kind":"shell","name":"Build","command":"make","call":"c1","started_ms":1000,"output_path":"/t/b.output","tail":["a","b"],"output_bytes":4,"last_output_ms":2000,"percent":42},{"id":"a1","kind":"agent","name":"Explore: find","started_ms":1000,"tool_uses":2,"last_tool":"Bash","tokens":26666},{"id":"a2","kind":"agent","name":"review","started_ms":1000}]}}"#
         guard case let .agentFooter(agent, footer) = try ServerMsg.decode(json) else { Issue.record("wrong case"); return }
         #expect(agent == "w3")
         #expect(footer.branch == "main")
@@ -576,6 +576,8 @@ struct ProtocolTests {
         #expect(shell.quiet(at: now) == nil)
         #expect(shell.quiet(at: Date(timeIntervalSince1970: 2 + 420)) == 420)
         #expect(footer.tasks[1].quiet(at: Date(timeIntervalSince1970: 99_999)) == nil)
+        let decoded = try JSONDecoder().decode([RunningTask].self, from: Data(#"[{"id":"t","percent":42},{"id":"u"}]"#.utf8))
+        #expect(decoded.map(\.percent) == [42, nil])
         #expect(RunningTask.clock(2412) == "40:12" && RunningTask.clock(3725) == "1:02:05")
         #expect(AgentFooter(directory: "/p").backgroundText == nil)
         guard case let .agentFooter(_, bare) = try ServerMsg.decode(#"{"ev":"agent_footer","agent":"w3","footer":{"directory":"/p"}}"#) else { Issue.record("wrong case"); return }

@@ -28,6 +28,20 @@ pub fn format_clock(seconds: f64) -> String {
     if whole < 60 { format!("{whole}s") } else { format!("{}m {}s", whole / 60, whole % 60) }
 }
 
+/// How many running background tasks an agent chat shows as rows above its composer before the
+/// row that leads to the rest.
+#[uniffi::export]
+pub fn task_row_limit() -> u32 {
+    2
+}
+
+/// That row's words, `3 more`; none while every running task has a row.
+#[uniffi::export]
+pub fn task_rows_more(running: u32) -> Option<String> {
+    let hidden = running.saturating_sub(task_row_limit());
+    (hidden > 0).then(|| format!("{hidden} more"))
+}
+
 /// What a tool line shows: an icon for the kind of action, a sentence, the lines it added and
 /// removed, and for a failed call the reason.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]

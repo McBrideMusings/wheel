@@ -21,6 +21,8 @@ pub struct Running {
 #[derive(Default, Clone)]
 pub struct AgentTasks {
     pub expanded: HashSet<String>,
+    /// The strip shows every running task, not only the first `task_row_limit`.
+    pub all: bool,
     pub full: Option<String>,
     /// The output last read for each task, and whether earlier output was left out.
     pub outputs: HashMap<String, (String, bool)>,
@@ -33,6 +35,8 @@ impl AgentTasks {
     pub fn keep_only(&mut self, tasks: &[BackgroundTask]) {
         let running: HashSet<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
         self.expanded.retain(|id| running.contains(id.as_str()));
+        // Once every task has a row, the list starts folded again.
+        self.all &= tasks.len() > wheel_chat::task_row_limit() as usize;
         if self.full.as_deref().is_some_and(|id| !running.contains(id)) {
             self.full = None;
         }
@@ -372,14 +376,29 @@ pub fn detail_height(lines: usize) -> f32 {
     4. + 8. + LINE * lines as f32 + 4. + LINE
 }
 
-/// The strip's height above the composer: its 1 pt border, each row, a 1 pt rule between rows,
-/// each open row's detail, and the 4 pt gap above it; none while no task runs.
-pub fn strip_height(tasks: &[BackgroundTask], open: &HashSet<String>) -> f32 {
+/// The tasks the strip has rows for: the first `task_row_limit`, or all of them once asked for.
+pub fn rows_shown(tasks: &[BackgroundTask], all: bool) -> &[BackgroundTask] {
+    let limit = if all { tasks.len() } else { tasks.len().min(wheel_chat::task_row_limit() as usize) };
+    &tasks[..limit]
+}
+
+/// The last row of a strip with more tasks than its rows: `3 more`, or `Show less` once open.
+pub fn more_text(tasks: &[BackgroundTask], all: bool) -> Option<String> {
+    let more = wheel_chat::task_rows_more(tasks.len() as u32)?;
+    Some(if all { "Show less".into() } else { more })
+}
+
+/// The strip's height above the composer: its 1 pt border, each row shown, a 1 pt rule between
+/// rows, each open row's detail, the row that leads to the rest, and the 4 pt gap above it; none
+/// while no task runs.
+pub fn strip_height(tasks: &[BackgroundTask], open: &HashSet<String>, all: bool) -> f32 {
     if tasks.is_empty() {
         return 0.;
     }
-    let details: f32 = tasks.iter().filter(|t| open.contains(&t.id)).map(|t| detail_height(detail_lines(t).len())).sum();
-    4. + 2. + ROW * tasks.len() as f32 + (tasks.len() - 1) as f32 + details
+    let shown = rows_shown(tasks, all);
+    let details: f32 = shown.iter().filter(|t| open.contains(&t.id)).map(|t| detail_height(detail_lines(t).len())).sum();
+    let rows = shown.len() + usize::from(more_text(tasks, all).is_some());
+    4. + 2. + ROW * rows as f32 + (rows - 1) as f32 + details
 }
 
 #[cfg(test)]
@@ -528,10 +547,16 @@ mod tests {
     #[test]
     fn the_strip_takes_room_for_its_rows_and_each_open_detail() {
         let tasks = vec![shell(&["a"]), agent()];
-        assert_eq!(strip_height(&[], &HashSet::new()), 0.);
-        assert_eq!(strip_height(&tasks, &HashSet::new()), 4. + 2. + 48. + 1.);
+        assert_eq!(strip_height(&[], &HashSet::new(), false), 0.);
+        assert_eq!(strip_height(&tasks, &HashSet::new(), false), 4. + 2. + 48. + 1.);
         let open: HashSet<String> = ["agent-1".to_owned()].into();
-        assert_eq!(strip_height(&tasks, &open), 55. + detail_height(2));
+        assert_eq!(strip_height(&tasks, &open, false), 55. + detail_height(2));
+        // A third task is counted on a row of its own until the list is open.
+        let three = vec![shell(&["a"]), agent(), agent()];
+        assert_eq!((rows_shown(&three, false).len(), more_text(&three, false)), (2, Some("1 more".to_owned())));
+        assert_eq!(strip_height(&three, &HashSet::new(), false), 4. + 2. + 72. + 2.);
+        assert_eq!((rows_shown(&three, true).len(), more_text(&three, true)), (3, Some("Show less".to_owned())));
+        assert_eq!(strip_height(&three, &HashSet::new(), true), 4. + 2. + 96. + 3.);
     }
 
     #[test]

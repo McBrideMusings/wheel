@@ -1,7 +1,7 @@
 //! The line under an agent's conversation and its background tasks sheet, as
 //! `apple/iOS/Sources/AgentPane.swift`'s `StatusLine` and `TasksSheet.swift` draw them
-//! (HANDOFF.md §4.7, R10, §4.9): "Waiting on you" while a request waits, "N running tasks" that
-//! opens the sheet; Running rows with a stop button, a live timer and the latest output line;
+//! (HANDOFF.md §4.7, R10, §4.9): "Waiting on you" while a request waits, a row for each running task
+//! over the composer that opens the sheet; Running rows with a stop button, a live timer and the latest output line;
 //! Finished rows with how each ended, opening to its detail. The words are
 //! `wheel_gpui_core::running`.
 use crate::{
@@ -22,6 +22,12 @@ const LIST_SIDE: f32 = 16.;
 const CARD_PADDING: f32 = 14.;
 const STOP: f32 = 36.;
 const STOP_SQUARE: f32 = 10.;
+/// A row over the composer, its box's corner radius and its status dot, as `Racks.Chat` has them.
+const TASK_ROW: f32 = 34.;
+const TASKS_RADIUS: f32 = 16.;
+const TASK_DOT: f32 = 7.;
+/// How far a row's hit target reaches past it above and below, making 44 of its 34.
+const TASK_HIT_OUT: f32 = 5.;
 const GLYPH: f32 = 20.;
 
 fn now_ms() -> u64 {
@@ -29,47 +35,102 @@ fn now_ms() -> u64 {
 }
 
 impl Phone {
-    /// The line under chat `key`'s conversation, or None when no request waits and no task runs.
-    pub(crate) fn status_line(&self, key: &str, waiting: bool, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let chat = self.chats.get(key)?;
-        let running = chat.transcript.footer.as_ref().map_or(0, |f| f.tasks.len());
-        if !waiting && running == 0 {
-            return None;
-        }
-        let (lead, tasks) = running::status_words(waiting, running);
-        let k = key.to_owned();
-        Some(
+    /// The line under chat `key`'s conversation, or None when no request waits.
+    pub(crate) fn status_line(&self, waiting: bool) -> Option<gpui::Div> {
+        waiting.then(|| {
             div()
                 .flex_none()
                 .h(px(STATUS_LINE))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(DOT_GAP))
                 .text_size(px(16.))
-                .when(waiting, |d| {
-                    d.child(div().flex().gap(px(DOT_GAP)).child(div().size(px(DOT)).rounded_full().bg(rgb(racks::NEEDS_YOU))).child(div().size(px(DOT)).rounded_full().bg(rgb(racks::NEEDS_YOU)).opacity(0.5)))
-                        .child(div().text_color(rgb(racks::NEEDS_YOU)).child(lead))
-                })
-                .when(waiting && tasks.is_some(), |d| d.child(div().text_color(rgb(racks::TEXT_TERTIARY)).child("\u{b7}")))
-                .children(tasks.map(|words| {
-                    div()
-                        .id("running-tasks")
-                        .h(px(44.))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .text_color(rgb(racks::ACCENT))
-                        .child(words)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.open_sheet(Sheet::Tasks { key: k.clone(), detail: None }, cx);
-                                cx.notify();
-                            }),
-                        )
-                })),
-        )
+                .child(div().size(px(DOT)).rounded_full().bg(rgb(racks::NEEDS_YOU)))
+                .child(div().size(px(DOT)).rounded_full().bg(rgb(racks::NEEDS_YOU)).opacity(0.5))
+                .child(div().ml(px(DOT_GAP)).text_color(rgb(racks::NEEDS_YOU)).child("Waiting on you"))
+        })
+    }
+
+    /// Chat `key`'s running tasks over its composer and their height, or None while none runs.
+    /// Every press opens the tasks sheet, so a row's hit target may overlap its neighbour's.
+    pub(crate) fn task_rows(&mut self, key: &str, cx: &mut Context<Self>) -> Option<(f32, gpui::Div)> {
+        let tasks = self.chats.get(key)?.transcript.footer.as_ref()?.tasks.clone();
+        if tasks.is_empty() {
+            return None;
+        }
+        self.tick_while_tasks(key, cx);
+        let now = now_ms();
+        let shown = running::rows_shown(&tasks, false);
+        let more = running::more_text(&tasks, false);
+        let count = shown.len() + usize::from(more.is_some());
+        let height = count as f32 * TASK_ROW + (count - 1) as f32;
+        let open = |id: String, k: String, cx: &mut Context<Self>| {
+            div()
+                .id(gpui::ElementId::Name(id.into()))
+                .flex_none()
+                .h(px(TASK_ROW))
+                .px(px(LIST_SIDE))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .relative()
+                .child(div().absolute().left_0().right_0().top(px(-TASK_HIT_OUT)).bottom(px(-TASK_HIT_OUT)).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_sheet(Sheet::Tasks { key: k.clone(), detail: None }, cx);
+                        cx.notify();
+                    }),
+                ))
+        };
+        let rule = || div().flex_none().h(px(1.)).bg(rgb(racks::LINE_DIVIDER));
+        let mut rows = div().flex_none().h(px(height)).flex().flex_col().rounded(px(TASKS_RADIUS)).bg(rgb(racks::SURFACE_CARD)).text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY));
+        for (i, task) in shown.iter().enumerate() {
+            if i > 0 {
+                rows = rows.child(rule());
+            }
+            let name = if task.name.is_empty() { task.command.clone().unwrap_or_else(|| task.id.clone()) } else { task.name.clone() };
+            let dot = if running::quiet_secs(task, now).is_some() { racks::NEEDS_YOU } else { racks::DONE };
+            rows = rows.child(
+                open(format!("task-row-{}", task.id), key.to_owned(), cx)
+                    .child(div().flex_none().size(px(TASK_DOT)).rounded_full().bg(rgb(dot)))
+                    .child(div().flex_1().min_w_0().truncate().text_color(rgb(racks::TEXT_PRIMARY)).child(name))
+                    .children(task.percent.map(|p| div().flex_none().child(format!("{p}%"))))
+                    .child(div().flex_none().child(running::clock(running::elapsed_secs(task, now)))),
+            );
+        }
+        if let Some(label) = more {
+            let chevron = wheel_plugin_view::symbols::symbol(&self.symbols, crate::symbols::symbol, "chevron.up", 11., racks::ACCENT);
+            rows = rows.child(rule()).child(open("tasks-more".into(), key.to_owned(), cx).justify_center().text_color(rgb(racks::ACCENT)).child(label).children(chevron));
+        }
+        Some((height, rows))
+    }
+
+    /// Redraws every second while chat `key` has running tasks, so their timers count.
+    fn tick_while_tasks(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.task_ticks.insert(key.to_owned()) {
+            return;
+        }
+        let key = key.to_owned();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let running = this.update(cx, |this, cx| {
+                    let running = this.chats.get(&key).and_then(|c| c.transcript.footer.as_ref()).is_some_and(|f| !f.tasks.is_empty());
+                    if running {
+                        cx.notify();
+                    } else {
+                        this.task_ticks.remove(&key);
+                    }
+                    running
+                });
+                if !running.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn person(&self) -> Option<gpui::AnyElement> {
@@ -114,7 +175,8 @@ impl Phone {
                             }),
                         )
                 });
-                let facts = format!("{} \u{b7} {}", running::clock(running::elapsed_secs(task, now)), running::latest(task));
+                let percent = task.percent.map(|p| format!("{p}% \u{b7} ")).unwrap_or_default();
+                let facts = format!("{percent}{} \u{b7} {}", running::clock(running::elapsed_secs(task, now)), running::latest(task));
                 body = body.child(task_card(task, self.person(), div().text_color(rgb(racks::ACCENT)).truncate().child(facts), stop.map(|s| s.into_any_element())));
             }
         }

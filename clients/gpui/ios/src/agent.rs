@@ -194,9 +194,11 @@ impl Phone {
             (height, self.perm_card(server, &key, &perm, tool.as_ref(), position, count, height, agent, cx))
         });
         let card_h = card.as_ref().map_or(0., |c| c.0);
-        let status = self.status_line(&key, card.is_some(), cx);
+        let status = self.status_line(card.is_some());
         let status_h = if status.is_some() { crate::tasks::STATUS_LINE } else { 0. };
-        let column_h = (h - composer.0 - COMPOSER_ABOVE - card_h - status_h).max(1.);
+        let tasks = self.task_rows(&key, cx);
+        let tasks_h = tasks.as_ref().map_or(0., |t| t.0);
+        let column_h = (h - composer.0 - COMPOSER_ABOVE - card_h - status_h - tasks_h).max(1.);
         let chat = &self.chats[&key];
         let column = div().flex_none().w_full().h(px(column_h));
         let column = if chat.count == 0 {
@@ -215,6 +217,7 @@ impl Phone {
             .text_color(rgb(racks::TEXT_PRIMARY))
             .child(column)
             .children(status)
+            .children(tasks.map(|t| t.1))
             .children(card.map(|c| c.1))
             .child(composer.1.mt(px(COMPOSER_ABOVE)))
     }

@@ -181,7 +181,7 @@ private struct RunningRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             TaskCard(task: task) {
-                Text("\(RunningTask.clock(task.elapsed(at: now))) · \(task.latest)")
+                Text([RunningTask.clock(task.elapsed(at: now)), task.percent.map { "\($0)%" }, task.latest].compactMap { $0 }.joined(separator: " · "))
                     .monospacedDigit()
                     .foregroundStyle(Racks.Tone.accent.color)
                     .truncationMode(.tail)

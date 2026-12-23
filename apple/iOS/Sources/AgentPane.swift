@@ -60,8 +60,10 @@ struct AgentPane: View {
                 }
             }
             .overlay { TaskFullView(chat: chat) { model.readTaskOutput(chat, task: $0) } }
-            StatusLine(waiting: !asking.isEmpty, tasks: chat.footer?.tasks.count ?? 0) { tasksOpen = true }
+            StatusLine(waiting: !asking.isEmpty)
                 .padding(.horizontal, Racks.Space.chatSide)
+            TaskRows(tasks: chat.footer?.tasks ?? []) { tasksOpen = true }
+                .padding(.horizontal, Racks.Space.bottomSide)
             if let notice = chat.notice {
                 Notice(text: notice) { model.dismissNotice(chat) }
                     .padding([.horizontal, .top], 10)
@@ -297,38 +299,21 @@ struct PhonePermissionChoices: View {
     }
 }
 
-/// The line under the conversation (HANDOFF.md §4.7): "Waiting on you" in orange while a request waits, then
-/// "N running tasks" in accent, which opens the tasks. Draws nothing when neither holds.
+/// The line under the conversation (HANDOFF.md §4.7): "Waiting on you" in orange while a request waits. Draws
+/// nothing otherwise.
 struct StatusLine: View {
     let waiting: Bool
-    let tasks: Int
-    let openTasks: () -> Void
 
     var body: some View {
-        if waiting || tasks > 0 {
+        if waiting {
             HStack(spacing: Racks.Space.gapSmall) {
-                if waiting {
-                    HStack(spacing: Racks.Chat.statusDotGap) {
-                        Circle().fill(Racks.Tone.needsYou.color)
-                        Circle().fill(Racks.Tone.needsYou.color).opacity(0.5)
-                    }
-                    .frame(width: Racks.Chat.statusDot * 2 + Racks.Chat.statusDotGap, height: Racks.Chat.statusDot)
-                    .accessibilityHidden(true)
-                    Text("Waiting on you").foregroundStyle(Racks.Tone.needsYou.color)
+                HStack(spacing: Racks.Chat.statusDotGap) {
+                    Circle().fill(Racks.Tone.needsYou.color)
+                    Circle().fill(Racks.Tone.needsYou.color).opacity(0.5)
                 }
-                if waiting && tasks > 0 {
-                    Text("·").foregroundStyle(Racks.Tone.textTertiary.color)
-                }
-                if tasks > 0 {
-                    Button(action: openTasks) {
-                        Text(tasks == 1 ? "1 running task" : "\(tasks) running tasks")
-                            .foregroundStyle(Racks.Tone.accent.color)
-                            .frame(minHeight: Racks.Space.hitTarget)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("running tasks")
-                }
+                .frame(width: Racks.Chat.statusDot * 2 + Racks.Chat.statusDotGap, height: Racks.Chat.statusDot)
+                .accessibilityHidden(true)
+                Text("Waiting on you").foregroundStyle(Racks.Tone.needsYou.color)
                 Spacer(minLength: 0)
             }
             .racksFont(.toolRow)

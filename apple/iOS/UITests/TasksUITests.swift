@@ -17,10 +17,19 @@ final class TasksUITests: XCTestCase {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
         if allow.waitForExistence(timeout: 10) { allow.tap() }
 
-        // The status line's "3 running tasks" opens the sheet.
-        let open = app.buttons["running tasks"]
-        XCTAssertTrue(open.waitForExistence(timeout: 60), "the status line offers the running tasks")
-        XCTAssertEqual(open.label, "3 running tasks")
+        // Three tasks run: two have rows above the composer, and "1 more" opens the sheet.
+        let open = app.buttons["tasks more"]
+        XCTAssertTrue(open.waitForExistence(timeout: 60), "the third task is counted under the rows")
+        XCTAssertEqual(open.label, "1 more")
+        let row = app.buttons["task row bash-1"]
+        XCTAssertTrue(row.label.contains("Build the Release app") && row.label.contains("42%"), "the command's row: \(row.label)")
+        XCTAssertTrue(app.buttons["task row agent-1"].exists)
+        XCTAssertFalse(app.buttons["task row agent-2"].exists, "the third task has no row")
+        sync("rows")
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Background tasks"].waitForExistence(timeout: 10), "a row opens the sheet")
+        app.buttons["sheet close"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
         open.tap()
         XCTAssertTrue(app.staticTexts["Background tasks"].waitForExistence(timeout: 10), "the sheet's title draws")
 

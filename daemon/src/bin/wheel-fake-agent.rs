@@ -729,11 +729,11 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
     if text.contains("start background") {
         // Shaped as Claude Code sends it: the call, the set, the start linking the two, the
         // result naming the output file, and a subagent's progress. The command's output file
-        // holds three lines; a test appends more.
+        // holds three lines and a progress code (`OSC 9;4`) at 42%; a test appends more.
         let dir = std::env::temp_dir().join(format!("wheel-fake-tasks-{}", turn.session));
         std::fs::create_dir_all(&dir).unwrap();
         let output = dir.join("bash-1.output");
-        std::fs::write(&output, "line 1\nline 2\nline 3\n").unwrap();
+        std::fs::write(&output, "line 1\nline 2\n\u{1b}]9;4;1;42\u{7}line 3\n").unwrap();
         turn.tool("bg-call-1", "Bash", json!({"command": "make deploy-client", "description": "Build the Release app", "run_in_background": true}));
         turn.tool("bg-call-2", "Agent", json!({"prompt": "Find every caller of AgentFooter", "subagent_type": "Explore", "description": "find callers", "run_in_background": true}));
         let tasks = json!([
@@ -748,6 +748,22 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
         turn.tool_done("bg-call-1", &format!("Command running in background with ID: bash-1. Output is being written to: {}. You will be notified when it completes.", output.display()));
         turn.tool_done("bg-call-2", "Async agent launched successfully.");
         turn.out.send(json!({"type": "system", "subtype": "task_progress", "task_id": "agent-1", "tool_use_id": "bg-call-2", "usage": {"total_tokens": 26666, "tool_uses": 2, "duration_ms": 12063}, "last_tool_name": "Bash", "session_id": turn.session}));
+    }
+    if text.contains("more background") || text.contains("drop background") || text.contains("restore background") {
+        // The set changes under the running tasks: five of them, then the first subagent ends and
+        // one behind it moves up, then the first three again.
+        let shell = json!({"task_id": "bash-1", "task_type": "local_bash", "description": "Build the Release app"});
+        let agent = |id: &str, kind: &str, what: &str| json!({"task_id": id, "task_type": "local_agent", "subagent_type": kind, "description": what});
+        let first = agent("agent-1", "Explore", "find callers");
+        let second = agent("agent-2", "code-reviewer", "review the diff");
+        let tasks = if text.contains("more background") {
+            vec![shell, first, second, agent("agent-3", "Explore", "read docs"), agent("agent-4", "Explore", "read tests")]
+        } else if text.contains("drop background") {
+            vec![shell, second]
+        } else {
+            vec![shell, first, second]
+        };
+        turn.out.send(json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks, "session_id": turn.session}));
     }
     if text.contains("start workflow") {
         // A dynamic workflow as Claude Code 2.1.336 reports it: listed as `local_workflow` with no

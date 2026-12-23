@@ -12,6 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use notify::{RecursiveMode, Watcher};
 use wheel_proto::BackgroundTask;
 
+use crate::program_status::{percent_of, Event, Scanner};
+
 /// Lines of output a task shows in the footer.
 pub const TAIL_LINES: usize = 8;
 /// The most output `task_output` returns, and the most a streamed task keeps.
@@ -28,10 +30,55 @@ struct Streamed {
     truncated: bool,
 }
 
+/// A task's progress codes (`OSC 9;4`), read once each as its output arrives.
+#[derive(Default)]
+struct Progress {
+    scanner: Scanner,
+    percent: Option<u8>,
+    /// How much of the task's output file has been read.
+    read: u64,
+}
+
+impl Progress {
+    fn feed(&mut self, task: &str, bytes: &[u8]) {
+        let mut events = Vec::new();
+        self.scanner.feed(bytes, &mut events);
+        let before = self.percent;
+        for event in events {
+            if let Event::Progress(state, value) = event {
+                self.percent = percent_of(state, value);
+            }
+        }
+        if self.percent != before {
+            tracing::info!(task, percent = ?self.percent, "background task percent");
+        }
+    }
+
+    /// Read what the output file gained since the last call; a file that shrank is read anew.
+    fn follow(&mut self, task: &str, path: &Path) -> std::io::Result<()> {
+        let mut file = File::open(path)?;
+        if file.metadata()?.len() < self.read {
+            *self = Progress::default();
+        }
+        file.seek(SeekFrom::Start(self.read))?;
+        let mut chunk = vec![0; 64 * 1024];
+        loop {
+            let n = file.read(&mut chunk)?;
+            if n == 0 {
+                return Ok(());
+            }
+            self.read += n as u64;
+            self.feed(task, &chunk[..n]);
+        }
+    }
+}
+
 /// Every running task's output for one agent.
 #[derive(Default)]
 pub struct TaskOutputs {
     streamed: HashMap<String, Streamed>,
+    /// What each task has said about how far along it is.
+    progress: HashMap<String, Progress>,
     /// The directories watched for the named output files, each with its watcher.
     watched: HashMap<PathBuf, crate::fswatch::Handle>,
 }
@@ -42,6 +89,7 @@ impl TaskOutputs {
     /// watcher's thread on every write in a watched directory.
     pub fn sync(&mut self, tasks: &[BackgroundTask], changed: impl Fn() + Clone + Send + 'static) {
         self.streamed.retain(|id, _| tasks.iter().any(|t| &t.id == id));
+        self.progress.retain(|id, _| tasks.iter().any(|t| &t.id == id));
         let dirs: Vec<PathBuf> = tasks
             .iter()
             .filter_map(|t| t.output_path.as_deref())
@@ -73,6 +121,7 @@ impl TaskOutputs {
 
     /// Take output the agent streamed for task `id`.
     pub fn append(&mut self, id: &str, chunk: &str) {
+        self.progress.entry(id.to_string()).or_default().feed(id, chunk.as_bytes());
         let held = self.streamed.entry(id.to_string()).or_default();
         held.text.push_str(chunk);
         held.bytes += chunk.len() as u64;
@@ -87,30 +136,38 @@ impl TaskOutputs {
         }
     }
 
-    /// Fill each task's last lines, size, time of last output and read error from its output.
-    pub fn fill(&self, tasks: &mut [BackgroundTask]) {
+    /// Fill each task's last lines, size, time of last output, percentage and read error from its
+    /// output.
+    pub fn fill(&mut self, tasks: &mut [BackgroundTask]) {
         for task in tasks {
             if let Some(held) = self.streamed.get(&task.id) {
                 task.tail = last_lines(&held.text, TAIL_LINES);
                 task.output_bytes = held.bytes;
                 task.last_output_ms = held.last_ms;
-                continue;
-            }
-            let Some(path) = task.output_path.as_deref() else { continue };
-            match tail_file(Path::new(path)) {
-                Ok(Some((tail, bytes, last_ms))) => {
-                    task.tail = tail;
-                    task.output_bytes = bytes;
-                    task.last_output_ms = last_ms;
-                    task.output_error = None;
+            } else if let Some(path) = task.output_path.as_deref() {
+                let progress = self.progress.entry(task.id.clone()).or_default();
+                let read = tail_file(Path::new(path)).and_then(|tail| {
+                    if tail.is_some() {
+                        progress.follow(&task.id, Path::new(path))?;
+                    }
+                    Ok(tail)
+                });
+                match read {
+                    Ok(Some((tail, bytes, last_ms))) => {
+                        task.tail = tail;
+                        task.output_bytes = bytes;
+                        task.last_output_ms = last_ms;
+                        task.output_error = None;
+                    }
+                    // Not written yet: the agent makes the file when the task first prints.
+                    Ok(None) => {}
+                    Err(e) => {
+                        tracing::debug!(task = %task.id, path, error = %e, "task output unreadable");
+                        task.output_error = Some(format!("cannot read {path}: {e}"));
+                    }
                 }
-                // Not written yet: the agent makes the file when the task first prints.
-                Ok(None) => {}
-                Err(e) => {
-                    tracing::debug!(task = %task.id, path, error = %e, "task output unreadable");
-                    task.output_error = Some(format!("cannot read {path}: {e}"));
-                }
             }
+            task.percent = self.progress.get(&task.id).and_then(|p| p.percent);
         }
     }
 
@@ -286,8 +343,42 @@ mod tests {
     }
 
     #[test]
+    fn a_task_reports_the_percentage_of_its_last_progress_code() {
+        let mut outputs = TaskOutputs::default();
+        let mut tasks = vec![BackgroundTask { id: "i1".into(), ..Default::default() }];
+        // Streamed, with a code cut between two chunks.
+        outputs.append("i1", "\u{1b}]9;4;1;");
+        outputs.append("i1", "7\u{7}frame 7\n");
+        outputs.fill(&mut tasks);
+        assert_eq!((tasks[0].percent, tasks[0].tail.clone()), (Some(7), vec!["frame 7".to_owned()]));
+
+        let dir = crate::test_support::scratch();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.output");
+        let mut body = "\u{1b}]9;4;1;30\u{7}go\n".to_owned();
+        std::fs::write(&path, &body).unwrap();
+        let mut tasks = vec![BackgroundTask { id: "f".into(), output_path: Some(path.display().to_string()), ..Default::default() }];
+        outputs.fill(&mut tasks);
+        assert_eq!(tasks[0].percent, Some(30));
+        // More than a tail read between two reads: the code is still seen.
+        body.push_str("\u{1b}]9;4;1;80\u{7}");
+        body.push_str(&"x\n".repeat(TAIL_REACH as usize));
+        std::fs::write(&path, &body).unwrap();
+        outputs.fill(&mut tasks);
+        assert_eq!(tasks[0].percent, Some(80));
+        // Removed, then far behind the end: it stays removed.
+        body.push_str("\u{1b}]9;4;0\u{7}");
+        body.push_str(&"x\n".repeat(TAIL_REACH as usize));
+        std::fs::write(&path, &body).unwrap();
+        outputs.fill(&mut tasks);
+        assert_eq!(tasks[0].percent, None);
+        outputs.sync(&[], || {});
+        assert!(outputs.progress.is_empty(), "forgotten with the task");
+    }
+
+    #[test]
     fn an_unreadable_output_file_is_said_on_the_task() {
-        let outputs = TaskOutputs::default();
+        let mut outputs = TaskOutputs::default();
         let dir = crate::test_support::scratch();
         std::fs::create_dir_all(&dir).unwrap();
         // A directory where the file should be: it exists and cannot be read as one.

@@ -194,3 +194,10 @@ fn the_gaps_grow_with_the_density() {
     assert_eq!(metrics::line_spacing(14.0, 1.625), 14.0 * (1.625 - 1.2));
     assert_eq!(metrics::line_spacing(14.0, 1.0), 0.0);
 }
+
+#[test]
+fn two_running_tasks_have_rows_and_the_rest_are_counted() {
+    assert_eq!(crate::task_rows_more(0), None);
+    assert_eq!(crate::task_rows_more(2), None);
+    assert_eq!(crate::task_rows_more(5).as_deref(), Some("3 more"));
+}

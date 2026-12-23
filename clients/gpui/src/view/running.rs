@@ -50,6 +50,13 @@ impl Client {
         }
     }
 
+    /// A press on the strip's last row: every running task gets a row, or the list folds again.
+    pub fn toggle_all_tasks(&mut self, agent: &str) {
+        self.press(format!("task more {agent}"));
+        let state = self.running.agents.entry(agent.to_owned()).or_default();
+        state.all = !state.all;
+    }
+
     /// The expand control on a row, and a tab of the full view: the full view shows `task`.
     pub fn open_full_task(&mut self, agent: &str, task: &str) {
         self.press(format!("task full {task}"));
@@ -139,6 +146,7 @@ impl Client {
             "started_ms": task.started_ms, "elapsed": running::clock(running::elapsed_secs(task, now)), "latest": running::latest(task), "tail": task.tail,
             "output_bytes": task.output_bytes, "quiet_secs": running::quiet_secs(task, now), "output_error": task.output_error,
             "summary": task.summary, "progress": running::progress(task).map(|(done, total)| json!({"done": done, "total": total})),
+            "percent": task.percent,
             "progress_bar_drawn": self.control_bounds(agent, &format!("task-progress:{}", task.id)).is_some(),
             "expanded": state.expanded.contains(&task.id), "output_read_bytes": state.outputs.get(&task.id).map(|(text, _)| text.len()),
             "output_read": state.outputs.get(&task.id).map(|(text, _)| text),
@@ -149,7 +157,8 @@ impl Client {
             let Kind::Tool { id, .. } = &row.kind else { return None };
             running::marked(&footer.tasks, id).map(|task| json!({"row": ix, "call": id, "task": task.id, "text": running::mark_text(task, now)}))
         }).collect()).unwrap_or_default();
-        json!({"background_text": crate::footer::background_text(footer), "branch": footer.branch, "tasks": tasks, "full_task": state.full, "marks": marks, "ticking": self.redraw_due.is_some(),
+        json!({"more": running::more_text(&footer.tasks, state.all), "all_rows": state.all, "more_drawn": self.control_bounds(agent, "task-more").is_some(),
+            "background_text": crate::footer::background_text(footer), "branch": footer.branch, "tasks": tasks, "full_task": state.full, "marks": marks, "ticking": self.redraw_due.is_some(),
             "full_view_drawn": state.full.as_ref().is_some_and(|task| self.control_bounds(agent, &format!("task-close:{task}")).is_some())})
     }
 
@@ -162,7 +171,7 @@ impl Client {
         }
         let none = AgentTasks::default();
         let state = self.running.agents.get(agent).unwrap_or(&none);
-        let height = running::strip_height(tasks, &state.expanded);
+        let height = running::strip_height(tasks, &state.expanded, state.all);
         let full = state.full.as_ref().and_then(|id| tasks.iter().find(|t| &t.id == id)).map(|task| self.full_view(agent, task, tasks, state, cx));
         TaskParts { strip: Some(self.strip(pane, agent, tasks, state, height, cx)), height, full }
     }
@@ -170,7 +179,7 @@ impl Client {
     fn strip(&self, pane: &str, agent: &str, tasks: &[BackgroundTask], state: &AgentTasks, height: f32, cx: &mut Context<Self>) -> gpui::Div {
         let now = settings::now_ms();
         let mut rows = div().flex_none().flex().flex_col().mt_1().h(px(height - 4.)).rounded_md().border_1().border_color(rgb(RULE)).bg(rgb(crate::racks::SURFACE_CODE)).overflow_hidden();
-        for (i, task) in tasks.iter().enumerate() {
+        for (i, task) in running::rows_shown(tasks, state.all).iter().enumerate() {
             if i > 0 {
                 rows = rows.child(div().flex_none().h(px(1.)).bg(rgb(RULE)));
             }
@@ -190,6 +199,10 @@ impl Client {
                 .child(div().flex_none().max_w(px(220.)).truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(crate::racks::TEXT_PRIMARY)).child(task.name.clone()))
                 .child(div().flex_1().min_w_0().truncate().font_family("Menlo").text_color(rgb(if quiet { crate::racks::NEEDS_YOU } else { MUTED })).child(running::row_text(task, now, open)))
                 .when_some(running::progress(task), |d, (done, total)| d.child(progress_bar(done, total).child(recorded(agent, &format!("task-progress:{}", task.id), &self.controls))))
+                // A workflow's bar counts its agents; any other task's is the percentage it printed.
+                .when_some(task.percent.filter(|_| running::progress(task).is_none()), |d, percent| d
+                    .child(progress_bar(percent.into(), 100).child(recorded(agent, &format!("task-progress:{}", task.id), &self.controls)))
+                    .child(div().flex_none().w(px(30.)).flex().justify_end().text_color(rgb(MUTED)).child(format!("{percent}%"))))
                 .child(div().flex_none().w(px(52.)).flex().justify_end().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(running::clock(running::elapsed_secs(task, now))))
                 .child(div().id(gpui::ElementId::Name(format!("task-full-{pane}-{}", task.id).into())).relative().flex_none().cursor_pointer().text_color(rgb(MUTED))
                     .tooltip(tip("Show this task's whole output over the transcript"))
@@ -212,6 +225,21 @@ impl Client {
                     .child(div().flex_none().h(px(running::LINE)).truncate().text_xs().text_color(rgb(FAINT)).child(running::facts(task, now))));
             }
             rows = rows.child(row);
+        }
+        if let Some(label) = running::more_text(tasks, state.all) {
+            let a = agent.to_owned();
+            let chevron = if state.all { "chevron.down" } else { "chevron.up" };
+            rows = rows.child(div().flex_none().h(px(1.)).bg(rgb(RULE))).child(
+                div().id(gpui::ElementId::Name(format!("task-more-{pane}").into())).relative().flex_none().h(px(running::ROW))
+                    .flex().items_center().justify_center().gap_1().cursor_pointer().text_xs().text_color(rgb(crate::racks::ACCENT))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        this.toggle_all_tasks(&a);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .child(label)
+                    .children(self.symbol(chevron, 10., crate::racks::ACCENT))
+                    .child(recorded(agent, "task-more", &self.controls)));
         }
         rows
     }
@@ -284,7 +312,7 @@ impl Client {
     }
 }
 
-/// A workflow's finished agents as a filled share of a fixed-width track.
+/// A share of a task done, filled along a fixed-width track.
 fn progress_bar(done: usize, total: usize) -> gpui::Div {
     const WIDTH: f32 = 56.;
     let fill = if total == 0 { 0. } else { WIDTH * done.min(total) as f32 / total as f32 };

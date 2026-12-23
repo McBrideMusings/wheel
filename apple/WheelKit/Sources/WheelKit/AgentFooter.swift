@@ -124,21 +124,23 @@ public struct RunningTask: Decodable, Equatable, Sendable, Identifiable {
     public let toolUses: UInt32?
     public let lastTool: String?
     public let tokens: UInt64?
+    /// The percentage the task last reported through a progress code in its output, 0 to 100.
+    public let percent: UInt8?
     /// How it ended; nil while it runs.
     public let end: End?
 
-    public init(id: String, kind: Kind, name: String, command: String? = nil, call: String? = nil, startedMs: UInt64, outputPath: String? = nil, tail: [String] = [], outputBytes: UInt64 = 0, outputError: String? = nil, lastOutputMs: UInt64? = nil, toolUses: UInt32? = nil, lastTool: String? = nil, tokens: UInt64? = nil, end: End? = nil) {
+    public init(id: String, kind: Kind, name: String, command: String? = nil, call: String? = nil, startedMs: UInt64, outputPath: String? = nil, tail: [String] = [], outputBytes: UInt64 = 0, outputError: String? = nil, lastOutputMs: UInt64? = nil, toolUses: UInt32? = nil, lastTool: String? = nil, tokens: UInt64? = nil, percent: UInt8? = nil, end: End? = nil) {
         self.id = id; self.kind = kind; self.name = name; self.command = command; self.call = call
         self.startedMs = startedMs; self.outputPath = outputPath; self.tail = tail; self.outputBytes = outputBytes
         self.outputError = outputError; self.lastOutputMs = lastOutputMs; self.toolUses = toolUses
-        self.lastTool = lastTool; self.tokens = tokens; self.end = end
+        self.lastTool = lastTool; self.tokens = tokens; self.percent = percent; self.end = end
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, name, command, call, tail
         case startedMs = "started_ms", outputPath = "output_path", outputBytes = "output_bytes"
         case outputError = "output_error", lastOutputMs = "last_output_ms", toolUses = "tool_uses"
-        case lastTool = "last_tool", tokens, end
+        case lastTool = "last_tool", tokens, percent, end
     }
 
     public init(from decoder: Decoder) throws {
@@ -157,6 +159,7 @@ public struct RunningTask: Decodable, Equatable, Sendable, Identifiable {
         toolUses = try c.decodeIfPresent(UInt32.self, forKey: .toolUses)
         lastTool = try c.decodeIfPresent(String.self, forKey: .lastTool)
         tokens = try c.decodeIfPresent(UInt64.self, forKey: .tokens)
+        percent = try c.decodeIfPresent(UInt8.self, forKey: .percent)
         end = try c.decodeIfPresent(End.self, forKey: .end)
     }
 

@@ -32,7 +32,7 @@ Home (hosts → spaces → sessions)
 |---|---|---|
 | R1 | `R-Home.dc.html` | Home. Each host (Studio, MacBook Pro) is a header with icon, name and `•••`. Under it, each space is a grey section header with ⊕ (new pane) and ⌄ (collapse), followed by a pill card of session rows: agent tile, title, chevron. Row status: orange dot on the tile = needs you; blue dot = new output; `•••` before the chevron = working. Bottom bar, left to right: settings, orchestrator, [search · palette] pill, eye (orange dot when anything needs you). |
 | R2 | `R-Agents.dc.html` | Agents view, opened from the eye. Sections Needs you / Working / Done. The first needs-you permission is expanded with the command, Deny and Allow, so it can be answered in one tap. Other needs-you rows have inline Reply or Review. |
-| R3 | `R-Chat.dc.html` | Agent chat. Header: back · centred pill (session title / space · harness) · pill with overview button + `•••`. Transcript: plain 17pt text with no bubbles for the agent, and faded **tool rows** (icon + grey text + ›). Status line ("Waiting on you · 2 running tasks"). The permission card sits **above the composer**, not in the transcript. Two-row composer. Pane pill at the bottom. |
+| R3 | `R-Chat.dc.html` | Agent chat. Header: back · centred pill (session title / space · harness) · pill with overview button + `•••`. Transcript: plain 17pt text with no bubbles for the agent, and faded **tool rows** (icon + grey text + ›). Status line ("Waiting on you") over the rows of running tasks. The permission card sits **above the composer**, not in the transcript. Two-row composer. Pane pill at the bottom. |
 | R4 | `R-Terminal.dc.html` | Terminal pane: Ghostty view, layout mini-map at top right, pane pill. |
 | R5 | `R-Overview.dc.html` | Session overview: one page per space of the session. Pane cards with labels; the current pane has a white ring. Host switcher pill, space name and page dots. |
 | R6 | `R-Voice.dc.html` | Voice mode as an **overlay on the chat**. The transcript stays visible, and your speech appears as a dashed live bubble. Voice approvals show as tool rows ("✓ Approved by voice · git push"). The composer is replaced by a large mic (listening ring), then + · model pill · read-aloud toggle · white ✕ (end). The pane pill stays, so you can look at other panes while talking. |
@@ -77,7 +77,7 @@ Typography: use **SF Pro** (the mockups use Inter as a stand-in) and **SF Mono**
 | `text.code` | `#C9CCD1` | Mono text |
 | `text.reply` | `#C4C5C7` | An agent reply's body text |
 | `text.strong` | `#FFFFFF` | Bold, headings and table headers in a reply |
-| `accent` | `#3B82F6` | Allow button, selected eye, context ring, links ("2 running tasks") |
+| `accent` | `#3B82F6` | Allow button, selected eye, context ring, links ("3 more") |
 | `select.navy` | `#1B2B47` | Highlighted row in palette, slash menu, tree |
 | `codeChip.text` / `.bg` / `.border` | `#7FB2FF` / `#16203A` / `#233258` | Inline code in messages |
 
@@ -159,7 +159,7 @@ Sits above the composer. `surface.card`, 24 radius, inner border `#4A3412`.
 
 ### 4.7 Status line
 
-A small line under the last message: "Waiting on you" in orange, then "· N running tasks" in `accent`, which opens R10.
+A small line under the last message: "Waiting on you" in orange. Under it, while tasks run, a `surface.card` box (radius 16) with a 34 pt row for each of the first two (dot, name, percentage when the task printed one, running time), then "3 more" in `accent`; a tap on any of them opens R10.
 
 ### 4.8 Suggested replies
 

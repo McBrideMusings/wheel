@@ -124,6 +124,8 @@ pub struct Phone {
     pub next_req: u64,
     /// The sheet over the screen, while one is open.
     pub sheet: Option<crate::sheet::Sheet>,
+    /// Chats whose running tasks have a timer redrawing them.
+    pub task_ticks: std::collections::HashSet<String>,
     /// The sheet a launch opens over the first agent page it shows (`WHEEL_IOS_SHEET=tasks` or `tool`), a check's hook.
     pub start_sheet: Option<String>,
     /// The panes list shows in place of the shown space's pages, and its backgrounded agents.
@@ -612,6 +614,7 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 images: ImageState::default(),
                 next_req: 0,
                 sheet: None,
+                task_ticks: Default::default(),
                 start_sheet: std::env::var("WHEEL_IOS_SHEET").ok().filter(|s| !s.is_empty()),
                 panes_open: false,
                 show_backgrounded: false,

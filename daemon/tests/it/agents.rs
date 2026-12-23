@@ -1130,7 +1130,9 @@ async fn running_background_tasks_reach_clients_with_command_call_and_live_outpu
     assert_eq!(shell.command.as_deref(), Some("make deploy-client"));
     assert_eq!(shell.call.as_deref(), Some("bg-call-1"));
     assert_eq!(shell.tail, vec!["line 1", "line 2", "line 3"]);
-    assert_eq!(shell.output_bytes, 21);
+    assert_eq!(shell.output_bytes, 32);
+    // The percentage is the progress code the command printed, which its lines do not show.
+    assert_eq!(shell.percent, Some(42));
     assert!(shell.started_ms > 0 && shell.last_output_ms.is_some());
     let sub = &footer.tasks[1];
     assert_eq!((sub.kind, sub.name.as_str()), (TaskKind::Agent, "Explore: find callers"));
@@ -1141,14 +1143,15 @@ async fn running_background_tasks_reach_clients_with_command_call_and_live_outpu
     // A write to the output file reaches every client within the second the footer waits.
     let path = shell.output_path.clone().unwrap();
     let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
-    std::io::Write::write_all(&mut file, b"line 4\n").unwrap();
+    std::io::Write::write_all(&mut file, b"\x1b]9;4;1;90\x07line 4\n").unwrap();
     drop(file);
     let footer = tokio::time::timeout(Duration::from_secs(5), footer_until(&mut ws, &agent, |f| {
         f.tasks.first().is_some_and(|t| t.tail.last().map(String::as_str) == Some("line 4"))
     }))
     .await
     .expect("the new line reaches the footer");
-    assert_eq!(footer.tasks[0].output_bytes, 28);
+    assert_eq!((footer.tasks[0].output_bytes, footer.tasks[0].percent), (50, Some(90)));
+    assert_eq!(footer.tasks[1].percent, None);
 
     // The full output is read on request.
     send(&mut ws, ClientMsg::TaskOutput { req: Some(41), agent: agent.clone(), task: "bash-1".into() }).await;

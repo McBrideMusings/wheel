@@ -30,7 +30,7 @@ pub fn line_counts(old: Option<&str>, new: &str) -> LineCounts {
 
 /// The type sizes and gaps as one table, re-exported for the Mac.
 pub use metrics::METRICS;
-pub use words::{format_clock, format_elapsed};
+pub use words::{format_clock, format_elapsed, task_row_limit, task_rows_more};
 
 /// The agent event's `kind` as wheeld sends it, or nothing when the text is not an event.
 #[uniffi::export]

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # § iPhone background tasks sheet (wheel-grl9.2.10): an agent running a command and two subagents
-# (`wheel-fake-agent`'s "start background"). TasksUITests, with real taps, opens the sheet from the status
-# line, checks the command's stop button and live timer, stops it (wheeld sends Claude Code's `stop_task`),
+# (`wheel-fake-agent`'s "start background"). TasksUITests, with real taps, checks the two rows and "1 more"
+# above the composer, opens the sheet from each, checks the command's stop button and live timer, stops it (wheeld sends Claude Code's `stop_task`),
 # then this script ends the tasks ("end background": the command failed with exit code 2, the subagents
 # completed) and the test checks the Finished rows and the command's detail. Shots in `$WHEEL_SHOTS`:
-# `tasks-running.png`, `tasks-stopped.png`, `tasks-failed.png`, `tasks-detail.png`.
+# `tasks-rows.png`, `tasks-running.png`, `tasks-stopped.png`, `tasks-failed.png`, `tasks-detail.png`.
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of WheelPhone (project-verify § iPhone home). With
 # SHOTS_ONLY=1 it installs that build's app, opens nothing and shoots the chat, so the base commit's build
@@ -38,6 +38,10 @@ if [ -n "${SHOTS_ONLY:-}" ]; then
 fi
 
 ios_ui_start TasksUITests/testStopAndFinished
+if step rows; then
+  xcrun simctl io "$UDID" screenshot "$SHOTS/tasks-rows.png" >/dev/null 2>&1
+  ack rows
+fi
 if step running; then
   xcrun simctl io "$UDID" screenshot "$SHOTS/tasks-running.png" >/dev/null 2>&1
   ack running

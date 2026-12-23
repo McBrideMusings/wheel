@@ -1224,7 +1224,7 @@ fn plus_menu(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Va
 /// Background tasks (wheel-96jo): the fake agent starts a background shell and a subagent; the
 /// strip above the composer has a row for each with its latest line and running time, and the
 /// shell's call on the transcript reads `● running m:ss`.
-async fn running_strip(run: Run, agent_pane: String, _agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
+async fn running_strip(run: Run, agent_pane: String, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     let mut run = run;
     let (window, native, output) = (run.window, run.native.clone(), run.output.clone());
     if window.update(cx, |c, _, _| c.focus.current.clone())?.as_deref() != Some(agent_pane.as_str()) {
@@ -1238,9 +1238,10 @@ async fn running_strip(run: Run, agent_pane: String, _agent_name: String, cx: &m
     erase(&native, draft, cx).await;
     let before = wait_pane(&mut run, &agent_pane, "before any task", |f| f["tasks"].as_array().is_some_and(Vec::is_empty) || f.is_null(), cx).await?;
     agent_send(&agent_pane, "start background", cx).await?;
-    let shown = |f: &Value| f["tasks"].as_array().is_some_and(|t| t.len() == 3 && t[1]["latest"] == "2 tool calls \u{b7} last: Bash \u{b7} 26.7k tokens" && t.iter().all(|t| t["strip_row_drawn"] == true))
+    let shown = |f: &Value| f["tasks"].as_array().is_some_and(|t| t.len() == 3 && t[1]["latest"] == "2 tool calls \u{b7} last: Bash \u{b7} 26.7k tokens" && t[0]["strip_row_drawn"] == true && t[1]["strip_row_drawn"] == true && t[2]["strip_row_drawn"] == false)
+        && f["more"] == "1 more" && f["more_drawn"] == true
         && f["marks"].as_array().is_some_and(|m| m.len() == 2);
-    let footer = match wait_pane(&mut run, &agent_pane, "one shell and two subagents in the strip", shown, cx).await {
+    let footer = match wait_pane(&mut run, &agent_pane, "one shell and one subagent in the strip, the third counted", shown, cx).await {
         Ok(footer) => footer,
         Err(e) => {
             let read = std::process::Command::new(std::env::var("WHEEL_CLIENT_CLI")?)
@@ -1252,7 +1253,7 @@ async fn running_strip(run: Run, agent_pane: String, _agent_name: String, cx: &m
     };
     let (shell, sub) = (&footer["tasks"][0], &footer["tasks"][1]);
     ensure!(footer["background_text"] == "1 shell \u{b7} 2 agents", "the status line reads {}", footer["background_text"]);
-    ensure!(shell["id"] == "bash-1" && shell["kind"] == "shell" && shell["command"] == "make deploy-client" && shell["call"] == "bg-call-1" && shell["latest"] == "line 3" && shell["output_bytes"] == 21,
+    ensure!(shell["id"] == "bash-1" && shell["kind"] == "shell" && shell["command"] == "make deploy-client" && shell["call"] == "bg-call-1" && shell["latest"] == "line 3" && shell["output_bytes"] == 32 && shell["percent"] == 42 && shell["progress_bar_drawn"] == true,
         "the shell's strip row: {shell}");
     ensure!(sub["id"] == "agent-1" && sub["kind"] == "agent" && sub["call"] == "bg-call-2", "the subagent's strip row: {sub}");
     let clock = |t: &Value| t["elapsed"].as_str().is_some_and(|e| e.split(':').count() == 2 && e.split(':').all(|p| p.chars().all(|c| c.is_ascii_digit())));
@@ -1262,7 +1263,26 @@ async fn running_strip(run: Run, agent_pane: String, _agent_name: String, cx: &m
     ensure!(text.starts_with("\u{25cf} running ") && clock(&json!({"elapsed": text.trim_start_matches("\u{25cf} running ")})), "the call's transcript row reads {mark}");
     ensure!(footer["ticking"] == true, "no redraw is armed to tick the clocks: {footer}");
     draw(window, Some(output.join("client-running-strip.png")), cx)?;
-    let report = json!({"before": before, "footer": footer, "mark": mark});
+    press_named(&native, window, &agent_name, "task-more", cx).await?;
+    let all = wait_pane(&mut run, &agent_pane, "every task with a row",
+        |f| f["all_rows"] == true && f["more"] == "Show less" && f["tasks"][2]["strip_row_drawn"] == true, cx).await?;
+    draw(window, Some(output.join("client-running-all.png")), cx)?;
+    press_named(&native, window, &agent_name, "task-more", cx).await?;
+    wait_pane(&mut run, &agent_pane, "the list folded again",
+        |f| f["all_rows"] == false && f["more"] == "1 more" && f["tasks"][2]["strip_row_drawn"] == false, cx).await?;
+    agent_send(&agent_pane, "more background", cx).await?;
+    let five = wait_pane(&mut run, &agent_pane, "five tasks, two with rows",
+        |f| f["more"] == "3 more" && f["tasks"][1]["strip_row_drawn"] == true && f["tasks"][2]["strip_row_drawn"] == false, cx).await?;
+    draw(window, Some(output.join("client-running-three-more.png")), cx)?;
+    press_named(&native, window, &agent_name, "task-more", cx).await?;
+    wait_pane(&mut run, &agent_pane, "five rows", |f| f["all_rows"] == true && f["tasks"][4]["strip_row_drawn"] == true, cx).await?;
+    draw(window, Some(output.join("client-running-five.png")), cx)?;
+    agent_send(&agent_pane, "drop background", cx).await?;
+    let dropped = wait_pane(&mut run, &agent_pane, "two tasks left, the later subagent moved up",
+        |f| f["tasks"].as_array().is_some_and(|t| t.len() == 2) && f["tasks"][1]["id"] == "agent-2" && f["tasks"][1]["strip_row_drawn"] == true && f["more"].is_null() && f["all_rows"] == false, cx).await?;
+    agent_send(&agent_pane, "restore background", cx).await?;
+    wait_pane(&mut run, &agent_pane, "three tasks again", |f| f["more"] == "1 more" && f["tasks"][1]["id"] == "agent-1", cx).await?;
+    let report = json!({"before": before, "footer": footer, "mark": mark, "all": all, "five": five, "dropped": dropped});
     Ok((run, report))
 }
 

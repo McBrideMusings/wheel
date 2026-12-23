@@ -235,6 +235,10 @@ public enum Racks {
         public static let statusLine: CGFloat = 30
         public static let statusDot: CGFloat = 5
         public static let statusDotGap: CGFloat = 4
+        /// The running tasks' rows above the composer.
+        public static let taskRow: CGFloat = 34
+        public static let taskRadius: CGFloat = 16
+        public static let taskDot: CGFloat = 7
         public static let modelPillGap: CGFloat = 6
     }
 

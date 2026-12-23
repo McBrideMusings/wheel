@@ -5115,6 +5115,10 @@ pub struct BackgroundTask {
     /// Why the output file named for the task could not be read, or that none was named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_error: Option<String>,
+    /// How far along the task says it is, 0 to 100: the last progress code (`OSC 9;4`) in its
+    /// output. None for a task that printed none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
     /// When output last grew, unix ms; none before any output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_output_ms: Option<u64>,

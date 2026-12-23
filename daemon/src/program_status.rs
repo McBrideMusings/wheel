@@ -26,6 +26,12 @@ const DEPTH_MAX: usize = 8;
 /// Records one terminal keeps; past this the least recently updated goes.
 pub(crate) const RECORDS_MAX: usize = 256;
 
+/// The percentage an OSC 9;4 report shows: only a set (1) or paused (4) one has one. A terminal
+/// pane and a background task both read it through here.
+pub(crate) fn percent_of(state: u8, progress: Option<u8>) -> Option<u8> {
+    progress.filter(|_| matches!(state, 1 | 4))
+}
+
 /// What the scanner found in a terminal's output, in the order the program wrote it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Event {
@@ -424,10 +430,8 @@ impl Records {
             3 => self.put(String::new(), State::Working, None, owner),
             _ => return false,
         }
-        if matches!(state, 1 | 4) {
-            if let Some(root) = self.records.get_mut("") {
-                root.progress = progress;
-            }
+        if let Some(root) = self.records.get_mut("") {
+            root.progress = percent_of(state, progress);
         }
         true
     }
