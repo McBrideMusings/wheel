@@ -7,16 +7,6 @@ import Network
 @testable import WheelKit
 
 struct RichFencesTests {
-    @Test func aDiffFenceTagsHeadersHunksAndChangedLines() {
-        let lines = DiffFence.parse("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n")
-        #expect(lines.map(\.kind) == [.file, .file, .hunk, .context, .removed, .added])
-    }
-
-    @Test func aRemovedSQLCommentInsideAHunkIsARemovedLine() {
-        let lines = DiffFence.parse("--- a/q.sql\n+++ b/q.sql\n@@ -1 +1 @@\n--- note\n+++ other\n")
-        #expect(lines.map(\.kind) == [.file, .file, .hunk, .removed, .added])
-    }
-
     @Test func malformedOrDeclaredMarkupIsRefused() {
         #expect(SVGFence.sanitize("<svg><scr<script></script>ipt>alert(1)</script></svg>") == nil)
         #expect(SVGFence.sanitize("<!DOCTYPE svg [<!ENTITY x SYSTEM \"http://127.0.0.1:1/\">]><svg>&x;</svg>") == nil)

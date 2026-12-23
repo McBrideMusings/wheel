@@ -477,6 +477,56 @@ fn escape_block_start(line: &str) -> String {
     if block { format!("\\{line}") } else { line.to_owned() }
 }
 
+/// What a colour swatch sits on after its hex code: narrow no-break spaces, so it cannot wrap away
+/// from the code.
+const SWATCH_ROOM: &str = "\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}";
+
+/// `text` as it is drawn, with room after each inline code span that names a hex colour: the text,
+/// its runs moved to match, and each swatch's (byte position, 0xRRGGBBAA). Only the drawing reads
+/// this; `without_swatch_room` takes the room back out of a copy.
+pub fn swatch_room(text: &str, runs: &[Run]) -> Option<(String, Vec<Run>, Vec<(usize, u32)>)> {
+    let ends: Vec<(usize, u32)> = flatten(runs).iter().filter(|r| r.mark.code).filter_map(|r| Some((r.range.end, rgba_of(&wheel_chat::fences::hex_swatch(text[r.range.clone()].to_owned())?)))).collect();
+    if ends.is_empty() {
+        return None;
+    }
+    let shift = |at: usize, inclusive: bool| at + SWATCH_ROOM.len() * ends.iter().filter(|(end, _)| if inclusive { *end <= at } else { *end < at }).count();
+    let mut out = text.to_owned();
+    for (end, _) in ends.iter().rev() {
+        out.insert_str(*end, SWATCH_ROOM);
+    }
+    let runs = runs.iter().map(|r| Run { range: shift(r.range.start, true)..shift(r.range.end, false), mark: r.mark.clone() }).collect();
+    let swatches = ends.iter().enumerate().map(|(n, (end, rgba))| (end + n * SWATCH_ROOM.len(), *rgba)).collect();
+    Some((out, runs, swatches))
+}
+
+/// Copied text without the room `swatch_room` added, the part of it a selection caught included.
+pub fn without_swatch_room(copied: &str) -> String {
+    let narrow = '\u{202F}';
+    let mut out = String::with_capacity(copied.len());
+    let mut chars = copied.chars().peekable();
+    while let Some(c) = chars.next() {
+        let mut run = 1;
+        while c == narrow && chars.next_if_eq(&narrow).is_some() {
+            run += 1;
+        }
+        // One on its own inside the text is the writer's (French punctuation).
+        if c != narrow || (run == 1 && !out.is_empty() && chars.peek().is_some()) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// 3, 6 or 8 hex digits as 0xRRGGBBAA.
+fn rgba_of(digits: &str) -> u32 {
+    let n = u32::from_str_radix(digits, 16).unwrap_or(0);
+    match digits.len() {
+        3 => ((n >> 8) * 17) << 24 | ((n >> 4 & 0xf) * 17) << 16 | ((n & 0xf) * 17) << 8 | 0xff,
+        6 => n << 8 | 0xff,
+        _ => n,
+    }
+}
+
 /// A table while its cells arrive: `cells` is the row being filled.
 #[derive(Default)]
 struct TableBuild {
@@ -518,6 +568,19 @@ mod tests {
         assert_eq!(marks[1], ("it", &Mark { italic: true, ..Mark::default() }));
         assert_eq!(marks[2], ("code", &Mark { code: true, ..Mark::default() }));
         assert_eq!(marks[3], ("a link", &Mark { link: Some("https://x.y".into()), ..Mark::default() }));
+    }
+
+    #[test]
+    fn a_hex_colour_in_code_gets_room_for_its_swatch_and_copies_without_it() {
+        let Block::Paragraph(p) = &parse("`#0af`, **b** and `#zz`")[0] else { panic!() };
+        let (text, runs, swatches) = swatch_room(&p.text, &p.runs).unwrap();
+        assert_eq!(swatches, vec![(4, 0x00aaffff)]);
+        assert_eq!(text, format!("#0af{SWATCH_ROOM}, b and #zz"));
+        let marked: Vec<&str> = runs.iter().map(|r| &text[r.range.clone()]).collect();
+        assert_eq!(marked, vec!["#0af", "b", "#zz"]);
+        assert_eq!(without_swatch_room(&text), p.text);
+        assert_eq!(without_swatch_room("#0af\u{202F}"), "#0af");
+        assert_eq!(without_swatch_room("Oui\u{202F}!"), "Oui\u{202F}!");
     }
 
     #[test]

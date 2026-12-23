@@ -7,6 +7,7 @@ uniffi::setup_scaffolding!();
 
 pub mod agents;
 pub mod edits;
+pub mod fences;
 pub mod layout;
 pub mod marks;
 pub mod metrics;

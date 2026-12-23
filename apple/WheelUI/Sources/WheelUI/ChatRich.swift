@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Textual
+import WheelKit
 
 /// What a reply draws beyond plain Markdown: typeset maths, a swatch beside a hex colour in
 /// inline code, and a local-time popover on an ISO 8601 timestamp. `ChatRich.prepare` rewrites a
@@ -25,7 +26,6 @@ enum ChatRich {
     static let swatchScheme = "wheel-swatch"
     private static let swatchPrefix = "swatch_"
 
-    nonisolated(unsafe) private static let hexCode = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
     nonisolated(unsafe) private static let isoStamp = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})/
     nonisolated(unsafe) private static let codeSpan = /`+[^`\n]+`+/
     nonisolated(unsafe) private static let linkDestination = /\[[^\]\n]*\]\([^)\n]*\)|<[a-z]+:[^>\s]*>|https?:\/\/[^\s)>]+/
@@ -86,8 +86,7 @@ enum ChatRich {
             result += protected
             if let code, code.range == next {
                 let body = protected.trimmingCharacters(in: CharacterSet(charactersIn: "`"))
-                if let hex = body.wholeMatch(of: hexCode)?.1 {
-                    let name = String(hex).lowercased()
+                if let name = hexSwatch(code: body) {
                     prepared.swatches.append("#" + name)
                     prepared.emoji.insert(Emoji(shortcode: swatchPrefix + name, url: URL(string: "\(swatchScheme):\(name)")!))
                     result += " :\(swatchPrefix)\(name):"

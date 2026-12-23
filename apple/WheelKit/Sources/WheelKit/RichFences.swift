@@ -1,44 +1,5 @@
 import Foundation
 
-/// One line of a ```diff or ```patch fence.
-public struct DiffFenceLine: Equatable, Sendable {
-    public enum Kind: Sendable { case file, hunk, added, removed, context }
-    public var kind: Kind
-    public var text: String
-}
-
-public enum DiffFence {
-    /// Whether a fence's language hint names a diff.
-    public static func handles(_ language: String?) -> Bool {
-        guard let language = language?.lowercased() else { return false }
-        return language == "diff" || language == "patch"
-    }
-
-    /// The lines of a unified diff, each tagged by what it is. `---`/`+++` headers and `diff --git`
-    /// lines are file headers, not removals and additions.
-    public static func parse(_ text: String) -> [DiffFenceLine] {
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        if lines.last == "" { lines.removeLast() }
-        var inHunk = false
-        return lines.map { line in
-            if line.hasPrefix("diff ") { inHunk = false }
-            if inHunk, line.hasPrefix("+") || line.hasPrefix("-") || line.hasPrefix(" ") {
-                return DiffFenceLine(kind: line.hasPrefix("+") ? .added : line.hasPrefix("-") ? .removed : .context, text: line)
-            }
-            if line.hasPrefix("@@") { inHunk = true }
-            if line.hasPrefix("diff ") || line.hasPrefix("index ") || line.hasPrefix("--- ") || line.hasPrefix("+++ ")
-                || line.hasPrefix("new file mode") || line.hasPrefix("deleted file mode") || line.hasPrefix("similarity index")
-                || line.hasPrefix("rename ") {
-                return DiffFenceLine(kind: .file, text: line)
-            }
-            if line.hasPrefix("@@") { return DiffFenceLine(kind: .hunk, text: line) }
-            if line.hasPrefix("+") { return DiffFenceLine(kind: .added, text: line) }
-            if line.hasPrefix("-") { return DiffFenceLine(kind: .removed, text: line) }
-            return DiffFenceLine(kind: .context, text: line)
-        }
-    }
-}
-
 public enum MermaidFence {
     /// Whether a fence's language hint names Mermaid.
     public static func handles(_ language: String?) -> Bool {

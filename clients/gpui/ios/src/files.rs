@@ -751,6 +751,7 @@ impl Phone {
             hover: None,
             drawn: &self.drawn,
             kept: None,
+            last_layout: None,
             images: &self.images,
             dir,
             diagrams: &self.diagrams,

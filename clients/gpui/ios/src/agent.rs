@@ -458,6 +458,7 @@ impl Phone {
             hover: None,
             drawn: &self.drawn,
             kept: None,
+            last_layout: None,
             images: &self.images,
             dir: String::new(),
             diagrams: &self.diagrams,
