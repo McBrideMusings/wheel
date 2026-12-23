@@ -95,7 +95,7 @@ shown space in `.bodies` fails it. Idle 4 s with the sidebar open draws 0 frames
 
 | Measure | Limit | Now | Broken |
 | --- | --- | --- | --- |
-| first show of the heavy space, press to frame | 100 ms | 70 ms (load average 30 to 70) | 148-188 ms (every browser pane's view made in the switch frame) |
+| first show of the heavy space, press to frame | 100 ms | 70-80 ms (load average 17 to 70) | 148-188 ms (every browser pane's view made in the switch frame) |
 | eight switches, press to frame | 100 ms | 3-30 ms | |
 | web views of a space never shown, idle | none | none | every one (a page held for every pane) |
 | views made by a later switch | none | | |
