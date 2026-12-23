@@ -993,7 +993,7 @@ impl Client {
                                             self.interface_type.get_or_insert_default().apply(key, &s.value);
                                         }
                                     }
-                                    "chat.font.size" | "chat.font.family" | "chat.line_height" | "chat.paragraph_spacing" | "chat.bold.weight" | "chat.bold.color" | "chat.text.color" => {
+                                    "chat.font.size" | "chat.font.family" | "chat.line_height" | "chat.paragraph_spacing" | "chat.bold.weight" | "chat.bold.color" | "chat.text.color" | "chat.images.inline" | "chat.images.max_height" => {
                                         self.chat_types.entry(space.clone()).or_default().apply(&s.key, &s.value);
                                     }
                                     key => {

@@ -373,6 +373,15 @@ impl Client {
             self.set_draft(agent, wheel_chat::marks::toggle_mark(draft, line));
             return;
         }
+        if let Some(url) = address.strip_prefix(wheel_views::chat::LOAD_IMAGE) {
+            let dir = self.agent_place(agent).map(|p| p.2).unwrap_or_default();
+            self.images.fetch_web(&dir, url);
+            // The row draws "Loading" now and grows again when the picture comes.
+            self.links.moved_in(&dir);
+            self.log(format!("loading web image {url} for {agent}"));
+            cx.notify();
+            return;
+        }
         let Some(target) = Target::from_address(address) else {
             self.log_local(format!("link from {agent}: {address} is no link"));
             return;
@@ -518,7 +527,7 @@ pub(super) fn card_text(address: &str) -> String {
         Some(Target::Pane(id)) => format!("Pane {id}"),
         Some(Target::Space(name)) => format!("Space {name}"),
         Some(Target::Artifact(name)) => format!("Artifact {name}"),
-        _ => address.to_owned(),
+        _ => address.strip_prefix(wheel_views::chat::LOAD_IMAGE).unwrap_or(address).to_owned(),
     }
 }
 

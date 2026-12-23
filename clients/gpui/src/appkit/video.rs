@@ -1,5 +1,5 @@
 //! A plugin page's `ui.Video` in its embed slot, as WheelUI's `PaneVideo`: an AVPlayerView, with
-//! its own controls unless the page sets `controls = false`. The page's `playing` and `seek` drive
+//! its own controls unless the page sets `controls = false`. The page's `playing`, `seek` and `volume` drive
 //! the player when they change, and an [`Observer`] reports where it is as `playback` frames. A web address plays as AVPlayer plays it. A file is on wheeld's machine:
 //! AVFoundation asks this loader for the byte ranges it wants, and each is a `GET /file` with
 //! wheeld's token and certificate trust, so seeking fetches only what is shown.
@@ -8,7 +8,7 @@ use block2::RcBlock;
 use futures::channel::mpsc::UnboundedSender;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_av_foundation::{
     AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput, AVURLAsset,
 };
@@ -19,6 +19,7 @@ use objc2_foundation::{NSData, NSDictionary, NSError, NSKeyValueChangeKey, NSKey
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
+use std::sync::Arc;
 use super::video_stream::Picture;
 use wheel_gpui_core::native::{BrowserEvent, Frame, Daemon, PictureSource, Pixels};
 
@@ -34,20 +35,32 @@ struct Source {
     media: Daemon,
 }
 
+/// A loading request carried to the thread that answers it.
+struct Request(Retained<AVAssetResourceLoadingRequest>);
+
+// SAFETY: AVFoundation lets a delegate answer a request later, from any thread; one thread holds each.
+unsafe impl Send for Request {}
+
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and the ivars are plain data.
     #[unsafe(super(NSObject))]
     #[name = "WheelVideoLoader"]
-    #[ivars = Source]
+    #[ivars = Arc<Source>]
     struct Loader;
 
     unsafe impl NSObjectProtocol for Loader {}
 
     unsafe impl AVAssetResourceLoaderDelegate for Loader {
-        // Runs on the loader's own serial queue, so fetching here blocks nothing else.
+        // Each request is answered on its own thread: AVFoundation asks for the whole file and, before that
+        // ends, for the index at the end of it.
         #[unsafe(method(resourceLoader:shouldWaitForLoadingOfRequestedResource:))]
         fn should_wait(&self, _loader: &AVAssetResourceLoader, request: &AVAssetResourceLoadingRequest) -> bool {
-            self.load(request);
+            let source = self.ivars().clone();
+            let request = Request(request.retain());
+            std::thread::spawn(move || {
+                let request = request;
+                source.load(&request.0);
+            });
             true
         }
     }
@@ -55,14 +68,17 @@ define_class!(
 
 impl Loader {
     fn new(source: Source) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(source);
+        let this = Self::alloc().set_ivars(Arc::new(source));
         // SAFETY: NSObject's designated initializer.
         unsafe { msg_send![super(this), init] }
     }
 
+}
+
+impl Source {
     /// Answer one request: what the file is, then the bytes asked for, a chunk at a time.
     fn load(&self, request: &AVAssetResourceLoadingRequest) {
-        let source = self.ivars();
+        let source = self;
         // SAFETY: plain properties of the request AVFoundation handed this delegate.
         let (info, data) = unsafe { (request.contentInformationRequest(), request.dataRequest()) };
         let (mut next, mut end) = match &data {
@@ -216,29 +232,17 @@ pub struct VideoEmbed {
     shown: (String, Option<Daemon>),
     observer: Retained<Observer>,
     time_observer: Retained<AnyObject>,
-    /// The page's `controls` and `seek` as last applied.
-    applied: (bool, Option<f64>),
+    /// The page's `controls`, `seek` and gain as last applied.
+    applied: (bool, Option<f64>, f32),
 }
 
 impl VideoEmbed {
     /// A player for `url`: a web address, or with `media` a file on that wheeld's machine. Its
     /// playback goes to `frames` as embed `key`'s.
     pub fn new(url: &str, media: Option<&Daemon>, key: &str, frames: UnboundedSender<Frame>, frame: objc2_foundation::NSRect, mtm: MainThreadMarker) -> Option<Self> {
-        // A custom scheme is what makes AVFoundation ask the loader.
-        let address = match media {
-            Some(_) => "wheel-file:///video".to_owned(),
-            None => url.to_owned(),
-        };
-        let address = NSURL::URLWithString(&NSString::from_str(&address))?;
         // SAFETY: AVFoundation and AVKit objects made and wired on the main thread.
         unsafe {
-            let asset = AVURLAsset::URLAssetWithURL_options(&address, None);
-            let loader = media.map(|media| {
-                let loader = Loader::new(Source { path: url.to_owned(), media: media.clone() });
-                let queue = dispatch2::DispatchQueue::new("wheel.video-loader", None);
-                asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(&queue));
-                loader
-            });
+            let (asset, loader) = asset(url, media)?;
             let item = AVPlayerItem::playerItemWithAsset(&asset, mtm);
             let output = AVPlayerItemVideoOutput::initWithPixelBufferAttributes(AVPlayerItemVideoOutput::alloc(), None);
             item.addOutput(&output);
@@ -255,19 +259,23 @@ impl VideoEmbed {
             let tick = observer.clone();
             let block = RcBlock::new(move |_: CMTime| tick.report());
             let time_observer = player.addPeriodicTimeObserverForInterval_queue_usingBlock(CMTime::with_seconds(0.25, 600), None, &block);
-            Some(Self { view, player, item, output, _loader: loader, shown: (url.to_owned(), media.cloned()), observer, time_observer, applied: (true, None) })
+            Some(Self { view, player, item, output, _loader: loader, shown: (url.to_owned(), media.cloned()), observer, time_observer, applied: (true, None, 1.) })
         }
     }
 
-    /// Apply the page's `controls`, its `seek` when it changed since last applied, and its
+    /// Apply the page's `controls`, its `seek` and gain when they changed since last applied, and its
     /// `playing` when it differs from what the player last did.
-    pub fn apply(&mut self, controls: bool, playing: Option<bool>, seek: Option<f64>) {
-        let (was_controls, was_seek) = self.applied;
+    pub fn apply(&mut self, controls: bool, playing: Option<bool>, seek: Option<f64>, gain: f32) {
+        let (was_controls, was_seek, was_gain) = self.applied;
         let was_playing = self.observer.ivars().playing.get();
         // SAFETY: AVKit and AVFoundation calls on the main thread.
         unsafe {
             if controls != was_controls {
                 self.view.setControlsStyle(if controls { AVPlayerViewControlsStyle::Default } else { AVPlayerViewControlsStyle::None });
+            }
+            // Before it plays, so a quiet video never starts loud.
+            if gain != was_gain {
+                self.player.setVolume(gain);
             }
             if seek != was_seek && let Some(seconds) = seek {
                 self.observer.seek(seconds);
@@ -288,7 +296,7 @@ impl VideoEmbed {
                 }
             }
         }
-        self.applied = (controls, seek);
+        self.applied = (controls, seek, gain);
     }
 
     pub fn shows(&self, url: &str, media: Option<&Daemon>) -> bool {
@@ -316,9 +324,30 @@ impl VideoEmbed {
         };
         let seconds = (duration.timescale > 0).then(|| duration.value as f64 / f64::from(duration.timescale));
         // SAFETY: as above.
-        let (time, rate) = unsafe { (self.player.currentTime().seconds(), self.player.rate()) };
+        let (time, rate, gain) = unsafe { (self.player.currentTime().seconds(), self.player.rate(), self.player.volume()) };
         json!({"url": self.shown.0, "status": status, "seconds": seconds, "time": time.is_finite().then_some(time), "playing": rate != 0.,
-            "controls": self.applied.0})
+            "controls": self.applied.0, "gain": gain})
+    }
+}
+
+/// The asset for `url`, and with `media` the loader reading it from that wheeld; the asset does not keep its loader.
+fn asset(url: &str, media: Option<&Daemon>) -> Option<(Retained<AVURLAsset>, Option<Retained<Loader>>)> {
+    // A custom scheme is what makes AVFoundation ask the loader.
+    let address = match media {
+        Some(_) => "wheel-file:///video",
+        None => url,
+    };
+    let address = NSURL::URLWithString(&NSString::from_str(address))?;
+    // SAFETY: an asset and its delegate, safe to make on any thread.
+    unsafe {
+        let asset = AVURLAsset::URLAssetWithURL_options(&address, None);
+        let loader = media.map(|media| {
+            let loader = Loader::new(Source { path: url.to_owned(), media: media.clone() });
+            let queue = dispatch2::DispatchQueue::new("wheel.video-loader", None);
+            asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(&queue));
+            loader
+        });
+        Some((asset, loader))
     }
 }
 
@@ -352,6 +381,8 @@ impl Drop for VideoEmbed {
         // SAFETY: stops the sound before the view goes, and removes every observation added in `new`.
         unsafe {
             self.player.pause();
+            // Ends the loads still being answered.
+            self.item.asset().cancelLoading();
             self.player.removeTimeObserver(&self.time_observer);
             for k in ITEM_KEYS {
                 self.item.removeObserver_forKeyPath(&self.observer, &NSString::from_str(k));
@@ -379,6 +410,65 @@ mod tests {
         assert_eq!(out.get_pixel(0, 1).0, [255, 0, 0, 255]);
         assert_eq!(out.get_pixel(3, 2).0, [255, 0, 0, 255]);
         assert_eq!(out.get_pixel(3, 3).0, [0, 0, 0, 255]);
+    }
+
+    /// A film with its index at the end is readable long before all of it is fetched: AVFoundation
+    /// asks for the whole file and then for the index, and the second ask does not wait for the first.
+    #[test]
+    #[allow(deprecated)]
+    fn an_index_at_the_end_is_read_without_fetching_the_whole_file() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
+
+        // The tiny video with its media box grown by 64 MB, which puts the index that far in.
+        const PAD: usize = 64 << 20;
+        let mut file = include_bytes!("testdata/index-at-end.mp4").to_vec();
+        let kind = file.windows(4).position(|w| w == b"mdat").unwrap();
+        let start = kind - 4;
+        let size = u32::from_be_bytes(file[start..kind].try_into().unwrap()) as usize;
+        file[start..kind].copy_from_slice(&((size + PAD) as u32).to_be_bytes());
+        file.splice(start + size..start + size, std::iter::repeat_n(0, PAD));
+        let file = Arc::new(file);
+
+        // A stand-in wheeld that answers `GET /file` ranges, slowly enough to count.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let ws = format!("ws://{}/ws?token=t", listener.local_addr().unwrap());
+        let sent = Arc::new(AtomicU64::new(0));
+        let (served, count) = (file.clone(), sent.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (file, count) = (served.clone(), count.clone());
+                std::thread::spawn(move || {
+                    let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok).take_while(|l| !l.is_empty());
+                    let range = lines.find_map(|l| l.to_ascii_lowercase().strip_prefix("range: bytes=").map(str::to_owned));
+                    lines.for_each(drop);
+                    let Some((first, last)) = range.as_deref().and_then(|r| r.split_once('-')) else { return };
+                    let first: usize = first.parse().unwrap();
+                    let last = last.parse::<usize>().unwrap().min(file.len() - 1);
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    count.fetch_add((last + 1 - first) as u64, Ordering::SeqCst);
+                    let mut stream = stream;
+                    let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Range: bytes {first}-{last}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", file.len(), last + 1 - first);
+                    let _ = stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(&file[first..=last]));
+                });
+            }
+        });
+
+        let media = Daemon { ws, token: "t".into(), pin: None };
+        let (asset, _loader) = asset("/film.mp4", Some(&media)).unwrap();
+        // SAFETY: a blocking load of a property, off the main thread.
+        let duration = unsafe { asset.duration() };
+        let fetched = sent.load(Ordering::SeqCst);
+        assert!((duration.value as f64 / f64::from(duration.timescale) - 1.).abs() < 0.2, "the film's length was not read");
+        assert!(fetched < file.len() as u64 / 2, "{fetched} of {} bytes were fetched before the length was known", file.len());
+
+        // A player that goes away stops the fetching.
+        // SAFETY: cancels the asset's outstanding loads, safe on any thread.
+        unsafe { asset.cancelLoading() };
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let stopped = sent.load(Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(sent.load(Ordering::SeqCst), stopped, "fetching went on after the load was cancelled");
     }
 
     /// A sound is named as one, from wheeld's content type or else its extension, so AVFoundation opens it.

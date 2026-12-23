@@ -632,16 +632,16 @@ impl Host for PaneHost {
                 map.mark(markers);
                 map.look();
             }
-            Embedded::Video { url, media, controls, playing, seek } => {
+            Embedded::Video { url, media, controls, playing, seek, gain } => {
                 self.pages.close(key);
                 let mut videos = self.videos.borrow_mut();
                 if let Some(video) = videos.get_mut(key).filter(|v| v.shows(url, media.as_ref())) {
-                    video.apply(*controls, *playing, *seek);
+                    video.apply(*controls, *playing, *seek, *gain);
                     return;
                 }
                 videos.remove(key);
                 if let Some(mut video) = VideoEmbed::new(url, media.as_ref(), key, self.frames.clone(), slot.bounds(), main_thread()) {
-                    video.apply(*controls, *playing, *seek);
+                    video.apply(*controls, *playing, *seek, *gain);
                     slot.addSubview(&video.view);
                     videos.insert(key.to_owned(), video);
                 }

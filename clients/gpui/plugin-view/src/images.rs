@@ -133,10 +133,15 @@ fn webp_frames(bytes: &[u8]) -> Option<smallvec::SmallVec<[image::Frame; 1]>> {
     (!frames.is_empty()).then_some(frames)
 }
 
-/// The drawn size of a `width` by `height` image: its own, scaled down to `MAX_HEIGHT` tall.
-pub fn fitted(width: u32, height: u32) -> (f32, f32) {
+/// Whether `src` is a web image's address, which is fetched only after a click.
+pub fn is_web(src: &str) -> bool {
+    src.starts_with("http://") || src.starts_with("https://")
+}
+
+/// The drawn size of a `width` by `height` image: its own, scaled down to `max` tall.
+pub fn fitted(width: u32, height: u32, max: f32) -> (f32, f32) {
     let (w, h) = (width as f32, height as f32);
-    let scale = (MAX_HEIGHT / h.max(1.)).min(1.);
+    let scale = (max / h.max(1.)).min(1.);
     (w * scale, h * scale)
 }
 
@@ -155,6 +160,19 @@ impl ImageState {
     pub fn shown(&self, agent: &str, row: usize, dir: &str, path: &str) -> Load {
         self.shown.borrow_mut().entry(agent.to_owned()).or_default().insert((row, path.to_owned()), dir.to_owned());
         self.load((dir.to_owned(), path.to_owned()))
+    }
+
+    /// What the web image `url` shows, or None while nobody has clicked to load it. A clicked one
+    /// is listed with the reply's other images.
+    pub fn web(&self, agent: &str, row: usize, dir: &str, url: &str) -> Option<Load> {
+        let load = self.loads.borrow().get(&(dir.to_owned(), url.to_owned())).cloned()?;
+        self.shown.borrow_mut().entry(agent.to_owned()).or_default().insert((row, url.to_owned()), dir.to_owned());
+        Some(load)
+    }
+
+    /// Queue the fetch of the web image `url` a reply read against `dir` draws: the click on it.
+    pub fn fetch_web(&self, dir: &str, url: &str) {
+        self.load((dir.to_owned(), url.to_owned()));
     }
 
     /// How many images have loaded or failed: it grows as each answer arrives, so a layout that
@@ -214,14 +232,14 @@ impl ImageState {
     }
 
     /// Every image each agent's replies drew, as `/state` lists them (WheelUI's `images`).
-    pub fn json(&self) -> Value {
+    pub fn json(&self, max_height: impl Fn(&str) -> f32) -> Value {
         let loads = self.loads.borrow();
         let agents: serde_json::Map<String, Value> = self.shown.borrow().iter().map(|(agent, shown)| {
             let list: Vec<Value> = shown.iter().map(|((row, source), dir)| {
-                let mut o = json!({"row": row, "source": source, "loaded": false, "remote": false, "width": 0, "height": 0, "bytes": 0, "path": null, "error": null});
+                let mut o = json!({"row": row, "source": source, "loaded": false, "remote": is_web(source), "width": 0, "height": 0, "bytes": 0, "path": null, "error": null});
                 match loads.get(&(dir.clone(), source.clone())) {
                     Some(Load::Loaded { path, width, height, bytes, .. }) => {
-                        let (w, h) = fitted(*width, *height);
+                        let (w, h) = fitted(*width, *height, max_height(agent));
                         o["loaded"] = json!(true);
                         o["path"] = json!(path);
                         o["width"] = json!(width);
@@ -257,7 +275,8 @@ impl ImageState {
         let waiting = &self.fetching;
         let loads = self.loads.get_mut();
         let asks = self.asks.get_mut();
-        for ((_, source), dir) in shown {
+        // A web image is fetched by the click alone, never again on its own.
+        for ((_, source), dir) in shown.iter().filter(|((_, source), _)| !is_web(source)) {
             let key = (dir.clone(), source.clone());
             if loads.get(&key).is_some_and(|l| !matches!(l, Load::Waiting)) && !waiting.contains(&key) && !asks.contains(&key) {
                 asks.push(key);
@@ -335,8 +354,8 @@ mod tests {
 
     #[test]
     fn a_tall_image_fits_the_height_and_a_small_one_keeps_its_size() {
-        assert_eq!(fitted(100, 50), (100., 50.));
-        assert_eq!(fitted(880, 440), (440., 220.));
+        assert_eq!(fitted(100, 50, MAX_HEIGHT), (100., 50.));
+        assert_eq!(fitted(880, 440, MAX_HEIGHT), (440., 220.));
     }
 
     fn loaded(bytes: &[u8]) -> Load {

@@ -231,7 +231,7 @@ private struct CodeBlockView: View {
     /// size in points.
     private var svgImage: (image: Image, width: CGFloat, height: CGFloat)? {
         #if canImport(AppKit)
-        guard SVGFence.handles(language), let read, let clean = SVGFence.sanitize(read),
+        guard SVGFence.handles(language), let read, let clean = svgSanitize(source: read),
               let data = clean.data(using: .utf8) else { return nil }
         guard let image = NSImage(data: data), image.isValid, image.size.width > 0 else { return nil }
         return (Image(nsImage: image), image.size.width, image.size.height)
@@ -247,7 +247,7 @@ private struct CodeBlockView: View {
         return nil
         #else
         guard SVGFence.handles(language), settled, let read else { return nil }
-        return SVGFence.sanitize(read)
+        return svgSanitize(source: read)
         #endif
     }
 
@@ -462,7 +462,7 @@ private struct CodeBlockView: View {
         case .failure(let e)?: UILog.info("chart in \(agent) could not draw: \(e.reason)")
         case nil: break
         }
-        if SVGFence.handles(language), settled, let read, SVGFence.sanitize(read) == nil {
+        if SVGFence.handles(language), settled, let read, svgSanitize(source: read) == nil {
             UILog.info("svg in \(agent): shown as source, it did not sanitize")
         }
         if let mermaidImage {

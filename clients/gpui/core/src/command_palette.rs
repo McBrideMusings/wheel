@@ -276,6 +276,8 @@ pub struct CommandPalette {
     /// The verb whose targets the list shows, or None for the root list.
     pub verb: Option<Verb>,
     pub query: String,
+    /// The folder picked becomes an existing pane's, so a recent folder's row names no new space.
+    pub for_pane: bool,
     /// Index into `rows`; 0 when there are none.
     pub selected: usize,
     pub rows: Vec<Row>,
@@ -296,7 +298,7 @@ pub struct CommandPalette {
 
 impl CommandPalette {
     pub fn new(mode: Mode) -> Self {
-        Self { mode, verb: None, query: String::new(), selected: 0, rows: vec![], revealed: false, finder: true, spaces: vec![], panes: vec![], artifacts: vec![], recents: vec![], actions: vec![], roots: vec![], listings: HashMap::new(), moving: None, move_spaces: vec![] }
+        Self { mode, verb: None, query: String::new(), for_pane: false, selected: 0, rows: vec![], revealed: false, finder: true, spaces: vec![], panes: vec![], artifacts: vec![], recents: vec![], actions: vec![], roots: vec![], listings: HashMap::new(), moving: None, move_spaces: vec![] }
     }
     /// The palette in move mode for pane `pane`, called `name`.
     pub fn moving(pane: &str, name: &str) -> Self {
@@ -386,6 +388,13 @@ impl CommandPalette {
         self.recents = recents;
         self.actions = actions;
         self.refilter();
+    }
+    /// What `item`'s row reads in this palette.
+    pub fn row_title(&self, item: &Item) -> String {
+        match item {
+            Item::Recent { dir } if self.for_pane => last_component(dir).to_owned(),
+            _ => item.title(),
+        }
     }
     /// Switch to New Space mode with an empty field.
     pub fn enter_new_space(&mut self) {

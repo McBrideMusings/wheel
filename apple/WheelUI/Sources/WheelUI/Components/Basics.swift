@@ -176,7 +176,7 @@ struct PaneIcon: View {
 }
 
 // MARK: Video — `url`, `controls` (default true: the player's own over the picture), `playing` (applied when it differs from
-// what the player last did), `seek` (applied when it changes), `playbackAction` (raised with `time`, `duration`, `playing`)
+// what the player last did), `seek` (applied when it changes), `volume` and `muted` (as a VideoStream's), `playbackAction` (raised with `time`, `duration`, `playing`)
 struct PaneVideo: View {
     let node: ViewNode
     let tree: ViewTree
@@ -196,7 +196,10 @@ struct PaneVideo: View {
         .task(id: node.props["url"]?.stringValue) { load() }
         .onChange(of: node.props["playing"]?.boolValue) { _, on in playback?.play(on) }
         .onChange(of: node.props["seek"]?.numberValue) { _, s in playback?.seek(s) }
+        .onChange(of: gain) { _, g in playback?.player.volume = g }
     }
+
+    private var gain: Float { PaneVideoStreamView.gain(volume: node.props["volume"]?.numberValue, muted: node.props["muted"]?.boolValue) }
 
     /// A web video from its server; a `file://` one is on wheeld's machine, read over HTTP in ranges.
     private func load() {
@@ -212,6 +215,7 @@ struct PaneVideo: View {
         } else {
             player = AVPlayer(url: url)
         }
+        player.volume = gain
         let playback = VideoPlayback(player: player)
         let (node, tree) = (node, tree)
         playback.report = { facts in

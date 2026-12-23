@@ -1357,8 +1357,10 @@ async fn running_workflow(run: Run, agent_pane: String, agent_name: String, cx: 
     draw(window, Some(output.join("client-running-workflow.png")), cx)?;
     press_named(&native, window, &agent_name, "task-row:wf-1", cx).await?;
     let open = wait_pane(&mut run, &agent_pane, "the workflow's row open", |f| f["tasks"][0]["expanded"] == true, cx).await?;
-    ensure!(open["tasks"][0]["detail"] == json!(["\u{2713} Review: tracking", "\u{2713} Review: docs", "\u{25cf} Review: bugs", "\u{25cb} Land: commit"]),
-        "the open row's lines: {}", open["tasks"][0]["detail"]);
+    // The running agent's time moves, so its line is matched up to the minute.
+    let lines: Vec<&str> = open["tasks"][0]["detail"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    ensure!(matches!(lines[..], [a, b, c, d] if a == "\u{2713} Review: tracking \u{b7} sonnet \u{b7} 2:10" && b == "\u{2713} Review: docs \u{b7} sonnet \u{b7} 1:05"
+        && c.starts_with("\u{25cf} Review: bugs \u{b7} opus \u{b7} 1:") && d == "\u{25cb} Land: commit \u{b7} sonnet"), "the open row's lines: {lines:?}");
     draw(window, Some(output.join("client-running-workflow-open.png")), cx)?;
     agent_send(&agent_pane, "end background", cx).await?;
     wait_pane(&mut run, &agent_pane, "the workflow ending", |f| f["tasks"].as_array().is_some_and(Vec::is_empty), cx).await?;

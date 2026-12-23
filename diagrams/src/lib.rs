@@ -129,9 +129,21 @@ pub fn svg_png(svg: &str, scale: f32) -> Result<(Vec<u8>, f32, f32), String> {
     std::panic::catch_unwind(|| rasterize(svg, scale)).unwrap_or_else(|_| Err("The SVG's drawing failed".into()))
 }
 
+/// The natural size in points of a reply's picture, parsed and not drawn, for a client with its
+/// own SVG renderer.
 #[cfg(feature = "png")]
-fn rasterize(svg: &str, scale: f32) -> Result<(Vec<u8>, f32, f32), String> {
-    use resvg::{tiny_skia, usvg};
+pub fn svg_size(svg: &str) -> Result<(f32, f32), String> {
+    if svg.len() > MAX_SVG {
+        return Err(format!("The SVG is over {} KB", MAX_SVG / 1024));
+    }
+    let size = std::panic::catch_unwind(|| tree(svg).map(|t| t.size())).unwrap_or_else(|_| Err("The SVG's drawing failed".into()))?;
+    Ok((size.width(), size.height()))
+}
+
+/// `svg` parsed with this machine's fonts and no image it names loaded.
+#[cfg(feature = "png")]
+fn tree(svg: &str) -> Result<resvg::usvg::Tree, String> {
+    use resvg::usvg;
     use std::sync::{Arc, OnceLock};
     // Scanning the system fonts takes a while: once per process.
     static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
@@ -144,7 +156,13 @@ fn rasterize(svg: &str, scale: f32) -> Result<(Vec<u8>, f32, f32), String> {
         .clone();
     let refuse = usvg::ImageHrefResolver { resolve_data: Box::new(|_, _, _| None), resolve_string: Box::new(|_, _| None) };
     let options = usvg::Options { fontdb, image_href_resolver: refuse, ..Default::default() };
-    let tree = usvg::Tree::from_str(svg, &options).map_err(|e| format!("The SVG did not parse: {e}"))?;
+    usvg::Tree::from_str(svg, &options).map_err(|e| format!("The SVG did not parse: {e}"))
+}
+
+#[cfg(feature = "png")]
+fn rasterize(svg: &str, scale: f32) -> Result<(Vec<u8>, f32, f32), String> {
+    use resvg::tiny_skia;
+    let tree = tree(svg)?;
     let size = tree.size();
     let longest = size.width().max(size.height()).max(1.);
     let scale = scale.clamp(1., 4.).min(MAX_PIXELS / longest);

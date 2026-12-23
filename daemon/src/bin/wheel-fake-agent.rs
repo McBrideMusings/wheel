@@ -774,10 +774,10 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
             "workflow_progress": [
                 {"type": "workflow_phase", "index": 0, "title": "Review"},
                 {"type": "workflow_phase", "index": 1, "title": "Land"},
-                {"type": "workflow_agent", "index": 0, "label": "tracking", "state": "done", "phaseIndex": 0, "tokens": 90000},
-                {"type": "workflow_agent", "index": 1, "label": "docs", "state": "done", "phaseIndex": 0, "tokens": 80000},
-                {"type": "workflow_agent", "index": 2, "label": "bugs", "state": "progress", "phaseIndex": 0, "startedAt": 1, "tokens": 120000},
-                {"type": "workflow_agent", "index": 3, "label": "commit", "state": "start", "phaseIndex": 1, "queuedAt": 2},
+                {"type": "workflow_agent", "index": 0, "label": "tracking", "state": "done", "model": "sonnet", "durationMs": 130000, "phaseIndex": 0, "tokens": 90000},
+                {"type": "workflow_agent", "index": 1, "label": "docs", "state": "done", "model": "sonnet", "durationMs": 65000, "phaseIndex": 0, "tokens": 80000},
+                {"type": "workflow_agent", "index": 2, "label": "bugs", "state": "progress", "model": "opus", "phaseIndex": 0, "startedAt": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64 - 65_000, "tokens": 120000},
+                {"type": "workflow_agent", "index": 3, "label": "commit", "state": "start", "model": "sonnet", "phaseIndex": 1, "queuedAt": 2},
             ], "session_id": turn.session}));
     }
     if text.contains("end background") {
