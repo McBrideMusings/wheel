@@ -35,6 +35,18 @@ public enum BrowserPanes {
         return c.url
     }
 
+    /// The address another app on the phone opens `page` at: a loopback page on the host the phone
+    /// reaches wheeld at (`daemon`), every other part kept; any other page as it is. Nil when that
+    /// host is wheeld's own tailnet node, which serves nothing but wheeld.
+    public static func externalPage(_ page: URL, daemon: HostAddress) -> URL? {
+        guard var c = URLComponents(url: page, resolvingAgainstBaseURL: false),
+              ["http", "https"].contains(c.scheme?.lowercased()), let host = c.host?.lowercased(), loopbackHosts.contains(host) else { return page }
+        guard daemon.route != .tailnet,
+              let mac = URLComponents(url: daemon.url, resolvingAgainstBaseURL: false)?.percentEncodedHost else { return nil }
+        c.percentEncodedHost = mac
+        return c.url
+    }
+
     /// The page a phone's `loopbackScheme` address stands for, as the Mac would open it; any other
     /// address as it is.
     public static func macPage(_ url: URL) -> String {

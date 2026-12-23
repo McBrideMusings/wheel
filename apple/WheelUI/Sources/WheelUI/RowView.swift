@@ -485,7 +485,7 @@ struct AgentText: View {
             #if os(macOS)
             NSWorkspace.shared.open(url)
             #else
-            UIApplication.shared.open(url)
+            UIApplication.shared.open(links?.externalPage(url) ?? url)
             #endif
         }
     }

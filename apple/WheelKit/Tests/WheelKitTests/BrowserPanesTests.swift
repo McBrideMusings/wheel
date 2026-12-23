@@ -10,6 +10,20 @@ struct BrowserPanesTests {
         #expect(local == [true, true, true, false, false, false, false])
     }
 
+    @Test func aLoopbackPageOpensElsewhereOnTheHostThatReachesWheeld() {
+        func open(_ page: String, _ daemon: String, _ route: HostRoute = .https) -> String? {
+            let address = HostAddress(route: route, url: URL(string: daemon)!)
+            return BrowserPanes.externalPage(URL(string: page)!, daemon: address)?.absoluteString
+        }
+        #expect(open("http://localhost:5173/a%20b?q=1#top", "wss://192.168.1.4:7430/ws") == "http://192.168.1.4:5173/a%20b?q=1#top")
+        #expect(open("http://127.0.0.1/x", "wss://mac.local:7430/ws") == "http://mac.local/x")
+        #expect(open("http://[::1]:3000/", "wss://[fd7a:115c::1]:7430/ws") == "http://[fd7a:115c::1]:3000/")
+        #expect(open("https://example.com/", "wss://192.168.1.4:7430/ws") == "https://example.com/")
+        #expect(open("file://localhost/tmp/x", "wss://192.168.1.4:7430/ws") == "file://localhost/tmp/x")
+        #expect(open("http://localhost:5173/", "wss://node.example/ws", .tailnet) == nil)
+        #expect(open("https://example.com/", "wss://node.example/ws", .tailnet) == "https://example.com/")
+    }
+
     /// A page of the Mac's loopback loads on the phone under the loopback scheme with its host
     /// kept, comes back as the same page, and its requests go to the daemon's `/loopback/<port>`.
     @Test func loopbackPagesRoundTripThroughTheirScheme() {

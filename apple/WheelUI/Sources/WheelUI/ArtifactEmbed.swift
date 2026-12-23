@@ -177,7 +177,7 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
             #if os(macOS)
             NSWorkspace.shared.open(target)
             #else
-            await UIApplication.shared.open(target)
+            await UIApplication.shared.open(daemon.externalPage(target) ?? target)
             #endif
         }
         return .cancel
