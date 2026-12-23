@@ -193,7 +193,7 @@ pub fn ending(task: &BackgroundTask) -> String {
 
 /// A workflow's agents, one line each with its state's mark: `✓` done, `●` running, `✗` failed,
 /// `○` queued.
-pub fn step_lines(task: &BackgroundTask) -> Vec<String> {
+pub fn step_lines(task: &BackgroundTask, now: u64) -> Vec<String> {
     task.steps.iter().map(|step| {
         let mark = match step.state {
             StepState::Done => '\u{2713}',
@@ -201,16 +201,31 @@ pub fn step_lines(task: &BackgroundTask) -> Vec<String> {
             StepState::Failed => '\u{2717}',
             StepState::Queued => '\u{25cb}',
         };
-        format!("{mark} {}", step_name(step))
+        // An unlabelled agent is named by its whole prompt, which would push its facts off the line.
+        let mut name = step_name(step);
+        if let Some((cut, _)) = name.char_indices().nth(48) {
+            name.truncate(cut);
+            name.push('\u{2026}');
+        }
+        let mut line = format!("{mark} {name}");
+        let ran = match step.state {
+            StepState::Running => step.started_ms.map(|at| now.saturating_sub(at)),
+            StepState::Queued => None,
+            StepState::Done | StepState::Failed => step.duration_ms,
+        };
+        for fact in [step.model.clone(), ran.map(|ms| clock(ms / 1000))].into_iter().flatten() {
+            line = format!("{line} \u{b7} {fact}");
+        }
+        line
     }).collect()
 }
 
 /// A row opened: a shell's last lines, a workflow's agents (the running and latest ones when
 /// there are more than eight), a subagent's brief.
-pub fn detail_lines(task: &BackgroundTask) -> Vec<String> {
+pub fn detail_lines(task: &BackgroundTask, now: u64) -> Vec<String> {
     let lines: Vec<String> = match task.kind {
         TaskKind::Agent if !task.steps.is_empty() => {
-            let lines = step_lines(task);
+            let lines = step_lines(task, now);
             let first = task.steps.iter().position(|s| matches!(s.state, StepState::Running | StepState::Queued)).unwrap_or(lines.len()).min(lines.len().saturating_sub(8));
             lines[first..].to_vec()
         }
@@ -223,7 +238,7 @@ pub fn detail_lines(task: &BackgroundTask) -> Vec<String> {
 
 /// What the full view's output area shows: the output read for the task; until that arrives,
 /// its last lines from the footer; for a subagent, which writes no output file, its progress.
-pub fn full_lines(task: &BackgroundTask, read: Option<&(String, bool)>) -> Vec<String> {
+pub fn full_lines(task: &BackgroundTask, read: Option<&(String, bool)>, now: u64) -> Vec<String> {
     if let Some((text, _)) = read.filter(|(text, _)| !text.is_empty()) {
         let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
         if lines.last().is_some_and(String::is_empty) {
@@ -235,7 +250,7 @@ pub fn full_lines(task: &BackgroundTask, read: Option<&(String, bool)>) -> Vec<S
         return vec![error.clone()];
     }
     match task.kind {
-        TaskKind::Agent if !task.steps.is_empty() => step_lines(task),
+        TaskKind::Agent if !task.steps.is_empty() => step_lines(task, now),
         TaskKind::Agent => vec![latest(task)],
         TaskKind::Shell if task.tail.is_empty() => vec!["no output yet".into()],
         TaskKind::Shell => task.tail.clone(),
@@ -388,7 +403,7 @@ pub fn strip_height(tasks: &[BackgroundTask], open: &HashSet<String>, all: bool)
         return 0.;
     }
     let shown = rows_shown(tasks, all);
-    let details: f32 = shown.iter().filter(|t| open.contains(&t.id)).map(|t| detail_height(detail_lines(t).len())).sum();
+    let details: f32 = shown.iter().filter(|t| open.contains(&t.id)).map(|t| detail_height(detail_lines(t, 0).len())).sum();
     let rows = shown.len() + usize::from(more_text(tasks, all).is_some());
     4. + 2. + ROW * rows as f32 + (rows - 1) as f32 + details
 }
@@ -396,6 +411,14 @@ pub fn strip_height(tasks: &[BackgroundTask], open: &HashSet<String>, all: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_names_its_model_and_how_long_it_has_run() {
+        let step = |state, started_ms, duration_ms| TaskStep { label: "a".into(), state, model: Some("sonnet".into()), started_ms, duration_ms, ..Default::default() };
+        let mut t = agent();
+        t.steps = vec![step(StepState::Done, Some(1_000), Some(130_000)), step(StepState::Running, Some(1_000), None), step(StepState::Queued, None, None)];
+        assert_eq!(step_lines(&t, 66_000), ["\u{2713} a \u{b7} sonnet \u{b7} 2:10", "\u{25cf} a \u{b7} sonnet \u{b7} 1:05", "\u{25cb} a \u{b7} sonnet"]);
+    }
 
     #[test]
     fn the_turn_starts_at_the_last_message_that_left_the_queue() {
@@ -454,7 +477,7 @@ mod tests {
     }
 
     fn workflow() -> BackgroundTask {
-        let step = |label: &str, phase: Option<&str>, state| TaskStep { label: label.into(), phase: phase.map(String::from), state, tokens: None };
+        let step = |label: &str, phase: Option<&str>, state| TaskStep { label: label.into(), phase: phase.map(String::from), state, ..Default::default() };
         BackgroundTask {
             id: "w1".into(), kind: TaskKind::Agent, name: "wrap-up".into(), summary: Some("Wrap up the branch".into()), tool_uses: Some(40), last_tool: Some("perf".into()), tokens: Some(350_700),
             steps: vec![step("bugs", Some("Review"), StepState::Done), step("docs", Some("Review"), StepState::Failed), step("perf", Some("Verify"), StepState::Running), step("land", None, StepState::Queued)],
@@ -467,17 +490,17 @@ mod tests {
         let w = workflow();
         assert_eq!(progress(&w), Some((2, 4)));
         assert_eq!(latest(&w), "2/4 agents \u{b7} Verify: perf \u{b7} 350.7k tokens");
-        assert_eq!(detail_lines(&w), ["\u{2713} Review: bugs", "\u{2717} Review: docs", "\u{25cf} Verify: perf", "\u{25cb} land"]);
-        assert_eq!(full_lines(&w, None), detail_lines(&w));
+        assert_eq!(detail_lines(&w, 0), ["\u{2713} Review: bugs", "\u{2717} Review: docs", "\u{25cf} Verify: perf", "\u{25cb} land"]);
+        assert_eq!(full_lines(&w, None, 0), detail_lines(&w, 0));
         assert!(facts(&w, 0).contains("2 of 4 agents finished"));
         assert_eq!(quiet_secs(&w, u64::MAX / 2), None);
         // Past eight agents the open row starts at the first unfinished one, still eight lines.
         let mut many = w.clone();
         many.steps = (0..12).map(|i| TaskStep { label: format!("a{i}"), state: if i < 9 { StepState::Done } else { StepState::Running }, ..Default::default() }).collect();
-        let lines = detail_lines(&many);
+        let lines = detail_lines(&many, 0);
         assert_eq!((lines.len(), lines[0].as_str()), (8, "\u{2713} a4"));
         many.steps[2].state = StepState::Running;
-        assert_eq!(detail_lines(&many)[0], "\u{25cf} a2");
+        assert_eq!(detail_lines(&many, 0)[0], "\u{25cf} a2");
     }
 
     #[test]
@@ -497,19 +520,19 @@ mod tests {
     fn an_open_row_shows_the_last_eight_lines_or_the_brief() {
         let lines: Vec<String> = (1..=12).map(|i| format!("l{i}")).collect();
         let t = BackgroundTask { tail: lines.clone(), ..shell(&[]) };
-        assert_eq!(detail_lines(&t), lines[..8]);
-        assert_eq!(detail_lines(&agent()), vec!["Find every caller", "of AgentFooter"]);
-        assert_eq!(detail_lines(&shell(&[])), vec!["no output yet"]);
+        assert_eq!(detail_lines(&t, 0), lines[..8]);
+        assert_eq!(detail_lines(&agent(), 0), vec!["Find every caller", "of AgentFooter"]);
+        assert_eq!(detail_lines(&shell(&[]), 0), vec!["no output yet"]);
     }
 
     #[test]
     fn the_full_view_shows_the_read_output_then_the_footers_lines() {
         let t = shell(&["tail"]);
-        assert_eq!(full_lines(&t, Some(&("one\ntwo\n".into(), false))), vec!["one", "two"]);
-        assert_eq!(full_lines(&t, Some(&(String::new(), false))), vec!["tail"]);
-        assert_eq!(full_lines(&t, None), vec!["tail"]);
-        assert_eq!(full_lines(&shell(&[]), None), vec!["no output yet"]);
-        assert_eq!(full_lines(&agent(), None), vec!["2 tool calls \u{b7} last: Bash \u{b7} 26.7k tokens"]);
+        assert_eq!(full_lines(&t, Some(&("one\ntwo\n".into(), false)), 0), vec!["one", "two"]);
+        assert_eq!(full_lines(&t, Some(&(String::new(), false)), 0), vec!["tail"]);
+        assert_eq!(full_lines(&t, None, 0), vec!["tail"]);
+        assert_eq!(full_lines(&shell(&[]), None, 0), vec!["no output yet"]);
+        assert_eq!(full_lines(&agent(), None, 0), vec!["2 tool calls \u{b7} last: Bash \u{b7} 26.7k tokens"]);
     }
 
     #[test]
