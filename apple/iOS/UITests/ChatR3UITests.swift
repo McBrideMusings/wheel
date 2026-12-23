@@ -55,7 +55,13 @@ final class ChatR3UITests: XCTestCase {
         XCTAssertTrue(app.buttons["Rename Space"].waitForExistence(timeout: 5), "⋯ holds the space's actions")
         XCTAssertFalse(app.buttons["Split Right"].exists, "and none of the pane's")
         shot("space-menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
+        app.buttons["Rename Space"].tap()
+        let rename = app.alerts["Rename space"]
+        let asked = rename.waitForExistence(timeout: 5)
+        shot("rename-space")
+        XCTAssertTrue(asked, "Rename Space asks for the name")
+        rename.buttons["Cancel"].tap()
+        XCTAssertTrue(waitGone(rename), "Cancel closes the question")
         // An element's frame is its hit area, which reaches past the 40pt circle it draws, so the order is by centres.
         XCTAssertLessThan(plus.frame.midX, model.frame.midX, "+ then the model pill")
         XCTAssertLessThan(model.frame.midX, ring.frame.midX, "the model pill then the ring")
