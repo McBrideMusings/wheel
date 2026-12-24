@@ -332,6 +332,13 @@ fn script_message(error: &NSError) -> String {
     message.and_then(|m| m.downcast::<NSString>().ok()).map_or_else(|| error.localizedDescription().to_string(), |m| m.to_string())
 }
 
+/// Silences `view`'s page for good, media it would start later included. A dropped view's page plays on
+/// until whatever still holds the view (a recording, a snapshot) lets go. WebKit's private `_close` would
+/// also never run the callback a capture that is starting waits on (`capture::hold`).
+pub(crate) fn silence(view: &WKWebView) {
+    unsafe { view.setAllMediaPlaybackSuspended_completionHandler(true, None) };
+}
+
 /// `script` evaluated in `view`; `done` gets the result or the page's error.
 pub(crate) fn evaluate(view: &WKWebView, script: &str, done: impl FnOnce(Result<Option<Retained<AnyObject>>, String>) + 'static) {
     let done = once(done);
@@ -701,10 +708,11 @@ impl Pages {
         }
     }
 
-    /// Drop `pane`'s page: its observers, console handler, scheme handler's requests and view.
+    /// Drop `pane`'s page: its sound, observers, console handler, scheme handler's requests and view.
     pub fn close(&self, pane: &str) {
         let Some(page) = self.pages.borrow_mut().remove(pane) else { return };
         self.waiting.borrow_mut().remove(pane);
+        silence(&page.view);
         unsafe {
             if page.browser.is_some() {
                 for key in OBSERVED {
@@ -1053,6 +1061,10 @@ impl Pages {
 
     fn failed(&self, pane: &str, error: &NSError, provisional: bool) {
         let (domain, code) = (error.domain().to_string(), error.code());
+        // WebKit reports a video or audio file opened as the page this way: its own player took the load over.
+        if domain == "WebKitErrorDomain" && code == 204 {
+            return self.finished(pane);
+        }
         // A load the person stopped, or replaced with another, is not a failure.
         let stopped = (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && code == 102);
         if !stopped && let Some(page) = self.pages.borrow_mut().get_mut(pane) {
