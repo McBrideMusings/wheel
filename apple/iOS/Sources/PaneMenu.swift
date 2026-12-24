@@ -110,7 +110,7 @@ struct PaneItems: View {
         }
         Divider()
         Button("Close", systemImage: "xmark", role: .destructive) {
-            ask.run { if endsAnAgent { ask.confirmingClose = true } else { model.closePane(pane) } }
+            ask.run { if endsAnAgent || model.holdsEdits(pane) { ask.confirmingClose = true } else { model.closePane(pane) } }
         }
         .disabled(!model.isConnected)
     }
@@ -155,7 +155,8 @@ struct PaneDialogs: ViewModifier {
 
     /// What closing or changing this pane ends, as the Mac's close button words it.
     private var endsText: String {
-        switch kind {
+        if model.holdsEdits(pane) { return "Unsaved edits are lost." }
+        return switch kind {
         case .terminal: "The shell in this pane is killed."
         case .agent: "This agent ends."
         default: ""

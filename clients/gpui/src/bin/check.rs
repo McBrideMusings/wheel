@@ -1644,7 +1644,7 @@ async fn chart_reply(mut run: Run, agent_pane: String, agent_name: String, cli_p
 /// one that does not and a terminal pane draws the three that exist as links (the file as its
 /// name, the pane as its chip). A click on the pane link focuses that pane, a click on the page
 /// opens a browser pane beside the chat, a Command-click on it goes to the system (recorded, not
-/// opened, in the hidden app), and a click on the file opens its `file://` page beside the chat.
+/// opened, in the hidden app), and a click on the file opens it in a Files pane beside the chat, at its line.
 /// Zoom `pane` in or out through the client, when it is not that way already, and wait for the
 /// grid's motion to end. The links step needs the room; it does not test the zoom button.
 /// Pump and draw until the grid's zoom has settled `on` (a pane zoomed) or off.
@@ -1788,10 +1788,17 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
     let file_system_click = click(window, &native, &agent_name, row, labels[1], true, &mut run.connection, &mut run.layouts, cx).await?;
     ensure!(file_system_click["opened"] == "system" && file_system_click["url"] == format!("file://{fixture}").as_str() && file_system_click["skipped"] == true, "Command-click on the file: {file_system_click}");
     let mut opened = vec![];
-    for (label, want) in [(labels[0], "https://example.com/wheel-links".to_owned()), (labels[1], format!("file://{fixture}#L2"))] {
+    // Each link opens a pane beside the chat; a second click on the file finds its Files pane there.
+    for label in [labels[0], labels[1]] {
+        let file = label == labels[1];
         let before: Vec<String> = panes_now(cx)?.into_iter().map(|p| p.0).collect();
         let pressed = click(window, &native, &agent_name, row, label, false, &mut run.connection, &mut run.layouts, cx).await?;
-        ensure!(pressed["opened"] == "pane" && pressed["url"] == want.as_str() && pressed["beside"] == agent_pane.as_str(), "click on {label}: {pressed}");
+        let want = if file {
+            pressed["opened"] == "files" && pressed["path"] == fixture.as_str() && pressed["line"] == 2
+        } else {
+            pressed["opened"] == "pane" && pressed["url"] == "https://example.com/wheel-links"
+        };
+        ensure!(want && pressed["beside"] == agent_pane.as_str(), "click on {label}: {pressed}");
         let mut new = None;
         for _ in 0..100 {
             pump(&mut run.connection, 100, &mut run.layouts, window, cx).await?;
@@ -1801,7 +1808,34 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
             }
         }
         let new = new.ok_or_else(|| anyhow::anyhow!("a click on {label} opened no pane"))?;
-        ensure!(new.1 == "browser", "the pane {label} opened: {new:?}");
+        ensure!(new.1 == if file { "files" } else { "browser" }, "the pane {label} opened: {new:?}");
+        if file {
+            let mut shown = Value::Null;
+            for _ in 0..100 {
+                pump(&mut run.connection, 100, &mut run.layouts, window, cx).await?;
+                draw(window, None, cx)?;
+                shown = window.update(cx, |c, _, _| c.state_json()["panes"][new.0.as_str()]["files"]["open"].clone())?;
+                if shown["cursor_line"] == 2 {
+                    break;
+                }
+            }
+            ensure!(shown["shows"] == "text" && shown["cursor_line"] == 2 && shown["editor_focused"] == false, "the linked file: {shown}");
+            // The chat was zoomed: the new pane is seen only once the grid is back.
+            settle_zoom(false, &mut run.connection, &mut run.layouts, window, cx).await?;
+            draw(window, Some(output.join("client-link-files.png")), cx)?;
+            set_zoom(&mut run, &agent_pane, true, cx).await?;
+            window.update(cx, |c, _, cx| {
+                c.reveal(&agent_name, row);
+                cx.notify();
+            })?;
+            draw(window, None, cx)?;
+            let count = panes_now(cx)?.len();
+            click(window, &native, &agent_name, row, label, false, &mut run.connection, &mut run.layouts, cx).await?;
+            for _ in 0..15 {
+                pump(&mut run.connection, 100, &mut run.layouts, window, cx).await?;
+            }
+            ensure!(panes_now(cx)?.len() == count, "a second click on {label} added a pane: {:?}", panes_now(cx)?);
+        }
         opened.push(json!({"label": label, "pane": new.0, "kind": new.1, "url": new.2, "click": pressed}));
         let id = new.0.clone();
         window.update(cx, |c, _, _| c.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane: id, force: true }))?;

@@ -13,10 +13,11 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc;
-use wheel_proto::{FilesPath, FsEntry, FsKind, PaneKind, ServerMsg};
+use wheel_proto::{Axis, Dir, FilesPath, FsEntry, FsKind, Node, PaneKind, PaneSite, ServerMsg};
 
 use crate::dirs::expand_home;
 use crate::server::{AppState, Listener};
+use crate::spaces::space_find;
 
 /// What a `files` pane opens, resolved: the real folder it may read and, for a one-file pane, the
 /// real file in it.
@@ -182,6 +183,64 @@ impl AppState {
         }
         self.pane_close(pane)
     }
+}
+
+/// The first pane right of `pane` in `tree` that `take` accepts, the nearest split first.
+fn right_of(tree: &Node, pane: &str, take: &dyn Fn(&str, &PaneKind) -> bool) -> Option<String> {
+    fn first(node: &Node, take: &dyn Fn(&str, &PaneKind) -> bool) -> Option<String> {
+        match node {
+            Node::Pane { id, kind, .. } => take(id, kind).then(|| id.clone()),
+            Node::Split { a, b, .. } => first(a, take).or_else(|| first(b, take)),
+        }
+    }
+    let Node::Split { axis, a, b, .. } = tree else { return None };
+    if a.holds(pane) {
+        right_of(a, pane, take).or_else(|| if *axis == Axis::Horizontal { first(b, take) } else { None })
+    } else {
+        right_of(b, pane, take)
+    }
+}
+
+impl AppState {
+    /// A clicked file link in `pane`: show `path` in a Files pane right of it, in the one-file
+    /// pane already there unless that holds unsaved edits. What a Files pane cannot show (a
+    /// folder, a missing file) opens in a browser pane instead. Returns the pane showing it, and the
+    /// resolved file when that is a Files pane.
+    pub(crate) async fn pane_open_file_link(&self, pane: &str, dir: Option<Dir>, site: Option<PaneSite>, path: &str) -> Result<(String, Option<String>), String> {
+        let cwd = self.pane_dir(pane)?;
+        let target = FilesPath::File(path.to_string());
+        let Ok((root, file)) = resolve_target(&target, &cwd) else {
+            let full = Path::new(&expand_home(&cwd)).join(expand_home(path.trim()));
+            let url = wheel_proto::page_typed(&full.to_string_lossy(), "")?;
+            return self.pane_open(pane, dir, site, Some(url), None, None, None).await.map(|new| (new, None));
+        };
+        let dirty: HashSet<String> = self.dirty_panes.lock().unwrap().values().flatten().cloned().collect();
+        let held = {
+            let spaces = self.spaces.lock().unwrap();
+            let space = &spaces.spaces[spaces.holding(pane)?];
+            let take = |id: &str, kind: &PaneKind| match kind {
+                // A pane already on this file keeps its edits, so only another file needs it clean.
+                PaneKind::Files { root: r, file: Some(f), free: false, .. } => (*r == root && Some(f) == file.as_ref()) || !dirty.contains(id),
+                _ => false,
+            };
+            let found = space.trees().find_map(|tree| right_of(tree, pane, &take)).map(|id| {
+                let same = matches!(space_find(space, &id), Some(PaneKind::Files { root: r, file: f, .. }) if *r == root && *f == file);
+                (id, same)
+            });
+            found
+        };
+        let new = match held {
+            Some((id, true)) => id,
+            Some((id, false)) => self.pane_set_files(&id, &target_in(&cwd, path)).map(|_| id)?,
+            None => self.pane_open(pane, dir, site, None, None, None, Some(target_in(&cwd, path))).await?,
+        };
+        Ok((new, file))
+    }
+}
+
+/// `path` as a file target read from `cwd`, the chat's folder, not the folder of the pane it lands in.
+fn target_in(cwd: &str, path: &str) -> FilesPath {
+    FilesPath::File(Path::new(&expand_home(cwd)).join(expand_home(path.trim())).to_string_lossy().into_owned())
 }
 
 impl AppState {
@@ -406,7 +465,7 @@ impl AppState {
     fn files_free(&self, pane: &str) -> Result<bool, String> {
         let spaces = self.spaces.lock().unwrap();
         let space = &spaces.spaces[spaces.holding(pane)?];
-        match crate::spaces::space_find(space, pane) {
+        match space_find(space, pane) {
             Some(PaneKind::Files { free, .. }) => Ok(*free),
             _ => Err(format!("pane {pane} is not a files pane")),
         }
@@ -416,7 +475,7 @@ impl AppState {
     fn files_shown(&self, pane: &str) -> Result<Shown, String> {
         let spaces = self.spaces.lock().unwrap();
         let space = &spaces.spaces[spaces.holding(pane)?];
-        match crate::spaces::space_find(space, pane) {
+        match space_find(space, pane) {
             Some(PaneKind::Files { root, file, .. }) => Ok((PathBuf::from(root), file.is_some())),
             _ => Err(format!("pane {pane} is not a files pane")),
         }
@@ -461,5 +520,19 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "two");
         assert_eq!(write(&file, tag.to_str().ok(), b"three").unwrap_err().0, StatusCode::PRECONDITION_FAILED);
         assert!(write(&file, new.to_str().ok(), b"three").is_ok());
+    }
+
+    #[test]
+    fn a_file_link_reuses_only_a_pane_right_of_the_chat() {
+        let leaf = |id: &str| Node::Pane { id: id.into(), status: None, work: None, name: None, title: None, quiet: false, cwd: None, kind: PaneKind::empty() };
+        let split = |axis, a, b| Node::Split { id: "x".into(), axis, ratio: 0.5, placed: false, a: Box::new(a), b: Box::new(b) };
+        // [ left | [ [chat / below] | [browser / viewer] ] ]
+        let tree = split(Axis::Horizontal, leaf("left"), split(Axis::Horizontal,
+            split(Axis::Vertical, leaf("chat"), leaf("below")),
+            split(Axis::Vertical, leaf("browser"), leaf("viewer"))));
+        let only = |want: &'static str| move |id: &str, _: &PaneKind| id == want;
+        assert_eq!(right_of(&tree, "chat", &only("viewer")).as_deref(), Some("viewer"));
+        assert_eq!(right_of(&tree, "chat", &only("left")), None);
+        assert_eq!(right_of(&tree, "chat", &only("below")), None);
     }
 }

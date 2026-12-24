@@ -1,6 +1,6 @@
 //! The one way a file on wheeld's machine opens in another app or shows in Finder (ADR-0068
-//! § Opening a file in another app), behind the Files pane's Open and a chat file link's click,
-//! card, Open in ▸ and Show in Finder. A file on this Mac's wheeld opens at its own path. One on
+//! § Opening a file in another app), behind the Files pane's Open and a chat file link's
+//! Command-click, card, Open in ▸ and Show in Finder. A file on this Mac's wheeld opens at its own path. One on
 //! another machine's is copied to `~/Library/Caches/Wheel/remote/<server>/<path>`, that copy opens,
 //! and each save another app makes to it goes back through `PUT /file`. Video and audio there play
 //! from a link wheeld signs, so nothing is copied first. A chat link and the Files pane offer Show in

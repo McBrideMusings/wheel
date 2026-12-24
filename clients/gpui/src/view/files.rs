@@ -3,7 +3,8 @@
 //! `GET` and `PUT /file?pane=…`); this client holds the text it read in an editor and saves the
 //! whole text back with the version it read, so a save never overwrites a write it has not seen.
 use super::*;
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{Input, InputEvent, InputState, Position};
+use std::time::Duration;
 use gpui_component::list::ListItem;
 use gpui_component::tree::{tree, TreeItem, TreeState};
 use gpui::{rems, img, Focusable as _, ImageSource};
@@ -21,6 +22,10 @@ const TREE_LEAST: f32 = 120.;
 /// Never let the tree squeeze the viewer below this.
 const VIEWER_LEAST: f32 = 160.;
 const DIVIDER_GRAB: f32 = 8.;
+/// How long a clicked link's line waits for its file.
+const JUMP_WAIT: Duration = Duration::from_secs(10);
+/// Lines kept in view under a clicked link's line.
+const JUMP_BELOW: u32 = 8;
 /// The viewer's top line: the file's name, Save and the Markdown toggle.
 const BAR_H: f32 = 26.;
 
@@ -46,6 +51,10 @@ pub struct FilesState {
     pub(super) path_edit: Option<(String, String)>,
     /// `fs_set_root` requests by id: the pane asked.
     roots: HashMap<u64, String>,
+    /// File links clicked with a line, by request id, until wheeld names the pane showing them.
+    pub(super) opening: HashMap<u64, u32>,
+    /// The line to put the cursor on once its file is in an editor.
+    jump: Option<Jump>,
     /// The divider being dragged: the pane, the pointer's x at the press and the tree's width then.
     pub(super) tree_drag: Option<(String, f32, f32)>,
 }
@@ -60,6 +69,7 @@ impl FilesState {
         self.connection += 1;
         self.lists.clear();
         self.roots.clear();
+        self.opening.clear();
         // A close waiting on a save the old connection carried is dropped, so a later save never runs it.
         self.then = None;
         for pane in self.panes.values_mut() {
@@ -69,6 +79,16 @@ impl FilesState {
             }
         }
     }
+}
+
+/// A clicked link's line, waiting for pane `pane` to show the file `path` names.
+struct Jump {
+    pane: String,
+    path: String,
+    line: u32,
+    /// Frames the file has been drawn: the editor scrolls only once it has a layout.
+    frames: u8,
+    asked: Instant,
 }
 
 /// A Files pane: the shared folder model, and the tree and open file this Mac draws.
@@ -105,8 +125,8 @@ struct OpenFile {
     diff_view: Option<gpui::Entity<InputState>>,
     /// The Markdown last drawn and its blocks, parsed again only when the text changes.
     drawn_md: RefCell<Option<(String, Rc<Vec<Block>>)>>,
-    /// What the editor held at the last frame, and whether it had the keyboard, for `/state`.
-    seen: Option<(usize, String, bool)>,
+    /// What the editor held at the last frame, whether it had the keyboard and the cursor's line, for `/state`.
+    seen: Option<(usize, String, bool, u32)>,
     /// How long the first frame with the text took.
     shown_ms: Option<u128>,
     /// The file's type as this Mac names it, for a file shown in Quick Look or on the card.
@@ -415,6 +435,12 @@ impl Client {
                 }
                 true
             }
+            ServerMsg::Created { req, id, file, .. } => {
+                let Some(line) = self.files.opening.remove(req) else { return false };
+                // No file means the path opened in a browser pane: there is no line to go to.
+                self.files.jump = file.clone().map(|path| Jump { pane: id.clone(), path, line, frames: 0, asked: Instant::now() });
+                true
+            }
             ServerMsg::Ok { req } => {
                 let Some(pane) = self.files.roots.remove(req) else { return false };
                 self.files.path_edit = None;
@@ -699,11 +725,55 @@ impl Client {
         }
     }
 
+    /// Put the cursor on a clicked link's line once `pane` draws its file, a Markdown file as
+    /// source. The keyboard stays where it was.
+    fn files_jump(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(jump) = self.files.jump.as_mut().filter(|j| j.pane == pane) else { return };
+        let Some(p) = self.files.panes.get_mut(pane) else { return };
+        let root = p.root.clone();
+        let Some(open) = p.open.as_mut() else { return };
+        if join(&root, &open.path) != jump.path || matches!(open.shows, Shows::Loading) {
+            return;
+        }
+        if open.shows == Shows::Markdown && !open.source {
+            open.toggle_source();
+        }
+        let Some(editor) = open.editor.clone().filter(|_| open.editing() && open.pending.is_none()) else {
+            // Not text: there is no line to go to.
+            if !matches!(open.shows, Shows::Text | Shows::Markdown) {
+                self.files.jump = None;
+            }
+            return;
+        };
+        jump.frames += 1;
+        if jump.frames < 2 {
+            cx.notify();
+            return;
+        }
+        let line = jump.line;
+        self.files.jump = None;
+        let had = window.focused(cx);
+        let row = line.saturating_sub(1);
+        // A first move below the line scrolls it clear of the pane's bottom edge.
+        editor.update(cx, |state, cx| {
+            state.set_cursor_position(Position::new(row + JUMP_BELOW, 0), window, cx);
+            state.set_cursor_position(Position::new(row, 0), window, cx);
+        });
+        if let Some(had) = had {
+            had.focus(window, cx);
+        }
+        self.log(format!("files {pane}: line {line}"));
+    }
+
     /// Make each open file's editor, and put text read from wheeld into it; needs the window.
     pub(super) fn sync_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.files.jump.as_ref().is_some_and(|j| j.asked.elapsed() > JUMP_WAIT) {
+            self.files.jump = None;
+        }
         let panes: Vec<String> = self.files.panes.keys().cloned().collect();
         for pane in panes {
             self.sync_files_tree(&pane, cx);
+            self.files_jump(&pane, window, cx);
             let Some(open) = self.files.panes.get_mut(&pane).and_then(|p| p.open.as_mut()) else { continue };
             if !matches!(open.shows, Shows::Text | Shows::Markdown) {
                 continue;
@@ -743,7 +813,7 @@ impl Client {
             let rope = editor.read(cx).text();
             let head: String = rope.chunks().next().unwrap_or_default().chars().take(200).collect();
             let focused = open.seen.as_ref().is_some_and(|s| s.2);
-            open.seen = Some((rope.len(), head, focused));
+            open.seen = Some((rope.len(), head, focused, editor.read(cx).cursor_position().line + 1));
             // The diff, made when asked and each time theirs or ours changes.
             if let (Some(shown), Some(theirs)) = (open.doc.diff.as_mut(), open.doc.conflict.as_ref()) {
                 if shown.is_none() {
@@ -1094,7 +1164,7 @@ impl Client {
                 "path": o.path, "shows": o.shows.name(), "error": match &o.shows { Shows::Failed(e) => Some(e.clone()), _ => None },
                 "language": o.language, "size": o.size, "etag": o.etag, "dirty": o.dirty, "read_only": o.read_only, "note": o.note,
                 "conflict": o.conflict.is_some(), "diff": o.diff.clone().flatten(), "source": o.source, "saving": o.saving,
-                "text_len": o.seen.as_ref().map(|s| s.0), "text_head": o.seen.as_ref().map(|s| s.1.clone()), "editor_focused": o.seen.as_ref().is_some_and(|s| s.2),
+                "text_len": o.seen.as_ref().map(|s| s.0), "text_head": o.seen.as_ref().map(|s| s.1.clone()), "editor_focused": o.seen.as_ref().is_some_and(|s| s.2), "cursor_line": o.seen.as_ref().map(|s| s.3),
                 "read_ms": o.read_ms, "shown_ms": o.shown_ms, "type": o.type_name, "local": o.local.as_ref().map(|l| l.0.clone()),
                 "downloaded": o.downloaded.as_ref().map(|d| match d { Ok(path) => serde_json::json!({"path": path}), Err(e) => serde_json::json!({"error": e}) }),
             })),

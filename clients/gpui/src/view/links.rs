@@ -410,7 +410,7 @@ impl Client {
             record["beside"] = json!(pane);
             record["url"] = json!(url);
             record["artifact"] = json!(artifact);
-            this.send_layout(|req| ClientMsg::PaneOpen { req: Some(req), pane, files: None, dir: Some(wheel_proto::Dir::Right), url, home: None, artifact, scope: None, focus: false, site: None });
+            this.send_layout(|req| ClientMsg::PaneOpen { req: Some(req), pane, files: None, reuse: false, dir: Some(wheel_proto::Dir::Right), url, home: None, artifact, scope: None, focus: false, site: None });
         };
         match target {
             Target::Web(url) => {
@@ -424,8 +424,16 @@ impl Client {
                 let path = in_dir(place.as_ref().map(|p| p.2.as_str()), path);
                 if system {
                     self.open_wheeld_file(FileAt::Path(path), How::Default, &mut record, cx);
-                } else {
-                    beside(self, Some(chat_links::file_url(&path, line)), None, &mut record);
+                } else if let Some((_, pane, _)) = place {
+                    record["opened"] = json!("files");
+                    record["beside"] = json!(pane);
+                    record["path"] = json!(path);
+                    record["line"] = json!(line);
+                    let file = wheel_proto::FilesPath::File(path.clone());
+                    let req = self.send_layout_req(|req| ClientMsg::PaneOpen { req: Some(req), pane, files: Some(file), reuse: true, dir: Some(wheel_proto::Dir::Right), url: None, home: None, artifact: None, scope: None, focus: false, site: None });
+                    if let Some(line) = line {
+                        self.files.opening.insert(req, line);
+                    }
                 }
             }
             Target::Pane(id) => {
@@ -505,7 +513,7 @@ impl Client {
             record["opened"] = json!("pane");
             record["beside"] = json!(pane);
             let (pane, url) = (pane.to_owned(), url.to_owned());
-            self.send_layout(|req| ClientMsg::PaneOpen { req: Some(req), pane, files: None, dir: Some(wheel_proto::Dir::Right), url: Some(url), home: None, artifact: None, scope: None, focus: false, site: None });
+            self.send_layout(|req| ClientMsg::PaneOpen { req: Some(req), pane, files: None, reuse: false, dir: Some(wheel_proto::Dir::Right), url: Some(url), home: None, artifact: None, scope: None, focus: false, site: None });
         }
         self.log_local(format!("page link from {pane}: {record}"));
         self.links.last = Some(record);

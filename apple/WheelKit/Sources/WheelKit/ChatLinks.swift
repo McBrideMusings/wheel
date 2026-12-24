@@ -595,13 +595,6 @@ public enum ChatLinks {
 }
 
 extension ChatLinks {
-    /// The address a browser pane shows for the file `path` (`~/` expanded), ending `#L<line>` when
-    /// the link names a line: a browser scrolls to it where the page has such an anchor.
-    public static func fileURL(path: String, line: Int?) -> String {
-        let base = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).absoluteString
-        return line.map { "\(base)#L\($0)" } ?? base
-    }
-
     /// Where agent `agent`'s pane is: its space, the pane's directory and the pane's id.
     public static func place(ofAgent agent: String, in spaces: [SpaceInfo]) -> (space: String, cwd: String, pane: String)? {
         for space in spaces {

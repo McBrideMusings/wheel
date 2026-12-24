@@ -3170,7 +3170,7 @@ async fn a_browser_panes_home_is_opened_at_read_set_refused_and_kept() {
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(browser_url(&spaces[0], &pane), "https://two.example");
     // `pane_open` takes the same pair: a new pane at a page, and one with its own home.
-    let open = |url: &str, home: Option<&str>| ClientMsg::PaneOpen {
+    let open = |url: &str, home: Option<&str>| ClientMsg::PaneOpen { reuse: false,
         files: None,
         req: Some(62),
         pane: pane.clone(),
@@ -5692,7 +5692,7 @@ async fn pane_open_makes_a_files_pane_and_fs_set_root_moves_its_folder() {
     let first = first_pane(&spaces[0].root);
 
     // One request splits and shows the folder, a relative path read against the pane's directory.
-    let open = |files| ClientMsg::PaneOpen {
+    let open = |files| ClientMsg::PaneOpen { reuse: false,
         files,
         req: Some(3),
         pane: first.clone(),
@@ -5746,6 +5746,63 @@ async fn pane_open_makes_a_files_pane_and_fs_set_root_moves_its_folder() {
     };
     let reply = call(&mut ws, ClientMsg::FsSetRoot { req: Some(7), pane: fixed, path: "..".into() }).await;
     assert!(matches!(&reply, ServerMsg::Error { message, .. } if message.contains("fixed")), "{reply:?}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_file_link_reuses_a_files_pane_unless_it_holds_unsaved_edits() {
+    let base = std::env::temp_dir().join(format!("wheel-filelink-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("src")).unwrap();
+    std::fs::write(base.join("a.txt"), "a").unwrap();
+    std::fs::write(base.join("src/b.txt"), "b").unwrap();
+    std::os::unix::fs::symlink(base.join("src"), base.join("linked")).unwrap();
+    let real = resolved(&base.to_string_lossy());
+
+    let (url, _daemon) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(&base.to_string_lossy())).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let chat = first_pane(&spaces[0].root);
+    let click = |path: &str| ClientMsg::PaneOpen {
+        files: Some(wheel_proto::FilesPath::File(path.into())),
+        reuse: true,
+        req: Some(3),
+        pane: chat.clone(),
+        dir: Some(Dir::Right),
+        url: None,
+        home: None,
+        artifact: None,
+        scope: None,
+        focus: false,
+        site: None,
+    };
+    macro_rules! clicked {
+        ($path:expr) => {{
+            let ServerMsg::Created { id, file, .. } = call(&mut ws, click($path)).await else { panic!("{}", $path) };
+            (id, file)
+        }};
+    }
+
+    // The reply names the file as resolved, whatever way the link wrote it.
+    let (pane, file) = clicked!("./a.txt");
+    assert_eq!(file, Some(format!("{real}/a.txt")));
+    assert_eq!(clicked!("a.txt"), (pane.clone(), file));
+    assert_eq!(clicked!("linked/b.txt"), (pane.clone(), Some(format!("{real}/src/b.txt"))));
+
+    // Unsaved edits keep the pane on its file; a link to that same file still lands there.
+    ok(&mut ws, ClientMsg::PanesDirty { req: Some(4), panes: vec![pane.clone()] }).await;
+    assert_eq!(clicked!("src/b.txt").0, pane);
+    assert_ne!(clicked!("a.txt").0, pane);
+
+    // A folder and a missing file open a browser pane.
+    for path in ["src", "nope.txt"] {
+        let (other, file) = clicked!(path);
+        assert_eq!(file, None, "{path}");
+        let (spaces, _) = layout(&mut ws).await;
+        let kind = wheeld::spaces::find_pane(&spaces[0].root, &other).cloned();
+        assert!(matches!(kind, Some(PaneKind::Browser { .. })), "{path}: {kind:?}");
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -5981,7 +6038,7 @@ async fn file_peek_reads_lines_around_one_and_pane_open_shows_a_page_beside_a_pa
     created(&mut ws, new_space(&cwd)).await;
     let (spaces, _) = layout(&mut ws).await;
     let first = first_pane(&spaces[0].root);
-    let open = |url: Option<&str>, artifact: Option<&str>| ClientMsg::PaneOpen { files: None,
+    let open = |url: Option<&str>, artifact: Option<&str>| ClientMsg::PaneOpen { reuse: false, files: None,
         home: None,
         req: Some(8),
         pane: first.clone(),
@@ -7574,7 +7631,7 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
     created(&mut ws, split(12, &b_first, false)).await;
     created(
         &mut ws,
-        ClientMsg::PaneOpen { files: None,
+        ClientMsg::PaneOpen { reuse: false, files: None,
             home: None,
             req: Some(13),
             pane: b_first.clone(),
@@ -8228,7 +8285,7 @@ async fn pane_open_and_pane_run_create_a_pane_popped_out_or_backgrounded() {
     created(&mut ws, new_space("/tmp")).await;
     let (spaces, _) = layout(&mut ws).await;
     let a = first_pane(&spaces[0].root);
-    let open = |req: u64, dir: Option<Dir>, site| ClientMsg::PaneOpen { files: None,
+    let open = |req: u64, dir: Option<Dir>, site| ClientMsg::PaneOpen { reuse: false, files: None,
         home: None,
         req: Some(req),
         pane: a.clone(),

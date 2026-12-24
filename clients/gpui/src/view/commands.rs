@@ -7,6 +7,7 @@ use super::*;
 use crate::{actions::{self, Action}, command_palette::{CommandPalette, Item, Mode, MoveSpace, OpenPane, OpenSpace, PaletteAction, Verb}, keymap::{KeyChord, Keymap}};
 use gpui::Keystroke;
 use wheel_proto::{Dir, StartKind};
+use crate::layout::picker_card;
 
 /// Replacing a pane that runs nothing, asked only when it holds unsaved edits.
 const REPLACE_QUESTION: &str = "Did you mean to replace this pane?";
@@ -717,7 +718,8 @@ impl Client {
         let Some(palette) = &mut self.command_palette else { return false };
         match key {
             "escape" => {
-                if palette.is_staged() {
+                // The pane folder picker has no search behind it to go back to.
+                if palette.is_staged() && !palette.for_pane {
                     palette.leave_stage();
                 } else {
                     self.close_command_palette();
@@ -738,7 +740,7 @@ impl Client {
                 }
             }
             // Backspace in an empty search leaves the stage; the input takes every other edit.
-            "backspace" if palette.is_staged() => palette.leave_stage(),
+            "backspace" if palette.is_staged() && !palette.for_pane => palette.leave_stage(),
             _ => {}
         }
         true
@@ -884,6 +886,27 @@ impl Client {
         if let Some(p) = &mut self.command_palette {
             p.for_pane = true;
         }
+        self.sync_overlay();
+    }
+    /// Before a frame draws: where the pane folder picker's card goes. A picker whose pane this
+    /// frame does not draw closes.
+    pub(super) fn place_picker_card(&mut self, layers: &[Layer]) {
+        let target = self.command_palette.as_ref().filter(|p| p.for_pane).and(self.folder_target.as_deref());
+        let Some(target) = target else {
+            self.picker_card = None;
+            return;
+        };
+        let Some(rect) = layers.iter().flat_map(|l| l.leaves.iter()).find(|p| p.leaf.id == target).map(|p| p.rect) else {
+            self.picker_card = None;
+            self.close_command_palette();
+            return;
+        };
+        let (w, h) = self.win.viewport;
+        let card = picker_card(rect, TITLE, w, h);
+        if self.picker_card.as_ref().is_none_or(|c| c.0 != target) {
+            wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("folder picker: card in pane={target} rect={},{},{},{}", card.x, card.y, card.w, card.h));
+        }
+        self.picker_card = Some((target.to_owned(), rect, card));
     }
     /// Make a space where the focused pane is, or in home when no pane is focused or it holds no
     /// directory, and show it.
@@ -897,13 +920,18 @@ impl Client {
     /// Tell the pane host where the window-wide overlay is, so the native views leave it a hole and
     /// the GPUI view takes the keyboard while one is open.
     pub(super) fn sync_overlay(&mut self) {
-        let open = self.name_edit.is_some() || self.command_palette.is_some() || self.shortcuts_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.conversations.open.is_some() || self.pane_info.is_some() || self.usage_open || self.title_menu.is_some();
+        // The pane folder picker covers only its pane (`place_picker_card`), so it cuts no window
+        // overlay: GPUI takes the keyboard from the pane.
+        let in_pane = self.command_palette.as_ref().is_some_and(|p| p.for_pane);
+        let open = self.name_edit.is_some() || (self.command_palette.is_some() && !in_pane) || self.shortcuts_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.conversations.open.is_some() || self.pane_info.is_some() || self.usage_open || self.title_menu.is_some();
         if open {
             let (w, h) = self.win.viewport;
             self.native.overlay(Some([0., 0., f64::from(w), f64::from(h)]));
         } else {
             self.native.overlay(None);
-            if let Some(pane) = self.focus.current.clone() {
+            if in_pane {
+                self.native.focus("");
+            } else if let Some(pane) = self.focus.current.clone() {
                 self.native.focus(if self.native_panes.contains(&pane) { &pane } else { "" });
             }
         }
@@ -940,10 +968,12 @@ pub(super) fn dir_named(name: &str) -> Option<Dir> {
 }
 
 /// The command palette over the window: the window dims, and a search field above the matching
-/// rows sits near its top (CommandPaletteView.swift).
-pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement, scroll: &gpui::ScrollHandle, host: &str, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
-    let card_w = 560f32.min(width - 32.);
-    let mut card = div().w(px(card_w)).max_h(px((height - 64.).max(100.))).flex().flex_col().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER))
+/// rows sits near its top (CommandPaletteView.swift). As a pane's folder picker (`pane`, its rect
+/// and the card's) only that pane dims, under its title, and the card sits on it.
+pub fn command_palette_overlay(palette: &CommandPalette, pane: Option<(Rect, Rect)>, field: gpui::AnyElement, scroll: &gpui::ScrollHandle, host: &str, width: f32, height: f32, cx: &mut Context<Client>) -> gpui::Div {
+    let card_w = pane.map_or_else(|| 560f32.min(width - 32.), |(_, card)| card.w);
+    let max_h = pane.map_or_else(|| (height - 64.).max(100.), |(_, card)| card.h);
+    let mut card = div().w(px(card_w)).max_h(px(max_h)).when_some(pane, |d, (_, card)| d.h(px(card.h)).occlude().on_any_mouse_down(|_, _, cx| cx.stop_propagation())).flex().flex_col().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER))
         .text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(div().h(px(40.)).px_3().flex().items_center().gap_2().border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
@@ -951,7 +981,7 @@ pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement
             .children(palette.moving_pane().map(|(_, name)| div().flex_none().px(px(7.)).py(px(2.)).rounded_md().bg(rgb(crate::racks::SURFACE_SELECTED)).text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).whitespace_nowrap().child(format!("Move “{name}” to"))))
             .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(field)));
     if palette.is_browsing() {
-        let mut controls = div().px_3().py_2().flex().items_center().gap_2()
+        let mut controls = div().px_3().py_2().flex().flex_wrap().items_center().gap_2()
             .border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE));
         if let Some(parent) = palette.up_folder() {
             controls = controls.child(div().px_2().flex_none().rounded_md().cursor_pointer().bg(rgb(crate::racks::SURFACE_RAISED)).child("↑ Up")
@@ -966,7 +996,7 @@ pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement
             (_, None) => "Loading folders…",
             (_, Some(listing)) => palette.folder_to_open().unwrap_or(&listing.path),
         };
-        controls = controls.child(div().flex_1().min_w(px(0.)).text_xs().overflow_hidden().whitespace_nowrap().text_ellipsis()
+        controls = controls.child(div().flex_1().min_w(px(if pane.is_some() { 120. } else { 0. })).text_xs().overflow_hidden().whitespace_nowrap().text_ellipsis()
             .text_color(rgb(crate::racks::TEXT_SECONDARY)).child(status.to_owned()));
         controls = controls.child(div().flex_none().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(host.to_owned()));
         if palette.folder_to_open().is_some() {
@@ -1002,7 +1032,7 @@ pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement
             card = card.child(div().min_h(px(60.)).flex().items_center().justify_center().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(status));
         }
     } else {
-        let mut list = div().id("command-palette-rows").overflow_y_scroll().track_scroll(scroll).min_h_0().max_h(px(320.)).flex().flex_col().p_1();
+        let mut list = div().id("command-palette-rows").overflow_y_scroll().track_scroll(scroll).min_h_0().map(|d| if pane.is_some() { d.flex_1() } else { d.max_h(px(320.)) }).flex().flex_col().p_1();
         for (index, row) in rows.iter().enumerate() {
             // A session's heading sits in its first row's child, so the list scrolls to a row by its index.
             let heading = palette.heading(index).map(|session| div().h(px(24.)).flex_none().px_2().pt(px(6.)).flex().items_center().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child(session.to_owned()));
@@ -1028,13 +1058,20 @@ pub fn command_palette_overlay(palette: &CommandPalette, field: gpui::AnyElement
         }
         card = card.child(list);
     }
-    div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_start().pt(px(48.))
-        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-            this.close_command_palette();
-            cx.stop_propagation();
-            cx.notify();
-        }))
-        .child(card)
+    let close = cx.listener(|this: &mut Client, _: &gpui::MouseDownEvent, _, cx| {
+        this.close_command_palette();
+        cx.stop_propagation();
+        cx.notify();
+    });
+    let Some((rect, at)) = pane else {
+        return div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_start().pt(px(48.))
+            .on_mouse_down(MouseButton::Left, close)
+            .child(card);
+    };
+    // Only the pane dims, and the whole window takes the press: no control under it keeps one.
+    div().absolute().left_0().top_0().w(px(width)).h(px(height)).occlude().on_any_mouse_down(close)
+        .child(div().absolute().left(px(rect.x)).top(px(rect.y + TITLE)).w(px(rect.w)).h(px((rect.h - TITLE).max(0.))).bg(rgba(crate::racks::SCRIM_RGBA)))
+        .child(div().absolute().left(px(at.x)).top(px(at.y)).child(card))
 }
 /// A glyph per row kind.
 fn icon(item: &Item) -> &'static str {
