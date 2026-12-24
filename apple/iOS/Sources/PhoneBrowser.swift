@@ -57,6 +57,8 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         let config = WKWebViewConfiguration()
         // The phone's own browser storage, shared by every browser pane it draws.
         config.websiteDataStore = .default()
+        // A video sent to the full-screen player as its pane comes on screen plays with no picture: let it play in the page.
+        config.allowsInlineMediaPlayback = true
         let handler = PageSchemeHandler(pane: pane, daemon: daemon, loopback: true)
         self.handler = handler
         config.setURLSchemeHandler(handler, forURLScheme: BrowserPanes.loopbackScheme)
@@ -217,7 +219,15 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         return .allow
     }
 
-    /// The user scripts the page about to load at `url` starts with: the console relay, and on
+    /// A video file opened as the page plays in the pane: WebKit's own page for it leaves out the `playsinline` that asks for that.
+    private static let inlineVideoFile = """
+    if (document.contentType.startsWith('video/')) new MutationObserver(function (_, seen) {
+      var video = document.querySelector('video');
+      if (video) { video.playsInline = true; seen.disconnect(); }
+    }).observe(document, { childList: true, subtree: true });
+    """
+
+    /// The user scripts the page about to load at `url` starts with: the console relay, inline play for a video file, and on
     /// the Mac's loopback a `document.cookie` from the store, which WebKit gives a custom scheme
     /// none of.
     /// This controller holds no other script: every one it runs is added here.
@@ -232,6 +242,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         let scripts = view.configuration.userContentController
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(source: BrowserConsole.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        scripts.addUserScript(WKUserScript(source: Self.inlineVideoFile, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let cookies { scripts.addUserScript(LoopbackCookies.cookieScript(cookies)) }
     }
 
