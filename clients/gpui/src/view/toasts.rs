@@ -106,7 +106,7 @@ impl Client {
         if let Some(space) = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane)).map(|s| s.id.clone()) {
             self.show_space_anywhere(&space);
         }
-        self.focus_pane(pane);
+        self.jump_to(pane);
     }
     /// A layout op this window sends carries a request id, so wheeld's refusal of it becomes the
     /// layout-error notice; sending one clears the last.

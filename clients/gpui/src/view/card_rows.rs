@@ -158,7 +158,7 @@ impl Client {
             let b = rect_of(slot.bounds);
             let c = rect_of(slot.clip);
             let hidden = b.y >= c.y + c.h || b.y + b.h <= c.y || b.w <= 0. || b.h <= 0.;
-            let mut holes: Vec<[f64; 4]> = over.iter().copied().map(at).collect();
+            let mut holes: Vec<[f64; 4]> = over.iter().copied().chain(self.ring_cuts("", b)).map(at).collect();
             if b.y < c.y {
                 holes.push(at(Rect { x: b.x, y: b.y, w: b.w, h: c.y - b.y }));
             }

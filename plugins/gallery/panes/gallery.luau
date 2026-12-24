@@ -727,7 +727,45 @@ local function mi(title)
 end
 
 local function chart_data()
-    return { { x = "Mon", y = 3, series = "a" }, { x = "Tue", y = 5, series = "a" }, { x = "Wed", y = 2, series = "a" } }
+    local rows = {}
+    for i, d in { "Mon", "Tue", "Wed", "Thu" } do
+        table.insert(rows, { d = d, n = 2 + i % 3 * 2, s = "green" })
+        table.insert(rows, { d = d, n = i, s = "red" })
+    end
+    return { values = rows }
+end
+
+local function chart(mark, encoding)
+    return put("Chart", nil, { mark = mark, data = chart_data(), encoding = encoding })
+end
+
+local function charts()
+    local d = { field = "d", sort = false }
+    local n = { field = "n", type = "quantitative" }
+    local s = { field = "s" }
+    local sum = { field = "n", type = "quantitative", aggregate = "sum" }
+    return {
+        { "bar, stacked", chart("bar", { x = d, y = n, color = s }) },
+        { "bar, sideways", chart("bar", { y = d, x = n, color = s }) },
+        { "bar, side by side", chart("bar", { x = d, y = n, color = s, xOffset = s }) },
+        { "bar, 100%", chart("bar", { x = d, y = { field = "n", type = "quantitative", stack = "normalize" }, color = s }) },
+        { "line with points", chart({ type = "line", point = true }, { x = d, y = n, color = s }) },
+        { "area", chart("area", { x = d, y = n, color = s }) },
+        { "point", chart("point", { x = d, y = n, color = s }) },
+        { "layer: bar and limit line", put("Chart", nil, { data = chart_data(), layer = {
+            { mark = "bar", encoding = { x = d, y = sum } },
+            { mark = "rule", encoding = { y = { datum = 8 } } },
+        } }) },
+        { "text", put("Chart", nil, { data = chart_data(), layer = {
+            { mark = "bar", encoding = { x = d, y = sum } },
+            { mark = "text", encoding = { x = d, y = sum, text = sum } },
+        } }) },
+        { "arc", chart("arc", { theta = sum, color = s }) },
+        { "arc, donut", chart({ type = "arc", innerRadius = 30 }, { theta = sum, color = d }) },
+        { "rect (heatmap)", chart("rect", { x = d, y = s, color = sum }) },
+        { "boxplot", chart("boxplot", { x = d, y = n }) },
+        { "errorbar", chart("errorbar", { x = d, y = n }) },
+    }
 end
 
 local function system_class()
@@ -811,10 +849,7 @@ local function system_class()
         { "Toolbar", "toolbar", {
             { "child 0 content, rest items", put("Toolbar", { txt("Content"), mi("Item") }, { placement = "automatic" }) },
         } },
-        { "Chart", "Chart", {
-            { "bar", put("Chart", nil, { mark = "bar", data = chart_data() }) },
-            { "line", put("Chart", nil, { mark = "line", data = chart_data() }) },
-        } },
+        { "Chart", "Chart", charts() },
         { "Map", "Map", {
             { "latitude, longitude, span, markers", put("Map", nil, { latitude = 40.7, longitude = -74.0, span = 0.2, markers = { { title = "NYC", latitude = 40.7, longitude = -74.0 } } }) },
         } },
