@@ -1609,7 +1609,7 @@ impl Client {
                     while !text.is_char_boundary(b) {
                         b += 1;
                     }
-                    parts.push(text[a..b].to_owned());
+                    parts.push(text[wheel_gpui_core::markdown::whole_formulas(text, a..b)].to_owned());
                 }
             }
         }

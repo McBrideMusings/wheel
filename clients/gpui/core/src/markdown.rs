@@ -14,6 +14,8 @@ pub struct Mark {
     pub code: bool,
     pub strike: bool,
     pub link: Option<String>,
+    /// An inline formula's TeX; its text is the formula as written, dollars included.
+    pub math: Option<String>,
     /// A syntax colour as 0xRRGGBB.
     pub color: Option<u32>,
     /// Inside the pointer selection; the view adds it, never the parser.
@@ -61,6 +63,8 @@ pub enum Block {
     /// A Markdown image on a line of its own, split out of the paragraph it sat in: `src` as
     /// written, `alt` its text. One inside a heading, a quote or a table stays a link.
     Image { src: String, alt: String },
+    /// A `$$…$$` formula on lines of its own, `tex` without its dollars.
+    Math { tex: String },
 }
 
 /// A code block's syntax colours: one run per coloured stretch, by byte range into the code.
@@ -116,6 +120,11 @@ impl Inline {
         self.text.text.push_str(s);
         self.text.runs.push(Run { range: start..self.text.text.len(), mark: Mark { code: true, ..Mark::default() } });
     }
+    fn math(&mut self, tex: &str, dollars: &str) {
+        let start = self.text.text.len();
+        self.text.text.push_str(&format!("{dollars}{tex}{dollars}"));
+        self.text.runs.push(Run { range: start..self.text.text.len(), mark: Mark { math: Some(tex.to_owned()), ..Mark::default() } });
+    }
     fn separate(&mut self) {
         if !self.text.text.is_empty() && !self.text.text.ends_with('\n') {
             self.text.text.push('\n');
@@ -147,6 +156,9 @@ pub fn flatten(runs: &[Run]) -> Vec<Run> {
             mark.code |= r.mark.code;
             mark.strike |= r.mark.strike;
             mark.selected |= r.mark.selected;
+            if r.mark.math.is_some() {
+                mark.math = r.mark.math.clone();
+            }
             if r.mark.link.is_some() {
                 mark.link = r.mark.link.clone();
             }
@@ -219,7 +231,7 @@ pub fn parse(markdown: &str) -> Vec<Block> {
     let mut table: Option<TableBuild> = None;
     // The image being read, (src, alt): its text is its alt, not the paragraph's.
     let mut image: Option<(String, String)> = None;
-    let parser = Parser::new_ext(markdown, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH);
+    let parser = Parser::new_ext(markdown, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_MATH);
     for (event, range) in parser.into_offset_iter() {
         // Inside an image everything is its alt text: words, code and breaks; its marks are dropped.
         if let Some((_, alt)) = &mut image {
@@ -399,6 +411,33 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                 }
             }
             Event::Code(s) => target(&mut inline, &mut quote_text).code(&s),
+            // A dollar against a letter or digit is money or a variable: `$5-$10`, `$HOME/$USER`.
+            Event::InlineMath(s) => {
+                let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+                let t = target(&mut inline, &mut quote_text);
+                if word(markdown[..range.start].chars().next_back()) || word(markdown[range.end..].chars().next()) {
+                    t.push_str(&markdown[range]);
+                } else {
+                    t.math(&s, "$");
+                }
+            }
+            // A display formula leaves its paragraph as a block, as an image does.
+            Event::DisplayMath(s) if heading.is_none() && quote == 0 && table.is_none() => {
+                if let Some(i) = inline.take() {
+                    let t = i.finish();
+                    if !t.text.trim().is_empty() {
+                        if lists.is_empty() {
+                            blocks.push(Block::Paragraph(t));
+                        } else {
+                            inline = Some(Inline { text: t, open: vec![] });
+                            flush_item(&mut inline, &mut lists, &mut marked, &mut items);
+                        }
+                    }
+                }
+                emit(Block::Math { tex: s.trim().to_owned() }, &mut blocks, &mut inline, &mut lists, &mut marked, &mut items);
+                inline = Some(Inline::default());
+            }
+            Event::DisplayMath(s) => target(&mut inline, &mut quote_text).math(&s, "$$"),
             Event::Html(s) | Event::InlineHtml(s) => target(&mut inline, &mut quote_text).push_str(&s),
             Event::SoftBreak => target(&mut inline, &mut quote_text).push_str(" "),
             Event::HardBreak => target(&mut inline, &mut quote_text).push_str("\n"),
@@ -409,7 +448,7 @@ pub fn parse(markdown: &str) -> Vec<Block> {
     }
     if let Some(i) = inline.take() {
         let t = i.finish();
-        if !t.text.is_empty() {
+        if !t.text.trim().is_empty() {
             blocks.push(Block::Paragraph(t));
         }
     }
@@ -501,6 +540,7 @@ pub fn swatch_room(text: &str, runs: &[Run]) -> Option<(String, Vec<Run>, Vec<(u
 
 /// Copied text without the room `swatch_room` added, the part of it a selection caught included.
 pub fn without_swatch_room(copied: &str) -> String {
+    let copied = &without_formula_room(copied);
     let narrow = '\u{202F}';
     let mut out = String::with_capacity(copied.len());
     let mut chars = copied.chars().peekable();
@@ -512,6 +552,96 @@ pub fn without_swatch_room(copied: &str) -> String {
         // One on its own inside the text is the writer's (French punctuation).
         if c != narrow || (run == 1 && !out.is_empty() && chars.peek().is_some()) {
             out.push(c);
+        }
+    }
+    out
+}
+
+/// Formulas' sources. In a drawn text each stands as two variation selectors, which take no width,
+/// so a copy of the text can put the source back without carrying a second string beside it.
+static SOURCES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+const SOURCE_BASE: u32 = 0xE0100;
+const SOURCE_DIGITS: u32 = 240;
+
+pub fn is_formula_mark(c: char) -> bool {
+    (SOURCE_BASE..SOURCE_BASE + SOURCE_DIGITS).contains(&u32::from(c))
+}
+
+fn mark_of(source: &str) -> Option<String> {
+    let mut sources = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
+    let n = sources.iter().position(|s| s == source).unwrap_or_else(|| {
+        sources.push(source.to_owned());
+        sources.len() - 1
+    });
+    let n = u32::try_from(n).ok()?;
+    [n / SOURCE_DIGITS, n % SOURCE_DIGITS].into_iter().map(|d| (d < SOURCE_DIGITS).then(|| char::from_u32(SOURCE_BASE + d)).flatten()).collect()
+}
+
+/// `range` of a drawn text, widened so that a formula it touches is taken whole.
+pub fn whole_formulas(text: &str, range: Range<usize>) -> Range<usize> {
+    let (mut out, mut chars) = (range.clone(), text.char_indices().peekable());
+    while let Some((start, c)) = chars.next() {
+        if !is_formula_mark(c) {
+            continue;
+        }
+        let mut end = start + c.len_utf8();
+        while let Some((at, c)) = chars.next_if(|(_, c)| is_formula_mark(*c) || *c == '\u{202F}') {
+            end = at + c.len_utf8();
+        }
+        if start < range.end && range.start < end {
+            out = out.start.min(start)..out.end.max(end);
+        }
+    }
+    out
+}
+
+/// `text` as drawn, each formula `width` says it can draw replaced by its mark and that many narrow
+/// no-break spaces: the text, its runs moved to match (the formula's own keeps its `math`), and each
+/// formula's (byte position, TeX).
+pub fn formula_room(text: &str, runs: &[Run], mut width: impl FnMut(&str) -> Option<usize>) -> Option<(String, Vec<Run>, Vec<(usize, String)>)> {
+    let formulas: Vec<(Range<usize>, String, usize, String)> = runs.iter().filter_map(|r| {
+        let tex = r.mark.math.as_deref()?;
+        Some((r.range.clone(), tex.to_owned(), width(tex)?, mark_of(&text[r.range.clone()])?))
+    }).collect();
+    if formulas.is_empty() {
+        return None;
+    }
+    let (mut out, mut at, mut moved, mut placed) = (String::new(), 0, vec![], vec![]);
+    for (range, tex, spaces, mark) in formulas {
+        out.push_str(&text[at..range.start]);
+        let start = out.len();
+        out.push_str(&mark);
+        out.extend(std::iter::repeat_n('\u{202F}', spaces));
+        moved.push((range.clone(), start..out.len()));
+        placed.push((start, tex));
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    // Where a byte outside every formula, or a formula's edge, now sits.
+    let shift = |p: usize| match moved.iter().rev().find(|(old, _)| old.start <= p) {
+        None => p,
+        Some((old, new)) if p == old.start => new.start,
+        Some((old, new)) if p < old.end => new.end,
+        Some((old, new)) => new.end + (p - old.end),
+    };
+    let runs = runs.iter().map(|r| Run { range: shift(r.range.start)..shift(r.range.end), mark: r.mark.clone() }).collect();
+    Some((out, runs, placed))
+}
+
+/// Copied text with each formula's mark and room turned back into its source.
+pub fn without_formula_room(copied: &str) -> String {
+    let sources = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = String::with_capacity(copied.len());
+    let mut chars = copied.chars().peekable();
+    while let Some(c) = chars.next() {
+        let digit = |c: char| u32::from(c) - SOURCE_BASE;
+        let source = is_formula_mark(c).then(|| chars.next_if(|c| is_formula_mark(*c))).flatten().and_then(|low| sources.get((digit(c) * SOURCE_DIGITS + digit(low)) as usize));
+        match source {
+            Some(source) => {
+                while chars.next_if_eq(&'\u{202F}').is_some() {}
+                out.push_str(source);
+            }
+            None => out.push(c),
         }
     }
     out
@@ -553,6 +683,35 @@ mod tests {
 
     fn plain(t: &Text) -> &str {
         &t.text
+    }
+
+    #[test]
+    fn a_formula_s_room_copies_back_as_its_source() {
+        let Block::Paragraph(t) = &parse("a $x^2$ **b**")[0] else { panic!() };
+        let (text, runs, placed) = formula_room(&t.text, &t.runs, |_| Some(3)).unwrap();
+        assert_eq!(placed, [(2, "x^2".to_owned())]);
+        assert_eq!(without_swatch_room(&text), "a $x^2$ b");
+        let bold = runs.iter().find(|r| r.mark.bold).unwrap();
+        assert_eq!(&text[bold.range.clone()], "b");
+        // A selection starting inside the formula's room takes the formula whole.
+        let inside = text.find('\u{202F}').unwrap() + 3;
+        assert_eq!(without_swatch_room(&text[whole_formulas(&text, inside..text.len())]), "$x^2$ b");
+    }
+
+    #[test]
+    fn formulas_split_from_money() {
+        let blocks = parse("Euler: $e^{i\\pi}+1=0$ holds.\n\n$$\\sum_{i=1}^n i$$\n\nIt costs $5 and $10.");
+        let Block::Paragraph(first) = &blocks[0] else { panic!("{blocks:?}") };
+        assert_eq!(first.text, "Euler: $e^{i\\pi}+1=0$ holds.");
+        assert_eq!(first.runs.iter().filter_map(|r| r.mark.math.as_deref()).collect::<Vec<_>>(), ["e^{i\\pi}+1=0"]);
+        assert_eq!(blocks[1], Block::Math { tex: "\\sum_{i=1}^n i".into() });
+        let Block::Paragraph(money) = &blocks[2] else { panic!("{blocks:?}") };
+        assert_eq!((money.text.as_str(), money.runs.len()), ("It costs $5 and $10.", 0));
+        assert_eq!(blocks.len(), 3);
+        for money in ["It costs $5-$10.", "US$5 and US$10", "$20/$30", "set $HOME/$USER"] {
+            let Block::Paragraph(t) = &parse(money)[0] else { panic!() };
+            assert_eq!((t.text.as_str(), t.runs.len()), (money, 0));
+        }
     }
 
     #[test]
