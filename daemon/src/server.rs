@@ -2657,22 +2657,13 @@ async fn handle(
             cwd,
             name,
             focus,
-            background,
             pane,
             session,
         } => {
-            let made = if focus && background {
-                Err("a space with no window cannot be shown; give focus or background, not both"
-                    .to_string())
-                } else {
-                    let dir = cwd.clone().unwrap_or_else(crate::spaces::home_dir);
-                    state.read_title_buttons_ahead(&dir).await;
-                    let made = state
-                        .space_create(cwd, name, background, pane.as_deref(), session.as_deref())
-                        .map(|s| s.id);
-                    state.forget_title_buttons_ahead(&dir);
-                    made
-                };
+            let dir = cwd.clone().unwrap_or_else(crate::spaces::home_dir);
+            state.read_title_buttons_ahead(&dir).await;
+            let made = state.space_create(cwd, name, pane.as_deref(), session.as_deref()).map(|s| s.id);
+            state.forget_title_buttons_ahead(&dir);
             if let (true, Ok(id)) = (focus, &made) {
                 let _ = state.focus_requested(Some(id), None);
             }
@@ -4812,7 +4803,7 @@ mod tests {
         };
         let mut events = state.global.subscribe();
         let mut stale = state.status(None).await;
-        let made = state.space_create(Some(base.display().to_string()), None, true, None, None).unwrap();
+        let made = state.space_create(Some(base.display().to_string()), None, None, None).unwrap();
         let mut newer = loop {
             match events.recv().await.unwrap() {
                 m @ ServerMsg::Spaces { .. } => break m,
@@ -4853,7 +4844,7 @@ mod tests {
             "/bin/false".into(),
         );
         let space = state
-            .space_create(Some(link.display().to_string()), None, true, None, None)
+            .space_create(Some(link.display().to_string()), None, None, None)
             .unwrap();
         assert_eq!(space.first_cwd(), Some(real.display().to_string().as_str()));
         let (_, settings) = state.settings_ls(None).unwrap();
@@ -4907,7 +4898,6 @@ mod tests {
             .space_create(
                 Some(space_dir.to_str().unwrap().into()),
                 None,
-                true,
                 None,
                 None,
             )
@@ -4946,7 +4936,7 @@ mod tests {
         match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
             ServerMsg::Error { req, message, .. } => {
                 assert_eq!(req, Some(7), "the refusal answers the subscribe");
-                assert!(message.contains("is not a plugin or agent pane"), "{message}");
+                assert!(message.contains("is not a plugin pane"), "{message}");
             }
             other => panic!("expected the refusal, got {other:?}"),
         }

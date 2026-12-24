@@ -12,9 +12,8 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 TARGET = pathlib.Path(os.environ.get('WHEEL_FIXTURE_TARGET', REPO / 'target'))
 # `-p wheeld` builds every binary of that package, `wheel-fake-agent` included.
 BUILD = 'cargo build -p wheeld -p wheel-cli -p wheel-commands --bins'
-# The plugin panes the check opens in the GPUI client, one after another in one pane, as `<plugin>/<pane>`:
-# the component gallery whole and kennel's Harness pane.
-PLUGIN_PANES = ['gallery/gallery', 'kennel/kennel']
+# The Luau plugin panes the check opens in the GPUI client, one after another in one pane, as `<plugin>/<pane>`.
+PLUGIN_PANES = ['gallery/gallery']
 # The rows of the `tall` plugin's one pane.
 TALL_ROWS = 80
 
@@ -77,11 +76,13 @@ icon = "shippingbox"
 '''
 
 
-# A `kennel` for kennel's Harness pane, which opens on its Routes view: `kennel route list` and `kennel which`.
+# A `kennel` for kennel's Harness page, which the check's picker steps open: its Routes view runs `kennel route --all`,
+# `kennel profile` and `kennel route`. Without it the page would run this machine's kennel.
 FAKE_KENNEL = '''#!/bin/sh
 case "$1 $2" in
-"route list") printf 'Routes\\n  /tmp/fixture-route → fixture\\nProfiles\\n  fixture  /tmp/fixture-home\\n' ;;
-"which "*) printf 'profile\\tfixture\\nhome\\t/tmp/fixture-home\\n' ;;
+"route --all") printf 'Routes (/tmp/fixture-routes):\\n  /tmp/fixture-route → fixture (claude)\\n' ;;
+"route ") printf 'profile\\tfixture\\n' ;;
+"profile ") printf 'fixture  claude /tmp/fixture-home\\n' ;;
 *) echo "fake kennel: no answer for $*" >&2; exit 1 ;;
 esac
 '''
@@ -305,7 +306,7 @@ def fixture():
         (root / 'bin/claude').symlink_to(built('wheel-fake-agent'))
         (root / 'bin/kennel').write_text(FAKE_KENNEL)
         (root / 'bin/kennel').chmod(0o755)
-        # kennel's backend is `wheel-commands` on PATH: this build, not an installed one.
+        # kennel's backend runs `wheel-commands` from PATH: this build, not an installed one.
         (root / 'bin/wheel-commands').symlink_to(built('wheel-commands'))
         env['PATH'] = f"{root / 'bin'}:{env.get('PATH', '')}"
         with socket.socket() as listener:

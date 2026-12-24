@@ -335,12 +335,13 @@ impl AppState {
     pub async fn usage_read(&self, force: bool) {
         if force {
             self.usage_reading.store(true, std::sync::atomic::Ordering::SeqCst);
-            self.publish_usage_feed();
+            self.usage_changed();
         }
         let claude = self.usage_poll(&self.usage, force).await;
         let codex = self.usage_poll(&self.codex_usage, force).await;
         self.usage_reading.store(false, std::sync::atomic::Ordering::SeqCst);
-        if claude || codex {
+        // A forced read always says it ended, or clients would stay on "reading…".
+        if force || claude || codex {
             self.usage_changed();
         } else {
             self.publish_usage_feed();
@@ -425,6 +426,7 @@ impl AppState {
             agents,
             meters,
             labels,
+            reading: self.usage_reading.load(std::sync::atomic::Ordering::SeqCst),
         }
     }
 

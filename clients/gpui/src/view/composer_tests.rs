@@ -28,7 +28,7 @@ pub(super) fn rig(cx: &mut TestAppContext) -> Rig {
         ClientWindow::open(cx, gpui::WindowOptions::default(), move |_, cx| {
             cx.new(|cx| {
                 let mut client = Client::new(native, true, "test".into(), out, endpoint, None, None, cx.focus_handle());
-                client.spaces = vec![Space { id: "s1".into(), name: "s1".into(), dirs: Default::default(), root: Tree::Pane(leaf("p1", "agent", Some("a1"))), status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false, muted: false }];
+                client.spaces = vec![Space { id: "s1".into(), name: "s1".into(), dirs: Default::default(), root: Tree::Pane(leaf("p1", "agent", Some("a1"))), status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), muted: false }];
                 client.space_id = Some("s1".into());
                 client.focus.current = Some("p1".into());
                 client.link = Link::Up;
@@ -461,7 +461,7 @@ fn with_servers(rig: &mut Rig) {
     crate::directory::clear();
     let endpoint = rig.window.update(&mut rig.cx, |c, _, _| c.endpoint.clone()).unwrap();
     let group = |key: &str, id: &str, name: &str, platform: &str| crate::directory::Group { key: key.into(), id: id.into(), name: name.into(), color: None, platform: platform.into(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
-    let space = |id: &str, root: Tree| Space { id: id.into(), name: id.into(), dirs: Default::default(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false, muted: false };
+    let space = |id: &str, root: Tree| Space { id: id.into(), name: id.into(), dirs: Default::default(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), muted: false };
     let mut shell = leaf("p2", "terminal", None);
     shell.name = Some("shell".into());
     let mut build = leaf("p9", "terminal", None);

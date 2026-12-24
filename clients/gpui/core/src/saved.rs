@@ -107,17 +107,6 @@ pub struct Saved {
     /// Where the main window closed last was, for the next new window.
     #[serde(default)]
     pub closed: Option<Place>,
-    /// The background spaces the app has placed in a window (`Registry::placed`).
-    #[serde(default)]
-    pub placed: Vec<SavedPlaced>,
-}
-
-/// One placed background space: its wheeld (none for this Mac's) and its id.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SavedPlaced {
-    #[serde(default)]
-    pub server: Option<String>,
-    pub space: String,
 }
 
 fn yes() -> bool {
@@ -126,7 +115,7 @@ fn yes() -> bool {
 
 impl Default for Saved {
     fn default() -> Self {
-        Self { restore: true, badge_dock: true, view_button: true, windows: vec![], littles: vec![], closed: None, placed: vec![] }
+        Self { restore: true, badge_dock: true, view_button: true, windows: vec![], littles: vec![], closed: None }
     }
 }
 
@@ -147,10 +136,6 @@ pub enum Launch {
 }
 
 impl Saved {
-    /// `placed` as `Registry::placed` holds it, keyed by `Endpoint::server`.
-    pub fn placed(&self) -> Vec<(String, String)> {
-        self.placed.iter().map(|p| (p.server.clone().unwrap_or_else(|| crate::daemon::LOCAL.into()), p.space.clone())).collect()
-    }
     /// What `file` holds; the default (restore on, no windows) when it is missing or unreadable.
     pub fn load(file: Option<&PathBuf>) -> Self {
         file.and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
@@ -186,8 +171,7 @@ impl Saved {
             place: registry.places.get(&l.id).cloned(),
             zoomed: l.zoomed.clone(),
         });
-        let placed = registry.placed.iter().map(|(server, space)| SavedPlaced { server: remote(server), space: space.clone() }).collect();
-        Self { restore, windows: windows.collect(), littles: littles.collect(), closed: registry.closed.clone(), placed, ..Self::default() }
+        Self { restore, windows: windows.collect(), littles: littles.collect(), closed: registry.closed.clone(), ..Self::default() }
     }
     /// These windows with `held` after them; a held window is never the focused one.
     pub fn keeping(mut self, held: &Held) -> Self {

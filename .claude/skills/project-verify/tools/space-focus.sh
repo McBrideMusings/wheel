@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# § 4 Background spaces (ADR-0014): `wheel space new --background` makes a space that runs with no
-# window and leaves the screen alone; wheeld closes a space once its last pane closes, in a window
-# or not. Nothing but an explicit focus shows a space or focuses a pane. Drives the real Mac app
-# through its debug server against this script's own daemon.
+# § 4 New spaces and focus (ADR-0014): every space is a tab of its session's window, nothing but an
+# explicit focus shows a space or focuses a pane, and a space closes with its last pane. Drives the
+# real Mac app through its debug server against this script's own daemon.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
@@ -14,42 +13,8 @@ check "the app connects with the one space in its window" wait_st ".window_info.
 pane_of() { w space ls | jq -r --arg s "$1" '.spaces[] | select(.id == $s) | [.root | .. | select(.node? == "pane")][0].id'; }
 gone() { [ "$(w space ls | jq --arg s "$1" '[.spaces[] | select(.id == $s)] | length')" = 0 ]; }
 win_spaces() { st -c '[.window_info.windows.windows[0].spaces[].id]'; }
-bg_has() { st --arg s "$1" '[.window_info.windows.background[].id] | index($s) != null'; }
 shown() { st '.window_info.windows.windows[0].active'; }
 focus_of() { st '.focus_key'; }
-
-# A background space: in no window, and the screen still shows what it showed.
-B="$(w space new --dir "$SCR/proj1" --name "proj1 swarm" --background)"
-sleep 1
-eq "the new space is a background space" "$(bg_has "$B")" "true"
-eq "the window still holds only the first space" "$(win_spaces)" "[\"$S1\"]"
-eq "the window still shows the first space" "$(shown)" "$S1"
-has_log "space created.*background=false" "the daemon logs the space made"
-
-# Its one empty pane is not a closed last pane.
-sleep 2
-eq "a fresh background space with one empty pane stays" "$(gone "$B" && echo gone || echo kept)" "kept"
-
-# Two panes, close one: still there. Close the last: the app closes the space.
-P1="$(pane_of "$B")"
-w pane start "$P1" terminal >/dev/null
-P2="$(w pane split "$P1" right)"
-sleep 1
-eq "a background split leaves the space in the background" "$(bg_has "$B")" "true"
-w pane close "$P2" >/dev/null
-sleep 1
-eq "closing one of two panes keeps the background space" "$(gone "$B" && echo gone || echo kept)" "kept"
-w pane close "$P1" >/dev/null
-check "closing its last pane closes the background space" poll 10 gone "$B"
-
-# A background space whose one pane only became empty keeps it.
-B2="$(w space new --dir "$SCR/proj1" --name "kind check" --background)"
-sleep 1
-P3="$(pane_of "$B2")"
-w pane start "$P3" terminal >/dev/null
-w pane kind "$P3" empty >/dev/null
-sleep 2
-eq "a background space whose pane became empty stays" "$(gone "$B2" && echo gone || echo kept)" "kept"
 
 # Nothing but an explicit focus shows a space or focuses a pane (ADR-0014).
 T="$(w space new --dir "$SCR/proj1" --name "tab check")"

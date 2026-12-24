@@ -443,8 +443,6 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let (run, splits_above, perm_card, card_shown, answered_by_key, question_card, question_options, clicked, question_answer) = perm_cards(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, racks_keys_report) = racks_keys(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     eprintln!("check: perms.racks_keys {racks_keys_report}");
-    let (run, agent_view_report) = agent_view_card(run, agent_pane.clone(), agent_name.clone(), cx).await?;
-    eprintln!("check: perms.agent_view {agent_view_report}");
     let (run, commands_listed, by_arrows, co_listed, by_tab, by_click, queue_ids, took_back, cleared_queue, queued_then_sent, saw_sending, control_return_ran, esc_stopped) = composer_and_queue(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, attachments_report) = attachments(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, conversations_from, listed, old_id, new_id, new_id_differs, recent_report, resumed_rows, codex_pane_streams, earlier_report) = conversations(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
@@ -460,7 +458,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let composer_report = json!({"commands_listed": commands_listed, "picked_by_arrows": by_arrows, "co_listed": co_listed, "picked_by_tab": by_tab, "picked_by_click": by_click,
         "queued_then_sent": queued_then_sent, "saw_sending_now": saw_sending, "cleared_queue": cleared_queue, "took_back": took_back, "control_return_ran": control_return_ran, "esc_stopped_with_draft": esc_stopped, "queue_actions": queue_ids});
     let perms_report = json!({"card_shown": card_shown, "answered_by_key": answered_by_key, "resolved_from_cli": resolved_from_cli,
-        "racks_keys": racks_keys_report, "question_options": question_options, "buttons_inside_short_pane": buttons_inside_short_pane, "question_answer": question_answer, "questions_clicked": clicked.len(), "card": perm_card, "question_card": question_card, "agent_view": agent_view_report});
+        "racks_keys": racks_keys_report, "question_options": question_options, "buttons_inside_short_pane": buttons_inside_short_pane, "question_answer": question_answer, "questions_clicked": clicked.len(), "card": perm_card, "question_card": question_card});
     let (run, first_session_id, sidebar_report) = sidebar(run, click.clone(), cx).await?;
     let (run, title_report) = title_and_bottom_rows(run, first_session_id.clone(), native_panes.clone(), cx).await?;
     let (run, mirrors_report) = mirrors(run, terms[0].clone(), agent_pane.clone(), cli_path.clone(), cx).await?;
@@ -2697,97 +2695,6 @@ async fn statuses(run: Run, agent_pane: String, agent_name: String, agent_rect: 
         "needs_you": wheel_gpui::status::label(&needs_you), "marks_needing": marks_needing, "after_answer": status_name(&after_answer),
         "dots_setting": window.update(cx, |c, _, _| c.status_dots.iter().copied().collect::<Vec<_>>())?});
     Ok((Run { connection, layouts, window, native, markers, output }, buttons_inside_short_pane, resolved_from_cli, status_report))
-}
-
-/// An agent pane shown as its `agent/view` page (wheel-4r73.6), which GPUI runs and draws: while its agent waits
-/// on a request the client draws the agent pane's card above the page and the page under it; Allow on that card
-/// answers the request in wheeld, and the page takes the whole body back.
-async fn agent_view_card(run: Run, agent_pane: String, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
-    let Run { mut connection, mut layouts, window, native, markers, output } = run;
-    let replies = |cx: &mut AsyncApp| -> Result<String> { Ok(window.update(cx, |c, _, _| c.transcripts.get(&agent_name).map(|t| t.rows.iter().filter_map(|r| match &r.kind { Kind::Reply(x) => Some(x.clone()), _ => None }).collect::<Vec<_>>().join("\n")).unwrap_or_default())?) };
-    let pane_rect = |cx: &mut AsyncApp| -> Result<Rect> {
-        window.update(cx, |c, _, _| c.scene().0.into_iter().find(|p| p.leaf.id == agent_pane).map(|p| p.rect))?.ok_or_else(|| anyhow::anyhow!("pane {agent_pane} is not in the grid"))
-    };
-    // Where GPUI drew the page in the last frame, or nothing while it runs no `agent/view` script.
-    let page = |cx: &mut AsyncApp| -> Result<[f64; 4]> {
-        let hosted = !plugin_preview(window, &agent_pane, cx)?.is_null();
-        Ok(window.update(cx, |c, _, _| c.control_bounds(&agent_pane, "body"))?.filter(|_| hosted).map_or([-1.; 4], |(x, y, w, h)| [x, y, w, h].map(f64::from)))
-    };
-    let card = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.control_bounds(&agent_name, "perm-card"));
-    window.update(cx, |c, _, cx| {
-        c.run_header_menu("agent-view", &agent_pane);
-        cx.notify();
-    })?;
-    let mut opened = false;
-    for _ in 0..100 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        draw(window, None, cx)?;
-        if plugin_preview(window, &agent_pane, cx)?["runs"] == "agent/view" && page(cx)?[3] > 0. {
-            opened = true;
-            break;
-        }
-    }
-    ensure!(opened, "the agent view never opened: {}", plugin_preview(window, &agent_pane, cx)?);
-    let r = pane_rect(cx)?;
-    let idle = page(cx)?;
-    // Inside the pane's 1-point border, as a terminal's body.
-    let body_top = f64::from(r.y + TITLE + 1.);
-    ensure!((idle[1] - body_top).abs() < 0.5 && card(cx)?.is_none(), "with nothing waiting the page should start under the header at {body_top} with no card: page {idle:?}, card {:?}", card(cx)?);
-    draw(window, Some(output.join("client-agent-view-idle.png")), cx)?;
-    shot(&native, &output.join("agent-view-idle"), cx).await?;
-    let replies_before = replies(cx)?.matches("permission: allow").count();
-    connection.send.send(wheel_gpui::daemon::frame(&ClientMsg::AgentSend { req: None, agent: agent_name.clone(), text: "permission described".into() }))?;
-    let (mut perm, mut waiting) = (Value::Null, idle);
-    for _ in 0..300 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        draw(window, None, cx)?;
-        perm = window.update(cx, |c, _, _| c.perm_card_json(&agent_pane))?;
-        waiting = page(cx)?;
-        if !perm.is_null() && !perm["tool"].is_null() && waiting[1] > idle[1] + 0.5 {
-            break;
-        }
-    }
-    ensure!(!perm.is_null(), "the agent view drew no card for the waiting request");
-    let drawn = card(cx)?.ok_or_else(|| anyhow::anyhow!("the card drew nowhere: {perm}"))?;
-    let below = waiting[1] - f64::from(drawn.1 + drawn.3);
-    ensure!(f64::from(drawn.1) > body_top && below >= 0. && (waiting[1] + waiting[3] - (idle[1] + idle[3])).abs() < 0.5,
-        "the page {waiting:?} should sit under the card {drawn:?} and keep its bottom edge {idle:?}");
-    draw(window, Some(output.join("client-agent-view-waiting.png")), cx)?;
-    shot(&native, &output.join("agent-view-waiting"), cx).await?;
-    let allow_id = perm["buttons"].as_array().and_then(|b| b.iter().find(|b| b["prominent"] == true)).and_then(|b| b["id"].as_str()).unwrap_or_default().to_owned();
-    let allow = window.update(cx, |c, _, _| c.control_bounds(&agent_name, &format!("perm:{allow_id}")))?.ok_or_else(|| anyhow::anyhow!("the card drew no Allow button: {perm}"))?;
-    let p = [f64::from(allow.0 + allow.2 / 2.), f64::from(allow.1 + allow.3 / 2.)];
-    native.call(json!({"op":"post_mouse","kind":"down","point":p}));
-    native.call(json!({"op":"post_mouse","kind":"up","point":p}));
-    let (mut answered, mut after) = (false, waiting);
-    for _ in 0..300 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        draw(window, None, cx)?;
-        after = page(cx)?;
-        let gone = window.update(cx, |c, _, _| c.perm_card_json(&agent_pane).is_null() && !c.perms.iter().any(|p| p.agent == agent_name))?;
-        let ready = window.update(cx, |c, _, _| c.transcripts.get(&agent_name).is_some_and(|t| t.state == "ready"))?;
-        if gone && ready && replies(cx)?.matches("permission: allow").count() > replies_before && (after[1] - idle[1]).abs() < 0.5 {
-            answered = true;
-            break;
-        }
-    }
-    ensure!(answered, "Allow on the agent view's card left the request or the page: page {after:?}, card {}, replies {}", window.update(cx, |c, _, _| c.perm_card_json(&agent_pane))?, replies(cx)?);
-    ensure!(card(cx)?.is_none(), "the card stayed drawn after the answer: {:?}", card(cx)?);
-    draw(window, Some(output.join("client-agent-view-answered.png")), cx)?;
-    window.update(cx, |c, _, cx| {
-        c.run_header_menu("agent-view", &agent_pane);
-        cx.notify();
-    })?;
-    for _ in 0..50 {
-        pump(&mut connection, 100, &mut layouts, window, cx).await?;
-        draw(window, None, cx)?;
-        if plugin_preview(window, &agent_pane, cx)?.is_null() {
-            break;
-        }
-    }
-    ensure!(plugin_preview(window, &agent_pane, cx)?.is_null(), "the agent view's script kept running after the native view came back: {}", plugin_preview(window, &agent_pane, cx)?);
-    let report = json!({"idle_page": idle, "waiting_page": waiting, "card": [drawn.0, drawn.1, drawn.2, drawn.3], "answered_page": after, "allow": allow_id, "request": perm["id"]});
-    Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 
 /// Permission and question cards: Return allows, a click on each first answer answers.
@@ -5110,11 +5017,11 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     ensure!(tabs["connection_badge"] == "Connected to wheeld", "the badge: {}", tabs["connection_badge"]);
     let usage = window.update(cx, |c, _, _| c.usage_json())?;
     let strip_rows = usage["strip"].as_array().cloned().unwrap_or_default();
-    let summary: Vec<String> = strip_rows.iter().map(|e| format!("{} {} [{}] {}", e["agent"].as_str().unwrap_or("?"), e["account"].as_str().unwrap_or("-"),
-        e["labels"].as_array().map(|l| l.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(",")).unwrap_or_default(),
-        e["rows"].as_array().map(|r| r.iter().map(|w| format!("{}={}%", w["id"].as_str().unwrap_or("?"), w["pct"].as_f64().unwrap_or(0.))).collect::<Vec<_>>().join(" ")).unwrap_or_default())).collect();
-    ensure!(summary == ["claude .claude [.claude] 5h=3% weekly=86%", "claude .claude-work [.claude-work] ", "codex .codex-work [] weekly=92%"], "the strip: {summary:?} ({usage})");
-    ensure!(strip_rows[1]["note"].as_str().is_some_and(|n| n.starts_with("signed out")), "the signed-out login's note: {}", strip_rows[1]);
+    let summary: Vec<String> = strip_rows.iter().map(|e| format!("{} {} {}|{} {}", e["agent"].as_str().unwrap_or("?"), e["account"].as_str().unwrap_or("-"),
+        e["top"].as_str().unwrap_or("?"), e["bottom"].as_str().unwrap_or(""),
+        e["lines"].as_array().map(|r| r.iter().map(|w| format!("{}={}", w["label"].as_str().unwrap_or("?"), w["pct"].as_str().unwrap_or("?"))).collect::<Vec<_>>().join(" ")).unwrap_or_default())).collect();
+    ensure!(summary == ["claude .claude .claude| 5h=3% weekly=86%", "claude .claude-work .claude-work| ", "codex .codex-work Codex| weekly=92%"], "the strip: {summary:?} ({usage})");
+    ensure!(strip_rows[1]["warn"].as_str().is_some_and(|n| n.starts_with("signed out")), "the signed-out login's note: {}", strip_rows[1]);
     // The Usage window; Full on Claude's weekly window writes `usage.meters` for every Claude login
     // and the strip's row gains its pace tick and reset clock.
     window.update(cx, |c, _, _| c.open_usage())?;
@@ -5131,8 +5038,8 @@ async fn title_and_bottom_rows(run: Run, first_session_id: String, native_panes:
     }
     ensure!(meters == ["claude:5h:meter", "claude:weekly:full", "codex:5h:meter", "codex:weekly:meter"], "usage.meters after Full: {meters:?}");
     draw(window, Some(output.join("client-usage.png")), cx)?;
-    let full_row = window.update(cx, |c, _, _| c.usage_json()["strip"][0]["rows"][1].clone())?;
-    ensure!(full_row["level"] == "full" && full_row["resets"].is_string() && full_row["pace"].is_number(), "the full row: {full_row}");
+    let full_row = window.update(cx, |c, _, _| c.usage_json()["strip"][0]["lines"][1].clone())?;
+    ensure!(full_row["tick"] == true && full_row["countdown"].as_str().is_some_and(|c| !c.is_empty()), "the full row: {full_row}");
     window.update(cx, |c, _, _| c.set_meter("claude", "weekly", Some(wheel_proto::UsageMeterLevel::Meter)))?;
     pump(&mut connection, 600, &mut layouts, window, cx).await?;
     window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("escape").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
@@ -6747,7 +6654,7 @@ async fn unseen_page(
 }
 
 /// The fixture's plugin panes, the component gallery (every component, option and modifier the client
-/// draws) and kennel's Harness, opened one after another in one pane of a session on the
+/// draws), opened one after another in one pane of a session on the
 /// fixture's plugins project and run by GPUI: each reaches a drawn state with no error and no
 /// unsupported component and shows its own content, and the gallery's Canvases take real pointer events. The assertions read the pane through the `plugin` op as GPUI answers it
 /// (`Client::plugin_op`, the debug server's `/plugin?action=state`), and the pictures are GPUI's own draw.
@@ -6785,9 +6692,6 @@ async fn plugin_panes(run: Run, first_session: Option<String>, first_space: Opti
         ensure!(bytes > 5000, "the {name} plugin pane's picture is missing: {} ({bytes} bytes)", png.display());
         let mut entry = json!({"components": components(&seen).len(), "texts": texts(&seen).into_iter().take(6).collect::<Vec<_>>(), "png_bytes": bytes});
         entry["gpui_preview"] = plugin_picture(window, &output, &pane, &name, cx)?;
-        // The fixture's `gh` and `kennel` name a command they cannot answer: a pane showing that read something the fixture lacks.
-        let unanswered: Vec<String> = texts(&seen).into_iter().filter(|t| t.contains("fake kennel:")).collect();
-        ensure!(unanswered.is_empty(), "the {name} plugin pane asked the fixture for something it cannot answer: {unanswered:?}");
         eprintln!("wheel-gpui: plugin pane {plugin}/{name}: {} components, texts {:?}", components(&seen).len(), texts(&seen).into_iter().take(4).collect::<Vec<_>>());
         // Each of these runs its pane's script afresh and ends it.
         if name == "gallery" {

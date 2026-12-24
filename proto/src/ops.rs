@@ -25,6 +25,7 @@ pub const BREAKS: &[(u32, &str)] = &[
     (12, "a pane holds its own directory and a space holds none: the space reply's cwd is removed, space_create's cwd is optional, and space_recent is dir_recent with its reply"),
     (13, "the apps ship their own logs: the log op and its AppLogLine are removed, and wheeld keeps no applog.jsonl"),
     (14, "the bottom row's usage strip is a plugin: wheeld serves the usage plugin, the wheel.usage feed and the row:<space>/<plugin>/<pane> address, and a client draws no strip of its own"),
+    (15, "the clients draw the usage strip and the agent footer: wheeld serves no usage or agent plugin, and an empty strip.artifact or chat.footer.artifact means the client's own view, not nothing"),
 ];
 
 /// This build's compatibility level: the last entry of [`BREAKS`].

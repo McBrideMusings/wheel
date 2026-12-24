@@ -1264,6 +1264,11 @@ impl Agent {
         self.inner.lock().unwrap().footer.clone()
     }
 
+    /// Set what the footer says about the machine and the login this agent runs under.
+    pub(crate) fn set_footer_login(&self, user_home: Option<String>, profile: Option<String>, billing: Option<String>) {
+        self.update_footer(|f| (f.user_home, f.profile, f.billing) = (user_home, profile, billing));
+    }
+
     /// Change the footer and tell every client; nothing is sent when it did not change. Under the
     /// lock `attach` reads, for the reason `announce_config` gives.
     fn update_footer(&self, change: impl FnOnce(&mut AgentFooter)) {

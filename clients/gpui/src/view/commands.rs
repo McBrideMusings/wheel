@@ -419,10 +419,6 @@ impl Client {
     pub(super) fn show_space_anywhere(&mut self, space: &str) {
         match crate::windows::session_holding(&self.sessions, space).map(|s| s.id.clone()) {
             Some(home) if self.session_id.as_deref() != Some(home.as_str()) => {
-                // A background space asked for becomes a tab, as `select_space` makes it one.
-                if !self.is_little() && self.spaces.iter().any(|s| s.id == space && s.background) {
-                    self.place_space(space);
-                }
                 self.select_session_at(&home, Some(space));
             }
             _ => self.select_space(space),
@@ -915,7 +911,7 @@ impl Client {
         self.create_space_in(dir.as_deref());
     }
     pub(super) fn create_space_in(&mut self, dir: Option<&str>) {
-        self.send(&ClientMsg::SpaceCreate { req: None, cwd: dir.map(str::to_owned), name: None, focus: true, background: false, pane: None, session: self.session_id.clone() });
+        self.send(&ClientMsg::SpaceCreate { req: None, cwd: dir.map(str::to_owned), name: None, focus: true, pane: None, session: self.session_id.clone() });
     }
     /// Tell the pane host where the window-wide overlay is, so the native views leave it a hole and
     /// the GPUI view takes the keyboard while one is open.

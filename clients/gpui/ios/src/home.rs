@@ -196,7 +196,7 @@ impl Phone {
         let req = self.req();
         let Some(remote) = self.remotes.get(server) else { return };
         log::info!("wheel-ios: home: new space in {session} on {}", remote.name());
-        remote.send(&wheel_proto::ClientMsg::SpaceCreate { req: Some(req), cwd: None, name: None, focus: false, background: false, pane: None, session: Some(session.to_owned()) });
+        remote.send(&wheel_proto::ClientMsg::SpaceCreate { req: Some(req), cwd: None, name: None, focus: false, pane: None, session: Some(session.to_owned()) });
         self.opening = Some((server, req));
         cx.notify();
     }

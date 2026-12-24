@@ -1247,8 +1247,7 @@ pub enum ClientMsg {
     },
     /// Make a space holding one empty pane in `cwd`. `name` defaults to the last component of
     /// `cwd`, and to `Space N` when none is given. `focus` asks every client to show it
-    /// (`space_focused`); the daemon keeps no space as the active one. `focus` with `background`
-    /// is refused. Replies `created` with the space id.
+    /// (`space_focused`); the daemon keeps no space as the active one. Replies `created` with the space id.
     SpaceCreate {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
@@ -1261,10 +1260,6 @@ pub enum ClientMsg {
         /// Ask every client to show the new space.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         focus: bool,
-        /// Run the space with no window: the Mac app keeps it in the background until a window
-        /// places it (ADR-0014).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        background: bool,
         /// The pane making the space: the space joins that pane's session (ADR-0021) unless
         /// `session` names one. A pane that no longer exists is ignored.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4035,9 +4030,9 @@ pub enum WindowCommand {
     },
     /// Name a window; an empty name clears it.
     Rename { window: String, name: String },
-    /// Close a window: its spaces go to the background.
+    /// Close a window: its session runs on with no window.
     Close { window: String },
-    /// Put a space in a window, or `background`.
+    /// Put a space in a window.
     SpaceMove { space: String, to: String },
 }
 
@@ -4662,10 +4657,6 @@ pub struct SpaceInfo {
     /// the layout listing (`status`) and never saved: `status_changed` carries changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<PaneStatus>,
-    /// Made to run with no window (`wheel space new --background`): a client that has never
-    /// placed this space keeps it in the background rather than in a window.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub background: bool,
     /// Panes popped out of the grid (a floating window over it, always visible). Each is its own
     /// split tree, splittable like the grid; one that loses its last pane is gone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -5205,6 +5196,15 @@ pub struct AgentFooter {
     /// `PI_CODING_AGENT_DIR`); none when it runs with the agent's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
+    /// The home folder on wheeld's machine, which the footer writes `~`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_home: Option<String>,
+    /// The name of the login the agent runs under, sent while its harness has two or more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// What pays for that login, from its usage reading; for pi, the provider of its model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing: Option<String>,
     /// What the `[chat.footer]` command printed, drawn under the composer in place of the
     /// built-in items; none while no command is set (ADR-0035).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5872,6 +5872,9 @@ pub struct UsageBoard {
     /// The `usage.labels` setting's entries: `billing`, `folder`, `email`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    /// Whether a forced read is running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
 }
 
 /// How far a usage reading can be trusted.
