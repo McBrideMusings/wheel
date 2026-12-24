@@ -26,8 +26,12 @@ const PREROLL: usize = RATE as usize * 4 / 10;
 const KEPT: usize = RATE as usize * 2;
 /// The pause that ends a phrase: it is transcribed once, and the turn may go on.
 const PHRASE_PAUSE: f32 = 0.3;
-/// Silence after a phrase that ends the turn: 0.6 s of pause in all.
-const TURN_END: usize = RATE as usize * 3 / 10;
+/// The longest pause one message may hold.
+const TURN_PAUSE: f32 = 0.6;
+/// The speech the VAD needs to hear before it says the person is speaking again.
+const MIN_SPEECH: f32 = 0.25;
+/// Silence after a phrase that ends the turn: the rest of the pause, and the VAD's time to notice speech.
+const TURN_END: usize = ((TURN_PAUSE - PHRASE_PAUSE + MIN_SPEECH) * RATE as f32) as usize;
 /// New speech between one look at the words of the open phrase and the next.
 const LOOK: usize = RATE as usize * 7 / 10;
 
@@ -301,7 +305,7 @@ fn vad(root: &Path) -> Result<SileroVad, String> {
             model: SILERO_VAD.path(root, "silero_vad.onnx").to_string_lossy().into_owned(),
             threshold: 0.5,
             min_silence_duration: PHRASE_PAUSE,
-            min_speech_duration: 0.25,
+            min_speech_duration: MIN_SPEECH,
             // The default ends a turn after half a second of speech.
             // A cut here ends a phrase, never the turn.
             max_speech_duration: 15.,
@@ -331,5 +335,38 @@ mod tests {
         // A turn starting inside the pre-roll of what is left starts at what is left.
         let turn = take_turn(&mut kept, &mut from, 15_100, 100);
         assert_eq!((turn.first(), turn.len()), (Some(&15_000.), 200));
+    }
+
+    /// The turns the real VAD finds in `speech`, `pause` seconds of silence, `speech` again.
+    fn turns(root: &Path, speech: &[f32], pause: f32) -> usize {
+        let mut state = State { vad: Some((root.to_owned(), vad(root).unwrap())), ..Default::default() };
+        let mut audio = speech.to_vec();
+        audio.resize(audio.len() + (pause * RATE as f32) as usize, 0.);
+        audio.extend_from_slice(speech);
+        audio.resize(audio.len() + 2 * RATE as usize, 0.);
+        let ended = std::cell::Cell::new(0);
+        for buffer in audio.chunks(1600) {
+            state.hear(1, buffer.to_vec(), &|event| {
+                if matches!(event, Event::TurnEnded { .. }) {
+                    ended.set(ended.get() + 1);
+                }
+            });
+        }
+        ended.get()
+    }
+
+    /// Needs `WHEEL_TEST_SPEECH_MODELS` and `WHEEL_TEST_CLIP` (a 16 kHz `say` clip).
+    #[test]
+    #[ignore]
+    fn a_short_pause_stays_in_one_turn_and_a_long_one_ends_it() {
+        let root = PathBuf::from(std::env::var("WHEEL_TEST_SPEECH_MODELS").expect("WHEEL_TEST_SPEECH_MODELS"));
+        let clip = PathBuf::from(std::env::var("WHEEL_TEST_CLIP").expect("WHEEL_TEST_CLIP"));
+        let samples = crate::speech::audio::Mic::from_file(&clip).unwrap().stop();
+        let start = samples.iter().position(|s| s.abs() > 0.02).expect("the clip has speech");
+        let speech = &samples[start..start + RATE as usize * 3 / 2];
+        for pause in [0.2, 0.35, 0.45, 0.55] {
+            assert_eq!(turns(&root, speech, pause), 1, "a {pause} s pause split the message");
+        }
+        assert_eq!(turns(&root, speech, 1.2), 2);
     }
 }

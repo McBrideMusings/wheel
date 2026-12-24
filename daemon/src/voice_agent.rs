@@ -1,11 +1,10 @@
 //! The voice agent (ADR-0059): while voice mode talks to an agent (the voiced agent), a second
 //! process of the voiced agent's harness, on that harness's voice model, with no tools, says aloud
-//! what the voiced agent's conversation shows. It hears the person's message the moment it is sent,
-//! each text block and tool call of the voiced agent's turn as it streams, and its final reply when
-//! the turn ends, each as one turn of its own, and what it says streams to the connection holding the
-//! `voice` lease as `voice_said`, never entering the voiced agent's transcript. Progress waits behind
-//! what it is saying and gathers into one feed while it waits. A new message from the person
-//! interrupts whatever it is still saying and drops everything waiting about older turns.
+//! what the voiced agent's conversation shows. It hears the person's message the moment it is sent
+//! and the whole reply when the turn ends, each as one turn of its own, and nothing partway through.
+//! What it says streams to the connection holding the `voice` lease as `voice_said`, never entering
+//! the voiced agent's transcript. A new message from the person interrupts whatever it is still
+//! saying and drops everything waiting about older turns.
 //! Dropping the [`VoiceAgent`] ends its task, which drops the process's handle and kills it.
 
 use std::collections::VecDeque;
