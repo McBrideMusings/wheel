@@ -291,6 +291,18 @@
     }
   });
   addEventListener("blur", closeMenu);
+  // The second click of a double click or double tap never picks from what the first one opened.
+  let last = { t: -Infinity, x: 0, y: 0 };
+  document.addEventListener("click", (e) => {
+    if (e.detail === 0) return; // keyboard
+    const again = e.detail > 1 || (e.timeStamp - last.t < 500 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 30);
+    if (again && ($("menu").contains(e.target) || $("sheet-body").contains(e.target))) {
+      e.stopPropagation();
+      e.preventDefault();
+      return;
+    }
+    last = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+  }, true);
 
   // ───────────────────────────── actions ─────────────────────────────
 
