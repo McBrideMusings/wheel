@@ -68,6 +68,14 @@ fn leave() {
     }
 }
 
+/// What a page puts in `Accept` for a response that never ends (`.wheel/stream.js`).
+const LIVE_STREAM: &str = "application/vnd.wheel.stream";
+
+/// Whether an answer is an event stream.
+fn events(answer: Option<&(u16, Vec<(String, String)>)>) -> bool {
+    answer.is_some_and(|(_, headers)| headers.iter().any(|(n, v)| n.eq_ignore_ascii_case("content-type") && v.starts_with("text/event-stream")))
+}
+
 /// One request the page made.
 struct Request {
     task: Task,
@@ -76,7 +84,8 @@ struct Request {
     /// What goes to wheeld once the request has its turn.
     sent: PageRequest,
     serial: u64,
-    /// The page's event stream (or any `text/event-stream`), handed over as it arrives and never gated.
+    /// A response that stays open (the page's event stream, or a live stream it asked for by `Accept`),
+    /// handed over as it arrives and never gated.
     streaming: bool,
     /// The main frame's document, whose status the pane reports.
     document: bool,
@@ -92,7 +101,7 @@ struct Request {
     /// made from the store as its answer left it; until then its end waits here.
     scripts_ready: bool,
     held_end: Option<Option<Failure>>,
-    /// A whole body held until it ends, or a stream's bytes after its last newline.
+    /// A whole body held until it ends, or an event stream's bytes after its last newline.
     held: Vec<u8>,
 }
 
@@ -452,7 +461,7 @@ impl PageScheme {
             }
         }
         let path = target.split('?').next().unwrap_or_default().to_owned();
-        let streaming = path.ends_with("/.wheel/events") || accept.contains("text/event-stream");
+        let streaming = path.ends_with("/.wheel/events") || accept.contains("text/event-stream") || accept.contains(LIVE_STREAM);
         let (cors, plan) = if loopback { self.loopback_plan(&request, &address, &path, document.as_deref(), origin.as_deref(), &method, &mut headers) } else { (None, Plan::default()) };
         let sent = PageRequest { method, target, headers, body };
         let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -640,8 +649,12 @@ impl PageScheme {
     fn received(&self, key: usize, serial: u64, data: &[u8]) {
         let mut requests = self.ivars().requests.borrow_mut();
         let Some(r) = requests.get_mut(&key).filter(|r| r.serial == serial) else { return };
+        if r.streaming && !events(r.answer.as_ref()) {
+            unsafe { r.task.didReceiveData(&NSData::with_bytes(data)) };
+            return;
+        }
         r.held.extend_from_slice(data);
-        // A stream is flushed at its last newline, so a page never sees half of a line.
+        // An event stream is flushed at its last newline, so a page never sees half of a line.
         if r.streaming
             && let Some(last) = r.held.iter().rposition(|b| *b == b'\n')
         {
