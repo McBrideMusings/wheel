@@ -3774,7 +3774,7 @@ async fn chat_font_size_resolves_per_layer_and_refuses_out_of_range() {
         "chat.font.family",
         "chat.line_height",
         "chat.paragraph_spacing",
-        "chat.max_width",
+        "chat.limit_width",
         "chat.density",
         "chat.footer.items",
         "code.theme",
@@ -3829,13 +3829,13 @@ async fn chat_font_size_resolves_per_layer_and_refuses_out_of_range() {
         .unwrap_or_default()
         .contains("10 to 22"));
 
-    // A width written as a bare number is the choice 680.
-    std::fs::write(&project_file, "[chat]\nmax_width = 680\n").unwrap();
+    // A weight written as a bare number is the choice 600.
+    std::fs::write(&project_file, "[chat.bold]\nweight = 600\n").unwrap();
     let all = settings_of(&mut ws, Some(&space)).await;
-    let width = all.iter().find(|s| s.key == "chat.max_width").unwrap();
+    let weight = all.iter().find(|s| s.key == "chat.bold.weight").unwrap();
     assert_eq!(
-        (width.value.as_str(), width.origin, width.problem.as_deref()),
-        ("680", SettingOrigin::Project, None)
+        (weight.value.as_str(), weight.origin, weight.problem.as_deref()),
+        ("600", SettingOrigin::Project, None)
     );
 
     let all = unset_setting(&mut ws, key, None, true).await.unwrap();

@@ -286,7 +286,8 @@ pub fn name(info: &ConversationInfo) -> String {
 /// A reply as a card shows it (`conversationReply`): the block mark a list item or heading starts
 /// with taken out and the inline Markdown parsed into marked runs.
 pub fn reply(text: &str) -> Text {
-    let trimmed = text.trim_start();
+    let plain = wheel_chat::tags::without_tags(text.to_owned());
+    let trimmed = plain.trim_start();
     let rest = if let Some(after) = trimmed.strip_prefix(|c| c == '#') {
         let after = after.trim_start_matches('#');
         after.strip_prefix(char::is_whitespace).map(str::trim_start).unwrap_or(trimmed)

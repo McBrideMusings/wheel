@@ -57,7 +57,7 @@ func conversationName(_ info: ConversationInfo) -> String {
 /// block marks a list item or heading starts with taken out. Text the parser refuses stays as
 /// written.
 func conversationReply(_ reply: String) -> AttributedString {
-    let text = reply.replacingOccurrences(of: #"^\s*(#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)"#, with: "", options: .regularExpression)
+    let text = withoutTags(markdown: reply).replacingOccurrences(of: #"^\s*(#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)"#, with: "", options: .regularExpression)
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
     return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
 }

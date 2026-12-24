@@ -16,7 +16,7 @@ const CHAT: [&str; 14] = [
     "chat.bold.weight",
     "chat.bold.color",
     "chat.text.color",
-    "chat.max_width",
+    "chat.limit_width",
     "chat.message.style",
     "chat.message.align",
     "chat.density",

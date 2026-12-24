@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WheelKit
 @testable import WheelUI
 
 @Suite struct RenderedProseTests {
@@ -39,5 +40,19 @@ import Testing
         // A label styled inside the link is several runs and copies the path once.
         let styled = RenderedProse.markdown("See [**a** b](wheel-link://file?path=/w/x) there")
         #expect(styled.copied(0..<styled.length) == "See /w/x there")
+    }
+
+    /// A selection counts the drawn characters and copies the agent's: no arrow, a chip's words.
+    @Test func drawnMarksCopyAsTheirWords() {
+        let markdown = replyMarkdown(markdown: "See [docs](https://a.b) <badge color=\"green\">All passed</badge> `#ff0000` now", draft: "")
+        let prose = RenderedProse.markdown(ChatRich.prepare(markdown).prose)
+        #expect(prose.copied(0..<prose.length) == "See docs All passed #ff0000 now")
+        #expect(prose.links.map(\.url) == ["https://a.b"])
+        // The room beside inline code is drawn and never copied, and bold around it still parses.
+        let code = RenderedProse.markdown(ChatRich.prepare("Run `cargo test`, then **`make`** or [`ls`](https://a.b).").prose)
+        #expect(code.copied(0..<code.length) == "Run cargo test, then make or ls.")
+        #expect(code.length > "Run cargo test, then make or ls.".utf16.count)
+        let card = replyMarkdown(markdown: "Before\n<card>\n**Find it**\n<caption>Read the log</caption>\n</card>", draft: "")
+        #expect(RenderedProse.markdown(ChatRich.prepare(unfoldTags(markdown: card)).prose).text == "Before\n\nFind it\n\nRead the log")
     }
 }

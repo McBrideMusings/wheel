@@ -3,7 +3,7 @@
 //! and drawn to a picture by GPUI's SVG renderer once per source, in the client, in the chat's palette, and shown in the code block's frame
 //! in place of its source. A block that does not parse keeps its source with the parse error under
 //! it. `/state` lists every diagram a reply drew under `chat_diagrams`, by agent.
-use crate::chat::{CODE_BG, CODE_DIM, CODE_PLAIN, Texts, code_frame};
+use crate::chat::{CODE_BG, CODE_DIM, CODE_PLAIN, Texts, code_button, code_frame};
 use gpui::{App, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, canvas, div, px, relative};
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::{BTreeMap, HashMap, HashSet}, rc::Rc, sync::Arc};
@@ -172,16 +172,9 @@ impl Diagrams {
     /// The header button that swaps the diagram at `place` with its source.
     fn toggle(&self, place: Place, code: String, showing_source: bool, texts: &Texts) -> gpui::AnyElement {
         let (name, tip) = if showing_source { ("photo", "Show the diagram") } else { ("chevron.left.forwardslash.chevron.right", "Show the source") };
-        let size = (wheel_chat::metrics::METRICS.size - wheel_chat::metrics::METRICS.meta_step) as f32;
-        let icon = symbol(texts.symbols, texts.raster, name, size, CODE_DIM).unwrap_or_else(|| div().child(tip).into_any_element());
+        let icon = symbol(texts.symbols, texts.raster, name, 14., CODE_DIM).unwrap_or_else(|| div().child(tip).into_any_element());
         let (source, toggles, painted) = (self.source.clone(), self.toggles.clone(), place.clone());
-        div()
-            .id(gpui::ElementId::Name(format!("source-{}-{}-{}", place.0, place.1, place.2).into()))
-            .relative()
-            .min_w(px(16.))
-            .flex()
-            .justify_center()
-            .cursor_pointer()
+        code_button(format!("source-{}-{}-{}", place.0, place.1, place.2))
             .tooltip(wheel_plugin_view::tooltip::tip(tip))
             .child(icon)
             .child(canvas(move |bounds, _, _| {

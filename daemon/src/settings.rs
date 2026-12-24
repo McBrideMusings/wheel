@@ -837,10 +837,10 @@ const KEYS: [Key; 93] = [
         help: "The colour of a reply's body text: muted so that bold stands out, or as strong as the bold.",
     },
     Key {
-        id: "chat.max_width",
-        accepts: Accepts::Choice(&["none", "560", "680", "820"]),
-        default: "none",
-        help: "The widest a reply and a message may be, in points; none uses the whole pane.",
+        id: "chat.limit_width",
+        accepts: Accepts::Bool,
+        default: "false",
+        help: "Keep a conversation in a centred column at most 736 points wide; off uses the whole pane.",
     },
     Key {
         id: "chat.message.style",
@@ -947,8 +947,8 @@ const KEYS: [Key; 93] = [
     Key {
         id: "chat.links.color",
         accepts: Accepts::Choice(&["link", "text", "accent"]),
-        default: "link",
-        help: "The colour of a link in a reply: the system link colour, the reply's text colour, or the accent colour. A link colour is darkened or lightened until it reads at 4.5 to 1 against the chat ground.",
+        default: "text",
+        help: "The colour of a web link in a reply: the system link colour, the reply's text colour, or the accent colour. A link colour is darkened or lightened until it reads at 4.5 to 1 against the chat ground.",
     },
     Key {
         id: "chat.links.patterns",
@@ -1094,7 +1094,7 @@ const KEYS: [Key; 93] = [
         id: "code.wrap",
         accepts: Accepts::Choice(&["scroll", "wrap"]),
         default: "scroll",
-        help: "Whether a long line of code scrolls sideways or wraps.",
+        help: "Whether a long line of code scrolls sideways or wraps, until the button on its block changes it.",
     },
     Key {
         id: "code.line_numbers",

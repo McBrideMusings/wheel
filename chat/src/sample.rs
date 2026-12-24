@@ -20,8 +20,31 @@ The build **failed on one test**. Run `cargo test settings` again, or read [the 
 
 | Check | Result | Time |
 | --- | --- | --- |
-| Build | passed | 14 s |
-| Tests | 1 failed | 41 s |
+| Build | <badge color="green">passed</badge> | 14 s |
+| Tests | <badge color="red">1 failed</badge> | 41 s |
+
+<card variant="filled">
+<row justify="between">
+<row><box size="36" background="blue"><icon name="search"/></box><box>**Find the cause**
+<caption>Read the log for the first failure</caption></box></row>
+<badge color="green">Low effort</badge>
+</row>
+<divider/>
+<row justify="between">
+<row><box size="36" background="purple"><icon name="wrench"/></box><box>**Fix the parser**
+<caption>Two callers change with it</caption></box></row>
+<badge color="amber">High effort</badge>
+</row>
+</card>
+
+<grid columns="3">
+<box background="blue">**1. Plan**
+<caption>Name the files</caption></box>
+<box background="purple">**2. Build**
+<caption>Change them</caption></box>
+<box background="green">**3. Check**
+<caption>Run the tests</caption></box>
+</grid>
 
 > [!NOTE]
 > Worth knowing before you read on.

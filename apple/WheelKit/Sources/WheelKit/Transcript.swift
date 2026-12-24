@@ -44,6 +44,11 @@ public struct TranscriptRow: Identifiable, Equatable, Sendable {
     public var started: Date? = nil {
         didSet { revision &+= 1 }
     }
+    /// On a `.user` row: when its turn started, which a queued message waits for; nil for replayed
+    /// history.
+    public var began: Date? = nil {
+        didSet { revision &+= 1 }
+    }
     /// When a tool call or a thought ended: the tool's final status, or for a thought the next
     /// event of its turn. Nil while it runs, and for replayed history.
     public var ended: Date? = nil {
@@ -183,6 +188,7 @@ public struct Transcript: Sendable, Equatable {
             var row = rows.remove(at: settledCount + position)
             queuedTurns.remove(at: position)
             if case let .user(text, _) = row.kind { row.kind = .user(text, queued: false) }
+            row.began = at
             rows.insert(row, at: settledCount)
             unansweredTurn = turn
         case let .retract(turn):
@@ -259,6 +265,13 @@ public struct Transcript: Sendable, Equatable {
         case .other:
             break
         }
+    }
+
+    /// When the person's last message left the queue and its turn started, unix ms on wheeld's
+    /// clock, as a task's times are; nil for replayed history.
+    public var askedMs: UInt64? {
+        let row = rows[..<settledCount].last { if case .user = $0.kind { !$0.reload } else { false } }
+        return row?.began.map { UInt64(max(0, (($0.timeIntervalSince1970 - clockOffset) * 1000).rounded())) }
     }
 
     /// Rows above the queued messages.

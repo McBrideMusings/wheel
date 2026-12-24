@@ -22,7 +22,7 @@ import Testing
     @Test func timestampsBecomeLinksOutsideCode() {
         let reply = ChatRich.prepare("At 2026-10-28T16:04:58Z, not `2026-10-28T16:04:58Z`.", now: now, zone: newYork)
         #expect(reply.times == [.init(iso: "2026-10-28T16:04:58Z", local: "12:04pm EDT")])
-        #expect(reply.markdown == "At [2026-10-28T16:04:58Z](wheel-time:2026-10-28T16:04:58Z), not `2026-10-28T16:04:58Z`.")
+        #expect(reply.markdown == "At [2026-10-28T16:04:58Z](wheel-time:2026-10-28T16:04:58Z), not \(ChatRich.room)`2026-10-28T16:04:58Z`\(ChatRich.room).")
         #expect(ChatRich.timestamp(of: URL(string: "wheel-time:2026-10-28T16:04:58Z")!) == "2026-10-28T16:04:58Z")
     }
 
@@ -44,9 +44,10 @@ import Testing
     @Test func urlsLinkLabelsAndMathBlocksAreLeftAlone() {
         let url = "see https://x/log?since=2026-10-28T16:04:58Z now"
         #expect(ChatRich.prepare(url).markdown == url)
-        let label = "[at 2026-10-28T16:04:58Z](https://x)"
-        #expect(ChatRich.prepare(label).markdown == label)
+        #expect(ChatRich.prepare("[at 2026-10-28T16:04:58Z](https://x)").markdown == "[at 2026-10-28T16:04:58Z\(ChatRich.arrow)](https://x)")
         let block = "$$\na = `#fff` 2026-10-28T16:04:58Z\n$$"
         #expect(ChatRich.prepare(block).markdown == block)
+        let nested = "````wheel-tags\n<card>\n```sh\necho `date`\n```\nsee `x`\n</card>\n````"
+        #expect(ChatRich.prepare(nested).markdown == nested)
     }
 }

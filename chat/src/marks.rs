@@ -1,6 +1,8 @@
 //! What a reply's Markdown draws beyond CommonMark, written back as Markdown both apps already draw:
-//! a GitHub alert as a `wheel-alert-<kind>` fence, a task box and a lettered option as links that
-//! fill the composer, and a picture path alone on a line as an image.
+//! a GitHub alert as a `wheel-alert-<kind>` fence, a block of layout tags as a `wheel-tags` one
+//! (`tags`), a badge in a sentence or a cell as a link, a task box and a lettered option as links
+//! that fill the composer, and a picture path alone on a line as an image.
+use crate::tags;
 
 const ALERTS: [&str; 5] = ["note", "tip", "important", "warning", "caution"];
 /// The fence language of an alert, followed by its kind.
@@ -11,7 +13,7 @@ const PICK: &str = "wheel://pick/";
 /// The reply as drawn. `draft` is the composer's text: a box whose line is in it shows ticked.
 #[uniffi::export]
 pub fn reply_markdown(markdown: String, draft: String) -> String {
-    rewrite(&markdown, &draft)
+    rewrite(tags::whole(&markdown), &draft, false)
 }
 
 /// The composer line a press on `url` stands for: `None` when the link is not one of these.
@@ -68,8 +70,17 @@ fn alert_kind(line: &str) -> Option<&'static str> {
     ALERTS.into_iter().find(|k| *k == name)
 }
 
-fn rewrite(markdown: &str, draft: &str) -> String {
+/// `text` as the body of a `language` fence, longer than any fence inside it.
+fn fenced(language: &str, text: &str) -> String {
+    let ticks = "`".repeat(text.lines().map(|l| run_of(l.trim_start_matches(' '), '`')).max().unwrap_or(0).max(3) + 1);
+    format!("{ticks}{language}\n{text}\n{ticks}")
+}
+
+/// `tagged` is the Markdown between two layout tags, whose own tags and badges are read with them.
+fn rewrite(markdown: &str, draft: &str, tagged: bool) -> String {
     let lines: Vec<&str> = markdown.split('\n').collect();
+    // Where each line starts in `markdown`.
+    let starts: Vec<usize> = lines.iter().scan(0, |at, l| Some(std::mem::replace(at, *at + l.len() + 1))).collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut fence: Option<(char, usize)> = None;
     let mut i = 0;
@@ -98,12 +109,31 @@ fn rewrite(markdown: &str, draft: &str) -> String {
                 body.push(text);
                 i += 1;
             }
-            let body = rewrite(&body.join("\n"), draft);
-            // Longer than any fence inside it.
-            let ticks = "`".repeat(body.lines().map(|l| run_of(l.trim_start_matches(' '), '`')).max().unwrap_or(0).max(3) + 1);
-            out.push(format!("{ticks}{ALERT_FENCE}{kind}\n{body}\n{ticks}"));
+            out.push(fenced(&format!("{ALERT_FENCE}{kind}"), &rewrite(&body.join("\n"), draft, false)));
             continue;
         }
+        if !tagged && tags::opens(line) {
+            let mut from = starts[i - 1];
+            loop {
+                let end = from + tags::span(&markdown[from..]);
+                let block = tags::map_text(&markdown[from..end], |text| rewrite(text, draft, true));
+                out.push(fenced(tags::TAGS_FENCE, &block));
+                let line_end = markdown[end..].find('\n').map_or(markdown.len(), |n| end + n);
+                let rest = markdown[end..line_end].trim_start();
+                i = starts.partition_point(|s| *s <= line_end);
+                if !tags::opens(rest) {
+                    if !rest.trim().is_empty() {
+                        out.push(rewrite(rest, draft, false));
+                    }
+                    break;
+                }
+                // Another block opens on the line this one closes on.
+                from = line_end - rest.len();
+            }
+            continue;
+        }
+        let chipped = if tagged { line.to_owned() } else { tags::badges(line) };
+        let line = chipped.as_str();
         out.push(task(line, draft).or_else(|| option(line)).or_else(|| picture(line)).unwrap_or_else(|| line.to_owned()));
     }
     out.join("\n")
@@ -227,6 +257,22 @@ mod tests {
         assert_eq!(drawn("> quoted [!NOTE]"), "> quoted [!NOTE]");
         assert_eq!(drawn("> a\n> [!NOTE]"), "> a\n> [!NOTE]");
         assert_eq!(drawn("```\n> [!NOTE]\n- [ ] x\n/a.png\n```"), "```\n> [!NOTE]\n- [ ] x\n/a.png\n```");
+    }
+
+    #[test]
+    fn a_block_of_tags_becomes_a_fence_with_its_marks_read() {
+        assert_eq!(drawn("Before\n<card>\n  - [x] done\n</card>\nAfter"), "Before\n````wheel-tags\n<card>\n- \u{2611} done\n</card>\n````\nAfter");
+        assert_eq!(drawn("<card>\n    > [!NOTE]\n    > Read <badge>this</badge>\n</card>"), "`````wheel-tags\n<card>\n````wheel-alert-note\nRead [this](wheel://badge/slate)\n````\n</card>\n`````");
+        assert_eq!(drawn("<card>a</card> **b**"), "````wheel-tags\n<card>a\n</card>\n````\n**b**");
+        assert_eq!(drawn("<card>a</card>\n\n<card>b"), "````wheel-tags\n<card>a\n</card>\n````\n\n````wheel-tags\n<card>b\n\n````");
+        assert_eq!(drawn("| Build | <badge color=\"success\">Passed</badge> |"), "| Build | [Passed](wheel://badge/green) |");
+    }
+
+    #[test]
+    fn prose_that_is_not_a_layout_tag_is_left_alone() {
+        for stays in ["run `<card>` now", "wheel pane shot <pane> <file.png>", "Vec<String> and <https://a.b>", "```html\n<card>x</card>\n```", "<details>x</details>", "a `<badge>x</badge>`", "see <card> here"] {
+            assert_eq!(drawn(stays), stays);
+        }
     }
 
     #[test]

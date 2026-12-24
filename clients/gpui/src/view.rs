@@ -244,6 +244,16 @@ impl From<ClientWindow> for gpui::AnyWindowHandle {
 pub const TITLE: f32 = crate::racks::desktop::PANE_TITLE_LINE;
 /// How a window whose wheeld dropped draws its last state.
 pub const DOWN_OPACITY: f32 = 0.5;
+/// The corner radii of the sidebar's ••• menu, the folder picker's card and a popped card.
+pub(super) const MORE_MENU_RADIUS: f32 = 8.;
+pub(super) const PICKER_RADIUS: f32 = 6.;
+const CARD_RADIUS: f32 = 6.;
+
+fn radii_of(holes: &[[f64; 4]], rounded: &[(Rect, f64)]) -> Vec<f64> {
+    let at = |r: &Rect| [f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h)];
+    holes.iter().map(|h| rounded.iter().find(|(r, _)| at(r) == *h).map_or(0., |(_, radius)| *radius)).collect()
+}
+
 /// Where a native view was last put: its rect, whether it was hidden, and the holes cut in it.
 type Placement = ([f64; 4], bool, Vec<[f64; 4]>, f64);
 /// The title row's height; the grid starts under it and ends over the bottom row (`BOTTOM`).
@@ -320,8 +330,10 @@ pub struct Client {
     card_drag: Option<CardDrag>,
     /// Where the tray chip sits (shared by every window), the space whose tray list is open, and a press on the chip.
     tray_store: Rc<RefCell<crate::tray::Store>>,
-    /// Where each toast drew in the last frame, so they are cut out of every native view.
-    pub(super) toast_frames: Rc<RefCell<Vec<Rect>>>,
+    /// Each notice's frame as last drawn and its corner radius, cut out of every native view.
+    pub(super) toast_frames: Rc<RefCell<Vec<(Rect, f64)>>>,
+    /// The popped cards' frames as the last frame placed the native views.
+    card_frames: Vec<Rect>,
     /// Each notice on its way in, out or over, how wide each pill drew, and a hidden window's clock.
     toast_motion: crate::toast_motion::Stack,
     toast_widths: Rc<RefCell<HashMap<String, f32>>>,
@@ -430,6 +442,7 @@ pub struct Client {
     parsed: Parsed,
     /// Syntax colours by (language, code), kept across frames while a block streams in.
     highlights: Highlights,
+    wraps: wheel_views::chat::Wraps,
     /// The replies' inline images: what wheeld answered and what each reply drew.
     images: images::ImageState,
     files: files::FilesState,
@@ -771,9 +784,9 @@ impl Client {
         let popped_frames = crate::popped::Frames::shared((!hidden).then(|| crate::popped::Frames::default_file(&endpoint.ws)));
         Self {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
-            popped_frames, card_drag: None, toast_frames: Rc::default(), toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
+            popped_frames, card_drag: None, toast_frames: Rc::default(), card_frames: vec![], toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
-            drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
+            drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], footer_drawn: HashMap::new(), strip_drawn: None, plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, picker_card: None, palette_reqs: commands::PaletteReqs::default(),
@@ -1005,7 +1018,7 @@ impl Client {
                                             self.interface_type.get_or_insert_default().apply(key, &s.value);
                                         }
                                     }
-                                    "chat.font.size" | "chat.font.family" | "chat.line_height" | "chat.paragraph_spacing" | "chat.bold.weight" | "chat.bold.color" | "chat.text.color" | "chat.images.inline" | "chat.images.max_height" => {
+                                    "chat.font.size" | "chat.font.family" | "chat.line_height" | "chat.paragraph_spacing" | "chat.bold.weight" | "chat.bold.color" | "chat.text.color" | "chat.images.inline" | "chat.images.max_height" | "chat.limit_width" | "code.wrap" => {
                                         self.chat_types.entry(space.clone()).or_default().apply(&s.key, &s.value);
                                     }
                                     key => {
@@ -1537,6 +1550,24 @@ impl Client {
     pub fn edge_bar(&self) -> Option<Rect> {
         self.card_hot_edge().map(|edge| crate::popped::edge_bar(edge, self.grid_area()))
     }
+    /// What is drawn over every native view, each with the corner radius it draws: cut out of them
+    /// with that radius, so the view shows in a rounded corner and not the window behind it.
+    pub(super) fn overlays(&self) -> Vec<(Rect, f64)> {
+        let chip = self.tray_chip_rect().map(|r| (r, tray::CHIP_RADIUS));
+        let list = self.tray_list_rect().map(|r| (r, tray::LIST_RADIUS));
+        let bar = self.edge_bar().map(|r| (r, 0.));
+        let more = self.sidebar_more_rect().map(|r| (r, f64::from(MORE_MENU_RADIUS)));
+        let picker = self.picker_card.as_ref().map(|c| (c.2, f64::from(PICKER_RADIUS)));
+        chip.into_iter().chain(list).chain(bar).chain(self.toast_frames.borrow().iter().copied()).chain(more).chain(picker).collect()
+    }
+    /// The corner radius of each of `holes` (window rects): the overlay's or popped card's it was
+    /// cut for; any other hole is square.
+    pub(super) fn hole_radii(&self, holes: &[[f64; 4]]) -> Vec<f64> {
+        // A card's border draws one point outside its frame.
+        let cards = self.card_frames.iter().map(|r| (*r, f64::from(CARD_RADIUS) - 1.));
+        let rounded: Vec<(Rect, f64)> = self.overlays().into_iter().chain(cards).collect();
+        radii_of(holes, &rounded)
+    }
     pub fn tree_ratio(&self, split: &str) -> Option<f64> {
         fn find(t: &Tree, id: &str) -> Option<f64> {
             match t {
@@ -1611,7 +1642,7 @@ impl Client {
                 }
             }
         }
-        (!parts.is_empty()).then(|| wheel_gpui_core::markdown::without_swatch_room(&parts.join("\n")))
+        (!parts.is_empty()).then(|| wheel_gpui_core::markdown::without_room(&parts.join("\n")))
     }
     /// What the last frame drew for `agent`'s transcript, text by text.
     pub fn drawn_texts(&self, agent: &str) -> Vec<Drawn> {
@@ -2028,6 +2059,16 @@ impl Client {
     fn chat_type_in(&self, space: Option<String>) -> ChatType {
         self.chat_types.get(&space).or_else(|| self.chat_types.get(&None)).copied().unwrap_or_default()
     }
+    /// The width `agent`'s conversation takes in a pane `pane_w` wide, the sides it keeps clear
+    /// included: the pane, or the column `chat.limit_width` holds it to.
+    fn chat_width(&self, agent: Option<&str>, pane_w: f32) -> f32 {
+        let space = agent.and_then(|a| self.agent_place(a)).map(|p| p.0);
+        self.chat_type_in(space).max_width.map_or(pane_w, |w| pane_w.min(w + 2. * (PAD + TRANSCRIPT_SIDE)))
+    }
+    /// Whether `agent`'s replies are too narrow for the parts of a card side by side.
+    fn reply_narrow(&self, agent: &str) -> bool {
+        self.columns.get(agent).is_some_and(|c| wheel_chat::metrics::narrow(f64::from(c.width)))
+    }
     /// Tell each agent's column which of its rows changed since the last frame, so the list lays
     /// out those rows again and keeps the measured heights of the rest. A transcript replaced from
     /// its first row (an attach, a resume) follows the stream again from its end.
@@ -2063,7 +2104,7 @@ impl Client {
             let column = self.columns.entry(agent.clone()).or_insert_with(|| {
                 let state = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
                 state.set_follow_mode(FollowMode::Tail);
-                Column { state, count: 0, queue: composer::QueueView::default(), reply_ends: vec![], links: (0, 0), earlier: (0, 0), font, lines: chat_lines::Lines { layout, ..Default::default() } }
+                Column { state, width: 0., count: 0, queue: composer::QueueView::default(), reply_ends: vec![], links: (0, 0), earlier: (0, 0), font, lines: chat_lines::Lines { layout, ..Default::default() } }
             });
             if column.earlier != earlier && !replaced {
                 column.state.splice(0..column.earlier.0, e);
@@ -2840,8 +2881,8 @@ impl Client {
         // The first time a space with an empty pane is shown, its plugins are listed (a layout change lists them again).
         self.ask_plugins(false);
         let at = |r: Rect| [f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h)];
-        // The tray chip and its list, the edge bar and the toasts draw over every layer.
-        let over_all: Vec<Rect> = self.tray_holes().into_iter().chain(self.edge_bar()).chain(self.toast_frames.borrow().iter().copied()).chain(self.sidebar_more_rect()).chain(self.picker_card.as_ref().map(|c| c.2)).collect();
+        self.card_frames = layers.iter().filter_map(|l| l.card.as_ref().map(|c| c.frame)).collect();
+        let over_all: Vec<Rect> = self.overlays().into_iter().map(|(r, _)| r).collect();
         let covered = self.picker_card.as_ref().map(|c| c.0.clone());
         self.native.cover(covered.as_slice());
         let area = self.grid_area();
@@ -2892,7 +2933,7 @@ impl Client {
                 }
                 if self.placed.get(&p.leaf.id).is_none_or(|(r, f, h, a)| (*r, *f, *a) != (rect, failed, alpha) || *h != holes) {
                     // Before `place`, which cuts with them.
-                    self.native.hole_radii(&p.leaf.id, &self.tray_hole_radii(&holes));
+                    self.native.hole_radii(&p.leaf.id, &self.hole_radii(&holes));
                     self.native.place(&p.leaf.id, rect, failed, &holes, alpha);
                     self.placed.insert(p.leaf.id.clone(), (rect, failed, holes.clone(), alpha));
                 }
@@ -3026,6 +3067,9 @@ impl Client {
     /// the composer's height.
     fn agent_body(&mut self, p: &Placed, window: &mut Window, cx: &mut Context<Self>) -> (gpui::Div, f32) {
         let r = p.rect;
+        let chat_w = self.chat_width(p.leaf.agent.as_deref(), r.w);
+        // The composer is as wide as the replies, and takes a pane narrower than their column whole.
+        let box_w = if chat_w < r.w { chat_w - 2. * TRANSCRIPT_SIDE } else { chat_w };
         // A pane whose agent has not started yet shares no draft or scroll state with another.
         let agent = p.leaf.agent.as_deref();
         let harness = p.leaf.harness.as_deref().unwrap_or("");
@@ -3043,9 +3087,9 @@ impl Client {
         };
         let raw = self.raw_context.contains(&p.leaf.id);
         // The config controls and the context ring sit in the button row under the draft (design §8.1).
-        let extras = composer_extras_for(window, agent.and_then(|a| self.transcripts.get(a)), raw, r.w);
+        let extras = composer_extras_for(window, agent.and_then(|a| self.transcripts.get(a)), raw, box_w);
         let slot = agent.map_or(crate::voice::Slot::Composer, |a| self.voice_slot(a));
-        let mut fit = self.composer_fit_for(window, agent, r.w);
+        let mut fit = self.composer_fit_for(window, agent, box_w);
         match slot {
             crate::voice::Slot::Composer => {}
             crate::voice::Slot::Pill => fit.height = voice::PILL,
@@ -3063,7 +3107,7 @@ impl Client {
         let footer_address = agent.filter(|_| zone.is_none()).and_then(|_| self.footer_address(&p.leaf.id));
         // A command or the built-in items in its place end a footer page's script.
         self.end_footer_pages(&p.leaf.id, footer_address.as_deref());
-        let footer_w = r.w - 2. * PAD - 2.;
+        let footer_w = box_w - 2. * PAD - 2.;
         // Only the built-in row records what it drew, again each time it draws.
         if let Some(agent) = agent {
             self.footer_drawn.remove(agent);
@@ -3075,6 +3119,10 @@ impl Client {
             },
             _ => None,
         };
+        let reply_w = chat_w - 2. * (PAD + TRANSCRIPT_SIDE);
+        if let Some(column) = agent.and_then(|a| self.columns.get_mut(a)) {
+            column.width = reply_w;
+        }
         let t = agent.and_then(|a| self.transcripts.get(a));
         let column = agent.and_then(|a| self.columns.get(a).map(|c| (a.to_owned(), c.state.clone(), c.font))).map(|(a, state, font)| {
             let pane = p.leaf.id.clone();
@@ -3084,7 +3132,7 @@ impl Client {
                     this.enter_scope(&pane);
                     let item = this.column_item(&a, ix, cx);
                     this.enter_scope(scoped::SHELL);
-                    item
+                    div().w_full().flex().justify_center().child(div().w_full().max_w(px(reply_w)).child(item)).into_any_element()
                 })).size_full())
         });
         let focused = self.keyboard_target().as_ref() == Some(&p.leaf.id);
@@ -3122,7 +3170,7 @@ impl Client {
         let muted = note.is_some();
         let error = refusal.or(note);
         let error = error.as_deref();
-        let tasks = self.task_parts(&p.leaf.id, agent, cx);
+        let tasks = self.task_parts(&p.leaf.id, agent, crate::running::corner_fits(r.w - 2. * PAD, reply_w), cx);
         let footer = FooterRow { page: footer_page, zone, height: footer_h, loading: agent.filter(|a| t.is_none_or(|t| t.footer.is_none()) && self.footer_texts(a).is_empty()).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
         let chips_h = if typing { self.above_composer_height(agent) } else { 0. };
         let hint = agent.filter(|_| typing).and_then(|_| composer::hint_line(&look.hint));
@@ -3183,7 +3231,7 @@ impl Client {
             // A divider or sidebar drag is followed by the window's own handlers, which the overlay would hide.
             self.diagrams.lightbox.overlay(&p.leaf.id, (r.w - 2. - 2. * PAD, body), self.drag.is_none(), pressed, close)
         });
-        (agent_pane(&p.leaf.id, agent, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx).children(lightbox), composer_h)
+        (agent_pane(&p.leaf.id, agent, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { width: box_w - 2. * PAD, fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx).children(lightbox), composer_h)
     }
     /// Draw pane `pane`'s body, for its cached view: what it records while drawing replaces what it
     /// recorded last time it drew.
@@ -3199,6 +3247,7 @@ impl Client {
         self.controls.clear(pane);
         self.drawn.clear(pane);
         self.pictures.clear(pane);
+        self.wraps.buttons.clear(pane);
         self.diagrams.lightbox.unhost(pane);
         self.card_slots.clear(pane);
         self.enter_scope(pane);
@@ -3223,6 +3272,7 @@ impl Client {
         self.controls.enter(scope);
         self.drawn.enter(scope);
         self.pictures.enter(scope);
+        self.wraps.buttons.enter(scope);
         self.card_slots.enter(scope);
     }
     /// Anything that notifies a client may change what an agent body shows, so every agent body
@@ -3451,7 +3501,7 @@ impl Client {
 /// The shade and shadow under a card's panes; it takes every press, so none reaches the grid under it.
 fn card_backdrop(card: &Card) -> gpui::Div {
     let f = card.frame;
-    div().absolute().left(px(f.x - 1.)).top(px(f.y - 1.)).w(px(f.w + 2.)).h(px(f.h + 2.)).rounded_md().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::MENU_BORDER)).shadow_lg().occlude()
+    div().absolute().left(px(f.x - 1.)).top(px(f.y - 1.)).w(px(f.w + 2.)).h(px(f.h + 2.)).rounded(px(CARD_RADIUS)).bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::MENU_BORDER)).shadow_lg().occlude()
 }
 /// The gap between two panes, which a press drags. It paints nothing, so the gap shows the window's ground, as Rex's does.
 fn divider_element(d: &Divider, cx: &mut Context<Client>) -> gpui::Div {
@@ -3582,6 +3632,7 @@ impl Render for Client {
         let link_card = self.link_card(cx);
         self.drawn.clear(scoped::SHELL);
         self.pictures.clear(scoped::SHELL);
+        self.wraps.buttons.clear(scoped::SHELL);
         self.check_client_update();
         self.tick_pairing(cx);
         self.tick_procs(cx);
@@ -3843,6 +3894,7 @@ stages.mark("chrome");
         self.controls.retain_scopes(live);
         self.drawn.retain_scopes(live);
         self.pictures.retain_scopes(live);
+        self.wraps.buttons.retain_scopes(live);
         self.card_slots.retain_scopes(live);
         let agents: HashSet<String> = bodies.iter().filter_map(|p| self.bodies.placed.get(p).and_then(|p| p.leaf.agent.clone())).collect();
         let drawn_agent_panes: HashSet<String> = bodies.iter().cloned().collect();
@@ -3917,6 +3969,8 @@ struct Column {
     font: ChatType,
     /// What the shared chat library laid the transcript's rows out into.
     lines: chat_lines::Lines,
+    /// The column's width in points as last drawn.
+    width: f32,
 }
 /// How far past the visible rows the column lays out, in points, so a scroll finds them ready.
 const OVERDRAW: f32 = 600.;
@@ -3947,6 +4001,8 @@ struct Attach {
 /// The composer's text box: how it is laid out for the draft, the text's scroll once the draft is
 /// taller than the box grows, and wheeld's last refusal beside the text.
 struct Composer<'a> {
+    /// The reply column the composer lines up with.
+    width: f32,
     fit: composer::ComposerFit,
     input: Option<gpui::Entity<InputState>>,
     error: Option<&'a str>,
@@ -3987,6 +4043,7 @@ fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, em
     let body = div().relative().flex().flex_col().w_full().h(px(height.max(1.))).overflow_hidden()
         .child(div().flex_none().h(px(LABEL)))
         .child(col)
+        .child(div().flex_none().w_full().flex().justify_center().child(div().w_full().max_w(px(composer.width)).flex().flex_col()
         .children(tasks.strip)
         .children(card)
         .children(list)
@@ -4010,7 +4067,8 @@ fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, em
                 draft_mark: agent.map(|a| recorded(a, "draft", controls).into_any_element()),
                 box_mark: agent.map(|a| recorded(a, "composer", controls).into_any_element()),
             }).mt(px(COMPOSER_ABOVE))), cx)))
-        .child(footer_row(agent.unwrap_or(""), footer, controls));
+        .child(footer_row(agent.unwrap_or(""), footer, controls))));
+    let body = body.children(tasks.corner);
     // `interface.font.*` stops at a chat: its composer and cards are measured in these points.
     div().child(rem::RemScope::new(px(CHAT_PANE_REM)).w_full().font_family(".SystemUIFont").child(body))
 }
@@ -4054,7 +4112,7 @@ impl Client {
         let (space, dir) = self.agent_place(agent).map(|p| (p.0, p.2)).unzip();
         let (dir, look) = (dir.unwrap_or_default(), self.chat_type_in(space));
         let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
-        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, pictures: &self.pictures, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, last_layout: None, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, pictures: &self.pictures, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, last_layout: None, narrow: self.reply_narrow(agent), wraps: &self.wraps, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
         // What the shared chat library laid this row out into: on its own, the first row of a
         // work line, and/or the last of a turn that ends with an edits card. A row folded into an
         // earlier line draws nothing.
@@ -4428,4 +4486,16 @@ mod tests {
 /// Whether the person asked for this Mac's wheeld to stop and stay down.
 pub fn stop_asked() -> bool {
     server::stop_asked()
+}
+
+#[cfg(test)]
+mod hole_tests {
+    use super::*;
+
+    #[test]
+    fn a_hole_takes_the_radius_of_the_overlay_it_was_cut_for() {
+        let toast = Rect { x: 10., y: 20., w: 200., h: 36. };
+        let radii = radii_of(&[[10., 20., 200., 36.], [0., 0., 5., 5.]], &[(toast, 18.)]);
+        assert_eq!(radii, vec![18., 0.]);
+    }
 }

@@ -7,7 +7,7 @@ import Testing
         let json = """
         [{"key":"chat.font.size","value":"17","origin":"project","default":"13","help":"h","kind":"int","min":10,"max":22},
          {"key":"chat.density","value":"compact","origin":"machine","default":"comfortable","help":"h","kind":"choice","choices":["compact","comfortable","spacious"]},
-         {"key":"chat.max_width","value":"680","origin":"machine","default":"none","help":"h","kind":"choice","choices":["none","680"]},
+         {"key":"chat.limit_width","value":"true","origin":"machine","default":"false","help":"h","kind":"bool"},
          {"key":"chat.font.family","value":"serif","origin":"default","default":"system","help":"h","kind":"choice"}]
         """
         let list = try JSONDecoder().decode([SettingInfo].self, from: Data(json.utf8))
@@ -16,7 +16,7 @@ import Testing
         let look = ChatAppearance(settings: list)
         #expect(look.size == 17)
         #expect(look.density == .compact && look.turnGap == 14)
-        #expect(look.maxWidth == 680)
+        #expect(look.maxWidth == 736)
         #expect(look.family == .serif)
         #expect(look.lineHeight == 1.625)
     }
@@ -30,9 +30,9 @@ import Testing
         #expect(abs(look.blockGap(0) - 5.95) < 0.001)
     }
 
-    @Test func noneMeansFullWidthAndAnEmptyListMeansTheDefaults() {
-        let none = SettingInfo(key: "chat.max_width", value: "none", origin: .default, default: "none", help: "")
-        #expect(ChatAppearance(settings: [none]).maxWidth == nil)
+    @Test func noLimitMeansFullWidthAndAnEmptyListMeansTheDefaults() {
+        let off = SettingInfo(key: "chat.limit_width", value: "false", origin: .default, default: "false", help: "")
+        #expect(ChatAppearance(settings: [off]).maxWidth == nil)
         #expect(ChatAppearance(settings: []) == .standard)
     }
 

@@ -1,14 +1,15 @@
 import Foundation
+import WheelChat
 
 /// What voice mode says for an agent's reply: the prose, with the markup a voice would read out
 /// loud taken away.
 public enum SpokenText {
-    /// `markdown` as speech: fenced code blocks dropped, inline code and emphasis marks removed,
+    /// `markdown` as speech: layout tags and fenced code blocks dropped, inline code and emphasis marks removed,
     /// links reduced to their text, headings and list marks removed, lines joined into sentences.
     public static func from(_ markdown: String) -> String {
         var kept: [Substring] = []
         var fenced = false
-        for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in withoutTags(markdown: markdown).split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 fenced.toggle()

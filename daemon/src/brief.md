@@ -25,3 +25,31 @@ Every pane has a name: the one a person or an agent gave it, else the title its 
 The Mac and iPhone chats draw a reply's Markdown: headings, bold, inline code, links, bullet and numbered lists, tables, quotes and fenced code with syntax colours. A quote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` draws as that alert box. A task item (`- [ ]`) and a line or list item opening with a bold lettered option (`**1A. Title**`) can be clicked, which puts that line or key in the person's composer and sends nothing; `- [x]` draws ticked. A line holding only a picture's path (starting `/`, `~/` or `./`; png, jpg, jpeg, gif or webp; in backticks when it has spaces) draws the picture. A fenced block whose language is `mermaid` draws as a diagram, and one whose language is `svg` as the picture, without scripts or outside references. A fenced block whose language is `diff` tints its added and removed lines, and inline code holding a hex colour (`#0a84ff`) shows a swatch of it. The Mac chat typesets LaTeX maths: `$…$` inside a line and `$$…$$` as a block of its own.
 
 A reply's fenced block whose language is `chart` draws as a chart in the Mac and iPhone chats: it holds one JSON object, `{"mark": "bar", "data": [{"x": "Mon", "y": 3, "series": "builds"}]}`, where `mark` is `bar`, `line`, `point` or `area` (`bar` when absent), `x` is text or a number, `y` a number and `series` optional text; bars and areas stack by series. A block that does not parse shows as code with the reason under it.
+
+The Mac and iPhone chats also draw layout tags written straight into a reply's Markdown, in no fence; a terminal shows them as typed. Markdown works inside them, each tag closes with its own closing tag, and a tag starts its line.
+- `<card>` is a bordered panel; `variant="filled"` fills it. `<box>` is a plain group, or a panel with `border` or `background="<colour>"`; `size="36"` makes it a square tile for an icon.
+- `<row>` sets its parts side by side (`gap`, `align`, `justify="between"`), `<grid columns="3">` in equal columns (2 when absent, at most 4), and `<divider/>` draws a line. In a narrow column a grid stacks, and a row's badges go under its words.
+- `<title>`, `<text>` and `<caption>` are strong, plain and small grey text. `<icon name="search"/>` is a Lucide icon by its Lucide name.
+- `<badge color="green">Low effort</badge>` is a chip, and also works inside a sentence or a table cell.
+
+Colours are `surface`, `slate`, `green`, `blue`, `purple`, `amber` and `red`. This card holds two rows, each with an icon tile, words and a chip:
+
+```
+<card variant="filled">
+<row justify="between">
+<row><box size="36" background="blue"><icon name="search"/></box><box>**Find the cause**
+<caption>Read the log for the first failure</caption></box></row>
+<badge color="green">Low effort</badge>
+</row>
+<divider/>
+<row justify="between">
+<row><box size="36" background="purple"><icon name="wrench"/></box><box>**Fix the parser**
+<caption>Two callers change with it</caption></box></row>
+<badge color="amber">High effort</badge>
+</row>
+</card>
+```
+
+`<grid columns="3"><box background="blue">**1. Plan**</box><box>**2. Build**</box><box>**3. Check**</box></grid>` draws three boxes side by side.
+
+A web link in a reply draws in the text's colour with an arrow after it. The chats list the subagents an agent has running, with each one's description, so a subagent's description is what the person sees.

@@ -451,10 +451,17 @@ struct AgentText: View {
         let key = PreparedReply.Key(text: pictured, look: look, settled: settled, day: Calendar.current.startOfDay(for: .now))
         let value = PreparedReply.reply(agent: agent, row: id, links: links, key) {
             guard let links else {
-                return PreparedReply.Value(rich: ChatRich.prepare(pictured), prose: .markdown(pictured), reads: nil)
+                return PreparedReply.Value(rich: ChatRich.prepare(pictured), prose: .markdown(ChatRich.prepare(unfoldTags(markdown: pictured)).prose), reads: nil)
             }
             let made = links.linkedReading(pictured, look: look, agent: agent, settled: settled)
-            return PreparedReply.Value(rich: ChatRich.prepare(made.markdown), prose: .markdown(made.markdown), reads: made.reads)
+            let rich = ChatRich.prepare(made.markdown)
+            // A card's words, not its tags, are what a selection counts in and a link sits in.
+            let unfolded = unfoldTags(markdown: pictured)
+            guard unfolded != pictured else {
+                return PreparedReply.Value(rich: rich, prose: .markdown(rich.prose), reads: made.reads)
+            }
+            let words = links.linkedReading(unfolded, look: look, agent: agent, settled: settled)
+            return PreparedReply.Value(rich: rich, prose: .markdown(ChatRich.prepare(words.markdown).prose), reads: words.reads)
         }
         links?.track(value.reads)
         return value
@@ -505,13 +512,13 @@ struct AgentText: View {
         VStack(alignment: .leading, spacing: 4) {
             // A half-received fence still renders as text, which is what makes this safe to use on
             // a row that grows chunk by chunk.
-            StructuredText(markdown: shown, syntaxExtensions: rich.syntax)
+            StructuredText(shown, syntax: rich.syntax, look: look)
                 .font(look.body)
                 .foregroundStyle(look.textShade)
                 .chatMarkdownStyle(look, agent: chat.name, settled: settled)
                 .textual.imageAttachmentLoader(
                     ChatImageLoader(agent: chat.name, row: id, maxHeight: look.imageMaxHeight, resolver: links))
-                .textual.emojiAttachmentLoader(SwatchLoader(side: (look.size * 0.85).rounded()))
+                .textual.emojiAttachmentLoader(ReplyMarkLoader(side: (look.size * 0.85).rounded()))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .environment(\.replyRowID, id)
                 .onReceive(chat.$draft.map { tickedLines(draft: $0) }.removeDuplicates()) { ticks = $0 }
@@ -618,8 +625,8 @@ extension View {
     /// list bullets and spacing, quotes and code blocks as the `chat.*` settings in `look` give them.
     /// `agent` names whose code blocks these are in `CodeBlockRegistry`; `settled` is false while the
     /// reply can still grow.
-    func chatMarkdownStyle(_ look: ChatAppearance, agent: String, settled: Bool) -> some View {
-        textual.paragraphStyle(ChatParagraphStyle(
+    func chatMarkdownStyle(_ look: ChatAppearance, agent: String, settled: Bool, bold: Color? = nil) -> some View {
+        id(ChatMarkup.Look(look, bold: bold)).textual.paragraphStyle(ChatParagraphStyle(
             lineSpacing: look.lineSpacing(for: look.size) / look.size,
             spacing: look.blockGap(look.paragraphSpacing)))
             .textual.headingStyle(ChatHeadingStyle(look: look))
@@ -627,6 +634,7 @@ extension View {
             .textual.unorderedListMarker(ChatListMarker(bullet: look.listBullet))
             .textual.listItemSpacing(.fontScaled(top: look.blockGap(look.listSpacing) / look.size))
             .textual.blockQuoteStyle(ChatBlockQuoteStyle(style: look.quoteStyle))
+            .textual.tableStyle(ChatTableStyle())
             .textual.tableCellStyle(ChatTableCellStyle(look: look))
             .textual.codeBlockStyle(ChatCodeBlockStyle(look: look, agent: agent, settled: settled))
             .textual.highlighterTheme(look.codeTheme.highlighter)
@@ -634,15 +642,33 @@ extension View {
     }
 }
 
-/// Textual's default cell with a bold, strong-coloured header row. Its own body, since the default's weight sits inside any wrapper's.
+/// A table as wide as the reply with a rule under every row but the last, and none between columns.
+struct ChatTableStyle: StructuredText.TableStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textual.tableCellSpacing(horizontal: 0, vertical: 1)
+            .textual.tableOverlay { layout in
+                Canvas { context, size in
+                    for rule in layout.horizontalDividers() {
+                        context.fill(Path(CGRect(x: 0, y: rule.minY, width: size.width, height: rule.height)), with: .color(.primary.opacity(0.13)))
+                    }
+                }
+            }
+            .textual.blockSpacing(.fontScaled(top: 0.6, bottom: 0.9))
+    }
+}
+
+/// A cell flush with the reply's edge, its header bold and strong. Its own body, since the default's weight sits inside any wrapper's.
 struct ChatTableCellStyle: StructuredText.TableCellStyle {
     let look: ChatAppearance
 
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
         let cell = configuration.label
             .fontWeight(configuration.row == 0 ? look.boldFontWeight : .regular)
-            .textual.lineSpacing(.fontScaled(0.471))
-            .textual.padding(.fontScaled(0.588))
+            .textual.lineSpacing(.fontScaled(0.3))
+            .padding(.vertical, 10)
+            .padding(.trailing, 16)
         if configuration.row == 0 {
             cell.foregroundStyle(look.boldShade)
         } else {
@@ -651,20 +677,15 @@ struct ChatTableCellStyle: StructuredText.TableCellStyle {
     }
 }
 
-/// Headings one step above body at most: in a narrow card a 30pt `#` pushes the reply off screen.
+/// Headings at the size and spacing both apps share (`heading_metrics`).
 struct ChatHeadingStyle: StructuredText.HeadingStyle {
-    private static let fontScales: [CGFloat] = [1.25, 1.125, 1, 1, 1, 1]
     let look: ChatAppearance
-    /// The paragraph spacing, in points; a heading sits 1.5 paragraphs below the block above it.
-    private var spacing: Double { look.paragraphSpacing }
-    /// The body's line spacing, which a stylesheet's line boxes put half above and half below the
-    /// heading and the block above it.
-    private var lead: Double { look.lineSpacing(for: look.size) }
 
     func makeBody(configuration: Configuration) -> some View {
+        let heading = headingMetrics(level: UInt8(clamping: configuration.headingLevel))
         configuration.label
-            .textual.fontScale(Self.fontScales[min(configuration.headingLevel, 6) - 1])
-            .textual.blockSpacing(StructuredText.BlockSpacing(top: spacing * 1.5 + lead, bottom: spacing * 0.5))
+            .textual.fontScale(heading.scale)
+            .textual.blockSpacing(StructuredText.BlockSpacing(top: heading.above, bottom: heading.below))
             .fontWeight(look.boldFontWeight)
             .foregroundStyle(look.boldShade)
     }
@@ -693,7 +714,7 @@ extension InlineStyle {
         let style = look.inlineCode == .tint
             ? InlineStyle().code(font, scale, .backgroundColor(Color.primary.opacity(0.07)))
             : InlineStyle().code(font, scale)
-        return style.strong(.fontWeight(look.boldFontWeight), .foregroundColor(look.boldShade)).linked(look)
+        return style.strong(.fontWeight(look.boldFontWeight)).link(AsColoured())
     }
 }
 

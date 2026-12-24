@@ -7,7 +7,11 @@
 #            sidebar-sessions (two sessions of two tabs, the second folded to its divider),
 #            add-host (the Add Remote Host panel), add-host-error (it after Return with no address),
 #            add-host-code (it after an https:// address, asking for the pairing code)
-#   chat   : empty, finished, markdown (bold, heading, list, table, quote, alert, code), working, request
+#   chat   : empty, finished, markdown (bold, heading, list, table, quote, alert, code), tags, tags-limited, tags-narrow and tags-wrapped
+#            (the shared sample reply: cards, step boxes, chips, in a full pane, in the column of chat.limit_width, beside another
+#            pane, and there with its code block's wrap button on), subagents and
+#            subagents-limited (the line above the composer, the corner list beside a limited conversation), subagents-done and
+#            subagents-done-limited (both once every one has finished), working, request
 #
 # Runs its own daemon and the GPUI app from `python3 clients/gpui/tools/build.py` (project-verify's mac-lib.sh),
 # never touching the person's Wheel. PNGs go to $WHEEL_SHOTS, default
@@ -18,7 +22,7 @@ source "$VERIFY_TOOLS/lib.sh"
 SHOTS="${WHEEL_SHOTS:-/private/tmp/claude/wheel/shots}"
 mkdir -p "$SHOTS"
 
-ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:sidebar-sessions window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:markdown chat:working chat:request"
+ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:sidebar-sessions window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:markdown chat:tags chat:tags-limited chat:tags-narrow chat:tags-wrapped chat:subagents chat:subagents-limited chat:subagents-done chat:subagents-done-limited chat:working chat:request"
 want=()
 if [ $# -eq 0 ]; then want=($ALL); else
   for a in "$@"; do
@@ -62,6 +66,13 @@ setup() {
     chat:empty)    s="$(w space new --dir "$d")"; w pane start "$(pane_of "$s")" agent >/dev/null; FOCUS="$s" ;;
     chat:finished) s="$(w space new --dir "$d")"; w pane start "$(pane_of "$s")" agent --message "hello" >/dev/null; FOCUS="$s" ;;
     chat:markdown) s="$(w space new --dir "$d")"; w pane start "$(pane_of "$s")" agent --message $'**My deploy shipped unfinished work.** I told you it was a clean build of `main`. It was not.\n\n## What happened\n\n- Agents on both **restarted once**. Terminals kept running.\n- [a link](https://example.com)\n\n| Machine | State |\n|---|---|\n| mac | **current** |\n| dev | mixed |\n\n> quoted **bold** line' >/dev/null; FOCUS="$s" ;;
+    chat:tags|chat:tags-limited|chat:tags-narrow|chat:tags-wrapped)
+      [ "$state" = chat:tags-limited ] && printf '[chat]\nlimit_width = true\n' > "$d/wheel.toml"
+      s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent --message "$(cat "$(dirname "${BASH_SOURCE[0]}")/tags-reply.md")" >/dev/null
+      if [ "$state" = chat:tags-narrow ] || [ "$state" = chat:tags-wrapped ]; then w pane split "$p" right >/dev/null; w pane split "$p" right >/dev/null; fi; FOCUS="$s" ;;
+    chat:subagents|chat:subagents-limited|chat:subagents-done|chat:subagents-done-limited)
+      [[ "$state" = *-limited ]] && printf '[chat]\nlimit_width = true\n' > "$d/wheel.toml"
+      s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent --message "start background$([[ "$state" = *-done* ]] && echo ", end background")" >/dev/null; FOCUS="$s" ;;
     chat:working)  s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
                    bg w agent send "$p" "work slowly 600" >/dev/null 2>&1; FOCUS="$s" ;;
     chat:request)  s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
@@ -82,7 +93,19 @@ for state in "${want[@]}"; do
     window:add-host-error) app_post "/rename?kind=server&action=commit&name=" >/dev/null ;;
     window:add-host-code) app_post "/rename?kind=server&action=commit&name=https%3A%2F%2Fbox.local" >/dev/null ;;
   esac
+  # The new chat states name their window: wide enough for the subagents' corner, or tall enough for the whole reply.
+  case "$state" in
+    chat:tags|chat:tags-limited|chat:tags-narrow|chat:tags-wrapped) app_post "/window/size?w=1360&h=1250" >/dev/null ;;
+    chat:subagents|chat:subagents-limited|chat:subagents-done|chat:subagents-done-limited) app_post "/window/size?w=1360&h=800" >/dev/null ;;
+  esac
   sleep 2
+  # The wrap button of the reply's code block, pressed where the app says it is.
+  if [ "$state" = chat:tags-wrapped ]; then
+    at="$(st '.code_wraps[-1].at | "x=\(.[0])&y=\(.[1])"')"
+    app_post "/pane/click?$at" >/dev/null
+    sleep 1
+    [ "$(st '[.code_wraps[].pressed] == [true]')" = true ] || { echo "shots.sh: the wrap button at $at did not turn on" >&2; FAIL=$((FAIL + 1)); }
+  fi
   out="$SHOTS/${state%%:*}-${state#*:}.png"
   app_post "/window/snapshot?path=$out" >/dev/null
   if [ -s "$out" ]; then echo "$out"; else echo "shots.sh: no snapshot for $state" >&2; FAIL=$((FAIL + 1)); fi
