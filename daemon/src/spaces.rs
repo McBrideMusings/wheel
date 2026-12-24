@@ -1659,6 +1659,9 @@ impl AppState {
                         tracing::info!(pane = %id, page = page.as_deref().unwrap_or("-"), "plugin pane page");
                         *held = page.clone();
                         changed = true;
+                        if page.is_none() {
+                            self.forget_page_links(id);
+                        }
                     }
                 }
             });
@@ -2384,10 +2387,14 @@ impl AppState {
             return Err(format!("no pane {pane}"));
         };
         let old = std::mem::replace(slot, new);
-        let page_stays = matches!(
-            (&old, &*slot),
-            (PaneKind::Web { artifact: was, .. }, PaneKind::Web { artifact: now, .. }) if was == now
-        );
+        let page_stays = match (&old, &*slot) {
+            (PaneKind::Web { artifact: was, .. }, PaneKind::Web { artifact: now, .. }) => was == now,
+            (
+                PaneKind::Plugin { plugin: was, pane: was_pane, page: was_page @ Some(_), .. },
+                PaneKind::Plugin { plugin: now, pane: now_pane, page: now_page, .. },
+            ) => (was, was_pane, was_page) == (now, now_pane, now_page),
+            _ => false,
+        };
         self.drop_content(pane, &old, page_stays);
         if let Some(Node::Pane { work, title, .. }) = spaces
             .spaces

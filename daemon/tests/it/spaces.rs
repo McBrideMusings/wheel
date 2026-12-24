@@ -8885,7 +8885,7 @@ fn page_plugin(name: &str, manifest: &str) -> (std::path::PathBuf, std::path::Pa
 }
 
 /// Whether the next `pane_reload` for `pane` comes within `wait`.
-async fn reloads(ws: &mut Ws, pane: &str, wait: Duration) -> bool {
+async fn reloads_within(ws: &mut Ws, pane: &str, wait: Duration) -> bool {
     tokio::time::timeout(wait, async {
         loop {
             if matches!(recv(ws).await, ServerMsg::PaneReload { pane: p } if p == pane) {
@@ -8895,6 +8895,69 @@ async fn reloads(ws: &mut Ws, pane: &str, wait: Duration) -> bool {
     })
     .await
     .is_ok()
+}
+
+/// A plugin's page links the same `.wheel/` files as an artifact's: it gets the same bytes, and an
+/// edit in the page-files folder reloads it while it shows that page, and only when it linked the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_in_the_page_files_folder_reloads_the_plugin_pages_that_link_the_file() {
+    let (dir, package) = page_plugin("page-files", &page_manifest("\n[backend]\ncommand = \"exec python3 backend.py\"\n"));
+    std::fs::create_dir_all(dir.join("a/site")).unwrap();
+    std::fs::write(dir.join("a/site/index.html"), "<p>site</p>").unwrap();
+    register(&dir.join("a"), "site", std::path::Path::new("site"), "");
+    let (mut ws, _daemon, styled, addr) = plugin_space_at(&dir, ("demo", "main")).await;
+    let plain = split(&mut ws, &styled, Dir::Right).await;
+    ok(&mut ws, set_plugin(&plain, Some(("demo", "main")))).await;
+    let artifact = split(&mut ws, &plain, Dir::Right).await;
+    let site = ClientMsg::PaneSetKind {
+        files: None,
+        home: None,
+        req: Some(10),
+        pane: artifact.clone(),
+        kind: NewPaneKind::Web,
+        artifact: Some("site".into()),
+        scope: None,
+        url: None,
+        plugin: None,
+    };
+    ok(&mut ws, site).await;
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let css = |pane: &str| format!("/artifacts/{pane}/.wheel/wheel.css");
+    let body = |response: String| response.split_once("\r\n\r\n").unwrap().1.to_string();
+    let (status, of_plugin) = http_get(&addr, &css(&styled), &bearer).await;
+    assert_eq!(status, 200, "{of_plugin}");
+    assert!(of_plugin.contains("content-type: text/css"), "{of_plugin}");
+    let (status, of_artifact) = http_get(&addr, &css(&artifact), &bearer).await;
+    assert_eq!(status, 200, "{of_artifact}");
+    let of_plugin = body(of_plugin);
+    assert!(of_plugin.contains(".counts") && of_plugin == body(of_artifact), "a plugin's page and an artifact's got different bytes");
+    assert_eq!(http_get(&addr, &css(&styled), "").await.0, 401);
+    assert_eq!(http_get(&addr, &format!("/artifacts/{plain}/.wheel/client.js"), &bearer).await.0, 200);
+
+    let both = std::collections::BTreeSet::from([styled.clone(), artifact.clone()]);
+    let set = |panes: Vec<String>| panes.into_iter().collect::<std::collections::BTreeSet<_>>();
+    let file = dir.join("inst/page-files/wheel.css");
+    // The files just written can reload a pane once: let that pass.
+    while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
+    std::fs::write(&file, "body { color: red }").unwrap();
+    assert_eq!(set(reloads(&mut ws).await), both);
+    let (_, edited) = http_get(&addr, &css(&styled), &bearer).await;
+    assert_eq!(body(edited), "body { color: red }");
+
+    // Showing the same page again leaves the client's page loaded, so it is still reloaded.
+    ok(&mut ws, set_plugin(&styled, Some(("demo", "main")))).await;
+    while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
+    std::fs::write(&file, "body { color: blue }").unwrap();
+    assert_eq!(set(reloads(&mut ws).await), both, "after the same page was set again");
+
+    // Once the manifest names a script the pane links nothing, and an edit does not restart it.
+    std::fs::write(package.join("main.luau"), "-- one").unwrap();
+    std::fs::write(package.join("wheel-plugin.toml"), plugin_manifest("demo")).unwrap();
+    assert_eq!(next_push(&mut ws, &styled).await, "-- one");
+    while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
+    std::fs::write(&file, "body { color: teal }").unwrap();
+    assert_eq!(reloads(&mut ws).await, [artifact], "after the page became a script");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -9009,7 +9072,7 @@ async fn a_plugin_page_loads_again_when_its_backend_does_and_says_why_it_cannot(
     .await
     .expect("the page never said how its backend ended");
     assert_eq!(status, 502, "{body}");
-    assert!(reloads(&mut ws, &pane, Duration::from_secs(10)).await, "no reload when the backend ran again");
+    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(10)).await, "no reload when the backend ran again");
     let (status, second) = http_get(&addr, &at("web/index.html"), &bearer).await;
     assert_eq!(status, 200);
     assert_ne!(first.split("\r\n\r\n").nth(1), second.split("\r\n\r\n").nth(1), "the same process answered");
@@ -9017,7 +9080,7 @@ async fn a_plugin_page_loads_again_when_its_backend_does_and_says_why_it_cannot(
     // A backend that answers `initialize` and never listens is named, with the port.
     std::fs::write(package.join("backend.py"), PAGE_BACKEND.replace("threading.Thread(target=server.serve_forever, daemon=True).start()", "server.server_close()")).unwrap();
     assert_eq!(http_get(&addr, &at("crash"), &bearer).await.0, 502);
-    assert!(reloads(&mut ws, &pane, Duration::from_secs(10)).await);
+    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(10)).await);
     let (status, body) = http_get(&addr, &at("web/index.html"), &bearer).await;
     assert_eq!(status, 502);
     assert!(body.contains("nothing listens on 127.0.0.1:"), "{body}");
@@ -9039,10 +9102,10 @@ async fn a_watched_file_reloads_a_plugin_page_and_restarts_nothing() {
     let body = |answer: (u16, String)| answer.1.split("\r\n\r\n").nth(1).unwrap().to_string();
     let first = body(http_get(&addr, &page, &bearer).await);
     std::fs::write(package.join("web/style.css"), "p { color: red }").unwrap();
-    assert!(reloads(&mut ws, &pane, Duration::from_secs(5)).await, "a watched file changed and nothing reloaded");
+    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(5)).await, "a watched file changed and nothing reloaded");
     assert_eq!(body(http_get(&addr, &page, &bearer).await), first, "the backend restarted");
     std::fs::write(package.join("notes.txt"), "x").unwrap();
-    assert!(!reloads(&mut ws, &pane, Duration::from_millis(1500)).await, "a file outside the watch reloaded the page");
+    assert!(!reloads_within(&mut ws, &pane, Duration::from_millis(1500)).await, "a file outside the watch reloaded the page");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -9074,12 +9137,12 @@ async fn a_plugin_with_pages_and_no_backend_is_served_from_its_folder() {
     }
     assert_eq!(http_send("POST", &addr, &at("web/index.html"), &bearer, "x").await.0, 405);
     std::fs::write(package.join("web/index.html"), "<p>edited</p>").unwrap();
-    assert!(reloads(&mut ws, &pane, Duration::from_secs(5)).await, "a saved page did not reload");
+    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(5)).await, "a saved page did not reload");
 
     // Built files below the page reload it too.
     std::fs::create_dir_all(package.join("web/dist")).unwrap();
     std::fs::write(package.join("web/dist/app.js"), "1").unwrap();
-    assert!(reloads(&mut ws, &pane, Duration::from_secs(5)).await, "a rebuilt dist did not reload");
+    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(5)).await, "a rebuilt dist did not reload");
 
     // A folder without its slash goes to the address its own relative links resolve from.
     std::fs::create_dir_all(package.join("web/docs")).unwrap();

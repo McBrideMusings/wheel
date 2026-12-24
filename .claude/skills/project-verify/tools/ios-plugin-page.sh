@@ -75,8 +75,9 @@ sleep 1; shot reloaded
 
 check "a pane with a script still runs it" poll 20 plog "plugin pane $SCRIPT: script/main.luau, reloads 0, error none"
 check "and none is run for a pane with a page" sh -c "! grep -q 'plugin pane $SERVED:' '$PLOG'"
-open_at 2; sleep 6; shot folder
-open_at 3; sleep 6; shot script
+# The app opens on the page it last showed and moves to the asked one later, so a picture waits for the move.
+open_at 2; check "the phone moves to the folder page" poll 60 plog "start page 2"; sleep 2; shot folder
+open_at 3; check "the phone moves to the script pane" poll 60 plog "start page 3"; sleep 2; shot script
 
 [ "$FAIL" -eq 0 ] || { echo "--- phone.log"; tail -40 "$PLOG"; echo "--- wheeld.log"; grep -E "artifact|remote|refused|plugin" "$(LOG)" | tail -20 | cut -c1-300; }
 finish
