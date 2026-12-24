@@ -3,8 +3,8 @@ import UIKit
 import WheelKit
 import WheelUI
 
-/// The line under an agent's composer: `chat.footer.items`, as many whole items as fit with `…`
-/// for the rest, or the lines `chat.footer.command` printed.
+/// The line under an agent's composer: `chat.footer.items`, scrolling sideways, or the lines
+/// `chat.footer.command` printed.
 struct AgentFooterRow: View {
     let model: PhoneModel
     let harness: String
@@ -31,19 +31,14 @@ struct AgentFooterRow: View {
         footer.items(look.footerItems, harness: harness)
     }
 
-    /// The longest run of items from the front that fits.
+    /// Every item; a phone has no hover to show what a `…` stands for, so the line scrolls sideways.
     private func row(_ items: [FooterItem]) -> some View {
-        ViewThatFits(in: .horizontal) {
-            ForEach(Array(stride(from: items.count, through: 0, by: -1)), id: \.self) { count in
-                HStack(spacing: 10) {
-                    ForEach(items.prefix(count), id: \.id) { item($0) }
-                    if count < items.count {
-                        Text("…").accessibilityLabel("More items don't fit in this width")
-                    }
-                }
-                .fixedSize()
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                ForEach(items, id: \.id) { item($0) }
             }
         }
+        .scrollIndicators(.hidden)
         .modifier(Look())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent footer")
