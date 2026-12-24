@@ -1973,6 +1973,18 @@ pub enum ClientMsg {
     /// The answer to `render_pane` `id` when this client cannot draw the pane: it does not show it,
     /// or the drawing failed. `message` says which.
     RenderRefused { id: u64, message: String },
+    /// This connection can send a live feed of a pane it shows and apply input to it, so the
+    /// daemon may send it `feed_start`. Sent once after connecting.
+    FeedOffer {},
+    /// Feed `id` is over: the client cannot send it, or the person stopped it. `message` says why.
+    FeedEnded { id: u64, message: String },
+    /// The answer to `feed_input` `req` of feed `id`; `error` when the events were not applied.
+    FeedInputDone {
+        id: u64,
+        req: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// This connection is the Mac app, which owns the windows (ADR-0014): the daemon may send it
     /// `window_request`. Sent once after connecting; it lasts until the connection closes.
     WindowOffer {},
@@ -3790,6 +3802,17 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         arg: Option<String>,
     },
+    /// Sent to one connection that sent `feed_offer`: someone is watching `pane`. Send its
+    /// pictures as `PUT /feed-picture/<id>` until `feed_stop`, or answer `feed_ended`.
+    FeedStart { id: u64, pane: String },
+    /// Nobody watches feed `id` any more: stop sending it.
+    FeedStop { id: u64 },
+    /// Apply `events` to the pane of feed `id`, in order, and answer `feed_input_done`.
+    FeedInput {
+        id: u64,
+        req: u64,
+        events: Vec<FeedEvent>,
+    },
     /// `pane_inspect` `eval` or `dom` finished: `text` is the result.
     Inspected {
         req: u64,
@@ -3958,9 +3981,33 @@ impl ServerMsg {
             | ServerMsg::ArtifactGone { .. }
             | ServerMsg::WindowRequest { .. }
             | ServerMsg::InspectPane { .. }
+            | ServerMsg::FeedStart { .. }
+            | ServerMsg::FeedStop { .. }
+            | ServerMsg::FeedInput { .. }
             | ServerMsg::RenderPane { .. } => None,
         }
     }
+}
+
+/// One click, move or key a feed's watcher sends to the watched pane. Points are in the feed's
+/// picture pixels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FeedEvent {
+    /// `move`, `down`, `up`, `click` or `key`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
+    /// `left`, `right` or `middle`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// For `key`: `down` or `up`; absent for a press and release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press: Option<String>,
 }
 
 /// A button its sender put on a toast.
