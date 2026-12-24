@@ -25,7 +25,10 @@ final class ChartMarksUITests: XCTestCase {
             if !chart.waitForExistence(timeout: 60) { dump(app) }
             XCTAssertTrue(chart.exists, "\(name) is on screen")
             if name == "stacked" {
-                XCTAssertTrue(app.descendants(matching: .any)["green, Mon: 3"].firstMatch.exists, "a bar speaks its series, day and value")
+                let bar = app.descendants(matching: .any)["green, Mon: 3"].firstMatch
+                XCTAssertTrue(bar.exists, "a bar speaks its series, day and value")
+                // Three days across the card: a narrower bar means the chart did not fill its width.
+                XCTAssertGreaterThan(bar.frame.width, 40, "the chart fills the card")
             } else if drawn && name != "text" {
                 XCTAssertGreaterThan(chart.descendants(matching: .any).matching(NSPredicate(format: "label != ''")).count, 0, "\(name) speaks its values")
             }

@@ -335,11 +335,16 @@ private struct CodeBlockView: View {
             .padding(.horizontal, 12)
             .padding(.top, 6)
             .padding(.bottom, 2)
-            // A diagram scales down to the block's width, so it sits outside the code's horizontal scroller.
+            // A diagram or chart fits the block's width, so it sits outside the code's horizontal scroller.
             if !showsSource, let mermaidImage {
                 picture(mermaidImage, tallest: 420, kind: "mermaid")
             } else if !showsSource, let svgImage {
                 picture(svgImage, tallest: 320, kind: "svg")
+            } else if diff == nil, let chart, chart.result.scene != nil {
+                ChartSceneView(source: chart.source)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
+                    .padding(.bottom, 10)
             } else {
                 Overflow {
                     HStack(alignment: .top, spacing: 12) {
@@ -365,8 +370,6 @@ private struct CodeBlockView: View {
                         }
                         if let diff {
                             DiffFenceView(lines: diff, look: look)
-                        } else if let chart, chart.result.scene != nil {
-                            ChartSceneView(source: chart.source)
                         } else {
                             configuration.label
                                 .font(look.codeFont(look.codeSize))
