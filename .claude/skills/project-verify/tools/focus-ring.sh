@@ -8,6 +8,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/mac-lib.sh"
 trap 'app_cleanup; cleanup' EXIT
 SHOTS="${WHEEL_SHOTS:-$SCR}"
 
+use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/proj"
 w space new --dir "$SCR/proj" >/dev/null
@@ -40,6 +41,17 @@ check "the same pane starts no ring" wait_st ".focus_ring.started == $((before +
 # The keys that move focus send one too.
 app_key cmd+bracket_left >/dev/null
 check "cmd+[ starts a ring" wait_st ".focus_ring.started == $((before + 2))" 5
+
+# A link in a chat reply to a pane of the same space, clicked.
+w pane start "$A" agent --message "[the bottom pane](wheel://pane/$C)" >/dev/null
+AG="$(w space ls | jq -r --arg p "$A" '[.spaces[].root | .. | select(.id? == $p)][0].agent')"
+jump "$A"; sleep 2
+linked="$(st .focus_ring.started)"
+click() { app_post "/link?agent=$AG&label=the%20bottom%20pane&do=click" >/dev/null; }
+check "the reply draws its pane link" poll 20 click
+check "a clicked pane link starts a ring" wait_st ".focus_ring.started == $((linked + 1))" 5
+sleep 3
+shot rest-after-link
 
 printf '<body style="background:white">page</body>' >"$SCR/proj/page.html"
 expect_exit 0 "the top pane shows a web page" w pane kind "$B" browser --page "$SCR/proj/page.html"
