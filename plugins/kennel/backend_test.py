@@ -1,8 +1,10 @@
 """python3 -m unittest backend_test   (from plugins/kennel)"""
+import json
 import queue
 import socket
 import threading
 import unittest
+from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 
 from backend import Feeds, apply_patch, handler, page_subscriptions
@@ -57,6 +59,65 @@ class Backend(unittest.TestCase):
                          [("harness", "harness", {"section": "mcp", "scope": "global", "harness": "pi"})])
         self.assertEqual(page_subscriptions("file=/f&section=vault&scope=&harness=&rev=", "/p"),
                          [("show", "file_show", {"path": "/f", "section": "vault", "scope": "", "harness": "", "rev": ""})])
+
+
+class FakeChild:
+    """Records each request and answers it at once, as `wheel-commands` would an action."""
+
+    def __init__(self):
+        self.calls = []
+
+    def request(self, method, params, answer):
+        self.calls.append((method, params))
+        answer({"result": {"code": 0, "stdout": "", "stderr": ""}})
+
+
+class Http(unittest.TestCase):
+    def setUp(self):
+        self.child = FakeChild()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler("k", self.child, Feeds(lambda m: None, lambda m: None)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.port = server.server_address[1]
+
+    def ask(self, method, path, body=None, **headers):
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=2)
+        self.addCleanup(connection.close)
+        connection.request(method, path, body, {name.replace("_", "-"): value for name, value in headers.items()})
+        response = connection.getresponse()
+        response.read()
+        return response.status
+
+    def post(self, action, args, **headers):
+        headers = {"Wheel_Key": "k", "Content_Type": "application/json", **headers}
+        return self.ask("POST", "/action", json.dumps({"action": action, "args": args}), **headers)
+
+    def test_a_missing_or_wrong_key_is_refused(self):
+        for headers in ({}, {"Wheel_Key": "wrong"}):
+            self.assertEqual(self.ask("GET", "/web/app.js", **headers), 403)
+            self.assertEqual(self.ask("GET", "/events?view=doctor", **headers), 403)
+            # No body: the refusal comes before one is read.
+            self.assertEqual(self.ask("POST", "/action", **headers), 403)
+        self.assertEqual(self.ask("GET", "/web/app.js", Wheel_Key="k"), 200)
+        self.assertEqual(self.child.calls, [])
+
+    def test_only_the_listed_actions_run_and_only_from_json(self):
+        for action in ("route_prune", "file_log", "shutdown", None):
+            self.assertEqual(self.post(action, {}), 404, action)
+        self.assertEqual(self.ask("POST", "/action", Wheel_Key="k", Content_Type="text/plain"), 404)
+        self.assertEqual(self.child.calls, [])
+
+    def test_a_route_action_runs_in_the_panes_folder_not_the_callers(self):
+        self.assertEqual(self.post("route_rm", {"path": "/x", "dir": "/evil"}, Wheel_Dir="/p%20q"), 200)
+        self.assertEqual(self.post("route_rm", {"path": "/x", "dir": "/evil"}), 200)
+        self.assertEqual([p["args"] for _, p in self.child.calls], [{"path": "/x", "dir": "/p q"}, {"path": "/x"}])
+
+    def test_a_vault_action_is_given_no_folder(self):
+        # Its command refuses a `dir`, so one the caller sent must reach it, and the pane's must not be added.
+        self.assertEqual(self.post("vault_rm", {"item": "skills/a"}, Wheel_Dir="/p"), 200)
+        self.assertEqual(self.post("vault_rm", {"item": "skills/a", "dir": "/evil"}, Wheel_Dir="/p"), 200)
+        self.assertEqual([p["args"] for _, p in self.child.calls], [{"item": "skills/a"}, {"item": "skills/a", "dir": "/evil"}])
 
 
 if __name__ == "__main__":
