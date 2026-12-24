@@ -48,6 +48,8 @@ test-scripts: ## The shell tests that need no daemon or app
 	bash $(ROOT)/tools/tests/snapshot-run.sh
 	bash $(ROOT)/tools/tests/linux-plugins.sh
 	bash $(ROOT)/tools/tests/linux-hosts.sh
+	bash $(ROOT)/tools/tests/linux-pages.sh
+	node --test $(ROOT)/daemon/tests/page_app.test.mjs
 	bash $(ROOT)/tools/match-server-level.test.sh
 	bash $(ROOT)/tools/detached.test.sh
 	bash $(ROOT)/clients/gpui/server/wheel-server.test.sh
@@ -76,6 +78,7 @@ snapshot-deploy-client:
 	bash $(ROOT)/tools/linux-server.sh deploy
 	bash $(ROOT)/tools/install-app.sh release
 	bash $(ROOT)/tools/linux-server.sh restart
+	bash $(ROOT)/tools/linux-server.sh pages
 	bash $(ROOT)/tools/linux-server.sh plugins
 
 deploy-dev: ## Build the dev GPUI client (DEV icon, .dev id, its own wheeld) and install it as /Applications/Wheel Dev.app
@@ -96,6 +99,7 @@ deploy-linux: ## Cross-compile wheeld, stage it on each Linux host (WHEEL_LINUX_
 snapshot-deploy-linux:
 	bash $(ROOT)/tools/linux-server.sh deploy
 	bash $(ROOT)/tools/linux-server.sh restart
+	bash $(ROOT)/tools/linux-server.sh pages
 	bash $(ROOT)/tools/linux-server.sh plugins
 
 deploy-linux-plugins: ## Build this Mac's machine plugins (~/.wheel/plugins) for the Linux host and install them there

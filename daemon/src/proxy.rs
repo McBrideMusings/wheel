@@ -22,7 +22,7 @@ const HOP_BY_HOP: [HeaderName; 7] = [
 ];
 
 /// `uri`'s query without the `token` pair, which is the daemon's and not the program's.
-fn program_query(uri: &Uri) -> Option<String> {
+pub(crate) fn program_query(uri: &Uri) -> Option<String> {
     let kept: Vec<&str> = uri
         .query()?
         .split('&')
@@ -72,6 +72,7 @@ pub(crate) enum Down {
 pub(crate) async fn forward_port(
     port: u16,
     prefix: &str,
+    query: Option<String>,
     label: &str,
     daemon_cookie: &str,
     origin: Option<HeaderValue>,
@@ -107,7 +108,7 @@ pub(crate) async fn forward_port(
         .filter(|p| !p.is_empty())
         .unwrap_or("/")
         .to_string();
-    let target = match program_query(req.uri()) {
+    let target = match query {
         Some(query) => format!("{path}?{query}"),
         None => path,
     };

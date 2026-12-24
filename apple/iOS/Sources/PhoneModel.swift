@@ -1274,29 +1274,29 @@ final class PhoneModel {
         PageSchemeHandler.close(web.view)
     }
 
-    /// Keeps one `WebPane` per web pane in the layout, loading each new one.
+    /// Keeps one `WebPane` per pane that shows a page wheeld serves, loading each new one.
     private func syncWebPanes() {
         let wanted = WebPanes.panes(spaces)
-        for (pane, web) in webPanes where wanted[pane]?.artifact != web.artifact {
+        for (pane, web) in webPanes where wanted[pane]?.artifact != web.artifact || wanted[pane]?.path != web.path {
             PageSchemeHandler.close(web.view)
             webPanes[pane] = nil
             Log.info("web pane \(pane) left the layout")
         }
         for (pane, shown) in wanted where webPanes[pane] == nil {
-            guard let url = WebPanes.pageURL(pane: pane) else { continue }
-            let web = WebPane(pane: pane, artifact: shown.artifact, store: shown.store, daemon: pageDaemon)
+            guard let url = WebPanes.pageURL(pane: pane, path: shown.path) else { continue }
+            let web = WebPane(pane: pane, artifact: shown.artifact, path: shown.path, store: shown.store, daemon: pageDaemon)
             webPanes[pane] = web
             web.load(url)
         }
     }
 
-    /// Keeps one `PluginPaneLink` per plugin pane in the layout. A pane that leaves, or comes to run another plugin pane,
+    /// Keeps one `PluginPaneLink` per plugin pane in the layout that runs a script. A pane that leaves, or comes to run another plugin pane,
     /// or moves to another space, closes its link; a new one asks wheeld for its script once a connection is up.
     private func syncPluginPanes() {
         var wanted: [String: (plugin: String, pane: String, space: SpaceInfo)] = [:]
         for space in spaces {
             for pane in space.allPanes {
-                if let ids = pane.kind.plugin { wanted[pane.id] = (ids.plugin, ids.pane, space) }
+                if let ids = pane.kind.plugin, pane.kind.pluginPage == nil { wanted[pane.id] = (ids.plugin, ids.pane, space) }
             }
         }
         for (pane, link) in pluginPanes {

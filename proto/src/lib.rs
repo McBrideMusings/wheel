@@ -372,6 +372,9 @@ pub struct BackendInfo {
     pub state: BackendState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// The loopback port wheeld gave the running process for its pages (`WHEEL_PLUGIN_PORT`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
     /// The feeds and actions its `initialize` reply named, by their own names (`now`, not `clock.now`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub feeds: Vec<String>,
@@ -423,8 +426,16 @@ pub struct PaneFeed {
 pub struct PluginPaneInfo {
     pub id: String,
     pub title: String,
-    /// The script, relative to the package's folder.
+    /// The script, relative to the package's folder; empty for a pane that names a `page`.
     pub script: String,
+    /// The web page the pane shows (ADR-0080), a path the plugin's backend serves, or a file of
+    /// the package's folder when it has none. A client opens it at `/artifacts/<pane>/<page>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    /// Paths relative to the package folder (`*` matches any run of characters); a change to a
+    /// matching file reloads the page and restarts nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watch: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -624,6 +635,17 @@ pub enum ArtifactAction {
     /// Its entry was deleted; the history of a name made again starts after it. Only in the
     /// log, never in a history.
     Removed,
+}
+
+/// The folder every page's `.wheel/` files are served from.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PageFiles {
+    pub dir: String,
+    /// The built-in files that differed from wheeld's copy; after an update, the ones written.
+    pub files: Vec<String>,
+    /// The folder holding what an update wrote over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<String>,
 }
 
 /// One built-in artifact: a page wheeld carries in its binary and installs, at machine scope, into
@@ -2441,6 +2463,15 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
     },
+    /// The folder wheeld serves every page's `.wheel/` files from, and the files in it that
+    /// differ from this wheeld's built-in copy. With `update`, those are written from that copy.
+    /// Replies `page_files`.
+    PageFiles {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        #[serde(default)]
+        update: bool,
+    },
     /// Every built-in artifact this wheeld carries, with the version installed and the files a
     /// person edited. Replies `builtins`.
     BuiltinLs {
@@ -3268,6 +3299,11 @@ pub enum ServerMsg {
         req: u64,
         artifact: ArtifactInfo,
     },
+    /// In reply to `page_files`: the folder pages get their `.wheel/` files from.
+    PageFiles {
+        req: u64,
+        files: PageFiles,
+    },
     /// Every built-in artifact as it is now, in reply to `builtin_ls`, `builtin_install`,
     /// `builtin_update` and `builtin_remove`.
     Builtins {
@@ -3820,6 +3856,7 @@ impl ServerMsg {
             | ServerMsg::PluginEmbed { req, .. }
             | ServerMsg::PluginStream { req, .. }
             | ServerMsg::Builtins { req, .. }
+            | ServerMsg::PageFiles { req, .. }
             | ServerMsg::BuiltinEdited { req, .. }
             | ServerMsg::Refresh { req, .. }
             | ServerMsg::PageState { req, .. }
@@ -5065,7 +5102,7 @@ fn has_scheme(text: &str) -> bool {
 }
 
 /// `path` with every byte a URL path cannot carry as itself written `%XX`.
-fn percent_encode(path: &str) -> String {
+pub fn percent_encode(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for byte in path.bytes() {
         if byte.is_ascii_alphanumeric() || b"/-._~!$&'()*+,;=:@".contains(&byte) {
@@ -5838,8 +5875,11 @@ pub enum PaneKind {
     /// A pane of a plugin package (ADR-0041): the `[[pane]]` `pane` of the plugin `plugin`,
     /// whose Luau script each client runs and draws itself. wheeld sends the script's source
     /// (`plugin_source`), never what it draws. The plugin is found by id every time, in the
-    /// space's project, then this machine, then the built-ins.
-    Plugin { plugin: String, pane: String, extra: Extra },
+    /// space's project, then this machine, then the built-ins. `page` is
+    /// set when the manifest names a web page for it (ADR-0080), as the path a client opens after
+    /// `/artifacts/<pane>/`, percent-encoded; it then asks for no script. wheeld keeps it true to
+    /// the manifest.
+    Plugin { plugin: String, pane: String, page: Option<String>, extra: Extra },
     /// An agent, named `agent`, that the pane owns: it ends when the pane closes
     /// or changes kind. `agent` names the agent it runs (a key of the `agent.<name>.command`
     /// settings); `conversation` is that agent's own id for the conversation, saved once it is
@@ -6095,6 +6135,8 @@ enum KnownPaneKind {
     Plugin {
         plugin: String,
         pane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<String>,
     },
     Mirror {
         source: String,
@@ -6176,11 +6218,13 @@ impl Serialize for PaneKind {
             PaneKind::Plugin {
                 plugin,
                 pane,
+                page,
                 extra,
             } => (
                 KnownPaneKind::Plugin {
                     plugin: plugin.clone(),
                     pane: pane.clone(),
+                    page: page.clone(),
                 },
                 extra,
             ),
@@ -6309,9 +6353,10 @@ impl<'de> Deserialize<'de> for PaneKind {
                 true => PaneKind::Browser { url, extra },
                 false => PaneKind::Unknown(UnknownPane(raw)),
             },
-            KnownPaneKind::Plugin { plugin, pane } => PaneKind::Plugin {
+            KnownPaneKind::Plugin { plugin, pane, page } => PaneKind::Plugin {
                 plugin,
                 pane,
+                page,
                 extra,
             },
             KnownPaneKind::Mirror { source } => PaneKind::Mirror { source, extra },
@@ -6506,6 +6551,10 @@ mod tests {
         let kind: PaneKind = serde_json::from_str(wire).unwrap();
         assert!(matches!(&kind, PaneKind::Plugin { plugin, pane, .. } if plugin == "sample" && pane == "counter"));
         assert_eq!(serde_json::to_value(&kind).unwrap(), serde_json::from_str::<serde_json::Value>(wire).unwrap());
+        let page = r#"{"kind":"plugin","plugin":"sample","pane":"counter","page":"web/a.html"}"#;
+        let kind: PaneKind = serde_json::from_str(page).unwrap();
+        assert!(matches!(&kind, PaneKind::Plugin { page: Some(page), .. } if page == "web/a.html"));
+        assert_eq!(serde_json::to_value(&kind).unwrap(), serde_json::from_str::<serde_json::Value>(page).unwrap());
         let torn: PaneKind = serde_json::from_str(r#"{"kind":"plugin","plugin":"sample"}"#).unwrap();
         assert!(matches!(torn, PaneKind::Unknown(_)));
     }
