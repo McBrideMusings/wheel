@@ -3663,7 +3663,7 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     };
 
     let clip = dir.join("turn.wav");
-    spoken_clip(&clip, "Please run the tests in the daemon.")?;
+    spoken_clip(&clip, "Please run the tests in the daemon, and then tell me which of them failed and why, so I can look at each one.")?;
     // SAFETY: as in SpeechCleanup.
     unsafe {
         std::env::set_var("WHEEL_SPEECH_MODELS", &models);
@@ -3673,11 +3673,18 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     press_named(&native, window, &agent_name, "voice", cx).await?;
     let started = std::time::Instant::now();
     let mut seen: Vec<String> = vec![];
+    let mut heard = String::new();
     let mut v = Value::Null;
     while started.elapsed() < Duration::from_secs(120) {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
         v = state(cx)?;
         let phase = v["phase"].as_str().unwrap_or("").to_owned();
+        // The words show in the bar while they are being said; the last picture has the most.
+        if phase == "hearing" && v["heard"].as_str().is_some_and(|h| !h.is_empty()) {
+            draw(window, None, cx)?;
+            draw(window, Some(output.join("voice-hearing.png")), cx)?;
+            heard = v["heard"].as_str().unwrap_or("").to_owned();
+        }
         if seen.last() != Some(&phase) {
             if phase == "listening" && !seen.contains(&phase) {
                 draw(window, None, cx)?;
@@ -3694,6 +3701,7 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
         }
     }
     let seconds = started.elapsed().as_secs_f32();
+    ensure!(!heard.is_empty(), "no words showed while the clip was heard: phases {seen:?}; {v}");
     ensure!(v["session"]["holder"].is_string(), "voice mode holds no lease: {v}");
     let spoken = v["last_user"].as_str().unwrap_or("").to_lowercase();
     ensure!(spoken.contains("run the tests"), "voice sent {spoken:?}, not the clip's words; phases {seen:?}; {v}");
