@@ -580,10 +580,10 @@ impl Host for PaneHost {
         self.pages.open(pane, &slot, browser, url, remote, None);
     }
 
-    fn open_artifact(&self, pane: &str, name: &str, scope: &str, cwd: &str, daemon: &wheel_gpui_core::native::Daemon) {
+    fn open_artifact(&self, pane: &str, page: &wheel_gpui_core::layout::ServedPage, cwd: &str, daemon: &wheel_gpui_core::native::Daemon) {
         self.slot(pane);
         let Some(slot) = self.slots.borrow().get(pane).cloned() else { return };
-        self.pages.open_artifact(pane, &slot, name, scope, cwd, daemon);
+        self.pages.open_artifact(pane, &slot, page, cwd, daemon);
     }
 
     fn warm_web(&self) {
@@ -618,7 +618,8 @@ impl Host for PaneHost {
             Embedded::Web { url } => self.pages.open_embedded(key, &slot, url),
             Embedded::Artifact { id, name, scope, cwd, daemon, fits } => {
                 slot.ivars().passes_scroll.set(*fits);
-                self.pages.open_artifact_page(key, id, &slot, name, scope, cwd, daemon, true);
+                let page = wheel_gpui_core::layout::ServedPage { name: name.clone(), scope: scope.clone(), path: String::new() };
+                self.pages.open_artifact_page(key, id, &slot, &page, cwd, daemon, true);
             }
             Embedded::Map { latitude, longitude, span, markers } => {
                 self.pages.close(key);

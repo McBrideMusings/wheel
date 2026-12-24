@@ -7,7 +7,6 @@ use super::*;
 use super::settings::now_ms;
 use crate::menu::MenuItem;
 use crate::sidebar::{self, DropCard, DropLayer, DropPopover, DropWindow, PaneAway, PaneDrag, PaneTarget, Rename, Row, SpaceDrag, SpaceDropTarget};
-use std::path::Path;
 
 /// What a space drag is over, as every window draws it: the window it is over draws the bar and
 /// the outline, whichever window the drag started in (SpaceDrag.swift's state). The chip of a

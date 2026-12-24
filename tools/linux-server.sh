@@ -20,6 +20,8 @@
 #                             anyway): wheeld runs `current/wheel` by path, so the new CLI is live
 #                             at once. For the `wheel` instance it also links ~/.local/bin/wheeld
 #                             and ~/.local/bin/wheel to `current`, so a Mac's ssh route finds `wheel`
+#   linux-server.sh pages     copy this Mac's page files (~/.wheel/page-files, what pages load from
+#                             `.wheel/`) to the host's, over what is there
 #   linux-server.sh plugins   give the host this Mac's machine plugins (~/.wheel/plugins): each is
 #                             built for the host and copied in its checkout's shape to
 #                             ~/.local/share/<instance>/plugins/<repo>/ (tools/linux-plugins.py),
@@ -37,8 +39,8 @@ set -euo pipefail
 
 STEP="${1:-}"
 case "$STEP" in
-  deploy | restart | plugins) ;;
-  *) echo "usage: linux-server.sh deploy|restart|plugins" >&2; exit 2 ;;
+  deploy | restart | pages | plugins) ;;
+  *) echo "usage: linux-server.sh deploy|restart|pages|plugins" >&2; exit 2 ;;
 esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -z "${WHEEL_LINUX_HOSTS+set}" ] && [ -f "$HOME/.claude/.env" ]; then
@@ -113,6 +115,24 @@ EOF
   else
     say "staged $staged; running ${current} (pid $pid), so the host is behind until make restart-server-linux"
   fi
+  exit 0
+fi
+
+if [ "$STEP" = pages ]; then
+  PAGE_FILES="$HOME/.wheel/page-files"
+  if [ ! -d "$PAGE_FILES" ]; then
+    say "no $PAGE_FILES on this Mac yet (its wheeld writes it once restarted); the host keeps its own"
+    exit 0
+  fi
+  "${SSH[@]}" "$HOST" "mkdir -p .wheel/page-files" || fail "could not make the page files folder on the host"
+  # A link to nothing is skipped, as wheeld skips it; rsync would fail on it.
+  EXCLUDE=(--exclude replaced/)
+  for f in "$PAGE_FILES"/*; do
+    if [ -L "$f" ] && [ ! -e "$f" ]; then EXCLUDE+=(--exclude "/${f##*/}"); fi
+  done
+  rsync -a --copy-links "${EXCLUDE[@]}" -e "${SSH[*]}" "$PAGE_FILES/" "$HOST:.wheel/page-files/" ||
+    fail "copying the page files to the host failed"
+  say "page files copied"
   exit 0
 fi
 

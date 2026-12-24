@@ -16,7 +16,7 @@ use objc2_ui_kit::{UIApplication, UIColor, UIView, UIViewAutoresizing};
 use serde_json::json;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use wheel_gpui_core::{
-    layout::Leaf,
+    layout::{Leaf, ServedPage},
     native::{Answer, BrowserEvent, BrowserState, Daemon, Frame},
     pane_menu::Entry,
     racks,
@@ -39,8 +39,8 @@ const FADE_OPACITY: f32 = 0.55;
 pub enum Want {
     /// A browser reaches the loopback of wheeld's machine through `daemon`.
     Browser { home: String, daemon: Daemon },
-    /// Artifact `name`'s page `page` (a web pane's id, or the page wheeld keeps for a card).
-    Artifact { name: String, scope: String, cwd: String, daemon: Daemon, page: String },
+    /// The page wheeld serves under `page`: a web or plugin pane's id, or the page it keeps for a card.
+    Artifact { served: ServedPage, cwd: String, daemon: Daemon, page: String },
 }
 
 impl Want {
@@ -48,14 +48,12 @@ impl Want {
     fn of(leaf: &Leaf, dirs: &HashMap<String, String>, daemon: &Daemon) -> Option<Self> {
         match leaf.kind.as_str() {
             "browser" => Some(Want::Browser { home: leaf.url.clone().unwrap_or_else(|| "about:blank".into()), daemon: daemon.clone() }),
-            "web" => Some(Want::Artifact {
-                name: leaf.label.clone(),
-                scope: leaf.scope.clone().unwrap_or_else(|| "project".into()),
+            _ => leaf.served_page().map(|served| Want::Artifact {
+                served,
                 cwd: dirs.get(&leaf.id).cloned().unwrap_or_default(),
                 daemon: daemon.clone(),
                 page: leaf.id.clone(),
             }),
-            _ => None,
         }
     }
 
@@ -218,9 +216,9 @@ pub fn apply() {
                 log::info!("wheel-ios: browser page {key} opened");
                 pages.open(key, &slot, true, home, true, Some(daemon));
             }
-            Want::Artifact { name, scope, cwd, daemon, page } => {
-                log::info!("wheel-ios: web page {key} opened on artifact {scope}/{name}");
-                pages.open_artifact_page(key, page, &slot, name, scope, cwd, daemon, false);
+            Want::Artifact { served, cwd, daemon, page } => {
+                log::info!("wheel-ios: web page {key} opened on {}/{}", served.scope, served.name);
+                pages.open_artifact_page(key, page, &slot, served, cwd, daemon, false);
             }
         }
         // The page follows its slot's size.
@@ -341,7 +339,7 @@ impl Phone {
             && let Some(remote) = self.remotes.get(*server)
         {
             let cwd = space.as_deref().and_then(|s| remote.space(s)).map(|s| s.dir().to_owned()).unwrap_or_default();
-            wanted.insert(card_key(*server, id), Want::Artifact { name: name.clone(), scope: scope.clone(), cwd, daemon: remote.endpoint.daemon(), page: id.clone() });
+            wanted.insert(card_key(*server, id), Want::Artifact { served: ServedPage { name: name.clone(), scope: scope.clone(), path: String::new() }, cwd, daemon: remote.endpoint.daemon(), page: id.clone() });
         }
         self.browsers.retain(|k, _| wanted.contains_key(k));
         self.address_fields.retain(|k, _| wanted.contains_key(k));

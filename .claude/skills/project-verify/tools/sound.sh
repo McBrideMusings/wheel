@@ -2,8 +2,8 @@
 # The speaker beside a pane or a space that plays sound where the window does not show it: sidebar
 # rows (this machine's and another's), title tabs, the session pill, folded headings, the session
 # switcher and the tray, for every source the Mac client plays: a browser page, an artifact page, a
-# plugin's Video and WebView, a Files pane's audio, and a VideoStream. Every tone here is under -60 dB and the stream plays
-# through a muted engine, so a run is silent.
+# plugin's page, Video and WebView, a Files pane's audio, and a VideoStream. Every tone here is under
+# -60 dB and the stream plays through a muted engine, so a run is silent.
 #
 # Needs a built app (python3 clients/gpui/tools/build.py). The other machine is a second wheeld over
 # ssh to 127.0.0.1; without a password-free ssh those checks are skipped, and say so.
@@ -44,12 +44,13 @@ plugin() {
 
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
-for d in quiet page agent art plug files; do mkdir -p "$SCR/$d"; done
+for d in quiet page agent art plug served files; do mkdir -p "$SCR/$d"; done
 first_pane() { w space ls | jq -r --arg s "$1" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id'; }
 QUIET="$(w space new --dir "$SCR/quiet" --name quiet)"
 PAGE="$(w space new --dir "$SCR/page" --name page)"; PB="$(first_pane "$PAGE")"
 ART="$(w space new --dir "$SCR/art" --name art)"; PW="$(first_pane "$ART")"
 PLUG="$(w space new --dir "$SCR/plug" --name plug)"; PV="$(first_pane "$PLUG")"
+SERVED="$(w space new --dir "$SCR/served" --name served)"; PS="$(first_pane "$SERVED")"
 FILES="$(w space new --dir "$SCR/files" --name files)"; PF="$(first_pane "$FILES")"
 QP="$(first_pane "$QUIET")"
 cp "$SCR/tone.wav" "$SCR/files/a tone.wav"
@@ -70,6 +71,10 @@ poll 20 curl -sf "http://127.0.0.1:$SPORT/"
 plugin "$SCR/plug" web "ui.WebView{ url = \"http://127.0.0.1:$SPORT/\", height = 160 }"
 w pane kind "$PV" plugin --plugin vid --plugin-pane main >/dev/null
 PE="$(w pane split "$PV" right)"; w pane kind "$PE" plugin --plugin web --plugin-pane main >/dev/null
+# A plugin pane that names a page (ADR-0080), served from its package.
+mkdir -p "$SCR/served/.wheel/plugins/paged"; cp "$SCR/tone.html" "$SCR/served/.wheel/plugins/paged/index.html"
+printf '[plugin]\nid = "paged"\nversion = "1"\n\n[[pane]]\nid = "main"\ntitle = "paged"\npage = "index.html"\n' >"$SCR/served/.wheel/plugins/paged/wheel-plugin.toml"
+w pane kind "$PS" plugin --plugin paged --plugin-pane main >/dev/null
 
 # ---- the other machine: a wheeld of its own, holding a space whose pane streams video with sound
 REMOTE=()
@@ -193,6 +198,13 @@ app_post /tray/toggle >/dev/null
 check "and on its row in the tray" wait_st ".tray.rows[] | select(.pane == \"$PV\") | .sound" 5
 sleep 0.5; shot tray
 
+# ---- a plugin pane's page
+show "$SERVED"
+check "a plugin page's sound is heard" wait_st ".sound.sounding | index(\"$PS\") != null" 20
+show "$QUIET"
+check "a plugin page is marked off screen" wait_st "$(row "$SERVED")" 5
+js "$PS" "stop()"
+
 # ---- a Files pane's audio, started with the space key on the player, as a person does. The player lays its
 # buttons over one another in a window never shown, so a click there cannot reach play.
 show "$FILES"
@@ -210,6 +222,14 @@ if [ -n "$BPID" ]; then
   check "the other machine's row is listed" wait_st ".sidebar.away[] | select(.id == \"$AWAY\") | .host == \"$B_ID\"" 30
   away() { echo "(.sidebar.away[] | select(.id == \"$AWAY\") | .sound)"; }
   eq "it is silent until this app plays it" "$(st "$(away)")" false
+  # A Files pane's player on screen through a switch to the other machine and back shows again.
+  show "$FILES"
+  check "the player shows" wait_st ".window_server == \"local\" and .panes[\"$PF\"].files.quick_look.hidden == false" 5
+  app_post "/sidebarpress?host=$B_ID&space=$AWAY" >/dev/null
+  wait_st ".window_server == \"$B_ID\"" 30
+  app_post "/sidebarpress?host=local&space=$FILES" >/dev/null
+  check "and shows again after a switch to the other machine and back" wait_st ".window_server == \"local\" and .panes[\"$PF\"].files.quick_look.hidden == false" 15
+  show "$QUIET"
   app_post "/sidebarpress?host=$B_ID&space=$AWAY" >/dev/null
   heard() { echo "[.sound.sounding[] | split(\"#\")[0]] | index(\"$AP\") != null"; }
   check "its stream's sound is heard" wait_st ".window_server == \"$B_ID\" and ($(heard))" 30

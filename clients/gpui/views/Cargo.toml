@@ -12,6 +12,10 @@ wheel-gpui-core = { path = "../core" }
 wheel-proto = { path = "../../../proto" }
 wheel-plugin-view = { path = "../plugin-view" }
 wheel-chat = { path = "../../../chat" }
+ratex-layout = "0.1.16"
+ratex-parser = "0.1.16"
+ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
+ratex-types = "0.1.16"
 wheel-diagrams = { path = "../../../diagrams", features = ["png"] }
 serde_json = "1"
 unicode-width = "0.2"

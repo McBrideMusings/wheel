@@ -3170,7 +3170,7 @@ async fn a_browser_panes_home_is_opened_at_read_set_refused_and_kept() {
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(browser_url(&spaces[0], &pane), "https://two.example");
     // `pane_open` takes the same pair: a new pane at a page, and one with its own home.
-    let open = |url: &str, home: Option<&str>| ClientMsg::PaneOpen {
+    let open = |url: &str, home: Option<&str>| ClientMsg::PaneOpen { reuse: false,
         files: None,
         req: Some(62),
         pane: pane.clone(),
@@ -5303,6 +5303,132 @@ async fn a_page_stores_state_and_receives_pushed_data() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `.wheel/` files come from the folder beside the machine `wheel.toml`: an edit there is served
+/// at once and reloads the panes whose pages fetched that file, no other; an update writes the
+/// built-in copy back and keeps what it replaced.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_in_the_page_files_folder_reloads_only_the_pages_that_link_the_file() {
+    let dir = std::env::temp_dir().join(format!("wheel-page-files-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let site = dir.join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::write(site.join("index.html"), "<p>plain</p>").unwrap();
+    register(&dir, "site", std::path::Path::new("site"), "");
+    let inst = dir.join("inst");
+    std::fs::create_dir_all(&inst).unwrap();
+    let (url, _daemon) = start_daemon(Some(inst.join("spaces.json"))).await;
+    let addr = url.trim_start_matches("ws://").split('/').next().unwrap().to_string();
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(&dir.to_string_lossy())).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let styled = first_pane(&spaces[0].root);
+    let scripted = split(&mut ws, &styled, Dir::Right).await;
+    for pane in [&styled, &scripted] {
+        ok(
+            &mut ws,
+            ClientMsg::PaneSetKind {
+                files: None,
+                home: None,
+                req: Some(10),
+                pane: pane.clone(),
+                kind: NewPaneKind::Web,
+                artifact: Some("site".into()),
+                scope: None,
+                url: None,
+                plugin: None,
+            },
+        )
+        .await;
+    }
+    let folder = inst.join("page-files");
+    let css = format!("/artifacts/{styled}/.wheel/wheel.css");
+    assert_eq!(http_get(&addr, &css, &bearer).await.0, 200);
+    let (status, _) = http_get(&addr, &format!("/artifacts/{scripted}/.wheel/client.js"), &bearer).await;
+    assert_eq!(status, 200);
+    let (status, _) = http_get(&addr, &format!("/artifacts/{styled}/.wheel/nosuch.css"), &bearer).await;
+    assert_eq!(status, 404);
+    // A page that links nothing is served as it is on disk.
+    let (_, page) = http_get(&addr, &format!("/artifacts/{styled}/"), &bearer).await;
+    assert!(page.ends_with("\r\n\r\n<p>plain</p>"), "{page}");
+
+    // A pane's own folder watch can reload it once for the files just written: let that pass.
+    while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
+    std::fs::write(folder.join("wheel.css"), "body { color: red }").unwrap();
+    let mut reloaded = Vec::new();
+    // Every reload of the edit arrives together; a second of quiet ends the wait.
+    while let Ok(msg) = tokio::time::timeout(Duration::from_secs(if reloaded.is_empty() { 20 } else { 1 }), recv(&mut ws)).await {
+        if let ServerMsg::PaneReload { pane } = msg {
+            reloaded.push(pane);
+        }
+    }
+    assert_eq!(reloaded, [styled.clone()]);
+    let (_, body) = http_get(&addr, &css, &bearer).await;
+    assert!(body.ends_with("body { color: red }"), "{body}");
+
+    // Showing the same artifact again leaves the client's page loaded, so it is still reloaded.
+    ok(
+        &mut ws,
+        ClientMsg::PaneSetKind {
+            files: None,
+            home: None,
+            req: Some(12),
+            pane: styled.clone(),
+            kind: NewPaneKind::Web,
+            artifact: Some("site".into()),
+            scope: None,
+            url: None,
+            plugin: None,
+        },
+    )
+    .await;
+    while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
+    std::fs::write(folder.join("wheel.css"), "body { color: blue }").unwrap();
+    assert_eq!(reloads(&mut ws).await, [styled.clone()], "after the same artifact was set again");
+
+    // A deleted file comes back from the built-in copy.
+    std::fs::remove_file(folder.join("wheel.css")).unwrap();
+    assert_eq!(reloads(&mut ws).await, [styled.clone()], "after the file was deleted");
+    assert!(std::fs::read_to_string(folder.join("wheel.css")).unwrap().contains(".counts"));
+    assert_eq!(http_get(&addr, &css, &bearer).await.0, 200);
+
+    // A link out of the folder is followed, and an edit to what it leads to reloads the page.
+    let mine = dir.join(".mine/wheel.css");
+    std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+    std::fs::write(&mine, "body { color: green }").unwrap();
+    std::fs::remove_file(folder.join("wheel.css")).unwrap();
+    std::os::unix::fs::symlink(&mine, folder.join("wheel.css")).unwrap();
+    assert_eq!(reloads(&mut ws).await, [styled.clone()], "after the file became a link");
+    let (status, body) = http_get(&addr, &css, &bearer).await;
+    assert_eq!(status, 200);
+    assert!(body.ends_with("body { color: green }"), "{body}");
+    std::fs::write(&mine, "body { color: teal }").unwrap();
+    assert_eq!(reloads(&mut ws).await, [styled.clone()], "after the linked file changed");
+
+    let files = match call(&mut ws, ClientMsg::PageFiles { req: Some(11), update: true }).await {
+        ServerMsg::PageFiles { files, .. } => files,
+        other => panic!("expected page_files, got {other:?}"),
+    };
+    assert_eq!(files.files, ["wheel.css"]);
+    let kept = std::path::Path::new(&files.replaced.unwrap()).join("wheel.css");
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "body { color: teal }");
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "body { color: teal }", "the person's file stays");
+    assert!(!folder.join("wheel.css").is_symlink());
+    assert!(std::fs::read_to_string(folder.join("wheel.css")).unwrap().contains(".counts"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The panes told to reload by one change: a second of quiet ends the wait.
+async fn reloads(ws: &mut Ws) -> Vec<String> {
+    let mut reloaded = Vec::new();
+    while let Ok(msg) = tokio::time::timeout(Duration::from_secs(if reloaded.is_empty() { 20 } else { 1 }), recv(ws)).await {
+        if let ServerMsg::PaneReload { pane } = msg {
+            reloaded.push(pane);
+        }
+    }
+    reloaded
+}
+
 /// `.wheel/open`, what `.wheel/links.js` sends for a link to a file in the page's folder: the file
 /// opens in a new browser pane as a file page, the page's own pane stays, and a path the page does
 /// not serve opens nothing.
@@ -5566,7 +5692,7 @@ async fn pane_open_makes_a_files_pane_and_fs_set_root_moves_its_folder() {
     let first = first_pane(&spaces[0].root);
 
     // One request splits and shows the folder, a relative path read against the pane's directory.
-    let open = |files| ClientMsg::PaneOpen {
+    let open = |files| ClientMsg::PaneOpen { reuse: false,
         files,
         req: Some(3),
         pane: first.clone(),
@@ -5620,6 +5746,63 @@ async fn pane_open_makes_a_files_pane_and_fs_set_root_moves_its_folder() {
     };
     let reply = call(&mut ws, ClientMsg::FsSetRoot { req: Some(7), pane: fixed, path: "..".into() }).await;
     assert!(matches!(&reply, ServerMsg::Error { message, .. } if message.contains("fixed")), "{reply:?}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_file_link_reuses_a_files_pane_unless_it_holds_unsaved_edits() {
+    let base = std::env::temp_dir().join(format!("wheel-filelink-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("src")).unwrap();
+    std::fs::write(base.join("a.txt"), "a").unwrap();
+    std::fs::write(base.join("src/b.txt"), "b").unwrap();
+    std::os::unix::fs::symlink(base.join("src"), base.join("linked")).unwrap();
+    let real = resolved(&base.to_string_lossy());
+
+    let (url, _daemon) = start_daemon(None).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(&base.to_string_lossy())).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let chat = first_pane(&spaces[0].root);
+    let click = |path: &str| ClientMsg::PaneOpen {
+        files: Some(wheel_proto::FilesPath::File(path.into())),
+        reuse: true,
+        req: Some(3),
+        pane: chat.clone(),
+        dir: Some(Dir::Right),
+        url: None,
+        home: None,
+        artifact: None,
+        scope: None,
+        focus: false,
+        site: None,
+    };
+    macro_rules! clicked {
+        ($path:expr) => {{
+            let ServerMsg::Created { id, file, .. } = call(&mut ws, click($path)).await else { panic!("{}", $path) };
+            (id, file)
+        }};
+    }
+
+    // The reply names the file as resolved, whatever way the link wrote it.
+    let (pane, file) = clicked!("./a.txt");
+    assert_eq!(file, Some(format!("{real}/a.txt")));
+    assert_eq!(clicked!("a.txt"), (pane.clone(), file));
+    assert_eq!(clicked!("linked/b.txt"), (pane.clone(), Some(format!("{real}/src/b.txt"))));
+
+    // Unsaved edits keep the pane on its file; a link to that same file still lands there.
+    ok(&mut ws, ClientMsg::PanesDirty { req: Some(4), panes: vec![pane.clone()] }).await;
+    assert_eq!(clicked!("src/b.txt").0, pane);
+    assert_ne!(clicked!("a.txt").0, pane);
+
+    // A folder and a missing file open a browser pane.
+    for path in ["src", "nope.txt"] {
+        let (other, file) = clicked!(path);
+        assert_eq!(file, None, "{path}");
+        let (spaces, _) = layout(&mut ws).await;
+        let kind = wheeld::spaces::find_pane(&spaces[0].root, &other).cloned();
+        assert!(matches!(kind, Some(PaneKind::Browser { .. })), "{path}: {kind:?}");
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -5855,7 +6038,7 @@ async fn file_peek_reads_lines_around_one_and_pane_open_shows_a_page_beside_a_pa
     created(&mut ws, new_space(&cwd)).await;
     let (spaces, _) = layout(&mut ws).await;
     let first = first_pane(&spaces[0].root);
-    let open = |url: Option<&str>, artifact: Option<&str>| ClientMsg::PaneOpen { files: None,
+    let open = |url: Option<&str>, artifact: Option<&str>| ClientMsg::PaneOpen { reuse: false, files: None,
         home: None,
         req: Some(8),
         pane: first.clone(),
@@ -7448,7 +7631,7 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
     created(&mut ws, split(12, &b_first, false)).await;
     created(
         &mut ws,
-        ClientMsg::PaneOpen { files: None,
+        ClientMsg::PaneOpen { reuse: false, files: None,
             home: None,
             req: Some(13),
             pane: b_first.clone(),
@@ -8102,7 +8285,7 @@ async fn pane_open_and_pane_run_create_a_pane_popped_out_or_backgrounded() {
     created(&mut ws, new_space("/tmp")).await;
     let (spaces, _) = layout(&mut ws).await;
     let a = first_pane(&spaces[0].root);
-    let open = |req: u64, dir: Option<Dir>, site| ClientMsg::PaneOpen { files: None,
+    let open = |req: u64, dir: Option<Dir>, site| ClientMsg::PaneOpen { reuse: false, files: None,
         home: None,
         req: Some(req),
         pane: a.clone(),
@@ -8523,6 +8706,12 @@ async fn next_push(ws: &mut Ws, pane: &str) -> String {
 
 /// Set up a daemon with one space at `<dir>/a` whose pane shows `plugin`/`plugin_pane`.
 async fn plugin_space(dir: &std::path::Path, plugin: (&str, &str)) -> (Ws, common::Daemon, String) {
+    let (ws, daemon, pane, _) = plugin_space_at(dir, plugin).await;
+    (ws, daemon, pane)
+}
+
+/// [`plugin_space`], and the daemon's `host:port`.
+async fn plugin_space_at(dir: &std::path::Path, plugin: (&str, &str)) -> (Ws, common::Daemon, String, String) {
     let space = dir.join("a");
     std::fs::create_dir_all(&space).unwrap();
     let inst = dir.join("inst");
@@ -8533,7 +8722,8 @@ async fn plugin_space(dir: &std::path::Path, plugin: (&str, &str)) -> (Ws, commo
     let (spaces, _) = layout(&mut ws).await;
     let pane = first_pane(&spaces[0].root);
     ok(&mut ws, set_plugin(&pane, Some(plugin))).await;
-    (ws, daemon, pane)
+    let addr = url.trim_start_matches("ws://").split('/').next().unwrap().to_string();
+    (ws, daemon, pane, addr)
 }
 
 /// `pane_data` gives the feeds a plugin pane's script reads, with their values, with no client
@@ -8646,6 +8836,444 @@ while True:
     let ServerMsg::PaneData { data, .. } = reply else { panic!("expected pane_data, got {reply:?}") };
     let read: Vec<_> = data.feeds.iter().map(|f| (f.value.clone(), f.error.clone())).collect();
     assert_eq!(read, [(Some("first".into()), None), (Some("second".into()), None)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A backend that serves its pane's page on `WHEEL_PLUGIN_PORT` and an action over JSON-RPC.
+/// `/crash` ends it; `/headers` answers the request headers it saw; `/feed` is an event stream.
+const PAGE_BACKEND: &str = r#"import json, os, sys, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+CHUNK = 20000
+got = threading.Semaphore(0)
+left = threading.Event()
+
+class Pages(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def answer(self, body, kind="text/html"):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        if self.path == "/web/index.html":
+            self.answer(b"<p>pid %d</p>" % os.getpid())
+        elif self.path.startswith("/headers"):
+            self.answer(json.dumps({"path": self.path, "keyed": self.headers["Wheel-Key"] == os.environ["WHEEL_PLUGIN_KEY"], "headers": {k.lower(): v for k, v in self.headers.items()}}).encode(), "application/json")
+        elif self.path == "/feed":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b"data: first\n\n")
+            self.wfile.flush()
+            threading.Event().wait()
+        elif self.path == "/video":
+            # Never ends: a chunk goes out only once the page has the one before, which it says at /got.
+            self.protocol_version = "HTTP/1.1"
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            n = 0
+            try:
+                while True:
+                    chunk = bytes([n % 251]) * CHUNK
+                    self.wfile.write(b"%x\r\n" % CHUNK + chunk + b"\r\n")
+                    self.wfile.flush()
+                    n += 1
+                    got.acquire(timeout=0.2 if n > 20 else 30)
+            except OSError:
+                left.set()
+        elif self.path == "/got":
+            got.release()
+            self.answer(b"ok")
+        elif self.path == "/left":
+            self.answer(b"left %s" % str(left.wait(10)).encode())
+        elif self.path == "/crash":
+            os._exit(3)
+        else:
+            self.send_error(404)
+    def do_POST(self):
+        self.answer(b"posted " + self.rfile.read(int(self.headers["Content-Length"])))
+
+server = ThreadingHTTPServer(("127.0.0.1", int(os.environ["WHEEL_PLUGIN_PORT"])), Pages)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+def send(message):
+    body = json.dumps(dict(message, jsonrpc="2.0")).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    sys.stdout.buffer.flush()
+
+while True:
+    length = 0
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            sys.exit()
+        if not line.strip():
+            break
+        name, _, value = line.decode().partition(":")
+        if name.lower() == "content-length":
+            length = int(value)
+    message = json.loads(sys.stdin.buffer.read(length))
+    if message.get("method") == "initialize":
+        send({"id": message["id"], "result": {"feeds": [], "actions": ["go"]}})
+    elif message.get("method") == "action/invoke":
+        send({"id": message["id"], "result": {"went": message["params"]["args"]}})
+"#;
+
+fn page_manifest(rest: &str) -> String {
+    format!("[plugin]\nid = \"demo\"\nversion = \"1.0.0\"\n\n[[pane]]\nid = \"main\"\ntitle = \"Main\"\npage = \"web/index.html\"\n{rest}")
+}
+
+/// A new folder with the plugin `demo` in the project `a`, whose pane names `web/index.html`.
+fn page_plugin(name: &str, manifest: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("wheel-plugin-page-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let package = dir.join("a/.wheel/plugins/demo");
+    std::fs::create_dir_all(package.join("web")).unwrap();
+    std::fs::write(dir.join("a/wheel.toml"), "").unwrap();
+    std::fs::write(package.join("wheel-plugin.toml"), manifest).unwrap();
+    std::fs::write(package.join("backend.py"), PAGE_BACKEND).unwrap();
+    std::fs::write(package.join("web/index.html"), "<p>from the folder</p>").unwrap();
+    (dir, package)
+}
+
+/// Whether the next `pane_reload` for `pane` comes within `wait`.
+async fn reloads_within(ws: &mut Ws, pane: &str, wait: Duration) -> bool {
+    tokio::time::timeout(wait, async {
+        loop {
+            if matches!(recv(ws).await, ServerMsg::PaneReload { pane: p } if p == pane) {
+                return;
+            }
+        }
+    })
+    .await
+    .is_ok()
+}
+
+/// A plugin's page links the same `.wheel/` files as an artifact's: it gets the same bytes, and an
+/// edit in the page-files folder reloads it while it shows that page, and only when it linked the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_in_the_page_files_folder_reloads_the_plugin_pages_that_link_the_file() {
+    let (dir, package) = page_plugin("page-files", &page_manifest("\n[backend]\ncommand = \"exec python3 backend.py\"\n"));
+    std::fs::create_dir_all(dir.join("a/site")).unwrap();
+    std::fs::write(dir.join("a/site/index.html"), "<p>site</p>").unwrap();
+    register(&dir.join("a"), "site", std::path::Path::new("site"), "");
+    let (mut ws, _daemon, styled, addr) = plugin_space_at(&dir, ("demo", "main")).await;
+    let plain = split(&mut ws, &styled, Dir::Right).await;
+    ok(&mut ws, set_plugin(&plain, Some(("demo", "main")))).await;
+    let artifact = split(&mut ws, &plain, Dir::Right).await;
+    let site = ClientMsg::PaneSetKind {
+        files: None,
+        home: None,
+        req: Some(10),
+        pane: artifact.clone(),
+        kind: NewPaneKind::Web,
+        artifact: Some("site".into()),
+        scope: None,
+        url: None,
+        plugin: None,
+    };
+    ok(&mut ws, site).await;
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let css = |pane: &str| format!("/artifacts/{pane}/.wheel/wheel.css");
+    let body = |response: String| response.split_once("\r\n\r\n").unwrap().1.to_string();
+    let (status, of_plugin) = http_get(&addr, &css(&styled), &bearer).await;
+    assert_eq!(status, 200, "{of_plugin}");
+    assert!(of_plugin.contains("content-type: text/css"), "{of_plugin}");
+    let (status, of_artifact) = http_get(&addr, &css(&artifact), &bearer).await;
+    assert_eq!(status, 200, "{of_artifact}");
+    let of_plugin = body(of_plugin);
+    assert!(of_plugin.contains(".counts") && of_plugin == body(of_artifact), "a plugin's page and an artifact's got different bytes");
+    assert_eq!(http_get(&addr, &css(&styled), "").await.0, 401);
+    assert_eq!(http_get(&addr, &format!("/artifacts/{plain}/.wheel/client.js"), &bearer).await.0, 200);
+
+    let both = std::collections::BTreeSet::from([styled.clone(), artifact.clone()]);
+    let set = |panes: Vec<String>| panes.into_iter().collect::<std::collections::BTreeSet<_>>();
+    let file = dir.join("inst/page-files/wheel.css");
+    // The files just written can reload a pane once: let that pass.
+    while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
+    std::fs::write(&file, "body { color: red }").unwrap();
+    assert_eq!(set(reloads(&mut ws).await), both);
+    let (_, edited) = http_get(&addr, &css(&styled), &bearer).await;
+    assert_eq!(body(edited), "body { color: red }");
+
+    // Showing the same page again leaves the client's page loaded, so it is still reloaded.
+    ok(&mut ws, set_plugin(&styled, Some(("demo", "main")))).await;
+    while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
+    std::fs::write(&file, "body { color: blue }").unwrap();
+    assert_eq!(set(reloads(&mut ws).await), both, "after the same page was set again");
+
+    // Once the manifest names a script the pane links nothing, and an edit does not restart it.
+    std::fs::write(package.join("main.luau"), "-- one").unwrap();
+    std::fs::write(package.join("wheel-plugin.toml"), plugin_manifest("demo")).unwrap();
+    assert_eq!(next_push(&mut ws, &styled).await, "-- one");
+    while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
+    std::fs::write(&file, "body { color: teal }").unwrap();
+    assert_eq!(reloads(&mut ws).await, [artifact], "after the page became a script");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_backends_page_is_proxied_behind_the_token() {
+    let (dir, _package) = page_plugin("proxy", &page_manifest("actions = [\"demo.go\"]\n\n[backend]\ncommand = \"exec python3 backend.py\"\n"));
+    let (mut ws, _daemon, pane, addr) = plugin_space_at(&dir, ("demo", "main")).await;
+    let at = |path: &str| format!("/artifacts/{pane}/{path}");
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+
+    // The layout says the pane is a page, and no script is served for it.
+    let (spaces, _) = layout(&mut ws).await;
+    assert!(matches!(find_kind(&spaces[0].root, &pane), Some(PaneKind::Plugin { page: Some(page), .. }) if page == "web/index.html"));
+    let refused = call(&mut ws, ClientMsg::PluginSource { req: Some(70), pane: pane.clone() }).await;
+    assert!(matches!(&refused, ServerMsg::Error { message, .. } if message.contains("web page")), "{refused:?}");
+
+    // Refused without the token, with a wrong one, and from another site's page; the backend is not even started.
+    assert_eq!(http_get(&addr, &at("web/index.html"), "").await.0, 401);
+    assert_eq!(http_get(&addr, &at("web/index.html"), "Authorization: Bearer wrong\r\n").await.0, 401);
+    assert_eq!(http_get(&addr, &at("web/index.html"), &format!("{bearer}Origin: https://evil.test\r\n")).await.0, 403);
+    assert_eq!(http_send("POST", &addr, &at("save"), "", "x").await.0, 401);
+    let listed = call(&mut ws, ClientMsg::PluginLs { req: Some(71), space: None, pane: Some(pane.clone()), dir: None }).await;
+    let ServerMsg::Plugins { plugins, .. } = listed else { panic!("{listed:?}") };
+    assert_eq!(plugins[0].backend.as_ref().unwrap().port, None, "a refused request started the backend");
+
+    // The pane's own address leads to the manifest's page, which the backend answers.
+    let (status, response) = http_get(&addr, &at("?x=1"), &bearer).await;
+    assert_eq!(status, 307, "{response}");
+    assert!(response.contains(&format!("location: {}?x=1", at("web/index.html"))), "{response}");
+    let (status, response) = http_get(&addr, &at("web/index.html"), &bearer).await;
+    assert_eq!(status, 200, "{response}");
+    assert!(response.contains("<p>pid "), "{response}");
+    assert!(response.contains("cache-control: no-cache\r\n"), "a page's file would be shown again after a reload: {response}");
+    let (_, response) = http_send("POST", &addr, &at("save"), &bearer, "hello").await;
+    assert!(response.ends_with("posted hello"), "{response}");
+    read_events(&addr, &at("feed"), &bearer, "data: first").await;
+
+    // The backend sees which pane asks, whatever the page claims, and never the token.
+    let forged = format!("{bearer}Cookie: wheel_token={TOKEN}; mine=1\r\nWheel-Pane: p999\r\nWheel-Key: guess\r\nWheel-Dir: /etc\r\n");
+    let (_, response) = http_get(&addr, &at("headers?a=1"), &forged).await;
+    let seen: serde_json::Value = serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert!(!response.contains(TOKEN), "{response}");
+    assert_eq!(seen["headers"]["wheel-pane"], pane.as_str());
+    assert!(seen["headers"]["wheel-dir"].as_str().unwrap().ends_with("/a"), "{seen}");
+    std::fs::create_dir_all(dir.join("a/sub")).unwrap();
+    ok(&mut ws, ClientMsg::PaneChangeDir { req: Some(73), pane: pane.clone(), dir: dir.join("a/sub").to_string_lossy().into_owned(), force: false }).await;
+    let (_, response) = http_get(&addr, &at("headers?token=mine&a=2"), &bearer).await;
+    let below: serde_json::Value = serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert!(below["headers"]["wheel-dir"].as_str().unwrap().ends_with("/a/sub"), "{below}");
+    assert_eq!(below["headers"]["wheel-project"], seen["headers"]["wheel-project"]);
+    assert!(below["headers"]["wheel-project"].as_str().unwrap().ends_with("/a"), "{below}");
+    // `token` is the page's own once wheeld's came another way.
+    assert_eq!(below["path"], "/headers?token=mine&a=2");
+
+    // A client token in the URL never reaches the backend or stays in the page's address, whatever
+    // came with it, and lets the request in whatever the cookie says.
+    let cookie = format!("Cookie: wheel_token={TOKEN}\r\n");
+    let escaped = format!("%{:02x}{}", TOKEN.as_bytes()[0], &TOKEN[1..]);
+    for with in ["", &cookie, &bearer, "Cookie: wheel_token=stale\r\n"] {
+        for query in [format!("token={TOKEN}"), format!("token={TOKEN}&token=mine"), format!("token=mine&token={TOKEN}"), format!("%74oken={escaped}")] {
+            for path in ["", "headers"] {
+                let (status, response) = http_get(&addr, &at(&format!("{path}?{query}")), with).await;
+                assert_eq!(status, 303, "{with:?} {path}?{query}: {response}");
+                assert!(response.contains(&format!("location: {}\r\n", at(path))), "{response}");
+                assert!(response.contains(&format!("set-cookie: wheel_token={TOKEN};")), "{response}");
+            }
+        }
+    }
+    // One that is no client token lets nobody in.
+    for with in ["", "Cookie: wheel_token=stale\r\n"] {
+        assert_eq!(http_get(&addr, &at("headers?token=mine"), with).await.0, 401, "{with:?}");
+    }
+    let (_, response) = http_get(&addr, &at("headers?token=mine"), &cookie).await;
+    assert!(response.contains("/headers?token=mine"), "{response}");
+    // What only an artifact's entry allows is refused to a plugin's page.
+    for (to, body) in [("submit", r#"{"a":1}"#), ("run", r#"{"command":"true","cwd":"/tmp"}"#), ("review-flag", r#"{"id":"a","verdict":"good"}"#)] {
+        let (status, response) = http_send("POST", &addr, &at(&format!(".wheel/{to}")), &bearer, body).await;
+        assert!(matches!(status, 400 | 403), "{to}: {response}");
+    }
+    assert_eq!(seen["headers"]["cookie"], "mine=1");
+    assert_eq!((seen["path"].as_str(), seen["keyed"].as_bool()), (Some("/headers?a=1"), Some(true)));
+
+    // `.wheel/` stays wheeld's.
+    assert_eq!(http_get(&addr, &at(".wheel/wheel.css"), &bearer).await.0, 200);
+    assert_eq!(http_get(&addr, &at(".wheel/nothing"), &bearer).await.0, 404);
+
+    // An action still goes to the same backend over JSON-RPC.
+    let act = ClientMsg::PluginAction { req: Some(72), pane: pane.clone(), action: "demo.go".into(), args: serde_json::json!({"n": 1}) };
+    match call(&mut ws, act).await {
+        ServerMsg::PluginAction { result, .. } => assert_eq!(result, serde_json::json!({"went": {"n": 1}})),
+        other => panic!("{other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_page_loads_again_when_its_backend_does_and_says_why_it_cannot() {
+    let (dir, package) = page_plugin("restart", &page_manifest("\n[backend]\ncommand = \"exec python3 backend.py\"\n"));
+    let (mut ws, _daemon, pane, addr) = plugin_space_at(&dir, ("demo", "main")).await;
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let at = |path: &str| format!("/artifacts/{pane}/{path}");
+    let (_, first) = http_get(&addr, &at("web/index.html"), &bearer).await;
+
+    assert_eq!(http_get(&addr, &at("crash"), &bearer).await.0, 502);
+    let (status, body) = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let answer = http_get(&addr, &at("web/index.html"), &bearer).await;
+            if answer.1.contains("exited with status 3") {
+                return answer;
+            }
+        }
+    })
+    .await
+    .expect("the page never said how its backend ended");
+    assert_eq!(status, 502, "{body}");
+    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(10)).await, "no reload when the backend ran again");
+    let (status, second) = http_get(&addr, &at("web/index.html"), &bearer).await;
+    assert_eq!(status, 200);
+    assert_ne!(first.split("\r\n\r\n").nth(1), second.split("\r\n\r\n").nth(1), "the same process answered");
+
+    // A backend that answers `initialize` and never listens is named, with the port.
+    std::fs::write(package.join("backend.py"), PAGE_BACKEND.replace("threading.Thread(target=server.serve_forever, daemon=True).start()", "server.server_close()")).unwrap();
+    assert_eq!(http_get(&addr, &at("crash"), &bearer).await.0, 502);
+    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(10)).await);
+    let (status, body) = http_get(&addr, &at("web/index.html"), &bearer).await;
+    assert_eq!(status, 502);
+    assert!(body.contains("nothing listens on 127.0.0.1:"), "{body}");
+
+    // A pane whose package is gone still answers with the reason.
+    std::fs::remove_dir_all(&package).unwrap();
+    let (status, body) = http_get(&addr, &at("web/index.html"), &bearer).await;
+    assert_eq!(status, 404);
+    assert!(body.contains("no plugin demo"), "{body}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watched_file_reloads_a_plugin_page_and_restarts_nothing() {
+    let (dir, package) = page_plugin("watch", &page_manifest("watch = [\"web/*\"]\n\n[backend]\ncommand = \"exec python3 backend.py\"\n"));
+    let (mut ws, _daemon, pane, addr) = plugin_space_at(&dir, ("demo", "main")).await;
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let page = format!("/artifacts/{pane}/web/index.html");
+    let body = |answer: (u16, String)| answer.1.split("\r\n\r\n").nth(1).unwrap().to_string();
+    let first = body(http_get(&addr, &page, &bearer).await);
+    std::fs::write(package.join("web/style.css"), "p { color: red }").unwrap();
+    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(5)).await, "a watched file changed and nothing reloaded");
+    assert_eq!(body(http_get(&addr, &page, &bearer).await), first, "the backend restarted");
+    std::fs::write(package.join("notes.txt"), "x").unwrap();
+    assert!(!reloads_within(&mut ws, &pane, Duration::from_millis(1500)).await, "a file outside the watch reloaded the page");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `[commands]` run in a process of Wheel's own, which serves no page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_with_commands_and_no_backend_is_served_from_its_folder() {
+    let (dir, _package) = page_plugin("commands", &page_manifest("\n[commands.feeds.now]\nrun = \"date +%s\"\nevery = 60\n"));
+    let (_ws, _daemon, pane, addr) = plugin_space_at(&dir, ("demo", "main")).await;
+    let (status, response) = http_get(&addr, &format!("/artifacts/{pane}/web/index.html"), &format!("Authorization: Bearer {TOKEN}\r\n")).await;
+    assert!(status == 200 && response.contains("from the folder"), "{response}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_with_pages_and_no_backend_is_served_from_its_folder() {
+    let (dir, package) = page_plugin("folder", &page_manifest(""));
+    std::fs::write(package.join(".secret"), "x").unwrap();
+    std::fs::write(dir.join("outside.txt"), "x").unwrap();
+    std::os::unix::fs::symlink(dir.join("outside.txt"), package.join("web/link.txt")).unwrap();
+    let (mut ws, _daemon, pane, addr) = plugin_space_at(&dir, ("demo", "main")).await;
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let at = |path: &str| format!("/artifacts/{pane}/{path}");
+    let (status, response) = http_get(&addr, &at("web/index.html"), &bearer).await;
+    assert_eq!(status, 200, "{response}");
+    assert!(response.contains("from the folder") && response.contains("text/html"), "{response}");
+    assert_eq!(http_get(&addr, &at("web/index.html"), "").await.0, 401);
+    for hidden in [".secret", "web/link.txt", "web/../../../wheel.toml", "nothing.html"] {
+        assert_eq!(http_get(&addr, &at(hidden), &bearer).await.0, 404, "{hidden}");
+    }
+    assert_eq!(http_send("POST", &addr, &at("web/index.html"), &bearer, "x").await.0, 405);
+    std::fs::write(package.join("web/index.html"), "<p>edited</p>").unwrap();
+    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(5)).await, "a saved page did not reload");
+
+    // Built files below the page reload it too.
+    std::fs::create_dir_all(package.join("web/dist")).unwrap();
+    std::fs::write(package.join("web/dist/app.js"), "1").unwrap();
+    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(5)).await, "a rebuilt dist did not reload");
+
+    // A folder without its slash goes to the address its own relative links resolve from.
+    std::fs::create_dir_all(package.join("web/docs")).unwrap();
+    std::fs::write(package.join("web/docs/index.html"), "docs").unwrap();
+    let (status, response) = http_get(&addr, &at("web/docs"), &bearer).await;
+    assert!(status == 308 && response.contains(&format!("location: {}\r\n", at("web/docs/"))), "{response}");
+    assert_eq!(http_get(&addr, &at("web/docs/"), &bearer).await.0, 200);
+
+    // links.js opens a file of the page's folder in a pane beside it.
+    std::fs::write(package.join("web/notes.txt"), "x").unwrap();
+    let (status, response) = http_send("POST", &addr, &at(".wheel/open"), &bearer, r#"{"path":"web/notes.txt"}"#).await;
+    assert_eq!(status, 200, "{response}");
+
+    // The page's own values outlive a restart of wheeld, as a web pane's do.
+    let (status, _) = http_put(&addr, &at(".wheel/state/pick"), &bearer, "1").await;
+    assert_eq!(status, 204);
+    let kept = dir.join("inst/panes").join(&pane);
+    assert!(kept.is_dir());
+    let (_url, again) = start_daemon_logging(Some(dir.join("inst/spaces.json")), dir.join("inst/again.log").to_string_lossy().into_owned()).await;
+    assert!(kept.is_dir(), "the restore deleted the page's values");
+    drop(again);
+
+    // The manifest turns the pane into a script pane: the layout says so and the script is served.
+    std::fs::write(package.join("main.luau"), "-- one").unwrap();
+    std::fs::write(package.join("wheel-plugin.toml"), plugin_manifest("demo")).unwrap();
+    assert_eq!(next_push(&mut ws, &pane).await, "-- one");
+    let (spaces, _) = layout(&mut ws).await;
+    assert!(matches!(find_kind(&spaces[0].root, &pane), Some(PaneKind::Plugin { page: None, .. })));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Live video is a response that never ends: each chunk reaches the client before the backend
+/// sends the next, and the backend's response is closed when the client leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_response_that_never_ends_streams_through_a_plugin_page() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (dir, _package) = page_plugin("endless", &page_manifest("\n[backend]\ncommand = \"exec python3 backend.py\"\n"));
+    let (_ws, _daemon, pane, addr) = plugin_space_at(&dir, ("demo", "main")).await;
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let at = |path: &str| format!("/artifacts/{pane}/{path}");
+    let mut video = tokio::net::TcpStream::connect(&addr).await.unwrap();
+    video.write_all(format!("GET {} HTTP/1.1\r\nHost: {addr}\r\n{bearer}\r\n", at("video")).as_bytes()).await.unwrap();
+    let mut read = Vec::new();
+    for n in 0..20u8 {
+        // Every byte of chunk `n` arrives while the backend waits to be told so.
+        let whole = tokio::time::timeout(Duration::from_secs(20), async {
+            while read.iter().filter(|b| **b == n).count() < 20000 {
+                let mut some = [0; 16384];
+                let count = video.read(&mut some).await.unwrap();
+                assert_ne!(count, 0, "the response ended");
+                read.extend_from_slice(&some[..count]);
+            }
+        });
+        assert!(whole.await.is_ok(), "chunk {n} was held back; {} bytes so far", read.len());
+        read.clear();
+        assert_eq!(http_get(&addr, &at("got"), &bearer).await.0, 200);
+    }
+    drop(video);
+    let (_, response) = http_get(&addr, &at("left"), &bearer).await;
+    assert!(response.ends_with("left True"), "{response}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// wheeld starts neither an external backend nor one it attaches to, so it has no port of theirs:
+/// their pages say so, and nothing of the package is served in their place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backend_wheeld_does_not_start_serves_no_page() {
+    let (dir, _package) = page_plugin("external", &page_manifest("\n[backend]\ncommand = \"exec python3 backend.py\"\n"));
+    std::fs::write(dir.join("a/wheel.toml"), format!("[[external_backend]]\nid = \"demo\"\nconnect = \"unix://{}\"\n", dir.join("none.sock").display())).unwrap();
+    let (_ws, _daemon, pane, addr) = plugin_space_at(&dir, ("demo", "main")).await;
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let (status, response) = http_get(&addr, &format!("/artifacts/{pane}/web/index.html"), &bearer).await;
+    assert_eq!(status, 502, "{response}");
+    assert!(response.contains("[[external_backend]]") && !response.contains("from the folder"), "{response}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -8794,7 +9422,7 @@ async fn a_plugin_pane_embeds_an_artifact_served_as_a_web_panes_page() {
     let (status, body) = http_get(&addr, &format!("/artifacts/{id}/"), &bearer).await;
     assert_eq!(status, 200);
     assert!(body.ends_with("<p>embedded</p>"), "{body}");
-    for asset in ["wheel.css", "lightbox.js", "links.js", "prompt.js", "client.js"] {
+    for asset in ["wheel.css", "lightbox.js", "links.js", "prompt.js", "client.js", "app.js"] {
         let (status, _) = http_get(&addr, &format!("/artifacts/{id}/.wheel/{asset}"), &bearer).await;
         assert_eq!(status, 200, ".wheel/{asset}");
     }

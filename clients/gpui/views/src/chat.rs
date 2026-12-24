@@ -157,6 +157,24 @@ impl Texts<'_> {
     pub fn styled(&mut self, kind: &'static str, text: &str, runs: &[Run], base: u32, language: Option<&str>, highlighted: bool) -> gpui::Div {
         let block = self.next;
         self.next += 1;
+        // Room for each inline formula that typesets; its picture is painted over it.
+        let (size, line, family) = (self.look.size, self.look.size * self.look.line_height as f32, self.look.family);
+        let (formulas, agent) = (&self.diagrams.formulas, &self.agent);
+        let mut fitted = vec![];
+        let formula_roomed = markdown::formula_room(text, runs, |tex| {
+            let drawn = formulas.draw(tex, false, base, size);
+            formulas.show(agent, tex, false, drawn.as_ref().map(|f| (f.width, f.height)).map_err(String::as_str));
+            let formula = drawn.ok()?;
+            // A tall one shrinks to the line.
+            let scale = (line / formula.height).min(1.);
+            let spaces = (formula.width * scale / formulas.space(family, size)).ceil() as usize;
+            fitted.push((formula, scale));
+            Some(spaces.max(1))
+        });
+        let (text, runs) = match &formula_roomed {
+            Some((text, runs, _)) => (text.as_str(), runs.as_slice()),
+            None => (text, runs),
+        };
         let roomed = markdown::swatch_room(text, runs);
         let (text, runs, swatches) = match &roomed {
             Some((text, runs, swatches)) => (text.as_str(), runs.as_slice(), swatches.clone()),
@@ -164,14 +182,12 @@ impl Texts<'_> {
         };
         let selected = self.selection.and_then(|s| s.slice(self.row, block, text.len()));
         let mut highlights = highlight_runs(text, runs, selected, base, self.look);
-        if let Some((_, lit)) = self.hover.as_ref().filter(|(b, _)| *b == block) {
-            for (r, style) in &mut highlights {
-                if r.start >= lit.start && r.end <= lit.end {
-                    style.color = Some(rgb(LINK_HOVER).into());
-                    style.underline = Some(UnderlineStyle { thickness: px(2.), color: None, wavy: false });
-                }
-            }
-        }
+        // Where each formula's mark starts, in order, after any swatch room moved it along.
+        let placed: Vec<usize> = if fitted.is_empty() {
+            vec![]
+        } else {
+            text.char_indices().filter(|&(at, c)| markdown::is_formula_mark(c) && !text[..at].ends_with(markdown::is_formula_mark)).map(|(at, _)| at).collect()
+        };
         let code = code_ranges(runs);
         let styled = StyledText::new(text.to_owned()).with_highlights(highlights).with_font_family_overrides(code.iter().map(|r| (r.clone(), MONO.into())).collect::<Vec<_>>());
         self.last_layout = Some(styled.layout().clone());
@@ -182,6 +198,7 @@ impl Texts<'_> {
         let (drawn, scope) = (self.drawn.clone(), self.drawn.scope());
         let (layout, words) = (styled.layout().clone(), text.to_owned());
         let swatch_at = styled.layout().clone();
+        let formula_at = styled.layout().clone();
         div()
             .relative()
             .when_some((!swatches.is_empty()).then_some(swatches), |d, swatches| {
@@ -223,6 +240,29 @@ impl Texts<'_> {
                 )
             })
             .child(timed(format!("{}-{}-{block}", self.agent, self.row), text, styled))
+            .when(!placed.is_empty(), |d| {
+                let formulas: Vec<_> = placed.into_iter().zip(fitted).collect();
+                d.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, window, _| {
+                            let size = window.text_style().font_size.to_pixels(window.rem_size());
+                            for (at, (formula, scale)) in &formulas {
+                                let Some(p) = formula_at.position_for_index(*at) else { continue };
+                                // The line's baseline: its middle, down by the x height and a little.
+                                let baseline = p.y + formula_at.line_height() / 2. + size * 0.35;
+                                                // One wider than the whole column shrinks to it, and none runs off its right.
+                                let column = formula_at.bounds();
+                                let scale = scale.min(f32::from(column.size.width) / formula.width);
+                                let left = p.x.min(column.right() - px(formula.width * scale)).max(column.left());
+                                crate::maths::paint(formula, scale, left, baseline, window);
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+            })
             .child(canvas(move |_, _, _| drawn.push(&scope, entry), |_, _, _, _| ()).absolute().size_0())
     }
     /// The source of a block drawn as a picture: it takes a block's place in the row, so a
@@ -482,7 +522,7 @@ fn spacing_of(block: &Block, look: ChatType) -> Spacing {
         Block::Heading { .. } => Spacing { top: m.paragraph_spacing as f32 * 1.5 + lead, bottom: m.paragraph_spacing as f32 * 0.5, text: true },
         Block::Code { .. } => Spacing { top: m.code_block_spacing as f32, bottom: 0., text: false },
         Block::Table { .. } => Spacing { top: 1.6 * m.size as f32, bottom: 1.6 * m.size as f32, text: false },
-        Block::Rule | Block::Image { .. } => Spacing { top: body, bottom: 0., text: false },
+        Block::Rule | Block::Image { .. } | Block::Math { .. } => Spacing { top: body, bottom: 0., text: false },
     }
 }
 
@@ -513,7 +553,9 @@ pub fn blocks_el(blocks: &[Block], texts: &mut Texts, highlights: &Highlights, c
 
 /// One block of a reply, drawn as WheelUI's `ChatRich` does.
 pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &mut App) -> gpui::Div {
+    texts.diagrams.formulas.ready(texts.look.family, cx);
     match block {
+        Block::Math { tex } => math_el(tex, texts),
         Block::Paragraph(t) => div().text_color(rgb(texts.body)).child(texts.inline("reply", t, texts.body)),
         Block::Heading { level, text: t } => {
             let scale = match level {
@@ -612,6 +654,19 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
 }
 
 /// Why a fence drew as its source, under the source in the block.
+fn math_el(tex: &str, texts: &mut Texts) -> gpui::Div {
+    let source = format!("$${tex}$$");
+    let drawn = texts.diagrams.formulas.draw(tex, true, texts.body, texts.look.size * 1.15);
+    texts.diagrams.formulas.show(&texts.agent, tex, true, drawn.as_ref().map(|f| (f.width, f.height)).map_err(String::as_str));
+    match drawn {
+        Ok(f) => {
+            let picture = div().py_1().flex().justify_center().child(gpui::img(gpui::ImageSource::Render(f.image.clone())).w(px(f.width)).h(px(f.height)).max_w_full().object_fit(gpui::ObjectFit::Contain));
+            texts.hidden(&source, picture)
+        }
+        Err(error) => div().child(texts.styled("code", &source, &[], texts.body, None, false)).child(code_error(format!("This formula could not be typeset: {error}"))),
+    }
+}
+
 fn code_error(reason: String) -> gpui::Div {
     div().px(px(12.)).pb(px(8.)).text_size(px(meta_size())).text_color(rgb(racks::STOPPED)).child(reason)
 }

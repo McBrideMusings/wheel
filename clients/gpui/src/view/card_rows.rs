@@ -138,7 +138,7 @@ impl Client {
         // A replayed pane body keeps the slots it drew last; a body that drew again replaced its own.
         let slots: Vec<CardSlot> = self.card_slots.borrow().clone();
         self.card_slots.clear(super::scoped::SHELL);
-        let over: Vec<Rect> = self.tray_holes().into_iter().chain(self.edge_bar()).chain(self.toast_frames.borrow().iter().copied()).collect();
+        let over: Vec<Rect> = self.tray_holes().into_iter().chain(self.edge_bar()).chain(self.toast_frames.borrow().iter().copied()).chain(self.picker_card.as_ref().map(|c| c.2)).collect();
         let at = |r: Rect| [f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h)];
         let mut seen = HashSet::new();
         for slot in &slots {
@@ -151,7 +151,8 @@ impl Client {
                 if let Some(pane) = self.agent_pane_id(&slot.agent) {
                     self.card_holders.insert(slot.id.clone(), pane);
                 }
-                self.native.open_artifact(&slot.id, &slot.name, slot.scope.name(), space.as_deref(), &cwd, &self.endpoint.daemon());
+                let page = crate::layout::ServedPage { name: slot.name.clone(), scope: slot.scope.name().to_string(), path: String::new() };
+                self.native.open_artifact(&slot.id, &page, space.as_deref(), &cwd, &self.endpoint.daemon());
                 self.log_local(format!("card view opened: {} for artifact {} ({})", slot.id, slot.name, slot.scope.name()));
             }
             let b = rect_of(slot.bounds);
@@ -164,10 +165,15 @@ impl Client {
             if b.y + b.h > c.y + c.h {
                 holes.push(at(Rect { x: b.x, y: c.y + c.h, w: b.w, h: b.y + b.h - (c.y + c.h) }));
             }
+            // A page in the pane the folder picker is over dims and takes no clicks, as the pane does.
+            let covered = self.picker_card.as_ref().is_some_and(|(_, pane, _)| b.x >= pane.x && b.x < pane.x + pane.w && b.y < pane.y + pane.h && b.y + b.h > pane.y);
+            if covered {
+                self.native.cover_also(&slot.id);
+            }
             let placement = (at(b), hidden, holes);
             if self.card_views.get(&slot.id) != Some(&placement) {
                 self.native.hole_radii(&slot.id, &self.tray_hole_radii(&placement.2));
-                self.native.place(&slot.id, placement.0, placement.1, &placement.2, 1.);
+                self.native.place(&slot.id, placement.0, placement.1, &placement.2, if covered { 0.35 } else { 1. });
                 self.card_views.insert(slot.id.clone(), placement);
             }
         }

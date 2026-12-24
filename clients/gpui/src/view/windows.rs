@@ -425,6 +425,7 @@ impl Client {
         for placement in self.card_views.values_mut() {
             placement.1 = true;
         }
+        self.files.hid();
         self.routed.clear();
         self.footer_overlay = false;
         let _ = self.out.send(crate::daemon::frame(&ClientMsg::View { req: None, window: self.window_id.clone(), session: None, space: None, pane: None }));
