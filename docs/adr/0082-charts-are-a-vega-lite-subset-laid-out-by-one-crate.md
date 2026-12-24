@@ -1,4 +1,4 @@
-# ADR-0081: Charts are a subset of Vega-Lite laid out by one crate
+# ADR-0082: Charts are a subset of Vega-Lite laid out by one crate
 
 A ```` ```chart ```` block, and the page `Chart` component, hold a Vega-Lite object. `wheel-charts` (`charts/`) reads the subset it draws and returns positioned shapes: rectangles, lines, polygons, circles, text, a legend and one labelled area per drawn value. The Mac paints them with GPUI and the iPhone with SwiftUI's `Canvas`. A block that uses anything outside the subset shows its source and names that part; the subset grows.
 

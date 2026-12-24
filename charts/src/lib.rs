@@ -1,5 +1,5 @@
 //! A reply's ```` ```chart ```` block and the page `Chart` component: a subset of Vega-Lite read
-//! here and laid out into positioned shapes that each app paints natively (ADR-0081). No platform,
+//! here and laid out into positioned shapes that each app paints natively (ADR-0082). No platform,
 //! no fonts, no theme: text widths are estimated and colours are roles.
 
 mod layout;
