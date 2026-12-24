@@ -1202,7 +1202,6 @@ impl Client {
         }
         let old_root = self.space().map(|s| s.root.clone());
         self.spaces = layout.spaces;
-        crate::windows::with(|r| r.keep_placed(self.server(), &self.spaces));
         self.awaiting_layout = false;
         self.sync_card_agents();
         self.sessions = layout.sessions;
@@ -1289,21 +1288,11 @@ impl Client {
     }
     /// The spaces of the session shown, in the session's order; every space when wheeld lists
     /// no sessions.
-    /// A background space (`Space::background`) the app has not placed is left out.
     pub fn session_spaces(&self) -> Vec<&Space> {
-        let server = self.server();
-        crate::windows::with(|r| self.all_session_spaces().into_iter().filter(|s| !r.unplaced(server, s)).collect())
-    }
-    /// The spaces of the session shown, the unplaced background ones included.
-    fn all_session_spaces(&self) -> Vec<&Space> {
         match self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()) {
             Some(session) => session.spaces.iter().filter_map(|id| self.spaces.iter().find(|s| &s.id == id)).collect(),
             None => self.spaces.iter().collect(),
         }
-    }
-    /// Make `space` one of this window's tabs from now on (`windows::Registry::place`).
-    pub fn place_space(&self, space: &str) {
-        crate::windows::with(|r| r.place(self.server(), space));
     }
     /// Whether the body draws something of its own in place of the shown space's grid: a plugin view.
     pub fn grid_off(&self) -> bool {
@@ -1345,10 +1334,6 @@ impl Client {
     /// Show `space` of the session shown.
     pub fn select_space(&mut self, space: &str) {
         self.cancel_switch();
-        // A background space asked for (the menu bar, `space_focused`, the palette) becomes a tab.
-        if !self.is_little() && self.all_session_spaces().iter().any(|s| s.id == space && s.background) {
-            self.place_space(space);
-        }
         if !self.is_little() && self.space_id.as_deref() != Some(space) && self.session_spaces().iter().any(|s| s.id == space) {
             self.space_id = Some(space.to_owned());
             self.overrides.clear();

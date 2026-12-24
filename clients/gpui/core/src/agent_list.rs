@@ -149,7 +149,6 @@ mod tests {
             status: None,
             popped: vec![],
             frames: Default::default(),
-            background: false,
             muted: false,
         };
         let rows = rows([&space]);
@@ -160,7 +159,7 @@ mod tests {
     }
 
     fn one(id: &str, pane: Leaf) -> Space {
-        Space { id: id.into(), name: id.into(), root: Tree::Pane(pane), backgrounded: vec![], dirs: Default::default(), status: None, popped: vec![], frames: Default::default(), background: false, muted: false }
+        Space { id: id.into(), name: id.into(), root: Tree::Pane(pane), backgrounded: vec![], dirs: Default::default(), status: None, popped: vec![], frames: Default::default(), muted: false }
     }
 
     #[test]

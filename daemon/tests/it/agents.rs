@@ -230,7 +230,6 @@ async fn space(url: &str, cwd: &str) -> (String, String) {
             cwd: Some(cwd.into()),
             name: None,
             focus: true,
-            background: false,
             pane: None,
             session: None,
         },

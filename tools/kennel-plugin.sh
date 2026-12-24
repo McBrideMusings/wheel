@@ -6,7 +6,7 @@
 # or keyboard. Everything it starts is killed by pid at the end. Needs `kennel`, `jq` and `git` on PATH and a config to
 # copy. `vault add` moves the skill it adds to the Trash as kennel does; the check deletes that copy from ~/.Trash.
 #
-#   tools/kennel-plugin.sh            # uses target/debug/wheeld, wheel and wheel-commands
+#   tools/kennel-plugin.sh            # uses target/debug/wheeld, wheel and wheel-commands (run by the plugin's python3 backend)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WHEELD=${WHEELD:-$ROOT/target/debug/wheeld}
@@ -43,7 +43,7 @@ for p in vproj vproj2; do git -C "$T/$p" init -q . && git -C "$T/$p" -c user.nam
 git -C "$T/vproj" add CLAUDE.md && git -C "$T/vproj" -c user.name=k -c user.email=k@k commit -q -m "add guidance"
 printf '# guidance two\n' > "$T/vproj/CLAUDE.md"
 ln -s "$ROOT/plugins/kennel" "$T/proj/.wheel/plugins/kennel"
-PROFILE=$(kennel route list | awk '/^Profiles/ {p = 1; next} p {print $1; exit}')
+PROFILE=$(kennel profile | awk '{print $1; exit}')
 
 "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
@@ -62,23 +62,23 @@ PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w pane kind "$PANE" plugin --plugin kennel --plugin-pane kennel > /dev/null
 echo "space $SPACE pane $PANE profile $PROFILE"
 
-# The last value a feed sends within its first updates (the first may be null, before the first run ends).
-feed() { w plugin feed "$PANE" "$1" --params "$2" --count "${3:-2}" 2> /dev/null | tail -1; }
+# The first value a subscribe sends.
+feed() { w plugin feed "$PANE" "$1" --params "$2" --count 1 2> /dev/null | tail -1; }
 D="{\"dir\":\"$T/routed\"}"
 
-check "the [commands] table gives the package wheel-commands" "$(w plugin ls --json --space "$SPACE" | python3 -c '
+check "the package runs its page backend" "$(w plugin ls --json --space "$SPACE" | python3 -c '
 import json, sys
 p = next(p for p in json.load(sys.stdin) if p["id"] == "kennel")
-print("ok" if (p.get("backend") or {}).get("command") == "wheel-commands" else p)')"
+print("ok" if (p.get("backend") or {}).get("command") == "exec python3 backend.py" else p)')"
 
 feed kennel.routes "$D" > "$T/routes0.json"
-check "routes: kennel route list's lines, no route yet" "$(python3 -c '
+check "routes: the assignments, none yet, then the profiles" "$(python3 -c '
 import json, sys
 v = json.load(open(sys.argv[1]))["value"]["value"]
-print("ok" if v[0].startswith("Routes (") and "  (none)" in v else v)' "$T/routes0.json")"
+print("ok" if v[0].startswith("Routes (") and "  (none)" in v and "Profiles:" in v else v)' "$T/routes0.json")"
 
 feed kennel.which "$D" > "$T/which.json"
-check "which: kennel which in the pane's dir" "$(python3 -c '
+check "which: kennel route in the pane's dir" "$(python3 -c '
 import json, sys
 v = json.load(open(sys.argv[1]))["value"]["value"]
 print("ok" if v[0] == "profile\t(no route)" else v)' "$T/which.json")"
@@ -96,7 +96,7 @@ f = json.load(open(sys.argv[1]))["value"]
 print("ok" if f["error"] is None and any(l.startswith("Config") for l in f["value"]) else f)' "$T/doctor.json")"
 
 w plugin action "$PANE" kennel.route_add --args "{\"path\":\"$T/routed\",\"profile\":\"$PROFILE\",\"permanent\":true,\"dir\":\"$T/routed\"}" > "$T/add.json"
-check "route_add: exit 0 and the route in kennel route list" "$(python3 -c '
+check "route_add: exit 0 and the route in the routes file" "$(python3 -c '
 import json, sys
 r = json.load(open(sys.argv[1]))
 print("ok" if r["code"] == 0 and sys.argv[2] in open(sys.argv[3]).read() else r)' "$T/add.json" "$T/routed" "$T/kennel/routes")"
@@ -119,11 +119,18 @@ import json, sys
 r = json.load(open(sys.argv[1]))
 print("ok" if r["code"] == 0 and sys.argv[2] not in open(sys.argv[3]).read() else r)' "$T/rm.json" "$T/routed" "$T/kennel/routes")"
 
-w plugin action "$PANE" kennel.route_prune --args '{}' > "$T/prune.json"
-check "route_prune: exit 0, nothing expired" "$(python3 -c '
+w plugin action "$PANE" kennel.route_add --args "{\"path\":\"$T/routed\",\"profile\":\"$PROFILE\",\"permanent\":false}" > "$T/day.json"
+feed kennel.routes "$D" > "$T/routes1.json"
+check "route_add not permanent: the route ends, and routes lists it with its end" "$(python3 -c '
+import json, sys
+v = json.load(open(sys.argv[1]))["value"]["value"]
+print("ok" if any(sys.argv[2] + " " in l and "[until " in l for l in v) else v)' "$T/routes1.json" "$T/routed")"
+
+w plugin action "$PANE" kennel.route_rm --args '{"path":""}' > "$T/rm-empty.json"
+check "route_rm with no path: exit 2, nothing cleared" "$(python3 -c '
 import json, sys
 r = json.load(open(sys.argv[1]))
-print("ok" if r["code"] == 0 and r["stdout"].strip() == "nothing expired" else r)' "$T/prune.json")"
+print("ok" if r["code"] == 2 and sys.argv[2] in open(sys.argv[3]).read() else r)' "$T/rm-empty.json" "$T/routed" "$T/kennel/routes")"
 
 # ───── the vault's write actions and file history, each behind gate.sh ─────
 

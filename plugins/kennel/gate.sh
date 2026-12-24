@@ -2,7 +2,8 @@
 # The gate kennel's write actions and file history pass first: an action takes only an item or path kennel lists now,
 # the way the pane's feeds list it, in a scope a pane can show: global, or the folder of one of this wheeld's spaces.
 # It asks kennel and `wheel` again rather than trusting the caller, prints why it refused on stderr and exits 2. The
-# manifest runs it only after refusing a `dir` arg, so it always runs from the package folder.
+# manifest runs it, as `sh ../gate.sh`, only after refusing a `dir` arg, so it always runs in commands/, the folder of
+# the manifest that holds the table.
 #
 #   sh gate.sh item <item>                          a vault item `kennel vault ls` lists (skills/x, snippets/y.md)
 #   sh gate.sh skill <item>                         a vault skill, the only kind `vault install` and `vault copy` take

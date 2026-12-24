@@ -992,11 +992,8 @@ enum SpaceCommand {
         name: Option<String>,
         /// Ask every client to show the new space. Without it the Mac app adds the space to the
         /// focused window as a tab and leaves the one shown as it is.
-        #[arg(long, conflicts_with = "background")]
-        focus: bool,
-        /// Run the new space with no window. The Mac app keeps it in the background.
         #[arg(long)]
-        background: bool,
+        focus: bool,
         /// The pane making the space; the space joins that pane's session. Defaults to
         /// `$WHEEL_PANE`.
         #[arg(long, env = "WHEEL_PANE")]
@@ -1027,7 +1024,7 @@ enum SpaceCommand {
     Focus { id: String },
     /// Name a space; the name is saved and every client shows it. A space is named by id or name.
     Rename { space: String, name: String },
-    /// Put a space in a Mac window, or `background` to run it with no window. Needs the Mac app.
+    /// Put a space in a Mac window. Needs the Mac app.
     Move { space: String, to: String },
     /// List every process the space's panes started: pid, pane, agent, CPU, memory, age and command.
     Ps {
@@ -1048,7 +1045,7 @@ enum SpaceCommand {
 
 #[derive(Subcommand)]
 enum WindowCommands {
-    /// List the Mac app's windows and the spaces in each, the background spaces, then each little
+    /// List the Mac app's windows and the spaces in each, the spaces of sessions no window shows, then each little
     /// window with its space and the main window it belongs to.
     Ls {
         /// Print the windows as JSON.
@@ -1065,7 +1062,7 @@ enum WindowCommands {
     },
     /// Name a window, by id or name; an empty name clears it.
     Rename { window: String, name: String },
-    /// Ask in a sheet on a window that holds spaces whether to background them or stop them; an empty window closes.
+    /// Close a window; its session keeps running.
     Close { window: String },
 }
 
@@ -6579,7 +6576,6 @@ async fn space_new(
     dir: Option<PathBuf>,
     name: Option<String>,
     focus: bool,
-    background: bool,
     pane: Option<String>,
     session: Option<String>,
 ) -> Result<(), Fail> {
@@ -6589,7 +6585,6 @@ async fn space_new(
         cwd,
         name,
         focus,
-        background,
         pane,
         session,
     })
@@ -6696,10 +6691,9 @@ async fn space(conn: &mut Conn, command: SpaceCommand) -> Result<(), Fail> {
             dir,
             name,
             focus,
-            background,
             pane,
             session,
-        } => space_new(conn, dir, name, focus, background, pane, session).await,
+        } => space_new(conn, dir, name, focus, pane, session).await,
         SpaceCommand::Recent { json } => dir_recent(conn, json).await,
         SpaceCommand::Browse { path, json } => space_browse(conn, path, json).await,
         SpaceCommand::Close { id } => {

@@ -253,7 +253,7 @@ async fn a_space_reaches_a_client_with_its_buttons_already_known() {
     let other = dir.0.join("other");
     std::fs::create_dir_all(&other).unwrap();
     std::fs::write(other.join("wheel.toml"), "[[title.button]]\nid = 'deploy'\nicon = 'bolt'\ncommand = 'true'\n").unwrap();
-    let create = serde_json::json!({"op": "space_create", "req": 8, "cwd": other, "background": true});
+    let create = serde_json::json!({"op": "space_create", "req": 8, "cwd": other});
     ws.send(Message::Text(create.to_string().into())).await.unwrap();
     let frames = frames_until(&mut ws, Duration::from_secs(10), |v| {
         v["ev"] == "spaces" && v["spaces"].as_array().unwrap().iter().any(|s| s["id"] != "s1")

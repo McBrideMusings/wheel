@@ -1,0 +1,89 @@
+/* The kennel pane: dark, as every Wheel pane, on wheel.css's tokens. */
+:root { color-scheme: dark; --hit: 28px; }
+html.app body { font-size: var(--body); }
+@media (pointer: coarse) { :root { --hit: 44px; } }
+
+.w-bar { flex: none; }
+/* Every view's chip is on screen: they wrap, and a phone-wide pane sets them four to a row. */
+.chips { flex-wrap: wrap; border-bottom: 0; padding-bottom: 2px; gap: 6px; }
+.controls { flex-wrap: wrap; }
+.controls:empty { display: none; }
+.controls .grow { flex: 1 1 180px; min-width: 0; }
+.controls .text { min-width: 0; flex: 0 1 auto; }
+
+html.app button { min-height: var(--hit); white-space: nowrap; }
+.chip { flex: none; border: 0; box-shadow: none; border-radius: 999px; padding: 0 9px; background: var(--fill); color: var(--secondary); }
+.chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--hit); padding: 0; }
+.icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.bare { border: 0; background: none; box-shadow: none; }
+.destructive { color: var(--red); }
+
+input[type="text"], select { height: var(--hit); border-radius: 7px; }
+input[type="text"] { width: 100%; font-family: var(--mono); }
+select { -webkit-appearance: none; appearance: none; padding-right: 26px;
+  background: var(--group) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14' fill='none' stroke='%23999' stroke-width='1.4'%3E%3Cpath d='M2 5l3-3 3 3M2 9l3 3 3-3'/%3E%3C/svg%3E") no-repeat right 9px center; }
+.check { display: inline-flex; align-items: center; gap: 6px; min-height: var(--hit); -webkit-user-select: none; user-select: none; }
+/* A switch: wheel.css has no control for on or off. The whole label takes the tap. */
+.check input { -webkit-appearance: none; appearance: none; flex: none; position: relative; width: 34px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--separator-strong); transition: background .15s; }
+.check input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .4); transition: transform .15s; }
+.check input:checked { background: var(--accent); }
+.check input:checked::after { transform: translateX(14px); }
+@media (pointer: coarse), (max-width: 499px) {
+  .check input { width: 51px; height: 31px; }
+  .check input::after { width: 27px; height: 27px; }
+  .check input:checked::after { transform: translateX(20px); }
+}
+
+#notes:empty { display: none; }
+/* A clamped box takes no padding: the line after the last kept one would show through it. */
+#notes p { margin: 4px 12px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
+#notes .error { color: var(--red); }
+#notes .here { -webkit-line-clamp: 2; }
+#out { flex: none; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); border-top: .5px solid var(--separator); }
+#out p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+/* The table: one grid template for the head and each row, set by the script. */
+.table { min-width: 100%; }
+.tr { display: grid; grid-template-columns: var(--cols); align-items: center; min-height: var(--row); border-bottom: .5px solid var(--separator); }
+.head { position: sticky; top: 0; z-index: 1; background: var(--bg); }
+.th { position: relative; min-width: 0; }
+.th > button { display: block; white-space: nowrap; }
+.th > button { width: 100%; text-align: left; border: 0; background: none; box-shadow: none; border-radius: 0; color: var(--secondary); font-size: var(--callout); padding: 0 8px; overflow: hidden; text-overflow: ellipsis; }
+.th.over { background: var(--fill); }
+.grip { position: absolute; top: 0; bottom: 0; right: -3px; width: 7px; cursor: col-resize; touch-action: none; z-index: 1; }
+.section { display: flex; align-items: center; min-height: var(--row); padding: 0 8px; font-weight: 600; border-bottom: .5px solid var(--separator); }
+.row:nth-of-type(even) { background: rgba(255, 255, 255, .03); }
+.row.tap { cursor: pointer; }
+.row.tap:active, .row.tap:focus-visible { background: var(--fill); }
+.td { min-width: 0; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.td.mono { font-size: var(--caption); }
+.tone-ok { color: var(--green); } .tone-warn { color: var(--orange); } .tone-bad { color: var(--red); } .tone-muted { color: var(--secondary); }
+.more { visibility: visible; justify-self: end; color: var(--secondary); }
+.more svg { width: 20px; height: 20px; stroke-width: 2.4; }
+.empty { padding: 32px 12px; text-align: center; color: var(--secondary); }
+pre.file { margin: 0; padding: 8px 12px; background: none; border-radius: 0; font-size: var(--callout); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+
+/* A phone-wide pane: the head is a row of sort buttons, and a row stacks its cells beside its menu button. */
+@media (max-width: 499px) {
+  :root { --hit: 44px; }
+  .chips { display: grid; grid-template-columns: repeat(4, auto); }
+  .chip { padding: 0 2px; font-size: var(--callout); }
+  .head { display: flex; overflow-x: auto; }
+  .head .th { flex: 1 0 auto; }
+  .head .grip, .head .th.blank { display: none; }
+  .row { grid-template-columns: minmax(0, 1fr) auto; padding: 4px 0; row-gap: 0; }
+  .row .td { grid-column: 1; line-height: 1.35; }
+  .row .td:empty { display: none; }
+  .row .more { grid-column: 2; grid-row: 1 / span 3; }
+  .controls .grow { flex-basis: 100%; }
+}
+
+/* A row's menu: a panel at the pointer in a wide pane, the sheet in a narrow one. */
+.menu { position: fixed; z-index: 10; min-width: 200px; max-width: min(360px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow-y: auto; padding: 5px;
+  border-radius: 9px; background: var(--group); border: .5px solid var(--separator-strong); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+.menu button, #sheet-body button { display: block; width: 100%; text-align: left; border: 0; background: none; box-shadow: none; white-space: normal; }
+.menu button { padding: 2px 9px; border-radius: 5px; min-height: 24px; }
+.menu button:hover, .menu button:focus-visible { background: var(--accent); color: var(--on-accent); outline: none; }
+#sheet-body button { border-bottom: .5px solid var(--separator); border-radius: 0; padding: 8px 4px; }
+#sheet-body p { margin: 0 0 8px; overflow-wrap: anywhere; }

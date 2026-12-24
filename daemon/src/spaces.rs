@@ -1332,12 +1332,11 @@ impl AppState {
         }
     }
 
-    /// Make a space for `cwd`, with one empty pane. With `background` it runs with no window.
+    /// Make a space for `cwd`, with one empty pane.
     pub fn space_create(
         &self,
         cwd: Option<String>,
         name: Option<String>,
-        background: bool,
         from_pane: Option<&str>,
         session: Option<&str>,
     ) -> Result<SpaceInfo, String> {
@@ -1371,7 +1370,6 @@ impl AppState {
                 kind: PaneKind::empty(),
             },
             status: None,
-            background,
             popped: Vec::new(),
             frames: Default::default(),
             backgrounded: Vec::new(),
@@ -1381,7 +1379,7 @@ impl AppState {
         let joined = self.session_to_join(&mut spaces, from_pane, session)?;
         spaces.sessions[joined].spaces.push(id.clone());
         spaces.spaces.push(space.clone());
-        tracing::info!(space = %id, %name, %cwd, background, "space created");
+        tracing::info!(space = %id, %name, %cwd, "space created");
         if asked.is_some() {
             self.record_recent(&cwd);
         }
@@ -1452,7 +1450,7 @@ impl AppState {
         } else {
             crate::dirs::expand_home("~")
         };
-        if let Err(e) = self.space_create(Some(cwd), None, false, None, Some(&id)) {
+        if let Err(e) = self.space_create(Some(cwd), None, None, Some(&id)) {
             let _ = self.session_close(&id);
             return Err(e);
         }
@@ -2043,7 +2041,6 @@ impl AppState {
                         renamed,
                         root: leaf,
                         status: None,
-                        background: false,
                         popped: Vec::new(),
                         frames: Default::default(),
                         backgrounded: Vec::new(),

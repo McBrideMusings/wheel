@@ -111,9 +111,6 @@ pub struct Space {
     pub backgrounded: Vec<Tree>,
     /// Where wheeld says each pane's card sits, by pane id, in grid coordinates (`SpaceInfo::frames`).
     pub frames: HashMap<String, Rect>,
-    /// Made with `wheel space new --background` (`SpaceInfo::background`): no window shows it as
-    /// a tab until the app places it (`windows::Registry::place`).
-    pub background: bool,
     /// The space sends no pushes.
     pub muted: bool,
 }
@@ -338,7 +335,7 @@ pub struct Layout {
 impl Layout {
     fn new(spaces: &[SpaceInfo], sessions: &[SessionInfo]) -> Self {
         let mut layout = Self {
-            spaces: spaces.iter().map(|s| Space { id: s.id.clone(), name: s.name.clone(), dirs: pane_dirs(s), root: Tree::from(&s.root), status: s.status.clone(), popped: s.popped.iter().map(Tree::from).collect(), backgrounded: s.backgrounded.iter().map(Tree::from).collect(), frames: s.frames.iter().map(|(p, f)| (p.clone(), Rect { x: f.x as f32, y: f.y as f32, w: f.w as f32, h: f.h as f32 })).collect(), background: s.background, muted: s.muted }).collect(),
+            spaces: spaces.iter().map(|s| Space { id: s.id.clone(), name: s.name.clone(), dirs: pane_dirs(s), root: Tree::from(&s.root), status: s.status.clone(), popped: s.popped.iter().map(Tree::from).collect(), backgrounded: s.backgrounded.iter().map(Tree::from).collect(), frames: s.frames.iter().map(|(p, f)| (p.clone(), Rect { x: f.x as f32, y: f.y as f32, w: f.w as f32, h: f.h as f32 })).collect(), muted: s.muted }).collect(),
             sessions: sessions.iter().map(|s| Session { id: s.id.clone(), name: s.name.clone(), spaces: s.spaces.clone() }).collect(),
         };
         for space in &mut layout.spaces {
@@ -507,7 +504,7 @@ mod tests {
     fn a_stopped_server_leaves_no_status() {
         let leaf = |status| Tree::Pane(Leaf { id: "p1".into(), kind: "agent".into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, status, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None });
         let working = Some(PaneStatus::Working { progress: None, note: None, phase: Default::default() });
-        let mut spaces = vec![Space { id: "s1".into(), name: "s".into(), dirs: Default::default(), root: leaf(working.clone()), status: working.clone(), popped: vec![leaf(working)], backgrounded: vec![], frames: Default::default(), background: false, muted: false }];
+        let mut spaces = vec![Space { id: "s1".into(), name: "s".into(), dirs: Default::default(), root: leaf(working.clone()), status: working.clone(), popped: vec![leaf(working)], backgrounded: vec![], frames: Default::default(), muted: false }];
         clear_statuses(&mut spaces);
         assert!(spaces[0].status.is_none() && spaces[0].all().all(|l| l.status.is_none()));
     }

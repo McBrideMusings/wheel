@@ -17,9 +17,6 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
     public var status: PaneStatus?
     /// Each pane's status, by pane id; a pane that runs no agent has none.
     public var paneStatuses: [String: PaneStatus]
-    /// Made to run with no window (`wheel space new --background`): a window never shows it until
-    /// the person brings it forward.
-    public let background: Bool
     /// Panes popped out of the grid: each tree is a floating window over it. wheeld also lists where
     /// those windows sit (`frames`); this package does not read it, since the phone has no floating windows.
     public var popped: [Node]
@@ -37,7 +34,7 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
     public var mirrors: [String: MirrorShown] = [:]
 
     public init(id: String, name: String, root: Node, focus: String,
-                status: PaneStatus? = nil, paneStatuses: [String: PaneStatus] = [:], background: Bool = false,
+                status: PaneStatus? = nil, paneStatuses: [String: PaneStatus] = [:],
                 popped: [Node] = [], backgrounded: [Node] = [], paneNames: [String: String] = [:],
                 quietPanes: Set<String> = [], paneDirs: [String: String] = [:]) {
         self.id = id
@@ -46,7 +43,6 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
         self.focus = focus
         self.status = status
         self.paneStatuses = paneStatuses
-        self.background = background
         self.popped = popped
         self.backgrounded = backgrounded
         self.paneNames = paneNames
@@ -60,7 +56,7 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
     /// The space's folder as the person sees it: the first pane's directory, empty when it has none.
     public var dir: String { root.readingOrder.first.map { dir(of: $0.id) } ?? "" }
 
-    private enum K: String, CodingKey { case id, name, root, status, background, popped, backgrounded }
+    private enum K: String, CodingKey { case id, name, root, status, popped, backgrounded }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -80,7 +76,6 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
         paneNames = fields.names
         quietPanes = fields.quiet
         paneDirs = fields.dirs
-        background = try c.decodeIfPresent(Bool.self, forKey: .background) ?? false
     }
 }
 
