@@ -129,7 +129,7 @@ impl Client {
             ServerMsg::Toast { id, level, text, pane, buttons } => {
                 let toast = format!("notify:{id}");
                 self.toast_runs.values_mut().filter(|run| run.toast == toast).for_each(|run| run.replaced = true);
-                self.post(Toast { buttons: buttons.clone(), ..Toast::posted(format!("notify:{id}"), Level::of(level), text.clone(), pane.clone()) });
+                self.post(Toast { buttons: buttons.clone(), ..Toast::posted(toast, Level::of(level), text.clone(), pane.clone()) });
             }
             ServerMsg::ToastClear { id } => self.remove_toast(&format!("notify:{id}")),
             ServerMsg::AgentNotice { agent, notice } => match notice {

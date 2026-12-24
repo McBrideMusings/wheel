@@ -126,12 +126,9 @@ impl Toast {
     pub fn posted(id: String, level: Level, text: String, pane: Option<String>) -> Self {
         Toast { pane, ..Toast::notice(&id, level, text, Dismiss::Posted, true) }
     }
-    /// A posted notice about `pane` that offers to show or close it: wheeld's own refusals.
-    fn pane_buttons() -> Vec<ToastButton> {
-        vec![ToastButton::Focus, ToastButton::Close]
-    }
+    /// Offer to show or close its pane, as wheeld's refusals and agents' notices do.
     pub fn about_pane(mut self) -> Self {
-        self.buttons = Self::pane_buttons();
+        self.buttons = vec![ToastButton::Focus, ToastButton::Close];
         self
     }
     /// A notice about nothing in particular: no pane, no buttons, no countdown.

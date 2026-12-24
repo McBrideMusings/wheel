@@ -127,6 +127,29 @@ impl PageRun {
 }
 
 impl AppState {
+    /// `/bin/sh -c command` in `cwd`, writing to a new log under `runs`, in its own process group.
+    /// It reaches this daemon through `wheel`, as an agent does.
+    fn logged_shell(&self, runs: &Path, command: &str, cwd: &Path) -> Result<(tokio::process::Command, PathBuf), String> {
+        std::fs::create_dir_all(runs).map_err(|e| format!("make {}: {e}", runs.display()))?;
+        let log = runs.join(format!("{}.log", unix_ms()));
+        let out = std::fs::File::create(&log).map_err(|e| format!("make {}: {e}", log.display()))?;
+        let err = out.try_clone().map_err(|e| e.to_string())?;
+        let mut shell = tokio::process::Command::new("/bin/sh");
+        shell
+            .arg("-c")
+            .arg(command)
+            .current_dir(cwd)
+            // Where `wheel` reaches this daemon, and Wheel's bin first on PATH, as for an agent.
+            .envs(crate::shell::command_env(self.control.lock().unwrap().as_ref(), &self.instance_dir, &self.path()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(out))
+            .stderr(Stdio::from(err))
+            // Its own group and not killed with this request: a worker outlives the click.
+            .process_group(0)
+            .kill_on_drop(false);
+        Ok((shell, log))
+    }
+
     /// Run `req` for web pane `pane`. Answers once the command has started: with
     /// its exit status and output when it ended within [`QUICK`], otherwise with its pid. An error
     /// when the pane shows no artifact, the request is unusable or the pane shows no artifact.
@@ -143,34 +166,13 @@ impl AppState {
         let data = self.pane_data_dir(pane)?;
         let (command, cwd) = (req.command.clone(), req.cwd.clone());
 
-        let log = data.join(RUNS);
-        std::fs::create_dir_all(&log).map_err(|e| format!("make {}: {e}", log.display()))?;
-        let log = log.join(format!("{}.log", unix_ms()));
-        let out =
-            std::fs::File::create(&log).map_err(|e| format!("make {}: {e}", log.display()))?;
-        let err = out.try_clone().map_err(|e| e.to_string())?;
-        let mut shell = tokio::process::Command::new("/bin/sh");
+        let (mut shell, log) = self.logged_shell(&data.join(RUNS), &command, Path::new(&cwd))?;
         shell
-            .arg("-c")
-            .arg(&command)
-            .current_dir(&cwd)
-            // Where `wheel` reaches this daemon, and Wheel's bin first on PATH, as for an agent.
-            .envs(crate::shell::command_env(
-                self.control.lock().unwrap().as_ref(),
-                &self.instance_dir,
-                &self.path(),
-            ))
             .env("WHEEL_PANE", pane)
             // The pane's own space, so the `wheel` commands it runs act there, not on the active one.
             .env("WHEEL_SPACE", &space)
             .env("WHEEL_SPACE_DIR", &space_dir)
-            .env("WHEEL_DATA_DIR", &data)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(out))
-            .stderr(Stdio::from(err))
-            // Its own group and not killed with this request: a worker outlives the click.
-            .process_group(0)
-            .kill_on_drop(false);
+            .env("WHEEL_DATA_DIR", &data);
         for (name, value) in &req.env {
             shell.env(name, value);
         }
@@ -199,30 +201,13 @@ impl AppState {
             _ => Ok(json!({"started": true, "pid": pid, "running": true, "log": log})),
         }
     }
-}
 
-impl AppState {
     /// Run a clicked toast button's command as from `pane`, and wait for it: an `Err` is the last
     /// line it printed. Like a page's run it writes to a log rather than a pipe, so a process it
     /// leaves in the background holds nothing open, and it outlives a restart of wheeld.
     pub(crate) async fn toast_run(&self, label: &str, command: &str, dir: Option<&str>, pane: Option<&str>) -> Result<(), String> {
         let dir = dir.map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or_else(|| "/".into());
-        let runs = self.instance_dir.join("toast-runs");
-        std::fs::create_dir_all(&runs).map_err(|e| format!("make {}: {e}", runs.display()))?;
-        let log = runs.join(format!("{}.log", unix_ms()));
-        let out = std::fs::File::create(&log).map_err(|e| format!("make {}: {e}", log.display()))?;
-        let err = out.try_clone().map_err(|e| e.to_string())?;
-        let mut shell = tokio::process::Command::new("/bin/sh");
-        shell
-            .arg("-c")
-            .arg(command)
-            .current_dir(&dir)
-            .envs(crate::shell::command_env(self.control.lock().unwrap().as_ref(), &self.instance_dir, &self.path()))
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(out))
-            .stderr(Stdio::from(err))
-            .process_group(0)
-            .kill_on_drop(false);
+        let (mut shell, log) = self.logged_shell(&self.instance_dir.join("toast-runs"), command, &dir)?;
         if let Some(pane) = pane {
             shell.env("WHEEL_PANE", pane);
             let space = self.spaces.lock().unwrap().spaces.iter().find(|s| crate::spaces::space_find(s, pane).is_some()).map(|s| s.id.clone());
