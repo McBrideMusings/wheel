@@ -124,6 +124,7 @@ impl AppState {
         let machine = self.machine_file();
         let mut changed_keys: BTreeSet<String> = BTreeSet::new();
         let mut problems: Vec<String> = Vec::new();
+        let mut board_changed = false;
         for scope in self.settings_scopes() {
             let Ok((_, fresh)) = self.settings_ls(scope.as_deref()) else {
                 continue;
@@ -153,6 +154,10 @@ impl AppState {
                     .collect(),
                 None => Vec::new(),
             };
+            // By value: a file that stops parsing changes every `problem` and no value.
+            board_changed |= seen.as_ref().is_some_and(|seen| {
+                list.iter().zip(seen).any(|(a, b)| a.key.starts_with("usage.") && a.value != b.value)
+            });
             seen_all.insert(scope.clone(), list.clone());
             drop(seen_all);
             if seen.is_some() && !differ.is_empty() {
@@ -163,6 +168,10 @@ impl AppState {
                     settings: list,
                 });
             }
+        }
+        // The board carries what the `usage.*` settings say, so it goes out with them.
+        if board_changed {
+            self.usage_changed();
         }
         let paths = touched
             .iter()

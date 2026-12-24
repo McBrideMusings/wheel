@@ -84,7 +84,7 @@ impl Client {
         let id = format!("footer:{}", item.id);
         let element = div().id(gpui::ElementId::Name(format!("{id}-{agent}").into())).relative().flex().flex_none().items_center().gap(px(ICON_GAP)).h(px(ITEM_H))
             .tooltip(crate::tooltip::tip(&item.help))
-            .children(item.icon.as_deref().and_then(|icon| self.symbol(icon, FOOTER_SIZE, crate::racks::TEXT_PRIMARY)))
+            .children(item.icon.as_deref().and_then(|icon| self.symbol(icon, FOOTER_SIZE, crate::racks::TEXT_SECONDARY)))
             .child(item.text.clone())
             .child(recorded(agent, &id, &self.controls));
         let Some(press) = item.press.clone() else { return element.into_any_element() };
@@ -180,7 +180,7 @@ impl Client {
                 .hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED)))
                 .tooltip(crate::tooltip::tip(&format!("Read every login on {machine} now")))
                 .child(div().text_color(rgb(DIM)).child("usage"))
-                .children(self.symbol(glyph, STRIP_SIZE, TEXT))
+                .children(self.symbol(glyph, STRIP_SIZE, crate::racks::TEXT_SECONDARY))
                 .child(div().text_color(rgb(if strip.stale { ORANGE } else { DIM })).child(strip.age.clone()))
                 .child(recorded("row", "usage-refresh", &self.controls))
                 .on_mouse_down(MouseButton::Left, click(cx, |this| this.refresh_usage(false))));

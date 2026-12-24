@@ -148,7 +148,6 @@ pub struct Panels {
 fn runs_of(leaf: &Leaf) -> Option<String> {
     (leaf.kind == "plugin" && leaf.page.is_none()).then(|| leaf.label.clone())
 }
-}
 
 impl Client {
     /// What pane `pane` runs ([`runs_of`]) and the directory of its space, None when it runs no script.

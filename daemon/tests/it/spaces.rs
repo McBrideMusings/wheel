@@ -7797,6 +7797,28 @@ async fn an_artifact_verb_with_no_space_is_refused_naming_space() {
     );
 }
 
+/// A hand edit of a `usage.*` setting sends the usage board again, so the strip redraws.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hand_edit_of_a_usage_setting_sends_the_board() {
+    let base = std::env::temp_dir().join(format!("wheel-usage-edit-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let (url, _daemon) = start_daemon(Some(base.join("spaces.json"))).await;
+    let machine_file = instance_dir(Some(&base.join("spaces.json"))).join("wheel.toml");
+    let mut ws = connect(&url).await;
+    // Let the watch take its baseline.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+
+    std::fs::write(&machine_file, "[usage]\nmeters = \"claude:weekly:meter\"\n").unwrap();
+    loop {
+        if let ServerMsg::UsageChanged { board } = recv(&mut ws).await {
+            if board.meters.len() == 1 {
+                break;
+            }
+        }
+    }
+}
+
 /// A hand edit of this machine's `wheel.toml` or a space's reaches a connected client as the same
 /// `Settings` message a `setting_set` sends; a file that stops parsing keeps the last good value
 /// and carries the error as the setting's problem; a write wheeld made itself is not sent twice.
