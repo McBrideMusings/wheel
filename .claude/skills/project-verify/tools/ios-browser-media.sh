@@ -5,7 +5,7 @@
 #
 # Needs WHEEL_IOS_APP: the built Wheel.app for the simulator (WheelPhone scheme), ffmpeg and a pool
 # simulator. WHEEL_IOS_HOST (default: the Mac's first non-loopback IPv4 address) serves the network
-# address. WHEEL_SHOTS, when set, receives ios-browser-media-{loopback,network,refused}.png.
+# address. WHEEL_SHOTS, when set, receives ios-browser-media-{loopback,network}{,-played}.png and -refused.png.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SIM=~/.local/share/kennel/vault/skills/swarm/tool/sim
 BUNDLE=com.piercemakes.wheel.phone
@@ -74,9 +74,14 @@ plays_clean() {
   since | sed 's/^/     /'
   check "$1: the page counts as loaded" said "loaded"
   check "$1: no failure" sh -c "! tail -n +$((SEEN + 1)) '$PLOG' | grep -q 'browser pane $PANE failed to load'"
-  shot "$1" # before play(), which opens the iPhone's full-screen player over the pane
+  # Before play(), which opens the iPhone's full-screen player over the pane.
+  echo "     player: $(w pane eval "$PANE" '(function () { var v = document.querySelector("video"), r = v.getBoundingClientRect(); return [v.readyState, v.paused, v.controls, r.width, r.height, innerWidth, innerHeight, v.webkitDisplayingFullscreen].join(" ") })()' --on phone 2>&1) (readyState paused controls width height innerWidth innerHeight fullscreen)"
+  shot "$1"
   w pane eval "$PANE" 'document.querySelector("video").muted = true; document.querySelector("video").play(); 1' --on phone >/dev/null 2>&1
   check "$1: the video plays" poll 10 moves
+  w pane eval "$PANE" 'document.querySelector("video").webkitExitFullscreen(); 1' --on phone >/dev/null 2>&1
+  sleep 2
+  shot "$1-played"
 }
 
 SIMCTL_CHILD_WHEEL_PAIR_JSON="$(w remote pair --address 127.0.0.1)" SIMCTL_CHILD_WHEEL_NOTIFICATIONS=off SIMCTL_CHILD_WHEEL_START_SPACE=proj \
