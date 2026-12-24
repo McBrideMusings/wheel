@@ -8,14 +8,15 @@
 //! A page can run any string it sends; what varies between two runs of one command is `env`, so a
 //! page may send the same string with different variables.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio::sync::OnceCell;
 
 use crate::server::AppState;
 
@@ -126,7 +127,46 @@ impl PageRun {
     }
 }
 
+/// How many button-press logs `toast-runs` keeps.
+const TOAST_LOGS: usize = 50;
+
+/// One cell per running button command: every press of it waits for the one run.
+pub(crate) type ToastRunning = Mutex<HashMap<(String, Option<String>, Option<String>), Arc<OnceCell<Result<(), String>>>>>;
+
+/// Delete all but the newest `keep` logs in `dir`; their names are the time they started.
+fn prune_logs(dir: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut logs: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
+    logs.sort();
+    for old in &logs[..logs.len().saturating_sub(keep)] {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
 impl AppState {
+    /// `/bin/sh -c command` in `cwd`, writing to a new log under `runs`, in its own process group.
+    /// It reaches this daemon through `wheel`, as an agent does.
+    fn logged_shell(&self, runs: &Path, command: &str, cwd: &Path) -> Result<(tokio::process::Command, PathBuf), String> {
+        std::fs::create_dir_all(runs).map_err(|e| format!("make {}: {e}", runs.display()))?;
+        let log = runs.join(format!("{}.log", unix_ms()));
+        let out = std::fs::File::create(&log).map_err(|e| format!("make {}: {e}", log.display()))?;
+        let err = out.try_clone().map_err(|e| e.to_string())?;
+        let mut shell = tokio::process::Command::new("/bin/sh");
+        shell
+            .arg("-c")
+            .arg(command)
+            .current_dir(cwd)
+            // Where `wheel` reaches this daemon, and Wheel's bin first on PATH, as for an agent.
+            .envs(crate::shell::command_env(self.control.lock().unwrap().as_ref(), &self.instance_dir, &self.path()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(out))
+            .stderr(Stdio::from(err))
+            // Its own group and not killed with this request: a worker outlives the click.
+            .process_group(0)
+            .kill_on_drop(false);
+        Ok((shell, log))
+    }
+
     /// Run `req` for web pane `pane`. Answers once the command has started: with
     /// its exit status and output when it ended within [`QUICK`], otherwise with its pid. An error
     /// when the pane shows no artifact, the request is unusable or the pane shows no artifact.
@@ -143,34 +183,13 @@ impl AppState {
         let data = self.pane_data_dir(pane)?;
         let (command, cwd) = (req.command.clone(), req.cwd.clone());
 
-        let log = data.join(RUNS);
-        std::fs::create_dir_all(&log).map_err(|e| format!("make {}: {e}", log.display()))?;
-        let log = log.join(format!("{}.log", unix_ms()));
-        let out =
-            std::fs::File::create(&log).map_err(|e| format!("make {}: {e}", log.display()))?;
-        let err = out.try_clone().map_err(|e| e.to_string())?;
-        let mut shell = tokio::process::Command::new("/bin/sh");
+        let (mut shell, log) = self.logged_shell(&data.join(RUNS), &command, Path::new(&cwd))?;
         shell
-            .arg("-c")
-            .arg(&command)
-            .current_dir(&cwd)
-            // Where `wheel` reaches this daemon, and Wheel's bin first on PATH, as for an agent.
-            .envs(crate::shell::command_env(
-                self.control.lock().unwrap().as_ref(),
-                &self.instance_dir,
-                &self.path(),
-            ))
             .env("WHEEL_PANE", pane)
             // The pane's own space, so the `wheel` commands it runs act there, not on the active one.
             .env("WHEEL_SPACE", &space)
             .env("WHEEL_SPACE_DIR", &space_dir)
-            .env("WHEEL_DATA_DIR", &data)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(out))
-            .stderr(Stdio::from(err))
-            // Its own group and not killed with this request: a worker outlives the click.
-            .process_group(0)
-            .kill_on_drop(false);
+            .env("WHEEL_DATA_DIR", &data);
         for (name, value) in &req.env {
             shell.env(name, value);
         }
@@ -199,6 +218,55 @@ impl AppState {
             _ => Ok(json!({"started": true, "pid": pid, "running": true, "log": log})),
         }
     }
+
+    /// Run a clicked toast button's command. A press while that command still runs, from this
+    /// window or another, gets the running one's answer rather than starting it again.
+    pub(crate) async fn toast_run(&self, label: &str, command: &str, dir: Option<&str>, pane: Option<&str>) -> Result<(), String> {
+        let key = (command.to_owned(), dir.map(str::to_owned), pane.map(str::to_owned));
+        let cell = self.toast_running.lock().unwrap().entry(key.clone()).or_default().clone();
+        let answer = cell.get_or_init(|| self.run_button(label, command, dir, pane)).await.clone();
+        let mut running = self.toast_running.lock().unwrap();
+        if running.get(&key).is_some_and(|at| Arc::ptr_eq(at, &cell)) {
+            running.remove(&key);
+        }
+        answer
+    }
+
+    /// Run a button's command as from `pane`, and wait for it: an `Err` is the last
+    /// line it printed. Like a page's run it writes to a log rather than a pipe, so a process it
+    /// leaves in the background holds nothing open, and it outlives a restart of wheeld.
+    async fn run_button(&self, label: &str, command: &str, dir: Option<&str>, pane: Option<&str>) -> Result<(), String> {
+        let dir = dir.map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or_else(|| "/".into());
+        let (mut shell, log) = self.logged_shell(&self.instance_dir.join("toast-runs"), command, &dir)?;
+        prune_logs(&self.instance_dir.join("toast-runs"), TOAST_LOGS);
+        if let Some(pane) = pane {
+            shell.env("WHEEL_PANE", pane);
+            let space = self.spaces.lock().unwrap().spaces.iter().find(|s| crate::spaces::space_find(s, pane).is_some()).map(|s| s.id.clone());
+            if let Some(space) = space {
+                shell.env("WHEEL_SPACE", space);
+            }
+        }
+        let mut child = shell.spawn().map_err(|e| format!("run in {}: {e}", dir.display()))?;
+        let pid = child.id();
+        if let Some(pid) = pid {
+            crate::handoff::outlives_restart(pid);
+        }
+        tracing::info!(%label, ?pane, dir = %dir.display(), ?pid, log = %log.display(), "toast run started");
+        let status = child.wait().await;
+        tracing::info!(%label, ?pid, ?status, "toast run ended");
+        if let Some(pid) = pid {
+            crate::handoff::ended(pid);
+        }
+        let status = status.map_err(|e| e.to_string())?;
+        if status.success() {
+            return Ok(());
+        }
+        let printed = tail(&std::fs::read(&log).unwrap_or_default());
+        Err(match printed.lines().rev().find(|l| !l.trim().is_empty()) {
+            Some(line) => line.chars().take(300).collect(),
+            None => status.to_string(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -207,6 +275,18 @@ mod tests {
 
     /// A page that could set `PATH`, `BASH_ENV` or `DYLD_INSERT_LIBRARIES` would run code of its own
     /// inside a command by its text alone.
+    #[test]
+    fn only_the_newest_logs_are_kept() {
+        let dir = std::env::temp_dir().join(format!("wheel-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["100.log", "200.log", "300.log"] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        prune_logs(&dir, 2);
+        assert!(!dir.join("100.log").exists() && dir.join("200.log").exists() && dir.join("300.log").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_page_cannot_change_how_a_command_starts() {
         for name in [

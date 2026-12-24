@@ -1359,8 +1359,8 @@ async fn running_workflow(run: Run, agent_pane: String, agent_name: String, cx: 
     let open = wait_pane(&mut run, &agent_pane, "the workflow's row open", |f| f["tasks"][0]["expanded"] == true, cx).await?;
     // The running agent's time moves, so its line is matched up to the minute.
     let lines: Vec<&str> = open["tasks"][0]["detail"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    ensure!(matches!(lines[..], [a, b, c, d] if a == "\u{2713} Review: tracking \u{b7} sonnet \u{b7} 2:10" && b == "\u{2713} Review: docs \u{b7} sonnet \u{b7} 1:05"
-        && c.starts_with("\u{25cf} Review: bugs \u{b7} opus \u{b7} 1:") && d == "\u{25cb} Land: commit \u{b7} sonnet"), "the open row's lines: {lines:?}");
+    ensure!(matches!(lines[..], [a, b, c, d, e] if a == "\u{25cf} Review  2 of 3" && b == "   \u{2713} tracking \u{b7} sonnet \u{b7} 2:10" && c == "   \u{2713} docs \u{b7} sonnet \u{b7} 1:05"
+        && d.starts_with("   \u{25cf} bugs \u{b7} opus \u{b7} 1:") && e == "\u{25cb} Land    not started"), "the open row's lines: {lines:?}");
     draw(window, Some(output.join("client-running-workflow-open.png")), cx)?;
     agent_send(&agent_pane, "end background", cx).await?;
     wait_pane(&mut run, &agent_pane, "the workflow ending", |f| f["tasks"].as_array().is_some_and(Vec::is_empty), cx).await?;
@@ -9123,13 +9123,13 @@ async fn notices(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncAp
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // Notices (Toasts.swift), the pairing window (PairingWindow.swift) and the quarantine card
     // (QuarantineCard.swift). `wheel notify` posts a toast to every client; it names a pane, so
-    // the notice gets Focus pane and Close pane after Copy; `--clear` takes it down.
+    // the notice has the buttons `--button` names and no others; `--clear` takes it down.
     let wheel = |args: &[&str]| -> Result<std::process::Output> {
         let cli = std::env::var("WHEEL_CLIENT_CLI")?;
         Ok(std::process::Command::new(&cli).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy()]).args(args).output()?)
     };
     let toast_pane = native_panes[0].0.clone();
-    let posted = wheel(&["notify", "The fixture says hello", "--id", "check", "--level", "warning", "--pane", &toast_pane])?;
+    let posted = wheel(&["notify", "The fixture says hello", "--id", "check", "--level", "warning", "--pane", &toast_pane, "--button", "focus", "--button", "close", "--button", "Say=true"])?;
     ensure!(posted.status.success(), "wheel notify failed: {}", String::from_utf8_lossy(&posted.stderr));
     let mut toast_ids: Vec<String> = vec![];
     for _ in 0..50 {
@@ -9142,8 +9142,41 @@ async fn notices(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncAp
     ensure!(toast_ids.iter().any(|id| id == "notify:check"), "the notify toast never showed: {toast_ids:?}");
     let toast = window.update(cx, |c, _, _| c.toasts().into_iter().find(|t| t.id == "notify:check"))?.unwrap();
     ensure!(toast.text == "The fixture says hello" && toast.level == wheel_gpui::toasts::Level::Warning, "toast read {toast:?}");
-    let toast_actions: Vec<&str> = toast.actions.iter().map(|a| a.title).collect();
-    ensure!(toast_actions == ["Focus pane", "Close pane"], "a toast about pane {toast_pane} offers {toast_actions:?}");
+    // A command button: success takes its notice down, a failure says the command's last line.
+    for (id, button) in [("press-ok", "Say=true"), ("press-bad", "Say=echo no >&2; exit 1")] {
+        let posted = wheel(&["notify", "Press me", "--id", id, "--button", button])?;
+        ensure!(posted.status.success(), "wheel notify failed: {}", String::from_utf8_lossy(&posted.stderr));
+        let key = format!("notify:{id}");
+        let mut act = None;
+        for _ in 0..50 {
+            pump(&mut connection, 100, &mut layouts, window, cx).await?;
+            act = window.update(cx, |c, _, _| c.toasts().into_iter().find(|t| t.id == key).and_then(|t| t.actions.into_iter().next()).map(|a| a.act))?;
+            if act.is_some() {
+                break;
+            }
+        }
+        let act = act.with_context(|| format!("{key} never offered its button"))?;
+        window.update(cx, |c, _, cx| c.run_toast_action(&act, cx))?;
+        let failure = format!("run:{key}:Say");
+        let mut ended = false;
+        for _ in 0..50 {
+            pump(&mut connection, 100, &mut layouts, window, cx).await?;
+            ended = window.update(cx, |c, _, _| {
+                let toasts = c.toasts();
+                if id == "press-ok" { !toasts.iter().any(|t| t.id == key) } else { toasts.iter().any(|t| t.id == failure && t.text == "Say failed: no") }
+            })?;
+            if ended {
+                break;
+            }
+        }
+        ensure!(ended, "pressing {button} on {key} never ended as expected");
+    }
+    window.update(cx, |c, _, _| {
+        c.remove_toast("notify:press-bad");
+        c.remove_toast("run:notify:press-bad:Say");
+    })?;
+    let toast_actions: Vec<&str> = toast.actions.iter().map(|a| a.title.as_ref()).collect();
+    ensure!(toast_actions == ["Focus pane", "Close pane", "Say"], "a toast about pane {toast_pane} offers {toast_actions:?}");
     // A second notice with the same id replaces the first; a long one draws as a card.
     let long = "A second notice with the same id replaces the first one, and one this long is a card rather than a pill.";
     wheel(&["notify", long, "--id", "check"])?;
@@ -10454,7 +10487,7 @@ async fn older_server(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     let (older_banner, older_toasts, older_state) = older_window.update(cx, |c, _, _| (c.link.banner(), c.toasts(), c.state_json()))?;
     ensure!(older_banner == "This Wheel needs a newer wheeld", "the banner over the older wheeld reads {older_banner:?}");
     let server_toast = older_toasts.iter().find(|t| t.id == "server-update").cloned().ok_or_else(|| anyhow::anyhow!("no server-update notice over the older wheeld: {older_toasts:?}"))?;
-    let server_toast_actions: Vec<&str> = server_toast.actions.iter().map(|a| a.title).collect();
+    let server_toast_actions: Vec<&str> = server_toast.actions.iter().map(|a| a.title.as_ref()).collect();
     ensure!(server_toast.text == "The server was updated." && server_toast_actions == ["Restart Server"], "the server notice reads {server_toast:?}");
     let older_view = json!({"server_offer": older_state["server_offer"], "connection": older_state["connection"], "spaces": older_state["spaces"]});
     ensure!(older_view == json!({"server_offer": null, "connection": "incompatible", "spaces": []}), "the older window's state reads {older_view}");

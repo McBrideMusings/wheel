@@ -921,13 +921,28 @@ pub enum ClientMsg {
     /// Show a toast on every client attached now (`toast`): a message the person can read, copy and
     /// close, in the colour of its level. The daemon keeps nothing: a client that attaches later
     /// does not see it. `id` names it, and a second `notify` with the same id replaces the first.
-    /// `pane` adds Focus pane and Close pane buttons to clients that hold that pane.
+    /// It has only the `buttons` named here; `pane` says which pane Focus and Close act on.
     Notify {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         id: String,
         level: NoticeLevel,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        buttons: Vec<ToastButton>,
+    },
+    /// Run a toast button's command, sent by the client it was clicked in: `/bin/sh -c command` in
+    /// `dir` (the home folder when absent), as from `pane`. `label` is the button's, for the log.
+    /// Answered when the command ends, `ok` or an `error` carrying its last line.
+    ToastRun {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        label: String,
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
     },
@@ -3223,6 +3238,8 @@ pub enum ServerMsg {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        buttons: Vec<ToastButton>,
     },
     /// Sent to every connection when a client sent `notify_clear`.
     ToastClear { id: String },
@@ -3939,6 +3956,41 @@ impl ServerMsg {
             | ServerMsg::InspectPane { .. }
             | ServerMsg::RenderPane { .. } => None,
         }
+    }
+}
+
+/// A button its sender put on a toast.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ToastButton {
+    /// The client's own Focus pane, on the toast's pane.
+    Focus,
+    /// The client's own Close pane, which asks first.
+    Close,
+    Run {
+        label: String,
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
+        /// The pane the sender runs in: the command's `WHEEL_PANE`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
+}
+
+impl ToastButton {
+    /// Why a toast cannot carry `buttons`, or nothing when it can.
+    pub fn refusal(buttons: &[ToastButton], pane: Option<&str>) -> Option<&'static str> {
+        if buttons.len() > 6 {
+            return Some("a toast has at most 6 buttons");
+        }
+        buttons.iter().find_map(|button| match button {
+            ToastButton::Focus | ToastButton::Close if pane.is_none() => Some("the focus and close buttons need a pane"),
+            ToastButton::Run { label, command, .. } if label.trim().is_empty() || label.len() > 40 || command.trim().is_empty() || command.len() > 4000 => {
+                Some("a command button needs a label of 1 to 40 bytes and a command of 1 to 4000 bytes")
+            }
+            _ => None,
+        })
     }
 }
 
@@ -5236,6 +5288,9 @@ pub struct BackgroundTask {
     /// summary, an MCP task's status message).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// A workflow's phases in order, the ones with no agent yet included.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phases: Vec<String>,
     /// A workflow's agents in the order it started them, each with its state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<TaskStep>,
@@ -6577,6 +6632,7 @@ mod tests {
             level: NoticeLevel::Warning,
             text: "disk low".into(),
             pane: None,
+            buttons: vec![],
         };
         assert_eq!(
             serde_json::to_string(&sent).unwrap(),
@@ -6590,7 +6646,8 @@ mod tests {
                 id: "n1".into(),
                 level: NoticeLevel::Error,
                 text: "x".into(),
-                pane: Some("p4".into())
+                pane: Some("p4".into()),
+                buttons: vec![],
             }
         );
     }
