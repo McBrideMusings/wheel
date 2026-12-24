@@ -6,6 +6,7 @@ use super::*;
 use crate::running::{self, AgentTasks};
 use crate::tooltip::tip;
 use serde_json::{Value, json};
+use wheel_chat::subagents::{SubagentRow, SubagentState, Subagents};
 use wheel_proto::{BackgroundTask, TaskKind};
 
 /// What an agent pane draws for its tasks: the strip, the room it takes, and the full view that
@@ -15,6 +16,8 @@ pub(super) struct TaskParts {
     pub strip: Option<gpui::Div>,
     pub height: f32,
     pub full: Option<gpui::Div>,
+    /// The subagents' list in the pane's top corner, where the pane has room for it.
+    pub corner: Option<gpui::Div>,
 }
 
 const RULE: u32 = crate::racks::LINE_HAIRLINE;
@@ -23,6 +26,11 @@ const FAINT: u32 = crate::racks::TEXT_TERTIARY;
 
 fn dot(tint: u32, size: f32) -> gpui::Div {
     div().flex_none().w(px(size)).h(px(size)).rounded_full().bg(rgb(tint))
+}
+
+/// The tasks the strip has a row for: a subagent is in the subagents' list when there is one.
+fn strip_tasks(tasks: &[BackgroundTask], listed: bool) -> Vec<BackgroundTask> {
+    tasks.iter().filter(|t| !listed || !running::is_subagent(t)).cloned().collect()
 }
 
 impl Client {
@@ -157,23 +165,113 @@ impl Client {
             let Kind::Tool { id, .. } = &row.kind else { return None };
             running::marked(&footer.tasks, id).map(|task| json!({"row": ix, "call": id, "task": task.id, "text": running::mark_text(task, now)}))
         }).collect()).unwrap_or_default();
-        json!({"more": running::more_text(&footer.tasks, state.all), "all_rows": state.all, "more_drawn": self.control_bounds(agent, "task-more").is_some(),
+        let list = self.subagents_of(agent);
+        let listed = list.is_some();
+        let subagents = list.map(|list| json!({"current": list.current, "state": format!("{:?}", list.state).to_lowercase(), "count": list.count, "open": state.subagents,
+            "drawn": if self.control_bounds(agent, "subagents:corner").is_some() { "corner" } else if self.control_bounds(agent, "subagents:line").is_some() { "line" } else { "none" },
+            "rows": list.rows.iter().map(|r| json!({"id": r.id, "name": r.name, "state": format!("{:?}", r.state).to_lowercase(), "time": r.time})).collect::<Vec<_>>()}));
+        json!({"subagents": subagents, "more": running::more_text(&strip_tasks(&footer.tasks, listed), state.all), "all_rows": state.all, "more_drawn": self.control_bounds(agent, "task-more").is_some(),
             "background_text": crate::footer::background_text(footer), "branch": footer.branch, "tasks": tasks, "full_task": state.full, "marks": marks, "ticking": self.redraw_due.is_some(),
             "full_view_drawn": state.full.as_ref().is_some_and(|task| self.control_bounds(agent, &format!("task-close:{task}")).is_some())})
     }
 
     /// The strip, its room and the full view for `agent`'s pane.
-    pub(super) fn task_parts(&self, pane: &str, agent: Option<&str>, cx: &mut Context<Self>) -> TaskParts {
+    /// Subagents list in the corner when `corner` says there is room, else on a line of their own in the strip.
+    pub(super) fn task_parts(&self, pane: &str, agent: Option<&str>, corner: bool, cx: &mut Context<Self>) -> TaskParts {
         let Some(agent) = agent else { return TaskParts::default() };
         let tasks = self.tasks_of(agent);
-        if tasks.is_empty() {
+        let subagents = self.subagents_of(agent);
+        if tasks.is_empty() && subagents.is_none() {
             return TaskParts::default();
         }
         let none = AgentTasks::default();
         let state = self.running.agents.get(agent).unwrap_or(&none);
-        let height = running::strip_height(tasks, &state.expanded, state.all);
+        let others = strip_tasks(tasks, subagents.is_some());
+        let mut height = running::strip_height(&others, &state.expanded, state.all);
+        let mut strip = div().flex_none().flex().flex_col().when(!others.is_empty(), |d| d.child(self.strip(pane, agent, &others, state, height, cx)));
+        let mut listed = None;
+        if let Some(list) = &subagents {
+            if corner {
+                listed = Some(self.subagent_corner(agent, list, tasks, cx));
+            } else {
+                height += running::subagents_height(list, state.subagents);
+                strip = strip.child(self.subagent_line(agent, list, tasks, state.subagents, cx));
+            }
+        }
         let full = state.full.as_ref().and_then(|id| tasks.iter().find(|t| &t.id == id)).map(|task| self.full_view(agent, task, tasks, state, cx));
-        TaskParts { strip: Some(self.strip(pane, agent, tasks, state, height, cx)), height, full }
+        TaskParts { strip: Some(strip), height, full, corner: listed }
+    }
+
+    pub(super) fn subagents_of(&self, agent: &str) -> Option<Subagents> {
+        let transcript = self.transcripts.get(agent)?;
+        let footer = transcript.footer.as_ref()?;
+        running::subagents(&footer.tasks, &footer.finished, running::asked_ms(transcript), settings::now_ms())
+    }
+
+    /// A press on the subagents' line: a row each shows under it, or the line alone.
+    pub fn toggle_subagents(&mut self, agent: &str) {
+        self.press(format!("subagents {agent}"));
+        let state = self.running.agents.entry(agent.to_owned()).or_default();
+        state.subagents = !state.subagents;
+    }
+
+    fn subagent_mark(&self, state: SubagentState) -> gpui::Div {
+        let slate = wheel_gpui_core::design::DARK;
+        let mark = match state {
+            SubagentState::Working => crate::status::arc(slate.accent).into_any_element(),
+            SubagentState::Done => self.symbol("check", 12., slate.ok).map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
+            SubagentState::Failed => self.symbol("x", 12., slate.danger).map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
+        };
+        div().flex_none().size(px(14.)).flex().items_center().justify_center().child(mark)
+    }
+
+    /// One subagent: its state, what it does and its time; a press on one still working opens its full view.
+    fn subagent_row(&self, agent: &str, row: &SubagentRow, tasks: &[BackgroundTask], cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let slate = wheel_gpui_core::design::DARK;
+        let live = tasks.iter().any(|t| t.id == row.id);
+        let (a, id) = (agent.to_owned(), row.id.clone());
+        div().id(gpui::ElementId::Name(format!("subagent-{agent}-{}", row.id).into())).relative().flex_none().h(px(running::ROW)).flex().items_center().gap_2().text_xs()
+            .tooltip(tip(&row.name))
+            .when(live, |d| d.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                this.open_full_task(&a, &id);
+                cx.stop_propagation();
+                cx.notify();
+            })))
+            .child(self.subagent_mark(row.state))
+            .child(div().flex_1().min_w_0().truncate().text_color(rgb(if live { slate.text } else { slate.text_2 })).child(row.name.clone()))
+            .child(div().flex_none().text_color(rgb(slate.text_2)).child(row.time.clone()))
+            .child(recorded(agent, &format!("subagent:{}", row.id), &self.controls))
+    }
+
+    /// The subagents in the top corner of a wide pane.
+    fn subagent_corner(&self, agent: &str, list: &Subagents, tasks: &[BackgroundTask], cx: &mut Context<Self>) -> gpui::Div {
+        let slate = wheel_gpui_core::design::DARK;
+        div().absolute().top(px(running::CORNER_TOP)).right(px(running::CORNER_GAP)).w(px(running::CORNER)).flex().flex_col()
+            .px(px(12.)).py(px(4.)).rounded(px(10.)).border_1().border_color(rgb(slate.line)).bg(rgb(slate.surface))
+            .child(div().flex_none().h(px(running::ROW)).flex().items_center().text_xs().font_weight(FontWeight::MEDIUM).text_color(rgb(slate.text_2)).child("Subagents"))
+            .children(list.rows.iter().map(|row| self.subagent_row(agent, row, tasks, cx)))
+            .child(recorded(agent, "subagents:corner", &self.controls))
+    }
+
+    /// The subagents above the composer of a narrower pane: a line that opens to a row each.
+    fn subagent_line(&self, agent: &str, list: &Subagents, tasks: &[BackgroundTask], open: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let slate = wheel_gpui_core::design::DARK;
+        let a = agent.to_owned();
+        let line = div().id(gpui::ElementId::Name(format!("subagents-{agent}").into())).relative().flex_none().h(px(running::ROW)).flex().items_center().gap_2().cursor_pointer().text_xs()
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                this.toggle_subagents(&a);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(self.subagent_mark(list.state))
+            .child(div().min_w_0().truncate().text_color(rgb(slate.text)).child(list.current.clone()))
+            .child(div().flex_none().text_color(rgb(slate.text_2)).child(format!("\u{b7} {}", list.count)))
+            .child(div().flex_1())
+            .children(self.symbol(if open { "chevron-down" } else { "chevron-up" }, 12., slate.text_2))
+            .child(recorded(agent, "subagents:line", &self.controls));
+        div().flex_none().flex().flex_col().mt_1().px_2().rounded_md().border_1().border_color(rgb(slate.line)).bg(rgb(slate.surface)).overflow_hidden()
+            .child(line)
+            .when(open, |d| d.children(list.rows.iter().map(|row| self.subagent_row(agent, row, tasks, cx))))
     }
 
     fn strip(&self, pane: &str, agent: &str, tasks: &[BackgroundTask], state: &AgentTasks, height: f32, cx: &mut Context<Self>) -> gpui::Div {

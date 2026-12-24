@@ -4,6 +4,7 @@
 //! fenced block whose language it knows. The view maps `Mark`s to GPUI highlight runs.
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::{ops::Range, sync::OnceLock};
+use wheel_chat::tags::{self, BoxStyle, TagAlign, TagColor, TagNode, TagText};
 use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
 
 /// One styled stretch of a text block.
@@ -18,6 +19,8 @@ pub struct Mark {
     pub math: Option<String>,
     /// A syntax colour as 0xRRGGBB.
     pub color: Option<u32>,
+    /// A chip of this colour (`<badge>`).
+    pub badge: Option<TagColor>,
     /// Inside the pointer selection; the view adds it, never the parser.
     pub selected: bool,
 }
@@ -38,7 +41,7 @@ pub struct Text {
 
 /// One line of a list: an item's own text under its marker, or a block that sits inside an item
 /// (a code block, a quote, a table, a trailing paragraph) with no marker of its own.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub depth: usize,
     /// `•`, or `3.` for a numbered item; empty for a line that continues the item above.
@@ -47,7 +50,57 @@ pub struct Item {
     pub block: Option<Box<Block>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A layout tag's node (`wheel_chat::tags`) with its Markdown read.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TagBlock {
+    Box { style: BoxStyle, nodes: Vec<TagBlock> },
+    Row { gap: f64, align: TagAlign, justify: TagAlign, nodes: Vec<TagBlock> },
+    Grid { columns: u32, gap: f64, nodes: Vec<TagBlock> },
+    Divider,
+    Icon { name: String, color: Option<TagColor>, size: f64 },
+    Badge { label: Text, color: TagColor },
+    Text { blocks: Vec<Block>, style: TagText },
+}
+
+impl TagBlock {
+    fn read(node: TagNode) -> TagBlock {
+        let all = |nodes: Vec<TagNode>| nodes.into_iter().map(TagBlock::read).collect();
+        match node {
+            TagNode::Box { style, nodes } => TagBlock::Box { style, nodes: all(nodes) },
+            TagNode::Row { gap, align, justify, nodes } => TagBlock::Row { gap, align, justify, nodes: all(nodes) },
+            TagNode::Grid { columns, gap, nodes } => TagBlock::Grid { columns, gap, nodes: all(nodes) },
+            TagNode::Divider => TagBlock::Divider,
+            TagNode::Icon { name, color, size } => TagBlock::Icon { name, color, size },
+            TagNode::Badge { label, color } => TagBlock::Badge { label: Text { text: label, runs: vec![] }, color },
+            TagNode::Text { markdown, style } => {
+                let mut blocks = parse(&markdown);
+                if style.strong {
+                    for b in &mut blocks {
+                        if let Block::Paragraph(t) = b {
+                            t.runs.push(Run { range: 0..t.text.len(), mark: Mark { bold: true, ..Mark::default() } });
+                            t.runs = flatten(&t.runs);
+                        }
+                    }
+                }
+                TagBlock::Text { blocks, style }
+            }
+        }
+    }
+
+    /// This node with `change` made to each block of Markdown in it.
+    pub fn map(&self, change: &mut dyn FnMut(&Block) -> Block) -> TagBlock {
+        let mut all = |nodes: &[TagBlock]| nodes.iter().map(|n| n.map(change)).collect::<Vec<_>>();
+        match self {
+            TagBlock::Box { style, nodes } => TagBlock::Box { style: *style, nodes: all(nodes) },
+            TagBlock::Row { gap, align, justify, nodes } => TagBlock::Row { gap: *gap, align: *align, justify: *justify, nodes: all(nodes) },
+            TagBlock::Grid { columns, gap, nodes } => TagBlock::Grid { columns: *columns, gap: *gap, nodes: all(nodes) },
+            TagBlock::Text { blocks, style } => TagBlock::Text { blocks: blocks.iter().map(change).collect(), style: *style },
+            TagBlock::Divider | TagBlock::Icon { .. } | TagBlock::Badge { .. } => self.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     Paragraph(Text),
     Heading { level: u8, text: Text },
@@ -59,6 +112,8 @@ pub enum Block {
     /// A GitHub alert, `kind` one of note, tip, important, warning and caution.
     Alert { kind: String, blocks: Vec<Block> },
     Table { header: Vec<Text>, rows: Vec<Vec<Text>> },
+    /// A block of layout tags, as a wide column lays it out and as a narrow one does.
+    Tags { wide: Vec<TagBlock>, narrow: Vec<TagBlock> },
     Rule,
     /// A Markdown image on a line of its own, split out of the paragraph it sat in: `src` as
     /// written, `alt` its text. One inside a heading, a quote or a table stays a link.
@@ -156,6 +211,7 @@ pub fn flatten(runs: &[Run]) -> Vec<Run> {
             mark.code |= r.mark.code;
             mark.strike |= r.mark.strike;
             mark.selected |= r.mark.selected;
+            mark.badge = mark.badge.or(r.mark.badge);
             if r.mark.math.is_some() {
                 mark.math = r.mark.math.clone();
             }
@@ -303,7 +359,10 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                 Tag::Emphasis => target(&mut inline, &mut quote_text).begin(Mark { italic: true, ..Mark::default() }),
                 Tag::Strong => target(&mut inline, &mut quote_text).begin(Mark { bold: true, ..Mark::default() }),
                 Tag::Strikethrough => target(&mut inline, &mut quote_text).begin(Mark { strike: true, ..Mark::default() }),
-                Tag::Link { dest_url, .. } => target(&mut inline, &mut quote_text).begin(Mark { link: Some(dest_url.to_string()), ..Mark::default() }),
+                Tag::Link { dest_url, .. } => target(&mut inline, &mut quote_text).begin(match tags::badge_color(dest_url.to_string()) {
+                    Some(color) => Mark { badge: Some(color), ..Mark::default() },
+                    None => Mark { link: Some(dest_url.to_string()), ..Mark::default() },
+                }),
                 Tag::Image { dest_url, .. } if heading.is_none() && quote == 0 && table.is_none() => {
                     // The text before it ends a paragraph of its own; an item's goes as its line.
                     if let Some(i) = inline.take() {
@@ -357,6 +416,10 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                         let open = fence.is_some_and(|f| !(source.contains('\n') && last.len() >= 3 && last.chars().all(|c| c == f)));
                         let block = match language.as_deref().and_then(|l| l.strip_prefix(wheel_chat::marks::ALERT_FENCE)) {
                             Some(kind) => Block::Alert { kind: kind.to_owned(), blocks: parse(&text) },
+                            None if language.as_deref() == Some(tags::TAGS_FENCE) => {
+                                let read = |narrow| tags::reply_tags(text.clone(), narrow).into_iter().map(TagBlock::read).collect();
+                                Block::Tags { wide: read(false), narrow: read(true) }
+                            }
                             None => Block::Code { language, code: text, open },
                         };
                         emit(block, &mut blocks, &mut inline, &mut lists, &mut marked, &mut items);
@@ -519,27 +582,90 @@ fn escape_block_start(line: &str) -> String {
 /// What a colour swatch sits on after its hex code: narrow no-break spaces, so it cannot wrap away
 /// from the code.
 const SWATCH_ROOM: &str = "\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}";
+/// What the arrow after a web link sits on, the ends of a chip on either side of its words, and the
+/// ends of the box behind inline code.
+const ARROW_ROOM: &str = "\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}\u{202F}";
+const CHIP_ROOM: &str = "\u{202F}\u{202F}\u{202F}\u{202F}";
+const CODE_ROOM: &str = "\u{202F}\u{202F}";
 
-/// `text` as it is drawn, with room after each inline code span that names a hex colour: the text,
-/// its runs moved to match, and each swatch's (byte position, 0xRRGGBBAA). Only the drawing reads
-/// this; `without_swatch_room` takes the room back out of a copy.
-pub fn swatch_room(text: &str, runs: &[Run]) -> Option<(String, Vec<Run>, Vec<(usize, u32)>)> {
-    let ends: Vec<(usize, u32)> = flatten(runs).iter().filter(|r| r.mark.code).filter_map(|r| Some((r.range.end, rgba_of(&wheel_chat::fences::hex_swatch(text[r.range.clone()].to_owned())?)))).collect();
-    if ends.is_empty() {
-        return None;
-    }
-    let shift = |at: usize, inclusive: bool| at + SWATCH_ROOM.len() * ends.iter().filter(|(end, _)| if inclusive { *end <= at } else { *end < at }).count();
-    let mut out = text.to_owned();
-    for (end, _) in ends.iter().rev() {
-        out.insert_str(*end, SWATCH_ROOM);
-    }
-    let runs = runs.iter().map(|r| Run { range: shift(r.range.start, true)..shift(r.range.end, false), mark: r.mark.clone() }).collect();
-    let swatches = ends.iter().enumerate().map(|(n, (end, rgba))| (end + n * SWATCH_ROOM.len(), *rgba)).collect();
-    Some((out, runs, swatches))
+/// A text with the room its drawn marks need.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Roomed {
+    pub text: String,
+    pub runs: Vec<Run>,
+    /// Each swatch's place and 0xRRGGBBAA.
+    pub swatches: Vec<(usize, u32)>,
+    /// Where each web link's arrow goes.
+    pub arrows: Vec<usize>,
 }
 
-/// Copied text without the room `swatch_room` added, the part of it a selection caught included.
-pub fn without_swatch_room(copied: &str) -> String {
+/// Whether `address` is a web page, whose link has an arrow.
+pub fn is_page(address: &str) -> bool {
+    address.starts_with("https://") || address.starts_with("http://")
+}
+
+/// `text` as it is drawn, with room beside each inline code span, after one that names a hex colour
+/// and after each web link, and inside each chip's ends. Only the drawing reads this; `without_room` takes
+/// the room back out of a copy.
+pub fn with_room(text: &str, runs: &[Run]) -> Option<Roomed> {
+    /// Where a room goes against the run it is for: in it at its start or end, or outside it.
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Side {
+        Tail,
+        After,
+        Before,
+        Head,
+    }
+    let flat = flatten(runs);
+    let mut rooms: Vec<(usize, Side, &str, Option<u32>)> = vec![];
+    for (n, r) in flat.iter().enumerate() {
+        let (start, end) = (r.range.start, r.range.end);
+        if r.mark.badge.is_some() {
+            rooms.extend([(start, Side::Head, CHIP_ROOM, None), (end, Side::Tail, CHIP_ROOM, None)]);
+            continue;
+        }
+        if r.mark.code {
+            // Code styled inside is several runs in one box.
+            if n == 0 || flat[n - 1].range.end != start || !flat[n - 1].mark.code {
+                rooms.push((start, Side::Before, CODE_ROOM, None));
+            }
+            if let Some(hex) = wheel_chat::fences::hex_swatch(text[r.range.clone()].to_owned()) {
+                rooms.push((end, Side::After, SWATCH_ROOM, Some(rgba_of(&hex))));
+            } else if flat.get(n + 1).is_none_or(|next| next.range.start != end || !next.mark.code) {
+                rooms.push((end, Side::After, CODE_ROOM, None));
+            }
+        }
+        if let Some(link) = r.mark.link.as_ref().filter(|l| is_page(l)) {
+            // A link styled inside is several runs; its arrow follows the last.
+            if flat.get(n + 1).is_none_or(|next| next.range.start != end || next.mark.link.as_ref() != Some(link)) {
+                rooms.push((end, Side::After, ARROW_ROOM, None));
+            }
+        }
+    }
+    if rooms.is_empty() {
+        return None;
+    }
+    rooms.sort_by_key(|r| (r.0, r.1));
+    let shift = |at: usize, inside: &dyn Fn(Side) -> bool| at + rooms.iter().filter(|r| r.0 < at || (r.0 == at && inside(r.1))).map(|r| r.2.len()).sum::<usize>();
+    let mut out = String::with_capacity(text.len() + rooms.len() * SWATCH_ROOM.len());
+    let (mut from, mut swatches, mut arrows) = (0, vec![], vec![]);
+    for (at, side, room, swatch) in &rooms {
+        out.push_str(&text[from..*at]);
+        from = *at;
+        match swatch {
+            Some(rgba) => swatches.push((out.len(), *rgba)),
+            None if *side == Side::After && *room == ARROW_ROOM => arrows.push(out.len()),
+            None => {}
+        }
+        out.push_str(room);
+    }
+    out.push_str(&text[from..]);
+    let runs = flat.iter().map(|r| Run { range: shift(r.range.start, &|s| s != Side::Head)..shift(r.range.end, &|s| s == Side::Tail), mark: r.mark.clone() }).collect();
+    Some(Roomed { text: out, runs, swatches, arrows })
+}
+
+/// Copied text without the room `with_room` added, the part of it a selection caught included.
+pub fn without_room(copied: &str) -> String {
     let copied = &without_formula_room(copied);
     let narrow = '\u{202F}';
     let mut out = String::with_capacity(copied.len());
@@ -686,16 +812,26 @@ mod tests {
     }
 
     #[test]
+    fn a_formula_beside_code_and_a_link_copies_back_as_written() {
+        let Block::Paragraph(t) = &parse("`f`$x$ [the log](https://a.dev)$y$")[0] else { panic!() };
+        let (text, runs, _) = formula_room(&t.text, &t.runs, |_| Some(2)).unwrap();
+        let roomed = with_room(&text, &runs).unwrap();
+        assert_eq!(roomed.arrows.len(), 1);
+        assert_eq!(roomed.runs.iter().filter(|r| r.mark.math.is_some()).count(), 2);
+        assert_eq!(without_room(&roomed.text), "f$x$ the log$y$");
+    }
+
+    #[test]
     fn a_formula_s_room_copies_back_as_its_source() {
         let Block::Paragraph(t) = &parse("a $x^2$ **b**")[0] else { panic!() };
         let (text, runs, placed) = formula_room(&t.text, &t.runs, |_| Some(3)).unwrap();
         assert_eq!(placed, [(2, "x^2".to_owned())]);
-        assert_eq!(without_swatch_room(&text), "a $x^2$ b");
+        assert_eq!(without_room(&text), "a $x^2$ b");
         let bold = runs.iter().find(|r| r.mark.bold).unwrap();
         assert_eq!(&text[bold.range.clone()], "b");
         // A selection starting inside the formula's room takes the formula whole.
         let inside = text.find('\u{202F}').unwrap() + 3;
-        assert_eq!(without_swatch_room(&text[whole_formulas(&text, inside..text.len())]), "$x^2$ b");
+        assert_eq!(without_room(&text[whole_formulas(&text, inside..text.len())]), "$x^2$ b");
     }
 
     #[test]
@@ -732,14 +868,37 @@ mod tests {
     #[test]
     fn a_hex_colour_in_code_gets_room_for_its_swatch_and_copies_without_it() {
         let Block::Paragraph(p) = &parse("`#0af`, **b** and `#zz`")[0] else { panic!() };
-        let (text, runs, swatches) = swatch_room(&p.text, &p.runs).unwrap();
-        assert_eq!(swatches, vec![(4, 0x00aaffff)]);
-        assert_eq!(text, format!("#0af{SWATCH_ROOM}, b and #zz"));
+        let Roomed { text, runs, swatches, .. } = with_room(&p.text, &p.runs).unwrap();
+        assert_eq!(swatches, vec![(CODE_ROOM.len() + 4, 0x00aaffff)]);
+        assert_eq!(text, format!("{CODE_ROOM}#0af{SWATCH_ROOM}, b and {CODE_ROOM}#zz{CODE_ROOM}"));
         let marked: Vec<&str> = runs.iter().map(|r| &text[r.range.clone()]).collect();
         assert_eq!(marked, vec!["#0af", "b", "#zz"]);
-        assert_eq!(without_swatch_room(&text), p.text);
-        assert_eq!(without_swatch_room("#0af\u{202F}"), "#0af");
-        assert_eq!(without_swatch_room("Oui\u{202F}!"), "Oui\u{202F}!");
+        assert_eq!(without_room(&text), p.text);
+        assert_eq!(without_room("#0af\u{202F}"), "#0af");
+        assert_eq!(without_room("Oui\u{202F}!"), "Oui\u{202F}!");
+    }
+
+    #[test]
+    fn a_chip_and_a_web_link_get_room_that_no_copy_holds() {
+        let read = parse("See [the **docs**](https://a.b), [here](wheel://pane/p1) [New](wheel://badge/green)");
+        let Block::Paragraph(p) = &read[0] else { panic!() };
+        assert_eq!(p.text, "See the docs, here New");
+        let room = with_room(&p.text, &p.runs).unwrap();
+        assert_eq!(room.text, format!("See the docs{ARROW_ROOM}, here {CHIP_ROOM}New{CHIP_ROOM}"));
+        assert_eq!(room.arrows, vec!["See the docs".len()]);
+        let chip = room.runs.iter().find(|r| r.mark.badge.is_some()).unwrap();
+        assert_eq!(&room.text[chip.range.clone()], format!("{CHIP_ROOM}New{CHIP_ROOM}"));
+        assert_eq!(without_room(&room.text), p.text);
+    }
+
+    #[test]
+    fn layout_tags_hold_the_markdown_a_reply_does() {
+        let read = parse(&wheel_chat::marks::reply_markdown("<card>\n  - one\n  - two\n  <row><icon name=\"check\"/> **Done** <badge>New</badge></row>\n</card>".into(), String::new()));
+        let [Block::Tags { wide, .. }] = &read[..] else { panic!("{read:?}") };
+        let [TagBlock::Box { nodes, .. }] = &wide[..] else { panic!("{wide:?}") };
+        let [TagBlock::Text { blocks, .. }, TagBlock::Row { nodes: row, .. }] = &nodes[..] else { panic!("{nodes:?}") };
+        assert!(matches!(&blocks[..], [Block::List(items)] if items.len() == 2));
+        assert!(matches!(&row[..], [TagBlock::Icon { .. }, TagBlock::Box { .. }]), "{row:?}");
     }
 
     #[test]

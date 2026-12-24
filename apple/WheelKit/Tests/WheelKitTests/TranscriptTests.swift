@@ -331,6 +331,24 @@ struct TranscriptTests {
         #expect(t.liveTurn(busy: true) == 0)
     }
 
+    @Test func theLastMessageIsTimedFromItsTurnOnTheDaemonsClock() {
+        var t = Transcript()
+        #expect(t.askedMs == nil)
+        t.reset([], daemonNow: Date(timeIntervalSince1970: 100), received: Date(timeIntervalSince1970: 105))
+        for (turn, at) in [(UInt64(1), 110.0), (2, 120)] {
+            t.apply(StampedEvent(.user(turn: turn, text: "go"), at: Date(timeIntervalSince1970: at)))
+        }
+        t.apply(StampedEvent(.turnStart(turn: 1), at: Date(timeIntervalSince1970: 111)))
+        #expect(t.askedMs == 111_000)
+        // The second message waited in the queue: its time is its turn's, not when it was sent.
+        t.apply(StampedEvent(.turnStart(turn: 2), at: Date(timeIntervalSince1970: 190)))
+        #expect(t.askedMs == 190_000)
+        // A reload is no message of the person's.
+        t.apply(StampedEvent(.reload(turn: 3, text: "Reload"), at: Date(timeIntervalSince1970: 200)))
+        t.apply(StampedEvent(.turnStart(turn: 3), at: Date(timeIntervalSince1970: 201)))
+        #expect(t.askedMs == 190_000)
+    }
+
     @Test func aTurnStoppedByThePersonSaysSo() {
         var t = Transcript()
         let start = Date(timeIntervalSince1970: 100)

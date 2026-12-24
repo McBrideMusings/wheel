@@ -105,7 +105,9 @@ pub struct Phone {
     pub chats: HashMap<String, crate::agent::PhoneChat>,
     /// The transcripts' texts as painted, their code highlights, diagrams and charts.
     pub drawn: Rc<Scoped<wheel_views::chat::Drawn>>,
+    pub pictures: Rc<Scoped<wheel_views::chat::Picture>>,
     pub highlights: wheel_views::chat::Highlights,
+    pub wraps: wheel_views::chat::Wraps,
     pub diagrams: wheel_views::diagrams::Diagrams,
     pub charts: wheel_views::charts::Charts,
     /// Each shown space's terminal look from its `terminal.*` settings, by `plugin_key(server, space)`.
@@ -505,6 +507,8 @@ pub fn key_pane(key: &str) -> &str {
 impl Render for Phone {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.controls.enter(wheel_plugin_view::scoped::SHELL);
+        self.pictures.clear(wheel_plugin_view::scoped::SHELL);
+        self.wraps.buttons.clear(wheel_plugin_view::scoped::SHELL);
         crate::native::begin_frame();
         crate::web::begin_frame(crate::web::blocked(self));
         self.sync_terms(window);
@@ -600,7 +604,9 @@ fn show(cx: &mut App, start: Start, typed: Option<String>, found: Vec<(String, S
                 terms: HashMap::new(),
                 chats: HashMap::new(),
                 drawn: Rc::default(),
+                pictures: Rc::default(),
                 highlights: Default::default(),
+                wraps: Default::default(),
                 diagrams: Default::default(),
                 charts: Default::default(),
                 term_looks: HashMap::new(),

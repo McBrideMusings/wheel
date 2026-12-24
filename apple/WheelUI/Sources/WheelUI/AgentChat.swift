@@ -550,7 +550,7 @@ public enum ChatItem: Identifiable {
         case let .row(row):
             switch row.row.kind.displayed {
             case let .user(text, _): return .plain(text)
-            case let .agent(text): return .markdown(text)
+            case let .agent(text): return .markdown(withoutTags(markdown: text))
             case let .thought(text): return .plain(expanded.contains(row.id) ? text : "")
             case let .tool(title, _, _, _, _): return .plain(title)
             case let .plan(entries): return .plain(entries.map(\.content).joined(separator: "\n"))

@@ -1,19 +1,10 @@
-//! Wheel's icons: Lucide (ISC, `icons/LICENSE-lucide`), drawn the same by every client because the
-//! icons ship as SVG inside the app (DESIGN.md › Direction). A page or a view names a Lucide icon by
+//! Wheel's icons: Lucide (ISC, `chat/icons/LICENSE-lucide`), drawn the same by every client because the
+//! icons ship as SVG inside the app (DESIGN.md › Direction, `wheel_chat::icons`). A page or a view names a Lucide icon by
 //! its own name; the SF Symbol and Material names pages already use map to their Lucide match.
-//! `icons/update-lucide.py` rewrites `icons/lucide.txt` from a Lucide release.
-use std::collections::HashMap;
-use std::sync::OnceLock;
-
-const DATA: &str = include_str!("../icons/lucide.txt");
+use wheel_chat::icons::table;
 
 /// The stroke width every icon draws with, on Lucide's 24-point grid (Lucide's own is 2).
 pub const STROKE: f32 = 1.75;
-
-fn table() -> &'static HashMap<&'static str, &'static str> {
-    static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    TABLE.get_or_init(|| DATA.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('\t')).collect())
-}
 
 /// SF Symbol and Material names, and the Lucide icon each draws as; `true` fills the icon's shape,
 /// for an SF name ending in `.fill` whose Lucide icon is one closed shape.

@@ -263,7 +263,7 @@ impl Client {
     }
     pub(super) fn sidebar_more_menu(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let at = self.sidebar_more_rect()?;
-        let mut list = div().absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).h(px(at.h)).py(px(4.)).rounded_lg().occlude()
+        let mut list = div().absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).h(px(at.h)).py(px(4.)).rounded(px(MORE_MENU_RADIUS)).occlude()
             .bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(CARD_BORDER)).flex().flex_col().text_sm();
         for (id, title) in sidebar::MORE_ITEMS {
             let icon = match id {

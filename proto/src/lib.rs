@@ -1894,11 +1894,14 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         full: bool,
     },
-    /// Draw `pane` in wheeld itself, with no client (ADR-0076), and reply `pane_rendered` naming the
+    /// Draw `pane` in wheeld itself, with no client, and reply `pane_rendered` naming the
     /// PNG on wheeld's machine, read with `GET /file`. `profile` is `phone`, `tablet`, `desktop`
     /// (the default) or `custom`; it sets the size in points, the device pixels per point and the
     /// part of the screen the system covers, and `width`, `height` and `scale` replace any of them
-    /// (`custom` needs `width` and `height`). A pane kind wheeld cannot draw fails with
+    /// (`custom` needs `width` and `height`). A web, browser or plugin-page pane is drawn by a
+    /// headless Chromium on wheeld's machine (ADR-0081), a browser pane at its home, after at
+    /// least `wait` seconds (0 to 60); a plugin script pane by wheeld's own renderer (ADR-0076).
+    /// A pane kind wheeld cannot draw fails with
     /// "not renderable headlessly: <why>"; a machine with no renderer fails with
     /// "no renderer: <why>".
     PaneRender {
@@ -1913,6 +1916,8 @@ pub enum ClientMsg {
         scale: Option<f32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait: Option<f32>,
     },
     /// What plugin pane `pane` renders from: every feed its script reads, with its params and
     /// value, and any other a connection is reading for the pane now. wheeld runs the script
@@ -3733,7 +3738,9 @@ pub enum ServerMsg {
     },
     /// `pane_render` drew `pane` as the PNG at `path` on wheeld's machine (`GET /file` reads it):
     /// `bytes` long, `width` × `height` device pixels, by `renderer` (the adapter, as in
-    /// `llvmpipe (LLVM 21.1.0, 256 bits) Vulkan Cpu`) in `ms` milliseconds.
+    /// `llvmpipe (LLVM 21.1.0, 256 bits) Vulkan Cpu`) in `ms` milliseconds. `notes` says what a
+    /// reader of a web page's picture should know: the page's errors, and whether it was still
+    /// changing.
     PaneRendered {
         req: u64,
         pane: String,
@@ -3744,6 +3751,8 @@ pub enum ServerMsg {
         profile: String,
         renderer: String,
         ms: u64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notes: Vec<String>,
     },
     /// What `pane_data` read.
     PaneData {
@@ -5185,7 +5194,7 @@ pub struct AgentFooter {
     /// The running background tasks, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<BackgroundTask>,
-    /// The background tasks that have ended, newest first, at most [`FINISHED_TASKS`]; each
+    /// The background tasks that have ended, newest first, at most [`FINISHED_TASKS`] of each kind; each
     /// carries its `end`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub finished: Vec<BackgroundTask>,
@@ -5299,7 +5308,7 @@ pub struct BackgroundTask {
     pub end: Option<TaskEnd>,
 }
 
-/// How many ended background tasks an agent's footer keeps.
+/// How many ended background tasks of each kind an agent's footer keeps.
 pub const FINISHED_TASKS: usize = 20;
 
 /// How a background task ended, as the agent reported it.

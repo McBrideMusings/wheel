@@ -43,6 +43,8 @@ pub struct Row {
     /// When the row's first event arrived, in seconds since 1970 on this client's clock; none for
     /// replayed history.
     pub started: Option<f64>,
+    /// On a `User` row: when its turn started, which a queued message waits for; none for replayed history.
+    pub began: Option<f64>,
     /// When a tool call or thought ended; none while it runs and for replayed history.
     pub ended: Option<f64>,
     /// On a `User` row: its turn ended, when (none for replayed history), and the person stopped it.
@@ -53,7 +55,7 @@ pub struct Row {
 
 impl Row {
     pub(crate) fn new(id: usize, kind: Kind, turn: Option<u64>, started: Option<f64>) -> Row {
-        Row { id, kind, turn, open: false, started, ended: None, turn_done: false, turn_ended: None, turn_stopped: false }
+        Row { id, kind, turn, open: false, started, began: None, ended: None, turn_done: false, turn_ended: None, turn_stopped: false }
     }
 
     /// The row as the shared chat library lays it out.
@@ -146,7 +148,7 @@ pub struct Transcript {
     pub tool_events: u64,
     /// This client's clock minus the daemon's, in seconds, as of the last attach: event stamps are
     /// on the daemon's clock.
-    clock_offset: f64,
+    pub(crate) clock_offset: f64,
 }
 
 /// What a right-click on a message offers (WheelUI's `MessageMenu.swift`): its two copies, then,
@@ -520,6 +522,7 @@ impl Transcript {
                 self.queued_turns.remove(position);
                 if let Kind::User { queued, .. } = &mut row.kind {
                     *queued = false;
+                    row.began = at;
                 }
                 self.rows.insert(settled, row);
                 self.touch(settled);
@@ -782,11 +785,17 @@ pub struct ChatType {
     pub images_inline: bool,
     /// The tallest a reply's image is drawn, in points.
     pub image_max_height: f32,
+    /// The widest the conversation is, in points (`chat.limit_width`); none is the whole pane.
+    pub max_width: Option<f32>,
+    /// A long line of code wraps until its block's button says otherwise.
+    pub code_wrap: bool,
+    /// Bold's colour inside a coloured box, over the setting's.
+    pub bold_tint: Option<u32>,
 }
 
 impl Default for ChatType {
     fn default() -> Self {
-        ChatType { size: CHAT_FONT_SIZE, line_height: wheel_chat::METRICS.line_height, paragraph_spacing: wheel_chat::METRICS.paragraph_spacing, family: ".SystemUIFont", bold_weight: 700., accent_bold: false, strong_text: false, images_inline: true, image_max_height: wheel_chat::METRICS.image_max_height as f32 }
+        ChatType { size: CHAT_FONT_SIZE, line_height: wheel_chat::METRICS.line_height, paragraph_spacing: wheel_chat::METRICS.paragraph_spacing, family: ".SystemUIFont", bold_weight: 700., accent_bold: false, strong_text: false, images_inline: true, image_max_height: wheel_chat::METRICS.image_max_height as f32, max_width: None, code_wrap: false, bold_tint: None }
     }
 }
 
@@ -809,6 +818,8 @@ impl ChatType {
             "chat.text.color" => ["muted", "strong"].contains(&value).then(|| self.strong_text = value == "strong"),
             "chat.images.inline" => ["true", "false"].contains(&value).then(|| self.images_inline = value == "true"),
             "chat.images.max_height" => number(60., 600.).map(|v| self.image_max_height = v as f32),
+            "chat.limit_width" => ["true", "false"].contains(&value).then(|| self.max_width = (value == "true").then_some(wheel_chat::METRICS.max_width as f32)),
+            "code.wrap" => ["scroll", "wrap"].contains(&value).then(|| self.code_wrap = value == "wrap"),
             _ => None,
         }
         .is_some()
@@ -816,7 +827,7 @@ impl ChatType {
 
     /// The colour of bold, headings and table headers, as `0xRRGGBB`.
     pub fn bold_colour(&self) -> u32 {
-        if self.accent_bold { crate::racks::ACCENT } else { crate::racks::TEXT_STRONG }
+        if let Some(tint) = self.bold_tint { tint } else if self.accent_bold { crate::racks::ACCENT } else { crate::racks::TEXT_STRONG }
     }
 
     /// The colour of a reply's body text, as `0xRRGGBB`.
@@ -909,10 +920,13 @@ mod tests {
     #[test]
     fn chat_type_takes_each_setting_and_refuses_what_wheeld_would() {
         let mut t = super::ChatType::default();
-        for (key, value) in [("chat.font.size", "18"), ("chat.line_height", "1.2"), ("chat.paragraph_spacing", "4"), ("chat.font.family", "serif"), ("chat.bold.weight", "600"), ("chat.bold.color", "accent"), ("chat.text.color", "strong"), ("chat.images.inline", "false"), ("chat.images.max_height", "300")] {
+        for (key, value) in [("chat.font.size", "18"), ("chat.line_height", "1.2"), ("chat.paragraph_spacing", "4"), ("chat.font.family", "serif"), ("chat.bold.weight", "600"), ("chat.bold.color", "accent"), ("chat.text.color", "strong"), ("chat.images.inline", "false"), ("chat.images.max_height", "300"), ("chat.limit_width", "true"), ("code.wrap", "wrap")] {
             assert!(t.apply(key, value), "{key}");
         }
-        assert_eq!(t, super::ChatType { size: 18., line_height: 1.2, paragraph_spacing: 4., family: "Charter", bold_weight: 600., accent_bold: true, strong_text: true, images_inline: false, image_max_height: 300. });
+        assert_eq!(t, super::ChatType { size: 18., line_height: 1.2, paragraph_spacing: 4., family: "Charter", bold_weight: 600., accent_bold: true, strong_text: true, images_inline: false, image_max_height: 300., max_width: Some(736.), code_wrap: true, bold_tint: None });
+        assert!(t.apply("chat.limit_width", "false"));
+        assert_eq!(t.max_width, None);
+        assert_eq!(super::ChatType::default().max_width, None);
         assert!(!t.apply("chat.bold.weight", "900"));
         assert!(!t.apply("chat.bold.color", "red"));
         assert!(!t.apply("chat.line_height", "3"));
@@ -1298,6 +1312,9 @@ mod tests {
         let lines = wheel_chat::chat_lines(t.chat_rows(), wheel_chat::ChatLayout::default(), false, 200.);
         let words: Vec<&str> = lines.iter().map(|l| l.words.as_str()).collect();
         assert_eq!(words, ["user", "Worked for 12s +1 \u{2212}1", "agent", "Edited 1 file +1 \u{2212}1 | x.txt +1 \u{2212}1"]);
+        // A pane card shows the last words, not the tags that close round them.
+        at(&mut t, 113_000, json!({"kind":"text","text":"\n\n<grid>\n<box>**Run the tests** <badge>Low</badge></box>\n</grid>"}));
+        assert_eq!(latest_reply(&t, 1).as_deref(), Some("**Run the tests** Low"));
         // While the call runs, the work line says what it is doing and the card waits.
         let mut t = Transcript::default();
         at(&mut t, 100_000, json!({"kind":"user","turn":1,"text":"go"}));
@@ -1323,7 +1340,9 @@ pub fn latest_reply(t: &Transcript, lines: usize) -> Option<String> {
         Kind::Reply(x) if !x.trim().is_empty() => Some(x.trim()),
         _ => None,
     })?;
-    // From the end, so a long reply streaming in costs only its last lines each frame.
-    let start = text.rmatch_indices('\n').nth(lines.max(1) - 1).map_or(0, |(i, _)| i + 1);
-    Some(text[start..].to_owned())
+    // Read whole: whether a tag draws depends on the lines before it.
+    let plain = wheel_chat::tags::without_tags(text.to_owned());
+    let mut last: Vec<&str> = plain.rsplit('\n').filter(|l| !l.trim().is_empty()).take(lines.max(1)).collect();
+    last.reverse();
+    (!last.is_empty()).then(|| last.join("\n"))
 }
