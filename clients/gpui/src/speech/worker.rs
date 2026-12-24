@@ -96,7 +96,7 @@ fn run(jobs: Receiver<Job>, events: UnboundedSender<Msg>) {
         match job {
             Job::Load { root, model } => {
                 if let Err(why) = state.recognizer(&root, &model) {
-                    eprintln!("wheel-gpui: speech: {why}");
+                    crate::applog::warn("speech", &why.to_string());
                 }
             }
             Job::Transcribe { take, samples, root, model } => {
@@ -168,7 +168,7 @@ impl State {
                 ..Default::default()
             })
             .map_err(|e| format!("{} did not load: {e}", model.name))?;
-            eprintln!("wheel-gpui: speech: {} loaded in {} ms ({THREADS} threads)", model.name, started.elapsed().as_millis());
+            crate::applog::info("speech", &format!("{} loaded in {} ms ({THREADS} threads)", model.name, started.elapsed().as_millis()));
             self.recognizer = Some((root.to_owned(), *model, recognizer));
         }
         Ok(&mut self.recognizer.as_mut().expect("loaded above").2)
