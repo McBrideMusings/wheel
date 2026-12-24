@@ -21,6 +21,7 @@ tungstenite = { version = "0.30", features = ["__rustls-tls"] }
 logship = { git = "https://github.com/McBrideMusings/logship", rev = "5ededdbd677ff30be2f278266790314ceba84d1c" }
 wheel-proto = { path = "../../../proto", features = ["tls", "hosts", "fetch"] }
 # The chat logic the iPhone app shares (ADR-0067).
+wheel-charts = { path = "../../../charts" }
 wheel-chat = { path = "../../../chat" }
 rustls = { version = "0.23", default-features = false }
 regex = "1"

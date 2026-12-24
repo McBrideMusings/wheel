@@ -6,6 +6,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+wheel-charts = { path = "../../../charts" }
 gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false }
 gpui-component = { git = "ssh://git@forgejo/pierce/gpui-component.git", branch = "wheel", default-features = false }
 wheel-luau = { path = "../luau" }

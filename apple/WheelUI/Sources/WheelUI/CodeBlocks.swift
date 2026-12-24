@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 import Textual
 import WheelKit
@@ -268,13 +267,13 @@ private struct CodeBlockView: View {
         #endif
     }
 
-    /// The fence's chart, or why it cannot be drawn; nil when the language is not chart, or when
-    /// the reply is still streaming and the chart does not parse yet, so it shows as code with no reason.
-    private var chart: Result<ChartFence.Chart, ChartFenceError>? {
-        guard ChartFence.handles(language), let read else { return nil }
-        let parsed = ChartFence.parse(read)
-        if case .failure = parsed, !settled { return nil }
-        return parsed
+    /// The fence's chart source and its layout; nil when the language is not chart, or when the reply
+    /// is still streaming and the chart does not draw yet, so it shows as code with no reason.
+    private var chart: (source: String, result: ChartResult)? {
+        guard isChart(language: language), let read else { return nil }
+        let result = ChartLayouts.result(read, width: ChartLayouts.nominal, height: 200, textSize: 10)
+        if result.scene == nil, !settled { return nil }
+        return (read, result)
     }
 
     /// The block's Mermaid source once the reply has settled, so a fence still streaming stays code.
@@ -305,7 +304,7 @@ private struct CodeBlockView: View {
         if showsSource, svgImage != nil { return "svg-source" }
         if mermaidImage != nil { return "mermaid" }
         if mermaidError != nil { return "mermaid-source" }
-        if let chart { return (try? chart.get()) == nil ? "chart-source" : "chart" }
+        if let chart { return chart.result.scene == nil ? "chart-source" : "chart" }
         if SVGFence.handles(language) { return svgImage == nil ? "svg-source" : "svg" }
         return "code"
     }
@@ -361,11 +360,16 @@ private struct CodeBlockView: View {
                 .help("Copy this code block")
             }
             .padding(.leading, 14)
-            // A diagram scales down to the block's width, so it sits outside the code's horizontal scroller.
+            // A diagram or chart fits the block's width, so it sits outside the code's horizontal scroller.
             if !showsSource, let mermaidImage {
                 picture(mermaidImage, tallest: 420, kind: "mermaid")
             } else if !showsSource, let svgImage {
                 picture(svgImage, tallest: 320, kind: "svg")
+            } else if diff == nil, let chart, chart.result.scene != nil {
+                ChartSceneView(source: chart.source)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
+                    .padding(.bottom, 10)
             } else {
                 Overflow {
                     HStack(alignment: .top, spacing: 12) {
@@ -391,8 +395,6 @@ private struct CodeBlockView: View {
                         }
                         if let diff {
                             DiffFenceView(lines: diff, look: look)
-                        } else if case .success(let chart) = chart {
-                            ChartFenceView(chart: chart).frame(height: 200)
                         } else {
                             configuration.label
                                 .font(look.codeFont(look.codeSize))
@@ -419,8 +421,8 @@ private struct CodeBlockView: View {
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)
             }
-            if case .failure(let error) = chart {
-                Text("The chart could not draw: \(error.reason)").customAttribute(ChatNonProse())
+            if let reason = chart?.result.error {
+                Text("The chart could not draw: \(reason)").customAttribute(ChatNonProse())
                     .font(look.meta)
                     .foregroundStyle(.red)
                     .padding(.horizontal, 12)
@@ -522,10 +524,10 @@ private struct CodeBlockView: View {
         if !readable {
             UILog.info("code block in \(agent): Textual's CodeBlockProxy holds no AttributedSubstring, so its code cannot be read")
         }
-        switch chart {
-        case .success(let c)?: UILog.info("chart in \(agent): \(c.mark), \(c.rows.count) rows")
-        case .failure(let e)?: UILog.info("chart in \(agent) could not draw: \(e.reason)")
-        case nil: break
+        if let scene = chart?.result.scene {
+            UILog.info("chart in \(agent): \(scene.marks.joined(separator: "+")), \(scene.rows) rows")
+        } else if let reason = chart?.result.error {
+            UILog.info("chart in \(agent) could not draw: \(reason)")
         }
         if SVGFence.handles(language), settled, let read, svgSanitize(source: read) == nil {
             UILog.info("svg in \(agent): shown as source, it did not sanitize")
@@ -549,26 +551,6 @@ private struct CodeBlockView: View {
             try? await Task.sleep(for: .milliseconds(1500))
             copied = false
         }
-    }
-}
-
-/// A chart fence drawn with Swift Charts, as the page Chart component draws its rows.
-private struct ChartFenceView: View {
-    let chart: ChartFence.Chart
-
-    var body: some View {
-        Chart(Array(chart.rows.enumerated()), id: \.offset) { _, r in
-            let x = PlottableValue.value("x", r.x)
-            let y = PlottableValue.value("y", r.y)
-            let s = PlottableValue.value("series", r.series)
-            switch chart.mark {
-            case "line": LineMark(x: x, y: y).foregroundStyle(by: s)
-            case "point": PointMark(x: x, y: y).foregroundStyle(by: s)
-            case "area": AreaMark(x: x, y: y).foregroundStyle(by: s)
-            default: BarMark(x: x, y: y).foregroundStyle(by: s)
-            }
-        }
-        .chartLegend(chart.rows.contains { !$0.series.isEmpty } ? .visible : .hidden)
     }
 }
 

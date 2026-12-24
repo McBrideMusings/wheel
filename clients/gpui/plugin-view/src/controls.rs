@@ -1024,17 +1024,18 @@ impl<C: PluginClient> Draw<'_, C> {
     }
 
     fn chart(&self, n: &ViewNode, outer: Env) -> gpui::AnyElement {
-        let mark = n.string("mark").filter(|m| matches!(*m, "line" | "point" | "area")).unwrap_or("bar");
-        let data: Vec<Json> = n.props.get("data").and_then(Json::as_array).into_iter().flatten()
-            .map(|d| json!({"x": d.get("x").cloned().unwrap_or(json!("")), "y": d.get("y").cloned().unwrap_or(json!(0)), "series": d.get("series").cloned().unwrap_or(json!(""))})).collect();
-        match crate::charts::parse(&json!({"mark": mark, "data": data}).to_string()) {
-            Ok(spec) => {
-                let spec = Rc::new(spec);
+        // The component's props are the block: a Vega-Lite object.
+        let spec: serde_json::Map<String, Json> = ["title", "description", "data", "mark", "encoding", "layer", "height"]
+            .into_iter()
+            .filter_map(|k| n.props.get(k).map(|v| (k.to_owned(), v.clone())))
+            .collect();
+        match crate::charts::cached(&Json::Object(spec).to_string(), 120.) {
+            Ok(chart) => {
                 let mut legend = div().flex().flex_wrap().gap_3().text_size(px(11.)).text_color(rgba(SECONDARY));
-                for (si, s) in spec.series.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
-                    legend = legend.child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(crate::charts::series_color(si))).child(self.words(n, &format!("legend{si}"), s.clone())));
+                for (i, entry) in chart.measured.legend.iter().enumerate() {
+                    legend = legend.child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_sm().bg(crate::charts::color(entry.color))).child(self.words(n, &format!("legend{i}"), entry.name.clone())));
                 }
-                greedy(div().flex().flex_col().gap(px(4.)), outer).child(div().h(px(120.)).w_full().child(crate::charts::plot(spec))).child(legend).into_any_element()
+                greedy(div().flex().flex_col().gap(px(4.)), outer).child(div().h(px(chart.height())).w_full().child(crate::charts::ChartPlot { chart })).child(legend).into_any_element()
             }
             Err(e) => div().text_color(rgba(SECONDARY)).child(e).into_any_element(),
         }
