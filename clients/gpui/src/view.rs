@@ -1393,7 +1393,8 @@ impl Client {
         }
         let remembered = self.space_id.as_ref().and_then(|s| self.space_focus.get(s)).filter(|p| drawn.contains(p));
         match remembered.or(drawn.first()).cloned() {
-            Some(pane) => self.jump_to(&pane),
+            // Switching spaces is the person's own move: no ring.
+            Some(pane) => self.focus_pane(&pane),
             None => {
                 self.focus.current = None;
                 self.native.focus("");
