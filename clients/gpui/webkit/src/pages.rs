@@ -35,7 +35,7 @@ use wheel_gpui_core::{artifact_page, chat_links::Held, layout::ServedPage, loopb
 use serde_json::{Map, Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     ffi::c_void,
     rc::{Rc, Weak},
     time::{Duration, Instant},
@@ -54,6 +54,33 @@ fn size_script() -> String {
 /// Whether the page makes sound: 1 while it does, muted and paused media aside. WebKit's own
 /// property, observed on every page whose WebKit has it (`Pages::watch_sound`).
 const SOUND: &str = "_isPlayingAudio";
+
+/// The message handler `PageSoundScript` posts to.
+const SOUND_LEVEL: &str = "wheelSound";
+
+/// The script WheelUI's `PageSoundScript.script` holds, read out of that Swift raw string, so the
+/// phone's pages and these say the same.
+fn sound_script() -> String {
+    swift_raw_string(include_str!("../../../../apple/WheelUI/Sources/WheelUI/PageSoundScript.swift"), "script = #\"\"\"\n")
+}
+
+/// Takes one frame's report into its page's: `loud`, `quiet` or `none`, and `new` for a new page.
+fn heard_level(frames: &mut BTreeMap<String, bool>, frame: &str, state: &str) {
+    match state {
+        "loud" | "quiet" => {
+            frames.insert(frame.to_owned(), state == "loud");
+        }
+        "new" => frames.clear(),
+        _ => {
+            frames.remove(frame);
+        }
+    }
+}
+
+/// Whether a page WebKit calls playing only sends silence: a frame runs web audio and none is loud.
+fn silent(frames: &BTreeMap<String, bool>) -> bool {
+    !frames.is_empty() && frames.values().all(|loud| !loud)
+}
 
 /// The key paths of a browser's view that change its chrome.
 const OBSERVED: [&str; 6] = ["URL", "title", "loading", "estimatedProgress", "canGoBack", "canGoForward"];
@@ -153,6 +180,8 @@ pub struct Pages {
     waiting: RefCell<BTreeSet<String>>,
     /// The pages that make sound now.
     sounding: RefCell<BTreeSet<String>>,
+    /// By page, then frame: whether what it sends to the speakers is above silence.
+    levels: RefCell<BTreeMap<String, BTreeMap<String, bool>>>,
     gpu: GpuWatch,
     /// What pictures a page: `record`, `composite` and the visibility hold; None on the phone.
     capture: Option<Capture>,
@@ -247,6 +276,12 @@ define_class!(
             } else if name == SIZE {
                 if let Some(height) = body.downcast_ref::<NSNumber>().map(NSNumber::as_f64) {
                     p.emit(json!({"event": "embed_size", "pane": self.ivars().pane, "height": height}));
+                }
+            } else if name == SOUND_LEVEL {
+                // A popup shares its opener's handlers; only the pane's own view speaks for the pane.
+                let from = unsafe { message.webView() };
+                if from.is_some() && from == p.view(&self.ivars().pane) {
+                    p.sound_level(&self.ivars().pane, &body);
                 }
             } else {
                 p.console(&self.ivars().pane, &body);
@@ -452,6 +487,7 @@ impl Pages {
             errors: RefCell::default(),
             waiting: RefCell::default(),
             sounding: RefCell::default(),
+            levels: RefCell::default(),
             gpu: GpuWatch::default(),
             capture,
             #[cfg(target_os = "macos")]
@@ -736,7 +772,9 @@ impl Pages {
         if has_sound(&page.view) {
             // SAFETY: `watch_sound` added it to every page whose WebKit has the property.
             unsafe { page.view.removeObserver_forKeyPath(&page.delegate, &NSString::from_str(SOUND)) };
+            unsafe { page.view.configuration().userContentController().removeScriptMessageHandlerForName(&NSString::from_str(SOUND_LEVEL)) };
         }
+        self.levels.borrow_mut().remove(pane);
         self.set_sounding(pane, false);
         silence(&page.view);
         unsafe {
@@ -767,6 +805,14 @@ impl Pages {
         if has_sound(view) {
             // SAFETY: `close` removes it before the view and its delegate go.
             unsafe { view.addObserver_forKeyPath_options_context(delegate, &NSString::from_str(SOUND), NSKeyValueObservingOptions::New, std::ptr::null_mut()) };
+            let mtm = main_thread();
+            // SAFETY: `close` removes the handler; the script goes with the view's configuration.
+            unsafe {
+                let controller = view.configuration().userContentController();
+                let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(WKUserScript::alloc(mtm), &NSString::from_str(&sound_script()), WKUserScriptInjectionTime::AtDocumentStart, false);
+                controller.addUserScript(&script);
+                controller.addScriptMessageHandler_name(ProtocolObject::from_ref(delegate), &NSString::from_str(SOUND_LEVEL));
+            }
         } else {
             self.log(format!("sound: this WebKit has no {SOUND}, so no page is marked as sounding"));
         }
@@ -776,7 +822,17 @@ impl Pages {
         let Some(view) = self.view(pane) else { return };
         // SAFETY: a BOOL property the view was asked for when it was observed.
         let playing: bool = unsafe { msg_send![&*view, _isPlayingAudio] };
-        self.set_sounding(pane, playing);
+        let quiet = self.levels.borrow().get(pane).is_some_and(silent);
+        self.set_sounding(pane, playing && !quiet);
+    }
+
+    /// A frame of `pane`'s page said what it sends to the speakers.
+    fn sound_level(&self, pane: &str, body: &AnyObject) {
+        let Some(report) = body.downcast_ref::<NSDictionary>() else { return };
+        let word = |key: &str| report.objectForKey(&*NSString::from_str(key)).and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string());
+        let (Some(frame), Some(state)) = (word("frame"), word("state")) else { return };
+        heard_level(self.levels.borrow_mut().entry(pane.to_owned()).or_default(), &frame, &state);
+        self.sound_changed(pane);
     }
 
     /// Say it once per change.
@@ -1305,6 +1361,7 @@ impl Pages {
                 unsafe {
                     controller.removeAllUserScripts();
                     controller.addUserScript(&script(&console_script(), true));
+                    controller.addUserScript(&script(&sound_script(), true));
                     if let Some(cookies) = cookies {
                         controller.addUserScript(&script(&cookie_jar::script(&cookies), false));
                     }
@@ -1583,6 +1640,21 @@ fn no_popups_unasked(configuration: &WKWebViewConfiguration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_quiet_only_while_its_web_audio_sends_silence() {
+        assert!(sound_script().contains("messageHandlers.wheelSound"));
+        let mut frames = BTreeMap::new();
+        assert!(!silent(&frames), "a page with no web audio is WebKit's to judge");
+        heard_level(&mut frames, "a", "quiet");
+        assert!(silent(&frames));
+        heard_level(&mut frames, "b", "loud");
+        assert!(!silent(&frames), "one loud frame is enough");
+        heard_level(&mut frames, "b", "none");
+        assert!(silent(&frames));
+        heard_level(&mut frames, "c", "new");
+        assert!(!silent(&frames));
+    }
 
     #[test]
     fn the_console_script_is_read_out_of_the_swift_source() {

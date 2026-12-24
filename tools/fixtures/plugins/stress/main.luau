@@ -69,7 +69,7 @@ local heavy = {
     Button = function(t) return column(MANY, function(i) return ui.Button{ child = text(i, t), action = act() } end) end,
     Canvas = waveforms,
     Card = function(t) return column(MANY, function(i) return ui.Card{ child = text(i, t) } end) end,
-    Chart = function(t) return ui.Chart{ mark = "bar", data = points(t) } end,
+    Chart = function(t) return ui.Chart{ mark = "bar", data = { values = points(t) }, encoding = { x = { field = "x" }, y = { field = "y", type = "quantitative" } } } end,
     CheckBox = function(t) return column(MANY, function(i) return ui.CheckBox{ label = label(i, t), value = i % 2 == 0 } end) end,
     ChoicePicker = function(t) return column(200, function(i) return ui.ChoicePicker{ label = `{i}`, options = options(t), value = { "a" }, variant = "mutuallyExclusive" } end) end,
     ColorPicker = function(t) return column(MANY, function(i) return ui.ColorPicker{ title = label(i, t), value = "#3478F6" } end) end,

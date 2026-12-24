@@ -1,5 +1,4 @@
 import WheelKit
-import Charts
 import MapKit
 import SwiftUI
 
@@ -378,24 +377,17 @@ private func placement(_ name: String?) -> ToolbarItemPlacement {
     }
 }
 
-// MARK: Chart { marks } — `mark` (bar, line, point, area), `data` [{x, y, series}]; x is text
+// MARK: Chart — the props are a Vega-Lite object: `mark`, `data.values`, `encoding`, `layer`, `title`
 struct PaneChartView: View {
     let node: ViewNode
     var body: some View {
-        let rows = (node.props["data"]?.arrayValue ?? []).compactMap { $0.dictionaryValue }
-        let kind = node.string("mark") ?? "bar"
-        Chart(Array(rows.enumerated()), id: \.offset) { _, r in
-            let x = PlottableValue.value("x", r["x"]?.stringValue ?? "")
-            let y = PlottableValue.value("y", r["y"]?.numberValue ?? 0)
-            let s = PlottableValue.value("series", r["series"]?.stringValue ?? "")
-            switch kind {
-            case "line": LineMark(x: x, y: y).foregroundStyle(by: s)
-            case "point": PointMark(x: x, y: y).foregroundStyle(by: s)
-            case "area": AreaMark(x: x, y: y).foregroundStyle(by: s)
-            default: BarMark(x: x, y: y).foregroundStyle(by: s)
-            }
-        }
-        .frame(minHeight: 120)
+        ChartSceneView(source: source, height: 120)
+    }
+
+    private var source: String {
+        let keys = ["title", "description", "data", "mark", "encoding", "layer", "height"]
+        let spec = node.props.filter { keys.contains($0.key) }
+        return (try? JSONSerialization.data(withJSONObject: spec.mapValues(\.foundation))).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
 }
 

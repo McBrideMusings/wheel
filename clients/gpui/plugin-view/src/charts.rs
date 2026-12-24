@@ -1,256 +1,115 @@
-//! A reply's charts: a ```chart block holds one JSON object with the page Chart component's props,
-//! `mark` (bar, line, point or area; bar when absent) and `data` [{x, y, series}], and is drawn in
-//! the code block's frame with gpui-component's plot layer, bars and areas stacked by series as
-//! Swift Charts stacks them. A block that does not parse keeps its source with the reason under it.
-//! `/state` lists every chart a reply drew under `chat_charts`, by agent.
-use gpui::{App, Pixels, Window, px, rgb};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+//! Paints `wheel-charts` shapes with GPUI, for a reply's ```` ```chart ```` block and a page's
+//! `Chart` component alike. `/state` lists every chart a reply drew under `chat_charts`, by agent.
+
+use gpui::{App, Pixels, TextAlign, Window, px, rgb};
 use gpui_component::plot::{IntoPlot, Plot, label::{PlotLabel, Text}};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::{BTreeMap, HashMap}, rc::Rc};
+pub use wheel_charts::{Color, Item, Scene, is_chart};
+use wheel_gpui_core::racks;
 
-/// A chart's spec parsed once, or the parse error.
-pub type Parsed = Rc<Result<Rc<Spec>, String>>;
-
-/// The plot's height in points, legend and header aside.
+/// The height a reply's chart takes unless it asks for another or needs more.
 pub const HEIGHT: f32 = 200.;
+/// The width a chart is measured at to learn its height and legend before it has bounds.
+const NOMINAL: f64 = 600.;
+const TEXT: f64 = 10.;
 
-/// The series colours, in the order series first appear.
-const PALETTE: [u32; 6] = wheel_gpui_core::racks::CHART_SERIES;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mark {
-    Bar,
-    Line,
-    Point,
-    Area,
+pub fn color(c: Color) -> gpui::Hsla {
+    rgb(c.rgb(racks::SURFACE_CONTROL, racks::LINE_DIVIDER, racks::TEXT_PRIMARY, racks::TEXT_SECONDARY)).into()
 }
 
-impl Mark {
-    pub fn name(self) -> &'static str {
-        match self {
-            Mark::Bar => "bar",
-            Mark::Line => "line",
-            Mark::Point => "point",
-            Mark::Area => "area",
+/// A chart source laid out, kept by the width it was last painted at.
+pub struct Chart {
+    pub source: String,
+    height: f32,
+    /// The layout at [`NOMINAL`] width: its height and legend hold at any width.
+    pub measured: Rc<Scene>,
+    painted: RefCell<Option<(u32, Rc<Scene>)>>,
+}
+
+impl Chart {
+    pub fn new(source: &str, height: f32) -> Result<Rc<Chart>, String> {
+        let measured = Rc::new(wheel_charts::render(source, NOMINAL, f64::from(height), TEXT)?);
+        Ok(Rc::new(Chart { source: source.to_owned(), height, measured, painted: RefCell::default() }))
+    }
+
+    pub fn height(&self) -> f32 {
+        self.measured.height as f32
+    }
+
+    fn at(&self, width: f32) -> Rc<Scene> {
+        let key = width.round() as u32;
+        if let Some((w, s)) = &*self.painted.borrow()
+            && *w == key
+        {
+            return s.clone();
         }
-    }
-}
-
-/// A parsed chart: its mark, its x categories and series in first-seen order, and each
-/// (x, series) value, summed when a row repeats one.
-#[derive(Debug, PartialEq)]
-pub struct Spec {
-    pub mark: Mark,
-    pub xs: Vec<String>,
-    pub series: Vec<String>,
-    pub values: BTreeMap<(usize, usize), f64>,
-    pub rows: usize,
-}
-
-/// Whether a fenced block's language names a chart.
-pub fn is_chart(language: Option<&str>) -> bool {
-    language.is_some_and(|l| l.trim().eq_ignore_ascii_case("chart"))
-}
-
-/// A JSON value as the text a category shows: a string as written, a number without a trailing `.0`.
-fn label(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.as_f64().map(|f| fmt(f, if f.fract() == 0. { 1. } else { 0.01 })).unwrap_or_else(|| n.to_string())),
-        _ => None,
-    }
-}
-
-/// The chart in `source`, or why it cannot be drawn. The reasons match WheelKit's `ChartFence`.
-pub fn parse(source: &str) -> Result<Spec, String> {
-    let v: Value = serde_json::from_str(source).map_err(|_| "it is not JSON".to_owned())?;
-    let Value::Object(o) = v else { return Err("it must be one JSON object with mark and data".into()) };
-    let mark = match o.get("mark") {
-        None | Some(Value::Null) => Mark::Bar,
-        Some(Value::String(m)) => match m.as_str() {
-            "bar" => Mark::Bar,
-            "line" => Mark::Line,
-            "point" => Mark::Point,
-            "area" => Mark::Area,
-            other => return Err(format!("mark \"{other}\" is not bar, line, point or area")),
-        },
-        Some(_) => return Err("mark must be bar, line, point or area".into()),
-    };
-    let Some(Value::Array(data)) = o.get("data") else { return Err("data must be a list of {x, y, series} rows".into()) };
-    if data.is_empty() {
-        return Err("data has no rows".into());
-    }
-    let (mut xs, mut series, mut values) = (Vec::<String>::new(), Vec::<String>::new(), BTreeMap::new());
-    for (i, row) in data.iter().enumerate() {
-        let n = i + 1;
-        let x = row.get("x").and_then(label).ok_or_else(|| format!("row {n} has no x"))?;
-        let y = row.get("y").and_then(Value::as_f64).ok_or_else(|| format!("row {n} has no number y"))?;
-        let s = match row.get("series") {
-            None | Some(Value::Null) => String::new(),
-            Some(v) => label(v).ok_or_else(|| format!("row {n}'s series is not text"))?,
-        };
-        let xi = xs.iter().position(|e| *e == x).unwrap_or_else(|| {
-            xs.push(x);
-            xs.len() - 1
-        });
-        let si = series.iter().position(|e| *e == s).unwrap_or_else(|| {
-            series.push(s);
-            series.len() - 1
-        });
-        *values.entry((xi, si)).or_insert(0.) += y;
-    }
-    Ok(Spec { mark, xs, series, values, rows: data.len() })
-}
-
-/// `v` written with as many decimals as `step` needs.
-fn fmt(v: f64, step: f64) -> String {
-    let decimals = if step >= 1. { 0 } else { (-step.log10()).ceil().clamp(0., 6.) as usize };
-    let s = format!("{v:.decimals$}");
-    if s == "-0" { "0".into() } else { s }
-}
-
-impl Spec {
-    /// Each x's (bottom, top) per series: stacked for bars and areas, from zero for lines and points.
-    fn spans(&self) -> BTreeMap<(usize, usize), (f64, f64)> {
-        let mut spans = BTreeMap::new();
-        for xi in 0..self.xs.len() {
-            let (mut up, mut down) = (0., 0.);
-            for si in 0..self.series.len() {
-                let Some(&v) = self.values.get(&(xi, si)) else { continue };
-                let stacked = matches!(self.mark, Mark::Bar | Mark::Area);
-                let span = if !stacked {
-                    (0., v)
-                } else if v >= 0. {
-                    up += v;
-                    (up - v, up)
-                } else {
-                    down += v;
-                    (down - v, down)
-                };
-                spans.insert((xi, si), span);
-            }
-        }
-        spans
-    }
-
-    /// The y axis: its low and high ends and its tick step, a 1, 2 or 5 times a power of ten
-    /// giving about four steps, always including zero.
-    pub fn axis(&self) -> (f64, f64, f64) {
-        let spans = self.spans();
-        let lo = spans.values().map(|s| s.0.min(s.1)).fold(0., f64::min);
-        let hi = spans.values().map(|s| s.0.max(s.1)).fold(0., f64::max);
-        let range = if hi > lo { hi - lo } else { 1. };
-        let raw = range / 4.;
-        let mag = 10f64.powf(raw.log10().floor());
-        let step = [1., 2., 5., 10.].iter().map(|m| m * mag).find(|s| *s >= raw).unwrap_or(10. * mag);
-        ((lo / step).floor() * step, (hi / step).ceil() * step, step)
+        let scene = wheel_charts::render(&self.source, f64::from(width), f64::from(self.height), TEXT).map(Rc::new).unwrap_or_else(|_| self.measured.clone());
+        *self.painted.borrow_mut() = Some((key, scene.clone()));
+        scene
     }
 
     /// What `/state` lists for the chart.
     pub fn json(&self) -> Value {
-        json!({"mark": self.mark.name(), "rows": self.rows, "x": self.xs, "series": self.series})
+        let s = &self.measured;
+        json!({"mark": s.marks.join("+"), "rows": s.rows, "x": s.categories, "series": s.legend.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), "data": s.data.iter().map(|d| d.label.as_str()).collect::<Vec<_>>()})
     }
 }
 
-/// The plot: axis, grid and marks, painted into its bounds.
+/// The shapes, painted into the plot's bounds.
 #[derive(IntoPlot)]
 pub struct ChartPlot {
-    pub spec: Rc<Spec>,
-}
-
-/// The plot of `spec` for a plugin pane's Chart.
-pub fn plot(spec: Rc<Spec>) -> ChartPlot {
-    ChartPlot { spec }
-}
-
-/// Series `si`'s colour, as its legend shows it.
-pub fn series_color(si: usize) -> gpui::Hsla {
-    color(si, 1.)
-}
-
-pub fn color(si: usize, alpha: f32) -> gpui::Hsla {
-    let mut c: gpui::Hsla = rgb(PALETTE[si % PALETTE.len()]).into();
-    c.a = alpha;
-    c
+    pub chart: Rc<Chart>,
 }
 
 impl Plot for ChartPlot {
     fn paint(&mut self, bounds: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let spec = &self.spec;
-        let (lo, hi, step) = spec.axis();
+        let scene = self.chart.at(f32::from(bounds.size.width));
         let o = bounds.origin;
-        let (left, right, top) = (44., f32::from(bounds.size.width) - 8., 8.);
-        let bottom = f32::from(bounds.size.height) - 18.;
-        let y_of = |v: f64| bottom - ((v - lo) / (hi - lo).max(f64::EPSILON)) as f32 * (bottom - top);
-        let at = |x: f32, y: f32| gpui::point(o.x + px(x), o.y + px(y));
-        let dim: gpui::Hsla = rgb(wheel_gpui_core::racks::TEXT_SECONDARY).into();
+        let at = |x: f64, y: f64| gpui::point(o.x + px(x as f32), o.y + px(y as f32));
         let mut labels = Vec::new();
-        let mut v = lo;
-        while v <= hi + step / 2. {
-            let y = y_of(v);
-            let mut grid = gpui::PathBuilder::stroke(px(1.));
-            grid.move_to(at(left, y));
-            grid.line_to(at(right, y));
-            if let Ok(path) = grid.build() {
-                window.paint_path(path, rgb(if v == 0. { wheel_gpui_core::racks::LINE_DIVIDER } else { wheel_gpui_core::racks::SURFACE_CONTROL }));
-            }
-            labels.push(Text::new(fmt(v, step), gpui::point(px(left - 6.), px(y - 6.)), dim).align(gpui::TextAlign::Right));
-            v += step;
-        }
-        let n = spec.xs.len().max(1);
-        let band = (right - left) / n as f32;
-        let centre = |xi: usize| left + (xi as f32 + 0.5) * band;
-        let every = ((n as f32 * 44.) / (right - left)).ceil().max(1.) as usize;
-        for (xi, x) in spec.xs.iter().enumerate().filter(|(i, _)| i % every == 0) {
-            labels.push(Text::new(x.clone(), gpui::point(px(centre(xi)), px(bottom + 4.)), dim).align(gpui::TextAlign::Center));
-        }
-        let spans = spec.spans();
-        match spec.mark {
-            Mark::Bar => {
-                let w = (band * 0.6).max(1.);
-                for (&(xi, si), &(a, b)) in &spans {
-                    let (y0, y1) = (y_of(a).min(y_of(b)), y_of(a).max(y_of(b)));
-                    window.paint_quad(gpui::fill(gpui::Bounds::new(at(centre(xi) - w / 2., y0), gpui::size(px(w), px((y1 - y0).max(1.)))), color(si, 1.)));
+        for item in &scene.items {
+            match item {
+                Item::Rect { x, y, w, h, color: c, radius } => {
+                    let area = gpui::Bounds::new(at(*x, *y), gpui::size(px(*w as f32), px(*h as f32)));
+                    window.paint_quad(gpui::quad(area, px(*radius as f32), color(*c), px(0.), color(*c), gpui::BorderStyle::default()));
                 }
-            }
-            Mark::Point => {
-                for (&(xi, si), &(_, b)) in &spans {
-                    let r = 4.;
-                    window.paint_quad(gpui::quad(gpui::Bounds::new(at(centre(xi) - r, y_of(b) - r), gpui::size(px(2. * r), px(2. * r))), px(r), color(si, 1.), px(0.), color(si, 1.), gpui::BorderStyle::default()));
+                Item::Circle { cx, cy, r, color: c } => {
+                    let area = gpui::Bounds::new(at(cx - r, cy - r), gpui::size(px(2. * *r as f32), px(2. * *r as f32)));
+                    window.paint_quad(gpui::quad(area, px(*r as f32), color(*c), px(0.), color(*c), gpui::BorderStyle::default()));
                 }
-            }
-            Mark::Line | Mark::Area => {
-                for si in 0..spec.series.len() {
-                    let pts: Vec<(usize, f64, f64)> = (0..spec.xs.len()).filter_map(|xi| spans.get(&(xi, si)).map(|&(a, b)| (xi, a, b))).collect();
-                    if pts.is_empty() {
-                        continue;
+                Item::Line { points, color: c, width, dashed } => {
+                    let mut path = gpui::PathBuilder::stroke(px(*width as f32));
+                    if *dashed {
+                        path = path.dash_array(&[px(5.), px(3.)]);
                     }
-                    if spec.mark == Mark::Area && pts.len() > 1 {
-                        let mut fill = gpui::PathBuilder::fill();
-                        fill.move_to(at(centre(pts[0].0), y_of(pts[0].2)));
-                        for p in &pts[1..] {
-                            fill.line_to(at(centre(p.0), y_of(p.2)));
-                        }
-                        for p in pts.iter().rev() {
-                            fill.line_to(at(centre(p.0), y_of(p.1)));
-                        }
-                        fill.close();
-                        if let Ok(path) = fill.build() {
-                            window.paint_path(path, color(si, 0.45));
-                        }
+                    for (i, p) in points.iter().enumerate() {
+                        if i == 0 { path.move_to(at(p.0, p.1)) } else { path.line_to(at(p.0, p.1)) }
                     }
-                    let mut line = gpui::PathBuilder::stroke(px(2.));
-                    line.move_to(at(centre(pts[0].0), y_of(pts[0].2)));
-                    for p in &pts[1..] {
-                        line.line_to(at(centre(p.0), y_of(p.2)));
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, color(*c));
                     }
-                    if pts.len() == 1 {
-                        let r = 3.;
-                        window.paint_quad(gpui::quad(gpui::Bounds::new(at(centre(pts[0].0) - r, y_of(pts[0].2) - r), gpui::size(px(2. * r), px(2. * r))), px(r), color(si, 1.), px(0.), color(si, 1.), gpui::BorderStyle::default()));
-                    } else if let Ok(path) = line.build() {
-                        window.paint_path(path, color(si, 1.));
+                }
+                Item::Polygon { points, color: c, opacity } => {
+                    let mut path = gpui::PathBuilder::fill();
+                    for (i, p) in points.iter().enumerate() {
+                        if i == 0 { path.move_to(at(p.0, p.1)) } else { path.line_to(at(p.0, p.1)) }
                     }
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        let mut fill = color(*c);
+                        fill.a = *opacity as f32;
+                        window.paint_path(path, fill);
+                    }
+                }
+                Item::Text { x, y, text, size, anchor, color: c } => {
+                    let align = match anchor {
+                        wheel_charts::Anchor::Start => TextAlign::Left,
+                        wheel_charts::Anchor::Middle => TextAlign::Center,
+                        wheel_charts::Anchor::End => TextAlign::Right,
+                    };
+                    let origin = gpui::point(px(*x as f32), px((y - size * 0.6) as f32));
+                    labels.push(Text::new(text.clone(), origin, color(*c)).font_size(px(*size as f32)).align(align));
                 }
             }
         }
@@ -261,52 +120,30 @@ impl Plot for ChartPlot {
 /// One agent's drawn charts, by (row, nth chart block in it).
 pub type Shown = BTreeMap<(usize, usize), Value>;
 
-/// Every chart the transcripts parsed, by source, and what each reply showed.
+/// A block's chart, or why it cannot be drawn.
+pub type Parsed = Result<Rc<Chart>, String>;
+
+/// What each agent's replies showed.
 #[derive(Default)]
 pub struct Charts {
-    pub parsed: RefCell<HashMap<String, Parsed>>,
     pub shown: RefCell<HashMap<String, Shown>>,
 }
 
-impl Charts {
-    pub fn spec(&self, source: &str) -> Rc<Result<Rc<Spec>, String>> {
-        let mut parsed = self.parsed.borrow_mut();
+/// [`Chart::new`] once per source and height: a redraw with the same data reads and lays out nothing.
+pub fn cached(source: &str, height: f32) -> Parsed {
+    thread_local!(static PARSED: RefCell<HashMap<(String, u32), Parsed>> = RefCell::default());
+    PARSED.with_borrow_mut(|parsed| {
         if parsed.len() > 64 {
             parsed.clear();
         }
-        parsed.entry(source.to_owned()).or_insert_with(|| Rc::new(parse(source).map(Rc::new))).clone()
-    }
+        parsed.entry((source.to_owned(), height.to_bits())).or_insert_with(|| Chart::new(source, height)).clone()
+    })
+}
+
+impl Charts {
 
     /// Every chart each agent's replies drew, as `/state` lists them.
     pub fn json(&self) -> Value {
         Value::Object(self.shown.borrow().iter().map(|(agent, shown)| (agent.clone(), Value::Array(shown.values().cloned().collect()))).collect())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[allow(unused_imports)]
-    use crate::prelude::*;
-    #[allow(unused_imports)]
-    use serde_json::{Value as Json, json};
-
-    #[test]
-    fn rows_stack_by_series_and_bad_blocks_say_why() {
-        let spec = parse(r#"{"mark":"bar","data":[{"x":"Mon","y":3,"series":"a"},{"x":"Mon","y":2,"series":"b"},{"x":"Tue","y":5,"series":"a"},{"x":2026,"y":-1}]}"#).unwrap();
-        assert_eq!((spec.mark, spec.xs.clone(), spec.series.clone(), spec.rows), (Mark::Bar, vec!["Mon".into(), "Tue".into(), "2026".into()], vec!["a".into(), "b".into(), String::new()], 4));
-        assert_eq!(spec.spans()[&(0, 1)], (3., 5.));
-        assert_eq!(spec.axis(), (-2., 6., 2.));
-        let (lo, hi, step) = parse(r#"{"data":[{"x":"a","y":0.25}]}"#).unwrap().axis();
-        assert!(lo == 0. && (hi - 0.3).abs() < 1e-9 && (step - 0.1).abs() < 1e-9, "{lo} {hi} {step}");
-        assert_eq!(parse("{nope").unwrap_err(), "it is not JSON");
-        assert_eq!(parse("[1]").unwrap_err(), "it must be one JSON object with mark and data");
-        assert_eq!(parse(r#"{"mark":"pie","data":[]}"#).unwrap_err(), "mark \"pie\" is not bar, line, point or area");
-        assert_eq!(parse(r#"{"mark":"line"}"#).unwrap_err(), "data must be a list of {x, y, series} rows");
-        assert_eq!(parse(r#"{"data":[]}"#).unwrap_err(), "data has no rows");
-        assert_eq!(parse(r#"{"data":[{"x":"a","y":1},{"x":"b","y":"2"}]}"#).unwrap_err(), "row 2 has no number y");
-        assert_eq!(parse(r#"{"data":[{"y":1}]}"#).unwrap_err(), "row 1 has no x");
-        assert!(is_chart(Some("Chart")) && !is_chart(Some("json")) && !is_chart(None));
-        assert_eq!((fmt(0.30000000000000004, 0.1), fmt(-0., 1.), fmt(12., 2.)), ("0.3".into(), "0".into(), "12".into()));
     }
 }
