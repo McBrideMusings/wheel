@@ -628,3 +628,31 @@ mod tests {
         assert_eq!((status_of(&broadcast, "p1"), status_of(&broadcast, "p2"), status_of(&broadcast, "p3")), (None, asks.clone(), asks));
     }
 }
+
+/// The pane folder picker's card over the pane at `pane`, whose title line is `top` high, in a
+/// window `win_w` by `win_h`: under the title and inside the pane, past it only where the pane is
+/// too small to hold a usable picker, and never past the window.
+pub fn picker_card(pane: Rect, top: f32, win_w: f32, win_h: f32) -> Rect {
+    let w = (pane.w - 12.).clamp(360., 560.).min(win_w - 16.).max(0.);
+    let h = (pane.h - top - 16.).clamp(200., 420.).min(win_h - 16.).max(0.);
+    let x = (pane.x + (pane.w - w) / 2.).min(win_w - 8. - w).max(8.);
+    let y = (pane.y + top + 8.).min(win_h - 8. - h).max(8.);
+    Rect { x, y, w, h }
+}
+
+#[cfg(test)]
+mod picker_card_tests {
+    use super::*;
+
+    #[test]
+    fn the_card_stays_in_its_pane_and_in_the_window() {
+        let at = |x, y, w, h| {
+            let r = picker_card(Rect { x, y, w, h }, 22., 1200., 800.);
+            (r.x, r.y, r.w, r.h)
+        };
+        assert_eq!(at(600., 30., 600., 700.), (620., 60., 560., 420.));
+        assert_eq!(at(0., 30., 400., 300.), (8., 60., 388., 262.));
+        // Too small to hold it: the card keeps a usable size and stays on screen.
+        assert_eq!(at(1000., 700., 200., 80.), (832., 592., 360., 200.));
+    }
+}

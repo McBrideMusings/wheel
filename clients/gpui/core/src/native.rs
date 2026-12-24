@@ -252,10 +252,11 @@ pub struct Native {
     parked: Cell<bool>,
     /// The panes are darkened: no slot takes a click or the keyboard.
     frozen: Cell<bool>,
+    covered: std::cell::RefCell<Vec<String>>,
 }
 impl Native {
     pub fn new() -> Rc<Self> {
-        Rc::new(Self { ns_view: Cell::new(0), host: std::cell::RefCell::new(None), parked: Cell::new(false), frozen: Cell::new(false) })
+        Rc::new(Self { ns_view: Cell::new(0), host: std::cell::RefCell::new(None), parked: Cell::new(false), frozen: Cell::new(false), covered: std::cell::RefCell::default() })
     }
     /// The window's pane host, given once its content view `ns_view` exists.
     pub fn set_host(&self, host: Rc<dyn Host>, ns_view: *mut c_void) {
@@ -440,13 +441,23 @@ impl Native {
     pub fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64) {
         if let Some(host) = self.host() {
             host.place(pane, rect, hidden || self.parked.get(), holes, alpha);
-            host.inert(pane, self.frozen.get());
+            // A plugin pane's embed slots are named `<pane>#…`.
+            let covered = self.covered.borrow().iter().any(|c| Some(c.as_str()) == pane.split('#').next());
+            host.inert(pane, self.frozen.get() || covered);
         }
     }
     pub fn corner_radius(&self, pane: &str, radius: f64) {
         if let Some(host) = self.host() {
             host.corner_radius(pane, radius);
         }
+    }
+    /// The slots `ids` lie under a card: they take no clicks from their next placement on.
+    pub fn cover(&self, ids: &[String]) {
+        *self.covered.borrow_mut() = ids.to_vec();
+    }
+    /// Slot `id` lies under the card too.
+    pub fn cover_also(&self, id: &str) {
+        self.covered.borrow_mut().push(id.to_owned());
     }
     /// Every slot placed from now on takes no click, and `focus` gives the keyboard to the GPUI view.
     pub fn freeze(&self, frozen: bool) {
