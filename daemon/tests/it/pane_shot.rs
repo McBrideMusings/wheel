@@ -253,7 +253,6 @@ async fn a_pane_in_a_space_no_window_shows_is_shot_and_no_view_changes() {
             cwd: Some(dir.join(space).to_str().unwrap().into()),
             name: None,
             focus: false,
-            background: false,
             pane: None,
             session: None,
         };

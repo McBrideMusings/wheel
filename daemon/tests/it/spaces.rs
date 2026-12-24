@@ -151,7 +151,6 @@ fn new_space(cwd: &str) -> ClientMsg {
         cwd: Some(cwd.into()),
         name: None,
         focus: true,
-        background: false,
         pane: None,
         session: None,
     }
@@ -372,7 +371,7 @@ async fn wait_running(ws: &mut Ws, pane: &str, want: bool) -> Vec<wheel_proto::R
     last
 }
 
-/// The Mac app's close of an emptied background space is refused once something started in it,
+/// A close with `if_empty` is refused once something started in it,
 /// so a worker launched into the space in the meantime keeps running.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_close_if_empty_spares_a_space_something_started_in() {
@@ -667,7 +666,6 @@ async fn a_space_made_without_a_directory_is_in_home_and_named_space_n() {
         cwd: None,
         name: None,
         focus: false,
-        background: false,
         pane: None,
         session: None,
     };
@@ -4757,7 +4755,7 @@ async fn a_terminal_holds_the_agent_grant_only_while_an_agent_runs_in_it() {
     std::fs::write(claude.join("projects").join(&project).join(format!("{AGENT}.jsonl")), "{}").unwrap();
     let post = ClientMsg::PluginAction { req: Some(1), pane: "p1".into(), action: "nosuch.post".into(), args: serde_json::Value::Null };
     for (agent, refused) in [
-        (Some(serde_json::json!({"name": "claude", "conversation": AGENT, "home": claude.to_string_lossy()})), "pane p1 (a terminal running an agent) may not invoke nosuch.post; actions granted to agents: none"),
+        (Some(serde_json::json!({"name": "claude", "conversation": AGENT, "home": claude.to_string_lossy()})), "pane p1 (an agent's) may not invoke nosuch.post; actions granted to agents: none"),
         (None, "p1 is a terminal pane with no agent running in it, so it may invoke no plugin action"),
     ] {
         let mut root = serde_json::json!({"node": "pane", "id": "p1", "kind": "terminal", "term": "t1", "cwd": work.to_string_lossy()});
@@ -7604,22 +7602,19 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
         found
     }
 
-    let space_msg = |req, focus, background| ClientMsg::SpaceCreate {
+    let space_msg = |req, focus| ClientMsg::SpaceCreate {
         req: Some(req),
         cwd: Some(dir.into()),
         name: None,
         focus,
-        background,
         pane: None,
         session: None,
     };
-    let a = created(&mut ws, space_msg(9, false, false)).await;
+    let a = created(&mut ws, space_msg(9, false)).await;
     assert!(shown(&mut watcher).await.is_empty(), "a new space is not shown unasked");
-    let b = created(&mut ws, space_msg(10, false, false)).await;
+    let b = created(&mut ws, space_msg(10, false)).await;
     let (spaces, _) = layout(&mut ws).await;
     let b_first = first_pane(&spaces.iter().find(|s| s.id == b).unwrap().root);
-    created(&mut ws, space_msg(11, false, true)).await;
-    assert!(shown(&mut watcher).await.is_empty());
 
     let split = |req, pane: &str, focus| ClientMsg::PaneSplit {
         req: Some(req),
@@ -7661,14 +7656,7 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
     let focused = created(&mut ws, split(15, &b_first, true)).await;
     assert_eq!(shown(&mut watcher).await, vec![(b.clone(), Some(focused))]);
 
-    assert!(
-        matches!(
-            call(&mut ws, space_msg(17, true, true)).await,
-            ServerMsg::Error { .. }
-        ),
-        "a space with no window cannot also be shown"
-    );
-    let c = created(&mut ws, space_msg(16, true, false)).await;
+    let c = created(&mut ws, space_msg(16, true)).await;
     assert_eq!(shown(&mut watcher).await, vec![(c, None)]);
     let _ = a;
 }
@@ -7795,6 +7783,28 @@ async fn an_artifact_verb_with_no_space_is_refused_naming_space() {
         matches!(&reply, ServerMsg::Error { message, .. } if message.contains("--space")),
         "{reply:?}"
     );
+}
+
+/// A hand edit of a `usage.*` setting sends the usage board again, so the strip redraws.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hand_edit_of_a_usage_setting_sends_the_board() {
+    let base = std::env::temp_dir().join(format!("wheel-usage-edit-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let (url, _daemon) = start_daemon(Some(base.join("spaces.json"))).await;
+    let machine_file = instance_dir(Some(&base.join("spaces.json"))).join("wheel.toml");
+    let mut ws = connect(&url).await;
+    // Let the watch take its baseline.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+
+    std::fs::write(&machine_file, "[usage]\nmeters = \"claude:weekly:meter\"\n").unwrap();
+    loop {
+        if let ServerMsg::UsageChanged { board } = recv(&mut ws).await {
+            if board.meters.len() == 1 {
+                break;
+            }
+        }
+    }
 }
 
 /// A hand edit of this machine's `wheel.toml` or a space's reaches a connected client as the same
@@ -8377,10 +8387,10 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
     };
     let in_a = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(41), space: Some(a.id.clone()), pane: None, dir: None }).await);
     let in_b = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(42), space: Some(b.id.clone()), pane: None, dir: None }).await);
-    assert_eq!(in_a, ["demo", "sample", "usage", "agent"]);
-    assert_eq!(in_b, ["sample", "usage", "agent"]);
+    assert_eq!(in_a, ["demo", "sample"]);
+    assert_eq!(in_b, ["sample"]);
     let by_pane = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(43), space: None, pane: Some(first_pane(&a.root)), dir: None }).await);
-    assert_eq!(by_pane, ["demo", "sample", "usage", "agent"], "a pane alone names its project");
+    assert_eq!(by_pane, ["demo", "sample"], "a pane alone names its project");
 
     // Setting the kind is checked against the pane's own space.
     let pane_a = first_pane(&a.root);
@@ -9408,7 +9418,7 @@ async fn a_plugin_pane_embeds_an_artifact_served_as_a_web_panes_page() {
 
     // Only a pane that shows a plugin embeds.
     let refused = embed(&mut ws, &pane, "site").await.unwrap_err();
-    assert!(refused.contains("is not a plugin or agent pane"), "{refused}");
+    assert!(refused.contains("is not a plugin pane"), "{refused}");
     assert_eq!(embed(&mut ws, "p999999", "site").await.unwrap_err(), "no pane p999999");
 
     ok(&mut ws, set_plugin(&pane, Some(("sample", "counter")))).await;
@@ -9970,8 +9980,7 @@ async fn a_mirror_shows_a_pane_of_another_session_and_closes_only_with_it() {
             cwd: Some("/tmp".into()),
             name: None,
             focus: false,
-            background: false,
-            pane: None,
+                pane: None,
             session: Some(other.clone()),
         },
     )

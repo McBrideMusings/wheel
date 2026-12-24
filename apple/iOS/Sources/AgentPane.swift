@@ -117,6 +117,7 @@ struct AgentPane: View {
             )
             .padding(.horizontal, Racks.Space.bottomSide)
             .padding(.top, Racks.Space.gap)
+            AgentFooterRow(model: model, harness: harness, chat: chat)
         }
         .background(Racks.Tone.bgPane.color)
         // The Racks style is dark only (HANDOFF.md §1); the chat's system colours follow it.

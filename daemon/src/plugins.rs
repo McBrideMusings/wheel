@@ -41,46 +41,13 @@ const BUILTINS: &[Builtin] = &[
             ("main.luau", include_str!("../plugins/sample/main.luau")),
         ],
     ),
-    (
-        "usage",
-        &[
-            (
-                MANIFEST,
-                include_str!("../plugins/usage/wheel-plugin.toml"),
-            ),
-            ("strip.luau", include_str!("../plugins/usage/strip.luau")),
-        ],
-    ),
-    (
-        AGENT_VIEW_PLUGIN,
-        &[
-            (
-                MANIFEST,
-                include_str!("../plugins/agent/wheel-plugin.toml"),
-            ),
-            ("main.luau", include_str!("../plugins/agent/main.luau")),
-            ("footer.luau", include_str!("../plugins/agent/footer.luau")),
-            ("lib/transcript.luau", include_str!("../plugins/agent/lib/transcript.luau")),
-            ("lib/tool_card.luau", include_str!("../plugins/agent/lib/tool_card.luau")),
-            ("lib/diff.luau", include_str!("../plugins/agent/lib/diff.luau")),
-            ("lib/status_header.luau", include_str!("../plugins/agent/lib/status_header.luau")),
-            ("lib/composer.luau", include_str!("../plugins/agent/lib/composer.luau")),
-            ("lib/style.luau", include_str!("../plugins/agent/lib/style.luau")),
-        ],
-    ),
 ];
 
-/// The plugin an agent pane shows when its person asks for the Luau view, and that plugin's pane.
-pub(crate) const AGENT_VIEW_PLUGIN: &str = "agent";
-pub(crate) const AGENT_VIEW_PANE: &str = "view";
-
-/// The plugin and plugin pane a pane of `kind` shows: a plugin pane's own, the built-in agent view
-/// for an agent pane, none for any other kind. Every place that reads a pane's script, feeds or
-/// actions asks this.
+/// The plugin and plugin pane a pane of `kind` shows: a plugin pane's own, none for any other
+/// kind. Every place that reads a pane's script, feeds or actions asks this.
 pub(crate) fn shown_plugin(kind: &PaneKind) -> Option<(String, String)> {
     match kind {
         PaneKind::Plugin { plugin, pane, .. } => Some((plugin.clone(), pane.clone())),
-        PaneKind::Agent { .. } => Some((AGENT_VIEW_PLUGIN.to_string(), AGENT_VIEW_PANE.to_string())),
         _ => None,
     }
 }
@@ -627,13 +594,12 @@ pub(crate) fn find_entry(package: &Package, view: bool, id: &str) -> Result<Plug
     })
 }
 
-/// What runs a plugin script: a plugin pane, an agent pane (the agent view), a view of a space
+/// What runs a plugin script: a plugin pane, a view of a space
 /// named by its address ([`wheel_proto::view_address`]), or a pane on another server reading this
 /// machine's plugin through a client ([`wheel_proto::plugin_address`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostKind {
     Pane,
-    Agent,
     View,
     Remote,
 }
@@ -713,14 +679,14 @@ pub(crate) fn script_host(spaces: &Spaces, pane: &str) -> Result<Host, String> {
         });
     }
     let (space, kind, dir) = crate::spaces::shown_in(spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
-    let (plugin, entry) = shown_plugin(kind).ok_or_else(|| format!("{pane} is not a plugin or agent pane"))?;
+    let (plugin, entry) = shown_plugin(kind).ok_or_else(|| format!("{pane} is not a plugin pane"))?;
     Ok(Host {
         space: space.id.clone(),
         cwd: dir,
         dir: space.pane_cwd(pane).unwrap_or_default().to_owned(),
         plugin,
         entry,
-        kind: if matches!(kind, PaneKind::Agent { .. }) { HostKind::Agent } else { HostKind::Pane },
+        kind: HostKind::Pane,
     })
 }
 
@@ -733,12 +699,16 @@ pub(crate) fn terminal_runs_agent(kind: &PaneKind) -> Option<bool> {
     }
 }
 
-/// The space id and directory of terminal pane `pane` while an agent runs in it, which may invoke
-/// the actions a package's `[agent] actions` grant as an agent pane does (ADR-0045). `None` when
-/// `pane` is no terminal; an error when it is one with no agent running.
-pub(crate) fn terminal_agent_caller(spaces: &Spaces, pane: &str) -> Option<Result<(String, String), String>> {
+/// The space id and directory of `pane` while it holds an agent (an agent pane, or a terminal one
+/// runs in), which may invoke the actions a package's `[agent] actions` grant (ADR-0045). `None`
+/// when `pane` is neither; an error when it is a terminal with no agent running.
+pub(crate) fn agent_caller(spaces: &Spaces, pane: &str) -> Option<Result<(String, String), String>> {
     let (space, kind, dir) = crate::spaces::shown_in(spaces, pane)?;
-    Some(match terminal_runs_agent(kind)? {
+    let agent = match kind {
+        PaneKind::Agent { .. } => true,
+        _ => terminal_runs_agent(kind)?,
+    };
+    Some(match agent {
         true => Ok((space.id.clone(), dir)),
         false => Err(format!("{pane} is a terminal pane with no agent running in it, so it may invoke no plugin action")),
     })
@@ -1836,8 +1806,6 @@ actions = ["go"]
                 ("demo", PluginScope::Machine),
                 ("sample", PluginScope::Machine),
                 ("sample", PluginScope::Builtin),
-                ("usage", PluginScope::Builtin),
-                ("agent", PluginScope::Builtin),
             ]
         );
         assert_eq!(resolve(&all, "sample").unwrap().info.scope, PluginScope::Project);
@@ -1961,17 +1929,6 @@ actions = ["go"]
     }
 
     #[test]
-    fn the_usage_builtin_reads_the_usage_feed_and_refresh_action_its_script_draws() {
-        let all = discover(None, Path::new("/nonexistent"));
-        let usage = resolve(&all, "usage").unwrap();
-        let pane = find_pane(usage, "strip").unwrap();
-        assert_eq!(pane.reads, ["wheel.usage"]);
-        assert_eq!(pane.actions, ["wheel.usage.refresh"]);
-        let script = read_script(usage, pane).unwrap();
-        assert!(script.source.contains("wheel.usage") && script.source.contains("wheel.usage.refresh"));
-    }
-
-    #[test]
     fn a_script_reads_its_panes_own_folder_not_the_project_above_it() {
         let tmp = tempfile::tempdir().unwrap();
         let below = tmp.path().join("sub");
@@ -1993,30 +1950,11 @@ actions = ["go"]
     }
 
     #[test]
-    fn the_agent_builtin_reads_its_embedded_script_and_modules() {
-        let all = discover(None, Path::new("/nonexistent"));
-        let agent = resolve(&all, AGENT_VIEW_PLUGIN).unwrap();
-        let pane = find_pane(agent, AGENT_VIEW_PANE).unwrap();
-        assert_eq!(pane.reads, ["wheel.agent.*"]);
-        assert_eq!(pane.actions, ["wheel.agent.*"]);
-        let script = read_script(agent, pane).unwrap();
-        assert_eq!(script.chunk, "agent/main.luau");
-        assert!(script.source.contains("wheel.agent.transcript"));
-        let names: Vec<&str> = script.modules.keys().map(String::as_str).collect();
-        assert_eq!(
-            names,
-            ["footer.luau", "lib/composer.luau", "lib/diff.luau", "lib/status_header.luau", "lib/style.luau", "lib/tool_card.luau", "lib/transcript.luau"]
-        );
-        assert_eq!(find_pane(agent, "footer").unwrap().reads, ["wheel.agent.footer"]);
-    }
-
-    #[test]
-    fn an_agent_pane_shows_the_agent_view_and_a_terminal_shows_nothing() {
+    fn only_a_plugin_pane_shows_a_plugin() {
         let kind = |json: &str| serde_json::from_str::<PaneKind>(json).unwrap();
-        let agent = kind(r#"{"kind":"agent","agent":"claude-1","harness":"claude"}"#);
-        assert_eq!(shown_plugin(&agent), Some(("agent".to_string(), "view".to_string())));
         let plugin = kind(r#"{"kind":"plugin","plugin":"demo","pane":"main"}"#);
         assert_eq!(shown_plugin(&plugin), Some(("demo".to_string(), "main".to_string())));
+        assert_eq!(shown_plugin(&kind(r#"{"kind":"agent","agent":"claude-1","harness":"claude"}"#)), None);
         assert_eq!(shown_plugin(&kind(r#"{"kind":"terminal","term":"t1"}"#)), None);
     }
 
@@ -2027,19 +1965,6 @@ actions = ["go"]
         assert_eq!(terminal_runs_agent(&running), Some(true));
         assert_eq!(terminal_runs_agent(&kind(r#"{"kind":"terminal","term":"t1"}"#)), Some(false));
         assert_eq!(terminal_runs_agent(&kind(r#"{"kind":"agent","agent":"claude-1","harness":"claude"}"#)), None);
-    }
-
-    #[test]
-    fn a_project_package_with_id_agent_wins_over_the_builtin() {
-        let root = crate::test_support::scratch();
-        let (space, machine) = (root.join("space"), root.join("machine"));
-        let own = GOOD.replace("demo", "agent").replace("\"main\"", "\"view\"");
-        write_plugin(&project_plugins(space.to_str().unwrap()), "agent", &own);
-        let all = discover(space.to_str(), &machine);
-        let agent = resolve(&all, AGENT_VIEW_PLUGIN).unwrap();
-        assert_eq!(agent.info.scope, PluginScope::Project);
-        let pane = find_pane(agent, AGENT_VIEW_PANE).unwrap();
-        assert_eq!(read_script(agent, pane).unwrap().source, "-- script");
     }
 
     #[test]

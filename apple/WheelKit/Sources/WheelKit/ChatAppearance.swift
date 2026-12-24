@@ -66,6 +66,8 @@ public struct ChatAppearance: Sendable, Equatable {
     /// What the line under the composer shows, in order: `chat.footer.items`.
     public var footerItems: [String] = ChatAppearance.defaultFooterItems
     public static let defaultFooterItems = ["context", "background", "directory", "branch", "changes", "profile", "billing"]
+    /// The plugin pane that fills that line: `chat.footer.artifact`, empty for the built-in items.
+    public var footerArtifact = ""
     /// Draw an image a reply shows in the transcript; false leaves it a link.
     public var imagesInline = true
     /// The tallest an inline image may be, in points.
@@ -112,6 +114,7 @@ public struct ChatAppearance: Sendable, Equatable {
         if let v = value("chat.links.patterns") { links.patterns = ChatLinkPattern.parse(v) }
         if let v = value("chat.images.inline") { imagesInline = v == "true" }
         if let v = value("chat.images.max_height").flatMap(Double.init) { imageMaxHeight = v }
+        if let v = value("chat.footer.artifact") { footerArtifact = v }
         if let v = value("chat.footer.items") { footerItems = v.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
     }
 

@@ -921,13 +921,28 @@ pub enum ClientMsg {
     /// Show a toast on every client attached now (`toast`): a message the person can read, copy and
     /// close, in the colour of its level. The daemon keeps nothing: a client that attaches later
     /// does not see it. `id` names it, and a second `notify` with the same id replaces the first.
-    /// `pane` adds Focus pane and Close pane buttons to clients that hold that pane.
+    /// It has only the `buttons` named here; `pane` says which pane Focus and Close act on.
     Notify {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         id: String,
         level: NoticeLevel,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        buttons: Vec<ToastButton>,
+    },
+    /// Run a toast button's command, sent by the client it was clicked in: `/bin/sh -c command` in
+    /// `dir` (the home folder when absent), as from `pane`. `label` is the button's, for the log.
+    /// Answered when the command ends, `ok` or an `error` carrying its last line.
+    ToastRun {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        label: String,
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
     },
@@ -1232,8 +1247,7 @@ pub enum ClientMsg {
     },
     /// Make a space holding one empty pane in `cwd`. `name` defaults to the last component of
     /// `cwd`, and to `Space N` when none is given. `focus` asks every client to show it
-    /// (`space_focused`); the daemon keeps no space as the active one. `focus` with `background`
-    /// is refused. Replies `created` with the space id.
+    /// (`space_focused`); the daemon keeps no space as the active one. Replies `created` with the space id.
     SpaceCreate {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
@@ -1246,10 +1260,6 @@ pub enum ClientMsg {
         /// Ask every client to show the new space.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         focus: bool,
-        /// Run the space with no window: the Mac app keeps it in the background until a window
-        /// places it (ADR-0014).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        background: bool,
         /// The pane making the space: the space joins that pane's session (ADR-0021) unless
         /// `session` names one. A pane that no longer exists is ignored.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3223,6 +3233,8 @@ pub enum ServerMsg {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        buttons: Vec<ToastButton>,
     },
     /// Sent to every connection when a client sent `notify_clear`.
     ToastClear { id: String },
@@ -3942,6 +3954,41 @@ impl ServerMsg {
     }
 }
 
+/// A button its sender put on a toast.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ToastButton {
+    /// The client's own Focus pane, on the toast's pane.
+    Focus,
+    /// The client's own Close pane, which asks first.
+    Close,
+    Run {
+        label: String,
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
+        /// The pane the sender runs in: the command's `WHEEL_PANE`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
+}
+
+impl ToastButton {
+    /// Why a toast cannot carry `buttons`, or nothing when it can.
+    pub fn refusal(buttons: &[ToastButton], pane: Option<&str>) -> Option<&'static str> {
+        if buttons.len() > 6 {
+            return Some("a toast has at most 6 buttons");
+        }
+        buttons.iter().find_map(|button| match button {
+            ToastButton::Focus | ToastButton::Close if pane.is_none() => Some("the focus and close buttons need a pane"),
+            ToastButton::Run { label, command, .. } if label.trim().is_empty() || label.len() > 40 || command.trim().is_empty() || command.len() > 4000 => {
+                Some("a command button needs a label of 1 to 40 bytes and a command of 1 to 4000 bytes")
+            }
+            _ => None,
+        })
+    }
+}
+
 /// How a toast reads: green news, an orange warning, a red error.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -3983,9 +4030,9 @@ pub enum WindowCommand {
     },
     /// Name a window; an empty name clears it.
     Rename { window: String, name: String },
-    /// Close a window: its spaces go to the background.
+    /// Close a window: its session runs on with no window.
     Close { window: String },
-    /// Put a space in a window, or `background`.
+    /// Put a space in a window.
     SpaceMove { space: String, to: String },
 }
 
@@ -4610,10 +4657,6 @@ pub struct SpaceInfo {
     /// the layout listing (`status`) and never saved: `status_changed` carries changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<PaneStatus>,
-    /// Made to run with no window (`wheel space new --background`): a client that has never
-    /// placed this space keeps it in the background rather than in a window.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub background: bool,
     /// Panes popped out of the grid (a floating window over it, always visible). Each is its own
     /// split tree, splittable like the grid; one that loses its last pane is gone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -5153,6 +5196,15 @@ pub struct AgentFooter {
     /// `PI_CODING_AGENT_DIR`); none when it runs with the agent's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
+    /// The home folder on wheeld's machine, which the footer writes `~`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_home: Option<String>,
+    /// The name of the login the agent runs under, sent while its harness has two or more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// What pays for that login, from its usage reading; for pi, the provider of its model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing: Option<String>,
     /// What the `[chat.footer]` command printed, drawn under the composer in place of the
     /// built-in items; none while no command is set (ADR-0035).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5820,6 +5872,9 @@ pub struct UsageBoard {
     /// The `usage.labels` setting's entries: `billing`, `folder`, `email`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    /// Whether a forced read is running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
 }
 
 /// How far a usage reading can be trusted.
@@ -6580,6 +6635,7 @@ mod tests {
             level: NoticeLevel::Warning,
             text: "disk low".into(),
             pane: None,
+            buttons: vec![],
         };
         assert_eq!(
             serde_json::to_string(&sent).unwrap(),
@@ -6593,7 +6649,8 @@ mod tests {
                 id: "n1".into(),
                 level: NoticeLevel::Error,
                 text: "x".into(),
-                pane: Some("p4".into())
+                pane: Some("p4".into()),
+                buttons: vec![],
             }
         );
     }

@@ -120,7 +120,6 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
             cwd: Some(dir.display().to_string()),
             name: None,
             focus: false,
-            background: false,
             pane: None,
             session: None,
         },

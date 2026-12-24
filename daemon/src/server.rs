@@ -128,6 +128,8 @@ const KEPT_AGENT_RETRY_MOST: Duration = Duration::from_secs(300);
 type ProcsWatcher = (String, mpsc::WeakSender<ServerMsg>);
 
 pub struct AppState {
+    /// The toast button commands running now, by command, folder and pane.
+    pub(crate) toast_running: crate::page_run::ToastRunning,
     started: Instant,
     /// This wheeld's id (`identity::load_or_create`); empty only when the support directory
     /// cannot be written, which `main` refuses to run with.
@@ -520,6 +522,7 @@ impl AppState {
             agent_starts: Mutex::new(HashSet::new()),
             view_options: Mutex::new(HashMap::new()),
             spaces: Mutex::new(Spaces::default()),
+            toast_running: Default::default(),
             saved_extra: Mutex::new(Default::default()),
             recent: Mutex::new(Vec::new()),
             state_file: Mutex::new(None),
@@ -2227,8 +2230,11 @@ async fn handle(
             level,
             text,
             pane,
+            buttons,
         } => {
-            if text.trim().is_empty() || text.len() > 4000 || id.is_empty() || id.len() > 200 {
+            if let Some(why) = wheel_proto::ToastButton::refusal(&buttons, pane.as_deref()) {
+                Some(failed(req, why.into()))
+            } else if text.trim().is_empty() || text.len() > 4000 || id.is_empty() || id.len() > 200 {
                 Some(failed(
                     req,
                     "notify needs a text of 1 to 4000 bytes and an id of 1 to 200 bytes".into(),
@@ -2241,9 +2247,24 @@ async fn handle(
                     level,
                     text,
                     pane,
+                    buttons,
                 });
                 req.map(|req| ServerMsg::Ok { req })
             }
+        }
+        ClientMsg::ToastRun { req, label, command, dir, pane } => {
+            let state = state.clone();
+            let out = out.clone();
+            tokio::spawn(async move {
+                let answer = match state.toast_run(&label, &command, dir.as_deref(), pane.as_deref()).await {
+                    Ok(()) => req.map(|req| ServerMsg::Ok { req }),
+                    Err(why) => Some(failed(req, why)),
+                };
+                if let Some(answer) = answer {
+                    let _ = out.send(answer).await;
+                }
+            });
+            None
         }
         ClientMsg::NotifyClear { req, id } => {
             tracing::info!(%peer, %id, "toast cleared");
@@ -2636,22 +2657,13 @@ async fn handle(
             cwd,
             name,
             focus,
-            background,
             pane,
             session,
         } => {
-            let made = if focus && background {
-                Err("a space with no window cannot be shown; give focus or background, not both"
-                    .to_string())
-                } else {
-                    let dir = cwd.clone().unwrap_or_else(crate::spaces::home_dir);
-                    state.read_title_buttons_ahead(&dir).await;
-                    let made = state
-                        .space_create(cwd, name, background, pane.as_deref(), session.as_deref())
-                        .map(|s| s.id);
-                    state.forget_title_buttons_ahead(&dir);
-                    made
-                };
+            let dir = cwd.clone().unwrap_or_else(crate::spaces::home_dir);
+            state.read_title_buttons_ahead(&dir).await;
+            let made = state.space_create(cwd, name, pane.as_deref(), session.as_deref()).map(|s| s.id);
+            state.forget_title_buttons_ahead(&dir);
             if let (true, Ok(id)) = (focus, &made) {
                 let _ = state.focus_requested(Some(id), None);
             }
@@ -4791,7 +4803,7 @@ mod tests {
         };
         let mut events = state.global.subscribe();
         let mut stale = state.status(None).await;
-        let made = state.space_create(Some(base.display().to_string()), None, true, None, None).unwrap();
+        let made = state.space_create(Some(base.display().to_string()), None, None, None).unwrap();
         let mut newer = loop {
             match events.recv().await.unwrap() {
                 m @ ServerMsg::Spaces { .. } => break m,
@@ -4832,7 +4844,7 @@ mod tests {
             "/bin/false".into(),
         );
         let space = state
-            .space_create(Some(link.display().to_string()), None, true, None, None)
+            .space_create(Some(link.display().to_string()), None, None, None)
             .unwrap();
         assert_eq!(space.first_cwd(), Some(real.display().to_string().as_str()));
         let (_, settings) = state.settings_ls(None).unwrap();
@@ -4886,7 +4898,6 @@ mod tests {
             .space_create(
                 Some(space_dir.to_str().unwrap().into()),
                 None,
-                true,
                 None,
                 None,
             )
@@ -4925,7 +4936,7 @@ mod tests {
         match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
             ServerMsg::Error { req, message, .. } => {
                 assert_eq!(req, Some(7), "the refusal answers the subscribe");
-                assert!(message.contains("is not a plugin or agent pane"), "{message}");
+                assert!(message.contains("is not a plugin pane"), "{message}");
             }
             other => panic!("expected the refusal, got {other:?}"),
         }

@@ -59,15 +59,13 @@ pub struct Tab {
     /// A tile per pane it shows, in order.
     pub tiles: Vec<header::Tile>,
     pub status: Option<PaneStatus>,
-    /// Made in the background: no tab until a window places it.
-    pub background: bool,
     /// Every pane it holds, by id.
     pub panes: Vec<String>,
 }
 
 impl Tab {
     pub fn of(space: &layout::Space) -> Self {
-        Self { id: space.id.clone(), name: space.name.clone(), tiles: space.shown().map(header::tile).collect(), status: space.status.clone(), background: space.background, panes: space.all().map(|l| l.id.clone()).collect() }
+        Self { id: space.id.clone(), name: space.name.clone(), tiles: space.shown().map(header::tile).collect(), status: space.status.clone(), panes: space.all().map(|l| l.id.clone()).collect() }
     }
     /// Whether one of its panes makes sound where it is not shown; `server` is the space's.
     pub fn sounds(&self, server: &str) -> bool {

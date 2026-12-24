@@ -39,9 +39,9 @@ w config set usage.labels folder,billing --machine >/dev/null
 mkdir -p "$SCR/a"
 w space new --dir "$SCR/a" >/dev/null
 
-# strip_rows <agent> <account>: the ids of the rows the strip draws for that account.
-strip_rows() { st -c --arg a "$1" --arg n "$2" '[.usage.strip[] | select(.agent==$a and .account==$n) | .rows[] | .id]'; }
-strip_labels() { st -c --arg a "$1" --arg n "$2" '[.usage.strip[] | select(.agent==$a and .account==$n) | .labels[]]'; }
+# strip_rows <agent> <account>: the windows the strip draws a line for on that account.
+strip_rows() { st -c --arg a "$1" --arg n "$2" '[.usage.strip[] | select(.agent==$a and .account==$n) | .lines[] | .label]'; }
+strip_labels() { st -c --arg a "$1" --arg n "$2" '[.usage.strip[] | select(.agent==$a and .account==$n) | .top, .bottom]'; }
 shot() { app_post "/window/snapshot?path=$SHOTS/usage-$1.png" >/dev/null && echo "     shot $SHOTS/usage-$1.png"; }
 
 launch_app
@@ -52,17 +52,21 @@ eq ".codex-work has one weekly window, so the codex:5h meter draws nothing for i
 eq ".codex meters both of its windows" "$(strip_rows codex .codex)" '["5h","weekly"]'
 eq "two Claude logins: the folder and the billing print" "$(strip_labels claude .claude)" '[".claude","Max 20x"]'
 eq "two Codex logins: the folder and the plan print" "$(strip_labels codex .codex-work)" '[".codex-work","Prolite"]'
-check "a meter row carries its pace share, pace points and time to reset" wait_st '.usage.strip[0].rows[0] | (.pace | type) == "number" and (.pace_points | type) == "number" and (.resets | type) == "string"' 10
+check "a meter line carries its share, pace tick and time to reset" wait_st '.usage.strip[0].lines[0] | (.pct | endswith("%")) and .tick == true and (.countdown | length) > 0' 10
+# What the window's bottom row drew: the logins that fit, and `+N` for the rest.
+check "the bottom row draws the logins that fit and counts the rest" wait_st '(.title.strip.entries | length) >= 1 and ((.title.strip.entries | length) + .title.strip.more) == 4' 10
+check "a drawn login carries its lines: label, share, pace and time to reset" wait_st '.title.strip.entries[0] | .top == ".claude" and .bottom == "Max 20x" and ([.lines[] | .label] | index("5h")) != null and (.lines[0] | (.pct | endswith("%")) and (.countdown | length) > 0)' 10
+echo "     $(st -c '.title.strip')"
 shot "two"
 
 app_post "/usage?action=meter&row=claude:weekly&level=full" >/dev/null
-check "Full still stores its level and keeps the row's pace and countdown" wait_st '[.usage.strip[] | select(.agent=="claude" and .account==".claude") | .rows[] | select(.id=="weekly")][0] | .level == "full" and (.pace | type) == "number" and (.resets | type) == "string"' 10
-echo "     $(st -c '[.usage.strip[] | select(.agent=="claude" and .account==".claude") | .rows[] | select(.id=="weekly")][0]')"
+check "Full still stores its level and keeps the line's pace and countdown" wait_st '(.usage.meters | index("claude:weekly:full")) != null and ([.usage.strip[] | select(.agent=="claude" and .account==".claude") | .lines[] | select(.label=="weekly")][0] | .tick == true and (.countdown | length) > 0)' 10
+echo "     $(st -c '[.usage.strip[] | select(.agent=="claude" and .account==".claude") | .lines[] | select(.label=="weekly")][0]')"
 eq "usage.meters holds the change in strip order" "$(w config get usage.meters)" "claude:5h:meter,claude:weekly:full,codex:5h:meter,codex:weekly:meter"
 shot "two-full"
 
 app_post "/usage?action=meter&row=claude:5h&level=off" >/dev/null
-check "Off takes the 5h row off every Claude login" wait_st '[.usage.strip[] | select(.agent=="claude") | .rows[] | select(.id=="5h")] | length == 0' 10
+check "Off takes the 5h row off every Claude login" wait_st '[.usage.strip[] | select(.agent=="claude") | .lines[] | select(.label=="5h")] | length == 0' 10
 app_post "/usage?action=meter&row=claude:5h&level=meter" >/dev/null
 check "Meter puts it back, last" wait_st '.usage.meters == ["claude:weekly:full","codex:5h:meter","codex:weekly:meter","claude:5h:meter"]' 10
 
@@ -74,16 +78,16 @@ sleep 0.5
 app_post "/usage?action=close" >/dev/null
 
 app_post "/usage?action=label&label=email&on=true" >/dev/null
-check "the email label prints" wait_st '[.usage.strip[] | select(.agent=="claude" and .account==".claude") | .labels][0] == [".claude","Max 20x","a@b.c"]' 10
+check "the email label prints" wait_st '[.usage.strip[] | select(.agent=="claude" and .account==".claude") | .top, .bottom] == [".claude","Max 20x · a@b.c"]' 10
 app_post "/usage?action=label&label=email&on=false" >/dev/null
 app_post "/usage?action=label&label=billing&on=false" >/dev/null
-check "without the billing label the chip goes" wait_st '[.usage.strip[] | select(.agent=="claude" and .account==".claude") | .labels][0] == [".claude"]' 10
+check "without the billing label the chip goes" wait_st '[.usage.strip[] | select(.agent=="claude" and .account==".claude") | .top, .bottom] == [".claude",null]' 10
 app_post "/usage?action=label&label=billing&on=true" >/dev/null
 
 one_login
 app_post "/usage?action=refresh" >/dev/null
 check "one login per harness arrives" wait_st '(.usage.strip | length) == 2' 20
-eq "one Claude login: the folder does not print, the billing does" "$(strip_labels claude .claude)" '["Ultra"]'
+eq "one Claude login: the folder does not print, the billing does" "$(strip_labels claude .claude)" '["Claude","Ultra"]'
 eq "an idle Claude login has no 5h row" "$(strip_rows claude .claude)" '["weekly"]'
 shot "one"
 

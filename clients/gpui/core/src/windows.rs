@@ -68,31 +68,8 @@ pub struct Registry {
     pub closed: Option<crate::saved::Place>,
     /// Told after every change to the windows: the menu bar item counts what no window shows.
     pub watchers: Vec<futures::channel::mpsc::UnboundedSender<()>>,
-    /// The background spaces (`Space::background`) the app has placed in a window, as
-    /// (server, space): each is a tab from then on (saved.rs keeps them across launches).
-    pub placed: Vec<(String, String)>,
 }
 impl Registry {
-    /// Whether `server`'s `space` runs with no window: made in the background and never placed.
-    pub fn unplaced(&self, server: &str, space: &Space) -> bool {
-        space.background && !self.is_placed(server, &space.id)
-    }
-    /// `server`'s background space `space` has been made a tab.
-    pub fn is_placed(&self, server: &str, space: &str) -> bool {
-        self.placed.iter().any(|(s, id)| s == server && id == space)
-    }
-    /// Make `server`'s `space` a tab of whichever window shows its session.
-    pub fn place(&mut self, server: &str, space: &str) {
-        if self.placed.iter().any(|(s, id)| s == server && id == space) {
-            return;
-        }
-        self.placed.push((server.to_owned(), space.to_owned()));
-        self.changed();
-    }
-    /// Forget the placements of `server`'s spaces that are gone or no longer background ones.
-    pub fn keep_placed(&mut self, server: &str, spaces: &[Space]) {
-        self.placed.retain(|(s, id)| s != server || spaces.iter().any(|sp| &sp.id == id && sp.background));
-    }
     /// A channel that hears once after each change to the list, until its receiver drops.
     pub fn watch(&mut self) -> futures::channel::mpsc::UnboundedReceiver<()> {
         let (send, receive) = futures::channel::mpsc::unbounded();
@@ -229,14 +206,11 @@ fn spaces_of<'a>(session: Option<&str>, sessions: &[Session], spaces: &'a [Space
         .unwrap_or_default()
 }
 
-/// `server`'s spaces no window shows: those of its sessions no main window shows, then the
-/// unplaced background spaces of the sessions one does, leaving out those in a little window
+/// `server`'s spaces no window shows: those of its sessions no main window shows, leaving out those in a little window
 /// (WindowLayout.backgroundSpaces). `sessions` and `spaces` are `server`'s.
 pub fn background<'a>(registry: &Registry, server: &str, sessions: &[Session], spaces: &'a [Space]) -> Vec<&'a Space> {
-    let (hidden, shown): (Vec<&Session>, Vec<&Session>) = sessions.iter().partition(|s| !registry.shows_session(server, &s.id));
-    let hidden = hidden.into_iter().flat_map(|s| spaces_of(Some(&s.id), sessions, spaces));
-    let unplaced = shown.into_iter().flat_map(|s| spaces_of(Some(&s.id), sessions, spaces)).filter(|s| registry.unplaced(server, s));
-    hidden.chain(unplaced).filter(|s| registry.little_showing(server, &s.id).is_none()).collect()
+    let hidden = sessions.iter().filter(|s| !registry.shows_session(server, &s.id));
+    hidden.flat_map(|s| spaces_of(Some(&s.id), sessions, spaces)).filter(|s| registry.little_showing(server, &s.id).is_none()).collect()
 }
 
 /// `wheel window ls` asked through `server` (whose `sessions` and `spaces` these are): that
@@ -257,7 +231,7 @@ pub fn ls(registry: &Registry, server: &str, sessions: &[Session], spaces: &[Spa
             "name": w.name,
             "title": title(w, spaces),
             "session": w.session,
-            "spaces": spaces_of(w.session.as_deref(), sessions, spaces).iter().filter(|s| !registry.unplaced(server, s)).map(named).collect::<Vec<_>>(),
+            "spaces": spaces_of(w.session.as_deref(), sessions, spaces).iter().map(named).collect::<Vec<_>>(),
             "active": w.active,
             "sidebar": w.sidebar,
             "collapsed": w.collapsed,
@@ -280,7 +254,7 @@ mod tests {
         for n in 1..panes {
             root = Tree::Split { id: format!("{id}x{n}"), horizontal: true, ratio: 0.5, a: Box::new(root), b: Box::new(leaf(n)) };
         }
-        Space { id: id.into(), name: name.into(), dirs: Default::default(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false, muted: false }
+        Space { id: id.into(), name: name.into(), dirs: Default::default(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), muted: false }
     }
     fn session(id: &str, name: &str, spaces: &[&str]) -> Session {
         Session { id: id.into(), name: name.into(), spaces: spaces.iter().map(|s| s.to_string()).collect() }
@@ -311,22 +285,6 @@ mod tests {
         assert_eq!(answer["windows"][1]["focused"], false);
         assert_eq!(answer["background"], json!([{"id": "s3", "name": "site"}]));
         assert_eq!(answer["little"], json!([]));
-    }
-
-    #[test]
-    fn a_background_space_stays_out_of_its_windows_tabs_until_placed() {
-        let (mut registry, sessions, mut spaces) = fixture();
-        spaces[1].background = true;
-        let answer = ls(&registry, LOCAL, &sessions, &spaces);
-        assert_eq!(answer["windows"][0]["spaces"], json!([{"id": "s1", "name": "wheel"}]));
-        assert_eq!(answer["background"], json!([{"id": "s3", "name": "site"}, {"id": "s2", "name": "docs"}]));
-        registry.place(LOCAL, "s2");
-        assert!(!registry.unplaced(LOCAL, &spaces[1]));
-        let answer = ls(&registry, LOCAL, &sessions, &spaces);
-        assert_eq!(answer["windows"][0]["spaces"], json!([{"id": "s1", "name": "wheel"}, {"id": "s2", "name": "docs"}]));
-        assert_eq!(answer["background"], json!([{"id": "s3", "name": "site"}]));
-        registry.keep_placed(LOCAL, &spaces[..1]);
-        assert!(registry.placed.is_empty());
     }
 
     #[test]

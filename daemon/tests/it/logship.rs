@@ -177,7 +177,6 @@ async fn new_space(ws: &mut Ws, base: &std::path::Path) {
             cwd: Some(project.to_string_lossy().into()),
             name: None,
             focus: false,
-            background: false,
             pane: None,
             session: None,
         },

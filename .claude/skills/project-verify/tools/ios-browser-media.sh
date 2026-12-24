@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # § iOS browser pane, media: a video file opened as a phone browser pane's page plays in the pane and shows no
 # failure, from the Mac's loopback (through wheeld's /loopback, loaded before its pane comes on screen) and from a
-# network address, and an address nothing answers still shows its failure. The clip has no sound.
+# network address, and an address nothing answers still shows its failure. The page loaded off screen starts under the
+# pane's header, not behind it, and stays so when the header tucks away and comes back; a page scrolled 10 pt keeps its place then. The clip has no sound.
 #
 # Needs WHEEL_IOS_APP: the built Wheel.app for the simulator (WheelPhone scheme), ffmpeg and a pool
 # simulator. WHEEL_IOS_HOST (default: the Mac's first non-loopback IPv4 address) serves the network
@@ -32,6 +33,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
     def do_GET(self):
+        if self.path == "/tall.html":
+            page = b"<!doctype html><meta name=viewport content='width=device-width'>" + b"<p>line</p>" * 80
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
         asked = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         start, end = (int(asked[1]), min(int(asked[2] or len(clip) - 1), len(clip) - 1)) if asked else (0, len(clip) - 1)
         self.send_response(206 if asked else 200)
@@ -88,11 +97,33 @@ SIMCTL_CHILD_WHEEL_PAIR_JSON="$(w remote pair --address 127.0.0.1)" SIMCTL_CHILD
 loads_clean loopback
 w pane focus "$PANE" >/dev/null
 plays_in_pane loopback
+at_top() { [ "$(w pane eval "$PANE" scrollY --on phone 2>&1)" = 0 ]; }
+press() { printf '%s %s' "$PANE" "$1" >"$(dirname "$PLOG")/toolbar-press"; }
+check "loopback: a page loaded off screen starts clear of the header" at_top
+tuck_and_show() {
+  SEEN="$(wc -l <"$PLOG")"
+  press collapse
+  check "$1: the header tucks away" poll 10 said "bars collapsed"
+  press show
+  check "$1: the header comes back" poll 10 said "bars shown by tap"
+  sleep 1
+}
+tuck_and_show loopback
+check "loopback: the page is still clear of the header" at_top
 
 SEEN="$(wc -l <"$PLOG")"
 w pane page "$PANE" "http://$HOST:$SPORT/clip.mp4" --on phone >/dev/null
 loads_clean network
 plays_in_pane network
+
+# A page scrolled by less than the header's change in height keeps its place.
+SEEN="$(wc -l <"$PLOG")"
+w pane page "$PANE" "http://$HOST:$SPORT/tall.html" --on phone >/dev/null
+check "a tall page loads" poll 30 said "loaded"
+w pane eval "$PANE" 'scrollTo(0, 10); 1' --on phone >/dev/null
+sleep 1
+tuck_and_show "scrolled page"
+eq "a page scrolled 10 pt stays there" "$(w pane eval "$PANE" scrollY --on phone 2>&1)" 10
 
 SEEN="$(wc -l <"$PLOG")"
 w pane page "$PANE" "http://$HOST:$DEAD/" --on phone >/dev/null

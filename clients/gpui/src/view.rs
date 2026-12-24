@@ -59,6 +59,7 @@ mod procs;
 mod voice;
 mod restart;
 mod running;
+mod status_line;
 mod settings;
 pub mod server;
 mod sidebar;
@@ -341,7 +342,7 @@ pub struct Client {
     /// The host was asked to start the web content process, in a frame that then made no view.
     web_warmed: bool,
     placed: HashMap<String, Placement>,
-    /// Where each plugin page and `agent/view` page this frame draws lies, as `placed` holds a native
+    /// Where each plugin page this frame draws lies, as `placed` holds a native
     /// view's: the page's embed slots are placed and hidden with it. A page not drawn has no entry.
     pages: HashMap<String, Placement>,
     /// The conversation of every agent pane seen, by agent name, and the agents attached to on
@@ -510,7 +511,7 @@ pub struct Client {
     next_req: u64,
     /// Each browser pane's chrome state, as the pane host last emitted it.
     browsers: HashMap<String, BrowserState>,
-    /// The plugin panes and `agent/view` panes whose script this client runs and draws (`plugin.rs`),
+    /// The plugin panes whose script this client runs and draws (`plugin.rs`),
     /// each made when its space is first shown and kept until its pane goes.
     plugins: plugin::PluginHosts,
     /// The native slots previewed pages' WebView and Map embeds show in, by `<host>#<node>`: what each
@@ -528,8 +529,9 @@ pub struct Client {
     plugin_panels: plugin::Panels,
     /// `wheel pane observe|click|type|set|scroll` asks of plugin panes, run by `run_plugin_inspects` where the window has a context: (request id, pane, op, arg).
     plugin_inspects: Vec<(u64, String, String, Option<String>)>,
-    /// The agent panes showing the Luau agent view in place of the native one; client memory only (ADR-0022).
-    pub(crate) agent_views: HashSet<String>,
+    /// The texts each agent's built-in footer drew last, and the built-in usage strip as drawn, for `/state`.
+    footer_drawn: HashMap<String, Vec<String>>,
+    strip_drawn: Option<serde_json::Value>,
     /// The plugin packages each space can use, as `plugin_ls` last listed them, for the empty pane's buttons.
     plugin_packages: HashMap<String, Vec<PluginInfo>>,
     /// `plugin_ls` requests waiting for an answer (request id to the space asked about), and when each space was last asked.
@@ -649,6 +651,8 @@ pub struct Client {
     tiles: title::Tiles,
     /// The layout ops this window sent and wheeld has not answered; a refusal of one is the layout-error notice.
     layout_reqs: HashSet<u64>,
+    /// Toast command buttons waiting for wheeld's answer, by request id.
+    toast_runs: HashMap<u64, toasts::ToastRun>,
     /// The permission requests waiting, from `status` and `perm_requested`.
     pub perms: Vec<wheel_proto::PermInfo>,
     /// The pairing window and the copied code.
@@ -771,12 +775,12 @@ impl Client {
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
-            browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
+            browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], footer_drawn: HashMap::new(), strip_drawn: None, plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, picker_card: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_pane_asked: None, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), settings_pane_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), shortcuts: wheel_gpui_core::prefs::Store::shared((!hidden).then(wheel_gpui_core::prefs::Store::<pane_picker::Shortcuts>::default_file)), shortcut_query: String::new(), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), usage_open: false, usage_refreshing: false,
-            session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
+            session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
@@ -1102,6 +1106,7 @@ impl Client {
                     self.posted.clear();
                     self.perms.clear();
                     self.layout_reqs.clear();
+                    self.toast_runs.clear();
                     self.conversations.link_lost();
                     // Answers to the last connection's listings never come: the pickers' spaces list
                     // again, against the layout the new daemon sends.
@@ -1197,7 +1202,6 @@ impl Client {
         }
         let old_root = self.space().map(|s| s.root.clone());
         self.spaces = layout.spaces;
-        crate::windows::with(|r| r.keep_placed(self.server(), &self.spaces));
         self.awaiting_layout = false;
         self.sync_card_agents();
         self.sessions = layout.sessions;
@@ -1284,21 +1288,11 @@ impl Client {
     }
     /// The spaces of the session shown, in the session's order; every space when wheeld lists
     /// no sessions.
-    /// A background space (`Space::background`) the app has not placed is left out.
     pub fn session_spaces(&self) -> Vec<&Space> {
-        let server = self.server();
-        crate::windows::with(|r| self.all_session_spaces().into_iter().filter(|s| !r.unplaced(server, s)).collect())
-    }
-    /// The spaces of the session shown, the unplaced background ones included.
-    fn all_session_spaces(&self) -> Vec<&Space> {
         match self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()) {
             Some(session) => session.spaces.iter().filter_map(|id| self.spaces.iter().find(|s| &s.id == id)).collect(),
             None => self.spaces.iter().collect(),
         }
-    }
-    /// Make `space` one of this window's tabs from now on (`windows::Registry::place`).
-    pub fn place_space(&self, space: &str) {
-        crate::windows::with(|r| r.place(self.server(), space));
     }
     /// Whether the body draws something of its own in place of the shown space's grid: a plugin view.
     pub fn grid_off(&self) -> bool {
@@ -1340,10 +1334,6 @@ impl Client {
     /// Show `space` of the session shown.
     pub fn select_space(&mut self, space: &str) {
         self.cancel_switch();
-        // A background space asked for (the menu bar, `space_focused`, the palette) becomes a tab.
-        if !self.is_little() && self.all_session_spaces().iter().any(|s| s.id == space && s.background) {
-            self.place_space(space);
-        }
         if !self.is_little() && self.space_id.as_deref() != Some(space) && self.session_spaces().iter().any(|s| s.id == space) {
             self.space_id = Some(space.to_owned());
             self.overrides.clear();
@@ -2841,7 +2831,7 @@ impl Client {
     /// put each on its pane's body, hide the views of panes in other spaces, and close the views
     /// of panes no space has any more.
     /// A view in a layer has every card above it cut out of it, and its own card's resize corner.
-    /// The plugin panes and `agent/view` panes shown get their scripts here, as the pane host opened
+    /// The plugin panes shown get their scripts here, as the pane host opened
     /// the views it was shown; each keeps running while its space is hidden.
     fn sync_native(&mut self, layers: &[Layer], warmed: bool, cx: &mut Context<Self>) {
         self.native_panes.clear();
@@ -2868,10 +2858,9 @@ impl Client {
                 }
                 crate::crash_guard::mark_pane(&p.leaf.id);
                 // A browser pane's view sits under the chrome GPUI draws, and gives way to the failure
-                // card while a load has failed; an agent pane's `agent/view` page sits under its agent's waiting request.
+                // card while a load has failed.
                 let (top, failed) = match p.leaf.kind.as_str() {
                     "browser" => (TITLE + CHROME, self.browsers.get(&p.leaf.id).is_some_and(|s| s.failure.is_some())),
-                    "agent" => (TITLE + self.view_card_height(p.leaf.agent.as_deref(), p.rect.h - TITLE), false),
                     _ => (TITLE, false),
                 };
                 // Under Reduce Motion a grid view fades as its pane does, and a faded-out one hides.
@@ -2934,13 +2923,10 @@ impl Client {
                 self.browsers.remove(&id);
             }
         }
-        // A pane that no longer holds an agent forgets its choice, so an agent started in it again opens on the native view.
-        let agents: HashSet<String> = self.spaces.iter().flat_map(|s| s.shown()).chain(self.solo_leaf()).filter(|l| l.kind == "agent").map(|l| l.id.clone()).collect();
-        self.agent_views.retain(|id| agents.contains(id));
         if self.address_edit.as_ref().is_some_and(|(pane, _)| !alive.contains(pane.as_str())) {
             self.address_edit = None;
         }
-        // A pane gone, of another kind or back on the native agent view ends its script.
+        // A pane gone or of another kind ends its script.
         if !self.awaiting_layout {
             self.prune_plugins();
         }
@@ -3070,18 +3056,23 @@ impl Client {
         let busy = agent.and_then(|a| self.transcripts.get(a)).is_some_and(Transcript::busy);
         let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy, Some("⌥"));
         let input = agent.map(|a| self.composer_input(a, &placeholder, window, cx));
-        // The footer: a command's lines when `[chat.footer] command` is set, else the plugin pane the setting names.
+        // The footer: a command's lines when `[chat.footer] command` is set, else the plugin pane
+        // `chat.footer.artifact` names, else the items drawn here.
         let zone = agent.and_then(|a| self.zone_lines(a, false));
         let footer_h = footer_height(agent.and_then(|a| self.transcripts.get(a)));
-        let footer_page = match (&zone, agent) {
-            (None, Some(_)) => self.footer_host(&p.leaf.id).map(|address| self.page_view(&address, (r.w - 2. * PAD - 2., footer_h), cx)),
-            // A command fills the footer: the page's script ends.
-            (Some(_), Some(_)) => {
-                if let Some(address) = self.footer_address(&p.leaf.id).filter(|a| self.plugins.contains_key(a)) {
-                    self.end_plugin(&address);
-                }
-                None
-            }
+        let footer_address = agent.filter(|_| zone.is_none()).and_then(|_| self.footer_address(&p.leaf.id));
+        // A command or the built-in items in its place end a footer page's script.
+        self.end_footer_pages(&p.leaf.id, footer_address.as_deref());
+        let footer_w = r.w - 2. * PAD - 2.;
+        // Only the built-in row records what it drew, again each time it draws.
+        if let Some(agent) = agent {
+            self.footer_drawn.remove(agent);
+        }
+        let footer_page = match agent {
+            Some(agent) if zone.is_none() => match footer_address {
+                Some(_) => self.footer_host(&p.leaf.id).map(|address| self.page_view(&address, (footer_w, footer_h), cx)),
+                None => Some(self.footer_items_row(&p.leaf.id, agent, harness, footer_w, footer_h, window, cx).into_any_element()),
+            },
             _ => None,
         };
         let t = agent.and_then(|a| self.transcripts.get(a));
@@ -3240,6 +3231,7 @@ impl Client {
     pub fn observe_bodies(client: &gpui::Entity<Client>, cx: &mut App) {
         client.update(cx, |_, cx| cx.observe_self(|client: &mut Client, cx| client.invalidate_changed_bodies(cx)).detach());
         client.update(cx, |_, cx| Self::log_frame_summaries(cx));
+        client.update(cx, |_, cx| Self::tick_usage_strip(cx));
     }
     /// Once a minute, what the window drew in it goes to the app log.
     fn log_frame_summaries(cx: &mut Context<Self>) {
@@ -3277,13 +3269,6 @@ impl Client {
                     body = body.child(div().flex_1().min_h(px(0.)).w(px(r.w)).overflow_hidden().child(browser::failure_card(&p.leaf.id, failure, &self.controls, cx)));
                 }
                 body
-            }
-            // Above the `agent/view` page, which lies outside the script's surface: the agent's oldest waiting request.
-            "agent" if self.agent_view_shown(&p.leaf.id) => {
-                let [_, _, w, h] = terminal::body_of(r);
-                let card_h = self.view_card_height(p.leaf.agent.as_deref(), h);
-                let card = self.view_card(p.leaf.agent.as_deref(), h, cx);
-                div().flex().flex_col().w(px(w)).h(px(h)).children(card).child(self.page_view(&p.leaf.id, (w, h - card_h), cx))
             }
             "terminal" if p.leaf.term.is_some() => self.term_element(&p.leaf.id, terminal::body_of(r)[3], window, cx),
             "files" => {
@@ -3434,7 +3419,7 @@ impl Client {
                 .child(self.header_buttons(&p.leaf.id, self.header_level_for(&p.leaf, r.w), cx))
                 .child(div().ml(px(2.)).w(px(12.)).h(px(12.)).flex_none().children(p.leaf.status.as_ref().and_then(|s| status::dot(s, &self.status_dots, gpui::ElementId::Name(format!("pane-dot-{}", p.leaf.id).into()))))
                     .child(recorded(&p.leaf.id, "status-dot", &self.controls))))
-            .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || (p.leaf.kind == "agent" && self.agent_view_shown(&p.leaf.id)) || p.leaf.kind == "files" { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
+            .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || p.leaf.kind == "files" { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
             .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
             .children(self.view_float(&p.leaf, r.w, cx))
     }
@@ -3863,6 +3848,7 @@ stages.mark("chrome");
         let drawn_agent_panes: HashSet<String> = bodies.iter().cloned().collect();
         self.end_footer_hosts(&drawn_agent_panes);
         self.zone_cache.borrow_mut().retain(|(agent, _), _| agents.contains(agent));
+        self.footer_drawn.retain(|agent, _| agents.contains(agent));
         // An image first drawn this frame was queued after this frame asked wheeld: ask now.
         if self.images.unasked() {
             self.ask_images(cx);
@@ -4179,7 +4165,8 @@ fn sent_line(at: f64, group: String) -> gpui::Div {
         .child(crate::conversations::sent(at, crate::transcript::now_secs()))
 }
 
-/// What an agent's status line draws: the `[chat.footer]` command's lines, or the plugin pane the footer setting names.
+/// What an agent's status line draws: the `[chat.footer]` command's lines, or `page`: the built-in
+/// items or the plugin pane the footer setting names.
 struct FooterRow {
     page: Option<gpui::AnyElement>,
     /// The `[chat.footer]` command's lines, drawn in place of `page`.

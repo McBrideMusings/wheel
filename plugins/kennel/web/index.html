@@ -1,0 +1,23 @@
+<!doctype html>
+<html class="app" lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Harness</title>
+<link rel="stylesheet" href="../.wheel/wheel.css">
+<link rel="stylesheet" href="style.css">
+<script src="../.wheel/app.js" defer></script>
+<script src="app.js" defer></script>
+<body>
+<nav class="w-bar chips" id="views" aria-label="View"></nav>
+<div class="w-bar controls" id="controls"></div>
+<div id="notes" aria-live="polite"></div>
+<main class="w-scroll" id="content"></main>
+<footer id="out" aria-live="polite" hidden></footer>
+<div class="menu" id="menu" role="menu" hidden></div>
+<dialog class="w-sheet" id="sheet" aria-label="Actions">
+  <div class="w-grabber"></div>
+  <div class="w-sheet-head"><h2 id="sheet-title"></h2></div>
+  <div class="w-scroll" id="sheet-body"></div>
+</dialog>
+</body>
+</html>

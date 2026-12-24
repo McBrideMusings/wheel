@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn closing_a_space_asks_only_while_an_agent_works() {
         let idle = leaf("agent", None);
-        let mut space = crate::layout::Space { id: "s1".into(), name: "wheel".into(), dirs: Default::default(), root: crate::layout::Tree::Pane(idle), status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), background: false, muted: false };
+        let mut space = crate::layout::Space { id: "s1".into(), name: "wheel".into(), dirs: Default::default(), root: crate::layout::Tree::Pane(idle), status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), muted: false };
         assert_eq!(close_space_question(&space), None);
         let mut working = leaf("agent", None);
         working.status = Some(wheel_proto::PaneStatus::Working { progress: None, note: None, phase: None });

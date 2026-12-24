@@ -254,11 +254,11 @@ grep -q 'wheel.agent.send takes args {agent, text}; text is missing' "$T/notext.
   && pass "a send with no text is refused with what it takes" \
   || fail "a send with no text is refused: $(cat "$T/notext.err")"
 w plugin action "$PANE" wheel.agent.nope > /dev/null 2> "$T/nope.err"
-grep -q 'wheeld has no action wheel.agent.nope; it has wheel.agent.send, wheel.agent.answer, wheel.store.put, wheel.store.delete' "$T/nope.err" \
+grep -q 'wheeld has no action wheel.agent.nope; it has wheel.agent.send, wheel.agent.answer, wheel.usage.refresh, wheel.store.put, wheel.store.delete' "$T/nope.err" \
   && pass "an action wheeld lacks is refused with the ones it has" \
   || fail "an action wheeld lacks is refused: $(cat "$T/nope.err")"
 w plugin feed "$PANE" wheel.agent.nope --count 1 > /dev/null 2> "$T/nofeed.err"
-grep -q 'wheeld has no feed wheel.agent.nope; it has wheel.spaces, wheel.panes, wheel.agents, wheel.needs_you, wheel.agent.transcript, wheel.agent.status, wheel.agent.requests, wheel.store' "$T/nofeed.err" \
+grep -q 'wheeld has no feed wheel.agent.nope; it has wheel.spaces, wheel.panes, wheel.agents, wheel.needs_you, wheel.usage, wheel.agent.transcript, wheel.agent.status, wheel.agent.requests, wheel.agent.footer, wheel.store' "$T/nofeed.err" \
   && pass "a wheel feed wheeld lacks is refused with the ones it has" \
   || fail "a wheel feed wheeld lacks is refused: $(cat "$T/nofeed.err")"
 
@@ -292,41 +292,23 @@ folds_to "$T/second.jsonl" "any(e['kind'] == 'user' and e['text'] == 'hello feed
   && pass "a second reader's first value holds the turns so far" \
   || fail "a second reader's first value holds the turns: $(head -c 400 "$T/second.jsonl")"
 
-# 6 an agent pane shows the built-in agent view: its own feeds, actions and script, from the pane itself.
-w plugin feed "$AGENT_PANE" wheel.agent.transcript --params "$P" --count 1 > "$T/self.jsonl" 2> "$T/self.err"
-folds_to "$T/self.jsonl" "v['agent'] and any(e['kind'] == 'user' and e['text'] == 'hello feeds' for e in v['events'])" \
-  && pass "an agent pane reads its own wheel.agent.transcript" \
-  || fail "an agent pane reads its own transcript: $(cat "$T/self.jsonl" "$T/self.err")"
-w plugin action "$AGENT_PANE" wheel.agent.send --args "{\"agent\":\"$AGENT_PANE\",\"text\":\"from the view\"}" > "$T/self-send.json" 2> "$T/self-send.err"
-python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r["turn"] >= 1 and r["agent"] else 1)' "$T/self-send.json" 2>/dev/null \
-  && pass "an agent pane sends through wheel.agent.send from itself" \
-  || fail "an agent pane sends from itself: $(cat "$T/self-send.json" "$T/self-send.err")"
-self_sent() { w plugin feed "$AGENT_PANE" wheel.agent.transcript --params "$P" --count 1 | grep -q 'from the view'; }
-poll 10 self_sent \
-  && pass "the message sent from the agent pane reaches its transcript" \
-  || fail "the message sent from the agent pane reaches the transcript"
-ws_call "{\"op\":\"plugin_source\",\"pane\":\"$AGENT_PANE\"}" > "$T/source.json" 2> "$T/source.err"
-python3 - "$T/source.json" <<'PYEOF' && pass "plugin_source of an agent pane returns the built-in agent/view script and its modules" || fail "plugin_source of an agent pane: $(head -c 400 "$T/source.json" "$T/source.err")"
-import json, sys
-r = json.load(open(sys.argv[1]))
-mods = r.get("modules", {})
-ok = (r.get("ev") == "plugin_source" and r["plugin"] == "agent" and r["plugin_pane"] == "view"
-      and r["chunk"] == "agent/main.luau" and "wheel.agent.send" in r["source"]
-      and all(f"lib/{m}.luau" in mods for m in ("transcript", "tool_card", "diff", "status_header", "composer")))
-sys.exit(0 if ok else 1)
-PYEOF
-w plugin feed "$AGENT_PANE" wheel.panes --count 1 > "$T/panes-from-agent.jsonl" 2> "$T/panes-from-agent.err"
-grep -q 'may not read wheel.panes; its reads: wheel.agent.\*' "$T/panes-from-agent.err" \
-  && pass "an agent pane's view may read only wheel.agent.*" \
-  || fail "an agent pane's read outside wheel.agent.* is refused: $(cat "$T/panes-from-agent.err")"
+# 6 an agent pane runs no plugin script: it reads no feed, and holds only the actions a package grants agents.
+w plugin feed "$AGENT_PANE" wheel.agent.transcript --params "$P" --count 1 > /dev/null 2> "$T/self.err"
+grep -q "$AGENT_PANE is not a plugin pane" "$T/self.err" \
+  && pass "an agent pane's feed read is refused" \
+  || fail "an agent pane's feed read is refused: $(cat "$T/self.err")"
+w plugin action "$AGENT_PANE" wheel.agent.send --args "{\"agent\":\"$AGENT_PANE\",\"text\":\"x\"}" > /dev/null 2> "$T/self-send.err"
+grep -q "(an agent's) may not invoke wheel.agent.send" "$T/self-send.err" \
+  && pass "an agent pane holds no wheel.agent action of its own" \
+  || fail "an agent pane sends through wheel.agent.send: $(cat "$T/self-send.err")"
 TERM_PANE=$(w pane split "$PANE" down)
 w pane start "$TERM_PANE" terminal > /dev/null 2>&1
 w plugin feed "$TERM_PANE" wheel.agent.status --params "$P" --count 1 > /dev/null 2> "$T/term.err"
-grep -q "$TERM_PANE is not a plugin or agent pane" "$T/term.err" \
-  && pass "a terminal pane's feed read is refused: not a plugin or agent pane" \
+grep -q "$TERM_PANE is not a plugin pane" "$T/term.err" \
+  && pass "a terminal pane's feed read is refused: not a plugin pane" \
   || fail "a terminal pane's feed read is refused: $(cat "$T/term.err")"
 ws_call "{\"op\":\"plugin_source\",\"pane\":\"$TERM_PANE\"}" > "$T/term-source.json" 2> /dev/null
-grep -q 'is not a plugin or agent pane' "$T/term-source.json" \
+grep -q 'is not a plugin pane' "$T/term-source.json" \
   && pass "plugin_source of a terminal pane is refused" \
   || fail "plugin_source of a terminal pane is refused: $(head -c 300 "$T/term-source.json")"
 

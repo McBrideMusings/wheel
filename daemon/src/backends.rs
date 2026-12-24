@@ -539,6 +539,8 @@ struct Handler {
     /// The plugin's id, and the `[backend] needs` of the manifest it started from: what
     /// `wheel/call` may do.
     plugin: String,
+    /// The plugin's folder, where a toast button's command runs.
+    folder: PathBuf,
     needs: Vec<String>,
     state: Weak<AppState>,
 }
@@ -1524,6 +1526,7 @@ fn handler_for(backend: &Backend, hub: &Arc<Hub>, spec: &Spec) -> Handler {
         log: spec.log.clone(),
         plugin: spec.plugin.clone(),
         needs: spec.declared.needs.clone(),
+        folder: spec.dir.clone(),
         state: spec.state.clone(),
     }
 }
@@ -1652,10 +1655,10 @@ where
                 ControlFlow::Continue(())
             })
             .request::<WheelCall, _>(|h, params| {
-                let (plugin, needs, state) = (h.plugin.clone(), h.needs.clone(), h.state.clone());
+                let (plugin, folder, needs, state) = (h.plugin.clone(), h.folder.clone(), h.needs.clone(), h.state.clone());
                 let log = h.log.clone();
                 async move {
-                    let result = wheel_call(&plugin, &needs, &state, &params).await;
+                    let result = wheel_call(&plugin, &folder, &needs, &state, &params).await;
                     match &result {
                         Ok(_) => log.message("debug", &format!("wheel/call {} done", call_name(&params))),
                         Err(e) => log.message("warn", &format!("wheel/call {} refused: {}", call_name(&params), e.message)),
@@ -1699,10 +1702,29 @@ fn bad_args(method: &str, why: impl std::fmt::Display) -> ResponseError {
     ResponseError::new(ErrorCode::INVALID_PARAMS, format!("{method}: {why}"))
 }
 
+/// A backend runs things only as a pane in a space where one of its plugin's own panes is open.
+fn own_space(state: &AppState, plugin: &str, pane: &str) -> Result<(), ResponseError> {
+    let spaces = state.spaces.lock().unwrap();
+    let space = spaces.spaces.iter().find(|s| space_find(s, pane).is_some());
+    let own = space.is_some_and(|s| {
+        space_panes(s)
+            .iter()
+            .any(|(_, k)| crate::plugins::shown_plugin(k).is_some_and(|(p, _)| p == plugin))
+    });
+    if own {
+        return Ok(());
+    }
+    Err(ResponseError::new(
+        ErrorCode::REQUEST_FAILED,
+        format!("plugin {plugin} may not act on pane {pane}: no pane of {plugin} is open in its space"),
+    ))
+}
+
 /// Run `wheel/call {method, args}` for `plugin`: the method must be one of `needs` (checked
 /// before any argument is read), then it does what the same `wheel` command does.
 async fn wheel_call(
     plugin: &str,
+    folder: &std::path::Path,
     needs: &[String],
     state: &Weak<AppState>,
     params: &Value,
@@ -1733,19 +1755,7 @@ async fn wheel_call(
     // A pane id is acted on only in a space where one of this plugin's own panes is open.
     if matches!(method, "pane.open" | "command.run") {
         let pane = text("pane").ok_or_else(|| bad_args(method, "needs pane"))?;
-        let spaces = state.spaces.lock().unwrap();
-        let space = spaces.spaces.iter().find(|s| space_find(s, &pane).is_some());
-        let own = space.is_some_and(|s| {
-            space_panes(s)
-                .iter()
-                .any(|(_, k)| crate::plugins::shown_plugin(k).is_some_and(|(p, _)| p == plugin))
-        });
-        if !own {
-            return Err(ResponseError::new(
-                ErrorCode::REQUEST_FAILED,
-                format!("plugin {plugin} may not act on pane {pane}: no pane of {plugin} is open in its space"),
-            ));
-        }
+        own_space(&state, plugin, &pane)?;
     }
     if method == "notify" {
         if let Some(pane) = text("pane") {
@@ -1786,12 +1796,35 @@ async fn wheel_call(
             if id.len() > 200 {
                 return Err(bad_args(method, "id is at most 150 bytes"));
             }
+            let mut buttons: Vec<wheel_proto::ToastButton> = parsed("buttons")?
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| bad_args(method, e))?
+                .unwrap_or_default();
+            if let Some(why) = wheel_proto::ToastButton::refusal(&buttons, text("pane").as_deref()) {
+                return Err(bad_args(method, why));
+            }
+            // A command button runs what `command.run` would, so it needs the same grant.
+            for button in &mut buttons {
+                if let wheel_proto::ToastButton::Run { command, dir, pane, .. } = button {
+                    // The grant names a command, never a folder to run it in or a pane to run it as.
+                    (*dir, *pane) = (Some(folder.to_string_lossy().into_owned()), text("pane"));
+                    if let Some(pane) = pane {
+                        own_space(&state, plugin, pane)?;
+                    }
+                    let need = format!("run:{command}");
+                    if !needs.contains(&need) {
+                        return Err(bad_args(method, format!("a button runs a command [backend] needs does not name: {need:?}")));
+                    }
+                }
+            }
             tracing::info!(%plugin, %id, ?level, bytes = body.len(), "plugin toast sent");
             let _ = state.global.send(wheel_proto::ServerMsg::Toast {
                 id,
                 level,
                 text: body,
                 pane: text("pane"),
+                buttons,
             });
             Ok(json!({}))
         }
@@ -2253,14 +2286,11 @@ pub(crate) struct PaneCtx {
     /// The pane whose content this is: the pane itself, or the source a mirror shows.
     pub(crate) shown: String,
     plugin_pane: String,
-    /// Whether the pane is an agent pane, which may also invoke the actions a package's
-    /// `[agent] actions` grant (ADR-0045).
+    /// Whether the pane holds an agent: it has no `[[pane]]` entry and holds only the actions a
+    /// package's `[agent] actions` grant (ADR-0045).
     agent: bool,
     /// Whether `pane` is a view's address, whose grants are its `[[view]]`'s.
     view: bool,
-    /// Whether `pane` is a terminal an agent runs in, which has no `[[pane]]` entry and holds
-    /// only the `[agent] actions` grant.
-    terminal: bool,
 }
 
 /// `items` joined by commas, or `none`.
@@ -2295,7 +2325,7 @@ impl AppState {
         }
     }
 
-    /// The space, directory, plugin and plugin pane id that `pane` shows (a plugin pane, or an agent pane's view).
+    /// The space, directory, plugin and plugin pane id that `pane` shows (a plugin pane).
     pub(crate) fn plugin_pane_ctx(&self, pane: &str) -> Result<PaneCtx, String> {
         use crate::plugins::HostKind;
         let spaces = self.spaces.lock().unwrap();
@@ -2307,21 +2337,20 @@ impl AppState {
             plugin: host.plugin,
             shown,
             plugin_pane: host.entry,
-            agent: host.kind == HostKind::Agent,
+            agent: false,
             view: host.kind == HostKind::View,
-            terminal: false,
         })
     }
 
-    /// The caller of a plugin action: what [`Self::plugin_pane_ctx`] finds, or a terminal pane an
-    /// agent runs in (ADR-0045).
+    /// The caller of a plugin action: what [`Self::plugin_pane_ctx`] finds, or a pane holding an
+    /// agent (ADR-0045).
     fn action_ctx(&self, pane: &str) -> Result<PaneCtx, String> {
         let not_a_host = match self.plugin_pane_ctx(pane) {
             Ok(ctx) => return Ok(ctx),
             Err(e) => e,
         };
         let spaces = self.spaces.lock().unwrap();
-        let (space, cwd) = crate::plugins::terminal_agent_caller(&spaces, pane).unwrap_or(Err(not_a_host))?;
+        let (space, cwd) = crate::plugins::agent_caller(&spaces, pane).unwrap_or(Err(not_a_host))?;
         Ok(PaneCtx {
             space,
             cwd,
@@ -2330,7 +2359,6 @@ impl AppState {
             plugin_pane: String::new(),
             agent: true,
             view: false,
-            terminal: true,
         })
     }
 
@@ -2500,7 +2528,7 @@ impl AppState {
     /// space) lists the action's name under `[agent] actions` (ADR-0045). Returns whether the
     /// agent grant is the one that allowed it.
     async fn action_grant(&self, ctx: &PaneCtx, pane: &str, action: &str) -> Result<bool, String> {
-        let own = if ctx.terminal { Vec::new() } else { self.pane_entry(ctx).await?.actions };
+        let own = if ctx.agent { Vec::new() } else { self.pane_entry(ctx).await?.actions };
         if own.iter().any(|a| crate::plugins::glob_match(a, action)) {
             return Ok(false);
         }
@@ -2515,15 +2543,11 @@ impl AppState {
                 }
             }
         }
-        let mut err = if ctx.terminal {
-            format!("pane {pane} (a terminal running an agent) may not invoke {action}")
+        Err(if ctx.agent {
+            format!("pane {pane} (an agent's) may not invoke {action}; actions granted to agents: {}", list_or_none(&granted_to_agents))
         } else {
             format!("pane {pane} ({}.{}) may not invoke {action}; its actions: {}", ctx.plugin, ctx.plugin_pane, list_or_none(&own))
-        };
-        if ctx.agent {
-            err.push_str(&format!("; actions granted to agents: {}", list_or_none(&granted_to_agents)));
-        }
-        Err(err)
+        })
     }
 
     /// Run action `action` (`<plugin>.<name>`) with `args` for plugin pane `pane`: refused unless
@@ -2983,11 +3007,11 @@ mod tests {
     async fn a_wheel_call_outside_the_needs_is_refused_before_it_acts() {
         let needs = vec!["notify".to_string(), "run:ls".to_string()];
         let none = Weak::new();
-        let refused = wheel_call("p", &needs, &none, &json!({"method": "pane.open", "args": {}})).await;
+        let refused = wheel_call("p", std::path::Path::new("/"), &needs, &none, &json!({"method": "pane.open", "args": {}})).await;
         assert_eq!(refused.unwrap_err().code, ErrorCode::REQUEST_FAILED);
-        let other = wheel_call("p", &needs, &none, &json!({"method": "command.run", "args": {"command": "rm -rf /"}})).await;
+        let other = wheel_call("p", std::path::Path::new("/"), &needs, &none, &json!({"method": "command.run", "args": {"command": "rm -rf /"}})).await;
         assert!(other.unwrap_err().message.contains("run:rm -rf /"));
-        let allowed = wheel_call("p", &needs, &none, &json!({"method": "notify", "args": {}})).await;
+        let allowed = wheel_call("p", std::path::Path::new("/"), &needs, &none, &json!({"method": "notify", "args": {}})).await;
         assert_eq!(allowed.unwrap_err().message, STOPPING, "an allowed call goes on to the state");
     }
 

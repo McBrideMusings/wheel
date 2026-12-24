@@ -1,7 +1,8 @@
 //! What a pane is, as labelled values a person copies: one builder behind the clients' ⓘ popover
 //! and `wheel pane info`, so every surface shows the same fields.
 
-use wheel_proto::{AgentLogin, InfoField, PaneKind, PaneLogin, UsageAccount};
+use tokio::sync::broadcast::error::RecvError;
+use wheel_proto::{AgentLogin, InfoField, PaneKind, PaneLogin, ServerMsg, UsageAccount};
 
 use crate::resume::{self, Harness};
 use crate::server::AppState;
@@ -63,6 +64,41 @@ impl AppState {
             billing: reading.as_ref().and_then(|r| r.billing.clone()),
             email: reading.and_then(|r| r.email),
         })
+    }
+
+    /// Keep every agent's footer saying which login it runs under: again when the board, a
+    /// setting or an agent's model changes.
+    pub fn start_footer_logins(&self) {
+        let mut rx = self.global.subscribe();
+        let me = self.me.clone();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(ServerMsg::UsageChanged { .. } | ServerMsg::Settings { req: None, .. } | ServerMsg::AgentConfig { .. } | ServerMsg::AgentStateChanged { .. }) | Err(RecvError::Lagged(_)) => {}
+                    Ok(_) => continue,
+                    Err(RecvError::Closed) => return,
+                }
+                let Some(state) = me.upgrade() else { return };
+                state.refresh_footer_logins();
+            }
+        });
+    }
+
+    pub(crate) fn refresh_footer_logins(&self) {
+        let agents: Vec<_> = self.agents.lock().unwrap().values().cloned().collect();
+        if agents.is_empty() {
+            return;
+        }
+        let board = self.usage_board();
+        let user_home = std::env::var("HOME").ok().filter(|h| !h.is_empty());
+        for agent in agents {
+            let harness = agent.harness().name();
+            let logins = board.agents.iter().find(|a| a.id == harness).map_or(0, |a| a.accounts.len());
+            let account = self.login_of(harness, agent.home()).and_then(|(_, account)| account);
+            let provider = (harness == "pi").then(|| agent.model_provider()).flatten();
+            let (profile, billing) = footer_login(harness, logins, account, provider);
+            agent.set_footer_login(user_home.clone(), profile, billing);
+        }
     }
 
     /// The pane `name` means — a pane id, or an agent pane's agent name — its kind and its fields.
@@ -302,5 +338,34 @@ impl AppState {
         }
         .block(kind_name);
         Ok((pane, kind_name.into(), fields, login, reference))
+    }
+}
+
+/// The login and payer a footer says: the account's name only while the harness has two or more
+/// logins, and pi's model provider in place of a reading's billing.
+fn footer_login(harness: &str, logins: usize, account: Option<wheel_proto::UsageAccount>, provider: Option<String>) -> (Option<String>, Option<String>) {
+    let profile = account.as_ref().filter(|_| logins >= 2).map(|a| a.name.clone());
+    let billing = if harness == "pi" { provider } else { account.and_then(|a| a.usage.reading?.billing) };
+    (profile, billing.filter(|b| !b.is_empty()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wheel_proto::{UsageAccount, UsageInfo, UsageKind, UsageReading};
+
+    fn account(billing: Option<&str>) -> Option<UsageAccount> {
+        let reading = UsageReading { windows: vec![], billing: billing.map(str::to_owned), extra_usage: None, email: None, read_at: 0 };
+        let usage = UsageInfo { kind: UsageKind::Fresh, reading: Some(reading), age_secs: None, why: None, source: String::new() };
+        Some(UsageAccount { id: "a".into(), name: ".claude".into(), dirs: vec![], usage })
+    }
+
+    #[test]
+    fn the_footer_names_the_login_only_among_several_and_pi_its_provider() {
+        let some = |s: &str| Some(s.to_owned());
+        assert_eq!(footer_login("claude", 1, account(Some("Max 20x")), None), (None, some("Max 20x")));
+        assert_eq!(footer_login("claude", 2, account(Some("")), None), (some(".claude"), None));
+        assert_eq!(footer_login("claude", 2, None, None), (None, None));
+        assert_eq!(footer_login("pi", 0, None, some("anthropic")), (None, some("anthropic")));
     }
 }

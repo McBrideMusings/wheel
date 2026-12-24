@@ -133,6 +133,9 @@ pub const MENU_SELECTED: u32 = tone("menu.selected");
 pub const MENU_BG_RGBA: u32 = 0x202228F7;
 /// Text and icons on an accent or status fill.
 pub const ON_ACCENT: u32 = 0xFFFFFF;
+/// The faint backing and edge behind a usage bar.
+pub const BAR_BACKING_RGBA: u32 = 0xFFFFFF09;
+pub const BAR_BACKING_BORDER: u32 = 0x1A1A1A;
 /// The dim behind every modal and overlay, as `0xRRGGBBAA`.
 pub const SCRIM_RGBA: u32 = 0x0000008C;
 /// A card row's resting fill, below HOVER_RGBA so the hover still shows, as `0xRRGGBBAA`.

@@ -153,27 +153,25 @@ impl Client {
         let here = self.server().to_owned();
         let groups = crate::directory::groups();
         let folded = |host: &str, sessions: &mut dyn Iterator<Item = &String>| sessions.filter(|s| self.win.sidebar_collapsed.contains(&sidebar::session_fold_key(host, s))).cloned().collect();
-        crate::windows::with(|r| {
-            let mine = sidebar::Section {
-                folded: folded(&here, &mut self.sessions.iter().map(|s| &s.id)),
-                host: here.clone(),
-                here: true,
-                collapsed: self.win.sidebar_collapsed.contains(&here),
-                sessions: self.sessions.iter().map(|s| (s.id.clone(), s.spaces.iter().filter(|id| self.spaces.iter().any(|sp| &sp.id == *id && !r.unplaced(&here, sp))).cloned().collect())).collect(),
-            };
-            let other = |g: &crate::directory::Group| sidebar::Section {
-                host: g.key.clone(),
-                here: false,
-                collapsed: self.win.sidebar_collapsed.contains(&g.key),
-                folded: folded(&g.key, &mut g.tabs.iter().map(|(s, _)| s)),
-                sessions: g.tabs.iter().map(|(session, tabs)| (session.clone(), tabs.iter().filter(|t| !t.background || r.is_placed(&g.key, &t.id)).map(|t| t.id.clone()).collect())).collect(),
-            };
-            let listed = groups.iter().any(|g| g.key == here);
-            let mut mine = Some(mine);
-            let mut sections: Vec<_> = if listed { vec![] } else { mine.take().into_iter().collect() };
-            sections.extend(groups.iter().map(|g| if g.key == here { mine.take().unwrap_or_else(|| unreachable!("one group per host")) } else { other(g) }));
-            sections
-        })
+        let mine = sidebar::Section {
+            folded: folded(&here, &mut self.sessions.iter().map(|s| &s.id)),
+            host: here.clone(),
+            here: true,
+            collapsed: self.win.sidebar_collapsed.contains(&here),
+            sessions: self.sessions.iter().map(|s| (s.id.clone(), s.spaces.iter().filter(|id| self.spaces.iter().any(|sp| &sp.id == *id)).cloned().collect())).collect(),
+        };
+        let other = |g: &crate::directory::Group| sidebar::Section {
+            host: g.key.clone(),
+            here: false,
+            collapsed: self.win.sidebar_collapsed.contains(&g.key),
+            folded: folded(&g.key, &mut g.tabs.iter().map(|(s, _)| s)),
+            sessions: g.tabs.iter().map(|(session, tabs)| (session.clone(), tabs.iter().map(|t| t.id.clone()).collect())).collect(),
+        };
+        let listed = groups.iter().any(|g| g.key == here);
+        let mut mine = Some(mine);
+        let mut sections: Vec<_> = if listed { vec![] } else { mine.take().into_iter().collect() };
+        sections.extend(groups.iter().map(|g| if g.key == here { mine.take().unwrap_or_else(|| unreachable!("one group per host")) } else { other(g) }));
+        sections
     }
     /// What the filter holds; empty while it is closed.
     fn sidebar_query(&self) -> &str {

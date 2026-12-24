@@ -98,11 +98,15 @@ enum Command {
         /// A name for the toast; sending the same id again replaces it. Default: `notify-<unix ms>`.
         #[arg(long)]
         id: Option<String>,
-        /// A pane the toast is about: clients that hold it add Focus pane and Close pane.
+        /// The pane the focus and close buttons act on.
         #[arg(long)]
         pane: Option<String>,
+        /// A button on the toast, repeatable: `focus` or `close` (the pane `--pane` names), or
+        /// `Label=command`, which runs the command in this folder when clicked.
+        #[arg(long = "button")]
+        buttons: Vec<String>,
         /// Take the toast with this id down instead of showing one.
-        #[arg(long, conflicts_with_all = ["text", "id", "pane"])]
+        #[arg(long, conflicts_with_all = ["text", "id", "pane", "buttons"])]
         clear: Option<String>,
     },
     /// Every shown agent's accounts: each rate-limit window the provider reported (id, percentage,
@@ -988,11 +992,8 @@ enum SpaceCommand {
         name: Option<String>,
         /// Ask every client to show the new space. Without it the Mac app adds the space to the
         /// focused window as a tab and leaves the one shown as it is.
-        #[arg(long, conflicts_with = "background")]
-        focus: bool,
-        /// Run the new space with no window. The Mac app keeps it in the background.
         #[arg(long)]
-        background: bool,
+        focus: bool,
         /// The pane making the space; the space joins that pane's session. Defaults to
         /// `$WHEEL_PANE`.
         #[arg(long, env = "WHEEL_PANE")]
@@ -1023,7 +1024,7 @@ enum SpaceCommand {
     Focus { id: String },
     /// Name a space; the name is saved and every client shows it. A space is named by id or name.
     Rename { space: String, name: String },
-    /// Put a space in a Mac window, or `background` to run it with no window. Needs the Mac app.
+    /// Put a space in a Mac window. Needs the Mac app.
     Move { space: String, to: String },
     /// List every process the space's panes started: pid, pane, agent, CPU, memory, age and command.
     Ps {
@@ -1044,7 +1045,7 @@ enum SpaceCommand {
 
 #[derive(Subcommand)]
 enum WindowCommands {
-    /// List the Mac app's windows and the spaces in each, the background spaces, then each little
+    /// List the Mac app's windows and the spaces in each, the spaces of sessions no window shows, then each little
     /// window with its space and the main window it belongs to.
     Ls {
         /// Print the windows as JSON.
@@ -1061,7 +1062,7 @@ enum WindowCommands {
     },
     /// Name a window, by id or name; an empty name clears it.
     Rename { window: String, name: String },
-    /// Ask in a sheet on a window that holds spaces whether to background them or stop them; an empty window closes.
+    /// Close a window; its session keeps running.
     Close { window: String },
 }
 
@@ -3569,6 +3570,9 @@ async fn notify(
     level: NotifyLevel,
     id: Option<String>,
     pane: Option<String>,
+    buttons: Vec<String>,
+    // The folder a command button runs in; none when the toast goes to another machine.
+    dir: Option<String>,
     clear: Option<String>,
 ) -> Result<(), Fail> {
     if let Some(id) = clear {
@@ -3592,16 +3596,45 @@ async fn notify(
             .map_or(0, |d| d.as_millis());
         format!("notify-{ms}")
     });
+    let buttons = buttons
+        .iter()
+        .map(|spec| toast_button(spec, dir.as_deref()))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(why) = wheel_proto::ToastButton::refusal(&buttons, pane.as_deref()) {
+        return Err(Fail::Usage(why.into()));
+    }
+    // A wheeld without `toast_run` would drop the buttons without saying so.
+    if !buttons.is_empty() && !conn.offer.as_ref().is_some_and(|offer| offer.ops.contains("toast_run")) {
+        return Err(Fail::Daemon("this wheeld has no toast buttons; restart it to get them".into()));
+    }
     simple(conn, |req| ClientMsg::Notify {
         req: Some(req),
         id: id.clone(),
         level,
         text,
         pane,
+        buttons,
     })
     .await?;
     println!("{id}");
     Ok(())
+}
+
+/// A `--button` value: `focus`, `close` or `Label=command`.
+fn toast_button(spec: &str, dir: Option<&str>) -> Result<wheel_proto::ToastButton, Fail> {
+    use wheel_proto::ToastButton;
+    match (spec, spec.split_once('=')) {
+        ("focus", _) => Ok(ToastButton::Focus),
+        ("close", _) => Ok(ToastButton::Close),
+        (_, Some((label, command))) => Ok(ToastButton::Run {
+            label: label.trim().to_string(),
+            command: command.to_string(),
+            dir: dir.map(str::to_string),
+            // Another machine's wheeld has no pane of this one's ids.
+            pane: dir.and(std::env::var("WHEEL_PANE").ok()),
+        }),
+        _ => Err(Fail::Usage(format!("--button is focus, close or Label=command, not {spec:?}"))),
+    }
 }
 
 /// Print each shown agent's accounts as lines, then the strip, and fail with exit 3 when any
@@ -6543,7 +6576,6 @@ async fn space_new(
     dir: Option<PathBuf>,
     name: Option<String>,
     focus: bool,
-    background: bool,
     pane: Option<String>,
     session: Option<String>,
 ) -> Result<(), Fail> {
@@ -6553,7 +6585,6 @@ async fn space_new(
         cwd,
         name,
         focus,
-        background,
         pane,
         session,
     })
@@ -6660,10 +6691,9 @@ async fn space(conn: &mut Conn, command: SpaceCommand) -> Result<(), Fail> {
             dir,
             name,
             focus,
-            background,
             pane,
             session,
-        } => space_new(conn, dir, name, focus, background, pane, session).await,
+        } => space_new(conn, dir, name, focus, pane, session).await,
         SpaceCommand::Recent { json } => dir_recent(conn, json).await,
         SpaceCommand::Browse { path, json } => space_browse(conn, path, json).await,
         SpaceCommand::Close { id } => {
@@ -8237,8 +8267,13 @@ async fn run() -> ExitCode {
                 level,
                 id,
                 pane,
+                buttons,
                 clear,
-            } => notify(&mut conn, text, level, id, pane, clear).await,
+            } => {
+                let elsewhere = cli.server.as_deref().is_some_and(|s| !servers::is_local(s));
+                let dir = (!elsewhere).then(|| std::env::current_dir().ok()).flatten().map(|d| d.display().to_string());
+                notify(&mut conn, text, level, id, pane, buttons, dir, clear).await
+            }
             Command::Work(WorkCommand::Set {
                 items,
                 stage,
@@ -8803,6 +8838,17 @@ mod older_server_tests {
             }
         });
         (url, ops)
+    }
+
+    #[test]
+    fn a_button_is_focus_close_or_a_label_and_its_command() {
+        use wheel_proto::ToastButton;
+        let parsed = |spec| super::toast_button(spec, None).ok();
+        assert_eq!(parsed("focus"), Some(ToastButton::Focus));
+        assert_eq!(parsed("close"), Some(ToastButton::Close));
+        // Only the first `=` ends the label.
+        assert_eq!(parsed("Run=A=1 make"), Some(ToastButton::Run { label: "Run".into(), command: "A=1 make".into(), dir: None, pane: None }));
+        assert_eq!(parsed("open"), None);
     }
 
     #[tokio::test]
