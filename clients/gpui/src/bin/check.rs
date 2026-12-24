@@ -9142,6 +9142,39 @@ async fn notices(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncAp
     ensure!(toast_ids.iter().any(|id| id == "notify:check"), "the notify toast never showed: {toast_ids:?}");
     let toast = window.update(cx, |c, _, _| c.toasts().into_iter().find(|t| t.id == "notify:check"))?.unwrap();
     ensure!(toast.text == "The fixture says hello" && toast.level == wheel_gpui::toasts::Level::Warning, "toast read {toast:?}");
+    // A command button: success takes its notice down, a failure says the command's last line.
+    for (id, button) in [("press-ok", "Say=true"), ("press-bad", "Say=echo no >&2; exit 1")] {
+        let posted = wheel(&["notify", "Press me", "--id", id, "--button", button])?;
+        ensure!(posted.status.success(), "wheel notify failed: {}", String::from_utf8_lossy(&posted.stderr));
+        let key = format!("notify:{id}");
+        let mut act = None;
+        for _ in 0..50 {
+            pump(&mut connection, 100, &mut layouts, window, cx).await?;
+            act = window.update(cx, |c, _, _| c.toasts().into_iter().find(|t| t.id == key).and_then(|t| t.actions.into_iter().next()).map(|a| a.act))?;
+            if act.is_some() {
+                break;
+            }
+        }
+        let act = act.with_context(|| format!("{key} never offered its button"))?;
+        window.update(cx, |c, _, cx| c.run_toast_action(&act, cx))?;
+        let failure = format!("run:{key}:Say");
+        let mut ended = false;
+        for _ in 0..50 {
+            pump(&mut connection, 100, &mut layouts, window, cx).await?;
+            ended = window.update(cx, |c, _, _| {
+                let toasts = c.toasts();
+                if id == "press-ok" { !toasts.iter().any(|t| t.id == key) } else { toasts.iter().any(|t| t.id == failure && t.text == "Say failed: no") }
+            })?;
+            if ended {
+                break;
+            }
+        }
+        ensure!(ended, "pressing {button} on {key} never ended as expected");
+    }
+    window.update(cx, |c, _, _| {
+        c.remove_toast("notify:press-bad");
+        c.remove_toast("run:notify:press-bad:Say");
+    })?;
     let toast_actions: Vec<&str> = toast.actions.iter().map(|a| a.title.as_ref()).collect();
     ensure!(toast_actions == ["Focus pane", "Close pane", "Say"], "a toast about pane {toast_pane} offers {toast_actions:?}");
     // A second notice with the same id replaces the first; a long one draws as a card.

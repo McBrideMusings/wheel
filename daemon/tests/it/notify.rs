@@ -109,6 +109,25 @@ async fn a_notify_reaches_every_attached_connection_and_a_clear_follows() {
         assert_eq!(answer.as_deref(), want, "{command}");
     }
 
+    // A second press while the command runs, from another connection, starts nothing and gets the
+    // same answer.
+    let ran = dir.join("ran");
+    let command = format!("echo x >> {}; sleep 1", ran.display());
+    for (ws, req) in [(&mut sender, 8), (&mut watcher, 9)] {
+        let op = serde_json::json!({"op": "toast_run", "req": req, "label": "Go", "command": command});
+        ws.send(Message::Text(op.to_string().into())).await.unwrap();
+    }
+    for (ws, req) in [(&mut sender, 8), (&mut watcher, 9)] {
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("the command ended").unwrap().unwrap();
+            let Message::Text(text) = frame else { continue };
+            if matches!(serde_json::from_str(&text).unwrap(), ServerMsg::Ok { req: at } if at == req) {
+                break;
+            }
+        }
+    }
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "x\n", "one press ran the command");
+
     // A pane button with no pane is refused.
     sender
         .send(Message::Text(r#"{"op":"notify","req":7,"id":"n3","level":"notice","text":"x","buttons":[{"kind":"focus"}]}"#.into()))

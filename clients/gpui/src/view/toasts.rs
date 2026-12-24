@@ -90,7 +90,7 @@ impl Client {
         match failed {
             None => {
                 // A toast posted again under the same id since the press stays.
-                if !run.replaced && self.posted.iter().any(|t| t.id == run.toast) {
+                if !run.replaced {
                     self.remove_toast(&run.toast);
                     // Every other window and client holds the same toast and its button.
                     if let Some(id) = run.toast.strip_prefix("notify:") {
