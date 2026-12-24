@@ -3045,6 +3045,10 @@ impl Client {
         // A command or the built-in items in its place end a footer page's script.
         self.end_footer_pages(&p.leaf.id, footer_address.as_deref());
         let footer_w = r.w - 2. * PAD - 2.;
+        // Only the built-in row records what it drew, again each time it draws.
+        if let Some(agent) = agent {
+            self.footer_drawn.remove(agent);
+        }
         let footer_page = match agent {
             Some(agent) if zone.is_none() => match footer_address {
                 Some(_) => self.footer_host(&p.leaf.id).map(|address| self.page_view(&address, (footer_w, footer_h), cx)),

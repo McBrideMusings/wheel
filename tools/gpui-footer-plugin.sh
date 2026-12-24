@@ -81,7 +81,15 @@ Z=$(wait_page '(z.get("page") or {}).get("texts") and any(t=="trunk" for t in z[
 shot builtin
 
 press() { curl -sf -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG/footer/press?pane=$PANE&item=$1" > /dev/null; }
-logged() { for _ in $(seq 1 50); do grep -rqs -- "$1" "$T/app.out" "$T/logs" && return 0; sleep 0.2; done; return 1; }
+# logged <line prefix>: the app's own log, which its state holds, has such a line.
+logged() {
+  for _ in $(seq 1 50); do
+    curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" 2>/dev/null |
+      python3 -c 'import json,sys; sys.exit(0 if any(l.startswith(sys.argv[1]) for l in json.load(sys.stdin)["log"]) else 1)' "$1" 2>/dev/null && return 0
+    sleep 0.2
+  done
+  return 1
+}
 press branch && logged "footer: copied trunk" && pass "2 a press of the branch copies it" || fail "2 the branch press"
 press directory && logged "footer reveal:" && pass "2 a press of the directory reveals it" || fail "2 the directory press"
 
