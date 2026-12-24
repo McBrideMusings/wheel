@@ -941,7 +941,7 @@ impl Client {
                 let layers: Vec<&Overlay> = host.overlays.values().filter(|o| o.drawn.get() == Some(self.frames)).collect();
                 let holes: Vec<[f64; 4]> = page.map_or(&[][..], |p| &p.2).iter().copied().chain(layers.iter().map(|o| o.bounds.get().map(f64::from))).collect();
                 // Cards cut square; a layer's cut has the corners it draws, so the picture shows in them.
-                let mut radii = self.tray_hole_radii(page.map_or(&[][..], |p| &p.2));
+                let mut radii = self.hole_radii(page.map_or(&[][..], |p| &p.2));
                 radii.extend(layers.iter().map(|o| f64::from(o.radius.get())));
                 let clip = host.native.embeds.get(&n.id).and_then(|e| e.clip.get());
                 let placement = place_embed(bounds, body.map(|b| clipped(b, clip)), &holes, hidden, page.map_or(1., |p| p.3));
