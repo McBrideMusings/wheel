@@ -1361,6 +1361,7 @@ impl Pages {
                 unsafe {
                     controller.removeAllUserScripts();
                     controller.addUserScript(&script(&console_script(), true));
+                    controller.addUserScript(&script(&sound_script(), true));
                     if let Some(cookies) = cookies {
                         controller.addUserScript(&script(&cookie_jar::script(&cookies), false));
                     }

@@ -28,10 +28,15 @@ public enum PageSoundScript {
           tap.analyser.getFloatTimeDomainData(tap.samples);
           if (tap.samples.some(s => Math.abs(s) > 1e-5)) loud = true;
         }
-        for (const m of media) if (!m.paused && !m.ended && !m.muted && m.volume > 0) loud = true;
+        for (const m of media) {
+          // A finished player is let go; playing it again brings it back.
+          if (m.paused || m.ended) media.delete(m);
+          else if (!m.muted && m.volume > 0) loud = true;
+        }
         if (loud) loudAt = performance.now();
         // A second's hold, so the gap between two notes does not blink the mark.
         post(performance.now() - loudAt < 1000 ? 'loud' : web ? 'quiet' : 'none');
+        if (sent === 'none' && !taps.size && !media.size) { clearInterval(timer); timer = 0; }
       };
       const watch = () => { timer = timer || setInterval(check, 500); };
       const connect = AudioNode.prototype.connect, disconnect = AudioNode.prototype.disconnect;
