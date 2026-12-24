@@ -28,6 +28,13 @@ class Backend(unittest.TestCase):
         feeds.subscribe("vault", {}, later.append)
         self.assertEqual(later, [{"value": 1}])
 
+    def test_a_patch_from_a_dropped_subscription_is_ignored(self):
+        page = []
+        feeds = Feeds(lambda m: None, lambda m: None)
+        feeds.subscribe("vault", {}, page.append)
+        feeds.update({"params": {"feed": "vault", "params": {}, "patch": [{"op": "replace", "path": "/error", "value": "x"}]}})
+        self.assertEqual(page, [])
+
     def test_a_view_reads_its_own_feeds(self):
         self.assertEqual(page_subscriptions("view=routes", "/p"), [("which", "which", {"dir": "/p"}), ("routes", "routes", {"dir": "/p"})])
         self.assertEqual(page_subscriptions("view=mcp&scope=project&harness=pi", ""),

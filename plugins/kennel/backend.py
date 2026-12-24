@@ -105,7 +105,8 @@ class Feeds:
         with self.lock:
             key = feed_key(p["feed"], p.get("params"))
             sub = self.subs.get(key)
-            if sub is None:
+            # A patch read before this subscription's first whole value belongs to the one dropped before it.
+            if sub is None or ("patch" in p and sub["value"] is None):
                 return
             sub["value"] = self.last[key] = apply_patch(sub["value"], p["patch"]) if "patch" in p else p["value"]
             for sink in sub["sinks"]:
