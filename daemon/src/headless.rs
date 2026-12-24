@@ -200,7 +200,8 @@ pub struct Drawn {
     pub height: u32,
     /// The adapter that drew it, as in `llvmpipe (LLVM 21.1.0, 256 bits) Vulkan Cpu`.
     pub renderer: String,
-    /// How long the drawing took on the render thread, the device's start excluded.
+    /// How long the drawing took: a script page's without the device's start, a web page's with its
+    /// wait for a turn and the browser's start.
     pub took: Duration,
     /// What a reader of a web page's picture should know.
     pub notes: Vec<String>,
@@ -512,12 +513,17 @@ fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, pa
     let image = cx.capture_screenshot(window.into()).map_err(|e| format!("capture: {e:#}"))?;
     let captured = started.elapsed();
     let (width, height) = image.dimensions();
+    let png = encode_png(image)?;
+    tracing::debug!(scripted_ms = scripted.as_millis() as u64, opened_ms = opened.as_millis() as u64, laid_out_ms = laid_out.as_millis() as u64, captured_ms = captured.as_millis() as u64, encoded_ms = started.elapsed().as_millis() as u64, "render phases");
+    Ok(Drawn { png, width, height, renderer: format!("{}, system font {SYSTEM_FONT}", context.adapter_summary()), took: started.elapsed(), notes: Vec::new() })
+}
+
+fn encode_png(image: image::RgbaImage) -> Result<Vec<u8>, String> {
     let mut png = Vec::new();
     image::DynamicImage::ImageRgba8(image)
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .map_err(|e| format!("encode the PNG: {e}"))?;
-    tracing::debug!(scripted_ms = scripted.as_millis() as u64, opened_ms = opened.as_millis() as u64, laid_out_ms = laid_out.as_millis() as u64, captured_ms = captured.as_millis() as u64, encoded_ms = started.elapsed().as_millis() as u64, "render phases");
-    Ok(Drawn { png, width, height, renderer: format!("{}, system font {SYSTEM_FONT}", context.adapter_summary()), took: started.elapsed(), notes: Vec::new() })
+    Ok(png)
 }
 
 /// A finished `pane_render`: the PNG kept for `GET /file`, and how it was drawn.
@@ -568,10 +574,7 @@ fn picture_web(
     let [_, r, g, b] = page.background.to_be_bytes();
     let mut screen = image::RgbaImage::from_pixel(width, height, image::Rgba([r, g, b, 255]));
     image::imageops::replace(&mut screen, &shot.image, 0, (top * spec.scale).round() as i64);
-    let mut png = Vec::new();
-    image::DynamicImage::ImageRgba8(screen)
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .map_err(|e| format!("encode the PNG: {e}"))?;
+    let png = encode_png(screen)?;
     Ok(Drawn { png, width, height, renderer: shot.renderer, took: started.elapsed(), notes: shot.notes })
 }
 
@@ -608,7 +611,6 @@ impl Drop for RenderPass {
 fn unrenderable(kind: &wheel_proto::PaneKind) -> Option<&'static str> {
     use wheel_proto::PaneKind;
     match kind {
-        PaneKind::Plugin { page: None, .. } => None,
         PaneKind::Plugin { .. } | PaneKind::Web { .. } | PaneKind::Browser { .. } => None,
         PaneKind::Terminal { .. } => Some("the terminal's drawing is not yet in a crate wheeld shares with the clients"),
         PaneKind::Agent { .. } => Some("the agent chat's drawing is not yet in a crate wheeld shares with the clients"),
