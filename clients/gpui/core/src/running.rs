@@ -219,14 +219,15 @@ fn agent_line(step: &TaskStep, mut name: String, now: u64) -> String {
     line
 }
 
-/// A phase's state from its agents', and what its line says about them.
-fn phase_facts(steps: &[&TaskStep]) -> (StepState, String) {
+/// A phase's state from its agents', and what its line says about them. Until the workflow has
+/// `passed` it, a phase whose agents have all ended may still start another, so it reads running.
+fn phase_facts(steps: &[&TaskStep], passed: bool) -> (StepState, String) {
     if steps.iter().all(|s| s.state == StepState::Queued) {
         return (StepState::Queued, "not started".into());
     }
     let finished = steps.iter().filter(|s| matches!(s.state, StepState::Done | StepState::Failed)).count();
     let mut facts = format!("{finished} of {}", steps.len());
-    if finished < steps.len() {
+    if finished < steps.len() || !passed {
         return (StepState::Running, facts);
     }
     let start = steps.iter().filter_map(|s| s.started_ms).min();
@@ -243,9 +244,10 @@ fn phase_facts(steps: &[&TaskStep]) -> (StepState, String) {
 fn workflow_lines(task: &BackgroundTask, now: u64, every: bool) -> Vec<(Option<StepState>, String)> {
     let width = task.phases.iter().map(|p| p.chars().count()).max().unwrap_or(0);
     let mut lines = vec![];
-    for phase in &task.phases {
+    for (at, phase) in task.phases.iter().enumerate() {
         let steps: Vec<&TaskStep> = task.steps.iter().filter(|s| s.phase.as_ref() == Some(phase)).collect();
-        let (state, facts) = phase_facts(&steps);
+        let passed = task.steps.iter().any(|s| s.phase.as_ref().is_some_and(|p| task.phases[at + 1..].contains(p)));
+        let (state, facts) = phase_facts(&steps, passed);
         lines.push((None, format!("{} {phase:<width$}  {facts}", mark(state))));
         if state == StepState::Running || every {
             lines.extend(steps.iter().map(|s| (Some(s.state), format!("   {}", agent_line(s, s.label.clone(), now)))));
@@ -470,6 +472,9 @@ mod tests {
         t.steps = vec![step("a", "Assess", StepState::Done, Some(1_000), Some(65_000)), step("docs", "Fan-out", StepState::Running, None, None)];
         assert_eq!(detail_lines(&t, 0), ["\u{2713} Assess   1 of 1 \u{b7} 1:05", "\u{25cf} Fan-out  0 of 1", "   \u{25cf} docs", "\u{25cb} Land     not started"]);
         assert_eq!(full_lines(&t, None, 0)[1], "   \u{2713} a \u{b7} 1:05");
+        // Every agent reported so far has ended, but the workflow has not moved past the stage.
+        t.steps[1].state = StepState::Done;
+        assert_eq!(detail_lines(&t, 0)[1], "\u{25cf} Fan-out  1 of 1");
     }
 
     #[test]
