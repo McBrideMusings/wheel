@@ -132,7 +132,7 @@ fn draw_large(kind: Kind, source: &str, cx: &App) -> Option<(Arc<gpui::RenderIma
             (clean, width, height)
         }
     };
-    let scale = (SHARP / width.max(height).max(1.) / SMOOTH).min(2.);
+    let scale = SHARP / width.max(height).max(1.) / SMOOTH;
     let image = cx.svg_renderer().render_single_frame(svg.as_bytes(), scale).ok()?;
     Some((image, (width, height)))
 }
