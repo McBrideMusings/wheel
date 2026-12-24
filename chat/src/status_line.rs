@@ -9,7 +9,7 @@ const STRIP_LINES: usize = 2;
 /// The bar's track, which a stale reading's fill also takes.
 pub const TRACK: u32 = 0x2c3d34;
 
-#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardWindow {
     pub id: String,
     pub pct: f64,
@@ -17,7 +17,7 @@ pub struct BoardWindow {
     pub length_secs: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardReading {
     pub billing: Option<String>,
     pub email: Option<String>,
@@ -25,7 +25,7 @@ pub struct BoardReading {
     pub windows: Vec<BoardWindow>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardAccount {
     pub id: String,
     pub name: String,
@@ -35,7 +35,7 @@ pub struct BoardAccount {
     pub reading: Option<BoardReading>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardAgent {
     pub id: String,
     pub name: String,
@@ -44,14 +44,14 @@ pub struct BoardAgent {
     pub accounts: Vec<BoardAccount>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardMeter {
     pub agent: String,
     pub window: String,
 }
 
 /// The usage board as the strip reads it.
-#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Board {
     pub agents: Vec<BoardAgent>,
     pub meters: Vec<BoardMeter>,
@@ -177,7 +177,7 @@ pub fn footer_items(facts: &FooterFacts) -> Vec<FooterItem> {
 }
 
 /// One metered window's line in a login's entry.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StripLine {
     pub label: String,
     /// `40%`, `~40%` when stale.
@@ -196,7 +196,7 @@ pub struct StripLine {
 }
 
 /// One entry of the strip: a login, or why an agent has none.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StripEntry {
     pub id: String,
     pub top: String,
@@ -208,7 +208,7 @@ pub struct StripEntry {
     pub lines: Vec<StripLine>,
 }
 
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Strip {
     /// `14m`, `14m old`, `reading…`.
     pub age: String,
@@ -219,7 +219,6 @@ pub struct Strip {
 }
 
 /// The usage strip at `now` (Unix seconds).
-#[uniffi::export]
 pub fn usage_strip(board: &Board, now: i64) -> Strip {
     // Ages and countdowns move a minute at a time.
     let now = now - now.rem_euclid(60);

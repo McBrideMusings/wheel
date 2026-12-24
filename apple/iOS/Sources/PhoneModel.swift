@@ -740,7 +740,6 @@ final class PhoneModel {
             registerActivities()
             sendIslandAnswers()
             askStatusDots()
-            readUsage(dueOnly: true)
             appearances.keep(only: spaces, reset: true)
             appearanceReqs = [:]
             askAppearances()
@@ -1004,10 +1003,9 @@ final class PhoneModel {
                 case let .failure(refusal): self?.client?.send(.renderRefused(id: id, message: refusal.message))
                 }
             }
-        case let .usage(_, board), let .usageChanged(board):
-            usageBoard = board
+        case .usage, .usageChanged:
             // A new reading changes the weekly figure of every login a header has asked about.
-            if !board.reading, let client { for pane in logins.keys { client.send(.paneInfo(req: client.req(), pane: pane)) } }
+            if let client { for pane in logins.keys { client.send(.paneInfo(req: client.req(), pane: pane)) } }
         case let .settings(req, space, list):
             receivedSettings(list, for: space, req: req)
             // A setting changed, here or elsewhere, so which preset is in force may have too.
@@ -2330,16 +2328,6 @@ final class PhoneModel {
     /// What an agent pane's header and card show beyond the chat: its folder and its login, by
     /// pane id, from the last `paneInfo` reply.
     private(set) var logins: [String: PaneHeaderInfo] = [:]
-    /// The machine's usage board, which the home strip and each agent's footer draw.
-    private(set) var usageBoard = UsageBoard()
-    /// Whether this machine's `strip.command` or `strip.artifact` puts something else where the strip goes.
-    private(set) var stripReplaced = false
-    /// Ask for the board; with `dueOnly` off, have every login read now.
-    func readUsage(dueOnly: Bool) {
-        guard let client, isConnected else { return }
-        client.send(.usage(req: client.req(), dueOnly: dueOnly))
-    }
-
     /// Ask for a pane's folder and login; with `refresh`, ask the daemon to read the usage first
     /// (it reads at most once per its interval however often this asks).
     func requestHeader(_ pane: String, refresh: Bool = false) {
@@ -2540,7 +2528,6 @@ final class PhoneModel {
             if type != interfaceType { Log.info("interface.font: \(type.family) \(type.size)") }
             interfaceType = type
         }
-        if space == nil, list.contains(where: { $0.key == "strip.artifact" }) { stripReplaced = ChatAppearance(settings: list).stripReplaced }
         if let dots = list.first(where: { $0.key == "status.dots" }) {
             let ranks = StatusRank.listed(dots.value)
             if ranks != statusDots { Log.info("status.dots = \(dots.value)") }
