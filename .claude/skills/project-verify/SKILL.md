@@ -11,6 +11,21 @@ A compile (`cargo check`, `cargo build`) is never the check. A fix to something 
 
 `tools/` beside this file holds one script per section (`daemon.sh` § 2, `spaces.sh` § 2b, `reexec.sh` § 2b-reexec, `web.sh` § 2c, `browser.sh` § 2c-browser, `browser-drive.sh` (`wheel pane observe|click|type|set|key|scroll` on browser panes in a hidden app: trusted click and Enter, stale and unknown ids, refusal of backgrounded panes; needs a built Wheel Dev app), `unseen-capture.sh` (`wheel pane shot|record` of browser panes no window shows: the page counts visible and animates while pictured and hidden after, at its screen's pixel density, `--composite` pictures and movies, a one-colour recording refused; needs a built Wheel Dev app and ffmpeg), `settings.sh` § 2d, `usage.sh` § 3f) and `all.sh`, which runs them in turn and skips each Mac script (one that sources `mac-lib.sh` at its top level) when no Mac app is built; `companion.sh`, which sources it only for its app part, runs its no-app part. `lib.sh` runs `cargo build -p wheeld -p wheel-cli --bins` before every script that sources it, so `wheeld`, `wheel` and `wheel-fake-agent` are never older than their source (0.7 s when nothing changed); a script that does not source it, and any other binary (`wheel-commands`, the examples), still needs its own `cargo build` first. Each script uses `target/debug` (or `$CARGO_TARGET_DIR/debug`), starts its own daemon on a free port (searched upward from a number derived from `$SWARM_WORKER` when it is set, else a random one) with a `mktemp` support directory, prints one `ok` / `FAIL` line per check and `N passed, M failed`, exits non-zero on a failure, and stops its daemon and removes its directory on exit. `lib.sh` holds the helpers. Host dependencies, all macOS: `plutil` (reads the JSON), `curl`, `perl` (millisecond timing), `pgrep`, `python3`, BSD `sed`; The daemon runs terminals under `/bin/sh`, so a slow login shell cannot time a check out. The sections below still say what each check proves and list what no script covers.
 
+## UI check routing
+
+For a Mac Files pane change in `clients/gpui/src/view/files.rs`, start with the
+existing Files pane fixture. It drives the hidden app through file navigation,
+editing, and preview. Run from the checkout being reviewed with a hidden-compatible
+Mac app build from that checkout:
+
+```bash
+WHEEL_SHOTS="$(mktemp -d /tmp/wheel-files-ui.XXXXXX)" bash .claude/skills/project-verify/tools/files-pane.sh
+```
+
+Read the captures for the states the change affects. For unsaved-close or
+pane-replacement behavior, add `tools/files-close.sh`. Report the script result
+and any affected state the fixture did not exercise. See [Files panes](#2c-files-files-panes-adr-0068-wheel-vta021) for coverage.
+
 ## 1. Build and tests
 
 ```bash
