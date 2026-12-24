@@ -45,6 +45,13 @@ impl Connection {
     }
 }
 
+/// Nothing is cut out of a pane's native view but the focused pane's 2 pt border: both sides and the bottom.
+fn uncovered(pane: &Value) -> bool {
+    let Some(holes) = pane["bridge"]["holes"].as_array() else { return false };
+    let thin = |at: usize| holes.iter().filter(|h| h[at] == 2.0).count();
+    if pane["focused"] == true { holes.len() == 3 && thin(2) == 2 && thin(3) == 1 } else { holes.is_empty() }
+}
+
 /// The CPU time this thread has used, in milliseconds.
 fn thread_cpu_ms() -> f64 {
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -9529,7 +9536,7 @@ async fn pane_grid(run: Run, first_session_id: String, mut debug: wheel_gpui::de
     let (ok, _, err) = run_pumped(&["pane", "pop", &grid_c], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel pane pop failed: {err}");
     let back = until!("the third pane back in the grid", |s: &Value| grid_panes(s).contains(&grid_c) && s["cards"].as_array().is_some_and(Vec::is_empty));
-    ensure!(back["panes"][grid_a.as_str()]["bridge"]["holes"] == json!([]), "the grid browser kept holes after the card left: {}", back["panes"][grid_a.as_str()]["bridge"]["holes"]);
+    ensure!(uncovered(&back["panes"][grid_a.as_str()]), "the grid browser kept holes after the card left: {}", back["panes"][grid_a.as_str()]["bridge"]["holes"]);
     // Popped again, it comes back where it was left.
     let (ok, _, err) = run_pumped(&["pane", "pop", &grid_c], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel pane pop again failed: {err}");
@@ -9764,7 +9771,7 @@ async fn card_drops_and_tray(run: Run, mut debug: wheel_gpui::debug::Server, bea
     let reopened = until!("the tray list open again", |s: &Value| s["tray"]["open"] == true);
     click_at(centre(four(&reopened["tray"]["rows"][0]["frame"])));
     let back_from_tray = until!("the row brought the pane back to the grid", |s: &Value| grid_panes(s).contains(&grid_c) && s["panes"][grid_c.as_str()]["site"] == "grid" && s["tray"]["chip"].is_null());
-    ensure!(back_from_tray["panes"][grid_a.as_str()]["bridge"]["holes"] == json!([]), "the grid browser kept holes after the chip went: {}", back_from_tray["panes"][grid_a.as_str()]["bridge"]["holes"]);
+    ensure!(uncovered(&back_from_tray["panes"][grid_a.as_str()]), "the grid browser kept holes after the chip went: {}", back_from_tray["panes"][grid_a.as_str()]["bridge"]["holes"]);
     let tray_report = json!({"chip": chip, "list": list, "grid_view_holes": tray_holes["panes"][grid_a.as_str()]["bridge"]["holes"], "with_list": list_holes["panes"][grid_a.as_str()]["bridge"]["holes"],
         "moved_place": moved_tray["tray"]["place"], "moved_chip": moved_chip, "list_below": below_list, "row": reopened["tray"]["rows"][0],
         "native_view_press": {"at": in_view, "target": press_target, "closed": ["tray list", "pane menu", "space menu"]}});
