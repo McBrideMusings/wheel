@@ -314,7 +314,7 @@ impl Client {
             .child(div().text_xs().text_color(rgb(DIM)).text_center().child(levels));
         if self.restart_via() != crate::server::RestartVia::Nothing {
             let glyph = if restarting { Some(crate::status::arc(crate::racks::WINDOW_BG).into_any_element()) } else { self.symbol("arrow.clockwise", 16., crate::racks::WINDOW_BG) };
-            col = col.child(div().id("server-box-restart").tooltip(crate::tooltip::tip(if restarting { "Restarting…" } else { "Restart to Update" }))
+            col = col.child(div().id("server-box-restart").tooltip(crate::tooltip::tip(if restarting { "Restarting…" } else if mismatch.server_older() { "Restart to Update" } else { "Restart Server" }))
                 .mt(px(6.)).w(px(40.)).h(px(30.)).rounded_md().flex().items_center().justify_center().bg(rgb(crate::racks::BLOCKED)).cursor_pointer()
                 .children(glyph)
                 .on_mouse_down(MouseButton::Left, click(cx, |this| {
