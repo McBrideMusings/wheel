@@ -123,15 +123,20 @@ public struct RenderedProse: Equatable, Sendable {
             if units > 0 {
                 let face = face(of: run.inlinePresentationIntent, path: path)
                 if face != .plain { runs.append(Run(range: length..<(length + units), face: face)) }
-                if let copy = copyText(of: run, shown: raw) {
+                let mark = run.link.flatMap(ChatRich.copied(mark:))
+                if let copy = mark ?? copyText(of: run, shown: raw) {
                     // A link styled inside its label arrives as several runs; they copy as one.
                     if let last = copies.last, last.text == copy, last.range.upperBound == length {
                         copies[copies.count - 1].range = last.range.lowerBound..<(length + units)
                     } else {
                         copies.append(Copy(range: length..<(length + units), text: copy))
                     }
+                } else {
+                    for part in ChatRich.written(chunk, page: run.link.map(ChatLinkStyle.isPage) ?? false) {
+                        copies.append(Copy(range: (length + part.range.lowerBound)..<(length + part.range.upperBound), text: part.text))
+                    }
                 }
-                if let url = run.link?.absoluteString {
+                if mark == nil, let url = run.link?.absoluteString {
                     // Adjacent runs of one link (a bold word inside it) are one link.
                     if let last = links.last, last.url == url, last.range.upperBound == length {
                         links[links.count - 1].range = last.range.lowerBound..<(length + units)

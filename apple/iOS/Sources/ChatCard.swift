@@ -128,7 +128,8 @@ private struct PaneCard: View {
             if case let .agent(text) = row.kind { !text.allSatisfy(\.isWhitespace) } else { false }
         }
         guard case let .agent(text)? = reply?.kind else { return "" }
-        return SuggestionsFence.split(text).prose.split(separator: "\n", omittingEmptySubsequences: true).suffix(replyLines).joined(separator: "\n")
+        return withoutTags(markdown: SuggestionsFence.split(text).prose).split(separator: "\n")
+            .filter { !$0.allSatisfy(\.isWhitespace) }.suffix(replyLines).joined(separator: "\n")
     }
 }
 

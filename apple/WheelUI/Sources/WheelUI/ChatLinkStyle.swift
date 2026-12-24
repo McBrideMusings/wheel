@@ -65,6 +65,9 @@ public enum ChatLinkStyle {
 
     static func color(_ kind: ChatLinkSettings.LinkColor) -> Color { colors[kind] ?? make(kind) }
 
+    /// A web page's link, which `chat.links.color` colours; Wheel opens the others itself.
+    static func isPage(_ url: URL) -> Bool { ["http", "https"].contains(url.scheme?.lowercased()) }
+
     private static func make(_ kind: ChatLinkSettings.LinkColor) -> Color {
         let light = resolved(kind, dark: false).color, dark = resolved(kind, dark: true).color
         #if canImport(AppKit)
@@ -124,11 +127,12 @@ public enum ChatLinkStyle {
                 case .loadImage: kind = "image"
                 case nil: kind = ChatRich.timestamp(of: url) != nil ? "time" : "other"
                 }
+                let color = isPage(url) ? settings.color : .link
                 runs.append([
                     "text": String(text[run.range].characters), "url": url.absoluteString, "kind": kind,
-                    "underline": settings.underline, "color": settings.color.rawValue,
-                    "light": resolved(settings.color, dark: false).color.hex,
-                    "dark": resolved(settings.color, dark: true).color.hex,
+                    "underline": settings.underline, "color": color.rawValue,
+                    "light": resolved(color, dark: false).color.hex,
+                    "dark": resolved(color, dark: true).color.hex,
                 ])
             }
         }
@@ -144,12 +148,56 @@ public enum ChatLinkStyle {
     }
 }
 
-extension InlineStyle {
-    /// This style with links drawn the way `look.links` says.
-    func linked(_ look: ChatAppearance) -> InlineStyle {
-        let color = ChatLinkStyle.color(look.links.color)
-        return look.links.underline
-            ? link(.foregroundColor(color), .underlineStyle(.single))
-            : link(.foregroundColor(color))
+/// A reply's Markdown with its links and bold words coloured. Textual styles every link alike, so
+/// what a link leads to is read here: a web page's takes `chat.links.color` over dots, one Wheel
+/// opens itself (a file, a pane, an option) the link colour over a line, as on the Mac.
+struct ChatMarkup: MarkupParser {
+    /// What the colours come from. Textual reads the Markdown again only when it changes, so the
+    /// view takes this as its identity.
+    struct Look: Hashable {
+        let bold: Color
+        let color: ChatLinkSettings.LinkColor
+        let underline: Bool
+
+        init(_ look: ChatAppearance, bold: Color?) {
+            self.bold = bold ?? look.boldShade
+            color = look.links.color
+            underline = look.links.underline
+        }
     }
+
+    let syntax: [AttributedStringMarkdownParser.SyntaxExtension]
+    let look: Look
+
+    func attributedString(for input: String) throws -> AttributedString {
+        let parsed = try AttributedStringMarkdownParser.markdown(syntaxExtensions: syntax).attributedString(for: input)
+        var out = parsed
+        for run in parsed.runs {
+            if let url = run.link {
+                let page = ChatLinkStyle.isPage(url)
+                out[run.range].swiftUI.foregroundColor = ChatLinkStyle.color(page ? look.color : .link)
+                var words = run.range
+                if page, let arrow = parsed[run.range].range(of: ChatRich.arrow) {
+                    words = run.range.lowerBound..<arrow.lowerBound
+                    out[arrow].swiftUI.foregroundColor = .secondary
+                }
+                if look.underline { out[words].swiftUI.underlineStyle = page ? Text.LineStyle(pattern: .dot) : .single }
+            } else if run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
+                out[run.range].swiftUI.foregroundColor = look.bold
+            }
+        }
+        return out
+    }
+}
+
+extension StructuredText {
+    /// A reply's Markdown, `bold` the colour of its bold words when a coloured box gives them one.
+    init(_ markdown: String, syntax: [AttributedStringMarkdownParser.SyntaxExtension] = [], look: ChatAppearance, bold: Color? = nil) {
+        self.init(markdown, parser: ChatMarkup(syntax: syntax, look: ChatMarkup.Look(look, bold: bold)))
+    }
+}
+
+/// Leaves a link as `ChatMarkup` coloured it, in place of Textual's accent colour.
+struct AsColoured: TextProperty {
+    func apply(in _: inout AttributeContainer, environment _: TextEnvironmentValues) {}
 }

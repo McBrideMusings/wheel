@@ -106,7 +106,7 @@ impl Client {
         if let Some(space) = self.spaces.iter().find(|s| s.shown().any(|l| l.id == pane)).map(|s| s.id.clone()) {
             self.show_space_anywhere(&space);
         }
-        self.focus_pane(pane);
+        self.jump_to(pane);
     }
     /// A layout op this window sends carries a request id, so wheeld's refusal of it becomes the
     /// layout-error notice; sending one clears the last.
@@ -439,17 +439,9 @@ impl Client {
         // so the next frame cuts it.
         let frames = self.toast_frames.clone();
         let client = cx.entity().downgrade();
-        let mut column = div().absolute().left_0().top_0().w(px(width)).h(px(height)).flex().flex_col().items_end().justify_end().gap_2().p(px(14.))
-            .on_children_prepainted(move |bounds, _, cx| {
-                let now: Vec<Rect> = bounds.iter().map(|b| Rect { x: b.origin.x.as_f32(), y: b.origin.y.as_f32(), w: b.size.width.as_f32(), h: b.size.height.as_f32() }).collect();
-                if *frames.borrow() != now {
-                    *frames.borrow_mut() = now;
-                    let client = client.clone();
-                    cx.defer(move |cx| {
-                        let _ = client.update(cx, |_, cx| cx.notify());
-                    });
-                }
-            });
+        let mut column = div().absolute().left_0().top_0().w(px(width)).h(px(height)).flex().flex_col().items_end().justify_end().gap_2().p(px(14.));
+        // Whether each child of the column is a pill, rounded to half its height, or a card.
+        let mut pills = vec![];
         let list = self.toasts();
         let more = hidden(&list);
         // Opening lasts while notices are hidden; once they all fit, the next overflow starts folded.
@@ -458,6 +450,7 @@ impl Client {
         // hack: every notice shows once opened, so a stack taller than the window runs off its top; scroll it if that happens.
         // The count sits on top of the stack, clear of the window's bottom row.
         if let Some(more) = more {
+            pills.push(true);
             let label = if self.toasts_all { "Show fewer".to_owned() } else { more.label() };
             column = column.child(div().id("toast.more").bg(rgb(crate::racks::SURFACE_CARD)).rounded_full().shadow_lg().child(pill_base(label, more.level.colour()))
                 .on_mouse_down(MouseButton::Left, click(cx, |this| this.toggle_toasts_all())));
@@ -471,13 +464,26 @@ impl Client {
             // move with it instead of jumping.
             let height = self.toast_frame_of(&item.slot).unwrap_or(UNDRAWN);
             let room = if self.reduce_motion { 0. } else { (1. - frame.shown) * (height + GAP) };
+            pills.push(item.toast.compact());
             column = column.child(toast_view(item, frame, width, self.reduce_motion, self.toast_widths.clone(), &self.symbols, cx).mt(px(-room)));
         }
         self.toast_widths.borrow_mut().retain(|slot, _| self.toast_motion.items.iter().any(|i| &i.slot == slot));
         if self.toast_motion.moving(now) {
             self.next_frame(window, cx, |client| &mut client.toast_clock);
         }
-        column
+        column.on_children_prepainted(move |bounds, _, cx| {
+            let now: Vec<(Rect, f64)> = bounds.iter().zip(&pills).map(|(b, pill)| {
+                let frame = Rect { x: b.origin.x.as_f32(), y: b.origin.y.as_f32(), w: b.size.width.as_f32(), h: b.size.height.as_f32() };
+                (frame, f64::from(if *pill { frame.h / 2. } else { CARD_RADIUS }))
+            }).collect();
+            if *frames.borrow() != now {
+                *frames.borrow_mut() = now;
+                let client = client.clone();
+                cx.defer(move |cx| {
+                    let _ = client.update(cx, |_, cx| cx.notify());
+                });
+            }
+        })
     }
 
     /// How tall the notice in `slot` last drew.
@@ -485,7 +491,7 @@ impl Client {
         let at = self.toast_motion.items.iter().position(|i| i.slot == slot)?;
         let frames = self.toast_frames.borrow();
         // The count pill, when there is one, is the column's first child.
-        frames.get(at + frames.len().saturating_sub(self.toast_motion.items.len())).map(|r| r.h)
+        frames.get(at + frames.len().saturating_sub(self.toast_motion.items.len())).map(|(r, _)| r.h)
     }
 
     /// What `/state` reports of the notices on their way in, out or over.
@@ -600,6 +606,7 @@ const ROLL: f32 = 24.;
 /// The column's gap, and the height a notice takes before it has been drawn once.
 const GAP: f32 = 8.;
 const UNDRAWN: f32 = 38.;
+const CARD_RADIUS: f32 = 8.;
 
 /// One notice where its motion has it: a short one with no button as a pill, else a card
 /// with the message over its buttons, then the copy icon and the close button.
@@ -639,7 +646,7 @@ fn toast_view(item: &Item, frame: Frame, width: f32, reduce: bool, widths: Width
         let now = now_ms().clamp(from, deadline);
         let left = ((deadline - now) as f32 / 1000.).ceil() as u64;
         let fraction = if deadline > from { (deadline - now) as f32 / (deadline - from) as f32 } else { 0. };
-        return base.w(px(460f32.min(width - 28.))).rounded_lg().pl(px(12.)).pr(px(8.)).py(px(10.)).flex().items_start().gap(px(10.)).child(badge)
+        return base.w(px(460f32.min(width - 28.))).rounded(px(CARD_RADIUS)).pl(px(12.)).pr(px(8.)).py(px(10.)).flex().items_start().gap(px(10.)).child(badge)
             .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_2()
                 .child(div().flex().justify_between().child(toast.text.clone()).child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("{left} s"))))
                 .child(div().w_full().h(px(4.)).rounded_full().bg(rgba(crate::racks::FILL_RGBA)).child(div().h_full().w(gpui::relative(fraction)).rounded_full().bg(rgb(tint))))
@@ -647,7 +654,7 @@ fn toast_view(item: &Item, frame: Frame, width: f32, reduce: bool, widths: Width
             .child(copy_button(toast, live, symbols, cx));
     }
     // A card takes its full width so the message wraps inside it.
-    let mut row = base.w(px(460f32.min(width - 28.))).rounded_lg().pl(px(12.)).pr(px(8.)).py(px(10.)).flex().items_start().gap(px(10.)).child(badge)
+    let mut row = base.w(px(460f32.min(width - 28.))).rounded(px(CARD_RADIUS)).pl(px(12.)).pr(px(8.)).py(px(10.)).flex().items_start().gap(px(10.)).child(badge)
         .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_2().child(div().child(toast.text.clone())).when(!toast.actions.is_empty(), |column| column.child(actions)));
     if toast.copy {
         row = row.child(copy_button(toast, live, symbols, cx));

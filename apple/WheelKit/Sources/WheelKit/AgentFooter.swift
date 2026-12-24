@@ -1,4 +1,5 @@
 import Foundation
+import WheelChat
 
 /// What the status line under an agent's composer shows besides the context and controls, held by
 /// the daemon so every client shows the same. `AgentFooter` in `proto/src/lib.rs` is its twin.
@@ -152,21 +153,23 @@ public struct RunningTask: Decodable, Equatable, Sendable, Identifiable {
     public let tokens: UInt64?
     /// The percentage the task last reported through a progress code in its output, 0 to 100.
     public let percent: UInt8?
+    /// A workflow, not a subagent: it has phases, or agents of its own.
+    public let isWorkflow: Bool
     /// How it ended; nil while it runs.
     public let end: End?
 
-    public init(id: String, kind: Kind, name: String, command: String? = nil, call: String? = nil, startedMs: UInt64, outputPath: String? = nil, tail: [String] = [], outputBytes: UInt64 = 0, outputError: String? = nil, lastOutputMs: UInt64? = nil, toolUses: UInt32? = nil, lastTool: String? = nil, tokens: UInt64? = nil, percent: UInt8? = nil, end: End? = nil) {
+    public init(id: String, kind: Kind, name: String, command: String? = nil, call: String? = nil, startedMs: UInt64, outputPath: String? = nil, tail: [String] = [], outputBytes: UInt64 = 0, outputError: String? = nil, lastOutputMs: UInt64? = nil, toolUses: UInt32? = nil, lastTool: String? = nil, tokens: UInt64? = nil, percent: UInt8? = nil, isWorkflow: Bool = false, end: End? = nil) {
         self.id = id; self.kind = kind; self.name = name; self.command = command; self.call = call
         self.startedMs = startedMs; self.outputPath = outputPath; self.tail = tail; self.outputBytes = outputBytes
         self.outputError = outputError; self.lastOutputMs = lastOutputMs; self.toolUses = toolUses
-        self.lastTool = lastTool; self.tokens = tokens; self.percent = percent; self.end = end
+        self.lastTool = lastTool; self.tokens = tokens; self.percent = percent; self.isWorkflow = isWorkflow; self.end = end
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, name, command, call, tail
         case startedMs = "started_ms", outputPath = "output_path", outputBytes = "output_bytes"
         case outputError = "output_error", lastOutputMs = "last_output_ms", toolUses = "tool_uses"
-        case lastTool = "last_tool", tokens, percent, end
+        case lastTool = "last_tool", tokens, percent, phases, steps, end
     }
 
     public init(from decoder: Decoder) throws {
@@ -186,7 +189,19 @@ public struct RunningTask: Decodable, Equatable, Sendable, Identifiable {
         lastTool = try c.decodeIfPresent(String.self, forKey: .lastTool)
         tokens = try c.decodeIfPresent(UInt64.self, forKey: .tokens)
         percent = try c.decodeIfPresent(UInt8.self, forKey: .percent)
+        isWorkflow = c.contains(.steps) || c.contains(.phases)
         end = try c.decodeIfPresent(End.self, forKey: .end)
+    }
+
+    public var isSubagent: Bool { kind == .agent && !isWorkflow }
+
+    /// The subagents of an agent whose tasks are `running` and `finished`, and whose person last asked
+    /// something at `askedMs`, on wheeld's clock, as both apps list them.
+    public static func subagents(running: [RunningTask], finished: [RunningTask], askedMs: UInt64?, at now: Date) -> Subagents? {
+        WheelChat.subagents(tasks: (running + finished).filter(\.isSubagent).map {
+            SubagentTask(id: $0.id, name: $0.name, startedMs: $0.startedMs, endedMs: $0.end?.endedMs,
+                         failed: $0.end.map { $0.status == .failed || $0.status == .stopped } ?? false)
+        }, askedMs: askedMs, nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000)))
     }
 
     /// Output older than this with the task still running reads as quiet.

@@ -10,6 +10,20 @@ pub const LAYOUT: f32 = 0.22;
 /// The scale a pane the layout adds starts at, around its centre (SwiftUI's `.scale(0.96)` transition).
 pub const ENTER_SCALE: f32 = 0.96;
 
+/// How long the focus ring takes to travel and fade, in seconds.
+pub const RING: f32 = 0.46;
+/// The eased share of the way at which the ring has landed; it fades over the rest.
+const RING_LANDS: f32 = 0.68;
+const RING_CURVE: [f32; 4] = [0.45, 0., 0.2, 1.];
+
+/// The focus ring `t` of the way through (0 to 1): where it is between the pane focus left and
+/// the pane it went to, and how opaque it draws.
+pub fn ring(from: Rect, to: Rect, t: f32) -> (Rect, f32) {
+    let e = crate::toast_motion::bezier(t, RING_CURVE);
+    let opacity = if e <= RING_LANDS { 1. } else { (1. - e) / (1. - RING_LANDS) };
+    (lerp(from, to, (e / RING_LANDS).min(1.)), opacity)
+}
+
 /// `WHEEL_SLOW_ANIMATIONS=<n>` multiplies every grid animation's length by `n`; unset, empty, zero
 /// or not a number means 1.
 pub fn slowdown(raw: Option<&str>) -> f32 {
@@ -261,5 +275,23 @@ mod tests {
         let mut dragged = split(0.5, leaf("a"));
         set_ratios(&mut dragged, &HashMap::from([("s".to_owned(), 0.6)]));
         assert!(same_shape(&dragged, &split(0.6, leaf("a"))));
+    }
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+
+    #[test]
+    fn the_ring_leaves_one_pane_lands_on_the_other_and_fades() {
+        let a = Rect { x: 0., y: 0., w: 100., h: 100. };
+        let b = Rect { x: 200., y: 0., w: 300., h: 100. };
+        assert_eq!(ring(a, b, 0.), (a, 1.));
+        let (mid, shown) = ring(a, b, 0.4);
+        assert!(mid.x > a.x && mid.x < b.x && shown == 1.);
+        let (landed, fading) = ring(a, b, 0.75);
+        assert_eq!(landed, b);
+        assert!(fading > 0. && fading < 1.);
+        assert_eq!(ring(a, b, 1.), (b, 0.));
     }
 }

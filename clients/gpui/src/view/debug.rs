@@ -366,7 +366,7 @@ impl Client {
             }
             "/pane/close" | "/pane/focused" => {
                 let Some(pane) = q("pane") else { return refuse(BAD, "pane= is required") };
-                if path == "/pane/close" { self.ask_close_pane(&pane) } else { self.focus_pane(&pane) }
+                if path == "/pane/close" { self.ask_close_pane(&pane) } else { self.jump_to(&pane) }
                 None
             }
             // What the menu bar's Stop Server and Start Server do, and the notice's Restart Server.
@@ -1202,7 +1202,7 @@ impl Client {
             "procs": procs,
             "processes_card": self.procs.open.as_ref().map(|space| json!({"space": space, "filter": self.procs.filter, "chosen": self.procs.chosen, "rows": self.procs.rows(space).iter().map(|p| json!({"pid": p.pid, "name": p.name, "pane": p.pane, "cpu": p.cpu})).collect::<Vec<_>>()})),
             "toasts": self.toasts().iter().map(|t| json!({"id": t.id, "level": t.level.name(), "text": t.text, "actions": t.actions.iter().map(|a| a.title.as_ref()).collect::<Vec<_>>(), "pane": t.pane, "closable": t.closable})).collect::<Vec<_>>(),
-            "toast_frames": self.toast_frames.borrow().iter().map(|r| json!([r.x, r.y, r.w, r.h])).collect::<Vec<_>>(),
+            "toast_frames": self.toast_frames.borrow().iter().map(|(r, _)| json!([r.x, r.y, r.w, r.h])).collect::<Vec<_>>(),
             "palette": self.command_palette.as_ref().map(|p| json!({"open": true, "mode": p.mode.name(), "moving": p.moving_pane().map(|(pane, _)| pane), "query": p.query, "rows": p.visible_rows().iter().map(|r| r.id()).collect::<Vec<_>>(), "selected": p.selected, "folder_to_open": p.folder_to_open(), "choose_in_finder": p.is_browsing() && p.finder, "card": self.picker_card.as_ref().map(|(pane, _, r)| json!({"pane": pane, "rect": [r.x, r.y, r.w, r.h]}))})).unwrap_or(json!({"open": false})),
             "settings": self.settings_json(),
             "confirmation": self.confirmation.as_ref().map(|c| json!({"title": c.title, "message": c.message, "button": c.button, "rows": c.rows.iter().map(|(pane, line)| json!({"pane": pane, "line": line})).collect::<Vec<_>>(), "save": c.save, "anchor": c.anchor.map(|(x, y)| json!([x, y]))})),
@@ -1244,6 +1244,7 @@ impl Client {
         out["agent_list"] = crate::directory::agents().iter().map(|a| json!({"server": a.server, "server_name": a.server_name, "pane": a.row.pane, "space": a.row.space, "label": a.row.label(), "status": a.row.status.as_ref().map(wheel_gpui_core::status::rank), "needs_you": a.row.needs_you()})).collect::<Vec<_>>().into();
         out["chat_images"] = self.images.json(|agent| self.chat_type(agent).image_max_height);
         out["chat_diagrams"] = self.diagrams.json();
+        out["code_wraps"] = self.wraps.json();
         out["chat_maths"] = self.diagrams.formulas.json();
         out["chat_lightbox"] = self.diagrams.lightbox.json();
         out["chat_charts"] = self.charts.json();
@@ -1275,6 +1276,7 @@ impl Client {
         out["header_layout"] = self.header_layout.borrow().choices_json();
         out["builtins"] = self.builtins_json();
         out["grid_motion"] = self.motion_json();
+        out["focus_ring"] = self.ring_json();
         out["live_resize"] = json!(self.terms.hold.live_resize());
         out["card_drag"] = json!(self.card_drag.as_ref().map(|d| json!({"pane": d.pane, "resize": d.resize, "delta": [d.delta.0, d.delta.1],
             "edge": self.card_hot_edge().map(|e| crate::grid_drop::Zone::Edge(e).label())})));

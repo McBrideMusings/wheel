@@ -17,14 +17,13 @@ final class TasksUITests: XCTestCase {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
         if allow.waitForExistence(timeout: 10) { allow.tap() }
 
-        // Three tasks run: two have rows above the composer, and "1 more" opens the sheet.
-        let open = app.buttons["tasks more"]
-        XCTAssertTrue(open.waitForExistence(timeout: 60), "the third task is counted under the rows")
-        XCTAssertEqual(open.label, "1 more")
+        // Three tasks run: the command has a row above the composer, and the two subagents share a line that opens the sheet.
+        let open = app.buttons["subagents"]
+        XCTAssertTrue(open.waitForExistence(timeout: 60), "the subagents have a line")
+        XCTAssertTrue(open.label.contains("0 of 2 done"), "the line counts them: \(open.label)")
         let row = app.buttons["task row bash-1"]
         XCTAssertTrue(row.label.contains("Build the Release app") && row.label.contains("42%"), "the command's row: \(row.label)")
-        XCTAssertTrue(app.buttons["task row agent-1"].exists)
-        XCTAssertFalse(app.buttons["task row agent-2"].exists, "the third task has no row")
+        XCTAssertFalse(app.buttons["task row agent-1"].exists, "a subagent has no row of its own")
         sync("rows")
         row.tap()
         XCTAssertTrue(app.staticTexts["Background tasks"].waitForExistence(timeout: 10), "a row opens the sheet")
@@ -70,6 +69,15 @@ final class TasksUITests: XCTestCase {
         XCTAssertEqual(detail.label, "Failed · exit 2")
         XCTAssertTrue(app.staticTexts["task detail output"].label.contains("line 3"), "the detail shows the last lines")
         sync("detail")
+
+        // The subagents finished since the last message, so their line stays above the composer.
+        // The detail's identifier reaches its only button, Back.
+        app.buttons["task detail bash-1"].tap()
+        app.buttons["sheet close"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "the finished subagents keep their line")
+        XCTAssertTrue(open.label.contains("2 of 2 done"), "the line counts them: \(open.label)")
+        XCTAssertFalse(row.exists, "the ended command has no row")
+        sync("finished")
     }
 
     private func sync(_ step: String) {

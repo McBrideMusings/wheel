@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use wheel_proto::PaneSite;
 
 /// The corners the chip and the list draw (`rounded(9)`, `rounded_md`).
-const CHIP_RADIUS: f64 = 9.;
-const LIST_RADIUS: f64 = 6.;
+pub(super) const CHIP_RADIUS: f64 = 9.;
+pub(super) const LIST_RADIUS: f64 = 6.;
 
 impl Client {
     /// The panes in the shown space's tray, in the order wheeld lists them; none while the grid
@@ -41,17 +41,6 @@ impl Client {
         }
         let chip = self.tray_chip_rect()?;
         Some(tray::list_rect(chip, self.tray_store.borrow().edge, self.tray_panes().len(), self.grid_area()))
-    }
-    /// What the chip and its list cover, cut out of every native view so they draw over terminals and pages.
-    pub(super) fn tray_holes(&self) -> Vec<Rect> {
-        self.tray_chip_rect().into_iter().chain(self.tray_list_rect()).collect()
-    }
-    /// The corner radius of each of `holes` (window rects): the chip's and the list's own, so the
-    /// view under a rounded corner shows there and not the window behind it; the rest are square.
-    pub(super) fn tray_hole_radii(&self, holes: &[[f64; 4]]) -> Vec<f64> {
-        let at = |r: Option<Rect>| r.map(|r| [f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h)]);
-        let (chip, list) = (at(self.tray_chip_rect()), at(self.tray_list_rect()));
-        holes.iter().map(|h| if Some(*h) == chip { CHIP_RADIUS } else if Some(*h) == list { LIST_RADIUS } else { 0. }).collect()
     }
     /// A pane in the tray needs the person: the chip carries the orange badge, and the pane stays in the tray.
     pub fn tray_needs_you(&self) -> bool {

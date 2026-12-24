@@ -107,6 +107,8 @@ struct ChatCodeBlockStyle: StructuredText.CodeBlockStyle {
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
         if let kind = configuration.languageHint.flatMap(AlertBox.Kind.init(fence:)), let text = CodeBlockView.read(configuration) {
             AlertBox(kind: kind, markdown: text, look: look, agent: agent, settled: settled)
+        } else if configuration.languageHint == replyTagsFence(), let text = CodeBlockView.read(configuration) {
+            ReplyTags(source: text, look: look, agent: agent, settled: settled)
         } else if AgentsFence.handles(configuration.languageHint), let text = CodeBlockView.read(configuration) {
             AgentRowsView(lines: AgentsFence.parse(text))
         } else {
@@ -147,32 +149,42 @@ private struct AlertBox: View {
     let agent: String
     let settled: Bool
 
-    @Environment(\.chatLinks) private var links
-    @Environment(\.replyRowID) private var row
-
-    /// The body as the reply itself is drawn: a fence is passed over by both passes, so a web image
-    /// would load unasked and a path would be plain text without them here.
-    private var drawn: String {
-        let pictured = ChatImages.rewritten(markdown, inline: look.imagesInline) {
-            ChatImageRegistry.shared.isLoaded($0, agent: agent, row: row)
-        }.markdown
-        return links?.linkedReading(pictured, look: look, agent: agent, settled: settled).markdown ?? pictured
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(kind.rawValue.capitalized).customAttribute(ChatNonProse())
                 .font(look.body.weight(.bold))
                 .foregroundStyle(kind.tone.color)
-            StructuredText(markdown: drawn)
-                .font(look.body)
+            FencedProse(markdown: markdown, look: look, agent: agent, settled: settled)
                 .foregroundStyle(look.textShade)
-                .chatMarkdownStyle(look, agent: agent, settled: settled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 13)
         .overlay(alignment: .leading) { Capsule().fill(kind.tone.color).frame(width: 3) }
         .textual.blockSpacing(StructuredText.BlockSpacing(top: look.blockGap(look.paragraphSpacing), bottom: 0))
+    }
+}
+
+/// Markdown a fence holds, drawn as the reply around it is: the reply's own passes skip a fence, so
+/// without these a web image would load unasked, and a path or a chip would be plain text.
+struct FencedProse: View {
+    let markdown: String
+    let look: ChatAppearance
+    let agent: String
+    let settled: Bool
+    /// The colour of its bold words, when a coloured box gives them one.
+    var bold: Color?
+
+    @Environment(\.chatLinks) private var links
+    @Environment(\.replyRowID) private var row
+
+    var body: some View {
+        let pictured = ChatImages.rewritten(markdown, inline: look.imagesInline) {
+            ChatImageRegistry.shared.isLoaded($0, agent: agent, row: row)
+        }.markdown
+        let rich = ChatRich.prepare(links?.linkedReading(pictured, look: look, agent: agent, settled: settled).markdown ?? pictured)
+        StructuredText(rich.markdown, syntax: rich.syntax, look: look, bold: bold)
+            .font(look.body)
+            .chatMarkdownStyle(look, agent: agent, settled: settled, bold: bold)
     }
 }
 
@@ -195,6 +207,9 @@ private struct CodeBlockView: View {
     @State private var copied = false
     /// A drawn diagram showing its fence's text in the picture's place.
     @State private var showsSource = false
+    /// The wrap button was pressed: the block draws the other way from `code.wrap`.
+    @State private var flipped = false
+    private var wraps: Bool { (look.codeWrap == .wrap) != flipped }
     @State private var labelWidth: CGFloat = 0
     @State private var heights: [Int: CGFloat] = [:]
 
@@ -302,10 +317,23 @@ private struct CodeBlockView: View {
         let spacing = look.codeSize * 0.3
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language ?? "").customAttribute(ChatNonProse())
-                    .font(look.meta)
-                    .foregroundStyle(theme.dim)
+                HStack(spacing: 8) {
+                    LucideIcon(name: "code-xml", size: 14)
+                    Text(language ?? "Plain text").customAttribute(ChatNonProse())
+                        .font(look.meta)
+                }
                 Spacer()
+                if drawn == "code" || drawn.hasSuffix("-source") {
+                    let title = wraps ? "Stop wrapping lines" : "Wrap lines"
+                    Button {
+                        flipped.toggle()
+                    } label: {
+                        LucideIcon(name: "wrap-text", size: 16).frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.chat("code-wrap", title))
+                    .foregroundStyle(wraps ? AnyShapeStyle(Racks.Tone.accent.color) : AnyShapeStyle(theme.dim))
+                    .accessibilityLabel(title)
+                }
                 if mermaidImage != nil || svgImage != nil {
                     let title = showsSource ? "Show the diagram" : "Show the source"
                     Button {
@@ -313,7 +341,7 @@ private struct CodeBlockView: View {
                     } label: {
                         Image(systemName: showsSource ? "photo" : "chevron.left.forwardslash.chevron.right")
                             .font(look.meta)
-                            .frame(minWidth: 16)
+                            .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.chat("code-source", title))
                     .foregroundStyle(theme.dim)
@@ -323,18 +351,15 @@ private struct CodeBlockView: View {
                 Button {
                     press(code)
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(look.meta)
-                        .frame(minWidth: 16)
+                    LucideIcon(name: copied ? "check" : "copy", size: 16)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.chat("code-copy", "Copy this code block"))
                 .foregroundStyle(theme.dim)
                 .accessibilityLabel("Copy code")
                 .help("Copy this code block")
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
-            .padding(.bottom, 2)
+            .padding(.leading, 14)
             // A diagram or chart fits the block's width, so it sits outside the code's horizontal scroller.
             if !showsSource, let mermaidImage {
                 picture(mermaidImage, tallest: 420, kind: "mermaid")
@@ -349,7 +374,7 @@ private struct CodeBlockView: View {
                 Overflow {
                     HStack(alignment: .top, spacing: 12) {
                         if look.lineNumbers && lines > 3 && drawn == "code" {
-                            if look.codeWrap == .wrap {
+                            if wraps {
                                 // A wrapped line is taller than one row, so each number takes the
                                 // height its line measures at the label's width (see `measuring`).
                                 VStack(alignment: .trailing, spacing: 0) {
@@ -376,9 +401,9 @@ private struct CodeBlockView: View {
                                 .textual.lineSpacing(.fontScaled(0.3))
                                 .fixedSize(horizontal: false, vertical: true)
                                 .onGeometryChange(for: CGFloat.self, of: \.size.width) { labelWidth = $0 }
-                                .modifier(DrawnBlock(id: id, sink: look.codeWrap == .scroll ? sink : nil))
+                                .modifier(DrawnBlock(id: id, sink: !wraps ? sink : nil))
                                 .background(alignment: .topLeading) {
-                                    if look.lineNumbers && lines > 3 && look.codeWrap == .wrap {
+                                    if look.lineNumbers && lines > 3 && wraps {
                                         measuring(lineTexts, spacing: spacing)
                                     }
                                 }
@@ -404,6 +429,7 @@ private struct CodeBlockView: View {
                     .padding(.bottom, 8)
             }
         }
+        .textual.overflowMode(wraps ? .wrap : .scroll)
         .background(theme.background)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {

@@ -466,7 +466,7 @@ impl Client {
         self.set_draft(agent, restored);
         let pane = self.scene().0.into_iter().find(|p| p.leaf.kind == "agent" && p.leaf.agent.as_deref() == Some(agent)).map(|p| p.leaf.id);
         if let Some(pane) = pane {
-            self.focus_pane(&pane);
+            self.jump_to(&pane);
         }
     }
 

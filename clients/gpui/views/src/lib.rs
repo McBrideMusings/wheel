@@ -14,4 +14,5 @@ pub mod perms;
 pub mod shrink;
 pub mod tile;
 pub mod status;
+pub mod tags;
 pub mod terminal;

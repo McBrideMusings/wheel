@@ -716,6 +716,7 @@ pub fn link_blocks(blocks: &[Block], settings: &Settings, knows: &Knowledge, fil
                 block: i.block.as_ref().map(|b| Box::new(walk(b, link))),
             }).collect()),
             Block::Table { header, rows } => Block::Table { header: header.iter().map(&mut *link).collect(), rows: rows.iter().map(|r| r.iter().map(&mut *link).collect()).collect() },
+            Block::Tags { wide, narrow } => Block::Tags { wide: wide.iter().map(|n| n.map(&mut |b| walk(b, link))).collect(), narrow: narrow.iter().map(|n| n.map(&mut |b| walk(b, link))).collect() },
             Block::Code { .. } | Block::Rule | Block::Image { .. } | Block::Math { .. } => b.clone(),
         }
     }
