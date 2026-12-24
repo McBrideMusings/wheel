@@ -4,15 +4,15 @@ html.app body { font-size: var(--body); }
 @media (pointer: coarse) { :root { --hit: 44px; } }
 
 .w-bar { flex: none; }
-.chips { overflow-x: auto; scrollbar-width: none; border-bottom: 0; padding-bottom: 2px; gap: 6px; }
-.chips::-webkit-scrollbar { display: none; }
+/* Every view's chip is on screen: they wrap, and a phone-wide pane sets them four to a row. */
+.chips { flex-wrap: wrap; border-bottom: 0; padding-bottom: 2px; gap: 6px; }
 .controls { flex-wrap: wrap; }
 .controls:empty { display: none; }
 .controls .grow { flex: 1 1 180px; min-width: 0; }
 .controls .text { min-width: 0; flex: 0 1 auto; }
 
 html.app button { min-height: var(--hit); white-space: nowrap; }
-.chip { flex: none; border: 0; box-shadow: none; border-radius: 999px; padding: 0 12px; background: var(--fill); color: var(--secondary); }
+.chip { flex: none; border: 0; box-shadow: none; border-radius: 999px; padding: 0 9px; background: var(--fill); color: var(--secondary); }
 .chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--hit); padding: 0; }
 .icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -29,11 +29,12 @@ select { -webkit-appearance: none; appearance: none; padding-right: 26px;
 .check input:checked::after { content: ""; width: 4px; height: 8px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 
 #notes:empty { display: none; }
-#notes p { margin: 0; padding: 4px 12px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* A clamped box takes no padding: the line after the last kept one would show through it. */
+#notes p { margin: 4px 12px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
 #notes .error { color: var(--red); }
 #notes .here { -webkit-line-clamp: 2; }
-#out { flex: none; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); border-top: .5px solid var(--separator); white-space: pre-wrap; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+#out { flex: none; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); border-top: .5px solid var(--separator); }
+#out p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 
 /* The table: one grid template for the head and each row, set by the script. */
 .table { min-width: 100%; }
@@ -52,11 +53,15 @@ select { -webkit-appearance: none; appearance: none; padding-right: 26px;
 .td.mono { font-size: var(--caption); }
 .tone-ok { color: var(--green); } .tone-warn { color: var(--orange); } .tone-bad { color: var(--red); } .tone-muted { color: var(--secondary); }
 .more { visibility: visible; justify-self: end; color: var(--secondary); }
+.more svg { width: 20px; height: 20px; stroke-width: 2.4; }
 .empty { padding: 32px 12px; text-align: center; color: var(--secondary); }
 pre.file { margin: 0; padding: 8px 12px; background: none; border-radius: 0; font-size: var(--callout); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 
 /* A phone-wide pane: the head is a row of sort buttons, and a row stacks its cells beside its menu button. */
 @media (max-width: 499px) {
+  :root { --hit: 44px; }
+  .chips { display: grid; grid-template-columns: repeat(4, auto); }
+  .chip { padding: 0 2px; font-size: var(--callout); }
   .head { display: flex; overflow-x: auto; }
   .head .th { flex: 1 0 auto; }
   .head .grip, .head .th.blank { display: none; }

@@ -343,7 +343,6 @@
     };
     source.onerror = () => { lost = true; render(); };
     render(true);
-    $("views").querySelector(`[data-view="${s.view}"]`).scrollIntoView({ block: "nearest", inline: "nearest" });
     $("content").scrollTop = 0;
   }
 
@@ -405,7 +404,7 @@
     if (!data[slot]) return el("div", { className: "empty" }, "Loading…");
     if (k === "routes") {
       const { routes, profiles } = parseRoutes(lines("routes"));
-      return table("routes", [["path", "Path", null], ["profile", "Profile", 120], ["tools", "Tools", 130], ["status", "Status", 220]], [
+      return table("routes", [["path", "Path", null], ["profile", "Profile", 90], ["tools", "Tools", 120], ["status", "Status", 160]], [
         { title: "Routes", rows: routes.map((r) => ({
           cells: { path: cell(r.path, { mono: true }), profile: cell(r.profile), tools: cell(r.tools.join(", ")),
             status: cell(r.status, { tone: /IGNORED|EXPIRED/.test(r.status) ? "bad" : "muted" }) },
@@ -441,7 +440,7 @@
     const box = $("content"), top = box.scrollTop;
     box.replaceChildren(content());
     box.scrollTop = top;
-    $("out").textContent = out;
+    $("out").replaceChildren(el("p", {}, out));
     $("out").title = out;
     $("out").hidden = !out;
   }
