@@ -763,7 +763,11 @@ impl Client {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
-            drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
+            drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: {
+                let mut diagrams = diagrams::Diagrams::default();
+                diagrams.lightbox.enabled = true;
+                diagrams
+            }, charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
@@ -2396,6 +2400,10 @@ impl Client {
         if k.key == "escape" && self.menu.take().is_some() {
             return true;
         }
+        // Escape closes the picture open over the focused agent's chat.
+        if k.key == "escape" && let Some((agent, _)) = self.focused_agent() && self.diagrams.lightbox.close(&agent) {
+            return true;
+        }
         // Escape closes the full view of a task over the focused agent's transcript.
         if k.key == "escape" && let Some((agent, _)) = self.focused_agent() && self.full_task(&agent).is_some() {
             self.close_full_task(&agent);
@@ -3149,7 +3157,11 @@ impl Client {
         };
         let ring = agent.map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, &self.controls, cx));
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
-        (agent_pane(&p.leaf.id, agent, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx), composer_h)
+        let lightbox = agent.and_then(|a| {
+            let close = title::symbol(&self.symbols, "xmark", 12., crate::racks::TEXT_PRIMARY).map_or_else(|| div().child("\u{2715}").into_any_element(), IntoElement::into_any_element);
+            self.diagrams.lightbox.overlay(a, (r.w - 2., body), close)
+        });
+        (agent_pane(&p.leaf.id, agent, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx).children(lightbox), composer_h)
     }
     /// Draw pane `pane`'s body, for its cached view: what it records while drawing replaces what it
     /// recorded last time it drew.
@@ -3289,6 +3301,8 @@ impl Client {
                     // A press in the band starts a selection; one anywhere else drops the old one.
                     if let Some(agent) = &agent
                         && band.contains(&f32::from(e.position.y))
+                        // A drag over an open picture pans it.
+                        && !this.diagrams.lightbox.is_open(agent)
                     {
                         this.pending_down = Some((agent.clone(), e.position));
                     } else {

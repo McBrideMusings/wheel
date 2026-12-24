@@ -1239,6 +1239,7 @@ impl Client {
         out["chat_images"] = self.images.json(|agent| self.chat_type(agent).image_max_height);
         out["chat_diagrams"] = self.diagrams.json();
         out["chat_maths"] = self.diagrams.formulas.json();
+        out["chat_lightbox"] = self.diagrams.lightbox.json();
         out["chat_charts"] = self.charts.json();
         // Each drawn reply text and where it starts, and what Cmd+C would copy.
         out["chat_texts"] = self.drawn.borrow().iter().filter(|d| d.kind == "reply").filter_map(|d| {

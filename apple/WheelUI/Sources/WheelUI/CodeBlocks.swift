@@ -445,6 +445,10 @@ private struct CodeBlockView: View {
         p.image.resizable().scaledToFit()
             .frame(maxWidth: p.width, maxHeight: min(p.height, tallest))
             .accessibilityIdentifier("chat-\(kind)")
+            #if os(iOS)
+            .onTapGesture { enlarge(kind) }
+            .accessibilityAddTraits(.isButton)
+            #endif
             .onGeometryChange(for: CGSize.self, of: \.size) {
                 UILog.info("\(kind) in \(agent) shown \(Int($0.width))x\(Int($0.height))")
             }
@@ -453,6 +457,22 @@ private struct CodeBlockView: View {
             .padding(.top, 4)
             .padding(.bottom, 10)
     }
+
+    #if os(iOS)
+    /// Open the drawn diagram filling the screen, drawn again at the most pixels wheeld gives, so
+    /// it stays sharp zoomed.
+    private func enlarge(_ kind: String) {
+        let source = kind == "mermaid" ? mermaidSource : svgSource
+        guard let source, let links else { return }
+        let palette = look.codeTheme.diagramPalette(dark: scheme == .dark)
+        Task {
+            let drawing = kind == "mermaid"
+                ? await links.diagram(source, palette: palette, scale: 4)
+                : await links.svgImage(source, scale: 4)
+            if let png = drawing?.png { links.openImage(agent: agent, row: -1, path: kind, data: png) }
+        }
+    }
+    #endif
 
     /// Each line laid out alone at the label's width, invisible, to learn how tall it wraps.
     private func measuring(_ lineTexts: [String], spacing: CGFloat) -> some View {
