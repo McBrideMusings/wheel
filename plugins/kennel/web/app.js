@@ -241,7 +241,7 @@
           row.classList.add("tap");
           row.tabIndex = 0;
           row.addEventListener("click", r.open);
-          row.addEventListener("keydown", (e) => { if (e.key === "Enter") r.open(); });
+          row.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === row) r.open(); });
         }
         root.append(row);
       }
@@ -283,7 +283,8 @@
     const box = $("menu");
     if (box.hidden) return;
     if (e.key === "Escape") closeMenu();
-    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    // The arrows move within the menu only: a focused field or select outside it keeps them.
+    else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && box.contains(document.activeElement)) {
       e.preventDefault();
       const items = [...box.children], i = items.indexOf(document.activeElement);
       items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
