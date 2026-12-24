@@ -12,6 +12,8 @@ pub(super) struct ToastRun {
     toast: String,
     label: String,
     command: String,
+    /// The notice was posted again while the command ran.
+    pub replaced: bool,
 }
 
 impl Client {
@@ -78,7 +80,7 @@ impl Client {
             return;
         }
         let req = self.req();
-        self.toast_runs.insert(req, ToastRun { toast: toast.to_owned(), label: label.to_owned(), command: command.to_owned() });
+        self.toast_runs.insert(req, ToastRun { toast: toast.to_owned(), label: label.to_owned(), command: command.to_owned(), replaced: false });
         self.log(format!("toast {toast}: {label} pressed"));
         self.send(&ClientMsg::ToastRun { req: Some(req), label: label.to_owned(), command: command.to_owned(), dir, pane });
     }
@@ -87,9 +89,8 @@ impl Client {
         let Some(run) = self.toast_runs.remove(&req) else { return };
         match failed {
             None => {
-                // A toast replaced since the press, under the same id, stays.
-                let asked = |t: &Toast| t.buttons.iter().any(|b| matches!(b, wheel_proto::ToastButton::Run { command, .. } if *command == run.command));
-                if self.posted.iter().any(|t| t.id == run.toast && asked(t)) {
+                // A toast posted again under the same id since the press stays.
+                if !run.replaced && self.posted.iter().any(|t| t.id == run.toast) {
                     self.remove_toast(&run.toast);
                     // Every other window and client holds the same toast and its button.
                     if let Some(id) = run.toast.strip_prefix("notify:") {
@@ -126,6 +127,8 @@ impl Client {
     pub fn on_toast_message(&mut self, message: &ServerMsg) -> bool {
         match message {
             ServerMsg::Toast { id, level, text, pane, buttons } => {
+                let toast = format!("notify:{id}");
+                self.toast_runs.values_mut().filter(|run| run.toast == toast).for_each(|run| run.replaced = true);
                 self.post(Toast { buttons: buttons.clone(), ..Toast::posted(format!("notify:{id}"), Level::of(level), text.clone(), pane.clone()) });
             }
             ServerMsg::ToastClear { id } => self.remove_toast(&format!("notify:{id}")),

@@ -360,7 +360,7 @@ mod tests {
         assert_eq!((list[1].text.as_str(), list[1].actions[0].title.as_ref()), ("The server was updated.", "Restart Server"));
         assert_eq!(list[2].pane.as_deref(), Some("p7"));
         assert!(list[2].actions.is_empty(), "a pane that is gone gets no buttons");
-        assert_eq!(list[3].actions.iter().map(|a| a.title).collect::<Vec<_>>(), ["Focus pane", "Open log"]);
+        assert_eq!(list[3].actions.iter().map(|a| a.title.as_ref()).collect::<Vec<_>>(), ["Focus pane", "Open log"]);
         assert!(!list[3].compact(), "buttons make a card");
         assert!(list[4].actions.is_empty() && list[4].compact(), "naming a pane adds no button");
         let dismissed = Sources { client_update_dismissed: Some(5), server_update_dismissed: Some("protocol 32".into()), ..sources };

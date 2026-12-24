@@ -10420,7 +10420,7 @@ async fn older_server(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     let (older_banner, older_toasts, older_state) = older_window.update(cx, |c, _, _| (c.link.banner(), c.toasts(), c.state_json()))?;
     ensure!(older_banner == "This Wheel needs a newer wheeld", "the banner over the older wheeld reads {older_banner:?}");
     let server_toast = older_toasts.iter().find(|t| t.id == "server-update").cloned().ok_or_else(|| anyhow::anyhow!("no server-update notice over the older wheeld: {older_toasts:?}"))?;
-    let server_toast_actions: Vec<&str> = server_toast.actions.iter().map(|a| a.title).collect();
+    let server_toast_actions: Vec<&str> = server_toast.actions.iter().map(|a| a.title.as_ref()).collect();
     ensure!(server_toast.text == "The server was updated." && server_toast_actions == ["Restart Server"], "the server notice reads {server_toast:?}");
     let older_view = json!({"server_offer": older_state["server_offer"], "connection": older_state["connection"], "spaces": older_state["spaces"]});
     ensure!(older_view == json!({"server_offer": null, "connection": "incompatible", "spaces": []}), "the older window's state reads {older_view}");
