@@ -11,6 +11,21 @@ A compile (`cargo check`, `cargo build`) is never the check. A fix to something 
 
 `tools/` beside this file holds one script per section (`daemon.sh` § 2, `spaces.sh` § 2b, `reexec.sh` § 2b-reexec, `web.sh` § 2c, `browser.sh` § 2c-browser, `browser-drive.sh` (`wheel pane observe|click|type|set|key|scroll` on browser panes in a hidden app: trusted click and Enter, stale and unknown ids, refusal of backgrounded panes; needs a built Wheel Dev app), `unseen-capture.sh` (`wheel pane shot|record` of browser panes no window shows: the page counts visible and animates while pictured and hidden after, at its screen's pixel density, `--composite` pictures and movies, a one-colour recording refused; needs a built Wheel Dev app and ffmpeg), `settings.sh` § 2d, `usage.sh` § 3f) and `all.sh`, which runs them in turn and skips each Mac script (one that sources `mac-lib.sh` at its top level) when no Mac app is built; `companion.sh`, which sources it only for its app part, runs its no-app part. `lib.sh` runs `cargo build -p wheeld -p wheel-cli --bins` before every script that sources it, so `wheeld`, `wheel` and `wheel-fake-agent` are never older than their source (0.7 s when nothing changed); a script that does not source it, and any other binary (`wheel-commands`, the examples), still needs its own `cargo build` first. Each script uses `target/debug` (or `$CARGO_TARGET_DIR/debug`), starts its own daemon on a free port (searched upward from a number derived from `$SWARM_WORKER` when it is set, else a random one) with a `mktemp` support directory, prints one `ok` / `FAIL` line per check and `N passed, M failed`, exits non-zero on a failure, and stops its daemon and removes its directory on exit. `lib.sh` holds the helpers. Host dependencies, all macOS: `plutil` (reads the JSON), `curl`, `perl` (millisecond timing), `pgrep`, `python3`, BSD `sed`; The daemon runs terminals under `/bin/sh`, so a slow login shell cannot time a check out. The sections below still say what each check proves and list what no script covers.
 
+## UI check routing
+
+For a Mac Files pane change in `clients/gpui/src/view/files.rs`, start with the
+existing Files pane fixture. It drives the hidden app through file navigation,
+editing, and preview. Run from the checkout being reviewed with a hidden-compatible
+Mac app build from that checkout:
+
+```bash
+WHEEL_SHOTS="$(mktemp -d /tmp/wheel-files-ui.XXXXXX)" bash .claude/skills/project-verify/tools/files-pane.sh
+```
+
+Read the captures for the states the change affects. For unsaved-close or
+pane-replacement behavior, add `tools/files-close.sh`. Report the script result
+and any affected state the fixture did not exercise. See [Files panes](#2c-files-files-panes-adr-0068-wheel-vta021) for coverage.
+
 ## 1. Build and tests
 
 ```bash
@@ -377,6 +392,8 @@ Not covered by the debug server, so checked by hand: dragging a divider with the
 **Images in replies** (wheel-e916.10.2). A Markdown image, or a line that is only a bare path or URL ending in `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp` (absolute, `~/`, `./` or `http(s)://`), draws in the reply up to `chat.images.max_height` points tall; `chat.images.inline` false leaves a link (a local file opens as a file link). A local file is fetched from the daemon over HTTP, `GET /file` (`wheel file image <path> [--cwd d] [--out f] [--json]`: path, MIME type and byte count; exit 6 for a missing file or one that is not a picture or video), so a phone draws a file on the Mac. The daemon's half is the `get_file_serves_media_bytes_by_range_and_version_and_refuses_the_rest` test (ranges, versions, the token). The GPUI app's drawing of them (loaded size, a missing file's caption, the click) is `inline_image` in `clients/gpui/src/bin/check.rs`. Committed tests for the iPhone's drawing: `ChatImagesTests` in WheelKit. The GPUI Mac client (`clients/gpui/src/view/images.rs`) fetches a local file with `GET /file` against the agent's directory and a web image itself, after a click on its placeholder; its `/state` lists each under `chat_images` by agent (`row`, `source`, `path`, `loaded`, `remote`, `width`, `height`, `bytes`, `drawn`, `error`). `tools/reply-images.sh [shots-dir]` checks the height cap, the click-to-load and `chat.images.inline` false in the hidden app. `tools/reply-svg.sh [shots-dir]` checks an ```` ```svg ```` block draws, fetches nothing and reports a broken one.
 
 **Drawn blocks' source** (wheel-e916.10.11). A drawn diagram's header swaps it with its fence's text; a Mac selection across a diagram, chart or picture copies its source. `/state` carries each diagram's `source` and `toggle` point, the drawn reply texts under `chat_texts` and what Cmd+C would copy under `selected_text`. `tools/reply-source.sh [shots-dir]` checks both in the hidden app; `tools/ios-diagram-source.sh` taps the iPhone's button.
+
+Maths in replies: `tools/reply-maths.sh [shots-dir]` drives a fake agent's `$…$`, `$$…$$`, money and a broken formula in the hidden Mac app and checks `/state` `chat_maths` and the copied text.
 
 **Times in replies** (wheel-e916.10.10, GPUI Mac client). Hovering an RFC 3339 time that names its zone says this Mac's time (`12:04pm EDT`, with the day first when it is not the day written); `/state` lists each drawn one under `chat_times` (`written`, `says`, `at`). `tools/reply-times.sh [shots-dir]` checks it in the hidden app and pictures the hover and a drag-selection.
 

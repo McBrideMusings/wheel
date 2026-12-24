@@ -1238,6 +1238,7 @@ impl Client {
         out["agent_list"] = crate::directory::agents().iter().map(|a| json!({"server": a.server, "server_name": a.server_name, "pane": a.row.pane, "space": a.row.space, "label": a.row.label(), "status": a.row.status.as_ref().map(wheel_gpui_core::status::rank), "needs_you": a.row.needs_you()})).collect::<Vec<_>>().into();
         out["chat_images"] = self.images.json(|agent| self.chat_type(agent).image_max_height);
         out["chat_diagrams"] = self.diagrams.json();
+        out["chat_maths"] = self.diagrams.formulas.json();
         out["chat_charts"] = self.charts.json();
         // Each drawn reply text and where it starts, and what Cmd+C would copy.
         out["chat_texts"] = self.drawn.borrow().iter().filter(|d| d.kind == "reply").filter_map(|d| {
