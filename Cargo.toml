@@ -4,7 +4,7 @@ resolver = "2"
 # clients/gpui is the Mac client's workspace; wheeld path-depends on its drawing crates (ADR-0076)
 # without making them members here.
 exclude = ["chat/bindgen", "clients/gpui"]
-members = ["proto", "diagrams", "daemon", "tailnet", "cli", "commands", "sdk/rust", "chat", "workspace-hack"]
+members = ["proto", "charts", "diagrams", "daemon", "tailnet", "cli", "commands", "sdk/rust", "chat", "workspace-hack"]
 
 [workspace.package]
 version = "0.1.0"

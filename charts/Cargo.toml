@@ -1,0 +1,10 @@
+[package]
+name = "wheel-charts"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# Linear tick positions and value-to-position mapping.
+plotters = { version = "0.3.7", default-features = false }
+serde_json.workspace = true

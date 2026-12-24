@@ -6,6 +6,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod agents;
+pub mod chart;
 pub mod edits;
 pub mod fences;
 pub mod svg;

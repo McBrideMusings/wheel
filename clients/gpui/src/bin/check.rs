@@ -1594,7 +1594,7 @@ async fn mermaid_reply(run: Run, agent_pane: String, agent_name: String, cli_pat
 }
 
 /// The reply the chart step sends: a bar chart with two series and a block with a mark no chart has.
-const CHART_REPLY: &str = "Builds this week:\n\n```chart\n{\"mark\": \"bar\", \"data\": [{\"x\": \"Mon\", \"y\": 3, \"series\": \"green\"}, {\"x\": \"Mon\", \"y\": 1, \"series\": \"red\"}, {\"x\": \"Tue\", \"y\": 5, \"series\": \"green\"}, {\"x\": \"Wed\", \"y\": 2, \"series\": \"green\"}, {\"x\": \"Wed\", \"y\": 2, \"series\": \"red\"}]}\n```\n\nAnd a pie:\n\n```chart\n{\"mark\": \"pie\", \"data\": []}\n```\n";
+const CHART_REPLY: &str = "Builds this week:\n\n```chart\n{\"mark\": \"bar\", \"data\": {\"values\": [{\"x\": \"Mon\", \"y\": 3, \"series\": \"green\"}, {\"x\": \"Mon\", \"y\": 1, \"series\": \"red\"}, {\"x\": \"Tue\", \"y\": 5, \"series\": \"green\"}, {\"x\": \"Wed\", \"y\": 2, \"series\": \"green\"}, {\"x\": \"Wed\", \"y\": 2, \"series\": \"red\"}]}, \"encoding\": {\"x\": {\"field\": \"x\"}, \"y\": {\"field\": \"y\", \"type\": \"quantitative\"}, \"color\": {\"field\": \"series\"}}}\n```\n\nAnd a pie:\n\n```chart\n{\"mark\": \"geoshape\", \"data\": {\"values\": [{}]}}\n```\n";
 
 /// Charts from data (wheel-eg4e.19.12): an echoed reply holding a bar chart block and one whose mark
 /// is not a chart's draws the first as a stacked bar chart and the second as its source with the
@@ -1632,10 +1632,10 @@ async fn chart_reply(mut run: Run, agent_pane: String, agent_name: String, cli_p
     ensure!(drawn["mark"] == "bar" && drawn["rows"] == 5 && drawn["series"] == json!(["green", "red"]) && drawn["x"] == json!(["Mon", "Tue", "Wed"]), "the bar chart: {drawn}");
     ensure!(drawn["height"].as_f64().unwrap_or(0.) > 100., "the bar chart's height: {drawn}");
     let failed = list.iter().find(|d| d["drawn"] == false).ok_or_else(|| anyhow::anyhow!("the pie block was not listed: {listed}"))?;
-    ensure!(failed["error"] == "mark \"pie\" is not bar, line, point or area", "the pie block should say why: {failed}");
+    ensure!(failed["error"] == "mark \"geoshape\" is not drawn", "the second block should say why: {failed}");
     // The pie block's source is drawn as text (its reason line, under it, is in client-chart.png); the bar chart's source is not.
     let texts: Vec<String> = window.update(cx, |c, _, _| c.drawn_texts(agent))?.into_iter().filter(|d| d.row == row).map(|d| d.text).collect();
-    ensure!(texts.iter().any(|t| t.contains("\"pie\"")) && texts.iter().all(|t| !t.contains("\"Tue\"")), "the reply's texts: {texts:?}");
+    ensure!(texts.iter().any(|t| t.contains("\"geoshape\"")) && texts.iter().all(|t| !t.contains("\"Tue\"")), "the reply's texts: {texts:?}");
     set_zoom(&mut run, &agent_pane, false, cx).await?;
     Ok((run, json!({"row": row, "charts": list, "texts": texts})))
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # § iPhone chart blocks (wheel-eg4e.19.12): an agent reply holding a ```chart block with two series
-# and one whose mark is not a chart's. The phone draws the first with Swift Charts and logs
+# and one whose mark is not drawn. The phone draws the first from the shared layout and logs
 # `chart in <agent>: bar, 5 rows`, and keeps the second as code with its reason under it, logging
 # `chart in <agent> could not draw: <reason>`. `simctl io screenshot` saves the chat
 # (WHEEL_SHOTS=<dir>).
@@ -33,13 +33,13 @@ check "wheeld started the agent pane" test -n "$AGENT" -a "$AGENT" != null
 REPLY='Builds this week:
 
 ```chart
-{"mark": "bar", "data": [{"x": "Mon", "y": 3, "series": "green"}, {"x": "Mon", "y": 1, "series": "red"}, {"x": "Tue", "y": 5, "series": "green"}, {"x": "Wed", "y": 2, "series": "green"}, {"x": "Wed", "y": 2, "series": "red"}]}
+{"mark": "bar", "data": {"values": [{"x": "Mon", "y": 3, "series": "green"}, {"x": "Mon", "y": 1, "series": "red"}, {"x": "Tue", "y": 5, "series": "green"}, {"x": "Wed", "y": 2, "series": "green"}, {"x": "Wed", "y": 2, "series": "red"}]}, "encoding": {"x": {"field": "x"}, "y": {"field": "y", "type": "quantitative"}, "color": {"field": "series"}}}
 ```
 
-And a pie:
+And a map:
 
 ```chart
-{"mark": "pie", "data": []}
+{"mark": "geoshape", "data": {"values": [{}]}}
 ```
 '
 check "the agent echoes the reply with both chart blocks" w agent send "$P1" "$REPLY" --timeout 30
@@ -56,7 +56,7 @@ code="$(w remote pair --address 127.0.0.1)"
 env SIMCTL_CHILD_WHEEL_PAIR_JSON="$code" SIMCTL_CHILD_WHEEL_START_SPACE=work xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
 check "the phone pairs" poll 40 plog "connected to wss://127.0.0.1:$RPORT/ws"
 check "case 2: the phone draws the bar chart with its five rows" poll 30 plog "chart in $AGENT: bar, 5 rows"
-check "case 3: the pie block stays code with its reason" poll 30 plog "chart in $AGENT could not draw: mark \"pie\" is not bar, line, point or area"
+check "case 3: the undrawn block stays code with its reason" poll 30 plog "chart in $AGENT could not draw: mark \"geoshape\" is not drawn"
 sleep 3
 xcrun simctl io "$UDID" screenshot "$SHOTS/ios-chart.png" >/dev/null 2>&1
 

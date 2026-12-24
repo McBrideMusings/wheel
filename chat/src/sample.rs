@@ -52,7 +52,7 @@ flowchart LR
 ```
 
 ```chart
-{{"mark": "bar", "data": [{{"x": "Mon", "y": 3}}, {{"x": "Tue", "y": 5}}, {{"x": "Wed", "y": 2}}]}}
+{{"mark": "bar", "data": {{"values": [{{"x": "Mon", "y": 3}}, {{"x": "Tue", "y": 5}}, {{"x": "Wed", "y": 2}}]}}, "encoding": {{"x": {{"field": "x", "sort": null}}, "y": {{"field": "y", "type": "quantitative"}}}}}}
 ```
 
 ![A sample picture]({PICTURE})
