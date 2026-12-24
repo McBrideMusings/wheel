@@ -720,7 +720,7 @@ A pass: the throwaway wheeld with `--usage-fixture` (one account, `five_hour` 42
 
 `tools/ios-browser-keyboard.sh` (needs `WHEEL_IOS_DERIVED_DATA`; a pool simulator) drives `WheelPhoneUITests/BrowserKeyboardUITests`: a tap on a field of a browser pane's page raises the keyboard, the phone logs `keyboard up over a text field`, the page's `visualViewport.height` reaches the keyboard's top within 2 pt, and blurring the field logs `keyboard down` (`keyboard-up.png`, `keyboard-frames.txt`).
 
-`tools/ios-browser-media.sh` (needs `WHEEL_IOS_APP` = the built WheelPhone `Wheel.app`, `ffmpeg` and a pool simulator; `WHEEL_SHOTS=<dir>` keeps `ios-browser-media-{loopback,network,refused}.png`) opens a silent MP4 as a phone browser pane's page, from the Mac's loopback (loaded while the phone shows another space, then switched to) and from its network address: each counts as loaded, shows no failure and plays in the pane, not in the full-screen player; an address nothing answers still fails.
+`tools/ios-browser-media.sh` (needs `WHEEL_IOS_APP` = the built WheelPhone `Wheel.app`, `ffmpeg` and a pool simulator; `WHEEL_SHOTS=<dir>` keeps `ios-browser-media-{loopback,network,refused}.png`) opens a silent MP4 as a phone browser pane's page, from the Mac's loopback (loaded while the phone shows another space, then switched to) and from its network address: each counts as loaded, shows no failure and plays in the pane, not in the full-screen player; the page loaded off screen has `scrollY` 0, before and after the header tucks away and comes back, and a page scrolled 10 pt stays there; an address nothing answers still fails.
 
 ## iPhone home (wheel-grl9.2.2)
 
