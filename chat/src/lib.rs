@@ -8,6 +8,7 @@ uniffi::setup_scaffolding!();
 pub mod agents;
 pub mod edits;
 pub mod fences;
+pub mod icons;
 pub mod svg;
 pub mod layout;
 pub mod marks;
@@ -15,6 +16,8 @@ pub mod metrics;
 pub mod pane_chips;
 pub mod rows;
 pub mod sample;
+pub mod subagents;
+pub mod tags;
 pub mod status_line;
 pub mod words;
 

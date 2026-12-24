@@ -1,4 +1,5 @@
 import Foundation
+import WheelKit
 
 /// What a right-click on a message offers: its two copies, then (after a separator) attaching it
 /// to the next send. The same three on the person's messages and the agent's replies.
@@ -34,7 +35,7 @@ extension AgentChat {
         guard let item = items.first(where: { $0.id == id }), case let .row(row) = item else { return nil }
         switch row.row.kind.displayed {
         case let .user(text, _): return (text, text)
-        case let .agent(text): return (RenderedProse.markdown(text).text, text)
+        case let .agent(text): return (RenderedProse.markdown(withoutTags(markdown: text)).text, text)
         default: return nil
         }
     }

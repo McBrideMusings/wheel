@@ -32,7 +32,7 @@ public struct ChatAppearance: Sendable, Equatable {
     public enum TextColor: String, Sendable, CaseIterable { case muted, strong }
     public var boldColor: BoldColor = .strong
     public var textColor: TextColor = .muted
-    /// The widest a reply and a message may be, in points; nil is the whole pane.
+    /// The widest a reply and a message may be, in points (`chat.limit_width`); nil is the whole pane.
     public var maxWidth: Double?
     public var density: Density = .comfortable
     public enum MessageStyle: String, Sendable, CaseIterable { case wash, bubble, accent, plain }
@@ -87,7 +87,7 @@ public struct ChatAppearance: Sendable, Equatable {
         if let v = value("chat.bold.weight").flatMap(Int.init) { boldWeight = v }
         if let v = value("chat.bold.color").flatMap(BoldColor.init(rawValue:)) { boldColor = v }
         if let v = value("chat.text.color").flatMap(TextColor.init(rawValue:)) { textColor = v }
-        maxWidth = value("chat.max_width").flatMap(Double.init)
+        maxWidth = value("chat.limit_width") == "true" ? ChatAppearance.metrics.maxWidth : nil
         if let v = value("chat.density").flatMap(Density.init(rawValue:)) { density = v }
         if let v = value("chat.message.style").flatMap(MessageStyle.init(rawValue:)) { messageStyle = v }
         if let v = value("chat.message.align").flatMap(MessageAlign.init(rawValue:)) { messageAlign = v }

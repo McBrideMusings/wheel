@@ -19,7 +19,48 @@ enum ChatRich {
         var math: [Math] = []
         var swatches: [String] = []
         var times: [Time] = []
+        /// The Markdown with each drawn mark as the one character it takes in the layout, linked to
+        /// the mark's address so a copy finds its words (`copied(mark:)`).
+        var prose: String {
+            emoji.reduce(markdown) { text, mark in
+                let address = mark.url.absoluteString
+                return text
+                    .replacingOccurrences(of: " :\(mark.shortcode):", with: address.hasPrefix(swatchScheme) ? "[ \u{FFFC}](<\(address)>)" : " [\u{FFFC}](<\(address)>)")
+                    .replacingOccurrences(of: ":\(mark.shortcode):", with: "[\u{FFFC}](<\(address)>)")
+            }
+        }
     }
+
+    /// What a drawn mark copies as: a chip its words, a swatch nothing. Nil for any other address.
+    static func copied(mark url: URL) -> String? {
+        if url.scheme == swatchScheme { return "" }
+        guard url.scheme == badgeScheme else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.path.split(separator: "/", maxSplits: 1).last.map(String.init) ?? ""
+    }
+
+    /// The drawn characters of `text` that the agent never wrote, in order, and what each copies as:
+    /// a web link's arrow and the room beside inline code nothing, a price's fullwidth `＄` a `$`.
+    /// Ranges are in UTF-16 units.
+    static func written(_ text: String, page: Bool) -> [(range: Range<Int>, text: String)] {
+        var found = text.utf16.enumerated().filter { $0.element == 0xFF04 }.map { ($0.offset..<($0.offset + 1), "$") }
+        if page, text.hasSuffix(arrow) {
+            let end = text.utf16.count
+            found.append(((end - arrow.utf16.count)..<end, ""))
+        }
+        for part in text.ranges(of: room) {
+            found.append((part.lowerBound.utf16Offset(in: text)..<part.upperBound.utf16Offset(in: text), ""))
+        }
+        return found.sorted { $0.0.lowerBound < $1.0.lowerBound }.map { (range: $0.0, text: $0.1) }
+    }
+
+    /// The scheme of a chip's address: `wheel-badge:<colour>/<label>`.
+    static let badgeScheme = "wheel-badge"
+    nonisolated(unsafe) private static let link = /\[([^\]\n]*)\]\(([^)\n]*)\)/
+    /// The arrow after a web link, on the line of the link's last word.
+    static let arrow = "\u{2060}\u{202F}\u{2197}\u{FE0E}"
+    /// What the ends of the box behind inline code sit on. The joiners keep it on the code's line,
+    /// and keep a `**` beside it from meeting a space.
+    static let room = "\u{2060}\u{202F}\u{202F}\u{2060}"
 
     /// The URL scheme of a timestamp link, and the prefix of a swatch's shortcode and URL.
     static let timeScheme = "wheel-time"
@@ -35,6 +76,12 @@ enum ChatRich {
     nonisolated(unsafe) private static let blockMath = /(?s)\$\$(.+?)\$\$/
     nonisolated(unsafe) private static let mathFence = /\$\$/
 
+    /// Whether `line` closes the fence `open` started: as many of its marks or more, and nothing after.
+    private static func closes(_ line: Substring, _ open: Substring) -> Bool {
+        let marks = line.prefix { $0 == open.first }
+        return marks.count >= open.count && line[marks.endIndex...].allSatisfy(\.isWhitespace)
+    }
+
     static func prepare(_ markdown: String, now: Date = .now, zone: TimeZone = .current) -> Prepared {
         var out: [String] = []
         var prepared = Prepared(markdown: "")
@@ -44,7 +91,7 @@ enum ChatRich {
         for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.drop(while: { $0 == " " })
             if let open = fence {
-                if trimmed.hasPrefix(open) { fence = nil }
+                if closes(trimmed, open) { fence = nil }
                 out.append(String(line))
                 continue
             }
@@ -56,7 +103,7 @@ enum ChatRich {
                 continue
             }
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                fence = trimmed.prefix(3)
+                fence = trimmed.prefix { $0 == trimmed.first }
                 out.append(String(line))
                 continue
             }
@@ -83,18 +130,40 @@ enum ChatRich {
             }
             result += stamped(String(rest[..<next.lowerBound]), into: &prepared, now: now, zone: zone)
             let protected = String(rest[next])
-            result += protected
+            result += code?.range == next ? room + protected : marked(protected, image: result.hasSuffix("!"), into: &prepared)
             if let code, code.range == next {
                 let body = protected.trimmingCharacters(in: CharacterSet(charactersIn: "`"))
                 if let name = hexSwatch(code: body) {
                     prepared.swatches.append("#" + name)
                     prepared.emoji.insert(Emoji(shortcode: swatchPrefix + name, url: URL(string: "\(swatchScheme):\(name)")!))
                     result += " :\(swatchPrefix)\(name):"
+                } else {
+                    result += room
                 }
             }
             rest = rest[next.upperBound...]
         }
         return result
+    }
+
+    /// A link as it draws: a chip for a badge's, a web page's with an arrow after its label.
+    private static func marked(_ written: String, image: Bool, into prepared: inout Prepared) -> String {
+        guard !image, let parts = written.wholeMatch(of: link), !parts.1.contains("![") else { return written }
+        let (label, address) = (String(parts.1), String(parts.2))
+        if let color = badgeColor(url: address) {
+            var url = URLComponents()
+            url.scheme = badgeScheme
+            url.path = "\(tagColorName(color: color))/\(label)"
+            guard let url = url.url else { return label }
+            // One shortcode per address, so the same chip twice is one emoji.
+            let known = prepared.emoji.first { $0.url == url }
+            let emoji = known ?? Emoji(shortcode: "badge_\(prepared.emoji.count)", url: url)
+            prepared.emoji.insert(emoji)
+            return ":\(emoji.shortcode):"
+        }
+        let roomy = label.replacing(codeSpan) { room + $0.output + room }
+        guard address.hasPrefix("http://") || address.hasPrefix("https://") else { return "[\(roomy)](\(address))" }
+        return "[\(roomy)\(arrow)](\(address))"
     }
 
     /// Prose with its timestamps linked. When the reply holds maths, a `$` outside a maths span
@@ -141,11 +210,11 @@ enum ChatRich {
         for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.drop(while: { $0 == " " })
             if let open = fence {
-                if trimmed.hasPrefix(open) { fence = nil }
+                if closes(trimmed, open) { fence = nil }
                 continue
             }
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                fence = trimmed.prefix(3)
+                fence = trimmed.prefix { $0 == trimmed.first }
                 continue
             }
             prose.append(String(line).replacing(codeSpan, with: ""))
@@ -219,12 +288,63 @@ struct SwatchAttachment: Textual.Attachment {
     func sizeThatFits(_: ProposedViewSize, in _: TextEnvironmentValues) -> CGSize { CGSize(width: side, height: side) }
 }
 
-/// Resolves the `wheel-swatch:<hex>` URLs `ChatRich` writes into a reply to swatches.
-struct SwatchLoader: AttachmentLoader {
+/// A chip in a line of text or a table cell: its words on its colour's wash.
+struct BadgeAttachment: Textual.Attachment {
+    let label: String
+    let color: TagColor
+
+    var description: String { label }
+    var selectionStyle: AttachmentSelectionStyle { .text }
+    var body: some View { ReplyBadge(label: label, color: color) }
+
+    func baselineOffset(in _: TextEnvironmentValues) -> CGFloat { -5.5 }
+    func sizeThatFits(_: ProposedViewSize, in _: TextEnvironmentValues) -> CGSize { ReplyBadge.size(of: label) }
+}
+
+/// A mark `ChatRich` writes into a line of text: a swatch or a chip.
+enum ReplyMark: Textual.Attachment {
+    case swatch(SwatchAttachment)
+    case badge(BadgeAttachment)
+
+    var description: String {
+        switch self {
+        case let .swatch(mark): mark.description
+        case let .badge(mark): mark.description
+        }
+    }
+    var selectionStyle: AttachmentSelectionStyle { .text }
+
+    @ViewBuilder var body: some View {
+        switch self {
+        case let .swatch(mark): mark.body
+        case let .badge(mark): mark.body
+        }
+    }
+
+    func baselineOffset(in environment: TextEnvironmentValues) -> CGFloat {
+        switch self {
+        case let .swatch(mark): mark.baselineOffset(in: environment)
+        case let .badge(mark): mark.baselineOffset(in: environment)
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, in environment: TextEnvironmentValues) -> CGSize {
+        switch self {
+        case let .swatch(mark): mark.sizeThatFits(proposal, in: environment)
+        case let .badge(mark): mark.sizeThatFits(proposal, in: environment)
+        }
+    }
+}
+
+/// Resolves the `wheel-swatch:` and `wheel-badge:` addresses `ChatRich` writes into a reply.
+struct ReplyMarkLoader: AttachmentLoader {
     let side: CGFloat
 
-    func attachment(for url: URL, text _: String, environment _: ColorEnvironmentValues) async throws -> SwatchAttachment {
-        SwatchAttachment(hex: url.absoluteString.dropFirst(ChatRich.swatchScheme.count + 1).description, side: side)
+    func attachment(for url: URL, text _: String, environment _: ColorEnvironmentValues) async throws -> ReplyMark {
+        if url.scheme == ChatRich.badgeScheme, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path.split(separator: "/", maxSplits: 1), parts.count == 2 {
+            return .badge(BadgeAttachment(label: String(parts[1]), color: tagColor(name: String(parts[0])) ?? .slate))
+        }
+        return .swatch(SwatchAttachment(hex: url.absoluteString.dropFirst(ChatRich.swatchScheme.count + 1).description, side: side))
     }
 }
 

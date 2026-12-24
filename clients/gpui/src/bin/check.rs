@@ -1236,10 +1236,10 @@ async fn running_strip(run: Run, agent_pane: String, agent_name: String, cx: &mu
     erase(&native, draft, cx).await;
     let before = wait_pane(&mut run, &agent_pane, "before any task", |f| f["tasks"].as_array().is_some_and(Vec::is_empty) || f.is_null(), cx).await?;
     agent_send(&agent_pane, "start background", cx).await?;
-    let shown = |f: &Value| f["tasks"].as_array().is_some_and(|t| t.len() == 3 && t[1]["latest"] == "2 tool calls \u{b7} last: Bash \u{b7} 26.7k tokens" && t[0]["strip_row_drawn"] == true && t[1]["strip_row_drawn"] == true && t[2]["strip_row_drawn"] == false)
-        && f["more"] == "1 more" && f["more_drawn"] == true
+    let shown = |f: &Value| f["tasks"].as_array().is_some_and(|t| t.len() == 3 && t[1]["latest"] == "2 tool calls \u{b7} last: Bash \u{b7} 26.7k tokens" && t[0]["strip_row_drawn"] == true && t[1]["strip_row_drawn"] == false)
+        && f["more"].is_null() && f["subagents"]["drawn"] == "line" && f["subagents"]["count"] == "0 of 2 done" && f["subagents"]["current"] == "review the diff"
         && f["marks"].as_array().is_some_and(|m| m.len() == 2);
-    let footer = match wait_pane(&mut run, &agent_pane, "one shell and one subagent in the strip, the third counted", shown, cx).await {
+    let footer = match wait_pane(&mut run, &agent_pane, "the shell's row and the subagents' line", shown, cx).await {
         Ok(footer) => footer,
         Err(e) => {
             let read = std::process::Command::new(std::env::var("WHEEL_CLIENT_CLI")?)
@@ -1253,7 +1253,7 @@ async fn running_strip(run: Run, agent_pane: String, agent_name: String, cx: &mu
     ensure!(footer["background_text"] == "1 shell \u{b7} 2 agents", "the status line reads {}", footer["background_text"]);
     ensure!(shell["id"] == "bash-1" && shell["kind"] == "shell" && shell["command"] == "make deploy-client" && shell["call"] == "bg-call-1" && shell["latest"] == "line 3" && shell["output_bytes"] == 32 && shell["percent"] == 42 && shell["progress_bar_drawn"] == true,
         "the shell's strip row: {shell}");
-    ensure!(sub["id"] == "agent-1" && sub["kind"] == "agent" && sub["call"] == "bg-call-2", "the subagent's strip row: {sub}");
+    ensure!(sub["id"] == "agent-1" && sub["kind"] == "agent" && sub["call"] == "bg-call-2", "the subagent: {sub}");
     let clock = |t: &Value| t["elapsed"].as_str().is_some_and(|e| e.split(':').count() == 2 && e.split(':').all(|p| p.chars().all(|c| c.is_ascii_digit())));
     ensure!(clock(shell) && clock(sub), "running times are not m:ss: {} {}", shell["elapsed"], sub["elapsed"]);
     let mark = footer["marks"].as_array().and_then(|m| m.iter().find(|m| m["call"] == "bg-call-1")).cloned().unwrap_or(Value::Null);
@@ -1261,25 +1261,21 @@ async fn running_strip(run: Run, agent_pane: String, agent_name: String, cx: &mu
     ensure!(text.starts_with("\u{25cf} running ") && clock(&json!({"elapsed": text.trim_start_matches("\u{25cf} running ")})), "the call's transcript row reads {mark}");
     ensure!(footer["ticking"] == true, "no redraw is armed to tick the clocks: {footer}");
     draw(window, Some(output.join("client-running-strip.png")), cx)?;
-    press_named(&native, window, &agent_name, "task-more", cx).await?;
-    let all = wait_pane(&mut run, &agent_pane, "every task with a row",
-        |f| f["all_rows"] == true && f["more"] == "Show less" && f["tasks"][2]["strip_row_drawn"] == true, cx).await?;
+    press_named(&native, window, &agent_name, "subagents:line", cx).await?;
+    let all = wait_pane(&mut run, &agent_pane, "a row for each subagent", |f| f["subagents"]["open"] == true, cx).await?;
     draw(window, Some(output.join("client-running-all.png")), cx)?;
-    press_named(&native, window, &agent_name, "task-more", cx).await?;
-    wait_pane(&mut run, &agent_pane, "the list folded again",
-        |f| f["all_rows"] == false && f["more"] == "1 more" && f["tasks"][2]["strip_row_drawn"] == false, cx).await?;
+    ensure!(window.update(cx, |c, _, _| c.control_bounds(&agent_name, "subagent:agent-2"))?.is_some(), "the second subagent has no row in the open list");
     agent_send(&agent_pane, "more background", cx).await?;
-    let five = wait_pane(&mut run, &agent_pane, "five tasks, two with rows",
-        |f| f["more"] == "3 more" && f["tasks"][1]["strip_row_drawn"] == true && f["tasks"][2]["strip_row_drawn"] == false, cx).await?;
-    draw(window, Some(output.join("client-running-three-more.png")), cx)?;
-    press_named(&native, window, &agent_name, "task-more", cx).await?;
-    wait_pane(&mut run, &agent_pane, "five rows", |f| f["all_rows"] == true && f["tasks"][4]["strip_row_drawn"] == true, cx).await?;
+    let five = wait_pane(&mut run, &agent_pane, "four subagents", |f| f["subagents"]["count"] == "0 of 4 done", cx).await?;
     draw(window, Some(output.join("client-running-five.png")), cx)?;
     agent_send(&agent_pane, "drop background", cx).await?;
-    let dropped = wait_pane(&mut run, &agent_pane, "two tasks left, the later subagent moved up",
-        |f| f["tasks"].as_array().is_some_and(|t| t.len() == 2) && f["tasks"][1]["id"] == "agent-2" && f["tasks"][1]["strip_row_drawn"] == true && f["more"].is_null() && f["all_rows"] == false, cx).await?;
+    let dropped = wait_pane(&mut run, &agent_pane, "the ended subagents still listed beside the one working",
+        |f| f["subagents"]["count"] == "3 of 4 done" && f["subagents"]["current"] == "review the diff" && f["subagents"]["rows"][0]["state"] == "done", cx).await?;
+    draw(window, Some(output.join("client-running-dropped.png")), cx)?;
     agent_send(&agent_pane, "restore background", cx).await?;
-    wait_pane(&mut run, &agent_pane, "three tasks again", |f| f["more"] == "1 more" && f["tasks"][1]["id"] == "agent-1", cx).await?;
+    wait_pane(&mut run, &agent_pane, "the first subagent working again, listed once", |f| f["subagents"]["count"] == "2 of 4 done", cx).await?;
+    press_named(&native, window, &agent_name, "subagents:line", cx).await?;
+    wait_pane(&mut run, &agent_pane, "the line alone", |f| f["subagents"]["open"] == false, cx).await?;
     let report = json!({"before": before, "footer": footer, "mark": mark, "all": all, "five": five, "dropped": dropped});
     Ok((run, report))
 }
@@ -1333,7 +1329,8 @@ async fn running_full_view(run: Run, agent_pane: String, agent_name: String, cx:
     ensure!(revealed, "the log does not say the transcript scrolled to bg-call-1");
     agent_send(&agent_pane, "end background", cx).await?;
     let ended = wait_pane(&mut run, &agent_pane, "the tasks ending",
-        |f| f["tasks"].as_array().is_some_and(Vec::is_empty) && f["background_text"].is_null() && f["marks"].as_array().is_some_and(Vec::is_empty), cx).await?;
+        |f| f["tasks"].as_array().is_some_and(Vec::is_empty) && f["background_text"].is_null() && f["marks"].as_array().is_some_and(Vec::is_empty)
+            && f["subagents"]["count"] == "4 of 4 done" && f["subagents"]["state"] == "done" && f["subagents"]["drawn"] != "none", cx).await?;
     ensure!(window.update(cx, |c, _, _| c.control_bounds(&agent_name, "task-row:bash-1"))?.is_none(), "a strip row is still drawn after the tasks ended");
     draw(window, Some(output.join("client-running-ended.png")), cx)?;
     zoom_pane(&mut run, &agent_pane, false, cx).await?;
@@ -1347,8 +1344,8 @@ async fn running_workflow(run: Run, agent_pane: String, agent_name: String, cx: 
     let mut run = run;
     let (window, native, output) = (run.window, run.native.clone(), run.output.clone());
     agent_send(&agent_pane, "start workflow", cx).await?;
-    let shown = |f: &Value| f["tasks"].as_array().is_some_and(|t| t.len() == 1 && t[0]["progress_bar_drawn"] == true);
-    let footer = wait_pane(&mut run, &agent_pane, "the workflow's row with its progress bar", shown, cx).await?;
+    let shown = |f: &Value| f["tasks"].as_array().is_some_and(|t| t.len() == 1 && t[0]["progress_bar_drawn"] == true) && f["subagents"].is_null();
+    let footer = wait_pane(&mut run, &agent_pane, "the workflow's row with its progress bar, and the finished subagents gone with the new message", shown, cx).await?;
     let wf = &footer["tasks"][0];
     ensure!(wf["kind"] == "agent" && wf["latest"] == "2/4 agents \u{b7} Review: bugs \u{b7} 350.7k tokens" && wf["progress"] == json!({"done": 2, "total": 4}),
         "the workflow's strip row: {wf}");
@@ -1727,12 +1724,12 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
     let labels: Vec<&str> = links.iter().map(|(l, _)| l.as_str()).collect();
     ensure!(labels.len() == 3 && labels[0] == "https://example.com/wheel-links" && labels[1] == "links-fixture.rs:2" && labels[2].starts_with(&format!("{term_pane} · ")),
         "reply links drawn: {links:?}");
-    // Press and release on the middle of a link, as the pointer does, with Command or not.
+    // Press and release on a link's first word, as the pointer does, with Command or not: its middle may be where the line wraps.
     async fn click(window: ClientWindow, native: &Native, agent: &str, row: usize, label: &str, command: bool, connection: &mut Connection, layouts: &mut usize, cx: &mut AsyncApp) -> Result<Value> {
         let drawn = window.update(cx, |c, _, _| c.drawn_texts(agent))?;
         let d = drawn.iter().find(|d| d.row == row && d.links.iter().any(|(r, _)| &d.text[r.clone()] == label)).ok_or_else(|| anyhow::anyhow!("no link {label}"))?;
         let (r, _) = d.links.iter().find(|(r, _)| &d.text[r.clone()] == label).unwrap();
-        let mid = r.start + label.len() / 2;
+        let mid = r.start + 1;
         let at = window.update(cx, |c, _, _| c.text_point(agent, d.row, d.block, mid))?.ok_or_else(|| anyhow::anyhow!("no point for {label}"))?;
         window.update(cx, |c, _, _| c.links.last = None)?;
         let point = [f64::from(at.0) + 2., f64::from(at.1)];
@@ -1756,7 +1753,7 @@ async fn chat_links(run: Run, agent_pane: String, agent_name: String, cli_path: 
         let drawn = window.update(cx, |c, _, _| c.drawn_texts(&agent_name))?;
         let d = drawn.iter().find(|d| d.row == row && d.links.iter().any(|(r, _)| &d.text[r.clone()] == label)).ok_or_else(|| anyhow::anyhow!("no link {label}"))?;
         let (r, _) = d.links.iter().find(|(r, _)| &d.text[r.clone()] == label).unwrap();
-        let at = window.update(cx, |c, _, _| c.text_point(&agent_name, d.row, d.block, r.start + label.len() / 2))?.ok_or_else(|| anyhow::anyhow!("no point for {label}"))?;
+        let at = window.update(cx, |c, _, _| c.text_point(&agent_name, d.row, d.block, r.start + 1))?.ok_or_else(|| anyhow::anyhow!("no point for {label}"))?;
         Ok([f64::from(at.0) + 2., f64::from(at.1)])
     };
     let (from, to) = (point_of(cx, labels[0])?, point_of(cx, labels[2])?);
@@ -6625,7 +6622,8 @@ async fn unseen_page(
     let states: Vec<String> = seen["states"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default();
     let visible = states.iter().find(|s| s.starts_with("visible ")).cloned();
     ensure!(visible.is_some(), "the page never saw itself visible while pictured: {states:?}");
-    ensure!(frames > frames_before + 5, "the page ran {} animation frames across two shots", frames - frames_before);
+    // Each shot waits for two of the page's frames (`NEXT_FRAME` in webkit/src/pages.rs) and may hold it for no more.
+    ensure!(frames >= frames_before + 4, "the page ran {} animation frames across two shots", frames - frames_before);
     ensure!(after == "\"hidden\"", "the page reads {after} once the shots are done");
     let scale: f64 = visible.as_deref().and_then(|s| s.split(' ').nth(1)).and_then(|s| s.parse().ok()).unwrap_or(0.);
     let width: f64 = width.parse()?;
