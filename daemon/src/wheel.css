@@ -3,6 +3,9 @@
 
      <link rel="stylesheet" href=".wheel/wheel.css">
 
+   <html class="app"> also makes the page behave like an app view (no page scroll, bounce or zoom);
+   the .w- classes are the parts `.wheel/app.js` moves: a sheet, a swiping row, a zooming picture.
+
    It draws pages the way macOS draws its own: the system colours in light and dark, the system
    font at a few sizes, grouped boxes of one-line rows, a counts strip and a highlighted log.
    Light and dark follow the system; `<html data-theme="light|dark">` forces one. */
@@ -153,3 +156,83 @@ input, textarea, select { font: var(--body) var(--font); color: var(--label); ba
 /* A notice: a sentence in a box, for an empty, waiting or failed page */
 .notice { padding: 12px 14px; border-radius: var(--radius); background: var(--group); border: 1px solid var(--separator); color: var(--secondary); }
 .notice.bad { color: var(--red); border-color: var(--red); background: var(--red-fill); }
+
+/* Controls on any page: no tap flash, no text selection, no long-press callout, no double-tap zoom. */
+button, [role="button"], summary, input[type="button"], input[type="submit"], input[type="checkbox"], input[type="radio"],
+.seg, .w-bar, .w-cell, .w-grabber, .w-sheet-head { -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none; touch-action: manipulation; }
+
+/* App view: <html class="app">. The page never scrolls, bounces or zooms as a whole; a .w-scroll region scrolls. */
+html.app { height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
+html.app body { height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+html.app button:active { opacity: .6; }
+@media (pointer: coarse) {
+  html.app { --body: 17px; --callout: 15px; --caption: 12px; --row: 44px; --row-tall: 52px; }
+  /* Under 16px iOS zooms the page to a focused field. */
+  html.app input, html.app textarea, html.app select { font-size: max(16px, var(--body)); }
+  html.app button { min-height: 34px; }
+}
+
+/* A region that scrolls inside an app view or a sheet */
+.w-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+/* A bar of controls at the top or the bottom */
+.w-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: .5px solid var(--separator); }
+.w-bar.bottom { flex-wrap: wrap; border-bottom: 0; border-top: .5px solid var(--separator); padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+
+/* A list of one-line or two-line cells */
+.w-list { list-style: none; margin: 0; padding: 0; }
+.w-cell { display: flex; align-items: center; gap: 10px; min-height: var(--row); padding: 4px 12px; background: var(--bg);
+  border-bottom: .5px solid var(--separator); min-width: 0; }
+.w-cell:active { background: color-mix(in srgb, var(--label) 8%, var(--bg)); }
+
+/* A row that swipes left to show its action (app.js); a mouse shows it on hover, a keyboard on focus. */
+.w-swipe { position: relative; overflow: hidden; }
+.w-swipe > .w-cell { position: relative; z-index: 1; touch-action: pan-y; transition: transform .25s cubic-bezier(.32, .72, 0, 1); }
+.w-swipe > .w-cell.w-dragging { transition: none; }
+.w-swipe-action { position: absolute; top: 0; right: 0; bottom: 0; min-width: 88px; border: 0; border-radius: 0; box-shadow: none;
+  background: var(--accent); color: var(--on-accent); }
+.w-swipe-action:focus-visible { z-index: 2; }
+@media (hover: hover) and (pointer: fine) { .w-swipe:hover > .w-swipe-action { z-index: 2; } }
+
+/* A sheet (app.js): from the bottom with a grabber in a narrow pane, a centred panel in a wide one. */
+dialog.w-sheet { position: fixed; inset: auto 0 0 0; width: 100%; max-width: none; max-height: 88%; margin: 0; padding: 0; border: 0;
+  border-radius: 14px 14px 0 0; background: var(--bg); color: var(--label); overflow: hidden; --w-dim: 1;
+  padding-bottom: env(safe-area-inset-bottom); transition: transform .4s cubic-bezier(.32, .72, 0, 1); }
+dialog.w-sheet[open] { display: flex; flex-direction: column; }
+dialog.w-sheet:focus { outline: none; }
+dialog.w-sheet::backdrop { background: rgba(0, 0, 0, .35); opacity: var(--w-dim); transition: opacity .4s; }
+dialog.w-sheet.w-closing { transform: translateY(100%); }
+dialog.w-sheet.w-closing::backdrop { opacity: 0; }
+dialog.w-sheet.w-dragging, dialog.w-sheet.w-dragging::backdrop { transition: none; }
+@starting-style {
+  dialog.w-sheet[open] { transform: translateY(100%); }
+  dialog.w-sheet[open]::backdrop { opacity: 0; }
+}
+.w-grabber { flex: none; width: 100%; height: 17px; touch-action: none; }
+.w-grabber::before { content: ""; display: block; width: 36px; height: 5px; margin: 6px auto; border-radius: 3px; background: var(--separator-strong); }
+.w-sheet-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 2px 12px 8px; touch-action: none; }
+.w-sheet-head h2 { flex: 1; min-width: 0; }
+dialog.w-sheet > .w-scroll { padding: 0 12px 12px; }
+@media (min-width: 700px) {
+  dialog.w-sheet { inset: 0; width: 560px; height: fit-content; max-height: 80%; margin: auto; border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, .4); transition: opacity .15s, transform .15s; }
+  dialog.w-sheet.w-closing { transform: translateY(8px); opacity: 0; }
+  .w-grabber { display: none; }
+  .w-sheet-head { padding-top: 10px; }
+}
+@starting-style {
+  @media (min-width: 700px) { dialog.w-sheet[open] { transform: translateY(8px); opacity: 0; } }
+}
+
+/* A picture that pinches and pans (app.js) */
+.w-zoom { display: flex; align-items: center; justify-content: center; overflow: hidden; min-height: 0; touch-action: pan-x pan-y; }
+.w-zoom.w-zoomed { touch-action: none; cursor: grab; }
+.w-zoom > img { max-width: 100%; max-height: 100%; -webkit-user-drag: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  transition: transform .25s cubic-bezier(.32, .72, 0, 1); }
+.w-zoom > img.w-dragging { transition: none; }
+
+/* Reduced motion: nothing slides. */
+@media (prefers-reduced-motion: reduce) {
+  dialog.w-sheet, dialog.w-sheet::backdrop, .w-swipe > .w-cell, .w-zoom > img { transition: none; }
+}

@@ -93,6 +93,7 @@ impl AppState {
         for id in dropped {
             tracing::info!(%agent, page = %id, "card page dropped");
             self.drop_artifact(&id);
+            self.forget_page_links(&id);
         }
     }
 
@@ -174,6 +175,7 @@ impl AppState {
         for id in dropped {
             tracing::info!(%pane, page = %id, "embed page dropped");
             self.drop_artifact(&id);
+            self.forget_page_links(&id);
         }
     }
 }

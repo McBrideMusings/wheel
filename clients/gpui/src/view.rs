@@ -401,6 +401,8 @@ pub struct Client {
     /// Every transcript text drawn in the last frame, in reading order, with its layout: the
     /// selection maps a pointer position to a text and a byte offset through these.
     drawn: Rc<crate::view::scoped::Scoped<Drawn>>,
+    /// The last frame's blocks drawn without text, scoped as `drawn` is.
+    pictures: Rc<crate::view::scoped::Scoped<wheel_views::chat::Picture>>,
     /// The transcript text selected with the pointer, if any.
     pub selection: Option<Selection>,
     /// The plugin page whose text was last selected.
@@ -761,7 +763,7 @@ impl Client {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
-            drawn: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
+            drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
@@ -1562,29 +1564,32 @@ impl Client {
     pub fn request_status(&self, req: u64) {
         self.send(&ClientMsg::Status { req: Some(req) });
     }
-    /// The place in `agent`'s transcript under `point`, from the last frame's texts: the text whose
-    /// box holds the point, else the end of the last text above it, else the start of the first.
+    /// The place in `agent`'s transcript under `point`, from the last frame's texts and pictures:
+    /// the one whose box holds the point, else the end of the last one above it, else the start of
+    /// the first. A point in a picture's lower half takes all of it.
     fn resolve(&self, agent: &str, point: Point<Pixels>) -> Option<Pos> {
-        let drawn = self.drawn.borrow();
-        let texts: Vec<&Drawn> = drawn.iter().filter(|d| d.agent == agent).collect();
-        let mut above: Option<&Drawn> = None;
-        for d in &texts {
-            let b = d.layout.bounds();
+        let (drawn, pictures) = (self.drawn.borrow(), self.pictures.borrow());
+        // (row, block, length, box, the text's layout).
+        let mut boxes: Vec<(usize, usize, usize, Bounds<Pixels>, Option<&gpui::TextLayout>)> = drawn.iter().filter(|d| d.agent == agent).map(|d| (d.row, d.block, d.text.len(), d.layout.bounds(), Some(&d.layout))).collect();
+        boxes.extend(pictures.iter().filter(|p| p.agent == agent).map(|p| (p.row, p.block, p.len, p.bounds, None)));
+        boxes.sort_by_key(|b| (b.0, b.1));
+        let mut above = None;
+        for &(row, block, len, b, layout) in &boxes {
             if b.contains(&point) {
-                let offset = d.layout.index_for_position(point).unwrap_or_else(|i| i);
-                return Some(Pos { row: d.row, block: d.block, offset: offset.min(d.text.len()) });
+                let offset = match layout {
+                    Some(layout) => layout.index_for_position(point).unwrap_or_else(|i| i).min(len),
+                    None if point.y >= b.center().y => len,
+                    None => 0,
+                };
+                return Some(Pos { row, block, offset });
             }
             if b.bottom() <= point.y || (b.top() <= point.y && point.y <= b.bottom() && b.right() <= point.x) {
-                above = Some(d);
+                above = Some(Pos { row, block, offset: len });
             } else if b.top() <= point.y && point.y <= b.bottom() && point.x < b.left() {
-                return Some(Pos { row: d.row, block: d.block, offset: 0 });
+                return Some(Pos { row, block, offset: 0 });
             }
         }
-        match (above, texts.first()) {
-            (Some(d), _) => Some(Pos { row: d.row, block: d.block, offset: d.text.len() }),
-            (None, Some(d)) => Some(Pos { row: d.row, block: d.block, offset: 0 }),
-            (None, None) => None,
-        }
+        above.or_else(|| boxes.first().map(|&(row, block, ..)| Pos { row, block, offset: 0 }))
     }
     /// The selected text, texts joined by newlines; none while nothing is selected.
     pub fn selected_text(&self) -> Option<String> {
@@ -3158,6 +3163,7 @@ impl Client {
         }
         self.controls.clear(pane);
         self.drawn.clear(pane);
+        self.pictures.clear(pane);
         self.card_slots.clear(pane);
         self.enter_scope(pane);
         let body = match (page, placed) {
@@ -3180,6 +3186,7 @@ impl Client {
     fn enter_scope(&self, scope: &str) {
         self.controls.enter(scope);
         self.drawn.enter(scope);
+        self.pictures.enter(scope);
         self.card_slots.enter(scope);
     }
     /// Anything that notifies a client may change what an agent body shows, so every agent body
@@ -3540,6 +3547,7 @@ impl Render for Client {
         // Taken before this frame clears what the last one drew: the card goes where its link was.
         let link_card = self.link_card(cx);
         self.drawn.clear(scoped::SHELL);
+        self.pictures.clear(scoped::SHELL);
         self.check_client_update();
         self.tick_pairing(cx);
         self.tick_procs(cx);
@@ -3799,6 +3807,7 @@ stages.mark("chrome");
         let live = |scope: &str| scope == scoped::SHELL || bodies.contains(scope);
         self.controls.retain_scopes(live);
         self.drawn.retain_scopes(live);
+        self.pictures.retain_scopes(live);
         self.card_slots.retain_scopes(live);
         let agents: HashSet<String> = bodies.iter().filter_map(|p| self.bodies.placed.get(p).and_then(|p| p.leaf.agent.clone())).collect();
         let drawn_agent_panes: HashSet<String> = bodies.iter().cloned().collect();
@@ -4009,7 +4018,7 @@ impl Client {
         let (space, dir) = self.agent_place(agent).map(|p| (p.0, p.2)).unzip();
         let (dir, look) = (dir.unwrap_or_default(), self.chat_type_in(space));
         let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
-        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, last_layout: None, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, pictures: &self.pictures, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, last_layout: None, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
         // What the shared chat library laid this row out into: on its own, the first row of a
         // work line, and/or the last of a turn that ends with an edits card. A row folded into an
         // earlier line draws nothing.

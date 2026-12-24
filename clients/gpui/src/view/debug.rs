@@ -1239,6 +1239,12 @@ impl Client {
         out["chat_images"] = self.images.json(|agent| self.chat_type(agent).image_max_height);
         out["chat_diagrams"] = self.diagrams.json();
         out["chat_charts"] = self.charts.json();
+        // Each drawn reply text and where it starts, and what Cmd+C would copy.
+        out["chat_texts"] = self.drawn.borrow().iter().filter(|d| d.kind == "reply").filter_map(|d| {
+            let at = d.layout.position_for_index(0)?;
+            Some(json!({"row": d.row, "text": d.text, "at": [f32::from(at.x) + 1., f32::from(at.y + d.layout.line_height() / 2.)]}))
+        }).collect::<Vec<_>>().into();
+        out["selected_text"] = json!(self.selected_text());
         // The text of the tooltip painted since the last read.
         out["tooltip"] = json!(crate::tooltip::take_shown());
         // Each drawn timestamp: what hovering it says, and the middle of its first character.
