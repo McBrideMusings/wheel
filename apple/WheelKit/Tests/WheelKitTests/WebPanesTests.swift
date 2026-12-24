@@ -28,6 +28,16 @@ struct WebPanesTests {
         }
     }
 
+    @Test func aPluginPaneWithAPageIsServedAndOneWithAScriptIsNot() throws {
+        let text = #"{"ev":"spaces","spaces":[{"id":"s1","name":"a","focus":"p2","root":{"node":"split","id":"x3","axis":"horizontal","ratio":0.5,"a":{"node":"pane","id":"p2","cwd":"/work/a","kind":"plugin","plugin":"demo","pane":"main","page":"web/index.html"},"b":{"node":"pane","id":"p4","cwd":"/work/a","kind":"plugin","plugin":"demo","pane":"old"}}}]}"#
+        guard case let .spaces(spaces, _) = try ServerMsg.decode(text) else { Issue.record("wrong case"); return }
+        let served = WebPanes.panes(spaces)
+        #expect(served.keys.sorted() == ["p2"])
+        #expect(served["p2"]?.path == "web/index.html")
+        #expect(WebPanes.pageURL(pane: "p2", path: "web/index.html")?.absoluteString == "wheel-page://pages/artifacts/p2/web/index.html")
+        #expect(spaces.first?.allPanes.map { $0.kind.pluginPage } == ["web/index.html", nil])
+    }
+
     @Test func keepsOneStoragePerArtifact() {
         let site = ArtifactRef(scope: .project, name: "site")
         let shared = ArtifactRef(scope: .machine, name: "site")

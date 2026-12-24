@@ -7,9 +7,10 @@ use sha2::{Digest, Sha256};
 /// origin cannot hold the daemon's port: the client answers this scheme itself.
 pub const SCHEME: &str = "wheel-page";
 
-/// Where web pane `pane` opens: the artifact's folder under a fixed origin.
-pub fn page_url(pane: &str) -> String {
-    format!("{SCHEME}://pages/artifacts/{pane}/")
+/// Where web pane `pane` opens: `path` in its folder under a fixed origin, empty for an artifact,
+/// whose page is the folder's own.
+pub fn page_url(pane: &str, path: &str) -> String {
+    format!("{SCHEME}://pages/artifacts/{pane}/{path}")
 }
 
 /// The browser storage an artifact's page keeps, as a UUID string: one per artifact, the same on
@@ -94,7 +95,8 @@ mod tests {
 
     #[test]
     fn pages_reach_their_own_folder_only() {
-        assert_eq!(page_url("p2"), "wheel-page://pages/artifacts/p2/");
+        assert_eq!(page_url("p2", ""), "wheel-page://pages/artifacts/p2/");
+        assert_eq!(page_url("p2", "web/a.html"), "wheel-page://pages/artifacts/p2/web/a.html");
         assert_eq!(daemon_url("wheel-page://pages/artifacts/p2/", "ws://127.0.0.1:7499/ws", "p2").as_deref(), Some("http://127.0.0.1:7499/artifacts/p2/"));
         assert_eq!(
             daemon_url("wheel-page://pages/artifacts/p2/data/rows.json?a=b%2Bc", "wss://mac.local:7420/ws", "p2").as_deref(),

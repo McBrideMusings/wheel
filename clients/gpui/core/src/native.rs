@@ -65,7 +65,7 @@ pub trait Host {
     /// Drop `pane`'s browser or web page, keeping its slot.
     fn close_page(&self, pane: &str);
     /// Show artifact `name` (`scope`) of the space at `cwd` in `pane`'s slot, fetched from `daemon`.
-    fn open_artifact(&self, pane: &str, name: &str, scope: &str, cwd: &str, daemon: &Daemon);
+    fn open_artifact(&self, pane: &str, page: &crate::layout::ServedPage, cwd: &str, daemon: &Daemon);
     /// Show `what` in the slot under `key`, a plugin page's embed (`<host pane>#<node>`). Opening the
     /// same kind again keeps the view: a web page loads a new address, an artifact a new page id, and
     /// a map takes the new markers but keeps where it looks.
@@ -317,7 +317,8 @@ impl Native {
                 }
                 if value["kind"] == "web" {
                     let text = |k: &str| value[k].as_str().unwrap_or_default().to_owned();
-                    h.open_artifact(pane, &text("artifact"), &text("scope"), &text("cwd"), &Daemon::of(&text("ws"), value["pin"].as_str()));
+                    let page = crate::layout::ServedPage { name: text("artifact"), scope: text("scope"), path: text("path") };
+                    h.open_artifact(pane, &page, &text("cwd"), &Daemon::of(&text("ws"), value["pin"].as_str()));
                     return self.status();
                 }
                 h.close_page(pane);
@@ -390,10 +391,10 @@ impl Native {
     pub fn open_web(&self, pane: &str, url: &str) {
         self.call(json!({"op":"open","pane":pane,"kind":"web","url":url,"slot":self.slot(pane)}));
     }
-    /// Show an artifact for `pane`: its page in a WKWebView under the client's own `wheel-page` scheme, fetched from `daemon` and kept in the store of the
+    /// Show the page wheeld serves for `pane`, an artifact's or a plugin's: its page in a WKWebView under the client's own `wheel-page` scheme, fetched from `daemon` and kept in the store of the
     /// artifact in the space at `cwd`.
-    pub fn open_artifact(&self, pane: &str, name: &str, scope: &str, space: Option<&str>, cwd: &str, daemon: &Daemon) {
-        self.call(json!({"op":"open","pane":pane,"kind":"web","artifact":name,"scope":scope,"space":space,"cwd":cwd,"ws":daemon.ws,"pin":daemon.pin,"slot":self.slot(pane)}));
+    pub fn open_artifact(&self, pane: &str, page: &crate::layout::ServedPage, space: Option<&str>, cwd: &str, daemon: &Daemon) {
+        self.call(json!({"op":"open","pane":pane,"kind":"web","artifact":page.name,"scope":page.scope,"path":page.path,"space":space,"cwd":cwd,"ws":daemon.ws,"pin":daemon.pin,"slot":self.slot(pane)}));
     }
     pub fn quiet_new_views(&self, on: bool) {
         if let Some(h) = self.host() {

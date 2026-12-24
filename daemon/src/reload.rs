@@ -151,7 +151,7 @@ impl AppState {
             let why = match &kind {
                 PaneKind::Agent { .. } | PaneKind::Terminal { .. } => None,
                 PaneKind::Web { .. } => Some("a web pane runs no process of its own: its artifact's refresh command runs per artifact"),
-                PaneKind::Plugin { .. } => Some("a plugin pane runs no process of its own: its script runs in each client, per plugin"),
+                PaneKind::Plugin { .. } => Some("a plugin pane runs no process of its own: each client draws it, and its plugin's backend is shared"),
                 PaneKind::Browser { .. } => Some("a browser pane runs no process for wheeld to start"),
                 PaneKind::Files { .. } => Some("a files pane runs no process for wheeld to start"),
                 PaneKind::Empty { .. } => Some("an empty pane runs no process"),

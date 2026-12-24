@@ -65,6 +65,7 @@ mod builtin_feed;
 mod server;
 mod settings;
 mod snippets;
+mod plugin_pages;
 mod plugins;
 pub use plugins::machine_listing;
 mod settings_watch;

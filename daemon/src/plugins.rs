@@ -100,6 +100,11 @@ pub(crate) struct Package {
 }
 
 impl Package {
+    /// Whether the package runs a process of its own that serves its pages.
+    fn hosts_pages(&self) -> bool {
+        self.info.backend.as_ref().is_some_and(|b| b.command != wheel_plugin_sdk::commands::BACKEND_COMMAND)
+    }
+
     /// What one backend instance is keyed by: the package folder, or `builtin:<id>` for a package
     /// compiled in.
     pub(crate) fn key(&self) -> String {
@@ -210,7 +215,10 @@ struct RawPlugin {
 struct RawPane {
     id: String,
     title: String,
-    script: String,
+    script: Option<String>,
+    page: Option<String>,
+    #[serde(default)]
+    watch: Vec<String>,
     #[serde(default)]
     reads: Vec<String>,
     #[serde(default)]
@@ -370,16 +378,32 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
         if !seen.insert(pane.id.clone()) {
             return Err(format!("{MANIFEST}: pane id {:?} appears twice", pane.id));
         }
-        if !inside_package(&pane.script) {
+        let (what, path) = match (&pane.page, &pane.script) {
+            (Some(page), None) => ("page", page),
+            (None, Some(script)) => ("script", script),
+            _ => return Err(format!("{MANIFEST}: pane {:?} needs a page or a script, and not both", pane.id)),
+        };
+        if !inside_package(path) {
             return Err(format!(
-                "{MANIFEST}: the script of pane {:?}, {:?}, must be a path inside the package folder",
-                pane.id, pane.script
+                "{MANIFEST}: the {what} of pane {:?}, {path:?}, must be a path inside the package folder",
+                pane.id
+            ));
+        }
+        if pane.page.is_none() && !pane.watch.is_empty() {
+            return Err(format!("{MANIFEST}: pane {:?} has a watch list and no page to reload", pane.id));
+        }
+        if let Some(bad) = pane.watch.iter().find(|w| !inside_package(w)) {
+            return Err(format!(
+                "{MANIFEST}: the watch path {bad:?} of pane {:?} must be a path inside the package folder",
+                pane.id
             ));
         }
         panes.push(PluginPaneInfo {
             id: pane.id,
             title: pane.title,
-            script: pane.script,
+            script: pane.script.unwrap_or_default(),
+            page: pane.page,
+            watch: pane.watch,
             reads: pane.reads,
             actions: pane.actions,
             description: pane.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty()),
@@ -595,6 +619,8 @@ pub(crate) fn find_entry(package: &Package, view: bool, id: &str) -> Result<Plug
         id: v.id.clone(),
         title: v.title.clone(),
         script: v.script.clone(),
+        page: None,
+        watch: Vec::new(),
         reads: v.reads.clone(),
         actions: v.actions.clone(),
         description: None,
@@ -756,6 +782,9 @@ pub struct Script {
 /// bytes. A file a symlink carries out of the package is never read: the script is refused, a
 /// module left out.
 fn read_script(package: &Package, pane: &PluginPaneInfo) -> Result<Script, String> {
+    if pane.page.is_some() {
+        return Err(format!("{}/{} is a web page and runs no script", package.info.id, pane.id));
+    }
     let chunk = format!("{}/{}", package.info.id, pane.script);
     let too_large = || format!("cannot read {chunk}: the script and the package's Luau files are larger than 1 MB");
     let want = Path::new(&pane.script);
@@ -1125,10 +1154,11 @@ impl AppState {
     }
 
     /// The package and pane that `plugin`/`plugin_pane` mean in a space whose directory is `cwd`.
-    pub(crate) fn plugin_check(&self, cwd: &str, plugin: &str, plugin_pane: &str) -> Result<(), String> {
+    /// Returns the pane's page as the layout carries it, none for a script.
+    pub(crate) fn plugin_check(&self, cwd: &str, plugin: &str, plugin_pane: &str) -> Result<Option<String>, String> {
         let packages = discover(Some(cwd), &self.machine_plugins());
         let package = resolve(&packages, plugin)?;
-        find_pane(package, plugin_pane).map(|_| ())
+        find_pane(package, plugin_pane).map(|p| p.page.as_deref().map(page_path))
     }
 
     /// The script a plugin pane shows, read now, with the host it runs in. It records nothing:
@@ -1264,6 +1294,45 @@ impl AppState {
         }
     }
 
+    /// What a plugin pane shows, read now: its script, or its page and the files that reload it.
+    fn plugin_shown(&self, p: &PluginPane) -> Result<Shown, String> {
+        let packages = discover(Some(&p.cwd), &self.machine_plugins());
+        let package = resolve(&packages, &p.plugin)?;
+        let entry = find_pane(package, &p.plugin_pane)?;
+        match &entry.page {
+            None => read_script(package, entry).map(Shown::Script),
+            Some(page) => Ok(Shown::Page { title: entry.title.clone(), page: page.clone(), files: page_files(package, entry) }),
+        }
+    }
+
+    /// Put on plugin pane `p` the page its manifest names, if any, and its title.
+    fn mark_shown(&self, p: &PluginPane, shown: &Shown) {
+        self.mark_page(shown.page(), |id, kind| id == p.pane && p.is(kind));
+        self.retitle(Some(shown.title().to_string()), |id, kind| id == p.pane && p.is(kind));
+    }
+
+    /// The page plugin pane `pane` shows, read from the manifest now; none for a pane that is no
+    /// plugin pane or runs a script. Blocking.
+    pub(crate) fn plugin_page(&self, pane: &str) -> Option<Result<PluginPage, String>> {
+        let (host, marked) = {
+            let spaces = self.spaces.lock().unwrap();
+            let marked = match crate::spaces::shown_in(&spaces, pane)?.1 {
+                PaneKind::Plugin { page, .. } => page.is_some(),
+                _ => return None,
+            };
+            (script_host(&spaces, pane).ok()?, marked)
+        };
+        let externals = crate::external_backends::resolve(&self.machine_file, Some(&host.cwd));
+        let external = externals.iter().any(|e| e.id == host.plugin);
+        let packages = discover(Some(&host.cwd), &self.machine_plugins());
+        let found = resolve(&packages, &host.plugin).and_then(|p| find_pane(p, &host.entry).map(|e| (p, e)));
+        match found {
+            Ok((package, entry)) => entry.page.clone().map(|page| Ok(PluginPage { host, page, package: package.clone(), external })),
+            // A pane that showed a page says why it no longer can; one that ran a script has its own error.
+            Err(why) => marked.then_some(Err(why)),
+        }
+    }
+
     /// Forget closed panes, remember the script each new plugin pane shows, and restart the watch
     /// when the folders to watch are not the ones being watched. Blocking. Returns whether a new
     /// watch started, which reads every script once the folders are quiet.
@@ -1280,16 +1349,17 @@ impl AppState {
             // An entry read for what the pane showed before a kind change is dropped and read again.
             seen.retain(|pane, (shows, _)| panes.iter().any(|p| &p.pane == pane && *shows == p.shows()));
         }
+        self.page_backends.lock().unwrap().retain(|pane, _| panes.iter().any(|p| &p.pane == pane));
         for p in &panes {
             let known = self.plugin_seen.lock().unwrap().contains_key(&p.pane);
             if !known {
-                if let Ok(script) = self.plugin_script(&p.cwd, &p.plugin, &p.plugin_pane, false) {
-                    self.retitle(Some(script.title.clone()), |id, kind| id == p.pane && p.is(kind));
+                if let Ok(shown) = self.plugin_shown(p) {
+                    self.mark_shown(p, &shown);
                     self.plugin_seen
                         .lock()
                         .unwrap()
                         .entry(p.pane.clone())
-                        .or_insert((p.shows(), script));
+                        .or_insert((p.shows(), shown));
                 }
             }
         }
@@ -1369,21 +1439,29 @@ impl AppState {
     fn plugin_broadcast_changes(&self) {
         let panes = plugin_panes_of(&self.spaces.lock().unwrap());
         for p in panes {
-            let script = match self.plugin_script(&p.cwd, &p.plugin, &p.plugin_pane, false) {
+            let shown = match self.plugin_shown(&p) {
                 Ok(read) => read,
                 Err(e) => {
-                    tracing::warn!(pane = %p.pane, error = %e, "a plugin script cannot be read; clients keep the last source");
+                    tracing::warn!(pane = %p.pane, error = %e, "a plugin pane cannot be read; clients keep what they show");
                     continue;
                 }
             };
             {
                 let mut seen = self.plugin_seen.lock().unwrap();
-                if seen.get(&p.pane).is_some_and(|(shows, had)| *shows == p.shows() && *had == script) {
+                if seen.get(&p.pane).is_some_and(|(shows, had)| *shows == p.shows() && *had == shown) {
                     continue;
                 }
-                seen.insert(p.pane.clone(), (p.shows(), script.clone()));
+                seen.insert(p.pane.clone(), (p.shows(), shown.clone()));
             }
-            self.retitle(Some(script.title.clone()), |id, kind| id == p.pane && p.is(kind));
+            self.mark_shown(&p, &shown);
+            let script = match shown {
+                Shown::Script(script) => script,
+                Shown::Page { page, .. } => {
+                    tracing::info!(pane = %p.pane, plugin = %p.plugin, %page, "plugin page files changed; pages reloaded");
+                    let _ = self.global.send(ServerMsg::PaneReload { pane: p.pane });
+                    continue;
+                }
+            };
             tracing::info!(pane = %p.pane, chunk = %script.chunk, bytes = script.source.len(), modules = script.modules.len(), "plugin script changed; sent to clients");
             let _ = self.global.send(ServerMsg::PluginSource {
                 req: None,
@@ -1438,9 +1516,114 @@ fn watch_targets_start(
     Ok((watchers, rx))
 }
 
-/// The map type `AppState` keeps: pane id to the plugin pane it showed (plugin, pane) and the
-/// script clients last had for it.
-pub(crate) type Seen = HashMap<String, ((String, String), Script)>;
+/// What a plugin pane shows, as clients last had it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Shown {
+    Script(Script),
+    /// A page: the manifest's title and page, and the files whose change reloads it.
+    Page { title: String, page: String, files: Vec<Stamp> },
+}
+
+impl Shown {
+    fn title(&self) -> &str {
+        match self {
+            Shown::Script(script) => &script.title,
+            Shown::Page { title, .. } => title,
+        }
+    }
+
+    /// The page's path after `/artifacts/<pane>/`; none for a script.
+    fn page(&self) -> Option<String> {
+        match self {
+            Shown::Script(_) => None,
+            Shown::Page { page, .. } => Some(page_path(page)),
+        }
+    }
+}
+
+/// The manifest's `page` as a client writes it in an address.
+pub(crate) fn page_path(page: &str) -> String {
+    wheel_proto::percent_encode(page.trim_start_matches("./"))
+}
+
+/// A file as a watch compares it: its path in the package, length, change time and inode.
+type Stamp = (String, u64, Option<std::time::SystemTime>, u64);
+
+/// The page a plugin pane shows and the package it is from.
+pub(crate) struct PluginPage {
+    pub host: Host,
+    /// The manifest's `page`.
+    pub page: String,
+    pub package: Package,
+    /// An `[[external_backend]]` stands in for the package's own.
+    pub external: bool,
+}
+
+impl PluginPage {
+    /// The folder wheeld serves the page from itself: that of a package with no process that
+    /// could. `[commands]` run in a process of Wheel's own, which serves no page.
+    pub(crate) fn folder(&self) -> Option<&Path> {
+        let hosted = self.external || self.package.hosts_pages();
+        self.package.dir().filter(|_| !hosted)
+    }
+}
+
+/// The files of `package` whose change reloads `pane`'s page: those its `watch` names, else, for a
+/// page wheeld serves from the folder, everything beside and below the page.
+fn page_files(package: &Package, pane: &PluginPaneInfo) -> Vec<Stamp> {
+    let (Some(dir), Some(page)) = (package.dir(), &pane.page) else { return Vec::new() };
+    let beside = match Path::new(page).parent().and_then(Path::to_str) {
+        Some("") | None => "*".to_string(),
+        Some(parent) => format!("{parent}/*"),
+    };
+    let patterns = match (pane.watch.is_empty(), package.hosts_pages()) {
+        (false, _) => pane.watch.clone(),
+        (true, true) => return Vec::new(),
+        (true, false) => vec![beside],
+    };
+    let mut found = BTreeSet::new();
+    let mut left = MODULE_ENTRIES;
+    for pattern in &patterns {
+        let pattern = pattern.trim_start_matches("./");
+        // The folder the pattern starts in: all of it up to the last `/` before its first `*`.
+        let fixed = pattern.split('*').next().unwrap_or_default();
+        let start = fixed.rfind('/').map_or("", |i| &fixed[..i]);
+        stamp_folder(dir, start, pattern, 0, &mut left, &mut found);
+    }
+    if left == 0 {
+        tracing::warn!(package = %dir.display(), "a page watch covers more than {MODULE_ENTRIES} entries; a change to a file past them reloads nothing");
+    }
+    found.into_iter().collect()
+}
+
+/// Add each file below `rel` of `root` that `pattern` matches. Hidden folders, `node_modules`,
+/// `target` and linked folders are not entered; `dist` and `build` hold what a page loads.
+fn stamp_folder(root: &Path, rel: &str, pattern: &str, depth: usize, left: &mut usize, found: &mut BTreeSet<Stamp>) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(entries) = std::fs::read_dir(root.join(rel)) else { return };
+    for entry in entries.flatten() {
+        if *left == 0 {
+            return;
+        }
+        *left -= 1;
+        let name = entry.file_name();
+        let (Some(name), Ok(kind)) = (name.to_str(), entry.file_type()) else { continue };
+        let path = if rel.is_empty() { name.to_string() } else { format!("{rel}/{name}") };
+        if kind.is_dir() {
+            if depth < MODULE_DEPTH && !name.starts_with('.') && !matches!(name, "node_modules" | "target") {
+                stamp_folder(root, &path, pattern, depth + 1, left, found);
+            }
+        } else if glob_match(pattern, &path) {
+            if let Ok(meta) = std::fs::metadata(entry.path()) {
+                found.insert((path, meta.len(), meta.modified().ok(), meta.ino()));
+            }
+        }
+    }
+}
+
+/// The map type `AppState` keeps: pane id to the plugin pane it showed (plugin, pane) and what
+/// clients last had for it.
+pub(crate) type Seen = HashMap<String, ((String, String), Shown)>;
 
 #[cfg(test)]
 mod tests {
@@ -1474,6 +1657,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_pane_names_a_page_or_a_script_and_only_a_page_is_watched() {
+        let pane = |lines: &str| parse_manifest(&format!("[plugin]\nid = \"demo\"\nversion = \"1\"\n[[pane]]\nid = \"main\"\ntitle = \"Main\"\n{lines}")).map(|m| m.panes[0].clone());
+        let page = pane("page = \"web/index.html\"\nwatch = [\"web/*\"]").unwrap();
+        assert_eq!((page.page.as_deref(), page.script.as_str(), page.watch.len()), (Some("web/index.html"), "", 1));
+        assert_eq!(pane("script = \"main.luau\"").unwrap().page, None);
+        for bad in ["", "page = \"a.html\"\nscript = \"a.luau\"", "page = \"../a.html\"", "page = \"/a.html\"", "script = \"a.luau\"\nwatch = [\"*\"]", "page = \"a.html\"\nwatch = [\"../*\"]"] {
+            assert!(pane(bad).is_err(), "{bad}");
+        }
+    }
 
     const GOOD: &str = r#"
 [plugin]

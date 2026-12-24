@@ -1315,11 +1315,12 @@ impl AppState {
             // A browser pane holds only its console messages (dropped above): no folder, no
             // data directory, no watch, no refresh, no terminal. The client's web view goes
             // with the pane.
-            // A plugin pane owns no process; each client runs its script.
+            // A plugin pane owns no process: a client runs its script, or its package's backend
+            // serves its page. The page's data directory goes with it.
+            PaneKind::Plugin { .. } => self.drop_artifact(pane),
             // A mirror holds only its source's id; the source keeps what it shows.
             // A files pane's watches belong to the connections that asked for them.
-            PaneKind::Plugin { .. }
-            | PaneKind::Mirror { .. }
+            PaneKind::Mirror { .. }
             | PaneKind::Files { .. }
             | PaneKind::Settings { .. }
             | PaneKind::Empty { .. }
@@ -1636,6 +1637,30 @@ impl AppState {
         }
         if changed {
             self.broadcast_layout(spaces);
+        }
+    }
+
+    /// Set the `page` of every plugin pane `shows` picks, and tell every client when one changed.
+    pub(crate) fn mark_page(&self, page: Option<String>, shows: impl Fn(&str, &PaneKind) -> bool) {
+        let spaces = &mut *self.spaces.lock().unwrap();
+        let mut changed = false;
+        for tree in spaces.spaces.iter_mut().flat_map(|s| s.trees_mut()) {
+            each_leaf_mut(tree, &mut |leaf| {
+                let Node::Pane { id, kind, .. } = leaf else { return };
+                if !shows(id, kind) {
+                    return;
+                }
+                if let PaneKind::Plugin { page: held, .. } = kind {
+                    if *held != page {
+                        tracing::info!(pane = %id, page = page.as_deref().unwrap_or("-"), "plugin pane page");
+                        *held = page.clone();
+                        changed = true;
+                    }
+                }
+            });
+        }
+        if changed {
+            self.changed(spaces);
         }
     }
 
@@ -2241,12 +2266,13 @@ impl AppState {
                 let cwd = self.pane_project(pane)?;
                 let state = self.me.upgrade().ok_or("wheeld is shutting down")?;
                 let (check_plugin, check_pane) = (plugin.clone(), plugin_pane.clone());
-                tokio::task::spawn_blocking(move || state.plugin_check(&cwd, &check_plugin, &check_pane))
+                let page = tokio::task::spawn_blocking(move || state.plugin_check(&cwd, &check_plugin, &check_pane))
                     .await
                     .map_err(|e| format!("plugin check failed: {e}"))??;
                 PaneKind::Plugin {
                     plugin,
                     pane: plugin_pane,
+                    page,
                     extra: Extra::default(),
                 }
             }
@@ -2994,6 +3020,7 @@ impl AppState {
             .ok_or_else(|| format!("no such pane {pane}"))?;
         match kind {
             PaneKind::Browser { .. } => Ok(()),
+            PaneKind::Plugin { page: Some(_), .. } => Err(format!("{pane} is a plugin pane showing a web page, and {op} works on a browser pane or a pane script")),
             PaneKind::Plugin { .. } if matches!(op, "observe" | "click" | "type" | "set" | "scroll") => Ok(()),
             PaneKind::Plugin { .. } => Err(format!("{pane} is a plugin pane, which takes observe, click, type, set and scroll, not {op}")),
             _ => Err(format!("{pane} is not a browser pane")),
@@ -3350,7 +3377,11 @@ impl AppState {
                 let web = crate::web::web_panes(space)
                     .into_iter()
                     .map(|(p, _)| p);
-                web.chain(unknown_panes(space).into_iter().map(|(p, _)| p))
+                let pages = space_panes(space)
+                    .into_iter()
+                    .filter(|(_, kind)| matches!(kind, PaneKind::Plugin { page: Some(_), .. }))
+                    .map(|(p, _)| p);
+                web.chain(pages).chain(unknown_panes(space).into_iter().map(|(p, _)| p))
             })
             .map(str::to_string)
             .collect();

@@ -32,7 +32,7 @@ use objc2_web_kit::{
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use wheel_gpui_core::native::{Answer, Daemon, Frame};
-use wheel_gpui_core::{artifact_page, chat_links::Held, loopback};
+use wheel_gpui_core::{artifact_page, chat_links::Held, layout::ServedPage, loopback};
 use serde_json::{Map, Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -106,6 +106,8 @@ struct Artifact {
     key: String,
     /// wheeld's page id: the page opens at `/artifacts/<id>/` and stays in that folder. A web pane's is its pane id.
     id: String,
+    /// Where in that folder it opens; empty for an artifact.
+    path: String,
     store: String,
     scheme: Retained<PageScheme>,
 }
@@ -652,18 +654,19 @@ impl Pages {
     /// Artifact `name` (`scope` project or machine) of the space at `cwd` in `slot`: its page at
     /// `wheel-page://pages/artifacts/<pane>/`, fetched from `daemon`.
     /// Opening the same artifact for the same space again keeps the view.
-    pub fn open_artifact(&self, pane: &str, slot: &Slot, name: &str, scope: &str, cwd: &str, daemon: &Daemon) {
-        self.open_artifact_page(pane, pane, slot, name, scope, cwd, daemon, false);
+    pub fn open_artifact(&self, pane: &str, slot: &Slot, page: &ServedPage, cwd: &str, daemon: &Daemon) {
+        self.open_artifact_page(pane, pane, slot, page, cwd, daemon, false);
     }
 
     /// Artifact `name`'s page `id` under `key`: a web pane's own (`id` its pane id), or a plugin page's
     /// `WebView{artifact}` (`id` the page wheeld keeps for it). Another page id is another view.
     /// An `embedded` page is see-through, and says how tall its document is (`embed_size`).
     #[allow(clippy::too_many_arguments)]
-    pub fn open_artifact_page(&self, key: &str, id: &str, slot: &Slot, name: &str, scope: &str, cwd: &str, daemon: &Daemon, embedded: bool) {
+    pub fn open_artifact_page(&self, key: &str, id: &str, slot: &Slot, page: &ServedPage, cwd: &str, daemon: &Daemon, embedded: bool) {
         let pane = key;
+        let ServedPage { name, scope, path } = page;
         // Another wheeld, or the same one trusted by another certificate, is another view.
-        let key = format!("{scope}/{name}\n{cwd}\n{id}\n{}\n{}", daemon.ws.split('?').next().unwrap_or_default(), daemon.pin.as_deref().unwrap_or_default());
+        let key = format!("{scope}/{name}\n{path}\n{cwd}\n{id}\n{}\n{}", daemon.ws.split('?').next().unwrap_or_default(), daemon.pin.as_deref().unwrap_or_default());
         if self.pages.borrow().get(pane).and_then(|p| p.artifact.as_ref()).is_some_and(|a| a.key == key) {
             return;
         }
@@ -696,10 +699,10 @@ impl Pages {
         }
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
-        let url = artifact_page::page_url(id);
+        let url = artifact_page::page_url(id, path);
         self.pages.borrow_mut().insert(
             pane.to_owned(),
-            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), store, scheme }), embedded: false, url: url.clone(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None },
+            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), path: path.clone(), store, scheme }), embedded: false, url: url.clone(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None },
         );
         self.load_page(pane);
     }
@@ -707,8 +710,8 @@ impl Pages {
     /// Open an artifact pane's page address, which also serves as its reload: `WKWebView.reload()`
     /// does nothing when the first load never committed (wheeld was down).
     fn load_page(&self, pane: &str) {
-        let Some(id) = self.artifact_id(pane) else { return };
-        if let (Some(view), Some(target)) = (self.view(pane), url_of(&artifact_page::page_url(&id))) {
+        let Some(address) = self.pages.borrow().get(pane).and_then(|p| p.artifact.as_ref()).map(|a| artifact_page::page_url(&a.id, &a.path)) else { return };
+        if let (Some(view), Some(target)) = (self.view(pane), url_of(&address)) {
             unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(&target))) };
         }
     }
