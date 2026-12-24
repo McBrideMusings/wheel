@@ -366,7 +366,7 @@ impl Client {
             }
             "/pane/close" | "/pane/focused" => {
                 let Some(pane) = q("pane") else { return refuse(BAD, "pane= is required") };
-                if path == "/pane/close" { self.ask_close_pane(&pane) } else { self.focus_pane(&pane) }
+                if path == "/pane/close" { self.ask_close_pane(&pane) } else { self.jump_to(&pane) }
                 None
             }
             // What the menu bar's Stop Server and Start Server do, and the notice's Restart Server.
@@ -1275,6 +1275,7 @@ impl Client {
         out["header_layout"] = self.header_layout.borrow().choices_json();
         out["builtins"] = self.builtins_json();
         out["grid_motion"] = self.motion_json();
+        out["focus_ring"] = self.ring_json();
         out["live_resize"] = json!(self.terms.hold.live_resize());
         out["card_drag"] = json!(self.card_drag.as_ref().map(|d| json!({"pane": d.pane, "resize": d.resize, "delta": [d.delta.0, d.delta.1],
             "edge": self.card_hot_edge().map(|e| crate::grid_drop::Zone::Edge(e).label())})));

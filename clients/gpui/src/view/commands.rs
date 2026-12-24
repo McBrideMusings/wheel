@@ -342,7 +342,7 @@ impl Client {
     pub fn cycle_focus(&mut self, forward: bool) {
         let order: Vec<String> = self.scene().0.into_iter().map(|p| p.leaf.id).collect();
         if let Some(next) = self.focus.step(&order, forward) {
-            self.focus_pane(&next);
+            self.jump_to(&next);
         }
     }
     /// ⌥⌘ and an arrow: the pane beside the focused one that way, as it is drawn: the nearest
@@ -367,7 +367,7 @@ impl Client {
             .filter_map(|p| distance(&p.rect).map(|d| (d, p.leaf.id.clone())))
             .min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id);
         if let Some(next) = next {
-            self.focus_pane(&next);
+            self.jump_to(&next);
         }
     }
     /// ⌃⌘ and an arrow: move the divider of the nearest split along that axis around the
@@ -810,7 +810,7 @@ impl Client {
             Item::Space { id, .. } => self.show_space_anywhere(&id),
             Item::Pane { id, space, .. } => {
                 self.show_space_anywhere(&space);
-                self.focus_pane(&id);
+                self.jump_to(&id);
             }
             Item::Artifact { scope, name, .. } => {
                 let Some(info) = self.palette_artifacts.iter().find(|a| a.scope == scope && a.name == name).cloned() else { return };
