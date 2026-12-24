@@ -250,7 +250,6 @@ impl Client {
     /// A layout arrived: a space waiting to show does so once this window's session holds it.
     pub(super) fn show_placed(&mut self) {
         let Some((space, at)) = self.pending_show.clone() else { return };
-        self.place_space(&space);
         if settings::now_ms().saturating_sub(at) > PLACE_WAIT_MS {
             self.pending_show = None;
         } else if self.session_spaces().iter().any(|s| s.id == space) {

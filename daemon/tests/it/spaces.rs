@@ -151,7 +151,6 @@ fn new_space(cwd: &str) -> ClientMsg {
         cwd: Some(cwd.into()),
         name: None,
         focus: true,
-        background: false,
         pane: None,
         session: None,
     }
@@ -372,7 +371,7 @@ async fn wait_running(ws: &mut Ws, pane: &str, want: bool) -> Vec<wheel_proto::R
     last
 }
 
-/// The Mac app's close of an emptied background space is refused once something started in it,
+/// A close with `if_empty` is refused once something started in it,
 /// so a worker launched into the space in the meantime keeps running.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_close_if_empty_spares_a_space_something_started_in() {
@@ -667,7 +666,6 @@ async fn a_space_made_without_a_directory_is_in_home_and_named_space_n() {
         cwd: None,
         name: None,
         focus: false,
-        background: false,
         pane: None,
         session: None,
     };
@@ -7604,22 +7602,19 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
         found
     }
 
-    let space_msg = |req, focus, background| ClientMsg::SpaceCreate {
+    let space_msg = |req, focus| ClientMsg::SpaceCreate {
         req: Some(req),
         cwd: Some(dir.into()),
         name: None,
         focus,
-        background,
         pane: None,
         session: None,
     };
-    let a = created(&mut ws, space_msg(9, false, false)).await;
+    let a = created(&mut ws, space_msg(9, false)).await;
     assert!(shown(&mut watcher).await.is_empty(), "a new space is not shown unasked");
-    let b = created(&mut ws, space_msg(10, false, false)).await;
+    let b = created(&mut ws, space_msg(10, false)).await;
     let (spaces, _) = layout(&mut ws).await;
     let b_first = first_pane(&spaces.iter().find(|s| s.id == b).unwrap().root);
-    created(&mut ws, space_msg(11, false, true)).await;
-    assert!(shown(&mut watcher).await.is_empty());
 
     let split = |req, pane: &str, focus| ClientMsg::PaneSplit {
         req: Some(req),
@@ -7661,14 +7656,7 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
     let focused = created(&mut ws, split(15, &b_first, true)).await;
     assert_eq!(shown(&mut watcher).await, vec![(b.clone(), Some(focused))]);
 
-    assert!(
-        matches!(
-            call(&mut ws, space_msg(17, true, true)).await,
-            ServerMsg::Error { .. }
-        ),
-        "a space with no window cannot also be shown"
-    );
-    let c = created(&mut ws, space_msg(16, true, false)).await;
+    let c = created(&mut ws, space_msg(16, true)).await;
     assert_eq!(shown(&mut watcher).await, vec![(c, None)]);
     let _ = a;
 }
@@ -9970,8 +9958,7 @@ async fn a_mirror_shows_a_pane_of_another_session_and_closes_only_with_it() {
             cwd: Some("/tmp".into()),
             name: None,
             focus: false,
-            background: false,
-            pane: None,
+                pane: None,
             session: Some(other.clone()),
         },
     )

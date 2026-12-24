@@ -532,7 +532,7 @@ mod tests {
         package(&dir, "other", r#"["wheel.store"]"#, r#"["wheel.store.*"]"#);
         package(&dir, "blind", "[]", "[]");
         let state = AppState::new("/dev/null".into(), "t".into(), base.join("inst"), "/bin/false".into());
-        let space = state.space_create(Some(dir.to_str().unwrap().into()), None, true, None, None).unwrap();
+        let space = state.space_create(Some(dir.to_str().unwrap().into()), None, None, None).unwrap();
         let Node::Pane { id: counter, .. } = space.root else { panic!("a new space is one pane") };
         let (other, _) = state.pane_split(&counter, None, None).unwrap();
         let (blind, _) = state.pane_split(&counter, None, None).unwrap();
@@ -633,7 +633,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let space = state.space_create(Some(one.to_str().unwrap().into()), None, true, None, None).unwrap();
+        let space = state.space_create(Some(one.to_str().unwrap().into()), None, None, None).unwrap();
         let Node::Pane { id: pane, .. } = space.root else { panic!("a new space is one pane") };
         show(&state, &pane, "counter").await;
         state.plugin_action(&pane, "wheel.store.put", json!({"scope": "space", "key": "s", "value": 3})).await.unwrap();
