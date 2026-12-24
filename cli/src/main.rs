@@ -1534,7 +1534,7 @@ enum PaneCommand {
     /// left clear), `tablet` (768x1024 at 2x), `desktop` (1440x900 at 2x, the default) or `custom`
     /// (needs `--size`); `--size` and `--scale` replace the profile's. Page errors are printed on
     /// stderr as `note:` lines. Fails with "not renderable headlessly: <why>" for a terminal,
-    /// agent, files, settings, empty or mirror pane, and "no renderer: <why>" on a machine with no
+    /// agent, files, settings or empty pane (a mirror is drawn as its source), and "no renderer: <why>" on a machine with no
     /// Chromium.
     Render {
         pane: String,

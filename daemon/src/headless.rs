@@ -218,7 +218,7 @@ pub struct Headless {
     adapter: OffscreenAdapter,
     disabled: Option<String>,
     /// Web renders running at once: each is a whole browser.
-    web: tokio::sync::Semaphore,
+    web: Arc<tokio::sync::Semaphore>,
 }
 
 /// Web pages pictured at once.
@@ -246,7 +246,7 @@ impl Headless {
             Ok("none") => (OffscreenAdapter::Any, Some("WHEELD_RENDER_ADAPTER is none".to_owned())),
             _ => (OffscreenAdapter::Any, None),
         };
-        Headless { worker: Mutex::default(), adapter, disabled, web: tokio::sync::Semaphore::new(WEB_AT_ONCE) }
+        Headless { worker: Mutex::default(), adapter, disabled, web: Arc::new(tokio::sync::Semaphore::new(WEB_AT_ONCE)) }
     }
 
     /// Draws `page` as `spec` asks, on the render thread, within [`RENDER_TIMEOUT`].
@@ -549,10 +549,59 @@ impl Rendered {
     }
 }
 
-/// A web page to picture: its address, and that address as logs name it, with no token.
+/// Pictures `page` with the browser found, placed `top` points down the profile's screen.
+/// Blocking.
+#[allow(clippy::too_many_arguments)]
+fn picture_web(
+    named: Option<&str>,
+    path: &str,
+    home: Option<&std::path::Path>,
+    dir: &std::path::Path,
+    page: &crate::headless_web::WebPage,
+    spec: Spec,
+    top: f32,
+    started: Instant,
+) -> Result<Drawn, String> {
+    let browser = crate::headless_web::find_browser(named, path, home)?;
+    let shot = crate::headless_web::draw(&browser, dir, page)?;
+    let (width, height) = spec.device();
+    let [_, r, g, b] = page.background.to_be_bytes();
+    let mut screen = image::RgbaImage::from_pixel(width, height, image::Rgba([r, g, b, 255]));
+    image::imageops::replace(&mut screen, &shot.image, 0, (top * spec.scale).round() as i64);
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(screen)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| format!("encode the PNG: {e}"))?;
+    Ok(Drawn { png, width, height, renderer: shot.renderer, took: started.elapsed(), notes: shot.notes })
+}
+
+/// A web page to picture: its address, that address as logs name it, with no token, and the
+/// pass that lets the browser in.
 struct Address {
     url: String,
     name: String,
+    pass: Option<RenderPass>,
+}
+
+/// A token that opens one pane's addresses and nothing else, until dropped. The browser never
+/// holds the client token: a page could have it sent to another port on this machine.
+struct RenderPass {
+    state: Arc<crate::server::AppState>,
+    token: String,
+}
+
+impl RenderPass {
+    fn new(state: &Arc<crate::server::AppState>, pane: &str) -> Self {
+        let token = crate::devices::random_hex();
+        state.render_tokens.lock().unwrap().insert(token.clone(), pane.to_owned());
+        RenderPass { state: state.clone(), token }
+    }
+}
+
+impl Drop for RenderPass {
+    fn drop(&mut self) {
+        self.state.render_tokens.lock().unwrap().remove(&self.token);
+    }
 }
 
 /// Why wheeld cannot draw a pane of `kind` itself, or `None` when it can.
@@ -620,37 +669,39 @@ impl crate::server::AppState {
         self.headless.render(page, spec).await
     }
 
+    /// Whether `token` is the pass of a render of `pane`, running now.
+    pub(crate) fn renders(&self, pane: &str, token: &str) -> bool {
+        self.render_tokens.lock().unwrap().get(token).is_some_and(|held| held == pane)
+    }
+
     /// The web page `pane` shows, or none for a pane a script draws; why not for a pane wheeld
     /// cannot draw. A browser pane's is its home: each client's browser goes where it likes and
     /// wheeld is not told. Blocking.
-    fn web_address(&self, pane: &str) -> Result<Option<Address>, String> {
+    fn web_address(self: &Arc<Self>, pane: &str) -> Result<Option<Address>, String> {
         use wheel_proto::PaneKind;
-        let kind = match wheel_proto::parse_view_address(pane) {
-            Some(_) => None,
-            None => {
-                let spaces = self.spaces.lock().unwrap();
-                let (_, kind, _) = crate::spaces::shown_in(&spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
-                if let Some(why) = unrenderable(kind) {
-                    return Err(format!("not renderable headlessly: {why}"));
-                }
-                Some(kind.clone())
+        // A view's entry is a script; wheeld serves no address for one.
+        if wheel_proto::parse_view_address(pane).is_some() {
+            return Ok(None);
+        }
+        let (shown, kind) = {
+            let spaces = self.spaces.lock().unwrap();
+            let (shown, kind) = wheel_proto::shown_pane(&spaces.spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
+            if let Some(why) = unrenderable(kind) {
+                return Err(format!("not renderable headlessly: {why}"));
             }
+            (shown.to_owned(), kind.clone())
         };
         let path = match kind {
-            Some(PaneKind::Browser { url, .. }) => return Ok(Some(Address { name: url.clone(), url })),
-            Some(PaneKind::Web { .. }) => String::new(),
-            Some(PaneKind::Plugin { page: Some(page), .. }) => page,
-            // A view's address names a plugin's entry, which the manifest says is a page or a script.
-            None => match self.plugin_page(pane) {
-                Some(page) => crate::plugins::page_path(&page?.page),
-                None => return Ok(None),
-            },
+            PaneKind::Browser { url, .. } => return Ok(Some(Address { name: url.clone(), url, pass: None })),
+            PaneKind::Web { .. } => String::new(),
+            PaneKind::Plugin { page: Some(page), .. } => page,
             _ => return Ok(None),
         };
         let listen = self.local_address.get().ok_or("wheeld is not listening yet")?;
-        let name = format!("http://{listen}/artifacts/{pane}/{path}");
+        let name = format!("http://{listen}/artifacts/{shown}/{path}");
         let join = if name.contains('?') { '&' } else { '?' };
-        Ok(Some(Address { url: format!("{name}{join}token={}", self.token), name }))
+        let pass = RenderPass::new(self, &shown);
+        Ok(Some(Address { url: format!("{name}{join}token={}", pass.token), name, pass: Some(pass) }))
     }
 
     /// Pictures a web page with this machine's Chromium, laid inside the part of the screen the
@@ -674,23 +725,19 @@ impl crate::server::AppState {
         let path = self.path();
         let named = std::env::var(crate::headless_web::BROWSER_ENV).ok();
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let dir = self.instance_dir.join("render-browsers");
-        let _turn = self.headless.web.acquire().await.map_err(|e| format!("no renderer: {e}"))?;
-        tokio::task::spawn_blocking(move || {
-            let browser = crate::headless_web::find_browser(named.as_deref(), &path, home.as_deref())?;
-            let shot = crate::headless_web::draw(&browser, &dir, &page)?;
-            let (width, height) = spec.device();
-            let [_, r, g, b] = page.background.to_be_bytes();
-            let mut screen = image::RgbaImage::from_pixel(width, height, image::Rgba([r, g, b, 255]));
-            image::imageops::replace(&mut screen, &shot.image, 0, (top * spec.scale).round() as i64);
-            let mut png = Vec::new();
-            image::DynamicImage::ImageRgba8(screen)
-                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-                .map_err(|e| format!("encode the PNG: {e}"))?;
-            Ok(Drawn { png, width, height, renderer: shot.renderer, took: started.elapsed(), notes: shot.notes })
-        })
-        .await
-        .map_err(|e| format!("the render failed: {e}"))?
+        let dir = self.instance_dir.join(crate::headless_web::PROFILES_DIR);
+        let turn = self.headless.web.clone().acquire_owned().await.map_err(|e| format!("no renderer: {e}"))?;
+        let (reply, answer) = oneshot::channel();
+        let pass = address.pass;
+        std::thread::Builder::new()
+            .name("wheeld-browser".into())
+            .spawn(move || {
+                let _held = (turn, pass);
+                let drawn = picture_web(named.as_deref(), &path, home.as_deref(), &dir, &page, spec, top, started);
+                let _ = reply.send(drawn);
+            })
+            .map_err(|e| format!("no renderer: cannot start its thread: {e}"))?;
+        answer.await.map_err(|_| "the render ended without answering".to_owned())?
     }
 
     /// `page` with every feed its script reads answered as wheeld answers a client's
@@ -748,6 +795,19 @@ impl crate::server::AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_render_pass_opens_its_one_pane_until_the_render_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::server::AppState::new("/dev/null".into(), "client".into(), dir.path().into(), "wheeld".into());
+        let pass = RenderPass::new(&state, "p1");
+        let token = pass.token.clone();
+        assert!(state.renders("p1", &token));
+        assert!(!state.renders("p2", &token), "another pane");
+        assert!(!state.is_client_token(&token), "it is not a client token");
+        drop(pass);
+        assert!(!state.renders("p1", &token), "the render is over");
+    }
 
     #[test]
     fn every_weight_a_page_names_draws_in_its_own_carried_face() {

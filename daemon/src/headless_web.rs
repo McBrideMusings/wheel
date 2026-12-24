@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use serde_json::{Value, json};
 
+/// Where renders keep their browser profiles, in the instance directory.
+pub const PROFILES_DIR: &str = "render-browsers";
 /// Names the browser to run instead of the first one found; `none` turns web renders off.
 pub const BROWSER_ENV: &str = "WHEELD_BROWSER";
 /// The longest a caller may ask a page to be left to run before its picture.
@@ -211,7 +213,10 @@ fn start(browser: &Path, profile: PathBuf, scale: f32) -> Result<(Browser, std::
             Ok(())
         });
     }
-    let child = command.spawn().map_err(|e| format!("no renderer: cannot start {}: {e}", browser.display()))?;
+    let child = command.spawn().map_err(|e| {
+        let _ = std::fs::remove_dir_all(&profile);
+        format!("no renderer: cannot start {}: {e}", browser.display())
+    })?;
     // The child's ends are dropped with this call, so its exit ends our read.
     Ok((Browser { child, profile }, ours_writes, ours_reads))
 }
@@ -407,7 +412,7 @@ pub fn draw(browser: &Path, dir: &Path, page: &WebPage) -> Result<Shot, String> 
         Instant::now()
     });
     // Text drawn before its font arrives is a different picture.
-    devtools.call("Runtime.evaluate", json!({ "expression": "document.fonts.ready.then(() => 0)", "awaitPromise": true, "timeout": 5000 }))?;
+    devtools.call("Runtime.evaluate", json!({ "expression": "Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 5000))]).then(() => 0)", "awaitPromise": true }))?;
     devtools.pump((loaded + wait.max(SETTLE_LEAST)).saturating_duration_since(Instant::now()))?;
 
     let settling = Instant::now();

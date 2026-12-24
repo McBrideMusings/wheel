@@ -9061,6 +9061,8 @@ async fn pane_render_pictures_web_plugin_and_browser_panes_with_no_client() {
             }
         }
     }
+    // The browser's pass ends with its render and leaves no profile behind.
+    assert_eq!(std::fs::read_dir(dir.join("inst/render-browsers")).unwrap().count(), 0);
     // A page that draws one flat colour is an error, never a blank picture.
     let refused = call(&mut ws, render(&browser, "desktop", 0.5)).await;
     assert!(matches!(&refused, ServerMsg::Error { message, .. } if message.contains("drew nothing but the colour")), "{refused:?}");

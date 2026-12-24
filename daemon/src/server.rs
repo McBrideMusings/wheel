@@ -156,7 +156,7 @@ pub struct AppState {
     /// The remote listener, once it is bound: set by [`crate::remote::start`].
     pub(crate) remote: Mutex<Option<crate::remote::Remote>>,
     pub(crate) log_path: String,
-    pub(crate) token: String,
+    token: String,
     pub(crate) next_id: AtomicU64,
     /// The Files panes each connection reported unsaved edits in (`panes_dirty`), by the id
     /// [`crate::fs_pane::DirtyPanes`] took; a connection's entry goes with it.
@@ -322,6 +322,8 @@ pub struct AppState {
     pub(crate) renderers: crate::render::Renderers,
     /// wheeld's own drawing of panes, with no client (ADR-0076).
     pub(crate) headless: crate::headless::Headless,
+    /// The token each render of a web page holds, with the one pane it opens.
+    pub(crate) render_tokens: Mutex<HashMap<String, String>>,
     /// The local listener's address, for wheeld's own browser to open pages on.
     pub(crate) local_address: std::sync::OnceLock<SocketAddr>,
     pub(crate) pane_reads: crate::pane_data::PaneReads,
@@ -569,6 +571,7 @@ impl AppState {
             renderers: Default::default(),
             headless: Default::default(),
             local_address: Default::default(),
+            render_tokens: Default::default(),
             pane_reads: Default::default(),
             term_sizes: Mutex::new(HashMap::new()),
             control: Mutex::new(None),
@@ -1447,6 +1450,8 @@ pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> anyhow::Resul
         address.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
     }
     let _ = state.local_address.set(address);
+    // A browser profile left by a wheeld that ended during a render.
+    let _ = std::fs::remove_dir_all(state.instance_dir.join(crate::headless_web::PROFILES_DIR));
     crate::status::follow(state.clone());
     state.follow_agent_titles();
     crate::push::follow(state.clone());

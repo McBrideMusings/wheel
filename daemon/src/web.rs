@@ -904,7 +904,7 @@ fn page_for(
     via: &str,
     headers: &HeaderMap,
 ) -> Result<Arc<crate::page::Page>, (StatusCode, String)> {
-    authorize(state, listener, via, headers, None).map_err(|status| (status, String::new()))?;
+    authorize(state, listener, via, Some(pane), headers, None).map_err(|status| (status, String::new()))?;
     state.page(pane).map_err(|why| {
         tracing::warn!(via, %why, "page request refused");
         (StatusCode::NOT_FOUND, why)
@@ -1325,7 +1325,7 @@ async fn loopback(
 ) -> Response {
     let raw = params.get("port").map(String::as_str).unwrap_or_default();
     let via = format!("loopback {raw}");
-    let caller = match authorize(&state, listener, &via, req.headers(), None) {
+    let caller = match authorize(&state, listener, &via, None, req.headers(), None) {
         Ok(caller) => caller,
         Err(status) => return status.into_response(),
     };
@@ -1476,7 +1476,7 @@ fn cookie_token(headers: &HeaderMap) -> Option<&str> {
 fn from_query_token<'a>(state: &AppState, pane: &str, query: &'a [(String, String)]) -> Option<&'a str> {
     let mut tokens = query.iter().filter(|(name, _)| name == "token").map(|(_, value)| value.as_str());
     if state.shows_plugin_page(pane) {
-        tokens.find(|token| state.is_client_token(token))
+        tokens.find(|token| state.is_client_token(token) || state.renders(pane, token))
     } else {
         tokens.next_back()
     }
@@ -1489,6 +1489,7 @@ fn authorize(
     state: &AppState,
     listener: Listener,
     via: &str,
+    pane: Option<&str>,
     headers: &HeaderMap,
     from_query: Option<&str>,
 ) -> Result<crate::server::Caller, StatusCode> {
@@ -1510,6 +1511,9 @@ fn authorize(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
     let token = from_query.or(bearer).or_else(|| cookie_token(headers));
+    if listener == Listener::Local && pane.zip(token).is_some_and(|(pane, token)| state.renders(pane, token)) {
+        return Ok(crate::server::Caller::Local);
+    }
     state.check_token(via, token, listener)
 }
 
@@ -1547,7 +1551,7 @@ async fn artifact(
     let path = params.get("path").map(String::as_str).unwrap_or_default();
     let via = format!("artifacts {pane}/{path}");
     let from_query = from_query_token(&state, pane, &query);
-    if let Err(status) = authorize(&state, listener, &via, &headers, from_query) {
+    if let Err(status) = authorize(&state, listener, &via, Some(pane), &headers, from_query) {
         return status.into_response();
     }
     let asked = pane.to_string();
