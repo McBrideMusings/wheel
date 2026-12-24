@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The iPhone's speaker beside a pane or a space that plays sound off screen: home's space rows and the
-# panes list, for a browser page and an artifact page, driven with real taps by
+# panes list, for a browser page and an artifact page that keep a silent AudioWorklet running, driven with real taps by
 # WheelPhoneUITests/SoundUITests. The tone is under -60 dB. Shots go to $WHEEL_SHOTS: sound-*.png.
 #
 # Needs WHEEL_IOS_DERIVED_DATA, a build-for-testing of WheelPhone (project-verify § iPhone home).
@@ -17,10 +17,18 @@ mkdir -p "$SCR/site" "$SCR/tones"
 cat >"$SCR/site/index.html" <<'HTML'
 <!doctype html><meta name="viewport" content="width=device-width"><title>tone</title>
 <body style="background:#223"><button style="font-size:28px;margin:60px;padding:30px" onclick="flip()">tone</button><script>
-let ctx;
+// The first tap leaves a silent worklet running, so WebKit calls the page playing after the tone stops.
+let ctx, o;
+const silent = "registerProcessor('silent', class extends AudioWorkletProcessor { process() { return true } })";
 function flip() {
-  if (ctx) { ctx.close(); ctx = null; return; }
-  ctx = new AudioContext(); const o = ctx.createOscillator(), g = ctx.createGain(); g.gain.value = 0.0005; o.connect(g).connect(ctx.destination); o.start();
+  if (o) { o.stop(); o = null; return; }
+  if (!ctx) {
+    ctx = new AudioContext(); ctx.resume();
+    ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([silent], { type: 'text/javascript' }))).then(() => {
+      new AudioWorkletNode(ctx, 'silent').connect(ctx.destination); new Image().src = '/worklet-' + ctx.state;
+    });
+  }
+  o = ctx.createOscillator(); const g = ctx.createGain(); g.gain.value = 0.0005; o.connect(g).connect(ctx.destination); o.start();
 }
 </script>
 HTML
@@ -40,4 +48,5 @@ w pane kind "$P2" web --artifact tone >/dev/null
 ios_ui_start SoundUITests/testSoundMarks "WHEEL_BROWSER=$P1" "WHEEL_WEB=$P2"
 # It ends by itself, and takes longer than ios_ui_finish waits.
 while kill -0 "$TPID" 2>/dev/null; do sleep 1; done
+check "the browser page's silent worklet was running" grep -q /worklet-running "$SCR/site.log"
 ios_ui_finish sound
