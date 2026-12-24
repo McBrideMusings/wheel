@@ -27,6 +27,7 @@ mod fields;
 mod files;
 pub mod float;
 mod images;
+mod focus_ring;
 mod links;
 mod little;
 mod menu;
@@ -308,6 +309,7 @@ pub struct Client {
     /// frame mid-way whatever the machine's load; None runs motions on the wall clock.
     pub motion_hold: Option<f32>,
     grid_drawn: HashMap<String, Rect>,
+    ring: focus_ring::FocusRing,
     /// Every pane the last frame drew, in any layer, and the size each pane last had when drawn
     /// (what `wheel pane shot` of a pane no window draws now is drawn at).
     drawn_now: HashSet<String>,
@@ -783,7 +785,7 @@ impl Client {
         let toast_sources = crate::toasts::Sources { server_restart_available: server::with(|s| s.control.available()).unwrap_or(false), ..Default::default() };
         let popped_frames = crate::popped::Frames::shared((!hidden).then(|| crate::popped::Frames::default_file(&endpoint.ws)));
         Self {
-            win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
+            win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), ring: Default::default(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), card_frames: vec![], toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
@@ -1397,6 +1399,7 @@ impl Client {
         }
         let remembered = self.space_id.as_ref().and_then(|s| self.space_focus.get(s)).filter(|p| drawn.contains(p));
         match remembered.or(drawn.first()).cloned() {
+            // Switching spaces is the person's own move: no ring.
             Some(pane) => self.focus_pane(&pane),
             None => {
                 self.focus.current = None;
@@ -2897,7 +2900,8 @@ impl Client {
             for p in &layer.leaves {
                 // A grid view sliding past the grid's edge, or under the zoomed pane, has those parts cut out too.
                 let (cuts, gone) = if n == 0 { (self.grid_cuts(&p.leaf.id, area, &layer.leaves), crate::motion::apart(p.rect, area)) } else { (vec![], false) };
-                let holes: Vec<[f64; 4]> = over.iter().copied().chain(cuts.into_iter().map(at)).collect();
+                let ring = self.ring_cuts(&p.leaf.id, p.rect);
+                let holes: Vec<[f64; 4]> = over.iter().copied().chain(cuts.into_iter().chain(ring).map(at)).collect();
                 if self.quarantine.isolates_pane(&p.leaf.id) {
                     continue;
                 }
@@ -3345,8 +3349,9 @@ impl Client {
             other => div().child(format!("unimplemented: {other} pane\n{}", p.leaf.label)),
         } });
         let body = timing::timed(key, None, body.into_any_element());
+        let focused = self.focus.current.as_ref() == Some(&p.leaf.id);
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::PANE_BG)).rounded(px(crate::racks::desktop::PANE_RADIUS)).overflow_hidden()
-            .border_1().border_color(rgb(if self.focus.current.as_ref() == Some(&p.leaf.id) { crate::racks::PANE_BORDER_FOCUSED } else { crate::racks::PANE_BORDER }))
+            .border_1().border_color(rgb(if focused { crate::racks::ACCENT } else { crate::racks::PANE_BORDER }))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = p.leaf.id.clone();
                 // A press in an agent pane's transcript band starts a pointer selection.
@@ -3383,6 +3388,7 @@ impl Client {
                 }
             }))
             .child(div().h(px(TITLE)).w(px(r.w)).pl(px(panes::HEADER_LEAD - panes::HANDLE_PAD)).pr(px(6.)).gap(px(7.)).text_size(rems(12.5 / 16.)).font_weight(FontWeight::MEDIUM).text_color(rgb(crate::racks::TEXT_PRIMARY)).flex().items_center().justify_between().overflow_hidden()
+                .when(focused, |d| d.rounded_t(px(crate::racks::desktop::PANE_RADIUS - 1.)).bg(rgba((crate::racks::ACCENT << 8) | 0x33)))
                 .on_mouse_down(MouseButton::Left, cx.listener({
                     let id = p.leaf.id.clone();
                     move |this, e: &MouseDownEvent, _, cx| {
@@ -3476,6 +3482,7 @@ impl Client {
             .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || p.leaf.kind == "files" { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
             .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
             .children(self.view_float(&p.leaf, r.w, cx))
+            .children(focused.then(|| div().absolute().left_0().top_0().w(px(r.w - 2.)).h(px(r.h - 2.)).rounded(px(crate::racks::desktop::PANE_RADIUS - 1.)).border(px(focus_ring::RESTING - 1.)).border_color(rgb(crate::racks::ACCENT))))
     }
     /// The strip along the top of a card of two or more panes, which moves the card.
     fn card_strip(&self, card: &Card, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -3583,6 +3590,7 @@ impl Render for Client {
         self.view_drawn = view.filter(|_| !self.is_little() && !space_held && !server_stopped && !matches!(self.link, Link::Incompatible { .. }));
         let leaves: Vec<Placed> = layers.iter().flat_map(|l| l.leaves.iter().cloned()).collect();
         self.grid_drawn = layers.first().map(|l| l.leaves.iter().map(|p| (p.leaf.id.clone(), p.rect)).collect()).unwrap_or_default();
+        self.tick_ring(&layers, window, cx);
         self.drawn_now = leaves.iter().map(|p| p.leaf.id.clone()).collect();
         if self.solo.is_none() {
             self.last_sizes.extend(leaves.iter().map(|p| (p.leaf.id.clone(), (p.rect.w, p.rect.h))));
@@ -3768,6 +3776,7 @@ stages.mark("chrome");
             }
             grid = grid.child(if fade { el.opacity(0.7) } else { el });
         }
+        let grid = grid.children(self.ring_element());
         // A window whose wheeld dropped keeps its last state, dimmed; input already waits on `Link::Up`.
         let grid = if self.link_opacity() < 1. { grid.opacity(self.link_opacity()) } else { grid };
         stages.mark("panes");

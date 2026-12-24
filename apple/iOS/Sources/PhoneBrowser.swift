@@ -242,6 +242,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         let scripts = view.configuration.userContentController
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(source: BrowserConsole.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        scripts.addUserScript(WKUserScript(source: PageSoundScript.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         scripts.addUserScript(WKUserScript(source: Self.inlineVideoFile, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let cookies { scripts.addUserScript(LoopbackCookies.cookieScript(cookies)) }
     }

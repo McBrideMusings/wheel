@@ -4,7 +4,7 @@
 use crate::{design::motion::{EASE_IN, EASE_OUT}, toasts::Toast};
 
 /// The y of the cubic bezier (x1, y1, x2, y2) at x = `t`.
-fn bezier(t: f32, [x1, y1, x2, y2]: [f32; 4]) -> f32 {
+pub(crate) fn bezier(t: f32, [x1, y1, x2, y2]: [f32; 4]) -> f32 {
     if t <= 0. {
         return 0.;
     }

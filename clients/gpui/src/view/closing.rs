@@ -118,7 +118,7 @@ impl Client {
         self.answer_confirmation(false);
         if let Some(space) = self.space_holding(pane).map(|s| s.id.clone()) {
             self.select_space(&space);
-            self.focus_pane(pane);
+            self.jump_to(pane);
         }
     }
 
