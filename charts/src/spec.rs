@@ -96,6 +96,7 @@ pub struct Channel {
     pub sort: Sort,
     pub title: Option<String>,
     pub axis_hidden: bool,
+    pub legend_hidden: bool,
     pub log: bool,
     pub domain: Option<(Value, Value)>,
     pub zero: Option<bool>,
@@ -103,7 +104,7 @@ pub struct Channel {
 
 impl Default for Channel {
     fn default() -> Self {
-        Channel { field: None, kind: None, constant: None, aggregate: None, stack: Stack::Default, sort: Sort::Default, title: None, axis_hidden: false, log: false, domain: None, zero: None }
+        Channel { field: None, kind: None, constant: None, aggregate: None, stack: Stack::Default, sort: Sort::Default, title: None, axis_hidden: false, legend_hidden: false, log: false, domain: None, zero: None }
     }
 }
 
@@ -176,7 +177,7 @@ fn text_of(v: &Value, what: &str) -> Result<String, String> {
     v.as_str().map(str::to_owned).ok_or_else(|| format!("{what} must be text"))
 }
 
-fn colour(v: &Value) -> Result<u32, String> {
+pub fn colour(v: &Value) -> Result<u32, String> {
     let s = text_of(v, "a color")?;
     let named = [("red", 0xD0_5050), ("green", 0x55_AA66), ("blue", 0x44_88DD), ("orange", 0xE0_8830), ("purple", 0x99_66CC), ("yellow", 0xD9_B430), ("gray", 0x88_8888), ("grey", 0x88_8888), ("black", 0), ("white", 0xFF_FFFF)];
     if let Some((_, c)) = named.iter().find(|(n, _)| *n == s) {
@@ -205,6 +206,15 @@ fn channel(name: &str, v: &Value) -> Result<Channel, String> {
         });
     }
     c.constant = o.get("datum").or_else(|| o.get("value")).cloned();
+    if let Some(v) = c.constant.as_ref().filter(|_| name == "color") {
+        colour(v)?;
+    }
+    if let Some(l) = o.get("legend") {
+        if !off(l) {
+            return Err(format!("legend {l} is not drawn"));
+        }
+        c.legend_hidden = true;
+    }
     if let Some(a) = o.get("aggregate").filter(|a| !off(a)) {
         c.aggregate = Some(match a.as_str() {
             Some("count") => Aggregate::Count,

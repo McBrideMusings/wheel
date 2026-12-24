@@ -5211,6 +5211,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
+name = "plotters"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5aeb6f403d7a4911efb1e33402027fc44f29b5bf6def3effcc22d7bb75f2b747"
+dependencies = [
+ "num-traits",
+ "plotters-backend",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "plotters-backend"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df42e13c12958a16b3f7f4386b9ab1f3e7933914ecea48da7139435263a4172a"
+
+[[package]]
 name = "png"
 version = "0.17.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8697,6 +8715,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wheel-charts"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "plotters",
+ "serde_json",
+]
+
+[[package]]
 name = "wheel-chat"
 version = "0.1.0"
 dependencies = [
@@ -8705,6 +8732,7 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "uniffi",
+ "wheel-charts",
  "wheel-proto",
 ]
 
@@ -8820,6 +8848,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+ "wheel-charts",
  "wheel-chat",
  "wheel-proto",
 ]
@@ -8889,6 +8918,7 @@ dependencies = [
  "smallvec",
  "stacker",
  "usvg 0.46.0",
+ "wheel-charts",
  "wheel-gpui-core",
  "wheel-luau",
  "wheel-proto",

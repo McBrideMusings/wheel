@@ -7837,6 +7837,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+ "wheel-charts",
  "wheel-chat",
  "wheel-proto",
 ]
@@ -7884,6 +7885,7 @@ dependencies = [
  "smallvec",
  "stacker",
  "usvg 0.46.0",
+ "wheel-charts",
  "wheel-gpui-core",
  "wheel-luau",
  "wheel-proto",

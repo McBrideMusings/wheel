@@ -1,6 +1,6 @@
 //! Turns a parsed spec into shapes: values and aggregates per layer, shared axes, then marks.
 
-use crate::spec::{Aggregate, Channel, Extent, Kind, Layer, Mark, Sort, Spec, Stack, plain, seconds};
+use crate::spec::{Aggregate, Channel, Extent, Kind, Layer, Mark, Sort, Spec, Stack, colour, plain, seconds};
 use crate::{Anchor, Color, Datum, Item, LegendEntry, Scene};
 use chrono::{DateTime, Datelike, NaiveDate};
 use plotters::coord::ranged1d::{BoldPoints, Ranged};
@@ -13,6 +13,44 @@ enum Place {
     Number,
     Time,
     Category,
+    /// A date on a band: a category written the same way whatever the row said.
+    Date,
+}
+
+impl Place {
+    fn banded(self) -> bool {
+        matches!(self, Place::Category | Place::Date)
+    }
+}
+
+/// The one spelling of a date as a category.
+fn stamp(t: f64) -> String {
+    let format = if t % 86_400. == 0. { "%Y-%m-%d" } else if t % 60. == 0. { "%Y-%m-%d %H:%M" } else { "%Y-%m-%d %H:%M:%S" };
+    DateTime::from_timestamp(t as i64, 0).map(|d| d.format(format).to_string()).unwrap_or_default()
+}
+
+/// Where one layer bands dates on an axis, the other layers' dates there join the same bands.
+fn band_dates(layers: &mut [Prepared]) {
+    for along_x in [true, false] {
+        if !layers.iter().any(|p| if along_x { p.x == Place::Date } else { p.y == Place::Date }) {
+            continue;
+        }
+        for p in layers.iter_mut() {
+            let place = if along_x { &mut p.x } else { &mut p.y };
+            if *place != Place::Time {
+                continue;
+            }
+            *place = Place::Date;
+            for pt in &mut p.points {
+                let both = if along_x { [&mut pt.x, &mut pt.x2] } else { [&mut pt.y, &mut pt.y2] };
+                for v in both {
+                    if let Some(V::Num(t)) = v {
+                        *v = Some(V::Cat(stamp(*t)));
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -105,6 +143,7 @@ fn value(c: &Channel, at: Place, row: &Map<String, Value>, n: usize) -> Result<O
     let name = c.field.as_deref().unwrap_or("value");
     Ok(Some(match at {
         Place::Number => V::Num(v.as_f64().filter(|f| f.is_finite()).ok_or_else(|| format!("row {n} has no number \"{name}\""))?),
+        Place::Date => return value(c, Place::Time, row, n).map(|v| v.and_then(|v| v.num()).map(|t| V::Cat(stamp(t)))),
         Place::Time => V::Num(match v {
             Value::String(s) => seconds(s),
             other => other.as_f64().map(|ms| ms / 1000.),
@@ -144,6 +183,7 @@ enum Slot {
     Y,
     Theta,
     Ramp,
+    Text,
 }
 
 fn prepare(layer: &Layer) -> Result<Prepared<'_>, String> {
@@ -154,15 +194,17 @@ fn prepare(layer: &Layer) -> Result<Prepared<'_>, String> {
     let (kx, ky) = (kind(&e.x), kind(&e.y));
     let dimensioned = matches!(mark, Mark::Bar | Mark::Area | Mark::Boxplot | Mark::Errorbar);
     let measure = |k: Option<Kind>| k == Some(Kind::Quantitative);
-    let sideways = dimensioned && measure(kx) && !measure(ky) && ky.is_some();
+    let sideways = dimensioned && measure(kx) && !measure(ky);
     let mut x = kx.map(place).unwrap_or(Place::Category);
     let mut y = ky.map(place).unwrap_or(Place::Category);
     // These marks sit on a band along their dimension, so a number or date there is a category.
     if matches!(mark, Mark::Bar | Mark::Boxplot | Mark::Errorbar) || (mark == Mark::Area && x == Place::Number && y == Place::Number) {
-        if sideways { y = Place::Category } else if ky.is_some() || mark != Mark::Bar { x = Place::Category }
+        let band = |p: Place| if p == Place::Time { Place::Date } else { Place::Category };
+        if sideways { y = band(y) } else { x = band(x) }
     }
     if mark == Mark::Rect {
-        (x, y) = (Place::Category, Place::Category);
+        let band = |p: Place| if p == Place::Time { Place::Date } else { Place::Category };
+        (x, y) = (band(x), band(y));
     }
     if mark == Mark::Arc {
         if e.theta.is_none() {
@@ -173,8 +215,17 @@ fn prepare(layer: &Layer) -> Result<Prepared<'_>, String> {
     } else if e.x.is_none() && e.y.is_none() {
         return Err(format!("a {} needs x or y", mark.name()));
     }
-    if matches!(mark, Mark::Bar | Mark::Area | Mark::Line | Mark::Point | Mark::Rect | Mark::Boxplot | Mark::Errorbar) && (e.x.is_none() && e.y.is_none()) {
+    if matches!(mark, Mark::Area | Mark::Line | Mark::Point | Mark::Rect) && (e.x.is_none() || e.y.is_none()) {
         return Err(format!("a {} needs x and y", mark.name()));
+    }
+    if e.y_error.is_some() && mark != Mark::Errorbar {
+        return Err(format!("yError on a {} is not drawn", mark.name()));
+    }
+    if e.y_error.is_some() && sideways {
+        return Err("yError on a sideways errorbar is not drawn".into());
+    }
+    if (e.x2.is_some() || e.y2.is_some()) && !matches!(mark, Mark::Rule | Mark::Errorbar) {
+        return Err(format!("x2 or y2 on a {} is not drawn", mark.name()));
     }
     if mark == Mark::Text && e.text.is_none() {
         return Err("a text mark needs a text channel".into());
@@ -183,9 +234,14 @@ fn prepare(layer: &Layer) -> Result<Prepared<'_>, String> {
         return Err("a rect needs x, y and color".into());
     }
 
-    let ramp = e.color.as_ref().filter(|c| c.constant.is_none() && inferred(c, rows) == Kind::Quantitative);
-    let distribution = matches!(mark, Mark::Boxplot | Mark::Errorbar);
-    let aggregated: Vec<(Slot, &Channel)> = [(Slot::X, e.x.as_ref()), (Slot::Y, e.y.as_ref()), (Slot::Theta, e.theta.as_ref()), (Slot::Ramp, ramp)]
+    // Only a rect shades by value; elsewhere numbers in colour are series names.
+    if mark != Mark::Rect && e.color.as_ref().is_some_and(|c| c.constant.is_none() && (c.kind == Some(Kind::Quantitative) || c.aggregate.is_some())) {
+        return Err(format!("a quantitative color on a {} is not drawn", mark.name()));
+    }
+    let ramp = e.color.as_ref().filter(|c| mark == Mark::Rect && c.constant.is_none() && inferred(c, rows) == Kind::Quantitative);
+    // An errorbar given its ends draws them; otherwise it sums up its rows.
+    let distribution = mark == Mark::Boxplot || (mark == Mark::Errorbar && e.y_error.is_none() && e.x2.is_none() && e.y2.is_none());
+    let aggregated: Vec<(Slot, &Channel)> = [(Slot::X, e.x.as_ref()), (Slot::Y, e.y.as_ref()), (Slot::Theta, e.theta.as_ref()), (Slot::Ramp, ramp), (Slot::Text, e.text.as_ref())]
         .into_iter()
         .filter_map(|(s, c)| c.filter(|c| c.aggregate.is_some()).map(|c| (s, c)))
         .collect();
@@ -218,7 +274,7 @@ fn prepare(layer: &Layer) -> Result<Prepared<'_>, String> {
         for c in e.x_offset.iter().chain(&e.y_offset) {
             p.offset = value(c, Place::Category, row, n)?.map(|v| v.key()).unwrap_or_default();
         }
-        if let Some(c) = &e.text {
+        if let Some(c) = e.text.as_ref().filter(|_| !skip(Slot::Text)) {
             p.text = value(c, Place::Category, row, n)?.map(|v| v.key()).unwrap_or_default();
         }
         if let Some(c) = e.theta.as_ref().filter(|_| !skip(Slot::Theta)) {
@@ -270,6 +326,7 @@ fn prepare(layer: &Layer) -> Result<Prepared<'_>, String> {
                 Slot::Y => p.y = Some(V::Num(v)),
                 Slot::Theta => p.theta = v,
                 Slot::Ramp => p.ramp = Some(v),
+                Slot::Text => p.text = short(v),
             }
         }
     }
@@ -278,6 +335,15 @@ fn prepare(layer: &Layer) -> Result<Prepared<'_>, String> {
     }
     if aggregated.iter().any(|(s, _)| *s == Slot::Y) {
         y = Place::Number;
+    }
+    let numeric = |along_x: bool| points.iter().any(|p| (if along_x { &p.x } else { &p.y }).as_ref().and_then(V::num).is_some() || !p.values.is_empty());
+    if matches!(mark, Mark::Bar | Mark::Area | Mark::Boxplot | Mark::Errorbar) && !points.is_empty() && !numeric(sideways) {
+        return Err(format!("{} {} needs numbers on x or y", if matches!(mark, Mark::Area | Mark::Errorbar) { "an" } else { "a" }, mark.name()));
+    }
+    // A rule or label made only of constants is one, however many rows there are.
+    let all = [&e.x, &e.y, &e.x2, &e.y2, &e.color, &e.text];
+    if matches!(mark, Mark::Rule | Mark::Text) && all.into_iter().flatten().all(|c| c.constant.is_some()) {
+        points.truncate(1);
     }
     Ok(Prepared { layer, sideways, x, y, points })
 }
@@ -485,7 +551,7 @@ fn axis(layers: &[Prepared], along_x: bool) -> Result<(Scale, Option<Channel>), 
     let places: Vec<Place> = used.iter().map(|p| if along_x { p.x } else { p.y }).collect();
     let settings = |f: &dyn Fn(&Channel) -> bool| used.iter().filter_map(|p| channel(p)).any(|c| f(&c));
 
-    if places.contains(&Place::Category) {
+    if places.iter().any(|p| p.banded()) {
         let mut list: Vec<(V, f64)> = Vec::new();
         for p in &used {
             for pt in &p.points {
@@ -631,8 +697,7 @@ fn series_of(layers: &[Prepared]) -> Vec<String> {
 /// The colour a layer gives a point: the one it named, else its series, else by role.
 fn paint(p: &Prepared, pt: &Pt, nth: usize, series: &[String]) -> Color {
     let named = p.layer.color.or_else(|| {
-        let c = p.layer.encoding.color.as_ref()?.constant.as_ref()?.as_str()?;
-        u32::from_str_radix(c.strip_prefix('#')?, 16).ok()
+        colour(p.layer.encoding.color.as_ref()?.constant.as_ref()?).ok()
     });
     if let Some(c) = named {
         return Color::Rgb(c);
@@ -691,15 +756,17 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
     let (width, size) = (width.clamp(80., 4000.), size.clamp(6., 40.));
     let mut height = spec.height.unwrap_or(height).clamp(80., 800.);
     let mut layers = spec.layers.iter().map(prepare).collect::<Result<Vec<_>, _>>()?;
+    band_dates(&mut layers);
     let series = series_of(&layers);
     for p in &mut layers {
         stack(p, &series)?;
     }
+    let legend_hidden = spec.layers.iter().any(|l| l.encoding.color.as_ref().is_some_and(|c| c.legend_hidden));
     let mut scene = Scene {
         width,
         height,
         items: Vec::new(),
-        legend: series.iter().enumerate().map(|(i, name)| LegendEntry { name: name.clone(), color: Color::Series(i as u32) }).collect(),
+        legend: series.iter().filter(|_| !legend_hidden).enumerate().map(|(i, name)| LegendEntry { name: name.clone(), color: Color::Series(i as u32) }).collect(),
         data: Vec::new(),
         marks: layers.iter().map(|p| p.layer.mark.name()).collect(),
         categories: Vec::new(),
@@ -743,7 +810,11 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
         return Err("there is no room to draw the chart".into());
     }
     let px = |v: &V| left + xs.fraction(v) * (right - left);
-    let py = |v: &V| bottom - ys.fraction(v) * (bottom - top);
+    // Categories read from the top down; numbers grow from the bottom up.
+    let py = |v: &V| {
+        let up = ys.fraction(v) * (bottom - top);
+        if matches!(ys, Scale::Band(_)) { top + up } else { bottom - up }
+    };
 
     if !y_title.is_empty() {
         scene.items.push(Item::Text { x: 4., y: top - size / 2. - line / 2., text: truncate(&y_title, size, width - 8.), size, anchor: Anchor::Start, color: Color::Dim });
@@ -794,7 +865,7 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
             ramp_range = Some((lo, hi));
         }
     }
-    if let Some((lo, hi)) = ramp_range {
+    if let Some((lo, hi)) = ramp_range.filter(|_| !legend_hidden) {
         scene.legend.push(LegendEntry { name: short(lo), color: Color::Ramp(0.) });
         scene.legend.push(LegendEntry { name: short(hi), color: Color::Ramp(1.) });
     }
@@ -855,6 +926,7 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
                 for name in names {
                     let mut run: Vec<&Pt> = p.points.iter().filter(|pt| pt.color == name && pt.x.is_some() && pt.y.is_some()).collect();
                     let area = p.layer.mark == Mark::Area;
+                    let down = sideways || (p.y.banded() && !p.x.banded());
                     let height_of = |pt: &Pt| if area { pt.span.1 } else { (if sideways { &pt.x } else { &pt.y }).as_ref().and_then(V::num).unwrap_or(0.) };
                     // A category on the measure side (a line or point over two categories) is placed as written.
                     let spot = |pt: &Pt| match (&pt.x, &pt.y) {
@@ -862,7 +934,7 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
                         _ => point(along(pt), measure(height_of(pt))),
                     };
                     if p.layer.mark != Mark::Point {
-                        run.sort_by(|a, b| if sideways { spot(a).1.total_cmp(&spot(b).1) } else { spot(a).0.total_cmp(&spot(b).0) });
+                        run.sort_by(|a, b| if down { spot(a).1.total_cmp(&spot(b).1) } else { spot(a).0.total_cmp(&spot(b).0) });
                     }
                     let Some(first) = run.first() else { continue };
                     let color = paint(p, first, nth, &series);
@@ -880,11 +952,12 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
                         if dots {
                             scene.items.push(Item::Circle { cx: x, cy: y, r: 3.5, color });
                         }
-                        let dim = pt.x.as_ref().map(|v| match (&xs, v) {
+                        let (across, up) = if down { (&pt.y, &pt.x) } else { (&pt.x, &pt.y) };
+                        let dim = across.as_ref().map(|v| match (if down { &ys } else { &xs }, v) {
                             (Scale::Time(..), V::Num(t)) => DateTime::from_timestamp(*t as i64, 0).map(|d| d.format("%b %-d %Y").to_string()).unwrap_or_default(),
                             _ => v.key(),
                         });
-                        let value = if area { pt.span.1 - pt.span.0 } else { pt.y.as_ref().and_then(V::num).unwrap_or(0.) };
+                        let value = if area { pt.span.1 - pt.span.0 } else { up.as_ref().and_then(V::num).unwrap_or(0.) };
                         scene.data.push(Datum { label: describe(pt, &dim.unwrap_or_default(), value), x: x - 6., y: y - 6., w: 12., h: 12. });
                     }
                 }
