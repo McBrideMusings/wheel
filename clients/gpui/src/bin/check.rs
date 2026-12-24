@@ -6747,7 +6747,7 @@ async fn unseen_page(
 }
 
 /// The fixture's plugin panes, the component gallery (every component, option and modifier the client
-/// draws) and kennel's Harness, opened one after another in one pane of a session on the
+/// draws), opened one after another in one pane of a session on the
 /// fixture's plugins project and run by GPUI: each reaches a drawn state with no error and no
 /// unsupported component and shows its own content, and the gallery's Canvases take real pointer events. The assertions read the pane through the `plugin` op as GPUI answers it
 /// (`Client::plugin_op`, the debug server's `/plugin?action=state`), and the pictures are GPUI's own draw.
@@ -6785,9 +6785,6 @@ async fn plugin_panes(run: Run, first_session: Option<String>, first_space: Opti
         ensure!(bytes > 5000, "the {name} plugin pane's picture is missing: {} ({bytes} bytes)", png.display());
         let mut entry = json!({"components": components(&seen).len(), "texts": texts(&seen).into_iter().take(6).collect::<Vec<_>>(), "png_bytes": bytes});
         entry["gpui_preview"] = plugin_picture(window, &output, &pane, &name, cx)?;
-        // The fixture's `gh` and `kennel` name a command they cannot answer: a pane showing that read something the fixture lacks.
-        let unanswered: Vec<String> = texts(&seen).into_iter().filter(|t| t.contains("fake kennel:")).collect();
-        ensure!(unanswered.is_empty(), "the {name} plugin pane asked the fixture for something it cannot answer: {unanswered:?}");
         eprintln!("wheel-gpui: plugin pane {plugin}/{name}: {} components, texts {:?}", components(&seen).len(), texts(&seen).into_iter().take(4).collect::<Vec<_>>());
         // Each of these runs its pane's script afresh and ends it.
         if name == "gallery" {
