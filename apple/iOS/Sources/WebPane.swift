@@ -10,15 +10,18 @@ import WheelUI
 final class WebPane: NSObject, WKNavigationDelegate {
     let pane: String
     let artifact: ArtifactRef
+    /// Where the page opens under `/artifacts/<pane>/`; empty for an artifact.
+    let path: String
     let view: WKWebView
     private var url: URL?
     private var status: Int?
     private let daemon: PageDaemon
 
-    init(pane: String, artifact: ArtifactRef, store: UUID, daemon: PageDaemon) {
+    init(pane: String, artifact: ArtifactRef, path: String = "", store: UUID, daemon: PageDaemon) {
         self.pane = pane
         self.daemon = daemon
         self.artifact = artifact
+        self.path = path
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: store)
         let pages = PageSchemeHandler(pane: pane, daemon: daemon)

@@ -1202,7 +1202,7 @@ mod palette_name_tests {
 
     #[test]
     fn a_pane_is_called_what_its_header_shows() {
-        let mut leaf = Leaf { id: "p1".into(), kind: "agent".into(), label: "p1".into(), term: None, url: None, scope: None, agent: Some("w20".into()), harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: None };
+        let mut leaf = Leaf { id: "p1".into(), kind: "agent".into(), label: "p1".into(), term: None, url: None, scope: None, agent: Some("w20".into()), harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None };
         assert_eq!(palette_name(&leaf, None), "W20");
         leaf.title = Some("Fix search".into());
         assert_eq!(palette_name(&leaf, None), "Fix search");

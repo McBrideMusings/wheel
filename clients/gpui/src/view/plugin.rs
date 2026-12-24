@@ -148,7 +148,7 @@ pub struct Panels {
 /// as its view (`agent_view`); None for any other pane.
 fn runs_of(leaf: &Leaf, agent_view: bool) -> Option<String> {
     match leaf.kind.as_str() {
-        "plugin" => Some(leaf.label.clone()),
+        "plugin" if leaf.page.is_none() => Some(leaf.label.clone()),
         "agent" if agent_view => Some("agent/view".to_owned()),
         _ => None,
     }

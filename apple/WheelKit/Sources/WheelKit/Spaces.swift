@@ -360,6 +360,13 @@ public enum PaneKind: Sendable, Equatable {
         return (plugin, pane)
     }
 
+    /// The web page a plugin pane shows in place of a script (ADR-0080): its path under
+    /// `/artifacts/<pane>/`, percent-encoded; nil for one that runs a script and for any other pane.
+    public var pluginPage: String? {
+        guard plugin != nil, case let .unknown(_, raw) = self, case let .string(page)? = raw["page"] else { return nil }
+        return page
+    }
+
     /// The folder a Files pane serves and, for a one-file pane, the file under it (`kind = "files"`,
     /// ADR-0068), which this build carries as `unknown` with its fields; nil for any other pane.
     /// Both are absolute paths on the pane's wheeld. `free` is whether the pane may change its folder.
