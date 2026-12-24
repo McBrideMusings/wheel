@@ -312,14 +312,16 @@ struct PhoneBrowserBody: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {
         guard view.obscuredContentInsets != covered else { return }
         let scroll = view.scrollView
-        // Exactly at its top: a page scrolled a little can lie above the top of a smaller inset, and stays where it is.
-        let atTop = abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 0.5
+        let was = scroll.contentOffset.y
+        let atTop = abs(was + scroll.adjustedContentInset.top) < 0.5
         view.setMinimumViewportInset(tucked, maximumViewportInset: shown)
         view.obscuredContentInsets = covered
         // UIKit insets the page for the status bar. Without the header's share a page rests under the header.
         scroll.contentInset.top = max(0, covered.top - top)
-        // A taller header moves no page by itself: one at its top would lose its first lines.
-        if atTop { scroll.contentOffset.y = -scroll.adjustedContentInset.top }
+        // A page at its top stays there and a scrolled one keeps its place: UIKit leaves the first behind a taller header and
+        // pulls a page scrolled a little to the top of a smaller one.
+        let y = atTop ? -scroll.adjustedContentInset.top : was
+        if scroll.contentOffset.y != y { scroll.contentOffset.y = y }
     }
 }
 
