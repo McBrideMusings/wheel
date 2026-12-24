@@ -5,11 +5,12 @@ use std::{collections::HashMap, sync::OnceLock};
 use svgtypes::{SimplePathSegment, SimplifyingPathParser};
 
 const DATA: &str = include_str!("../icons/lucide.txt");
+const OWN: &str = include_str!("../icons/wheel.txt");
 
 /// Every icon's name and the markup inside its `<svg>`, on a 24-point grid.
 pub fn table() -> &'static HashMap<&'static str, &'static str> {
     static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    TABLE.get_or_init(|| DATA.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('\t')).collect())
+    TABLE.get_or_init(|| DATA.lines().chain(OWN.lines()).filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('\t')).collect())
 }
 
 pub fn body(name: &str) -> Option<&'static str> {

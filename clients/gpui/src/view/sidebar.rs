@@ -141,6 +141,8 @@ const CARD_BORDER: u32 = crate::racks::LINE_HAIRLINE;
 const DIM: u32 = crate::racks::TEXT_SECONDARY;
 const RED: u32 = crate::racks::STOPPED;
 const ORANGE: u32 = crate::racks::NEEDS_YOU;
+/// A warning triangle holding an up arrow: the machine must be updated before it opens.
+pub(super) const BLOCKED_ICON: &str = "triangle-arrow-up";
 
 impl Client {
     /// The sidebar's rectangle: the window's left edge, from the top over the title row's height down to the bottom row.
@@ -1930,19 +1932,19 @@ impl Client {
         let glyph = match mark {
             Connecting | Restarting => Some(crate::status::arc(crate::racks::TEXT_SECONDARY).into_any_element()),
             Unreachable => self.symbol("wifi.slash", 13., ORANGE),
-            Update => self.symbol("arrow.up.circle", 14., ORANGE),
-            OtherLevel { .. } => self.symbol("arrow.up.circle", 14., crate::racks::TEXT_TERTIARY),
+            Update => self.symbol("arrow.up.circle", 14., crate::racks::ACCENT),
+            MustUpdate | OtherLevel { .. } => self.symbol(BLOCKED_ICON, 14., crate::racks::BLOCKED),
         };
         let el = div().id(gpui::SharedString::from(format!("sidebar-host-mark-{key}"))).tooltip(crate::tooltip::tip(mark.words()))
             .flex_none().size(px(20.)).rounded_full().flex().items_center().justify_center().children(glyph);
-        if !matches!(mark, Update | Unreachable) {
+        if !matches!(mark, Update | MustUpdate | Unreachable) {
             return el.into_any_element();
         }
         let key = key.to_owned();
         el.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                if mark == Update { this.press_host_update(&key) } else { this.press_host_retry(&key) }
+                if matches!(mark, Update | MustUpdate) { this.press_host_update(&key) } else { this.press_host_retry(&key) }
                 cx.notify();
             }))
             .into_any_element()
