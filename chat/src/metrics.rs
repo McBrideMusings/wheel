@@ -41,6 +41,8 @@ pub struct ChatMetrics {
     pub code_block_spacing: f64,
     /// `chat.images.max_height`, points.
     pub image_max_height: f64,
+    /// The widest a conversation is while `chat.limit_width` is on, points.
+    pub max_width: f64,
     /// Tool, reasoning and permission lines are this many points under the body size.
     pub line_step: f64,
     /// Times, counts and settings are this many points under the body size.
@@ -57,10 +59,40 @@ pub const METRICS: ChatMetrics = ChatMetrics {
     code_size: 12.0,
     code_block_spacing: 18.0,
     image_max_height: 220.0,
+    max_width: 736.0,
     line_step: 1.0,
     meta_step: 3.0,
     font_line_height: 1.2,
 };
+
+/// How a heading of one level sits: its size as a multiple of the body's, and the points above and
+/// below it.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct HeadingMetrics {
+    pub scale: f64,
+    pub above: f64,
+    pub below: f64,
+}
+
+/// A heading's lines sit this many times its size apart.
+pub const HEADING_LINE_HEIGHT: f64 = 1.25;
+
+#[uniffi::export]
+pub fn heading_metrics(level: u8) -> HeadingMetrics {
+    match level {
+        0 | 1 => HeadingMetrics { scale: 1.714, above: 36.0, below: 8.0 },
+        2 => HeadingMetrics { scale: 1.5, above: 32.0, below: 8.0 },
+        3 => HeadingMetrics { scale: 1.25, above: 26.0, below: 6.0 },
+        _ => HeadingMetrics { scale: 1.0, above: 20.0, below: 4.0 },
+    }
+}
+
+/// Whether a reply `width` points wide is too narrow for the parts of a card side by side
+/// (`tags::reply_tags`).
+#[uniffi::export]
+pub fn narrow(width: f64) -> bool {
+    width < 480.0
+}
 
 #[uniffi::export]
 pub fn chat_metrics() -> ChatMetrics {

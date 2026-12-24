@@ -15,7 +15,7 @@ public struct ChatLinkSettings: Sendable, Equatable {
     public var open: Open = .wheel
     /// Underline every link in a reply.
     public var underline = true
-    public var color: LinkColor = .link
+    public var color: LinkColor = .text
     /// The links the person defined, in the order they are tried.
     public var patterns: [ChatLinkPattern] = []
 

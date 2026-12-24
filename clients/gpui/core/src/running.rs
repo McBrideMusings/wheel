@@ -4,6 +4,7 @@
 //! `RunningMark.swift`, `apple/WheelKit/Sources/WheelKit/AgentFooter.swift`'s `RunningTask`).
 //! The tasks come from the footer (`AgentFooter::tasks`); `task_output` reads a shell's output.
 use std::collections::{HashMap, HashSet};
+use wheel_chat::subagents::{SubagentTask, Subagents};
 use wheel_proto::{BackgroundTask, StepState, TaskKind, TaskStatus, TaskStep};
 
 /// Output older than this with the task still running reads as quiet.
@@ -24,6 +25,8 @@ pub struct AgentTasks {
     /// The strip shows every running task, not only the first `task_row_limit`.
     pub all: bool,
     pub full: Option<String>,
+    /// The subagents' line above the composer is open to a row each.
+    pub subagents: bool,
     /// The output last read for each task, and whether earlier output was left out.
     pub outputs: HashMap<String, (String, bool)>,
     /// The `output_bytes` each task had when its output was last asked for.
@@ -55,6 +58,41 @@ impl Running {
         }
         true
     }
+}
+
+/// Whether `task` is a subagent; a workflow is not, one whose phases have no agent yet included.
+pub fn is_subagent(task: &BackgroundTask) -> bool {
+    task.kind == TaskKind::Agent && !is_workflow(task)
+}
+
+/// The subagents of an agent whose tasks are `running` and `finished`, and whose person last
+/// asked something at `asked_ms`, on wheeld's clock.
+pub fn subagents(running: &[BackgroundTask], finished: &[BackgroundTask], asked_ms: Option<u64>, now: u64) -> Option<Subagents> {
+    let listed = running.iter().chain(finished).filter(|t| is_subagent(t)).map(|t| SubagentTask {
+        id: t.id.clone(),
+        name: t.name.clone(),
+        started_ms: t.started_ms,
+        ended_ms: t.end.as_ref().map(|e| e.ended_ms),
+        failed: t.end.as_ref().is_some_and(|e| matches!(e.status, TaskStatus::Failed | TaskStatus::Stopped)),
+    });
+    wheel_chat::subagents::subagents(listed.collect(), asked_ms, now)
+}
+
+/// The width of the subagents' list in the corner of a pane.
+pub const CORNER: f32 = 216.;
+/// Its distance from the pane's edge and from the replies.
+pub const CORNER_GAP: f32 = 16.;
+/// The room over that list, for the button that shows the terminal.
+pub const CORNER_TOP: f32 = 34.;
+
+/// Whether a pane `pane` wide has room for the list beside a conversation `chat` wide in its middle.
+pub fn corner_fits(pane: f32, chat: f32) -> bool {
+    (pane - chat) / 2. >= CORNER + 2. * CORNER_GAP
+}
+
+/// The height of the subagents above the composer: their line, and a row each while open.
+pub fn subagents_height(list: &Subagents, open: bool) -> f32 {
+    4. + 2. + ROW + if open { list.rows.len() as f32 * ROW } else { 0. }
 }
 
 /// Seconds the task has run at `now` (unix ms).
@@ -411,6 +449,14 @@ pub fn turn_started(t: &crate::transcript::Transcript) -> Option<f64> {
     t.rows.iter().rev().find(|r| matches!(r.kind, Kind::User { queued: false, .. })).and_then(|r| r.started)
 }
 
+/// When the person's last message left the queue and its turn started, on wheeld's clock, unix ms,
+/// as a task's times are. None for replayed history.
+pub fn asked_ms(t: &crate::transcript::Transcript) -> Option<u64> {
+    use crate::transcript::Kind;
+    let asked = t.rows.iter().rev().find(|r| matches!(r.kind, Kind::User { queued: false, .. }))?;
+    asked.began.map(|at| ((at - t.clock_offset) * 1000.).round().max(0.) as u64)
+}
+
 /// Seconds one sweep of the shimmer takes.
 pub const SHIMMER_PERIOD: f32 = 1.6;
 /// How far to white a letter at the band's middle goes.
@@ -478,6 +524,12 @@ mod tests {
     }
 
     #[test]
+    fn a_workflow_with_no_agent_yet_is_not_a_subagent() {
+        assert!(is_subagent(&agent()));
+        assert!(!is_subagent(&BackgroundTask { phases: vec!["Assess".into()], ..agent() }));
+    }
+
+    #[test]
     fn a_crowded_stage_keeps_every_stage_line_and_its_running_agents() {
         let mut t = agent();
         t.phases = ["Assess", "Fan-out", "Land"].map(String::from).to_vec();
@@ -504,6 +556,11 @@ mod tests {
         t.rows.push(user(1, false, 20.));
         t.rows.push(user(2, true, 30.));
         assert_eq!(turn_started(&t), Some(20.));
+        t.clock_offset = 5.;
+        assert_eq!(asked_ms(&t), None);
+        // The message was sent at 20 and waited until 28 for its turn.
+        t.rows[1].began = Some(28.);
+        assert_eq!(asked_ms(&t), Some(23_000));
     }
 
     #[test]

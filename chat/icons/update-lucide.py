@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rewrite lucide.txt and LICENSE-lucide from one lucide-static release on npm.
 
-    python3 -I clients/gpui/core/icons/update-lucide.py 1.91.0
+    python3 -I chat/icons/update-lucide.py 1.91.0
 
 lucide.txt holds one icon per line, `name<TAB>body`, sorted by name, where body is the markup inside
 the icon's <svg> element. Every Lucide icon shares one root (a 24-point view box, round caps and

@@ -5194,7 +5194,7 @@ pub struct AgentFooter {
     /// The running background tasks, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<BackgroundTask>,
-    /// The background tasks that have ended, newest first, at most [`FINISHED_TASKS`]; each
+    /// The background tasks that have ended, newest first, at most [`FINISHED_TASKS`] of each kind; each
     /// carries its `end`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub finished: Vec<BackgroundTask>,
@@ -5308,7 +5308,7 @@ pub struct BackgroundTask {
     pub end: Option<TaskEnd>,
 }
 
-/// How many ended background tasks an agent's footer keeps.
+/// How many ended background tasks of each kind an agent's footer keeps.
 pub const FINISHED_TASKS: usize = 20;
 
 /// How a background task ended, as the agent reported it.

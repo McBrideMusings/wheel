@@ -16,7 +16,7 @@ public struct ChatMarkdown: View {
 
     public var body: some View {
         ScrollView {
-            StructuredText(markdown: markdown)
+            StructuredText(markdown, look: look)
                 .font(look.body)
                 .chatMarkdownStyle(look, agent: "", settled: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -37,11 +37,12 @@ public struct ChatSampleView: View {
 
     public var body: some View {
         let rich = ChatRich.prepare(replyMarkdown(markdown: chatSample(), draft: ""))
-        StructuredText(markdown: rich.markdown, syntaxExtensions: rich.syntax)
+        StructuredText(rich.markdown, syntax: rich.syntax, look: look)
             .font(look.body)
             .foregroundStyle(look.textShade)
             .chatMarkdownStyle(look, agent: "", settled: true)
             .textual.imageAttachmentLoader(SamplePictureLoader(maxHeight: look.imageMaxHeight))
+            .textual.emojiAttachmentLoader(ReplyMarkLoader(side: (look.size * 0.85).rounded()))
             .frame(maxWidth: .infinity, alignment: .leading)
             .environment(\.chatAppearance, look)
             .environment(\.openURL, OpenURLAction { _ in .handled })

@@ -62,7 +62,7 @@ struct AgentPane: View {
             .overlay { TaskFullView(chat: chat) { model.readTaskOutput(chat, task: $0) } }
             StatusLine(waiting: !asking.isEmpty)
                 .padding(.horizontal, Racks.Space.chatSide)
-            TaskRows(tasks: chat.footer?.tasks ?? []) { tasksOpen = true }
+            TaskRows(running: chat.footer?.tasks ?? [], finished: chat.footer?.finished ?? [], askedMs: chat.transcript.askedMs) { tasksOpen = true }
                 .padding(.horizontal, Racks.Space.bottomSide)
             if let notice = chat.notice {
                 Notice(text: notice) { model.dismissNotice(chat) }

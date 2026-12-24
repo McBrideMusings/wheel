@@ -2727,7 +2727,13 @@ impl EndedTasks {
             self.finished.retain(|t| t.id != task.id);
             self.finished.push_front(task);
         }
-        self.finished.truncate(wheel_proto::FINISHED_TASKS);
+        // Each kind has its own room, so a run of commands never pushes out the subagents a client lists.
+        let (mut shells, mut agents) = (0, 0);
+        self.finished.retain(|t| {
+            let kept = if t.kind == wheel_proto::TaskKind::Agent { &mut agents } else { &mut shells };
+            *kept += 1;
+            *kept <= wheel_proto::FINISHED_TASKS
+        });
     }
 
     /// Take the end the agent reported for `id`. True when a finished task changed; a task still
@@ -2880,6 +2886,18 @@ mod tests {
         assert!(!super::build_command("ls -la"));
         assert!(!super::build_command("cargo fmt"));
         assert!(!super::build_command("echo make"));
+    }
+
+    #[test]
+    fn finished_commands_leave_the_finished_subagents_listed() {
+        use wheel_proto::{TaskKind, FINISHED_TASKS};
+        let task = |id: String, kind| BackgroundTask { id, kind, ..Default::default() };
+        let mut ended = EndedTasks::default();
+        ended.finish(vec![task("agent".into(), TaskKind::Agent)]);
+        ended.finish((0..FINISHED_TASKS + 5).map(|i| task(format!("shell {i}"), TaskKind::Shell)).collect());
+        assert_eq!(ended.finished.len(), FINISHED_TASKS + 1);
+        assert!(ended.finished.iter().any(|t| t.id == "agent"));
+        assert!(!ended.finished.iter().any(|t| t.id == "shell 0"));
     }
 
     #[test]

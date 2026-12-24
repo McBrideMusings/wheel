@@ -108,7 +108,7 @@ import Testing
 
     @Test func linkLookDefaultsToUnderlinedInTheLinkColour() {
         let links = ChatAppearance(settings: []).links
-        #expect(links.underline && links.color == .link)
+        #expect(links.underline && links.color == .text)
     }
 
     @Test func readsTheLinkUnderlineAndColour() {
@@ -119,7 +119,7 @@ import Testing
         let links = ChatAppearance(settings: list).links
         #expect(!links.underline && links.color == .text)
         let bad = [SettingInfo(key: "chat.links.color", value: "pink", origin: .machine, default: "link", help: "")]
-        #expect(ChatAppearance(settings: bad).links.color == .link)
+        #expect(ChatAppearance(settings: bad).links.color == .text)
     }
 
     private static let patternJSON = ##"[{"match":"wheel-[a-z0-9.]+","action":"run","command":"bd show $0"},{"match":"#(\\d+)","action":"open","url":"https://github.com/McBrideMusings/wheel/issues/$1"},{"match":"sha:(\\w+)","action":"copy","text":"$1"},{"match":"(","action":"copy"}]"##
