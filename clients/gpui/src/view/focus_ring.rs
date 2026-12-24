@@ -43,7 +43,7 @@ impl Client {
     pub(super) fn tick_ring(&mut self, layers: &[Layer], window: &mut Window, cx: &mut Context<Self>) {
         let focused = self.focus.current.as_deref();
         let drawn = layers.iter().flat_map(|l| &l.leaves).find(|p| Some(p.leaf.id.as_str()) == focused).map(|p| p.rect);
-        let drew = self.ring.frame.take().is_some();
+        self.ring.frame = None;
         if let Some((from, started, pane)) = &self.ring.run {
             let length = std::time::Duration::from_secs_f32(motion::RING * motion::slowdown(std::env::var("WHEEL_SLOW_ANIMATIONS").ok().as_deref()));
             let t = self.motion_hold.unwrap_or_else(|| started.elapsed().as_secs_f32() / length.as_secs_f32());
@@ -57,9 +57,7 @@ impl Client {
                 None => self.ring.run = None,
             }
         }
-        // One frame past the end, so what was cut for the ring (a chat card's page is placed before
-        // this runs) is put back.
-        if self.ring.run.is_some() || drew {
+        if self.ring.run.is_some() {
             self.next_frame(window, cx, |client| &mut client.ring.clock);
         }
         // Kept while the focused pane is not drawn (its space just left), so the ring starts there.
