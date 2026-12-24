@@ -2719,6 +2719,7 @@ async fn handle(
             req,
             pane,
             files,
+            reuse,
             dir,
             url,
             home,
@@ -2727,13 +2728,23 @@ async fn handle(
             focus,
             site,
         } => {
-            let opened = state
-                .pane_open(&pane, dir, site, home.or(url), artifact, scope, files)
-                .await;
+            let mut file = None;
+            let opened = match files {
+                Some(wheel_proto::FilesPath::File(path)) if reuse && url.is_none() && home.is_none() && artifact.is_none() && scope.is_none() => {
+                    state.pane_open_file_link(&pane, dir, site, &path).await.map(|(new, shown)| {
+                        file = shown;
+                        new
+                    })
+                }
+                files => state.pane_open(&pane, dir, site, home.or(url), artifact, scope, files).await,
+            };
             if let (true, Ok(new)) = (focus, &opened) {
                 state.show_pane(new);
             }
-            created(req, opened)
+            match created(req, opened) {
+                Some(ServerMsg::Created { req, id, placed_by, .. }) => Some(ServerMsg::Created { req, id, placed_by, file }),
+                other => other,
+            }
         }
         ClientMsg::PaneRun {
             req,
@@ -2801,9 +2812,10 @@ async fn handle(
                     state.show_pane(&id);
                 }
                 req.map(|req| ServerMsg::Created {
-                req,
-                id,
-                placed_by: strategy.map(|s| s.name().to_string()),
+                    req,
+                    id,
+                    placed_by: strategy.map(|s| s.name().to_string()),
+                    file: None,
                 })
             }
             Err(message) => Some(failed(req, message)),
@@ -4427,6 +4439,7 @@ fn created(req: Option<u64>, result: Result<String, String>) -> Option<ServerMsg
             req,
             id,
             placed_by: None,
+            file: None,
         }),
         Err(message) => Some(failed(req, message)),
     }

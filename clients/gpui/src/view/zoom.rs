@@ -67,7 +67,7 @@ impl Client {
     /// hidden behind the zoomed one (AppModel.split, closePane, setSite).
     pub(super) fn unzoom_for(&mut self, message: &ClientMsg) {
         let pane = match message {
-            ClientMsg::PaneSplit { pane, .. } | ClientMsg::PaneClose { pane, .. } | ClientMsg::PaneSetSite { pane, .. } => pane,
+            ClientMsg::PaneSplit { pane, .. } | ClientMsg::PaneOpen { pane, .. } | ClientMsg::PaneClose { pane, .. } | ClientMsg::PaneSetSite { pane, .. } => pane,
             _ => return,
         };
         if let Some(space) = self.space_holding(pane).map(|s| s.id.clone()) {

@@ -252,10 +252,11 @@ pub struct Native {
     parked: Cell<bool>,
     /// The panes are darkened: no slot takes a click or the keyboard.
     frozen: Cell<bool>,
+    covered: std::cell::RefCell<Vec<String>>,
 }
 impl Native {
     pub fn new() -> Rc<Self> {
-        Rc::new(Self { ns_view: Cell::new(0), host: std::cell::RefCell::new(None), parked: Cell::new(false), frozen: Cell::new(false) })
+        Rc::new(Self { ns_view: Cell::new(0), host: std::cell::RefCell::new(None), parked: Cell::new(false), frozen: Cell::new(false), covered: std::cell::RefCell::default() })
     }
     /// The window's pane host, given once its content view `ns_view` exists.
     pub fn set_host(&self, host: Rc<dyn Host>, ns_view: *mut c_void) {
@@ -441,13 +442,23 @@ impl Native {
     pub fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64) {
         if let Some(host) = self.host() {
             host.place(pane, rect, hidden || self.parked.get(), holes, alpha);
-            host.inert(pane, self.frozen.get());
+            // A plugin pane's embed slots are named `<pane>#…`.
+            let covered = self.covered.borrow().iter().any(|c| Some(c.as_str()) == pane.split('#').next());
+            host.inert(pane, self.frozen.get() || covered);
         }
     }
     pub fn corner_radius(&self, pane: &str, radius: f64) {
         if let Some(host) = self.host() {
             host.corner_radius(pane, radius);
         }
+    }
+    /// The slots `ids` lie under a card: they take no clicks from their next placement on.
+    pub fn cover(&self, ids: &[String]) {
+        *self.covered.borrow_mut() = ids.to_vec();
+    }
+    /// Slot `id` lies under the card too.
+    pub fn cover_also(&self, id: &str) {
+        self.covered.borrow_mut().push(id.to_owned());
     }
     /// Every slot placed from now on takes no click, and `focus` gives the keyboard to the GPUI view.
     pub fn freeze(&self, frozen: bool) {
@@ -597,6 +608,8 @@ pub enum BrowserEvent {
     /// `playing` or not: raised when it is ready, about 4 times a second while it plays, and when
     /// it starts, stops or jumps.
     Playback { pane: String, time: f64, duration: Option<f64>, playing: bool },
+    /// `pane`'s native view started or stopped making sound.
+    Audio { pane: String, playing: bool },
 }
 /// The answer to `render_pane` or `inspect_pane` `id`: a PNG or a movie, as bytes.
 #[derive(Debug)]
@@ -633,6 +646,8 @@ mod tests {
         assert!(matches!(ended, Frame::Event(BrowserEvent::StreamEnded { ref pane, ref why, .. }) if pane == "p4#n7" && why == "The stream ended"));
         let loaded = Frame::event(serde_json::from_str(r#"{"event":"loaded","pane":"p5"}"#).unwrap()).unwrap();
         assert!(matches!(loaded, Frame::Event(BrowserEvent::Loaded { ref pane }) if pane == "p5"));
+        let audio = Frame::event(serde_json::from_str(r#"{"event":"audio","pane":"p5#n2","playing":true}"#).unwrap()).unwrap();
+        assert!(matches!(audio, Frame::Event(BrowserEvent::Audio { ref pane, playing: true }) if pane == "p5#n2"));
         assert!(Frame::event(serde_json::json!({"answer": "refused", "id": 8, "message": "not shown"})).is_err(), "an answer is never JSON");
     }
 }

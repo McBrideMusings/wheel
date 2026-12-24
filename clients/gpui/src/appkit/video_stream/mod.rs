@@ -41,6 +41,7 @@ use std::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc,
     },
+    time::{Duration, Instant},
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo};
@@ -82,6 +83,8 @@ struct Shared {
 /// What a read thread tells the main thread about connection `link` of embed `embed`.
 enum Event {
     FirstFrame,
+    /// It started or stopped making sound.
+    Sound(bool),
     Ended(String),
 }
 
@@ -89,6 +92,9 @@ thread_local! {
     /// Every stream embed by id, for what the read threads say on the main queue.
     static EMBEDS: RefCell<HashMap<u64, Weak<StreamEmbed>>> = RefCell::default();
 }
+
+/// How long after its last sound a stream counts as quiet.
+const QUIET: Duration = Duration::from_secs(1);
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -279,10 +285,19 @@ fn read(s: &Arc<Shared>, path: &str, relay: Option<&Relay>, embed: u64, no: u64)
     }));
     let mut reader = frames::Reader::default();
     let mut buffer = vec![0u8; 1 << 16];
+    // A stream that sends nothing still wakes this thread, to say its sound stopped.
+    let _ = socket.set_read_timeout(Some(QUIET));
+    let (mut heard, mut sounding) = (None::<Instant>, false);
     loop {
+        let now = heard.is_some_and(|at| at.elapsed() < QUIET);
+        if now != sounding {
+            sounding = now;
+            on_main(embed, no, Event::Sound(now));
+        }
         let n = match socket.read(&mut buffer) {
             Ok(0) => return "The stream ended".into(),
             Ok(n) => n,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => continue,
             Err(e) => return format!("The stream ended: {}", words(&e)),
         };
         s.stats.bytes.fetch_add(n as u64, Ordering::Relaxed);
@@ -302,9 +317,13 @@ fn read(s: &Arc<Shared>, path: &str, relay: Option<&Relay>, embed: u64, no: u64)
                 }
                 Frame::Video { time, units } => decoder.decode(time, &units),
                 Frame::Audio { rate, channels, pcm } => {
-                    audio.set_gain(f32::from_bits(s.gain.load(Ordering::Relaxed)));
+                    let gain = f32::from_bits(s.gain.load(Ordering::Relaxed));
+                    audio.set_gain(gain);
                     if audio.play(f64::from(rate), usize::from(channels), &pcm) {
                         s.stats.audio.fetch_add(1, Ordering::Relaxed);
+                        if gain > 0. && pcm.iter().any(|b| *b != 0) {
+                            heard = Some(Instant::now());
+                        }
                     }
                 }
                 Frame::Unknown(_) => {}
@@ -577,6 +596,8 @@ pub struct StreamEmbed {
     note: RefCell<Option<String>>,
     input: Cell<bool>,
     gain: Cell<f32>,
+    /// Whether it makes sound, as last reported.
+    sounding: Cell<bool>,
     frames: UnboundedSender<HostFrame>,
 }
 
@@ -596,6 +617,7 @@ impl StreamEmbed {
             note: RefCell::default(),
             input: Cell::new(false),
             gain: Cell::new(1.),
+            sounding: Cell::new(false),
             frames,
         });
         *e.view.ivars().owner.borrow_mut() = Rc::downgrade(&e);
@@ -651,6 +673,13 @@ impl StreamEmbed {
         if let Some(link) = self.link.borrow_mut().take() {
             link.close();
         }
+        self.set_sounding(false);
+    }
+
+    fn set_sounding(&self, playing: bool) {
+        if self.sounding.replace(playing) != playing {
+            let _ = self.frames.unbounded_send(HostFrame::Event(BrowserEvent::Audio { pane: self.key.clone(), playing }));
+        }
     }
 
     fn heard(&self, no: u64, event: Event) {
@@ -662,7 +691,9 @@ impl StreamEmbed {
                 *self.error.borrow_mut() = None;
                 self.set_note(None);
             }
+            Event::Sound(playing) => self.set_sounding(playing),
             Event::Ended(why) => {
+                self.set_sounding(false);
                 let (path, shown) = self.link.borrow_mut().take().map(|l| (l.path, l.shared.showing.load(Ordering::SeqCst))).unwrap_or_default();
                 *self.socket.borrow_mut() = None;
                 *self.error.borrow_mut() = Some(why.clone());

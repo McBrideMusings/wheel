@@ -51,6 +51,10 @@ const SIZE: &str = "wheelSize";
 fn size_script() -> String {
     swift_raw_string(include_str!("../../../../apple/WheelUI/Sources/WheelUI/EmbedSize.swift"), "script = #\"\"\"\n")
 }
+/// Whether the page makes sound: 1 while it does, muted and paused media aside. WebKit's own
+/// property, observed on every page whose WebKit has it (`Pages::watch_sound`).
+const SOUND: &str = "_isPlayingAudio";
+
 /// The key paths of a browser's view that change its chrome.
 const OBSERVED: [&str; 6] = ["URL", "title", "loading", "estimatedProgress", "canGoBack", "canGoForward"];
 
@@ -147,6 +151,8 @@ pub struct Pages {
     errors: RefCell<Vec<String>>,
     /// The panes whose snapshot has not answered yet.
     waiting: RefCell<BTreeSet<String>>,
+    /// The pages that make sound now.
+    sounding: RefCell<BTreeSet<String>>,
     gpu: GpuWatch,
     /// What pictures a page: `record`, `composite` and the visibility hold; None on the phone.
     capture: Option<Capture>,
@@ -250,8 +256,11 @@ define_class!(
 
     impl PageDelegate {
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
-        fn observe(&self, _key: Option<&NSString>, _object: Option<&AnyObject>, _change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>, _context: *mut c_void) {
-            if let Some(p) = self.pages() {
+        fn observe(&self, key: Option<&NSString>, _object: Option<&AnyObject>, _change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>, _context: *mut c_void) {
+            let Some(p) = self.pages() else { return };
+            if key.is_some_and(|k| k.to_string() == SOUND) {
+                p.sound_changed(&self.ivars().pane);
+            } else {
                 p.observed(&self.ivars().pane);
             }
         }
@@ -328,10 +337,22 @@ fn json_text(value: Option<&AnyObject>) -> Option<String> {
     Some(text.strip_prefix('[')?.strip_suffix(']')?.to_owned())
 }
 
+/// Whether this WebKit says when a page makes sound.
+fn has_sound(view: &WKWebView) -> bool {
+    view.respondsToSelector(objc2::sel!(_isPlayingAudio))
+}
+
 /// What a page threw, as the page worded it.
 fn script_message(error: &NSError) -> String {
     let message = error.userInfo().objectForKey(&NSString::from_str("WKJavaScriptExceptionMessage"));
     message.and_then(|m| m.downcast::<NSString>().ok()).map_or_else(|| error.localizedDescription().to_string(), |m| m.to_string())
+}
+
+/// Silences `view`'s page for good, media it would start later included. A dropped view's page plays on
+/// until whatever still holds the view (a recording, a snapshot) lets go. WebKit's private `_close` would
+/// also never run the callback a capture that is starting waits on (`capture::hold`).
+pub(crate) fn silence(view: &WKWebView) {
+    unsafe { view.setAllMediaPlaybackSuspended_completionHandler(true, None) };
 }
 
 /// `script` evaluated in `view`; `done` gets the result or the page's error.
@@ -430,6 +451,7 @@ impl Pages {
             logs: RefCell::default(),
             errors: RefCell::default(),
             waiting: RefCell::default(),
+            sounding: RefCell::default(),
             gpu: GpuWatch::default(),
             capture,
             #[cfg(target_os = "macos")]
@@ -582,6 +604,7 @@ impl Pages {
                 }
             }
         }
+        self.watch_sound(&view, &delegate);
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
         let model = browser.then(|| Browser {
@@ -630,6 +653,7 @@ impl Pages {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         }
+        self.watch_sound(&view, &delegate);
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
         self.pages
@@ -685,6 +709,7 @@ impl Pages {
         if embedded {
             platform::make_transparent(&view);
         }
+        self.watch_sound(&view, &delegate);
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
         let url = artifact_page::page_url(id, path);
@@ -704,10 +729,16 @@ impl Pages {
         }
     }
 
-    /// Drop `pane`'s page: its observers, console handler, scheme handler's requests and view.
+    /// Drop `pane`'s page: its sound, observers, console handler, scheme handler's requests and view.
     pub fn close(&self, pane: &str) {
         let Some(page) = self.pages.borrow_mut().remove(pane) else { return };
         self.waiting.borrow_mut().remove(pane);
+        if has_sound(&page.view) {
+            // SAFETY: `watch_sound` added it to every page whose WebKit has the property.
+            unsafe { page.view.removeObserver_forKeyPath(&page.delegate, &NSString::from_str(SOUND)) };
+        }
+        self.set_sounding(pane, false);
+        silence(&page.view);
         unsafe {
             if page.browser.is_some() {
                 for key in OBSERVED {
@@ -729,6 +760,31 @@ impl Pages {
             }
         }
         page.view.removeFromSuperview();
+    }
+
+    /// Hear `view` start and stop making sound.
+    fn watch_sound(&self, view: &WKWebView, delegate: &PageDelegate) {
+        if has_sound(view) {
+            // SAFETY: `close` removes it before the view and its delegate go.
+            unsafe { view.addObserver_forKeyPath_options_context(delegate, &NSString::from_str(SOUND), NSKeyValueObservingOptions::New, std::ptr::null_mut()) };
+        } else {
+            self.log(format!("sound: this WebKit has no {SOUND}, so no page is marked as sounding"));
+        }
+    }
+
+    fn sound_changed(&self, pane: &str) {
+        let Some(view) = self.view(pane) else { return };
+        // SAFETY: a BOOL property the view was asked for when it was observed.
+        let playing: bool = unsafe { msg_send![&*view, _isPlayingAudio] };
+        self.set_sounding(pane, playing);
+    }
+
+    /// Say it once per change.
+    fn set_sounding(&self, pane: &str, playing: bool) {
+        let changed = if playing { self.sounding.borrow_mut().insert(pane.to_owned()) } else { self.sounding.borrow_mut().remove(pane) };
+        if changed {
+            self.emit(json!({"event": "audio", "pane": pane, "playing": playing}));
+        }
     }
 
     pub fn close_all(&self) {
@@ -1056,6 +1112,10 @@ impl Pages {
 
     fn failed(&self, pane: &str, error: &NSError, provisional: bool) {
         let (domain, code) = (error.domain().to_string(), error.code());
+        // WebKit reports a video or audio file opened as the page this way: its own player took the load over.
+        if domain == "WebKitErrorDomain" && code == 204 {
+            return self.finished(pane);
+        }
         // A load the person stopped, or replaced with another, is not a failure.
         let stopped = (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && code == 102);
         if !stopped && let Some(page) = self.pages.borrow_mut().get_mut(pane) {

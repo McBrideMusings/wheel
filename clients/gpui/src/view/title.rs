@@ -198,13 +198,13 @@ impl Client {
         };
         // With no session listed (an older wheeld), the pill names the space as the row did before sessions.
         let session = self.sessions.iter().find(|s| Some(&s.id) == self.session_id.as_ref()).map_or(name, |s| s.name.clone());
-        let tabs = self.session_spaces().iter().map(|s| header::Tab { id: s.id.clone(), name: s.name.clone(), marks: s.shown().filter(|l| l.kind != "empty").map(header::tile).collect(), shown: Some(&s.id) == self.space_id.as_ref() }).collect();
+        let tabs = self.session_spaces().iter().map(|s| header::Tab { id: s.id.clone(), name: s.name.clone(), marks: s.shown().filter(|l| l.kind != "empty").map(header::tile).collect(), sound: self.space_sounds(s), shown: Some(&s.id) == self.space_id.as_ref() }).collect();
         let buttons = self.view_buttons();
         let pinned = self.pinned_modes();
         let pins = pinned.iter().filter_map(|m| buttons.iter().find(|b| b.mode == *m).cloned()).collect();
         let active = buttons.iter().find(|b| b.mode == self.win.mode).cloned();
         let more = header::Badge::any(buttons.iter().filter(|b| b.mode != self.win.mode && !pinned.contains(&b.mode)).map(|b| &b.badge));
-        header::row(self.win.viewport.0, &header::Shown { session, host, host_icon, tabs, pins, active, more, sidebar: self.sidebar_shown(), waiting: wheel_gpui_core::agent_list::waiting(&crate::directory::agents()) })
+        header::row(self.win.viewport.0, &header::Shown { session, host, host_icon, sound: self.sound_elsewhere(), tabs, pins, active, more, sidebar: self.sidebar_shown(), waiting: wheel_gpui_core::agent_list::waiting(&crate::directory::agents()) })
     }
     /// The row's chips: every button, tab and the title, with the rectangle a check presses.
     pub fn header_chips(&self) -> Vec<header::Chip> {
@@ -529,6 +529,7 @@ impl Client {
                     };
                     el = el.justify_start().gap(px(8.)).px(px(8.)).rounded(px(8.)).cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
                         .children(self.symbol(&chip.icon, 16., racks::TEXT_SECONDARY))
+                        .children(self.speaker(chip.sound, 13.).map(|s| s.ml(px(-2.)).mr(px(-3.))))
                         .child(div().flex().flex_col().min_w(px(0.)).overflow_hidden().line_height(px((13. * self.interface_type.as_ref().map_or(16., |t| t.rem()) / 16.).min(r.h / 2.)))
                             .child(name)
                             .child(div().overflow_hidden().text_ellipsis().text_size(rems(10.5 / 16.)).text_color(rgb(racks::TEXT_SECONDARY)).child(chip.detail.clone())));
@@ -589,6 +590,7 @@ impl Client {
                         .when(!chip.active, |d| d.hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL))))
                         .when(shown > 0, |d| d.child(div().relative().flex_none().w(px(stack_w)).h(px(header::TILE)).children(tiles)))
                         .when(more > 0, |d| d.child(div().flex_none().text_size(rems(10. / 16.)).text_color(rgb(racks::TEXT_TERTIARY)).child(format!("+{more}"))))
+                        .children(self.speaker(chip.sound, 13.).map(|s| s.ml(px(-2.)).mr(px(-3.))))
                         .child(label)
                         .child(close);
                 }
@@ -1169,7 +1171,7 @@ impl Client {
             "buttons": self.title_buttons.iter().map(|(space, list)| (space.clone(), json!(list))).collect::<serde_json::Map<_, _>>(),
             "strips": self.strips.iter().map(|(space, text)| (space.clone(), json!(text))).collect::<serde_json::Map<_, _>>(),
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
-            "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "marks": c.marks.iter().map(|t| t.name()).collect::<Vec<_>>(), "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
+            "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "sound": c.sound, "icon": c.icon, "marks": c.marks.iter().map(|t| t.name()).collect::<Vec<_>>(), "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
             "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Agents => "agents", TitleMenu::Switcher => "switcher" },
                 "moving": self.agents_moving.get(), "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"note": r.note, "note_phase": r.note_phase.map(|p| format!("{p:?}")), "id": r.id, "title": r.title, "icon": r.icon, "detail": r.detail, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "card_mark": r.mark.map(|m| format!("{m:?}")), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
             "mode": self.win.mode,

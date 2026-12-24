@@ -1198,7 +1198,7 @@ impl Client {
             "processes_card": self.procs.open.as_ref().map(|space| json!({"space": space, "filter": self.procs.filter, "chosen": self.procs.chosen, "rows": self.procs.rows(space).iter().map(|p| json!({"pid": p.pid, "name": p.name, "pane": p.pane, "cpu": p.cpu})).collect::<Vec<_>>()})),
             "toasts": self.toasts().iter().map(|t| json!({"id": t.id, "level": t.level.name(), "text": t.text, "actions": t.actions.iter().map(|a| a.title).collect::<Vec<_>>(), "pane": t.pane, "closable": t.closable})).collect::<Vec<_>>(),
             "toast_frames": self.toast_frames.borrow().iter().map(|r| json!([r.x, r.y, r.w, r.h])).collect::<Vec<_>>(),
-            "palette": self.command_palette.as_ref().map(|p| json!({"open": true, "mode": p.mode.name(), "moving": p.moving_pane().map(|(pane, _)| pane), "query": p.query, "rows": p.visible_rows().iter().map(|r| r.id()).collect::<Vec<_>>(), "selected": p.selected, "folder_to_open": p.folder_to_open(), "choose_in_finder": p.is_browsing() && p.finder})).unwrap_or(json!({"open": false})),
+            "palette": self.command_palette.as_ref().map(|p| json!({"open": true, "mode": p.mode.name(), "moving": p.moving_pane().map(|(pane, _)| pane), "query": p.query, "rows": p.visible_rows().iter().map(|r| r.id()).collect::<Vec<_>>(), "selected": p.selected, "folder_to_open": p.folder_to_open(), "choose_in_finder": p.is_browsing() && p.finder, "card": self.picker_card.as_ref().map(|(pane, _, r)| json!({"pane": pane, "rect": [r.x, r.y, r.w, r.h]}))})).unwrap_or(json!({"open": false})),
             "settings": self.settings_json(),
             "confirmation": self.confirmation.as_ref().map(|c| json!({"title": c.title, "message": c.message, "button": c.button, "rows": c.rows.iter().map(|(pane, line)| json!({"pane": pane, "line": line})).collect::<Vec<_>>(), "save": c.save, "anchor": c.anchor.map(|(x, y)| json!([x, y]))})),
             "shortcuts": {"open": self.shortcuts_open, "groups": if self.shortcuts_open { self.shortcut_sheet().iter().map(|(name, rows)| json!({"name": name,
@@ -1215,6 +1215,7 @@ impl Client {
             "bridge": {"visible": native["visible"], "key_window": native["key_window"], "app_active": native["app_active"], "root_focused": native["root_focused"], "errors": native["errors"]},
         });
         out["window_server"] = json!(self.server());
+        out["sound"] = self.sound_json();
         out["restart"] = json!({"phase": format!("{:?}", self.restart.phase()), "paused": self.paused(), "step": self.restart.step().map(|s| format!("{s:?}")), "steps": self.restart.steps().map(|(words, mark)| format!("{words}: {mark:?}"))});
         out["main_menu"] = crate::appkit::main_menu();
         out["toast_motion"] = self.toast_motion_json();

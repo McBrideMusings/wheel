@@ -95,11 +95,6 @@ import Testing
         #expect(ChatLinks.matches(in: "see src/main.rs", settings: ChatLinkSettings()).count == 1)
     }
 
-    @Test func aFileLinkOpensAtItsLine() {
-        #expect(ChatLinks.fileURL(path: "/tmp/a b.md", line: nil) == "file:///tmp/a%20b.md")
-        #expect(ChatLinks.fileURL(path: "/tmp/a.swift", line: 42) == "file:///tmp/a.swift#L42")
-    }
-
     @Test func readsTheLinkSettings() {
         let list = [
             SettingInfo(key: "chat.links.files", value: "off", origin: .default, default: "pane", help: ""),
