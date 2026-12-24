@@ -19,10 +19,9 @@ final class ChartMarksUITests: XCTestCase {
         sync("ready")
         for name in names {
             let drawn = name != "undrawn"
-            let wanted = drawn
-                ? NSPredicate(format: "label == %@", "chart \(name)")
-                : NSPredicate(format: "label CONTAINS %@", "mark \"geoshape\" is not drawn")
-            let chart = app.descendants(matching: .any).matching(wanted).firstMatch
+            let format = drawn ? "label == %@" : "label CONTAINS %@"
+            let wanted = drawn ? "chart \(name)" : "mark \"geoshape\" is not drawn"
+            let chart = app.descendants(matching: .any).matching(NSPredicate(format: format, wanted)).firstMatch
             if !chart.waitForExistence(timeout: 60) { dump(app) }
             XCTAssertTrue(chart.exists, "\(name) is on screen")
             if name == "stacked" {
