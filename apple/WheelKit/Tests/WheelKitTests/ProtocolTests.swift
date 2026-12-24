@@ -578,6 +578,9 @@ struct ProtocolTests {
         #expect(footer.tasks[1].quiet(at: Date(timeIntervalSince1970: 99_999)) == nil)
         let decoded = try JSONDecoder().decode([RunningTask].self, from: Data(#"[{"id":"t","percent":42},{"id":"u"}]"#.utf8))
         #expect(decoded.map(\.percent) == [42, nil])
+        // A workflow is known by its phases before its first agent, and is never listed as a subagent.
+        let agents = try JSONDecoder().decode([RunningTask].self, from: Data(#"[{"id":"a","kind":"agent"},{"id":"b","kind":"agent","phases":["Assess"]},{"id":"c","kind":"agent","steps":[]}]"#.utf8))
+        #expect(agents.map(\.isSubagent) == [true, false, false])
         #expect(RunningTask.clock(2412) == "40:12" && RunningTask.clock(3725) == "1:02:05")
         #expect(AgentFooter(directory: "/p").backgroundText == nil)
         guard case let .agentFooter(_, bare) = try ServerMsg.decode(#"{"ev":"agent_footer","agent":"w3","footer":{"directory":"/p"}}"#) else { Issue.record("wrong case"); return }

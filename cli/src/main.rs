@@ -1518,15 +1518,24 @@ enum PaneCommand {
         composite: bool,
     },
     /// Draw a pane in wheeld itself, with no client, write the PNG to a file and print the path
-    /// written, its size in device pixels and the renderer that drew it.
+    /// written, its size in device pixels and what drew it.
     ///
-    /// The picture never depends on which client is attached: wheeld draws the pane with the same
-    /// drawing crates the apps use, offscreen on its machine's GPU or a software renderer.
+    /// Use this to look at any web, browser or plugin pane at any size: nothing needs to be
+    /// attached and nothing on screen moves. wheeld opens the pane's page in the Chromium on its
+    /// own machine (found on PATH, in Applications or in Playwright's cache, or named by
+    /// WHEELD_BROWSER), with no window, WebGL and WebGPU drawn in software, dark colour scheme and
+    /// a fresh profile with no logins. It waits for the picture to stop changing; `--wait` leaves a
+    /// slow app longer. A browser pane is drawn at its home (`pane home`), not the page a client
+    /// has moved to. The picture is Chromium's, so fonts and small details differ from the Mac
+    /// app's WebKit; `pane shot` is what the person sees. A plugin pane a script draws is drawn by
+    /// wheeld's own copy of the apps' drawing code.
+    ///
     /// `--profile` picks the device: `phone` (390x844 at 3x, the status bar and home indicator
     /// left clear), `tablet` (768x1024 at 2x), `desktop` (1440x900 at 2x, the default) or `custom`
-    /// (needs `--size`); `--size` and `--scale` replace the profile's. Fails with "not renderable
-    /// headlessly: <why>" for a pane kind wheeld cannot draw, and "no renderer: <why>" on a
-    /// machine with none.
+    /// (needs `--size`); `--size` and `--scale` replace the profile's. Page errors are printed on
+    /// stderr as `note:` lines. Fails with "not renderable headlessly: <why>" for a terminal,
+    /// agent, files, settings or empty pane (a mirror is drawn as its source), and "no renderer: <why>" on a machine with no
+    /// Chromium.
     Render {
         pane: String,
         /// The PNG file to write; a relative path is taken from this shell's directory.
@@ -1539,6 +1548,9 @@ enum PaneCommand {
         scale: Option<f32>,
         #[arg(long, value_parser = ["phone", "tablet", "desktop", "custom"])]
         profile: Option<String>,
+        /// Seconds (0 to 60) a web page runs after it loads before its picture is taken.
+        #[arg(long)]
+        wait: Option<f32>,
     },
     /// Record a browser pane to an MP4 movie and print the absolute path, frames written and
     /// duration.
@@ -8028,7 +8040,7 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                 other => Err(Fail::Other(format!("unexpected reply {other:?}"))),
             }
         }
-        PaneCommand::Render { pane, out, size, scale, profile } => {
+        PaneCommand::Render { pane, out, size, scale, profile, wait } => {
             let out = std::path::absolute(&out).map_err(other)?;
             let req = conn.req();
             let msg = ClientMsg::PaneRender {
@@ -8038,9 +8050,11 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                 height: size.map(|(_, h)| h),
                 scale,
                 profile,
+                wait,
             };
-            // wheeld gives a render 30 s before it gives up on it.
-            let ServerMsg::PaneRendered { path, width, height, renderer, ms, .. } = conn.call_within(msg, req, Duration::from_secs(45)).await? else {
+            // wheeld gives a web page 60 s beyond the wait asked for, and runs two at once.
+            let allowed = Duration::from_secs(150) + Duration::from_secs_f32(wait.filter(|w| (0. ..=60.).contains(w)).unwrap_or(0.));
+            let ServerMsg::PaneRendered { path, width, height, renderer, ms, notes, .. } = conn.call_within(msg, req, allowed).await? else {
                 return Err(Fail::Other("unexpected reply to pane_render".into()));
             };
             // The bytes come over HTTP, so a render on another machine's wheeld lands here too.
@@ -8050,6 +8064,9 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             }
             std::fs::write(&out, &reply.body).map_err(other)?;
             println!("{} {width}x{height} {renderer} {ms}ms", out.display());
+            for note in notes {
+                eprintln!("note: {note}");
+            }
             Ok(())
         }
         PaneCommand::Record {

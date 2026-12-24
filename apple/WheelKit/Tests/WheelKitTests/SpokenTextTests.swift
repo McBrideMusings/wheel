@@ -41,4 +41,8 @@ struct SpokenTextTests {
         transcript.apply(.turnEnd(turn: 2, stopReason: "end_turn"))
         #expect(transcript.lastReply == "second \n\nanswer")
     }
+
+    @Test func aCardIsReadAsItsWords() {
+        #expect(SpokenText.from("<card>\n**Find it** <badge>Low effort</badge>\n</card>") == "Find it Low effort.")
+    }
 }

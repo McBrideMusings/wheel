@@ -11,11 +11,12 @@ static QUOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^[ \t]*>[ \t]?
 static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://\S+").unwrap());
 static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[`*~]+").unwrap());
 
-/// `markdown` as speech: fenced code blocks dropped, inline code and emphasis marks removed, links
+/// `markdown` as speech: layout tags and fenced code blocks dropped, inline code and emphasis marks removed, links
 /// reduced to their text, headings and list marks removed, lines joined into sentences.
 pub fn from(markdown: &str) -> String {
     let mut fenced = false;
-    let kept: Vec<&str> = markdown
+    let words = wheel_chat::tags::without_tags(markdown.to_owned());
+    let kept: Vec<&str> = words
         .split('\n')
         .filter(|line| {
             let trimmed = line.trim();
@@ -79,6 +80,11 @@ mod tests {
     #[test]
     fn names_keep_their_underscores_and_links_are_not_read_out() {
         assert_eq!(from("Call read_aloud on _this_ and see https://x.test/a_b now"), "Call read_aloud on this and see a link now.");
+    }
+
+    #[test]
+    fn a_card_is_read_as_its_words() {
+        assert_eq!(from("<card>\n<row justify=\"between\"><icon name=\"search\"/> **Find it** <badge color=\"green\">Low effort</badge></row>\n<divider/>\nThen fix it.\n</card>"), "Find it Low effort. Then fix it.");
     }
 
     #[test]

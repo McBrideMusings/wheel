@@ -25,6 +25,7 @@ mod files;
 mod fs_pane;
 mod guidance;
 mod headless;
+mod headless_web;
 mod homes;
 pub mod host;
 pub mod identity;

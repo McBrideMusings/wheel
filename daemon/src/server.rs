@@ -322,6 +322,10 @@ pub struct AppState {
     pub(crate) renderers: crate::render::Renderers,
     /// wheeld's own drawing of panes, with no client (ADR-0076).
     pub(crate) headless: crate::headless::Headless,
+    /// The token each render of a web page holds, with the one pane it opens.
+    pub(crate) render_tokens: Mutex<HashMap<String, String>>,
+    /// The local listener's address, for wheeld's own browser to open pages on.
+    pub(crate) local_address: std::sync::OnceLock<SocketAddr>,
     pub(crate) pane_reads: crate::pane_data::PaneReads,
     /// The size each connection last asked of each terminal, oldest first. A terminal has one
     /// size: the newest request's. When that connection detaches or disconnects, the terminal
@@ -566,6 +570,8 @@ impl AppState {
             me: me.clone(),
             renderers: Default::default(),
             headless: Default::default(),
+            local_address: Default::default(),
+            render_tokens: Default::default(),
             pane_reads: Default::default(),
             term_sizes: Mutex::new(HashMap::new()),
             control: Mutex::new(None),
@@ -1439,6 +1445,13 @@ const ARTIFACT_SWEEP: Duration = Duration::from_secs(30);
 
 /// Serve clients on `listener` until the process ends.
 pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> anyhow::Result<()> {
+    let mut address = listener.local_addr()?;
+    if address.ip().is_unspecified() {
+        address.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+    }
+    let _ = state.local_address.set(address);
+    // A browser profile left by a wheeld that ended during a render.
+    let _ = std::fs::remove_dir_all(state.instance_dir.join(crate::headless_web::PROFILES_DIR));
     crate::status::follow(state.clone());
     state.follow_agent_titles();
     crate::push::follow(state.clone());
@@ -3360,12 +3373,12 @@ async fn handle(
             });
             None
         }
-        ClientMsg::PaneRender { req, pane, width, height, scale, profile } => {
+        ClientMsg::PaneRender { req, pane, width, height, scale, profile, wait } => {
             // On a task of its own: a render waits on the render thread for up to its timeout.
             let state = state.clone();
             let out = out.clone();
             tokio::spawn(async move {
-                let reply = match state.pane_render(&pane, profile.as_deref(), width, height, scale).await {
+                let reply = match state.pane_render(&pane, profile.as_deref(), width, height, scale, wait).await {
                     Ok(rendered) => req.map(|req| rendered.reply(req, pane)),
                     Err(message) => {
                         tracing::warn!(%peer, %pane, %message, "pane render failed");

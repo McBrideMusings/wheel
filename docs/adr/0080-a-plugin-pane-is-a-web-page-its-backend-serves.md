@@ -1,5 +1,7 @@
 # ADR-0080: A plugin pane is a web page its backend serves
 
+Superseded by ADR-0081 where it says `wheeld` draws no plugin page: it pictures one with the machine's Chromium.
+
 A plugin is a folder with a manifest, pages and an optional backend. A pane names a page. A plugin with a backend serves its own pages and data over HTTP on a local port `wheeld` assigns; `wheeld` starts and supervises the backend and proxies that port to the pane behind the client token, so the page loads on the Mac, on the iPhone and from a remote machine with no other open port. A page and its backend talk with plain web requests: Wheel defines no protocol between them and no components.
 
 The backend still speaks Wheel's JSON-RPC to `wheeld` (ADR-0041) for the actions an agent may call (ADR-0045) and for what the plugin needs approved.
