@@ -246,6 +246,8 @@ pub struct AppState {
     /// The folders watched for plugin script saves, and the script each plugin pane last sent.
     pub(crate) plugin_watch: Mutex<Option<crate::plugins::Watch>>,
     pub(crate) plugin_seen: Mutex<crate::plugins::Seen>,
+    /// The backend that last answered each plugin pane's page, by pane id.
+    pub(crate) page_backends: Mutex<HashMap<String, crate::plugin_pages::Answered>>,
     /// The views each space's clients were last told (`views_changed`), and the script each view
     /// last sent, by view address.
     pub(crate) views_told: Mutex<HashMap<String, Vec<wheel_proto::ViewInfo>>>,
@@ -301,6 +303,8 @@ pub struct AppState {
     pub(crate) builtin_feeds: Mutex<HashMap<String, crate::builtin_feed::Feed>>,
     /// Each space's title-row buttons: the `state` output seen and the list clients were told (ADR-0037).
     pub(crate) title_buttons: Mutex<crate::title_buttons::Buttons>,
+    /// Which page files each pane's page fetched (`page_files.rs`).
+    pub(crate) page_links: Mutex<crate::page_files::PageLinks>,
     /// What each space's `[strip] command` last printed, by space id (`strip.rs`).
     pub(crate) strips: Mutex<HashMap<String, wheel_proto::StripText>>,
     /// Whether a forced usage read is running, which `wheel.usage` carries as `reading`.
@@ -524,6 +528,7 @@ impl AppState {
             settings_seen: Mutex::new(Default::default()),
             plugin_watch: Mutex::new(None),
             plugin_seen: Mutex::new(Default::default()),
+            page_backends: Mutex::new(Default::default()),
             views_told: Mutex::new(HashMap::new()),
             view_seen: Mutex::new(HashMap::new()),
             grants_changed: broadcast::channel(16).0,
@@ -573,6 +578,7 @@ impl AppState {
             reports: Mutex::new(Default::default()),
             context_reports: Mutex::new(Default::default()),
             console: Mutex::new(Default::default()),
+            page_links: Mutex::new(Default::default()),
             conversation_reports: Mutex::new(Default::default()),
         })
     }
@@ -1160,15 +1166,7 @@ impl AppState {
     ) -> Result<Caller, StatusCode> {
         let admitted = match (listener, token) {
             (_, None) => None,
-            (Listener::Local, Some(t)) => {
-                // Compare every byte, so the time taken says nothing about how much of a guess matched.
-                let matches = t.len() == self.token.len()
-                    && t.bytes()
-                        .zip(self.token.bytes())
-                        .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-                        == 0;
-                matches.then_some(Caller::Local)
-            }
+            (Listener::Local, Some(t)) => self.is_local_token(t).then_some(Caller::Local),
             (Listener::Remote, Some(t)) => self.devices.authenticate(t, None).map(Caller::Device),
             (Listener::Tailnet(connection), Some(t)) => self
                 .tailnet
@@ -1180,6 +1178,21 @@ impl AppState {
             tracing::warn!(via, ?listener, "refused: missing or wrong token");
             StatusCode::UNAUTHORIZED
         })
+    }
+
+    fn is_local_token(&self, token: &str) -> bool {
+        // Compare every byte, so the time taken says nothing about how much of a guess matched.
+        token.len() == self.token.len()
+            && token
+                .bytes()
+                .zip(self.token.bytes())
+                .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+                == 0
+    }
+
+    /// Whether `token` is a client token of this wheeld's, whichever listener takes it.
+    pub(crate) fn is_client_token(&self, token: &str) -> bool {
+        self.is_local_token(token) || self.devices.issued(token)
     }
 
     /// Tell every client the paired devices changed.
@@ -1431,6 +1444,7 @@ pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> anyhow::Resul
     state.sync_settings_watch();
     state.sync_plugin_watch();
     state.builtins_catch_up();
+    state.sync_page_files();
     let shipper = state.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(crate::logship::SHIP_EVERY);
@@ -2705,6 +2719,7 @@ async fn handle(
             req,
             pane,
             files,
+            reuse,
             dir,
             url,
             home,
@@ -2713,13 +2728,23 @@ async fn handle(
             focus,
             site,
         } => {
-            let opened = state
-                .pane_open(&pane, dir, site, home.or(url), artifact, scope, files)
-                .await;
+            let mut file = None;
+            let opened = match files {
+                Some(wheel_proto::FilesPath::File(path)) if reuse && url.is_none() && home.is_none() && artifact.is_none() && scope.is_none() => {
+                    state.pane_open_file_link(&pane, dir, site, &path).await.map(|(new, shown)| {
+                        file = shown;
+                        new
+                    })
+                }
+                files => state.pane_open(&pane, dir, site, home.or(url), artifact, scope, files).await,
+            };
             if let (true, Ok(new)) = (focus, &opened) {
                 state.show_pane(new);
             }
-            created(req, opened)
+            match created(req, opened) {
+                Some(ServerMsg::Created { req, id, placed_by, .. }) => Some(ServerMsg::Created { req, id, placed_by, file }),
+                other => other,
+            }
         }
         ClientMsg::PaneRun {
             req,
@@ -2787,9 +2812,10 @@ async fn handle(
                     state.show_pane(&id);
                 }
                 req.map(|req| ServerMsg::Created {
-                req,
-                id,
-                placed_by: strategy.map(|s| s.name().to_string()),
+                    req,
+                    id,
+                    placed_by: strategy.map(|s| s.name().to_string()),
+                    file: None,
                 })
             }
             Err(message) => Some(failed(req, message)),
@@ -3478,6 +3504,13 @@ async fn handle(
             });
             None
         }
+        ClientMsg::PageFiles { req, update } => match state.page_files(update) {
+            Ok(files) => req.map(|req| ServerMsg::PageFiles { req, files }),
+            Err(message) => {
+                tracing::warn!(update, %message, "page files request refused");
+                Some(failed(req, message))
+            }
+        },
         ClientMsg::BuiltinLs { req } => builtins_reply(req, state.builtin_ls(), "builtin ls"),
         ClientMsg::BuiltinInstall { req, name } => {
             builtins_reply(req, state.builtin_install(&name), "builtin install")
@@ -4406,6 +4439,7 @@ fn created(req: Option<u64>, result: Result<String, String>) -> Option<ServerMsg
             req,
             id,
             placed_by: None,
+            file: None,
         }),
         Err(message) => Some(failed(req, message)),
     }

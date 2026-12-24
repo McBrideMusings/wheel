@@ -2,7 +2,7 @@
 // zooms, a drag pans, Esc closes, the arrow keys step between the page's images.
 // A page asks for it: <script src=".wheel/lightbox.js"></script>. Once loaded it opens every <img>
 // that is shown and at least 48px wide and tall, except one marked data-no-lightbox, one inside a
-// link, a button or an element with an onclick or role="button" of its own. A <button data-lightbox>
+// link, a button, a .w-zoom box or an element with an onclick or role="button" of its own. A <button data-lightbox>
 // holding one image opens it too. The caption is the data-cap of the image's nearest ancestor that
 // has one, else the image's alt. window.wheelLightbox lets a page that redraws its images keep it open.
 (() => {
@@ -40,7 +40,7 @@
   const vh = () => window.innerHeight;
   const eligible = (img) => {
     if (!(img.currentSrc || img.src) || img.hasAttribute("data-no-lightbox")) return false;
-    if (img.closest('#wheel-lightbox, a[href], button:not([data-lightbox]), [role="button"], [onclick]')) return false;
+    if (img.closest('#wheel-lightbox, .w-zoom, a[href], button:not([data-lightbox]), [role="button"], [onclick]')) return false;
     if (img.getClientRects().length === 0) return false; // not shown
     return !(img.naturalWidth && (img.naturalWidth < 48 || img.naturalHeight < 48));
   };

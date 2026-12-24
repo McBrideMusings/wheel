@@ -21,6 +21,10 @@ The viewer picks by file:
 - Every other file shows in Quick Look (`QLPreviewView` on the Mac, `QLPreviewController` on iOS).
 - A file Quick Look cannot show gets a card with its name, size, type and date, and Open and Download.
 
+## A file link in a chat
+
+A click on a link to a file in an agent's chat opens that file in a Files pane beside the chat's pane, on the chat's wheeld, with the cursor on the line the link names. The client sends `pane_open` with the file and `reuse`, and wheeld chooses the pane: a one-file Files pane already right of the chat takes the new file, unless a client reports unsaved edits in it (`panes_dirty`). A folder or a path with no file behind it opens in a browser pane. A click with `links.modifier` held, or with `links.open` set to the system's app, opens the file in another app as below.
+
 ## The editors
 
 The Mac editor is gpui-component's code editor (`InputState::code_editor`), built from the gpui-component mirror's `wheel` branch (ADR-0074) with its `tree-sitter-languages` feature on. The iOS editor is Runestone. Both are tree-sitter editors under permissive licences. Zed's `editor` crate is GPL-3.0 and Wheel is MIT, so Wheel does not link it. Both editors colour code from the shared `code.*` theme keys, so a code block in a chat and the same code in the editor use the same colours.
@@ -40,7 +44,7 @@ The editor holds the text in memory. A save sends the whole text back. When the 
 
 ## Opening a file in another app
 
-Open and Show in Finder go through one client function, which the chat's file links use too:
+Open and Show in Finder go through one client function, which a chat file link's Command-click, card and menu use too:
 
 - A file on this Mac's wheeld opens at its own path.
 - A file on another machine's wheeld is downloaded to `~/Library/Caches/Wheel/remote/<server>/<path>` and that copy opens. Each save to that copy goes back to the host through `PUT /file`. When the host refuses a save because the file changed there, a notice offers Keep Mine, which saves the copy over the host's file, or Take Theirs, which replaces the copy with the host's file. If the host has deleted the file, both buttons say it is gone and the copy keeps its edits.

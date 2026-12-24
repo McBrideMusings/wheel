@@ -541,8 +541,8 @@ impl Rendered {
 fn unrenderable(kind: &wheel_proto::PaneKind) -> Option<&'static str> {
     use wheel_proto::PaneKind;
     match kind {
-        PaneKind::Plugin { .. } => None,
-        PaneKind::Web { .. } | PaneKind::Browser { .. } => Some("a web page is drawn by each client's own web view, which wheeld does not have"),
+        PaneKind::Plugin { page: None, .. } => None,
+        PaneKind::Plugin { .. } | PaneKind::Web { .. } | PaneKind::Browser { .. } => Some("a web page is drawn by each client's own web view, which wheeld does not have"),
         PaneKind::Terminal { .. } => Some("the terminal's drawing is not yet in a crate wheeld shares with the clients"),
         PaneKind::Agent { .. } => Some("the agent chat's drawing is not yet in a crate wheeld shares with the clients"),
         PaneKind::Files { .. } => Some("the Files pane's drawing is not yet in a crate wheeld shares with the clients"),
