@@ -1552,6 +1552,13 @@ enum PaneCommand {
         #[arg(long)]
         wait: Option<f32>,
     },
+    /// Print the address of a pane's live feed and the file holding its token.
+    ///
+    /// `GET <address>/feed` streams JPEG pictures of the pane for as long as it is read, each
+    /// labelled with the time, the pointer and the held keys; `POST <address>/input` sends it
+    /// clicks and keys. Both take the token as `Authorization: Bearer`. The Mac app that shows
+    /// the pane sends the pictures, only while someone reads them. This machine's wheeld only.
+    Feed { pane: String },
     /// Record a browser pane to an MP4 movie and print the absolute path, frames written and
     /// duration.
     ///
@@ -2569,6 +2576,26 @@ fn refusal(reply: &serde_json::Value) -> Option<Fail> {
 /// Whether `command` needs a wheeld at this build's compatibility level. `status` is how a person
 /// finds out what the server is, the reports are hooks that decode only an acknowledgement, and
 /// `restart` is how a wheeld at another level gets to this one.
+/// `wheel pane feed`: the pane's feed address on this machine's wheeld and its token file.
+async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBuf>, pane: &str) -> Result<(), Fail> {
+    if server.is_some_and(|s| !servers::is_local(s)) {
+        return Err(Fail::Other("run `wheel pane feed` on the pane's own machine".into()));
+    }
+    let token_file = match token_file {
+        Some(path) => path,
+        None => wheel_proto::support_dir(wheel_proto::DEFAULT_INSTANCE)
+            .map(|dir| dir.join("token"))
+            .map_err(|_| Fail::Connect("HOME is not set; pass --token-file".into()))?,
+    };
+    let mut conn = Conn::open(url, Some(token_file.clone())).await?;
+    let req = conn.req();
+    conn.call(ClientMsg::PaneInfo { req: Some(req), pane: pane.to_string() }, req).await?;
+    let base = url.replacen("ws://", "http://", 1);
+    let base = base.strip_suffix("/ws").unwrap_or(&base);
+    println!("{base}/feed/{pane}\n{}", token_file.display());
+    Ok(())
+}
+
 fn checks_level(command: &Command) -> bool {
     !matches!(
         command,
@@ -7862,7 +7889,7 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             })
             .await
         }
-        PaneCommand::Statusline { .. } => unreachable!("handled before connecting"),
+        PaneCommand::Statusline { .. } | PaneCommand::Feed { .. } => unreachable!("handled before connecting"),
         PaneCommand::WaitReload { pane, timeout } => wait_reload(conn, pane, timeout).await,
         PaneCommand::Console {
             pane,
@@ -8251,6 +8278,15 @@ async fn run() -> ExitCode {
     }
     if let Command::Pane(PaneCommand::Statusline { pane }) = command {
         return statusline(&cli.url, cli.token_file, pane).await;
+    }
+    if let Command::Pane(PaneCommand::Feed { pane }) = &command {
+        return match feed_address(&cli.url, cli.server.as_deref(), cli.token_file, pane).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(fail) => {
+                eprintln!("wheel: {fail}");
+                ExitCode::from(fail.code())
+            }
+        };
     }
     let result = async {
         let mut conn = match cli.server.as_deref() {
