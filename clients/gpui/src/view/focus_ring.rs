@@ -1,6 +1,6 @@
 //! Where focus went, drawn (DESIGN.md Pane frame): when focus moves without a press in the pane
 //! taking it (a link, a key, a request), a ring travels from the pane it left to the one it is on.
-//! A press in a pane calls `focus_pane`; every other way of moving focus calls `jump_to`.
+//! A press in a pane and a space switch call `focus_pane`; a move aimed at one pane calls `jump_to`.
 use super::*;
 use crate::motion;
 use std::time::Instant;
