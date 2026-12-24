@@ -2239,6 +2239,16 @@ mod tests {
     }
 
     #[test]
+    fn a_workflow_lists_every_declared_phase_before_it_has_an_agent() {
+        let mut bg = super::Background::default();
+        let script = "export const meta = {name: 'w', phases: [{title: 'Assess'}, {title: 'Land'}]}";
+        bg.call(&json!({"type": "tool_use", "id": "c1", "name": "Workflow", "input": {"script": script}}));
+        bg.set(&json!({"tasks": [{"task_id": "w1", "task_type": "local_workflow", "description": "w"}]}), 1);
+        bg.update(&json!({"subtype": "task_progress", "task_id": "w1", "tool_use_id": "c1", "workflow_progress": [{"type": "workflow_phase", "index": 1, "title": "Extra"}]}), 1);
+        assert_eq!(bg.list()[0].phases, ["Assess", "Land", "Extra"]);
+    }
+
+    #[test]
     fn a_workflow_call_is_titled_with_the_workflow_it_runs() {
         let title = |input: serde_json::Value| super::tool_title("Workflow", &input).0;
         let script = "export const meta = {\n  // name: 'comment'\n  description: 'says name: \\'quoted\\'',\n  phases: [{ name: 'nested' }],\n  name: 'wrap-up',\n}\nreturn 1";
@@ -2706,13 +2716,16 @@ struct BackgroundCall {
     command: Option<String>,
     output_path: Option<String>,
     shell: bool,
+    /// The phases a `Workflow` call's script declares.
+    phases: Vec<String>,
     /// The call's result has arrived, so a missing output file is known to be missing.
     answered: bool,
 }
 
 /// The background tasks Claude Code has running, built from `background_tasks_changed` (the set),
 /// `task_started` (the call that started a task), `task_progress` (a subagent's progress), and the
-/// `run_in_background` tool call with its result (the command, and the file it writes to).
+/// `run_in_background` tool call with its result (the command, and the file it writes to) or the
+/// `Workflow` call (the phases its script declares).
 #[derive(Default)]
 struct Background {
     tasks: Vec<wheel_proto::BackgroundTask>,
@@ -2729,7 +2742,8 @@ impl Background {
 
     /// Note a tool call that runs in the background; true when a running task gained from it.
     fn call(&mut self, block: &Value) -> bool {
-        if block["type"] != "tool_use" || block["input"]["run_in_background"] != true {
+        // A workflow runs in the background without saying so.
+        if block["type"] != "tool_use" || (block["input"]["run_in_background"] != true && block["name"] != "Workflow") {
             return false;
         }
         let Some(id) = block["id"].as_str() else { return false };
@@ -2739,6 +2753,10 @@ impl Background {
         let call = self.calls.entry(id.to_string()).or_default();
         call.command = command;
         call.shell = shell;
+        if block["name"] == "Workflow" {
+            let meta = workflow_meta(input).unwrap_or_default();
+            call.phases = meta["phases"].as_array().into_iter().flatten().filter_map(|p| p["title"].as_str().map(String::from)).collect();
+        }
         self.link(id)
     }
 
@@ -2772,6 +2790,10 @@ impl Background {
         let Some(call) = self.calls.get(id) else { return false };
         let Some(task) = self.tasks.iter_mut().find(|t| t.call.as_deref() == Some(id)) else { return false };
         let before = task.clone();
+        if !call.phases.is_empty() {
+            let reported = std::mem::replace(&mut task.phases, call.phases.clone());
+            add_phases(&mut task.phases, reported.iter().map(String::as_str));
+        }
         if call.command.is_some() {
             task.command.clone_from(&call.command);
         }
@@ -2863,6 +2885,7 @@ impl Background {
         // Sent only when it changed, so a message without it keeps the last one.
         if let Some(rows) = message["workflow_progress"].as_array() {
             task.steps = workflow_steps(rows);
+            add_phases(&mut task.phases, rows.iter().filter(|r| r["type"] == "workflow_phase").filter_map(|r| r["title"].as_str()));
         }
         let call = task.call.clone();
         let mut changed = *task != before;
@@ -2873,6 +2896,15 @@ impl Background {
             tracing::info!(pid, task = id, subtype = message["subtype"].as_str().unwrap_or("-"), "background task progress");
         }
         changed
+    }
+}
+
+/// Append the phase titles `phases` does not hold yet.
+fn add_phases<'a>(phases: &mut Vec<String>, more: impl Iterator<Item = &'a str>) {
+    for title in more {
+        if !phases.iter().any(|p| p == title) {
+            phases.push(title.to_string());
+        }
     }
 }
 

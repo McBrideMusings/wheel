@@ -237,6 +237,7 @@ struct ChatImageLoader: AttachmentLoader {
     }
 }
 
+#if os(macOS)
 /// The popover over a reply that shows an image at the size it has, scrolling when it is larger
 /// than the popover.
 struct ChatImageFull: View {
@@ -260,3 +261,4 @@ struct ChatImageFull: View {
         .frame(minWidth: 320, idealWidth: 720, maxWidth: 900, minHeight: 200, idealHeight: 520, maxHeight: 700)
     }
 }
+#endif

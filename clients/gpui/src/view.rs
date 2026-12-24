@@ -2467,6 +2467,17 @@ impl Client {
                 self.native_took_keyboard(&held);
             }
         }
+        // A picture open over the focused chat covers its composer and cards: Esc closes it, and no
+        // plain key reaches what is behind it.
+        if let Some(pane) = self.keyboard_target().filter(|p| self.diagrams.lightbox.is_open(p)) {
+            if k.key == "escape" {
+                self.diagrams.lightbox.close(&pane);
+                return true;
+            }
+            if !k.modifiers.platform && !k.modifiers.control {
+                return true;
+            }
+        }
         if self.picker_key(e) {
             return true;
         }
@@ -3172,7 +3183,19 @@ impl Client {
         };
         let ring = agent.map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, &self.controls, cx));
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
-        (agent_pane(&p.leaf.id, agent, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx), composer_h)
+        let lightbox = agent.and_then(|_| {
+            let close = title::symbol(&self.symbols, "xmark", 12., crate::racks::TEXT_PRIMARY).map_or_else(|| div().child("\u{2715}").into_any_element(), IntoElement::into_any_element);
+            let (client, pane) = (cx.entity().downgrade(), p.leaf.id.clone());
+            let pressed = move |_: &mut Window, cx: &mut App| {
+                let _ = client.update(cx, |this, cx| {
+                    this.focus_pane(&pane);
+                    cx.notify();
+                });
+            };
+            // A divider or sidebar drag is followed by the window's own handlers, which the overlay would hide.
+            self.diagrams.lightbox.overlay(&p.leaf.id, (r.w - 2. - 2. * PAD, body), self.drag.is_none(), pressed, close)
+        });
+        (agent_pane(&p.leaf.id, agent, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx).children(lightbox), composer_h)
     }
     /// Draw pane `pane`'s body, for its cached view: what it records while drawing replaces what it
     /// recorded last time it drew.
@@ -3188,6 +3211,7 @@ impl Client {
         self.controls.clear(pane);
         self.drawn.clear(pane);
         self.pictures.clear(pane);
+        self.diagrams.lightbox.unhost(pane);
         self.card_slots.clear(pane);
         self.enter_scope(pane);
         let body = match (page, placed) {
@@ -3312,6 +3336,8 @@ impl Client {
                     // A press in the band starts a selection; one anywhere else drops the old one.
                     if let Some(agent) = &agent
                         && band.contains(&f32::from(e.position.y))
+                        // A drag over an open picture pans it.
+                        && !this.diagrams.lightbox.is_open(&id)
                     {
                         this.pending_down = Some((agent.clone(), e.position));
                     } else {

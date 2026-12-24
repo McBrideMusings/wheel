@@ -329,12 +329,14 @@ struct UserImages: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .textual.imageAttachmentLoader(
                     ChatImageLoader(agent: chat.name, row: id, maxHeight: look.imageMaxHeight, resolver: links))
+        #if os(macOS)
                 .popover(item: Binding(
                     get: { links?.fullImages[chat.name].flatMap { $0.row == id ? $0 : nil } },
                     set: { if $0 == nil { links?.closeImage(agent: chat.name) } }
                 )) { image in
                     ChatImageFull(image: image)
                 }
+        #endif
         }
     }
 }
@@ -552,12 +554,14 @@ struct AgentText: View {
                 .padding(10)
                 .presentationCompactAdaptation(.popover)
         }
+        #if os(macOS)
         .popover(item: Binding(
             get: { links?.fullImages[chat.name].flatMap { $0.row == id ? $0 : nil } },
             set: { if $0 == nil { links?.closeImage(agent: chat.name) } }
         )) { image in
             ChatImageFull(image: image)
         }
+        #endif
         #if !os(macOS)
         // No pointer to hover with: a long press on a reply opens the message menu, except over a
         // file or web link, where `LinkTarget` opens the link's.
