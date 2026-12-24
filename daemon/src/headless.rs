@@ -1,4 +1,7 @@
-//! `pane_render`: wheeld draws a pane itself, with no client and no window (ADR-0076).
+//! `pane_render`: wheeld draws a pane itself, with no client and no window.
+//!
+//! A pane that shows a web page (web, browser, a plugin page) is drawn by a headless Chromium
+//! (ADR-0081, [`crate::headless_web`]). A pane a plugin script draws is drawn as follows (ADR-0076).
 //!
 //! The drawing is the GPUI client's own platform-free crates (`wheel-plugin-view`, `wheel-luau`)
 //! on GPUI's headless app, rendered offscreen by wgpu on whatever adapter the machine has: a GPU
@@ -199,6 +202,8 @@ pub struct Drawn {
     pub renderer: String,
     /// How long the drawing took on the render thread, the device's start excluded.
     pub took: Duration,
+    /// What a reader of a web page's picture should know.
+    pub notes: Vec<String>,
 }
 
 struct Job {
@@ -212,7 +217,12 @@ pub struct Headless {
     worker: Mutex<Worker>,
     adapter: OffscreenAdapter,
     disabled: Option<String>,
+    /// Web renders running at once: each is a whole browser.
+    web: tokio::sync::Semaphore,
 }
+
+/// Web pages pictured at once.
+const WEB_AT_ONCE: usize = 2;
 
 #[derive(Default)]
 struct Worker {
@@ -236,7 +246,7 @@ impl Headless {
             Ok("none") => (OffscreenAdapter::Any, Some("WHEELD_RENDER_ADAPTER is none".to_owned())),
             _ => (OffscreenAdapter::Any, None),
         };
-        Headless { worker: Mutex::default(), adapter, disabled }
+        Headless { worker: Mutex::default(), adapter, disabled, web: tokio::sync::Semaphore::new(WEB_AT_ONCE) }
     }
 
     /// Draws `page` as `spec` asks, on the render thread, within [`RENDER_TIMEOUT`].
@@ -507,7 +517,7 @@ fn draw(context: &Arc<WgpuContext>, fonts: &Arc<gpui_wgpu::CosmicTextSystem>, pa
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .map_err(|e| format!("encode the PNG: {e}"))?;
     tracing::debug!(scripted_ms = scripted.as_millis() as u64, opened_ms = opened.as_millis() as u64, laid_out_ms = laid_out.as_millis() as u64, captured_ms = captured.as_millis() as u64, encoded_ms = started.elapsed().as_millis() as u64, "render phases");
-    Ok(Drawn { png, width, height, renderer: format!("{}, system font {SYSTEM_FONT}", context.adapter_summary()), took: started.elapsed() })
+    Ok(Drawn { png, width, height, renderer: format!("{}, system font {SYSTEM_FONT}", context.adapter_summary()), took: started.elapsed(), notes: Vec::new() })
 }
 
 /// A finished `pane_render`: the PNG kept for `GET /file`, and how it was drawn.
@@ -519,6 +529,7 @@ pub struct Rendered {
     profile: Profile,
     renderer: String,
     took: Duration,
+    notes: Vec<String>,
 }
 
 impl Rendered {
@@ -533,8 +544,15 @@ impl Rendered {
             profile: self.profile.as_str().to_owned(),
             renderer: self.renderer,
             ms: self.took.as_millis() as u64,
+            notes: self.notes,
         }
     }
+}
+
+/// A web page to picture: its address, and that address as logs name it, with no token.
+struct Address {
+    url: String,
+    name: String,
 }
 
 /// Why wheeld cannot draw a pane of `kind` itself, or `None` when it can.
@@ -542,7 +560,7 @@ fn unrenderable(kind: &wheel_proto::PaneKind) -> Option<&'static str> {
     use wheel_proto::PaneKind;
     match kind {
         PaneKind::Plugin { page: None, .. } => None,
-        PaneKind::Plugin { .. } | PaneKind::Web { .. } | PaneKind::Browser { .. } => Some("a web page is drawn by each client's own web view, which wheeld does not have"),
+        PaneKind::Plugin { .. } | PaneKind::Web { .. } | PaneKind::Browser { .. } => None,
         PaneKind::Terminal { .. } => Some("the terminal's drawing is not yet in a crate wheeld shares with the clients"),
         PaneKind::Agent { .. } => Some("the agent chat's drawing is not yet in a crate wheeld shares with the clients"),
         PaneKind::Files { .. } => Some("the Files pane's drawing is not yet in a crate wheeld shares with the clients"),
@@ -554,8 +572,8 @@ fn unrenderable(kind: &wheel_proto::PaneKind) -> Option<&'static str> {
 }
 
 impl crate::server::AppState {
-    /// Draws `pane` with wheeld's own renderer, keeps the PNG with the other drawings and says
-    /// where.
+    /// Draws `pane` with no client, keeps the PNG with the other drawings and says where. `wait`
+    /// is the least time a web page runs before its picture.
     pub async fn pane_render(
         self: &Arc<Self>,
         pane: &str,
@@ -563,16 +581,34 @@ impl crate::server::AppState {
         width: Option<f32>,
         height: Option<f32>,
         scale: Option<f32>,
+        wait: Option<f32>,
     ) -> Result<Rendered, String> {
         let profile = Profile::parse(profile)?;
         let spec = Spec::new(profile, width, height, scale)?;
-        if wheel_proto::parse_view_address(pane).is_none() {
-            let spaces = self.spaces.lock().unwrap();
-            let (_, kind, _) = crate::spaces::shown_in(&spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
-            if let Some(why) = unrenderable(kind) {
-                return Err(format!("not renderable headlessly: {why}"));
-            }
-        }
+        let wait = Duration::try_from_secs_f32(wait.unwrap_or(0.))
+            .ok()
+            .filter(|w| *w <= crate::headless_web::MAX_WAIT)
+            .ok_or_else(|| format!("wait takes 0 to {} seconds", crate::headless_web::MAX_WAIT.as_secs()))?;
+        let web = {
+            let state = self.clone();
+            let pane = pane.to_owned();
+            tokio::task::spawn_blocking(move || state.web_address(&pane)).await
+        };
+        let drawn = match web.map_err(|e| format!("reading the pane failed: {e}"))?? {
+            Some(address) => self.draw_web(address, spec, wait).await?,
+            None => self.draw_script(pane, spec).await?,
+        };
+        let dir = self.instance_dir.join(crate::server::DRAWINGS);
+        let png = drawn.png;
+        let (path, bytes) = tokio::task::spawn_blocking(move || crate::server::keep_drawing(&dir, &png).map(|p| (p, png.len() as u64)))
+            .await
+            .map_err(|e| format!("keeping the picture failed: {e}"))??;
+        tracing::info!(%pane, profile = profile.as_str(), width = drawn.width, height = drawn.height, renderer = %drawn.renderer, ms = drawn.took.as_millis() as u64, "pane render");
+        Ok(Rendered { path, bytes, width: drawn.width, height: drawn.height, profile, renderer: drawn.renderer, took: drawn.took, notes: drawn.notes })
+    }
+
+    /// The pane's plugin script, run and drawn on wheeld's render thread.
+    async fn draw_script(self: &Arc<Self>, pane: &str, spec: Spec) -> Result<Drawn, String> {
         let read = {
             let state = self.clone();
             let pane = pane.to_owned();
@@ -581,14 +617,80 @@ impl crate::server::AppState {
         let (host, script) = read.map_err(|e| format!("reading the pane's script failed: {e}"))??;
         let page = Page { source: script.source, modules: script.modules.into_iter().collect(), chunk: script.chunk, context: host.context(pane), feeds: Vec::new() };
         let page = self.answer_feeds(pane, page, None).await?;
-        let drawn = self.headless.render(page, spec).await?;
-        let dir = self.instance_dir.join(crate::server::DRAWINGS);
-        let png = drawn.png;
-        let (path, bytes) = tokio::task::spawn_blocking(move || crate::server::keep_drawing(&dir, &png).map(|p| (p, png.len() as u64)))
-            .await
-            .map_err(|e| format!("keeping the picture failed: {e}"))??;
-        tracing::info!(%pane, profile = profile.as_str(), width = drawn.width, height = drawn.height, renderer = %drawn.renderer, ms = drawn.took.as_millis() as u64, "pane render");
-        Ok(Rendered { path, bytes, width: drawn.width, height: drawn.height, profile, renderer: drawn.renderer, took: drawn.took })
+        self.headless.render(page, spec).await
+    }
+
+    /// The web page `pane` shows, or none for a pane a script draws; why not for a pane wheeld
+    /// cannot draw. A browser pane's is its home: each client's browser goes where it likes and
+    /// wheeld is not told. Blocking.
+    fn web_address(&self, pane: &str) -> Result<Option<Address>, String> {
+        use wheel_proto::PaneKind;
+        let kind = match wheel_proto::parse_view_address(pane) {
+            Some(_) => None,
+            None => {
+                let spaces = self.spaces.lock().unwrap();
+                let (_, kind, _) = crate::spaces::shown_in(&spaces, pane).ok_or_else(|| format!("no pane {pane}"))?;
+                if let Some(why) = unrenderable(kind) {
+                    return Err(format!("not renderable headlessly: {why}"));
+                }
+                Some(kind.clone())
+            }
+        };
+        let path = match kind {
+            Some(PaneKind::Browser { url, .. }) => return Ok(Some(Address { name: url.clone(), url })),
+            Some(PaneKind::Web { .. }) => String::new(),
+            Some(PaneKind::Plugin { page: Some(page), .. }) => page,
+            // A view's address names a plugin's entry, which the manifest says is a page or a script.
+            None => match self.plugin_page(pane) {
+                Some(page) => crate::plugins::page_path(&page?.page),
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let listen = self.local_address.get().ok_or("wheeld is not listening yet")?;
+        let name = format!("http://{listen}/artifacts/{pane}/{path}");
+        let join = if name.contains('?') { '&' } else { '?' };
+        Ok(Some(Address { url: format!("{name}{join}token={}", self.token), name }))
+    }
+
+    /// Pictures a web page with this machine's Chromium, laid inside the part of the screen the
+    /// profile's device leaves a page.
+    async fn draw_web(self: &Arc<Self>, address: Address, spec: Spec, wait: Duration) -> Result<Drawn, String> {
+        let started = Instant::now();
+        let (top, bottom) = spec.profile.insets();
+        if spec.height - top - bottom < 1. {
+            return Err("a render needs room for the page between the system's bars".into());
+        }
+        let page = crate::headless_web::WebPage {
+            url: address.url,
+            name: address.name,
+            width: spec.width,
+            height: spec.height - top - bottom,
+            scale: spec.scale,
+            touch: matches!(spec.profile, Profile::Phone | Profile::Tablet),
+            background: spec.profile.background(),
+            wait,
+        };
+        let path = self.path();
+        let named = std::env::var(crate::headless_web::BROWSER_ENV).ok();
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let dir = self.instance_dir.join("render-browsers");
+        let _turn = self.headless.web.acquire().await.map_err(|e| format!("no renderer: {e}"))?;
+        tokio::task::spawn_blocking(move || {
+            let browser = crate::headless_web::find_browser(named.as_deref(), &path, home.as_deref())?;
+            let shot = crate::headless_web::draw(&browser, &dir, &page)?;
+            let (width, height) = spec.device();
+            let [_, r, g, b] = page.background.to_be_bytes();
+            let mut screen = image::RgbaImage::from_pixel(width, height, image::Rgba([r, g, b, 255]));
+            image::imageops::replace(&mut screen, &shot.image, 0, (top * spec.scale).round() as i64);
+            let mut png = Vec::new();
+            image::DynamicImage::ImageRgba8(screen)
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .map_err(|e| format!("encode the PNG: {e}"))?;
+            Ok(Drawn { png, width, height, renderer: shot.renderer, took: started.elapsed(), notes: shot.notes })
+        })
+        .await
+        .map_err(|e| format!("the render failed: {e}"))?
     }
 
     /// `page` with every feed its script reads answered as wheeld answers a client's

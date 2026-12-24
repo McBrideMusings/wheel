@@ -9027,6 +9027,46 @@ async fn an_edit_in_the_page_files_folder_reloads_the_plugin_pages_that_link_the
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `pane_render` pictures a web pane, a plugin's page and a browser pane with no client, in
+/// wheeld's own headless browser, inside the part of a phone's screen the system leaves a page.
+/// A machine with no Chromium says so and passes.
+#[tokio::test(flavor = "multi_thread")]
+async fn pane_render_pictures_web_plugin_and_browser_panes_with_no_client() {
+    let (dir, package) = page_plugin("render", &page_manifest(""));
+    // Without the viewport tag a phone lays the page out 980 points wide.
+    let red = "<meta name=viewport content='width=device-width'><body style='margin:0;background:#000'><canvas id=c width=100 height=100></canvas><script>const g=c.getContext('webgl2');g.clearColor(1,0,0,1);g.clear(g.COLOR_BUFFER_BIT)</script>";
+    std::fs::write(package.join("web/index.html"), red).unwrap();
+    std::fs::create_dir_all(dir.join("a/site")).unwrap();
+    std::fs::write(dir.join("a/site/index.html"), red.replace("1,0,0,1", "0,1,0,1")).unwrap();
+    register(&dir.join("a"), "site", std::path::Path::new("site"), "");
+    let (mut ws, _daemon, plugin, _addr) = plugin_space_at(&dir, ("demo", "main")).await;
+    let web = split(&mut ws, &plugin, Dir::Right).await;
+    let site = ClientMsg::PaneSetKind { files: None, home: None, req: Some(10), pane: web.clone(), kind: NewPaneKind::Web, artifact: Some("site".into()), scope: None, url: None, plugin: None };
+    ok(&mut ws, site).await;
+    let browser = split(&mut ws, &web, Dir::Right).await;
+    let blank = ClientMsg::PaneSetKind { files: None, home: None, req: Some(11), pane: browser.clone(), kind: NewPaneKind::Browser, artifact: None, scope: None, url: Some("about:blank".into()), plugin: None };
+    ok(&mut ws, blank).await;
+
+    let render = |pane: &str, profile: &str, scale: f32| ClientMsg::PaneRender { req: Some(80), pane: pane.into(), width: None, height: None, scale: Some(scale), profile: Some(profile.into()), wait: None };
+    for (pane, colour) in [(&plugin, [255, 0, 0, 255]), (&web, [0, 255, 0, 255])] {
+        for (profile, size, top) in [("phone", (390, 844), 47), ("desktop", (1440, 900), 0)] {
+            match call(&mut ws, render(pane, profile, 1.)).await {
+                ServerMsg::PaneRendered { path, width, height, .. } => {
+                    assert_eq!((width, height), size);
+                    let picture = image::open(&path).unwrap().into_rgba8();
+                    assert_eq!(picture.get_pixel(50, top + 50).0, colour, "the canvas of {pane} at {profile}");
+                }
+                ServerMsg::Error { message, .. } if message.starts_with("no renderer:") => return eprintln!("skipped: {message}"),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+    // A page that draws one flat colour is an error, never a blank picture.
+    let refused = call(&mut ws, render(&browser, "desktop", 0.5)).await;
+    assert!(matches!(&refused, ServerMsg::Error { message, .. } if message.contains("drew nothing but the colour")), "{refused:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_backends_page_is_proxied_behind_the_token() {
     let (dir, _package) = page_plugin("proxy", &page_manifest("actions = [\"demo.go\"]\n\n[backend]\ncommand = \"exec python3 backend.py\"\n"));
