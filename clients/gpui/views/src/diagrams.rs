@@ -118,7 +118,9 @@ fn draw_svg(source: &str, cx: &App) -> Drawing {
 }
 
 /// The most pixels across a picture opened in the lightbox is drawn at.
+/// GPUI's renderer draws an SVG at `SMOOTH` times the scale asked for.
 const SHARP: f32 = 4096.;
+const SMOOTH: f32 = 2.;
 
 /// `source` drawn for the lightbox, large enough to stay sharp zoomed, with its size in points.
 fn draw_large(kind: Kind, source: &str, cx: &App) -> Option<(Arc<gpui::RenderImage>, (f32, f32))> {
@@ -130,7 +132,7 @@ fn draw_large(kind: Kind, source: &str, cx: &App) -> Option<(Arc<gpui::RenderIma
             (clean, width, height)
         }
     };
-    let scale = (SHARP / width.max(height).max(1.)).min(4.);
+    let scale = (SHARP / width.max(height).max(1.) / SMOOTH).min(2.);
     let image = cx.svg_renderer().render_single_frame(svg.as_bytes(), scale).ok()?;
     Some((image, (width, height)))
 }
@@ -221,15 +223,16 @@ pub fn diagram_el(kind: Kind, code: &str, texts: &mut Texts, cx: &App) -> Result
                 div().px(px(12.)).pt(px(4.)).pb(px(10.)).font_family(crate::chat::MONO).text_size(px(wheel_chat::metrics::METRICS.code_size as f32)).line_height(relative(1.5)).child(words)
             } else {
                 let picture = gpui::img(gpui::ImageSource::Render(image.clone())).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain);
-                let picture = if texts.diagrams.lightbox.enabled {
-                    let (lightbox, agent, source) = (texts.diagrams.lightbox.clone(), texts.agent.clone(), code.to_owned());
+                let pane = texts.pictures.scope();
+                let picture = if texts.diagrams.lightbox.draws(&pane) {
+                    let (lightbox, source) = (texts.diagrams.lightbox.clone(), code.to_owned());
                     div().p_2().child(div()
                         .id(gpui::ElementId::Name(format!("open-diagram-{}-{}-{nth}", texts.agent, texts.row).into()))
                         .cursor_pointer()
                         .child(picture)
                         .on_click(move |_, window, cx: &mut App| {
                             if let Some((image, natural)) = draw_large(kind, &source, cx) {
-                                lightbox.show(&agent, gpui::ImageSource::Render(image), natural, kind.name());
+                                lightbox.show(&pane, gpui::ImageSource::Render(image), natural, kind.name());
                                 window.refresh();
                             }
                         }))

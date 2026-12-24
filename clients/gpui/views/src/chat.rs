@@ -813,7 +813,7 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
             let playing = gpui::ElementId::Name(format!("picture-{}", image.id).into());
             let address = if is_web(src) { src.to_owned() } else { Target::File { path: full, line: None }.address() };
             let (agent, open) = (texts.agent.clone(), texts.open_link.clone());
-            let lightbox = texts.diagrams.lightbox.clone();
+            let (lightbox, pane) = (texts.diagrams.lightbox.clone(), texts.pictures.scope());
             let shown = (source(image.clone()), (width as f32, height as f32), if alt.is_empty() { src.to_owned() } else { alt.to_owned() });
             let picture = div().child(
                 div()
@@ -825,8 +825,8 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
                         let m = &e.modifiers;
                         // A plain press opens the lightbox, and reaches the pane, which takes focus for Esc;
                         // with a key held it opens the file as a link does.
-                        if lightbox.enabled && !(m.platform || m.shift || m.alt || m.control) {
-                            lightbox.show(&agent, shown.0.clone(), shown.1, &shown.2);
+                        if lightbox.draws(&pane) && !(m.platform || m.shift || m.alt || m.control) {
+                            lightbox.show(&pane, shown.0.clone(), shown.1, &shown.2);
                             window.refresh();
                         } else {
                             cx.stop_propagation();

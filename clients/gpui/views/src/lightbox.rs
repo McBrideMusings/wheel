@@ -3,9 +3,9 @@
 //! ground, a click on it zooms in and out, a drag or a scroll pans, a click outside it, Esc or the
 //! close button closes. A pinch zooms further. The transcript stays mounted underneath, so closing
 //! finds it where it was.
-use gpui::{App, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, canvas, div, px};
+use gpui::{App, prelude::FluentBuilder as _, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, canvas, div, px};
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc};
 
 /// The space left around a fitted picture, in points.
 const MARGIN: f32 = 32.;
@@ -74,43 +74,49 @@ struct Open {
     press: Option<((f32, f32), (f32, f32), bool)>,
     /// The overlay's place in the window, from its last paint.
     bounds: gpui::Bounds<gpui::Pixels>,
+    /// The picture's, as last painted.
+    painted: gpui::Bounds<gpui::Pixels>,
 }
 
-/// The open picture of each agent's chat.
+/// The open picture of each chat pane, by the pane's id.
 #[derive(Clone, Default)]
 pub struct Lightbox {
-    /// Set by a client that draws `overlay`; in one that does not, a press keeps its old meaning.
-    pub enabled: bool,
+    /// The panes drawing `overlay`; a press on a picture anywhere else keeps its old meaning.
+    hosts: Rc<RefCell<HashSet<String>>>,
     open: Rc<RefCell<HashMap<String, Open>>>,
 }
 
 impl Lightbox {
-    /// Show `image`, `natural` points across, over `agent`'s chat.
-    pub fn show(&self, agent: &str, image: gpui::ImageSource, natural: (f32, f32), label: &str) {
-        let open = Open { image, natural, label: label.to_owned(), view: View::default(), press: None, bounds: Default::default() };
-        self.open.borrow_mut().insert(agent.to_owned(), open);
+    /// Whether `pane` draws the overlay, so a picture pressed in it can open there.
+    pub fn draws(&self, pane: &str) -> bool {
+        self.hosts.borrow().contains(pane)
     }
 
-    pub fn is_open(&self, agent: &str) -> bool {
-        self.open.borrow().contains_key(agent)
+    /// `pane` is about to be drawn again: it hosts the lightbox only if it asks for the overlay.
+    pub fn unhost(&self, pane: &str) {
+        self.hosts.borrow_mut().remove(pane);
     }
 
-    /// Close `agent`'s picture; false when none was open.
-    pub fn close(&self, agent: &str) -> bool {
-        self.open.borrow_mut().remove(agent).is_some()
+    /// Show `image`, `natural` points across, over `pane`.
+    pub fn show(&self, pane: &str, image: gpui::ImageSource, natural: (f32, f32), label: &str) {
+        let open = Open { image, natural, label: label.to_owned(), view: View::default(), press: None, bounds: Default::default(), painted: Default::default() };
+        self.open.borrow_mut().insert(pane.to_owned(), open);
+    }
+
+    pub fn is_open(&self, pane: &str) -> bool {
+        self.open.borrow().contains_key(pane)
+    }
+
+    /// Close `pane`'s picture; false when none was open.
+    pub fn close(&self, pane: &str) -> bool {
+        self.open.borrow_mut().remove(pane).is_some()
     }
 
     /// The open pictures, as `/state` lists them.
     pub fn json(&self) -> Value {
-        Value::Object(self.open.borrow().iter().map(|(agent, o)| {
-            let pane = (f32::from(o.bounds.size.width), f32::from(o.bounds.size.height));
-            let fit = fitted(o.natural, pane);
-            let middle = o.bounds.center();
-            (agent.clone(), json!({
-                "label": o.label, "zoom": o.view.zoom, "pan": [o.view.pan.0, o.view.pan.1],
-                "pane": [f32::from(o.bounds.origin.x), f32::from(o.bounds.origin.y), pane.0, pane.1],
-                "picture": [f32::from(middle.x) + o.view.pan.0, f32::from(middle.y) + o.view.pan.1, fit.0 * o.view.zoom, fit.1 * o.view.zoom],
-            }))
+        let rect = |b: gpui::Bounds<gpui::Pixels>| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)];
+        Value::Object(self.open.borrow().iter().map(|(pane, o)| {
+            (pane.clone(), json!({"label": o.label, "zoom": o.view.zoom, "pan": [o.view.pan.0, o.view.pan.1], "pane": rect(o.bounds), "picture": rect(o.painted)}))
         }).collect())
     }
 
@@ -123,9 +129,12 @@ impl Lightbox {
         }
     }
 
-    /// The layer over `agent`'s pane, `size` points, while a picture is open; `close` is the close
-    /// button's icon.
-    pub fn overlay(&self, agent: &str, size: (f32, f32), close: gpui::AnyElement) -> Option<gpui::AnyElement> {
+    /// The layer over `agent`'s body, `size` points, while a picture is open; `close` is the close
+    /// button's icon. It hides the pointer from what is under it while `blocks`, which a client
+    /// turns off for a drag of the window's own that may cross it. It takes the press the pane
+    /// would have had, so `pressed` does what a press on the pane does.
+    pub fn overlay(&self, agent: &str, size: (f32, f32), blocks: bool, pressed: impl Fn(&mut gpui::Window, &mut App) + 'static, close: gpui::AnyElement) -> Option<gpui::AnyElement> {
+        self.hosts.borrow_mut().insert(agent.to_owned());
         let (image, natural, view) = {
             let open = self.open.borrow();
             let o = open.get(agent)?;
@@ -172,11 +181,20 @@ impl Lightbox {
             .cursor_pointer()
             // Named, so an animated picture plays.
             .child(gpui::img(image).id("lightbox-image").size_full())
+            .child(canvas({
+                let (here, key) = (self.clone(), agent.to_owned());
+                move |bounds, _, _| {
+                    if let Some(o) = here.open.borrow_mut().get_mut(&key) {
+                        o.painted = bounds;
+                    }
+                }
+            }, |_, _, _, _| ()).absolute().top_0().left_0().size_full())
             .on_mouse_down(MouseButton::Left, move |e, window, _| {
                 press.update(&k1, window, |o, _, _| o.press = Some(((f32::from(e.position.x), f32::from(e.position.y)), o.view.pan, false)));
             });
         let shut = self.clone();
         let k1s = agent.to_owned();
+        let (lost, k6) = (self.clone(), agent.to_owned());
         let button = div()
             .id(gpui::ElementId::Name(format!("lightbox-close-{agent}").into()))
             .absolute()
@@ -203,14 +221,15 @@ impl Lightbox {
             .left_0()
             .size_full()
             .overflow_hidden()
-            .occlude()
+            .when(blocks, |d| d.occlude())
             .bg(gpui::rgba(0x000000E0))
             .child(measure)
             .child(picture)
             .child(button)
             // A press outside the picture closes; the button stops its own.
-            .on_mouse_down(MouseButton::Left, move |e: &gpui::MouseDownEvent, window, _| {
-                let on_picture = outside.open.borrow().get(&k4).is_some_and(|o| o.press.is_some() || over(o, e.position));
+            .on_mouse_down(MouseButton::Left, move |e: &gpui::MouseDownEvent, window, cx| {
+                pressed(window, cx);
+                let on_picture = outside.open.borrow().get(&k4).is_some_and(|o| over(o, e.position));
                 if !on_picture {
                     outside.close(&k4);
                     window.refresh();
@@ -236,6 +255,8 @@ impl Lightbox {
                     }
                 });
             })
+            // A drag may end past the pane.
+            .on_mouse_up_out(MouseButton::Left, move |_, window, _| lost.update(&k6, window, |o, _, _| o.press = None))
             .on_scroll_wheel(move |e, window, cx| {
                 cx.stop_propagation();
                 let by = e.delta.pixel_delta(px(20.));

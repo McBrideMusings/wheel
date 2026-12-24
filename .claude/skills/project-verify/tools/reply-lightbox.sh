@@ -63,8 +63,8 @@ BEFORE="$(places)"
 click "$DX" "$DY"
 check "a press on the diagram opens it" poll 10 opened mermaid
 shot diagram
-check "it opens fitted inside the pane" is '[.chat_lightbox[]][0] | .zoom == 1 and .picture[2] <= .pane[2] - 63 and .picture[3] <= .pane[3] - 63 and (.picture[2] >= .pane[2] - 65 or .picture[3] >= .pane[3] - 65)' true
-read -r CX CY < <(st '[.chat_lightbox[]][0].picture | "\(.[0]) \(.[1])"')
+check "it opens fitted and centred in the pane" poll 5 is '[.chat_lightbox[]][0] | def near(a; b): (a - b) | . > -1.5 and . < 1.5; .zoom == 1 and .picture[2] <= .pane[2] - 63 and .picture[3] <= .pane[3] - 63 and (near(.picture[2]; .pane[2] - 64) or near(.picture[3]; .pane[3] - 64)) and near(.picture[0] + .picture[2] / 2; .pane[0] + .pane[2] / 2) and near(.picture[1] + .picture[3] / 2; .pane[1] + .pane[3] / 2)' true
+read -r CX CY < <(st '[.chat_lightbox[]][0].picture | "\(.[0] + .[2] / 2) \(.[1] + .[3] / 2)"')
 click "$CX" "$CY"
 check "a click on it zooms in" is '[.chat_lightbox[]][0].zoom >= 2' true
 app_post "/pane/click?x=$CX&y=$CY&kind=down" >/dev/null
@@ -73,6 +73,8 @@ app_post "/pane/click?x=$(sum "$CX - 120")&y=$CY&kind=up" >/dev/null
 check "a drag pans and keeps the zoom" is '[.chat_lightbox[]][0] | .pan[0] < -60 and .zoom >= 2' true
 check "the drag selected nothing behind it" is '.selected_text // ""' ""
 shot diagram-zoomed
+app_key return >/dev/null
+check "Return does not reach the covered composer" is '.chat_lightbox | length' 1
 app_key escape >/dev/null
 check "Esc closes it" poll 5 opened none
 check "the transcript is where it was" test "$(places)" = "$BEFORE"
@@ -84,7 +86,7 @@ read -r PX PY PW < <(st '[.chat_lightbox[]][0].pane | "\(.[0]) \(.[1]) \(.[2])"'
 click "$(sum "$PX + $PW - 22")" "$(sum "$PY + 22")"
 check "the close button closes it" poll 5 opened none
 click "$IX" "$IY"
-poll 10 opened wide
+check "it opens again" poll 10 opened wide
 click "$(sum "$PX + 10")" "$(sum "$PY + 10")"
 check "a press outside the picture closes it" poll 5 opened none
 check "the transcript is still where it was" test "$(places)" = "$BEFORE"
