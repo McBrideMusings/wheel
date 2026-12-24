@@ -301,6 +301,8 @@ pub struct AppState {
     pub(crate) builtin_feeds: Mutex<HashMap<String, crate::builtin_feed::Feed>>,
     /// Each space's title-row buttons: the `state` output seen and the list clients were told (ADR-0037).
     pub(crate) title_buttons: Mutex<crate::title_buttons::Buttons>,
+    /// Which page files each pane's page fetched (`page_files.rs`).
+    pub(crate) page_links: Mutex<crate::page_files::PageLinks>,
     /// What each space's `[strip] command` last printed, by space id (`strip.rs`).
     pub(crate) strips: Mutex<HashMap<String, wheel_proto::StripText>>,
     /// Whether a forced usage read is running, which `wheel.usage` carries as `reading`.
@@ -573,6 +575,7 @@ impl AppState {
             reports: Mutex::new(Default::default()),
             context_reports: Mutex::new(Default::default()),
             console: Mutex::new(Default::default()),
+            page_links: Mutex::new(Default::default()),
             conversation_reports: Mutex::new(Default::default()),
         })
     }
@@ -1431,6 +1434,7 @@ pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> anyhow::Resul
     state.sync_settings_watch();
     state.sync_plugin_watch();
     state.builtins_catch_up();
+    state.sync_page_files();
     let shipper = state.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(crate::logship::SHIP_EVERY);
@@ -3478,6 +3482,13 @@ async fn handle(
             });
             None
         }
+        ClientMsg::PageFiles { req, update } => match state.page_files(update) {
+            Ok(files) => req.map(|req| ServerMsg::PageFiles { req, files }),
+            Err(message) => {
+                tracing::warn!(update, %message, "page files request refused");
+                Some(failed(req, message))
+            }
+        },
         ClientMsg::BuiltinLs { req } => builtins_reply(req, state.builtin_ls(), "builtin ls"),
         ClientMsg::BuiltinInstall { req, name } => {
             builtins_reply(req, state.builtin_install(&name), "builtin install")

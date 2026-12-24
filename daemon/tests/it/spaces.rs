@@ -5303,6 +5303,132 @@ async fn a_page_stores_state_and_receives_pushed_data() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `.wheel/` files come from the folder beside the machine `wheel.toml`: an edit there is served
+/// at once and reloads the panes whose pages fetched that file, no other; an update writes the
+/// built-in copy back and keeps what it replaced.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_in_the_page_files_folder_reloads_only_the_pages_that_link_the_file() {
+    let dir = std::env::temp_dir().join(format!("wheel-page-files-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let site = dir.join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::write(site.join("index.html"), "<p>plain</p>").unwrap();
+    register(&dir, "site", std::path::Path::new("site"), "");
+    let inst = dir.join("inst");
+    std::fs::create_dir_all(&inst).unwrap();
+    let (url, _daemon) = start_daemon(Some(inst.join("spaces.json"))).await;
+    let addr = url.trim_start_matches("ws://").split('/').next().unwrap().to_string();
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(&dir.to_string_lossy())).await;
+    let (spaces, _) = layout(&mut ws).await;
+    let styled = first_pane(&spaces[0].root);
+    let scripted = split(&mut ws, &styled, Dir::Right).await;
+    for pane in [&styled, &scripted] {
+        ok(
+            &mut ws,
+            ClientMsg::PaneSetKind {
+                files: None,
+                home: None,
+                req: Some(10),
+                pane: pane.clone(),
+                kind: NewPaneKind::Web,
+                artifact: Some("site".into()),
+                scope: None,
+                url: None,
+                plugin: None,
+            },
+        )
+        .await;
+    }
+    let folder = inst.join("page-files");
+    let css = format!("/artifacts/{styled}/.wheel/wheel.css");
+    assert_eq!(http_get(&addr, &css, &bearer).await.0, 200);
+    let (status, _) = http_get(&addr, &format!("/artifacts/{scripted}/.wheel/client.js"), &bearer).await;
+    assert_eq!(status, 200);
+    let (status, _) = http_get(&addr, &format!("/artifacts/{styled}/.wheel/nosuch.css"), &bearer).await;
+    assert_eq!(status, 404);
+    // A page that links nothing is served as it is on disk.
+    let (_, page) = http_get(&addr, &format!("/artifacts/{styled}/"), &bearer).await;
+    assert!(page.ends_with("\r\n\r\n<p>plain</p>"), "{page}");
+
+    // A pane's own folder watch can reload it once for the files just written: let that pass.
+    while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
+    std::fs::write(folder.join("wheel.css"), "body { color: red }").unwrap();
+    let mut reloaded = Vec::new();
+    // Every reload of the edit arrives together; a second of quiet ends the wait.
+    while let Ok(msg) = tokio::time::timeout(Duration::from_secs(if reloaded.is_empty() { 20 } else { 1 }), recv(&mut ws)).await {
+        if let ServerMsg::PaneReload { pane } = msg {
+            reloaded.push(pane);
+        }
+    }
+    assert_eq!(reloaded, [styled.clone()]);
+    let (_, body) = http_get(&addr, &css, &bearer).await;
+    assert!(body.ends_with("body { color: red }"), "{body}");
+
+    // Showing the same artifact again leaves the client's page loaded, so it is still reloaded.
+    ok(
+        &mut ws,
+        ClientMsg::PaneSetKind {
+            files: None,
+            home: None,
+            req: Some(12),
+            pane: styled.clone(),
+            kind: NewPaneKind::Web,
+            artifact: Some("site".into()),
+            scope: None,
+            url: None,
+            plugin: None,
+        },
+    )
+    .await;
+    while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
+    std::fs::write(folder.join("wheel.css"), "body { color: blue }").unwrap();
+    assert_eq!(reloads(&mut ws).await, [styled.clone()], "after the same artifact was set again");
+
+    // A deleted file comes back from the built-in copy.
+    std::fs::remove_file(folder.join("wheel.css")).unwrap();
+    assert_eq!(reloads(&mut ws).await, [styled.clone()], "after the file was deleted");
+    assert!(std::fs::read_to_string(folder.join("wheel.css")).unwrap().contains(".counts"));
+    assert_eq!(http_get(&addr, &css, &bearer).await.0, 200);
+
+    // A link out of the folder is followed, and an edit to what it leads to reloads the page.
+    let mine = dir.join(".mine/wheel.css");
+    std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+    std::fs::write(&mine, "body { color: green }").unwrap();
+    std::fs::remove_file(folder.join("wheel.css")).unwrap();
+    std::os::unix::fs::symlink(&mine, folder.join("wheel.css")).unwrap();
+    assert_eq!(reloads(&mut ws).await, [styled.clone()], "after the file became a link");
+    let (status, body) = http_get(&addr, &css, &bearer).await;
+    assert_eq!(status, 200);
+    assert!(body.ends_with("body { color: green }"), "{body}");
+    std::fs::write(&mine, "body { color: teal }").unwrap();
+    assert_eq!(reloads(&mut ws).await, [styled.clone()], "after the linked file changed");
+
+    let files = match call(&mut ws, ClientMsg::PageFiles { req: Some(11), update: true }).await {
+        ServerMsg::PageFiles { files, .. } => files,
+        other => panic!("expected page_files, got {other:?}"),
+    };
+    assert_eq!(files.files, ["wheel.css"]);
+    let kept = std::path::Path::new(&files.replaced.unwrap()).join("wheel.css");
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "body { color: teal }");
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "body { color: teal }", "the person's file stays");
+    assert!(!folder.join("wheel.css").is_symlink());
+    assert!(std::fs::read_to_string(folder.join("wheel.css")).unwrap().contains(".counts"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The panes told to reload by one change: a second of quiet ends the wait.
+async fn reloads(ws: &mut Ws) -> Vec<String> {
+    let mut reloaded = Vec::new();
+    while let Ok(msg) = tokio::time::timeout(Duration::from_secs(if reloaded.is_empty() { 20 } else { 1 }), recv(ws)).await {
+        if let ServerMsg::PaneReload { pane } = msg {
+            reloaded.push(pane);
+        }
+    }
+    reloaded
+}
+
 /// `.wheel/open`, what `.wheel/links.js` sends for a link to a file in the page's folder: the file
 /// opens in a new browser pane as a file page, the page's own pane stays, and a path the page does
 /// not serve opens nothing.
@@ -8794,7 +8920,7 @@ async fn a_plugin_pane_embeds_an_artifact_served_as_a_web_panes_page() {
     let (status, body) = http_get(&addr, &format!("/artifacts/{id}/"), &bearer).await;
     assert_eq!(status, 200);
     assert!(body.ends_with("<p>embedded</p>"), "{body}");
-    for asset in ["wheel.css", "lightbox.js", "links.js", "prompt.js", "client.js"] {
+    for asset in ["wheel.css", "lightbox.js", "links.js", "prompt.js", "client.js", "app.js"] {
         let (status, _) = http_get(&addr, &format!("/artifacts/{id}/.wheel/{asset}"), &bearer).await;
         assert_eq!(status, 200, ".wheel/{asset}");
     }

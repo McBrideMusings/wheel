@@ -626,6 +626,17 @@ pub enum ArtifactAction {
     Removed,
 }
 
+/// The folder every page's `.wheel/` files are served from.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PageFiles {
+    pub dir: String,
+    /// The built-in files that differed from wheeld's copy; after an update, the ones written.
+    pub files: Vec<String>,
+    /// The folder holding what an update wrote over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<String>,
+}
+
 /// One built-in artifact: a page wheeld carries in its binary and installs, at machine scope, into
 /// the instance directory's `artifacts/<name>/`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2441,6 +2452,15 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
     },
+    /// The folder wheeld serves every page's `.wheel/` files from, and the files in it that
+    /// differ from this wheeld's built-in copy. With `update`, those are written from that copy.
+    /// Replies `page_files`.
+    PageFiles {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        #[serde(default)]
+        update: bool,
+    },
     /// Every built-in artifact this wheeld carries, with the version installed and the files a
     /// person edited. Replies `builtins`.
     BuiltinLs {
@@ -3268,6 +3288,11 @@ pub enum ServerMsg {
         req: u64,
         artifact: ArtifactInfo,
     },
+    /// In reply to `page_files`: the folder pages get their `.wheel/` files from.
+    PageFiles {
+        req: u64,
+        files: PageFiles,
+    },
     /// Every built-in artifact as it is now, in reply to `builtin_ls`, `builtin_install`,
     /// `builtin_update` and `builtin_remove`.
     Builtins {
@@ -3820,6 +3845,7 @@ impl ServerMsg {
             | ServerMsg::PluginEmbed { req, .. }
             | ServerMsg::PluginStream { req, .. }
             | ServerMsg::Builtins { req, .. }
+            | ServerMsg::PageFiles { req, .. }
             | ServerMsg::BuiltinEdited { req, .. }
             | ServerMsg::Refresh { req, .. }
             | ServerMsg::PageState { req, .. }
