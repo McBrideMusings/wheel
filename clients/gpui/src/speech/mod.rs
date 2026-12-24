@@ -94,7 +94,7 @@ pub fn send(cmd: Cmd) {
 }
 
 fn log(line: String) {
-    eprintln!("wheel-gpui: speech: {line}");
+    crate::applog::info("speech", &line);
 }
 
 /// The app's speech entity, which windows observe.
@@ -377,8 +377,8 @@ impl Speech {
                 voice::Effect::StartAudio { session } => self.worker.voice_begin(session, speech_models::root(), self.manage.chosen),
                 voice::Effect::StopAudio => {
                     if let Some(audio) = self.voice_audio.take() {
+                        log(format!("voice: microphone closed, loudest level {:.4}", audio.loudest()));
                         audio.stop();
-                        log("voice: microphone closed".into());
                     }
                     self.worker.voice_end();
                 }

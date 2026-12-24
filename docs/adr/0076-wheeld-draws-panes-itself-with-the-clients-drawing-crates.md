@@ -1,5 +1,7 @@
 # ADR-0076: wheeld draws panes itself, with the clients' drawing crates
 
+Superseded by ADR-0081 where it says a web or browser pane is not renderable headlessly: `wheeld` pictures it with the machine's Chromium.
+
 `wheeld` draws a pane with no client attached and no window: `pane_render` takes a pane, a profile (`phone`, `tablet`, `desktop` or `custom`) and any of a size in points and a scale, and answers with a PNG on wheeld's machine that `GET /file` serves. `wheel pane render <pane> <out.png> --profile P --size WxH --scale N` is the CLI. The picture never depends on which client is attached, so an agent on any machine, a test or a check can see a pane at any size, resolution and device. `pane_shot` stays what it is: a picture of what an attached client draws.
 
 The drawing is the clients' own code, never a copy. `wheeld` links the GPUI client's platform-free crates by path (`clients/gpui/plugin-view`, `clients/gpui/luau`, `clients/gpui/core`, and the shared view crates as they are split out of the Mac client), GPUI's headless app (`HeadlessAppContext`) and `gpui_wgpu`'s offscreen renderer. The `zed` mirror's `wheel` branch (ADR-0074) ships these behind a `headless` feature on `gpui` and `gpui_wgpu` that brings no test tooling: no leak detection and no proptest. The root Cargo workspace takes the drawing crates as path dependencies of `wheeld` and excludes `clients/gpui` from its members; it carries the same `[patch.crates-io]` entries GPUI needs as the client's workspace. The client's workspace stays its own and builds no part of `wheeld`.
