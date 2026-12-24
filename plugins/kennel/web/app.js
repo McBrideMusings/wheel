@@ -361,7 +361,7 @@
       oninput: () => { s.path = path.value; keep(); } });
     const profile = select("Profile", [], "", (v) => { s.profile = v; keep(); });
     profile.id = "profile";
-    const permanent = el("input", { type: "checkbox", checked: s.permanent, onchange: () => { s.permanent = permanent.checked; keep(); } });
+    const permanent = el("input", { type: "checkbox", role: "switch", checked: s.permanent, onchange: () => { s.permanent = permanent.checked; keep(); } });
     return [el("span", { className: "grow" }, path), profile, el("label", { className: "check" }, permanent, "Permanent"),
       icon("add", "Add route", () => act("route_add", { path: path.value, profile: profile.value, permanent: s.permanent }))];
   }

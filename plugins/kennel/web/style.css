@@ -24,9 +24,16 @@ input[type="text"] { width: 100%; font-family: var(--mono); }
 select { -webkit-appearance: none; appearance: none; padding-right: 26px;
   background: var(--group) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14' fill='none' stroke='%23999' stroke-width='1.4'%3E%3Cpath d='M2 5l3-3 3 3M2 9l3 3 3-3'/%3E%3C/svg%3E") no-repeat right 9px center; }
 .check { display: inline-flex; align-items: center; gap: 6px; min-height: var(--hit); -webkit-user-select: none; user-select: none; }
-.check input { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin: 0; padding: 0; border-radius: 4px; display: grid; place-content: center; }
-.check input:checked { background: var(--accent); border-color: var(--accent); }
-.check input:checked::after { content: ""; width: 4px; height: 8px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+/* A switch: wheel.css has no control for on or off. The whole label takes the tap. */
+.check input { -webkit-appearance: none; appearance: none; flex: none; position: relative; width: 34px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--separator-strong); transition: background .15s; }
+.check input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .4); transition: transform .15s; }
+.check input:checked { background: var(--accent); }
+.check input:checked::after { transform: translateX(14px); }
+@media (pointer: coarse), (max-width: 499px) {
+  .check input { width: 51px; height: 31px; }
+  .check input::after { width: 27px; height: 27px; }
+  .check input:checked::after { transform: translateX(20px); }
+}
 
 #notes:empty { display: none; }
 /* A clamped box takes no padding: the line after the last kept one would show through it. */
