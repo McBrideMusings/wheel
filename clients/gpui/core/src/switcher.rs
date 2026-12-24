@@ -56,11 +56,13 @@ pub struct Row {
     pub button: Option<(String, bool)>,
     /// A session's most urgent agent mark.
     pub status: Option<PaneStatus>,
+    /// A session's space makes sound where it is not shown.
+    pub sound: bool,
 }
 
 impl Row {
     fn new(id: impl Into<String>, kind: Kind, title: impl Into<String>) -> Self {
-        Self { id: id.into(), kind, title: title.into(), trailing: String::new(), icon: String::new(), color: None, checked: false, enabled: true, divider: 0., button: None, status: None }
+        Self { id: id.into(), kind, title: title.into(), trailing: String::new(), icon: String::new(), color: None, checked: false, enabled: true, divider: 0., button: None, status: None, sound: false }
     }
     /// Whether the keyboard can land on the row.
     pub fn selectable(&self) -> bool {
@@ -75,6 +77,8 @@ pub struct Entry {
     pub name: String,
     /// The most urgent mark among its agents; none for a host the window is not connected to.
     pub status: Option<PaneStatus>,
+    /// One of its spaces makes sound where it is not shown.
+    pub sound: bool,
 }
 
 /// One host and its sessions.
@@ -132,6 +136,7 @@ pub fn rows(input: &Input, filter: &str) -> Vec<Row> {
             r.enabled = h.up;
             r.checked = h.shown.as_deref() == Some(e.id.as_str());
             r.status = e.status.clone();
+            r.sound = e.sound;
             rows.push(r);
         }
     }
@@ -223,7 +228,7 @@ mod tests {
     use super::*;
 
     fn host(key: &str, current: bool, sessions: &[&str], shown: Option<&str>) -> Host {
-        let sessions = sessions.iter().map(|e| Entry { id: format!("id-{e}"), name: (*e).to_owned(), status: None }).collect();
+        let sessions = sessions.iter().map(|e| Entry { id: format!("id-{e}"), name: (*e).to_owned(), status: None, sound: false }).collect();
         Host { key: key.into(), name: key.into(), icon: "laptopcomputer".into(), color: None, up: true, current, sessions, shown: shown.map(|s| format!("id-{s}")) }
     }
     fn input<'a>(hosts: &'a [Host]) -> Input<'a> {

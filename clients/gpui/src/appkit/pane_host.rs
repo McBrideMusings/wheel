@@ -723,7 +723,8 @@ impl Host for PaneHost {
             } else if let Some(stream) = self.streams.borrow().get(&key) {
                 finish(picture(stream.frame().map(|f| -> PictureSource { Box::new(move || f.pixels()) })));
             } else if let Some(video) = self.videos.borrow().get(&key) {
-                finish(picture(video.picture()));
+                // Sound alone has no frame: the player draws its symbol and controls itself.
+                finish(picture(video.picture().or_else(|| decoded(wheel_webkit::cached_png(&video.view)))));
             } else if let Some(web) = Self::web_view(&slot) {
                 let finish = finish.clone();
                 let shown = web.clone();

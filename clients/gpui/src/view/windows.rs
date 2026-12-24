@@ -414,6 +414,7 @@ impl Client {
         self.sidebar_more = false;
         self.parked = true;
         self.native.park();
+        self.sound_parked(cx);
         // What the host just hid, so the next draw places what it shows again.
         for placement in self.placed.values_mut() {
             placement.1 = true;
@@ -424,6 +425,7 @@ impl Client {
         for placement in self.card_views.values_mut() {
             placement.1 = true;
         }
+        self.files.hid();
         self.routed.clear();
         self.footer_overlay = false;
         let _ = self.out.send(crate::daemon::frame(&ClientMsg::View { req: None, window: self.window_id.clone(), session: None, space: None, pane: None }));

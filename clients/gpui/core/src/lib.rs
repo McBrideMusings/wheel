@@ -48,6 +48,7 @@ pub mod servers;
 pub mod ssh;
 pub mod settings;
 pub mod sidebar;
+pub mod sound;
 pub mod speech_models;
 pub mod speech_settings;
 pub mod spoken;

@@ -3,7 +3,7 @@
 //! paints the sidebar and replays everything else, where it once drew the whole window. Every
 //! notify of the `Client` dirties it too, so it never shows older state than the window does.
 use super::Client;
-use gpui::{AnyView, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, StyleRefinement, Subscription, WeakEntity, Window, px};
+use gpui::{AnyView, AppContext as _, Context, Entity, IntoElement, Render, Styled as _, StyleRefinement, Subscription, WeakEntity, Window, px};
 
 pub struct SidebarView {
     client: WeakEntity<Client>,
@@ -54,6 +54,6 @@ impl Client {
         });
         let mut style = StyleRefinement::default();
         style = style.absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h));
-        AnyView::from(sidebar.view.clone()).cached(style)
+        super::cached::cached(&sidebar.view, style, cx)
     }
 }

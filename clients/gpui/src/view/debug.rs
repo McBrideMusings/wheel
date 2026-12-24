@@ -1215,6 +1215,7 @@ impl Client {
             "bridge": {"visible": native["visible"], "key_window": native["key_window"], "app_active": native["app_active"], "root_focused": native["root_focused"], "errors": native["errors"]},
         });
         out["window_server"] = json!(self.server());
+        out["sound"] = self.sound_json();
         out["restart"] = json!({"phase": format!("{:?}", self.restart.phase()), "paused": self.paused(), "step": self.restart.step().map(|s| format!("{s:?}")), "steps": self.restart.steps().map(|(words, mark)| format!("{words}: {mark:?}"))});
         out["main_menu"] = crate::appkit::main_menu();
         out["toast_motion"] = self.toast_motion_json();

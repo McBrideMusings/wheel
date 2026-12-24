@@ -254,6 +254,10 @@ struct HomeView: View {
         let spaces = listed(session, of: server)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
+                // A folded session hides the row that would show it.
+                if folded, spaces.contains(where: { space in space.allPanes.contains { server.sounds($0.id) } }) {
+                    SoundMark().padding(.trailing, 6)
+                }
                 Text(session.name).racksFont(.sectionHeader)
                     .foregroundStyle(Racks.Tone.textSecondary.color)
                     .lineLimit(1)
@@ -326,12 +330,14 @@ struct HomeView: View {
         let statuses = Array(space.paneStatuses.values)
         let needsYou = statuses.contains { if case .needsYou = $0 { true } else { false } }
         let working = statuses.contains { $0.rank == .working }
+        let sounds = space.allPanes.contains { server.sounds($0.id) }
         return Button {
             Log.info("home: open \(space.id) on \(server.serverName)")
             servers.open(space: space.id, of: server)
         } label: {
             HStack(spacing: Racks.Space.gapLarge) {
                 SpaceTile(space: space, needsYou: needsYou)
+                if sounds { SoundMark() }
                 Text(space.name).racksFont(.rowTitle)
                     .foregroundStyle(Racks.Tone.textPrimary.color)
                     .lineLimit(1)
@@ -350,7 +356,7 @@ struct HomeView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("space \(space.name)")
-        .accessibilityValue(needsYou ? "needs you" : working ? "working" : "")
+        .accessibilityValue([needsYou ? "needs you" : working ? "working" : nil, sounds ? "playing sound" : nil].compactMap { $0 }.joined(separator: ", "))
         .contextMenu { spaceActions(space, of: server).disabled(!server.isConnected) }
     }
 
