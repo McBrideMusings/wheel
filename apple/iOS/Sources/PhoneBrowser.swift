@@ -57,6 +57,8 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         let config = WKWebViewConfiguration()
         // The phone's own browser storage, shared by every browser pane it draws.
         config.websiteDataStore = .default()
+        // A video sent to the full-screen player as its pane comes on screen plays with no picture: let it play in the page.
+        config.allowsInlineMediaPlayback = true
         let handler = PageSchemeHandler(pane: pane, daemon: daemon, loopback: true)
         self.handler = handler
         config.setURLSchemeHandler(handler, forURLScheme: BrowserPanes.loopbackScheme)
@@ -217,7 +219,15 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         return .allow
     }
 
-    /// The user scripts the page about to load at `url` starts with: the console relay, and on
+    /// A video file opened as the page plays in the pane: WebKit's own page for it leaves out the `playsinline` that asks for that.
+    private static let inlineVideoFile = """
+    if (document.contentType.startsWith('video/')) new MutationObserver(function (_, seen) {
+      var video = document.querySelector('video');
+      if (video) { video.playsInline = true; seen.disconnect(); }
+    }).observe(document, { childList: true, subtree: true });
+    """
+
+    /// The user scripts the page about to load at `url` starts with: the console relay, inline play for a video file, and on
     /// the Mac's loopback a `document.cookie` from the store, which WebKit gives a custom scheme
     /// none of.
     /// This controller holds no other script: every one it runs is added here.
@@ -232,6 +242,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         let scripts = view.configuration.userContentController
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(source: BrowserConsole.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        scripts.addUserScript(WKUserScript(source: Self.inlineVideoFile, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let cookies { scripts.addUserScript(LoopbackCookies.cookieScript(cookies)) }
     }
 
@@ -289,6 +300,8 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
 /// Shows a phone browser pane's web view where SwiftUI puts it, told which parts of it the app's bars cover.
 struct PhoneBrowserBody: UIViewRepresentable {
     let browser: PhoneBrowser
+    /// How much of the web view's top the status bar covers.
+    let top: CGFloat
     /// The covered insets now, with the bars tucked, and with them out.
     let covered: UIEdgeInsets
     let tucked: UIEdgeInsets
@@ -298,8 +311,17 @@ struct PhoneBrowserBody: UIViewRepresentable {
 
     func updateUIView(_ view: WKWebView, context: Context) {
         guard view.obscuredContentInsets != covered else { return }
+        let scroll = view.scrollView
+        let was = scroll.contentOffset.y
+        let atTop = abs(was + scroll.adjustedContentInset.top) < 0.5
         view.setMinimumViewportInset(tucked, maximumViewportInset: shown)
         view.obscuredContentInsets = covered
+        // UIKit insets the page for the status bar. Without the header's share a page rests under the header.
+        scroll.contentInset.top = max(0, covered.top - top)
+        // A page at its top stays there and a scrolled one keeps its place: UIKit leaves the first behind a taller header and
+        // pulls a page scrolled a little to the top of a smaller one.
+        let y = atTop ? -scroll.adjustedContentInset.top : was
+        if scroll.contentOffset.y != y { scroll.contentOffset.y = y }
     }
 }
 
@@ -386,7 +408,7 @@ struct BrowserPage<Header: View>: View {
         let status = UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
         let covered = away ? status : collapsed ? tucked : shown
         return ZStack(alignment: .top) {
-            BrowserContent(browser: browser, covered: covered, tucked: away ? status : tucked, shown: away ? status : shown)
+            BrowserContent(browser: browser, top: top, covered: covered, tucked: away ? status : tucked, shown: away ? status : shown)
             if away {
                 EmptyView()
             } else if collapsed {
@@ -650,12 +672,13 @@ extension View {
 /// The page under the header: the web view, and why it could not open when it could not.
 private struct BrowserContent: View {
     let browser: PhoneBrowser
+    let top: CGFloat
     let covered: UIEdgeInsets
     let tucked: UIEdgeInsets
     let shown: UIEdgeInsets
 
     var body: some View {
-        PhoneBrowserBody(browser: browser, covered: covered, tucked: tucked, shown: shown)
+        PhoneBrowserBody(browser: browser, top: top, covered: covered, tucked: tucked, shown: shown)
             .overlay {
                 if let failure = browser.failure {
                     ContentUnavailableView("Could not open the page", systemImage: "exclamationmark.triangle",

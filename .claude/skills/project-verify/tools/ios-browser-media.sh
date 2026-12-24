@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# § iOS browser pane, media: a video file opened as a phone browser pane's page plays and shows no failure, from the
-# Mac's loopback (through wheeld's /loopback) and from a network address, and an address nothing
-# answers still shows its failure. The clip has no sound.
+# § iOS browser pane, media: a video file opened as a phone browser pane's page plays in the pane and shows no
+# failure, from the Mac's loopback (through wheeld's /loopback, loaded before its pane comes on screen) and from a
+# network address, and an address nothing answers still shows its failure. The page loaded off screen starts under the
+# pane's header, not behind it, and stays so when the header tucks away and comes back; a page scrolled 10 pt keeps its place then. The clip has no sound.
 #
 # Needs WHEEL_IOS_APP: the built Wheel.app for the simulator (WheelPhone scheme), ffmpeg and a pool
 # simulator. WHEEL_IOS_HOST (default: the Mac's first non-loopback IPv4 address) serves the network
-# address. WHEEL_SHOTS, when set, receives ios-browser-media-{loopback,network}{,-played}.png and -refused.png.
+# address. WHEEL_SHOTS, when set, receives ios-browser-media-{loopback,network,refused}.png.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SIM=~/.local/share/kennel/vault/skills/swarm/tool/sim
 BUNDLE=com.piercemakes.wheel.phone
@@ -32,6 +33,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
     def do_GET(self):
+        if self.path == "/tall.html":
+            page = b"<!doctype html><meta name=viewport content='width=device-width'>" + b"<p>line</p>" * 80
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
         asked = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         start, end = (int(asked[1]), min(int(asked[2] or len(clip) - 1), len(clip) - 1)) if asked else (0, len(clip) - 1)
         self.send_response(206 if asked else 200)
@@ -50,7 +59,7 @@ python3 "$SCR/serve.py" "$SCR/clip.mp4" "$SPORT" 127.0.0.1 "$HOST" >"$SCR/site.l
 SITE_PID=$!
 check "the clip serves on 127.0.0.1:$SPORT" poll 20 curl -sf -o /dev/null "http://127.0.0.1:$SPORT/clip.mp4"
 
-mkdir -p "$SCR/proj"
+mkdir -p "$SCR/proj" "$SCR/other"
 w space new --dir "$SCR/proj" >/dev/null
 PANE="$(w space ls --json | jget 0.panes.0)"
 w pane kind "$PANE" browser --page "http://localhost:$SPORT/clip.mp4" >/dev/null
@@ -67,30 +76,54 @@ ended() { said "loaded" || said "failed to load"; }
 position() { w pane eval "$PANE" 'document.querySelector("video").currentTime' --on phone 2>&1; }
 moves() { local a b; a="$(position)"; sleep 1; b="$(position)"; echo "$a s, then $b s"; awk -v a="$a" -v b="$b" 'BEGIN { exit !(b + 0 > a + 0) }'; }
 shot() { [ -z "${WHEEL_SHOTS:-}" ] || { mkdir -p "$WHEEL_SHOTS"; sleep 1; xcrun simctl io "$UDID" screenshot "$WHEEL_SHOTS/ios-browser-media-$1.png" >/dev/null 2>&1; }; }
-# plays_clean <name>: the load ended, as loaded, and the video's position moves.
-plays_clean() {
+inline() { [ "$(w pane eval "$PANE" 'document.querySelector("video").webkitDisplayingFullscreen' --on phone 2>&1)" = false ]; }
+loads_clean() {
   check "$1: the load ends" poll 30 ended
   sleep 1
   since | sed 's/^/     /'
   check "$1: the page counts as loaded" said "loaded"
   check "$1: no failure" sh -c "! tail -n +$((SEEN + 1)) '$PLOG' | grep -q 'browser pane $PANE failed to load'"
-  # Before play(), which opens the iPhone's full-screen player over the pane.
-  echo "     player: $(w pane eval "$PANE" '(function () { var v = document.querySelector("video"), r = v.getBoundingClientRect(); return [v.readyState, v.paused, v.controls, r.width, r.height, innerWidth, innerHeight, v.webkitDisplayingFullscreen].join(" ") })()' --on phone 2>&1) (readyState paused controls width height innerWidth innerHeight fullscreen)"
-  shot "$1"
-  w pane eval "$PANE" 'document.querySelector("video").muted = true; document.querySelector("video").play(); 1' --on phone >/dev/null 2>&1
+}
+plays_in_pane() {
   check "$1: the video plays" poll 10 moves
-  w pane eval "$PANE" 'document.querySelector("video").webkitExitFullscreen(); 1' --on phone >/dev/null 2>&1
-  sleep 2
-  shot "$1-played"
+  check "$1: it plays in the pane, not in the full-screen player" inline
+  shot "$1"
 }
 
-SIMCTL_CHILD_WHEEL_PAIR_JSON="$(w remote pair --address 127.0.0.1)" SIMCTL_CHILD_WHEEL_NOTIFICATIONS=off SIMCTL_CHILD_WHEEL_START_SPACE=proj \
+# The phone opens on another space, so the video loads in a pane that is not on screen, then switches to it.
+w space new --dir "$SCR/other" >/dev/null
+SIMCTL_CHILD_WHEEL_PAIR_JSON="$(w remote pair --address 127.0.0.1)" SIMCTL_CHILD_WHEEL_NOTIFICATIONS=off SIMCTL_CHILD_WHEEL_START_SPACE=other \
   xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
-plays_clean loopback
+loads_clean loopback
+w pane focus "$PANE" >/dev/null
+plays_in_pane loopback
+at_top() { [ "$(w pane eval "$PANE" scrollY --on phone 2>&1)" = 0 ]; }
+press() { printf '%s %s' "$PANE" "$1" >"$(dirname "$PLOG")/toolbar-press"; }
+check "loopback: a page loaded off screen starts clear of the header" at_top
+tuck_and_show() {
+  SEEN="$(wc -l <"$PLOG")"
+  press collapse
+  check "$1: the header tucks away" poll 10 said "bars collapsed"
+  press show
+  check "$1: the header comes back" poll 10 said "bars shown by tap"
+  sleep 1
+}
+tuck_and_show loopback
+check "loopback: the page is still clear of the header" at_top
 
 SEEN="$(wc -l <"$PLOG")"
 w pane page "$PANE" "http://$HOST:$SPORT/clip.mp4" --on phone >/dev/null
-plays_clean network
+loads_clean network
+plays_in_pane network
+
+# A page scrolled by less than the header's change in height keeps its place.
+SEEN="$(wc -l <"$PLOG")"
+w pane page "$PANE" "http://$HOST:$SPORT/tall.html" --on phone >/dev/null
+check "a tall page loads" poll 30 said "loaded"
+w pane eval "$PANE" 'scrollTo(0, 10); 1' --on phone >/dev/null
+sleep 1
+tuck_and_show "scrolled page"
+eq "a page scrolled 10 pt stays there" "$(w pane eval "$PANE" scrollY --on phone 2>&1)" 10
 
 SEEN="$(wc -l <"$PLOG")"
 w pane page "$PANE" "http://$HOST:$DEAD/" --on phone >/dev/null

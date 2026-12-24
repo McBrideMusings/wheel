@@ -98,11 +98,15 @@ enum Command {
         /// A name for the toast; sending the same id again replaces it. Default: `notify-<unix ms>`.
         #[arg(long)]
         id: Option<String>,
-        /// A pane the toast is about: clients that hold it add Focus pane and Close pane.
+        /// The pane the focus and close buttons act on.
         #[arg(long)]
         pane: Option<String>,
+        /// A button on the toast, repeatable: `focus` or `close` (the pane `--pane` names), or
+        /// `Label=command`, which runs the command in this folder when clicked.
+        #[arg(long = "button")]
+        buttons: Vec<String>,
         /// Take the toast with this id down instead of showing one.
-        #[arg(long, conflicts_with_all = ["text", "id", "pane"])]
+        #[arg(long, conflicts_with_all = ["text", "id", "pane", "buttons"])]
         clear: Option<String>,
     },
     /// Every shown agent's accounts: each rate-limit window the provider reported (id, percentage,
@@ -3569,6 +3573,9 @@ async fn notify(
     level: NotifyLevel,
     id: Option<String>,
     pane: Option<String>,
+    buttons: Vec<String>,
+    // The folder a command button runs in; none when the toast goes to another machine.
+    dir: Option<String>,
     clear: Option<String>,
 ) -> Result<(), Fail> {
     if let Some(id) = clear {
@@ -3592,16 +3599,45 @@ async fn notify(
             .map_or(0, |d| d.as_millis());
         format!("notify-{ms}")
     });
+    let buttons = buttons
+        .iter()
+        .map(|spec| toast_button(spec, dir.as_deref()))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(why) = wheel_proto::ToastButton::refusal(&buttons, pane.as_deref()) {
+        return Err(Fail::Usage(why.into()));
+    }
+    // A wheeld without `toast_run` would drop the buttons without saying so.
+    if !buttons.is_empty() && !conn.offer.as_ref().is_some_and(|offer| offer.ops.contains("toast_run")) {
+        return Err(Fail::Daemon("this wheeld has no toast buttons; restart it to get them".into()));
+    }
     simple(conn, |req| ClientMsg::Notify {
         req: Some(req),
         id: id.clone(),
         level,
         text,
         pane,
+        buttons,
     })
     .await?;
     println!("{id}");
     Ok(())
+}
+
+/// A `--button` value: `focus`, `close` or `Label=command`.
+fn toast_button(spec: &str, dir: Option<&str>) -> Result<wheel_proto::ToastButton, Fail> {
+    use wheel_proto::ToastButton;
+    match (spec, spec.split_once('=')) {
+        ("focus", _) => Ok(ToastButton::Focus),
+        ("close", _) => Ok(ToastButton::Close),
+        (_, Some((label, command))) => Ok(ToastButton::Run {
+            label: label.trim().to_string(),
+            command: command.to_string(),
+            dir: dir.map(str::to_string),
+            // Another machine's wheeld has no pane of this one's ids.
+            pane: dir.and(std::env::var("WHEEL_PANE").ok()),
+        }),
+        _ => Err(Fail::Usage(format!("--button is focus, close or Label=command, not {spec:?}"))),
+    }
 }
 
 /// Print each shown agent's accounts as lines, then the strip, and fail with exit 3 when any
@@ -8237,8 +8273,13 @@ async fn run() -> ExitCode {
                 level,
                 id,
                 pane,
+                buttons,
                 clear,
-            } => notify(&mut conn, text, level, id, pane, clear).await,
+            } => {
+                let elsewhere = cli.server.as_deref().is_some_and(|s| !servers::is_local(s));
+                let dir = (!elsewhere).then(|| std::env::current_dir().ok()).flatten().map(|d| d.display().to_string());
+                notify(&mut conn, text, level, id, pane, buttons, dir, clear).await
+            }
             Command::Work(WorkCommand::Set {
                 items,
                 stage,
@@ -8803,6 +8844,17 @@ mod older_server_tests {
             }
         });
         (url, ops)
+    }
+
+    #[test]
+    fn a_button_is_focus_close_or_a_label_and_its_command() {
+        use wheel_proto::ToastButton;
+        let parsed = |spec| super::toast_button(spec, None).ok();
+        assert_eq!(parsed("focus"), Some(ToastButton::Focus));
+        assert_eq!(parsed("close"), Some(ToastButton::Close));
+        // Only the first `=` ends the label.
+        assert_eq!(parsed("Run=A=1 make"), Some(ToastButton::Run { label: "Run".into(), command: "A=1 make".into(), dir: None, pane: None }));
+        assert_eq!(parsed("open"), None);
     }
 
     #[tokio::test]
