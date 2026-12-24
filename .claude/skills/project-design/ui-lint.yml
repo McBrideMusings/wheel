@@ -1,0 +1,19 @@
+id: wheel-gpui-literal-color
+language: Rust
+severity: warning
+message: Use a named Wheel theme token for view colors. Keep intentional asset colors in their palette or catalog.
+files:
+  - clients/gpui/src/**/*.rs
+  - clients/gpui/ios/src/**/*.rs
+ignores:
+  - '**/tests/**'
+rule:
+  any:
+    - pattern: rgb($COLOR)
+    - pattern: rgba($COLOR)
+    - pattern: gpui::rgb($COLOR)
+    - pattern: gpui::rgba($COLOR)
+constraints:
+  COLOR:
+    kind: integer_literal
+    regex: '^0[xX][0-9a-fA-F_]+$'
