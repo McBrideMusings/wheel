@@ -50,9 +50,10 @@ final class FilesPaneModel {
         case failed(String)
     }
 
-    /// A clicked link's line, held until the editor shows the file its path names.
+    /// A clicked link's line, held until the editor shows its file.
     struct Jump: Equatable {
-        var path: String
+        /// The file as wheeld resolved it.
+        var file: String
         var line: Int
     }
     var jump: Jump? { didSet { showJumpSource() } }
@@ -62,12 +63,11 @@ final class FilesPaneModel {
         if jumpLine != nil, isMarkdown { markdownSource = true }
     }
 
-    /// `jump`'s line, when the open file is the one it names. The link's path may still start at `~`
-    /// or go through a symlinked folder such as `/tmp`.
+    /// `jump`'s line, when the open file is the one it names.
     var jumpLine: Int? {
         guard let jump, let open else { return nil }
         let full = root.hasSuffix("/") ? root + open : root + "/" + open
-        return full.hasSuffix(jump.path.hasPrefix("~") ? String(jump.path.dropFirst()) : jump.path) ? jump.line : nil
+        return full == jump.file ? jump.line : nil
     }
 
     /// The most of a file the editor holds; a bigger file opens read-only at its first this many bytes.
@@ -85,10 +85,10 @@ final class FilesPaneModel {
     private(set) var open: String?
     /// The tree shows over the open file.
     private(set) var browsing = false
-    private(set) var shown: Shown = .loading
+    private(set) var shown: Shown = .loading { didSet { editsChanged() } }
     /// The editor's text, and the text last read or saved: they differ while there are unsaved edits.
-    var text = ""
-    private(set) var savedText = ""
+    var text = "" { didSet { editsChanged() } }
+    private(set) var savedText = "" { didSet { editsChanged() } }
     /// The open file changed on disk while it held unsaved edits.
     private(set) var changedOnDisk = false
     /// The last save was refused because the file moved on since it was read.
@@ -114,6 +114,8 @@ final class FilesPaneModel {
     private(set) var previewVersion = 0
 
     var edited: Bool { if case .text(false) = shown { text != savedText } else { false } }
+    /// Told when `edited` may have changed, so the phone reports it to wheeld.
+    @ObservationIgnored var editsChanged: () -> Void = {}
 
     private var etag: String?
     private var listReqs: [UInt64: String] = [:]

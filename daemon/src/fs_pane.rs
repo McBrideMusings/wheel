@@ -204,14 +204,15 @@ fn right_of(tree: &Node, pane: &str, take: &dyn Fn(&str, &PaneKind) -> bool) -> 
 impl AppState {
     /// A clicked file link in `pane`: show `path` in a Files pane right of it, in the one-file
     /// pane already there unless that holds unsaved edits. What a Files pane cannot show (a
-    /// folder, a missing file) opens in a browser pane instead. Returns the pane showing it.
-    pub(crate) async fn pane_open_file_link(&self, pane: &str, dir: Option<Dir>, site: Option<PaneSite>, path: &str) -> Result<String, String> {
+    /// folder, a missing file) opens in a browser pane instead. Returns the pane showing it, and the
+    /// resolved file when that is a Files pane.
+    pub(crate) async fn pane_open_file_link(&self, pane: &str, dir: Option<Dir>, site: Option<PaneSite>, path: &str) -> Result<(String, Option<String>), String> {
         let cwd = self.pane_dir(pane)?;
         let target = FilesPath::File(path.to_string());
         let Ok((root, file)) = resolve_target(&target, &cwd) else {
             let full = Path::new(&expand_home(&cwd)).join(expand_home(path.trim()));
             let url = wheel_proto::page_typed(&full.to_string_lossy(), "")?;
-            return self.pane_open(pane, dir, site, Some(url), None, None, None).await;
+            return self.pane_open(pane, dir, site, Some(url), None, None, None).await.map(|new| (new, None));
         };
         let dirty: HashSet<String> = self.dirty_panes.lock().unwrap().values().flatten().cloned().collect();
         let held = {
@@ -228,11 +229,12 @@ impl AppState {
             });
             found
         };
-        match held {
-            Some((id, true)) => Ok(id),
-            Some((id, false)) => self.pane_set_files(&id, &target_in(&cwd, path)).map(|_| id),
-            None => self.pane_open(pane, dir, site, None, None, None, Some(target_in(&cwd, path))).await,
-        }
+        let new = match held {
+            Some((id, true)) => id,
+            Some((id, false)) => self.pane_set_files(&id, &target_in(&cwd, path)).map(|_| id)?,
+            None => self.pane_open(pane, dir, site, None, None, None, Some(target_in(&cwd, path))).await?,
+        };
+        Ok((new, file))
     }
 }
 

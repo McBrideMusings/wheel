@@ -162,6 +162,10 @@ final class PhoneModel {
     private var startWhenMade: [UInt64: (String) -> Void] = [:]
     /// A clicked link's line for a Files pane the layout does not hold yet, by pane id.
     @ObservationIgnored private var pendingJumps: [String: FilesPaneModel.Jump] = [:]
+    /// The line a clicked file link names, by the request that opens its pane.
+    @ObservationIgnored private var linkLines: [UInt64: Int] = [:]
+    /// The Files panes with unsaved edits as this connection last reported them (`panes_dirty`).
+    @ObservationIgnored private var dirtySent: [String] = []
     /// The page of each web pane in the layout, kept across swipes and layout changes.
     private(set) var webPanes: [String: WebPane] = [:]
     /// The page of each artifact card a chat shows now, by the card's page id (`CardRef.artifact`).
@@ -858,6 +862,10 @@ final class PhoneModel {
             remoteRelay.connectedAgain()
             // And each Files pane watches its folder and lists what it shows again.
             for files in heldFiles where filesPanes[files.pane] === files { files.connected() }
+            // wheeld's list of this phone's unsaved edits ended with the last connection.
+            dirtySent = []
+            linkLines = [:]
+            reportDirty()
             artifactEmbeds?.connected()
             // A wheeld without `page_watch` serves each page's event stream over a connection of its own.
             if offer.has("page_watch") {
@@ -1048,7 +1056,11 @@ final class PhoneModel {
                 // The phone's own browser goes there; the Mac's stays where it is.
                 browsers[pane]?.open(url)
             }
-        case let .created(req, id):
+        case let .created(req, id, file):
+            if let line = linkLines.removeValue(forKey: req), let file {
+                let jump = FilesPaneModel.Jump(file: file, line: line)
+                if let files = filesPanes[id] { files.jump = jump } else { pendingJumps[id] = jump }
+            }
             if menuReqs.remove(req) != nil || spaceReqs.remove(req) != nil { Log.info("created \(id)") }
             startWhenMade.removeValue(forKey: req)?(id)
             switch showWhenMade.removeValue(forKey: req) {
@@ -1388,10 +1400,22 @@ final class PhoneModel {
                 self?.daemonHTTP().map { Files(client: $0.client, daemon: $0.url, token: $0.token) }
             }, canSetRoot: { [weak self] in self?.serverOffer.has("fs_set_root") ?? false })
             files.jump = pendingJumps.removeValue(forKey: pane)
+            files.editsChanged = { [weak self] in self?.reportDirty() }
             filesPanes[pane] = files
             Log.info("files pane \(pane): \(want.file ?? want.root)")
             files.connected()
         }
+        reportDirty()
+    }
+
+    /// wheeld holds no editor text: tell it which panes hold unsaved edits, so no file link or
+    /// close from anywhere drops them.
+    private func reportDirty() {
+        guard serverOffer.has("panes_dirty"), case .connected = connection, let client else { return }
+        let edited = filesPanes.values.filter(\.edited).map(\.pane).sorted()
+        guard edited != dirtySent else { return }
+        client.send(.panesDirty(req: nil, panes: edited))
+        dirtySent = edited
     }
 
     /// One `phone.log` line per change of what a plugin pane shows: which script, how many reloads, the error, the state.
@@ -2398,15 +2422,10 @@ final class PhoneModel {
     /// Show the file a chat link names in the Files pane beside the chat, at `line` when it names one.
     private func openFileLink(_ path: String, line: Int?, agent: String) {
         guard let place = links.locate(agent) else { return }
-        // wheeld holds no editor text: name the edited panes for this one request, so it reuses none of them.
-        let edited = serverOffer.has("panes_dirty") ? filesPanes.values.filter(\.edited).map(\.pane) : []
-        if !edited.isEmpty { client?.send(.panesDirty(req: nil, panes: edited)) }
-        menuOp(showing: .pane, then: { [unowned self] id in
-            guard let line else { return }
-            let jump = FilesPaneModel.Jump(path: path, line: line)
-            if let files = filesPanes[id] { files.jump = jump } else { pendingJumps[id] = jump }
-        }) { .paneOpenFile(req: $0, pane: place.pane, path: path) }
-        if !edited.isEmpty { client?.send(.panesDirty(req: nil, panes: [])) }
+        menuOp(showing: .pane) { req in
+            if let line { linkLines[req] = line }
+            return .paneOpenFile(req: req, pane: place.pane, path: path)
+        }
     }
 
     /// The appearance of the chat showing `agent`, from its space's resolved `chat.*` settings.
@@ -2566,7 +2585,13 @@ final class PhoneModel {
         }
     }
     func split(_ pane: String, _ dir: Dir?) { menuOp(showing: .pane) { .paneSplit(req: $0, pane: pane, dir: dir, focus: false) } }
-    func closePane(_ pane: String) { menuOp { .paneClose(req: $0, pane: pane) } }
+    func closePane(_ pane: String) {
+        // The person confirmed dropping this phone's edits (`holdsEdits`).
+        let force = holdsEdits(pane)
+        menuOp { .paneClose(req: $0, pane: pane, force: force) }
+    }
+    /// Whether closing `pane` drops unsaved edits this phone holds; a mirror's edits stay with its source.
+    func holdsEdits(_ pane: String) -> Bool { mirror(pane) == nil && filesPanes[pane]?.edited == true }
     /// Whether `pane` sends no push of its own, as wheeld's layout last said.
     func isQuiet(_ pane: String) -> Bool { spaces.contains { $0.quietPanes.contains(pane) } }
     func setPush(_ pane: String, on: Bool) { menuOp { .panePush(req: $0, pane: pane, on: on) } }

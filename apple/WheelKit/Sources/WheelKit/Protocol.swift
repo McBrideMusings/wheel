@@ -108,7 +108,7 @@ public enum ClientMsg: Sendable, Equatable {
     /// Move a pane, keeping its id and process: beside a pane in any space, to the end of a space,
     /// or into a new space.
     case paneMove(req: UInt64?, pane: String, to: PaneMoveTarget)
-    case paneClose(req: UInt64?, pane: String)
+    case paneClose(req: UInt64?, pane: String, force: Bool = false)
     /// Let `pane` send pushes of its own (`needs_you`, `failed`, `turn_done`), or with `on` false
     /// make it quiet; saved with the pane.
     case panePush(req: UInt64?, pane: String, on: Bool)
@@ -378,8 +378,9 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "pane_set_site", "pane": pane, "site": site.rawValue]; put(req)
         case let .paneMove(req, pane, to):
             o = ["op": "pane_move", "pane": pane, "to": to.object]; put(req)
-        case let .paneClose(req, pane):
+        case let .paneClose(req, pane, force):
             o = ["op": "pane_close", "pane": pane]; put(req)
+            if force { o["force"] = true }
         case let .panePush(req, pane, on):
             o = ["op": "pane_push", "pane": pane, "on": on]; put(req)
         case let .paneSetKind(req, pane, kind, artifact, scope, url, plugin):
@@ -1549,7 +1550,7 @@ public enum ServerMsg: Sendable {
     case builtins(req: UInt64, builtins: [BuiltinInfo])
     /// `builtinUpdate` with `ask` found files a person edited and changed nothing.
     case builtinEdited(req: UInt64, name: String, edited: [EditedFile])
-    case created(req: UInt64, id: String)
+    case created(req: UInt64, id: String, file: String?)
     /// The directories spaces were made for, newest first, in reply to `dirRecent`.
     case dirRecent(req: UInt64, dirs: [RecentDir])
     /// The subfolders of `path` (expanded, absolute), in reply to `dirList`; `error` says why there are none.
@@ -1617,7 +1618,7 @@ public enum ServerMsg: Sendable {
 
 extension ServerMsg: Decodable {
     private enum K: String, CodingKey {
-        case ev, buttons, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins, bookmarks, views, presets
+        case ev, buttons, file, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins, bookmarks, views, presets
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -1771,7 +1772,7 @@ extension ServerMsg: Decodable {
         case "builtin_edited":
             self = .builtinEdited(req: try c.decode(UInt64.self, forKey: .req), name: try c.decode(String.self, forKey: .name),
                                   edited: try c.decode([EditedFile].self, forKey: .edited))
-        case "created": self = .created(req: try c.decode(UInt64.self, forKey: .req), id: try c.decode(String.self, forKey: .id))
+        case "created": self = .created(req: try c.decode(UInt64.self, forKey: .req), id: try c.decode(String.self, forKey: .id), file: try c.decodeIfPresent(String.self, forKey: .file))
         case "dir_recent": self = .dirRecent(req: try c.decode(UInt64.self, forKey: .req), dirs: try c.decode([RecentDir].self, forKey: .dirs))
         case "dir_list":
             self = .dirList(req: try c.decode(UInt64.self, forKey: .req), path: try c.decode(String.self, forKey: .path),

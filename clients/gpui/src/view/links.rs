@@ -432,7 +432,7 @@ impl Client {
                     let file = wheel_proto::FilesPath::File(path.clone());
                     let req = self.send_layout_req(|req| ClientMsg::PaneOpen { req: Some(req), pane, files: Some(file), reuse: true, dir: Some(wheel_proto::Dir::Right), url: None, home: None, artifact: None, scope: None, focus: false, site: None });
                     if let Some(line) = line {
-                        self.files.opening.insert(req, (path, line));
+                        self.files.opening.insert(req, line);
                     }
                 }
             }

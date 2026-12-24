@@ -3534,6 +3534,10 @@ pub enum ServerMsg {
         /// The `panes.placement` strategy that chose the side of a `pane_split` with no side.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placed_by: Option<String>,
+        /// The file a `pane_open` with `reuse` put in the pane, as wheeld resolved it; a client
+        /// matches it against the pane's open file to go to a line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
     },
     /// `pane_start` put something in `pane`. For an agent, `agent` names its agent and
     /// `state` is where it stood when the wait ended: `ready` or `busy`, or `starting` or

@@ -52,7 +52,7 @@ pub struct FilesState {
     /// `fs_set_root` requests by id: the pane asked.
     roots: HashMap<u64, String>,
     /// File links clicked with a line, by request id, until wheeld names the pane showing them.
-    pub(super) opening: HashMap<u64, (String, u32)>,
+    pub(super) opening: HashMap<u64, u32>,
     /// The line to put the cursor on once its file is in an editor.
     jump: Option<Jump>,
     /// The divider being dragged: the pane, the pointer's x at the press and the tree's width then.
@@ -435,9 +435,10 @@ impl Client {
                 }
                 true
             }
-            ServerMsg::Created { req, id, .. } => {
-                let Some((path, line)) = self.files.opening.remove(req) else { return false };
-                self.files.jump = Some(Jump { pane: id.clone(), path, line, frames: 0, asked: Instant::now() });
+            ServerMsg::Created { req, id, file, .. } => {
+                let Some(line) = self.files.opening.remove(req) else { return false };
+                // No file means the path opened in a browser pane: there is no line to go to.
+                self.files.jump = file.clone().map(|path| Jump { pane: id.clone(), path, line, frames: 0, asked: Instant::now() });
                 true
             }
             ServerMsg::Ok { req } => {
@@ -731,8 +732,7 @@ impl Client {
         let Some(p) = self.files.panes.get_mut(pane) else { return };
         let root = p.root.clone();
         let Some(open) = p.open.as_mut() else { return };
-        // The link's path may still start at `~` or go through a symlinked folder such as `/tmp`.
-        if !join(&root, &open.path).ends_with(jump.path.trim_start_matches('~')) || matches!(open.shows, Shows::Loading) {
+        if join(&root, &open.path) != jump.path || matches!(open.shows, Shows::Loading) {
             return;
         }
         if open.shows == Shows::Markdown && !open.source {
