@@ -85,7 +85,7 @@ What a transcript folds into, the words on each line, and the sizes and gaps bel
 
 ## Artifacts
 
-Every artifact page draws with Wheel's design system, `wheel.css`, which wheeld serves to each web pane at `.wheel/wheel.css` (source: `daemon/src/wheel.css`). A page opts in with `<link rel="stylesheet" href=".wheel/wheel.css">` and defines no colours of its own; every built-in artifact does, and a person's own artifact takes the same line.
+Every artifact page draws with Wheel's design system, `wheel.css`, which wheeld serves to each web pane at `.wheel/wheel.css` from the page files folder (`wheel artifact files`; built-in copy: `daemon/src/wheel.css`). A page opts in with `<link rel="stylesheet" href=".wheel/wheel.css">` and defines no colours of its own; every built-in artifact does, and a person's own artifact takes the same line.
 
 - **Colour.** The macOS system colours (red, orange, yellow, green, teal, blue, indigo, purple, pink, gray), tuned for text in light and the system's own values in dark, plus label, secondary and tertiary text, separators, and surfaces: the window (`--bg`), a grouped box on it (`--group`), a fill (`--fill`) and a log's well (`--log-bg`). Light and dark follow the system; `<html data-theme="light|dark">` forces one.
 - **Type.** The system font at body (13 px), callout (12 px), caption (11 px) and title (20 px); monospace only for code, commands and logs.
@@ -95,4 +95,6 @@ Every artifact page draws with Wheel's design system, `wheel.css`, which wheeld 
 - **No chips.** A state is a coloured word or glyph, never a pill or a badge.
 - **Controls.** Push buttons, the accent default button (`button.primary`), segmented controls (`.seg`) and text fields in the macOS shape.
 - **Item actions.** An action on one item (delete, show, open) is a borderless SF Symbol button with a help label, never a text button.
+- **App view.** A page that stands in for part of the app sets `<html class="app">`: the page never scrolls, bounces or zooms as a whole, a `.w-scroll` region scrolls, controls on a touch screen are 34 pt or taller with 44 pt rows and fields of at least 16 px. A page without the class is a document and scrolls.
+- **Sheet, swipe, zoom.** With `.wheel/app.js`: a sheet (`dialog.w-sheet`) rises from the bottom with a grabber in a pane under 700 px, follows a drag down and closes past 40% of its height or on a flick, its backdrop fading with the drag, and is a centred panel in a wider pane; a row (`.w-swipe`) swipes left to one accent action, shown on hover with a mouse; a picture (`.w-zoom`) pinches, pans and double-taps to 2.5×. Reduced motion slides nothing.
 - **Times.** A time shown to the person is their local clock (`3:13pm`, `Nov 16, 3:13pm`), formatted where the time zone is known, never UTC.

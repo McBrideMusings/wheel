@@ -149,7 +149,7 @@ impl Phone {
         if leaf.kind == "browser" {
             return self.browser_page(server, leaf, shown, top, window, cx);
         }
-        if leaf.kind == "web" {
+        if leaf.served_page().is_some() {
             return self.web_page(server, leaf);
         }
         if leaf.kind == "files" {
@@ -391,5 +391,5 @@ impl WhenNot for gpui::Stateful<gpui::Div> {}
 
 /// A pane whose page is a web view behind the GPUI view: nothing may paint over its place.
 fn is_web(leaf: &Leaf) -> bool {
-    matches!(leaf.kind.as_str(), "browser" | "web")
+    leaf.kind == "browser" || leaf.served_page().is_some()
 }

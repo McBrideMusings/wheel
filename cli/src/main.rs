@@ -876,6 +876,13 @@ enum ArtifactCommand {
         /// A file holding one JSON value, or `-` for stdin.
         file: String,
     },
+    /// Print the folder every page's `.wheel/` files are served from, and the files in it that
+    /// differ from wheeld's built-in copy.
+    Files {
+        /// Write the built-in copy over those files, keeping what each held under replaced/.
+        #[arg(long)]
+        update: bool,
+    },
     /// Built-in artifacts: pages wheeld carries and installs for every project on this machine.
     #[command(subcommand)]
     Builtin(BuiltinCommand),
@@ -5993,6 +6000,9 @@ async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result
             if !backend.actions.is_empty() {
                 println!("    actions: {}", backend.actions.join(", "));
             }
+            if let Some(port) = backend.port {
+                println!("    pages: 127.0.0.1:{port}");
+            }
             if let Some(log) = &backend.log {
                 println!("    log: {log}");
             }
@@ -6001,7 +6011,7 @@ async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result
             }
         }
         for pane in &plugin.panes {
-            println!("  {}\t{}\t{}", pane.id, pane.title, pane.script);
+            println!("  {}\t{}\t{}", pane.id, pane.title, pane.page.as_ref().unwrap_or(&pane.script));
         }
         for view in &plugin.views {
             println!("  view {}\t{}\t{}\t{}", view.id, view.title, view.icon, view.script);
@@ -6469,6 +6479,25 @@ async fn artifact_state(
             println!("{}", serde_json::to_string_pretty(&values).map_err(other)?);
             Ok(())
         }
+    }
+}
+
+/// Print the page files' folder and the files that differ from the built-in copy, or update them.
+async fn page_files(conn: &mut Conn, update: bool) -> Result<(), Fail> {
+    let req = conn.req();
+    match conn.call(ClientMsg::PageFiles { req: Some(req), update }, req).await? {
+        ServerMsg::PageFiles { files, .. } => {
+            println!("{}", files.dir);
+            let state = if update { "updated" } else { "differs from the built-in copy" };
+            for file in &files.files {
+                println!("  {state}: {file}");
+            }
+            if let Some(kept) = files.replaced {
+                println!("  the replaced copies are in {kept}");
+            }
+            Ok(())
+        }
+        other => Err(Fail::Other(format!("unexpected reply {other:?}"))),
     }
 }
 
@@ -8595,6 +8624,7 @@ async fn run() -> ExitCode {
                 artifact_data(&mut conn, pane, file).await
             }
             Command::Artifact(ArtifactCommand::Builtin(command)) => builtin(&mut conn, command).await,
+            Command::Artifact(ArtifactCommand::Files { update }) => page_files(&mut conn, update).await,
             Command::Artifact(ArtifactCommand::Show {
                 name,
                 scope,

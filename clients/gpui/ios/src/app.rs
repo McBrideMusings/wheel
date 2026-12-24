@@ -258,7 +258,7 @@ impl Phone {
             && let Some(space) = self.remotes.get(*server).and_then(|r| r.space(space))
         {
             for leaf in (page.saturating_sub(1)..*page + 2).filter_map(|i| self.page_leaf(space, i)) {
-                if leaf.kind == "plugin" {
+                if leaf.kind == "plugin" && leaf.page.is_none() {
                     wanted.push((*server, leaf.id));
                 }
             }

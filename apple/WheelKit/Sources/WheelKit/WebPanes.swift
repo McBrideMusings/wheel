@@ -4,15 +4,30 @@ import Foundation
 /// Web panes: the daemon resolves each one's artifact to the folder its page sits in, serves it at
 /// `/artifacts/<pane>/` and sends `pane_reload` when a file in it changes.
 public enum WebPanes {
-    /// Every web pane in the layout: pane id to the artifact it shows and the browser storage
-    /// its page keeps.
-    public static func panes(_ spaces: [SpaceInfo]) -> [String: (artifact: ArtifactRef, store: UUID)] {
-        var out: [String: (artifact: ArtifactRef, store: UUID)] = [:]
+    /// A page wheeld serves for a pane: whose browser storage it keeps, and where it opens under
+    /// `/artifacts/<pane>/`. A plugin's page (ADR-0080) keeps its storage as `plugin/<plugin>`,
+    /// which no artifact can be called.
+    public struct Served: Equatable, Sendable {
+        public let artifact: ArtifactRef
+        public let path: String
+        public let store: UUID
+    }
+
+    /// Every pane in the layout that shows a page wheeld serves, a web pane's artifact or a plugin
+    /// pane's page, by pane id.
+    public static func panes(_ spaces: [SpaceInfo]) -> [String: Served] {
+        var out: [String: Served] = [:]
         for space in spaces {
             for pane in space.allPanes {
+                let shown: (artifact: ArtifactRef, path: String)
                 if case let .web(artifact) = pane.kind {
-                    out[pane.id] = (artifact, store(cwd: space.dir(of: pane.id), artifact: artifact))
+                    shown = (artifact, "")
+                } else if let page = pane.kind.pluginPage, let plugin = pane.kind.plugin?.plugin {
+                    shown = (ArtifactRef(scope: .project, name: "plugin/\(plugin)"), page)
+                } else {
+                    continue
                 }
+                out[pane.id] = Served(artifact: shown.artifact, path: shown.path, store: store(cwd: space.dir(of: pane.id), artifact: shown.artifact))
             }
         }
         return out
@@ -44,10 +59,10 @@ public enum WebPanes {
     /// and fetches each request from the daemon, wherever it listens.
     public static let scheme = "wheel-page"
 
-    /// Where a client opens web pane `pane`: the artifact's folder under a fixed origin, whatever
-    /// address the daemon has.
-    public static func pageURL(pane: String) -> URL? {
-        URL(string: "\(scheme)://pages/artifacts/\(pane)/")
+    /// Where a client opens web pane `pane`: `path` in its folder under a fixed origin, whatever
+    /// address the daemon has. The path is empty for an artifact, whose page is the folder's own.
+    public static func pageURL(pane: String, path: String = "") -> URL? {
+        URL(string: "\(scheme)://pages/artifacts/\(pane)/\(path)")
     }
 
     /// The daemon's address for a request a page in `pane` made: the same path and query on the

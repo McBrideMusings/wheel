@@ -593,7 +593,7 @@ mod tests {
     fn a_tile_names_the_harness_then_the_program_then_the_kind() {
         let leaf = |kind: &str, harness: Option<&str>, program: Option<&str>| Leaf {
             id: "p".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None,
-            harness: harness.map(Into::into), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, files: None,
+            harness: harness.map(Into::into), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, files: None, page: None,
             program: program.map(|name| wheel_proto::TermProgram { name: name.into(), path: String::new(), argv0: name.into(), script: None }),
         };
         assert_eq!(tile(&leaf("agent", Some("claude"), None)).name(), "claude");

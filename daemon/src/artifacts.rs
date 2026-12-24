@@ -1822,7 +1822,22 @@ fn page_for(name: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     format!(
-        "<!doctype html>\n<meta charset=\"utf-8\">\n<title>{name}</title>\n<h1>{name}</h1>\n<p>This artifact is empty. Write its page in index.html.</p>\n"
+        r#"<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{name}</title>
+<link rel="stylesheet" href=".wheel/wheel.css">
+<script src=".wheel/client.js"></script>
+<script src=".wheel/lightbox.js" defer></script>
+<script src=".wheel/links.js" defer></script>
+<script src=".wheel/prompt.js" defer></script>
+<script src=".wheel/app.js" defer></script>
+<!-- <html class="app"> makes the page an app view: it never scrolls as a whole, so put what scrolls in .w-scroll. -->
+<main class="page">
+<h1>{name}</h1>
+<p>This artifact is empty. Write its page in index.html.</p>
+</main>
+"#
     )
 }
 

@@ -65,11 +65,18 @@ terminal or agent, a pane id showing it works too. `wheel <command> --help` list
   (`--wait` blocks until the key is written: post a question, wait for the answer);
   `wheel artifact data <pane> <file|->` pushes a JSON value into the running page (its
   `wheel.onData(fn)`), no reload. A page loads the helper with `<script src=".wheel/client.js">`.
-  wheeld serves four more under `.wheel/`, each loaded only by a page that names it:
+  wheeld serves five more under `.wheel/`, each loaded only by a page that names it. All six come
+  from the folder `wheel artifact files` prints: an edit there reloads the pages that load the file,
+  and `wheel artifact files --update` writes wheeld's built-in copy back.
   `<link rel="stylesheet" href=".wheel/wheel.css">` (Wheel's page design system),
   `<script src=".wheel/lightbox.js">` (a clicked image at least 48 px each way opens in the full window, except one with `data-no-lightbox` or inside a link or button) and
   `<script src=".wheel/links.js">` (a link to a file in the page's folder opens in a new browser pane) and
-  `<script src=".wheel/prompt.js">` (under each element with `data-prompt="<prompt>"`: a Copy button and an "Open in <agent>" button per agent found on this machine, which opens a chat pane right of the page's pane started with the prompt).
+  `<script src=".wheel/prompt.js">` (under each element with `data-prompt="<prompt>"`: a Copy button and an "Open in <agent>" button per agent found on this machine, which opens a chat pane right of the page's pane started with the prompt) and
+  `<script src=".wheel/app.js" defer>`, the behaviour of wheel.css's app-view parts:
+  `<html class="app">` keeps the page from scrolling or zooming as a whole (a `.w-scroll` region
+  scrolls); `<dialog class="w-sheet" id=x>` with `.w-grabber`, `.w-sheet-head` and `.w-scroll`, opened by
+  `data-sheet="x"` or `wheelSheet.open("x")`, closed by `data-sheet-close`; `<li class="w-swipe">` holding
+  a `.w-swipe-action` button and a `.w-cell`; `<div class="w-zoom"><img></div>`.
 - `wheel config ls | get | set | unset | watch`: settings, for the machine or one space.
 - `wheel preset ls | save | use | rm <terminal|chat> <name>`: a named copy of one area's settings on this machine; `use` writes it back.
 - `wheel guidance show | path [--agent <name>]`: the text an agent is given and the path of the person's own guidance file for every agent or one agent (made empty if missing).
