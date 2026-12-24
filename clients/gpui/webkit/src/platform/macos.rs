@@ -43,6 +43,11 @@ pub fn pane_view(configuration: &WKWebViewConfiguration) -> Retained<WKWebView> 
         // SAFETY: a `- (void)_setWindowOcclusionDetectionEnabled:(BOOL)` setter, checked present above.
         let _: () = unsafe { msg_send![&*view, _setWindowOcclusionDetectionEnabled: false] };
     }
+    // GPUI makes a full-screen window's title bar opaque, and WebKit then pushes a page that reaches under it down and paints a strip over the gap.
+    if view.respondsToSelector(sel!(_setAutomaticallyAdjustsContentInsets:)) {
+        // SAFETY: a `- (void)_setAutomaticallyAdjustsContentInsets:(BOOL)` setter, checked present above.
+        let _: () = unsafe { msg_send![&*view, _setAutomaticallyAdjustsContentInsets: false] };
+    }
     view
 }
 

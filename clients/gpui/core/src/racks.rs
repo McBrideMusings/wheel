@@ -160,7 +160,7 @@ pub const DROP_BAR_RGBA: u32 = (ACCENT << 8) | 0x99;
 /// The hint text on an accent-filled button, as `0xRRGGBBAA`.
 pub const ON_ACCENT_HINT_RGBA: u32 = 0xFFFFFFB3;
 /// Chart series colours, in order.
-pub const CHART_SERIES: [u32; 6] = [0x7FB89A, 0x6AA6D6, 0xD9A55B, 0xC47FB8, 0xD07A6A, 0x9A8FD6];
+pub const CHART_SERIES: [u32; 6] = wheel_charts::SERIES;
 /// The square behind each Settings section's icon.
 pub mod settings_tile {
     pub const GENERAL: u32 = 0x67788A;

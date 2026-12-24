@@ -118,7 +118,7 @@ impl Client {
                 self.toggle_tray();
             }
         } else {
-            self.focus_pane(pane);
+            self.jump_to(pane);
         }
         true
     }

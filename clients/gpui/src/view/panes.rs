@@ -651,7 +651,7 @@ impl Client {
         self.switching_to = switching;
         self.log(format!("space {space} focused by a request{}", pane.map(|p| format!(", pane {p}")).unwrap_or_default()));
         if let Some(pane) = pane.filter(|p| self.space_holding(p).is_some_and(|s| s.id == space)) {
-            self.focus_pane(pane);
+            self.jump_to(pane);
         }
         true
     }
@@ -669,7 +669,7 @@ impl Client {
             // A split's new pane: focused where it is, when this window shows its space.
             (None, Some(home)) => {
                 if self.space_id.as_deref() == Some(home.as_str()) {
-                    self.focus_pane(pane.as_deref().unwrap_or_default());
+                    self.jump_to(pane.as_deref().unwrap_or_default());
                 }
             }
             (space, _) => self.pending_focus = Some((space, pane, at)),
