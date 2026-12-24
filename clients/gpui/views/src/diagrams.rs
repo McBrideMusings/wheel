@@ -24,6 +24,8 @@ type Shown = BTreeMap<(usize, usize), Value>;
 /// Every diagram the transcripts drew, by source, and what each reply showed.
 #[derive(Default)]
 pub struct Diagrams {
+    /// Typeset maths, held here as one more thing a reply draws as a picture.
+    pub formulas: crate::maths::Formulas,
     drawn: RefCell<HashMap<(Kind, String), Rc<Drawing>>>,
     /// Per agent, each (row, nth Mermaid block in it) a reply drew: whether it is a picture, its drawn size, its error.
     shown: RefCell<HashMap<String, Shown>>,
