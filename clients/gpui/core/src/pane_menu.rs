@@ -230,7 +230,7 @@ mod tests {
     use super::*;
 
     fn leaf(kind: &str, harness: Option<&str>) -> Leaf {
-        Leaf { id: "p1".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: harness.map(Into::into), status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None }
+        Leaf { id: "p1".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: harness.map(Into::into), status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None }
     }
 
     fn agent(name: &str, found: bool) -> AgentInfo {

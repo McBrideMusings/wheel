@@ -1159,7 +1159,7 @@ mod window_tests {
         std::fs::write(dir.join("token"), "t").unwrap();
         let endpoint = Endpoint::new("ws://127.0.0.1:1/ws", &dir.join("token")).unwrap();
         let (out, _sent) = crate::daemon::Outbox::detached();
-        let leaf = Leaf { id: "p1".into(), kind: "files".into(), label: "/tmp".into(), term: None, url: None, scope: None, agent: None, harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: Some(("/tmp".into(), None, false)) };
+        let leaf = Leaf { id: "p1".into(), kind: "files".into(), label: "/tmp".into(), term: None, url: None, scope: None, agent: None, harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: Some(("/tmp".into(), None, false)), page: None };
         let window = cx.update(|cx| {
             crate::init(cx);
             let native = Native::new();

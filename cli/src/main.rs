@@ -6036,6 +6036,9 @@ async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result
             if !backend.actions.is_empty() {
                 println!("    actions: {}", backend.actions.join(", "));
             }
+            if let Some(port) = backend.port {
+                println!("    pages: 127.0.0.1:{port}");
+            }
             if let Some(log) = &backend.log {
                 println!("    log: {log}");
             }
@@ -6044,7 +6047,7 @@ async fn plugin_ls(conn: &mut Conn, space: Option<String>, json: bool) -> Result
             }
         }
         for pane in &plugin.panes {
-            println!("  {}\t{}\t{}", pane.id, pane.title, pane.script);
+            println!("  {}\t{}\t{}", pane.id, pane.title, pane.page.as_ref().unwrap_or(&pane.script));
         }
         for view in &plugin.views {
             println!("  view {}\t{}\t{}\t{}", view.id, view.title, view.icon, view.script);

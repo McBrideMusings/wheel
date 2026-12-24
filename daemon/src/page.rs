@@ -161,13 +161,16 @@ impl Page {
 }
 
 impl AppState {
-    /// The page store of web pane or artifact card `pane`, opened from its data directory on first
-    /// use. An error when `pane` is neither.
+    /// The page store of `pane`: a web pane, an artifact card or embed, or a plugin pane whose
+    /// manifest names a page. Opened from its data directory on first use. An error for any other
+    /// pane. What only an artifact may do (`submit`, `run`, `review-flag`) asks for the artifact too.
     pub(crate) fn page(&self, pane: &str) -> Result<Arc<Page>, String> {
-        if self.page_artifact(pane).is_none() {
-            return Err(format!("{pane} is not a web pane or an artifact card"));
+        if self.page_artifact(pane).is_none() && !self.shows_plugin_page(pane) {
+            return Err(format!("{pane} shows no web page"));
         }
         let dir = self.pane_data_dir(pane)?;
+        // A web pane's is made when it is watched; a plugin pane's when its page first needs it.
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut pages = self.pages.lock().unwrap();
         Ok(pages
             .entry(pane.to_string())

@@ -146,7 +146,8 @@ impl Client {
             if !self.card_views.contains_key(&slot.id) {
                 let space = slot.space.clone().or_else(|| self.space_id.clone());
                 let cwd = space.as_deref().and_then(|id| self.spaces.iter().find(|s| s.id == id)).map(|s| s.dir().to_owned()).unwrap_or_default();
-                self.native.open_artifact(&slot.id, &slot.name, slot.scope.name(), space.as_deref(), &cwd, &self.endpoint.daemon());
+                let page = crate::layout::ServedPage { name: slot.name.clone(), scope: slot.scope.name().to_string(), path: String::new() };
+                self.native.open_artifact(&slot.id, &page, space.as_deref(), &cwd, &self.endpoint.daemon());
                 self.log_local(format!("card view opened: {} for artifact {} ({})", slot.id, slot.name, slot.scope.name()));
             }
             let b = rect_of(slot.bounds);

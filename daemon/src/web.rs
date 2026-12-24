@@ -814,6 +814,11 @@ impl AppState {
     /// The file on disk that page `pane` serves at `path`, confined exactly as a request for it
     /// is: an error when the page serves no such file.
     pub(crate) fn page_file(&self, pane: &str, path: &str) -> Result<PathBuf, String> {
+        if let Some(page) = self.plugin_page(pane) {
+            let page = page?;
+            let folder = page.folder().ok_or_else(|| format!("the backend of plugin {} serves this page, so {path:?} names no file", page.host.plugin))?;
+            return resolve(folder, "", path).ok_or_else(|| format!("{path:?} is no file in the page's folder"));
+        }
         let serve = self.serve(pane, path).ok_or_else(|| format!("no web pane {pane}"))??;
         if !inside(&serve.root, &serve.base) {
             return Err("the page's folder leads out of its directory".into());
@@ -1384,7 +1389,8 @@ async fn loopback(
     let (method, path) = (req.method().clone(), req.uri().path().to_string());
     let prefix = format!("/loopback/{port}");
     let label = format!("loopback:{port}");
-    let resp = match crate::proxy::forward_port(port, &prefix, &label, COOKIE, origin, host, req).await {
+    let query = crate::proxy::program_query(req.uri());
+    let resp = match crate::proxy::forward_port(port, &prefix, query, &label, COOKIE, origin, host, req).await {
         Ok(resp) => resp,
         Err(down) => {
             let why = match down {
@@ -1465,8 +1471,15 @@ fn cookie_token(headers: &HeaderMap) -> Option<&str> {
         .find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('='))
 }
 
-fn from_query_token(query: &HashMap<String, String>) -> Option<&str> {
-    query.get("token").map(String::as_str)
+/// The client token in the query of a request for `pane`. A plugin's page may name a parameter of
+/// its own `token`, so there it is the one whose value wheeld gave out, whatever else came with it.
+fn from_query_token<'a>(state: &AppState, pane: &str, query: &'a [(String, String)]) -> Option<&'a str> {
+    let mut tokens = query.iter().filter(|(name, _)| name == "token").map(|(_, value)| value.as_str());
+    if state.shows_plugin_page(pane) {
+        tokens.find(|token| state.is_client_token(token))
+    } else {
+        tokens.next_back()
+    }
 }
 
 /// Check a request to a pane's URLs: the page's own requests may carry an Origin, and only the
@@ -1526,16 +1539,25 @@ async fn artifact(
     State(state): State<Arc<AppState>>,
     Extension(listener): Extension<Listener>,
     UrlPath(params): UrlPath<HashMap<String, String>>,
-    Query(query): Query<HashMap<String, String>>,
+    Query(query): Query<Vec<(String, String)>>,
     req: axum::extract::Request,
 ) -> Response {
     let (uri, headers) = (req.uri().clone(), req.headers().clone());
     let pane = params.get("pane").map(String::as_str).unwrap_or_default();
     let path = params.get("path").map(String::as_str).unwrap_or_default();
     let via = format!("artifacts {pane}/{path}");
-    let from_query = from_query_token(&query);
+    let from_query = from_query_token(&state, pane, &query);
     if let Err(status) = authorize(&state, listener, &via, &headers, from_query) {
         return status.into_response();
+    }
+    let asked = pane.to_string();
+    let reader = state.clone();
+    // Reading manifests can stall on a guarded or synced volume.
+    if let Ok(Some(page)) = tokio::task::spawn_blocking(move || reader.plugin_page(&asked)).await {
+        if let Some(token) = from_query {
+            return token_for_cookie(&via, pane, token, &uri);
+        }
+        return crate::plugin_pages::serve(&state, pane, path, &via, COOKIE, page, req).await;
     }
     if req.method() != axum::http::Method::GET {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -1583,26 +1605,24 @@ async fn artifact(
     };
     // A page in a folder resolves its relative URLs against the address it was loaded from, so a
     // folder asked for without its trailing slash goes to the address with one.
-    if !uri.path().ends_with('/') && is_folder(&root, &name, &path) {
-        let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
-        let Ok(location) = HeaderValue::from_str(&format!("{}/{query}", uri.path())) else {
-            return StatusCode::BAD_REQUEST.into_response();
-        };
-        tracing::info!(
-            via,
-            ?location,
-            "artifact folder redirected to its trailing slash"
-        );
-        return (
-            StatusCode::PERMANENT_REDIRECT,
-            [
-                (header::LOCATION, location),
-                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-            ],
-        )
-            .into_response();
+    if let Some(redirect) = to_folder(&via, &uri, &root, &name, &path) {
+        return redirect;
     }
     serve_file(&via, &file, &headers, req).await
+}
+
+/// The redirect to its trailing slash for an address that names a folder without one.
+pub(crate) fn to_folder(via: &str, uri: &Uri, root: &Path, name: &str, path: &str) -> Option<Response> {
+    if uri.path().ends_with('/') || !is_folder(root, name, path) {
+        return None;
+    }
+    let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
+    let Ok(location) = HeaderValue::from_str(&format!("{}/{query}", uri.path())) else {
+        return Some(StatusCode::BAD_REQUEST.into_response());
+    };
+    tracing::info!(via, ?location, "artifact folder redirected to its trailing slash");
+    let headers = [(header::LOCATION, location), (header::CACHE_CONTROL, HeaderValue::from_static("no-store"))];
+    Some((StatusCode::PERMANENT_REDIRECT, headers).into_response())
 }
 
 /// The bytes of `file`, whole or the `Range` asked for, tagged with its version. A request whose

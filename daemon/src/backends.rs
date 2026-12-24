@@ -553,6 +553,8 @@ pub(crate) struct Backend {
     state: watch::Sender<BackendState>,
     socket: Mutex<Option<ServerSocket>>,
     pgid: Mutex<Option<u32>>,
+    /// The port and key the process serves its pages with (`Backend::pages`).
+    pages: Mutex<Option<(u16, String)>>,
     /// When the start (socket connect and `initialize`) must be done by.
     deadline: Instant,
     /// An `[[external_backend]]`, or a `[backend] connect` socket something listened on:
@@ -563,7 +565,27 @@ pub(crate) struct Backend {
 
 static NEXT_BACKEND: AtomicU64 = AtomicU64::new(1);
 
+/// A loopback port nothing listens on now. The process it is given to binds it.
+fn free_port() -> std::io::Result<u16> {
+    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port())
+}
+
 impl Backend {
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The port the process was given for its pages, and the key that says a request came through
+    /// wheeld. None for a process started before its manifest named a page.
+    pub(crate) fn pages(&self) -> Option<(u16, String)> {
+        self.pages.lock().unwrap().clone()
+    }
+
+    /// Whether wheeld connected to it and never started it.
+    pub(crate) fn is_external(&self) -> bool {
+        self.external.load(Ordering::SeqCst)
+    }
+
     /// What its `initialize` reply said each action does and takes, by action name.
     pub(crate) fn help(&self) -> std::collections::BTreeMap<String, String> {
         self.info.lock().unwrap().help.clone()
@@ -578,6 +600,7 @@ impl Backend {
             info: Mutex::new(info),
             socket: Mutex::new(None),
             pgid: Mutex::new(None),
+            pages: Mutex::new(None),
             deadline: Instant::now() + START_TIMEOUT,
         }
     }
@@ -719,6 +742,8 @@ struct Spec {
     /// The folder the backend serves its video streams in (`WHEEL_PLUGIN_STREAM_DIR`); none for an
     /// external backend, which wheeld does not start.
     stream_dir: Option<PathBuf>,
+    /// The package has a pane that names a page, so its process is given a port to serve it on.
+    pages: bool,
     log: Log,
     /// The manifest's `[backend]`, which the instance reports until it says more.
     declared: BackendInfo,
@@ -1013,6 +1038,7 @@ fn spec_from_manifest(old: &Spec, text: &str) -> Result<Spec, String> {
     Ok(Spec {
         command: declared.command.clone(),
         transport: declared.transport,
+        pages: manifest.panes.iter().any(|p| p.page.is_some()),
         declared,
         ..old.clone()
     })
@@ -1137,6 +1163,7 @@ impl Sup {
         backend.set(|i| {
             i.state = BackendState::Exited;
             i.pid = None;
+            i.port = None;
             i.error = Some(error);
         });
     }
@@ -1239,6 +1266,15 @@ async fn serve(backend: &Arc<Backend>, hub: &Arc<Hub>, spec: &Spec) -> Ended {
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         command.env("WHEEL_PLUGIN_STREAM_DIR", dir);
     }
+    let port = match spec.pages.then(free_port).transpose() {
+        Ok(port) => port,
+        Err(e) => return Ended::failed(format!("no free loopback port for its pages: {e}")),
+    };
+    if let Some(port) = port {
+        let key = crate::devices::random_hex();
+        command.env("WHEEL_PLUGIN_PORT", port.to_string()).env("WHEEL_PLUGIN_KEY", &key);
+        *backend.pages.lock().unwrap() = Some((port, key));
+    }
     let listener = match spec.transport {
         BackendTransport::Stdio => {
             command.stdin(Stdio::piped());
@@ -1264,7 +1300,13 @@ async fn serve(backend: &Arc<Backend>, hub: &Arc<Hub>, spec: &Spec) -> Ended {
     };
     let pid = child.id();
     *backend.pgid.lock().unwrap() = pid;
-    backend.set(|i| i.pid = pid);
+    backend.set(|i| {
+        i.pid = pid;
+        i.port = port;
+    });
+    if let Some(port) = port {
+        tracing::info!(plugin = %spec.plugin, pid, port, "plugin backend given a port for its pages");
+    }
     let why = drive(backend, hub, spec, &mut child, listener).await;
     // Every way out: the whole process group dies, not only the shell, and the shell is reaped.
     backend.reaped();
@@ -1399,6 +1441,9 @@ fn initialized(backend: &Backend, hub: &Hub, spec: &Spec, server: ServerSocket, 
         i.streams = result.streams;
         i.error = None;
     });
+    if let Some(state) = spec.state.upgrade() {
+        state.plugin_pages_up(&spec.key, backend.id);
+    }
 }
 
 /// Connect to an external backend, `initialize` it, then keep the connection until either side
@@ -1883,6 +1928,7 @@ impl Backends {
                     env: Arc::new(Vec::new),
                     socket: PathBuf::new(),
                     stream_dir: None,
+                    pages: false,
                     log: slot.log.clone(),
                     declared: external_declared(ext),
                     watch_dir: None,
@@ -1914,6 +1960,7 @@ impl Backends {
             },
             socket: socket_path(&state.instance_dir, &key),
             stream_dir: Some(stream_dir(&state.instance_dir, &key)),
+            pages: package.info.panes.iter().any(|p| p.page.is_some()),
             log: slot.log.clone(),
             watch_dir: package.dir().map(Path::to_path_buf),
             declared,
@@ -1994,6 +2041,7 @@ impl Backends {
             let live = backend.info.lock().unwrap().clone();
             info.state = live.state;
             info.pid = live.pid;
+            info.port = live.port;
             info.feeds = live.feeds;
             info.actions = live.actions;
             info.help = live.help;
@@ -2927,6 +2975,7 @@ mod tests {
             key: "k".into(),
             plugin: "p".into(),
             command: declared.command.clone(),
+            pages: false,
             transport: BackendTransport::Stdio,
             dir: dir.to_path_buf(),
             space_dir: "/space".into(),

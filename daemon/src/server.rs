@@ -246,6 +246,8 @@ pub struct AppState {
     /// The folders watched for plugin script saves, and the script each plugin pane last sent.
     pub(crate) plugin_watch: Mutex<Option<crate::plugins::Watch>>,
     pub(crate) plugin_seen: Mutex<crate::plugins::Seen>,
+    /// The backend that last answered each plugin pane's page, by pane id.
+    pub(crate) page_backends: Mutex<HashMap<String, crate::plugin_pages::Answered>>,
     /// The views each space's clients were last told (`views_changed`), and the script each view
     /// last sent, by view address.
     pub(crate) views_told: Mutex<HashMap<String, Vec<wheel_proto::ViewInfo>>>,
@@ -526,6 +528,7 @@ impl AppState {
             settings_seen: Mutex::new(Default::default()),
             plugin_watch: Mutex::new(None),
             plugin_seen: Mutex::new(Default::default()),
+            page_backends: Mutex::new(Default::default()),
             views_told: Mutex::new(HashMap::new()),
             view_seen: Mutex::new(HashMap::new()),
             grants_changed: broadcast::channel(16).0,
@@ -1163,15 +1166,7 @@ impl AppState {
     ) -> Result<Caller, StatusCode> {
         let admitted = match (listener, token) {
             (_, None) => None,
-            (Listener::Local, Some(t)) => {
-                // Compare every byte, so the time taken says nothing about how much of a guess matched.
-                let matches = t.len() == self.token.len()
-                    && t.bytes()
-                        .zip(self.token.bytes())
-                        .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-                        == 0;
-                matches.then_some(Caller::Local)
-            }
+            (Listener::Local, Some(t)) => self.is_local_token(t).then_some(Caller::Local),
             (Listener::Remote, Some(t)) => self.devices.authenticate(t, None).map(Caller::Device),
             (Listener::Tailnet(connection), Some(t)) => self
                 .tailnet
@@ -1183,6 +1178,21 @@ impl AppState {
             tracing::warn!(via, ?listener, "refused: missing or wrong token");
             StatusCode::UNAUTHORIZED
         })
+    }
+
+    fn is_local_token(&self, token: &str) -> bool {
+        // Compare every byte, so the time taken says nothing about how much of a guess matched.
+        token.len() == self.token.len()
+            && token
+                .bytes()
+                .zip(self.token.bytes())
+                .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+                == 0
+    }
+
+    /// Whether `token` is a client token of this wheeld's, whichever listener takes it.
+    pub(crate) fn is_client_token(&self, token: &str) -> bool {
+        self.is_local_token(token) || self.devices.issued(token)
     }
 
     /// Tell every client the paired devices changed.

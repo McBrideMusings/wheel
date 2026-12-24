@@ -288,7 +288,7 @@ The gallery's backend (`plugins/gallery/backend.py`) serves `gallery.demo`, `plu
 
 ## Plugin panes
 
-A plugin package is a folder holding `wheel-plugin.toml`: `[plugin]` (`id`, `version`, and optionally `icon`, a Lucide icon name the pane picker draws beside the package) and any number of `[[pane]]` (`id`, `title`, `script`, `reads`, `actions`). `wheeld` finds packages in `<project>/.wheel/plugins/<id>/`, then the same folder beside each `wheel.toml` above the project (nearest first, ADR-0079), then `~/.wheel/plugins/<id>/` (beside the machine `wheel.toml`), then its built-ins (`daemon/plugins/<id>/`, compiled in; `sample` has a counter and a text field). The first package with an id is the one a pane runs, and a project's packages show only in its own spaces (`daemon/src/plugins.rs`). A script path may not leave its package, and a script that with the package's other `.luau` files comes to over 1 MB is refused. Those files are the modules `require` reads: every `.luau` under the package folder but the pane's own script, at most 8 folders deep and 10,000 entries, skipping hidden folders and `node_modules`, `target`, `build`, `dist` and `vendor`, without entering a symlinked folder or reading a symlinked file that resolves outside the package. A module that cannot be read (not UTF-8, no permission) is left out and logged, never a refusal of the pane.
+A plugin package is a folder holding `wheel-plugin.toml`: `[plugin]` (`id`, `version`, and optionally `icon`, a Lucide icon name the pane picker draws beside the package) and any number of `[[pane]]` (`id`, `title`, exactly one of `page` or `script`, `reads`, `actions`). A pane with a `page` is a web page (**Page panes**, below); the rest of this section is about one with a `script`. `wheeld` finds packages in `<project>/.wheel/plugins/<id>/`, then the same folder beside each `wheel.toml` above the project (nearest first, ADR-0079), then `~/.wheel/plugins/<id>/` (beside the machine `wheel.toml`), then its built-ins (`daemon/plugins/<id>/`, compiled in; `sample` has a counter and a text field). The first package with an id is the one a pane runs, and a project's packages show only in its own spaces (`daemon/src/plugins.rs`). A script path may not leave its package, and a script that with the package's other `.luau` files comes to over 1 MB is refused. Those files are the modules `require` reads: every `.luau` under the package folder but the pane's own script, at most 8 folders deep and 10,000 entries, skipping hidden folders and `node_modules`, `target`, `build`, `dist` and `vendor`, without entering a symlinked folder or reading a symlinked file that resolves outside the package. A module that cannot be read (not UTF-8, no permission) is left out and logged, never a refusal of the pane.
 
 A plugin pane is the pane kind `{"kind":"plugin","plugin":"<id>","pane":"<pane id>"}`, set with `pane_set_kind` kind `plugin` and `"plugin":{"plugin":..,"pane":..}` (`wheel pane kind <pane> plugin --plugin <id> --plugin-pane <pane id>`). `plugin_ls` lists the packages a space can use (`wheel plugin ls`); `plugin_source` returns a pane's script and, in `modules`, every other `.luau` file of its package keyed by its path in the package (`lib/ui.luau`; `PROTOCOL_VERSION` 39), and `wheeld` sends `plugin_source` unasked to every connection when a shown pane's script or any of those modules changes on disk (one message per save, after a 100 ms debounce). `PROTOCOL_VERSION` 35.
 
@@ -313,6 +313,60 @@ A control with an `on_change` table (`TextField`, `CheckBox`, `ChoicePicker`, `S
 On the Mac, the GPUI client asks for plugin scripts and feeds on the window's own connection to `wheeld`. When it drops, every plugin pane keeps its view with "lost the connection to wheeld (<reason>), retrying" and each `wheel.action` waiting gets its error. While that `wheeld` is drawn as restarting (ADR-0069) no error shows: the pane keeps its view, and each waiting `wheel.action` fails with an empty message, so the script gets its turn back. When the connection reaches `wheeld` again (a restart included, with a new token), every plugin pane asks for its script and feeds again and reloads in place, so the script's state is kept; terminals, web, browser and agent panes open again. `tools/plugin-reconnect.sh` kills and restarts a fixture `wheeld` under the hidden app and checks both.
 
 On the iPhone, `PhoneModel` keeps one `PluginPaneLink` (`apple/WheelUI/Sources/WheelUI/Plugin/PluginPaneLink.swift`) for each plugin pane in the layout, over the phone's one connection to `wheeld`: it sends `plugin_source`, `feed_subscribe`, `feed_unsubscribe` and `plugin_action` as WheelKit `ClientMsg`s, takes their replies and every pushed `plugin_source` and `feed_update` in `handle`, and gives `data` the same fields as the Mac. A save on the Mac reloads the pane on the phone with its state kept. The script's error is a line over the top of the pane's view, so nothing under it moves. When the connection drops, the pane keeps its view with "lost the connection to wheeld, retrying", each `wheel.action` waiting gets its error, and the next connection asks for the script and every feed again. `phone.log` writes `plugin pane <pane>: <chunk>, reloads <n>, error <message or none>, state <state as JSON>` each time one of those changes, and the debug launch variable `WHEEL_PLUGIN_PRESS=<component id>[,...]` presses components of the first plugin pane once it has drawn. `.claude/skills/project-verify/tools/ios-plugin-pane.sh` checks it in the simulator.
+
+### Page panes
+
+A `[[pane]]` with `page` in place of `script` shows a web page in a web view that fills the pane, on the Mac and the iPhone (ADR-0080). The plugin's backend serves it, or `wheeld` does, from the package's folder, when the package has no `[backend]`. A package with a `[commands]` table is served that way too: Wheel's command backend runs its commands and serves no page.
+
+```toml
+[[pane]]
+id = "main"
+title = "Builds"
+page = "web/index.html"
+watch = ["web/*"]
+
+[backend]
+command = "exec bun server.ts"
+```
+
+- `page` is a path inside the package, with no leading `/` and no `..`. It is also the path the backend is asked for.
+- `watch` (optional, `page` only) lists package files whose change loads the page again, matched as `[backend] watch` is. It restarts nothing; a file in both restarts the backend, and the page loads again when the new process answers `initialize`. A page `wheeld` serves that names no `watch` loads again on any change beside or below it. Hidden folders, `node_modules`, `target` and linked folders are not looked into, unless a `watch` pattern starts inside one.
+- Both of `page` and `script`, or neither, or `watch` beside `script`, is the package's `error` in `plugin ls`.
+
+**What the backend gets.** `wheeld` starts a backend whose package has a page with two more variables, and starts it when the page is first opened:
+
+| Variable | Value |
+| --- | --- |
+| `WHEEL_PLUGIN_PORT` | The port to serve HTTP on, at `127.0.0.1`. A new one for every process |
+| `WHEEL_PLUGIN_KEY` | A random string, new for every process, that `wheeld` sends as `Wheel-Key` with every request it passes on |
+
+The backend listens on the port before it answers `initialize`: `wheeld` passes requests on from then. JSON-RPC stays on the transport it has, and carries the actions `[agent]` grants.
+
+Every request `wheeld` passes on carries five headers, each percent-encoded UTF-8, and any copy the page itself sent is dropped:
+
+| Header | Value |
+| --- | --- |
+| `Wheel-Key` | `WHEEL_PLUGIN_KEY`. **Refuse a request without it**: any program on the machine, and a web site through DNS rebinding, can reach the port |
+| `Wheel-Pane` | The pane's id |
+| `Wheel-Space` | The id of the space it is in |
+| `Wheel-Project` | The project folder the plugin was found from. One backend serves a package's panes in every project |
+| `Wheel-Dir` | The pane's own folder, which a script reads as `data.cwd`: the project's or one below it; empty for a pane that holds none |
+
+`wheeld`'s own token, cookie and `Authorization` are never passed on. A request with a client token in its URL is not passed on, whatever cookie came with it: `wheeld` trades the token for a cookie and the page loads again at its address with no query. Any other query is passed on, a `token` of the page's own included, which is any value that is no client token. `wheeld` picks a free port and lets go of it before the process binds it, so another program can take it in between; the process then fails to listen, and one that exits for it is started again on another port.
+
+**The address.** A client opens `/artifacts/<pane>/<page>` on `wheeld`, behind its token, in the apps as `wheel-page://pages/artifacts/<pane>/<page>`. The backend sees the path with `/artifacts/<pane>` removed: `/web/index.html`. So a page names its files and its data by relative address (`style.css`, `../api/builds`), never from `/`. `.wheel/` under the pane's address is `wheeld`'s: `wheel.css`, `client.js` and its other files, and `wheel artifact state` and `wheel artifact data`. `prompt.js`'s agent buttons work; `links.js` opens a file in a new pane from a page `wheeld` serves, and is refused for one a backend serves, whose links name no file; `client.js`'s `run`, `submit` and review calls are refused, since they belong to an artifact's entry. A browser may open `/artifacts/<pane>/`, which redirects to the page. The Mac app and the iPhone keep one browser storage for each plugin in each project folder.
+
+**Data to the page** is plain web requests, with these limits, set by how both apps load a page:
+
+- `wheeld` passes every response on as its bytes arrive, one that never ends included, and closes the backend's when the page leaves.
+- A response with no `Cache-Control` is given `no-cache`, so a page that loads again asks for each of its files again. A backend that names its own rule keeps it.
+- Live data is an `EventSource` (a `text/event-stream` response). The apps hand a page any other response whole, when it ends, so a `fetch()` read piece by piece gets nothing until then.
+- A WebSocket does not open: the apps' page address cannot carry one.
+- A client of a remote `wheeld` holds at most 16 connections to it, and each open `EventSource` is one. A page keeps one stream, not one per list.
+
+**When there is no page**, the pane says why (the backend's exit, nothing listening on its port, a missing file) with a 502 or 404, and loads by itself when the backend next answers `initialize`. An `[[external_backend]]`, a `[backend]` that `wheeld` attached to through `connect`, and a built-in package cannot serve a page: `wheeld` gives the first two no port, and the third has no folder.
+
+**On the wire** a page pane's kind carries `"page":"web/index.html"` (percent-encoded), kept true to the manifest while the pane is open, and `plugin_ls` lists the pane's `page` and `watch` and the backend's `port`. `plugin_source` and `pane data` are refused for it.
 
 ## Link providers
 

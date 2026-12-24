@@ -2754,13 +2754,13 @@ impl Client {
         }
         self.send(&ClientMsg::PaneSetKind { files: None, home: None, req: None, pane: pane.to_owned(), kind: NewPaneKind::Web, artifact: Some(info.name.clone()), scope: Some(info.scope), url: None, plugin: None });
     }
-    /// The kind of native view `leaf` is bound to: a browser, or an artifact with its scope, name and the pane's directory (its store and scheme handler); none for any other pane.
+    /// The kind of native view `leaf` is bound to: a browser, or a page wheeld serves, with its scope, name, path and the pane's directory (its store and scheme handler); none for any other pane.
     fn native_view_kind(&self, leaf: &Leaf) -> Option<String> {
-        match leaf.kind.as_str() {
-            "web" => Some(format!("web:{}:{}:{}", leaf.scope.as_deref().unwrap_or("project"), leaf.label, self.space_of(&leaf.id).and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default())),
-            "browser" => Some("browser".to_owned()),
-            _ => None,
+        if leaf.kind == "browser" {
+            return Some("browser".to_owned());
         }
+        let page = leaf.served_page()?;
+        Some(format!("web:{}:{}:{}:{}", page.scope, page.name, page.path, self.space_of(&leaf.id).and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default()))
     }
     /// The space holding `pane`, on screen or not.
     pub(super) fn space_of(&self, pane: &str) -> Option<&Space> {
@@ -2795,9 +2795,10 @@ impl Client {
         match leaf.kind.as_str() {
             "browser" => self.native.open_browser(&leaf.id, leaf.url.as_deref().unwrap_or("about:blank"), self.daemon_is_remote()),
             _ => {
+                let Some(page) = leaf.served_page() else { return };
                 let space = self.space_of(&leaf.id);
                 let cwd = space.and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default();
-                self.native.open_artifact(&leaf.id, &leaf.label, leaf.scope.as_deref().unwrap_or("project"), space.map(|s| s.id.as_str()), cwd, &self.endpoint.daemon());
+                self.native.open_artifact(&leaf.id, &page, space.map(|s| s.id.as_str()), cwd, &self.endpoint.daemon());
             }
         }
         wheel_gpui_core::applog::info(wheel_gpui_core::applog::area::UI, &format!("pane {}: native {} view opened in {:.0} ms", leaf.id, leaf.kind, opening.elapsed().as_secs_f64() * 1000.));
@@ -2896,7 +2897,7 @@ impl Client {
         }
         let alive: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).map(|l| l.id.as_str()).collect();
         // A pane that left, or that switched to a kind with no page view, closes its view.
-        let pages: HashSet<String> = self.spaces.iter().flat_map(|s| s.shown()).chain(self.solo_leaf()).filter(|l| matches!(l.kind.as_str(), "web" | "browser")).map(|l| l.id.clone()).collect();
+        let pages: HashSet<String> = self.spaces.iter().flat_map(|s| s.shown()).chain(self.solo_leaf()).filter(|l| self.native_view_kind(l).is_some()).map(|l| l.id.clone()).collect();
         for id in self.opened.keys().cloned().collect::<Vec<_>>() {
             if !self.awaiting_layout && !pages.contains(&id) {
                 self.native.close(&id);
@@ -3507,7 +3508,7 @@ impl Render for Client {
             self.last_sizes.retain(|pane, _| all.contains(pane.as_str()));
         }
         let mut warmed = false;
-        if self.spaces.iter().any(|s| s.all().any(|l| matches!(l.kind.as_str(), "browser" | "web"))) {
+        if self.spaces.iter().any(|s| s.all().any(|l| l.kind == "browser" || l.served_page().is_some())) {
             // Started after this frame, which then makes no view: the two never share a frame.
             warmed = !std::mem::replace(&mut self.web_warmed, true);
             if warmed {
