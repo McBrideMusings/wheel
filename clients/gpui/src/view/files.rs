@@ -37,7 +37,7 @@ pub struct FilesState {
     /// Where this frame placed each Files pane's body: rect, hidden, holes, alpha (`sync_native`).
     pub(super) places: HashMap<String, Placement>,
     /// The Quick Look slots open, by slot key, with what each shows and where it was placed.
-    looks: HashMap<String, (Embedded, Option<Placement>)>,
+    looks: HashMap<String, (Embedded, Option<String>, Option<Placement>)>,
     /// Remote files copied to this Mac to open in another app, and their saves back.
     pub(super) opened: super::open_file::Opened,
     /// A close's Save: the panes still saving, and the step to run once each has saved.
@@ -111,6 +111,8 @@ struct OpenFile {
     shown_ms: Option<u128>,
     /// The file's type as this Mac names it, for a file shown in Quick Look or on the card.
     type_name: Option<String>,
+    /// Video or audio AVFoundation plays: it shows in the app's own player, whose sound the pane is marked for.
+    plays: bool,
     /// The file on this Mac (a remote file's cached copy), and the version it holds.
     local: Option<(String, Option<String>)>,
     /// A copy is on its way.
@@ -153,6 +155,7 @@ impl OpenFile {
             seen: None,
             shown_ms: None,
             type_name: None,
+            plays: false,
             local: None,
             copying: false,
             copy_failed: None,
@@ -242,6 +245,7 @@ impl Client {
             if open.shows == Shows::Binary {
                 let kind = crate::appkit::quick_look::file_type(&extension(&open.path));
                 open.shows = if kind.as_ref().is_some_and(|k| k.previews) { Shows::QuickLook } else { Shows::Card };
+                open.plays = crate::appkit::video::plays(&extension(&open.path));
                 open.type_name = kind.map(|k| k.name);
                 let dir = parent(&open.path).to_owned();
                 if open.shows == Shows::Card && !p.folder.listings.contains_key(&dir) {
@@ -352,33 +356,40 @@ impl Client {
         }
     }
 
-    /// Open, place and close each Files pane's Quick Look view: on the viewer's body while its
-    /// file shows in Quick Look and is on this Mac, hidden while the pane is not drawn.
+    /// Open, place and close each Files pane's Quick Look view, or its player for video and audio:
+    /// on the viewer's body while its file is on this Mac, hidden while the pane is not drawn.
     pub(super) fn sync_files_native(&mut self) {
-        let mut wanted: HashMap<String, (Embedded, Placement)> = HashMap::new();
+        let mut wanted: HashMap<String, (Embedded, Option<String>, Placement)> = HashMap::new();
         for (id, p) in &self.files.panes {
             let Some(open) = p.open.as_ref().filter(|o| o.shows == Shows::QuickLook && o.diff.is_none()) else { continue };
-            let Some((local, _)) = open.local.as_ref() else { continue };
+            let Some((local, version)) = open.local.clone() else { continue };
             let place = match (self.files.places.get(id), open.body.get()) {
                 (Some((_, hidden, holes, alpha)), Some(b)) => ([f64::from(b[0]), f64::from(b[1]), f64::from(b[2]), f64::from(b[3])], *hidden, holes.clone(), *alpha),
                 _ => ([0.; 4], true, vec![], 1.),
             };
-            wanted.insert(format!("{id}#quicklook"), (Embedded::QuickLook { path: local.clone(), version: open.local.as_ref().and_then(|l| l.1.clone()) }, place));
+            let what = if open.plays {
+                Embedded::Video { url: crate::appkit::quick_look::file_url(&local), media: None, controls: true, playing: None, seek: None, gain: 1. }
+            } else {
+                Embedded::QuickLook { path: local, version: version.clone() }
+            };
+            wanted.insert(format!("{id}#quicklook"), (what, version, place));
         }
-        let gone: Vec<String> = self.files.looks.keys().filter(|k| !wanted.contains_key(*k)).cloned().collect();
+        // A player holds the version it opened, so a new one gets a new player.
+        let stale = |key: &String, version: &Option<String>| wanted.get(key).is_none_or(|(what, now, _)| matches!(what, Embedded::Video { .. }) && now != version);
+        let gone: Vec<String> = self.files.looks.iter().filter(|(k, (_, version, _))| stale(k, version)).map(|(k, _)| k.clone()).collect();
         for key in gone {
             self.native.close_embed(&key);
             self.files.looks.remove(&key);
         }
-        for (key, (what, place)) in wanted {
-            let slot = self.files.looks.entry(key.clone()).or_insert_with(|| (what.clone(), None));
-            if slot.1.is_none() || slot.0 != what {
+        for (key, (what, version, place)) in wanted {
+            let slot = self.files.looks.entry(key.clone()).or_insert_with(|| (what.clone(), version, None));
+            if slot.2.is_none() || slot.0 != what {
                 self.native.open_embed(&key, &what);
                 slot.0 = what;
             }
-            if slot.1.as_ref() != Some(&place) {
+            if slot.2.as_ref() != Some(&place) {
                 self.native.place(&key, place.0, place.1, &place.2, place.3);
-                slot.1 = Some(place);
+                slot.2 = Some(place);
             }
         }
     }

@@ -10,7 +10,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_av_foundation::{
-    AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput, AVURLAsset,
+    AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput, AVMediaTypeAudio, AVPlayerTimeControlStatus, AVURLAsset,
 };
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
 use objc2_core_media::CMTime;
@@ -23,9 +23,9 @@ use std::sync::Arc;
 use super::video_stream::Picture;
 use wheel_gpui_core::native::{BrowserEvent, Frame, Daemon, PictureSource, Pixels};
 
-/// The player's properties the observer hears change: the item's readiness, and the player's rate (play, pause, the end).
+/// The player's properties the observer hears change: the item's readiness, the player's rate (play, pause, the end), and what decides whether it is heard.
 const ITEM_KEYS: [&str; 1] = ["status"];
-const PLAYER_KEYS: [&str; 1] = ["rate"];
+const PLAYER_KEYS: [&str; 4] = ["rate", "timeControlStatus", "volume", "muted"];
 
 /// The most one request to wheeld asks for.
 const CHUNK: u64 = 1 << 20;
@@ -143,6 +143,8 @@ struct Watch {
     /// Whether it plays, as last told to or reported by the player: a page's `playing` that
     /// matches it is the page sending back what it heard, and starts nothing.
     playing: Cell<Option<bool>>,
+    /// Whether it makes sound, as last reported.
+    sounding: Cell<bool>,
 }
 
 define_class!(
@@ -164,6 +166,7 @@ define_class!(
             }
             self.ready_seek();
             self.report();
+            self.report_sound();
         }
     }
 );
@@ -196,6 +199,29 @@ impl Observer {
                 let zero = CMTime::with_seconds(0., 600);
                 self.ivars().player.seekToTime_toleranceBefore_toleranceAfter(CMTime::with_seconds(seconds, 600), zero, zero);
             }
+        }
+    }
+
+    /// Whether the player makes sound now: it runs, it is turned up, and what it plays has sound.
+    fn audible(&self) -> bool {
+        let p = &self.ivars().player;
+        // SAFETY: plain properties of the player and its item, read on the main thread.
+        unsafe {
+            p.timeControlStatus() == AVPlayerTimeControlStatus::Playing && p.volume() > 0. && !p.isMuted()
+                && p.currentItem().is_some_and(|i| {
+                    i.tracks().iter().any(|t| t.isEnabled() && t.assetTrack().is_some_and(|a| AVMediaTypeAudio.is_some_and(|audio| *a.mediaType() == *audio)))
+                })
+        }
+    }
+
+    fn report_sound(&self) {
+        self.set_sounding(self.audible());
+    }
+
+    fn set_sounding(&self, playing: bool) {
+        let w = self.ivars();
+        if w.sounding.replace(playing) != playing {
+            let _ = w.frames.unbounded_send(Frame::Event(BrowserEvent::Audio { pane: w.key.clone(), playing }));
         }
     }
 
@@ -249,7 +275,7 @@ impl VideoEmbed {
             let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
             let view = AVPlayerView::initWithFrame(AVPlayerView::alloc(mtm), frame);
             view.setPlayer(Some(&player));
-            let observer = Observer::new(Watch { key: key.to_owned(), frames, player: player.clone(), pending_seek: Cell::new(None), last: RefCell::new(None), playing: Cell::new(None) });
+            let observer = Observer::new(Watch { key: key.to_owned(), frames, player: player.clone(), pending_seek: Cell::new(None), last: RefCell::new(None), playing: Cell::new(None), sounding: Cell::new(false) });
             for k in ITEM_KEYS {
                 item.addObserver_forKeyPath_options_context(&observer, &NSString::from_str(k), NSKeyValueObservingOptions::New, std::ptr::null_mut());
             }
@@ -257,7 +283,11 @@ impl VideoEmbed {
                 player.addObserver_forKeyPath_options_context(&observer, &NSString::from_str(k), NSKeyValueObservingOptions::New, std::ptr::null_mut());
             }
             let tick = observer.clone();
-            let block = RcBlock::new(move |_: CMTime| tick.report());
+            let block = RcBlock::new(move |_: CMTime| {
+                tick.report();
+                // The item's tracks load after it starts, and tell nobody.
+                tick.report_sound();
+            });
             let time_observer = player.addPeriodicTimeObserverForInterval_queue_usingBlock(CMTime::with_seconds(0.25, 600), None, &block);
             Some(Self { view, player, item, output, _loader: loader, shown: (url.to_owned(), media.cloned()), observer, time_observer, applied: (true, None, 1.) })
         }
@@ -363,6 +393,18 @@ fn file_type(mime: Option<&str>, path: &str) -> Retained<NSString> {
     }
 }
 
+/// Whether AVFoundation plays a file with this extension, as the iPhone's Files pane asks.
+// Its replacement, audiovisualContentTypes, needs macOS 26; the app runs on 15.
+#[allow(deprecated)]
+pub fn plays(extension: &str) -> bool {
+    // SAFETY: UTType lookups and a class method, safe on any thread.
+    unsafe {
+        let Some(kind) = UTType::typeWithFilenameExtension(&NSString::from_str(extension)) else { return false };
+        kind.conformsToType(UTTypeAudiovisualContent)
+            && AVURLAsset::audiovisualTypes().iter().any(|t| UTType::typeWithIdentifier(&t).is_some_and(|t| kind.conformsToType(&t)))
+    }
+}
+
 /// `frame` centred on black in a picture of `aspect` (width over height), scaled to fit.
 fn letterbox(frame: Pixels, aspect: f64) -> Option<Pixels> {
     let frame = image::RgbaImage::from_raw(frame.width, frame.height, frame.rgba)?;
@@ -391,6 +433,7 @@ impl Drop for VideoEmbed {
                 self.player.removeObserver_forKeyPath(&self.observer, &NSString::from_str(k));
             }
         }
+        self.observer.set_sounding(false);
         self.view.removeFromSuperview();
     }
 }
@@ -469,6 +512,11 @@ mod tests {
         let stopped = sent.load(Ordering::SeqCst);
         std::thread::sleep(std::time::Duration::from_millis(500));
         assert_eq!(sent.load(Ordering::SeqCst), stopped, "fetching went on after the load was cancelled");
+    }
+
+    #[test]
+    fn a_file_avfoundation_cannot_play_is_not_the_players() {
+        assert_eq!(["mp3", "wav", "mp4", "mov", "mkv", "pdf", ""].map(plays), [true, true, true, true, false, false, false]);
     }
 
     /// A sound is named as one, from wheeld's content type or else its extension, so AVFoundation opens it.

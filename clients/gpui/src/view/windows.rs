@@ -414,6 +414,7 @@ impl Client {
         self.sidebar_more = false;
         self.parked = true;
         self.native.park();
+        self.sound_parked(cx);
         // What the host just hid, so the next draw places what it shows again.
         for placement in self.placed.values_mut() {
             placement.1 = true;

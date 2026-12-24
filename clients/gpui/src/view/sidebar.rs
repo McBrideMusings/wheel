@@ -1519,7 +1519,7 @@ impl Client {
             let space = self.spaces.iter().find(|s| s.id == r.id);
             let tab = space.map(crate::directory::Tab::of);
             let status = tab.as_ref().and_then(|t| t.status.as_ref()).filter(|st| self.status_dots.contains(status::rank(st)));
-            json!({"id": r.id, "session": r.session, "name": space.map(|s| s.name.clone()), "active": self.space_id.as_deref() == Some(r.id.as_str()),
+            json!({"id": r.id, "sound": tab.as_ref().is_some_and(|t| t.sounds(&r.host)), "session": r.session, "name": space.map(|s| s.name.clone()), "active": self.space_id.as_deref() == Some(r.id.as_str()),
                 "frame": [r.rect.x, r.rect.y, r.rect.w, r.rect.h], "more": [r.more.x, r.more.y, r.more.w, r.more.h],
                 "tile": crate::racks::desktop::SIDEBAR_TILE, "stack": tab.as_ref().map_or(0, |t| sidebar::stack(t.tiles.len(), crate::racks::desktop::SIDEBAR_TILE).len()),
                 "status": status.map(status::rank), "dot": status.is_some_and(|st| !matches!(st, PaneStatus::Idle)),
@@ -1530,6 +1530,7 @@ impl Client {
         let top = sidebar::top(r);
         let rect = |r: Rect| json!([r.x, r.y, r.w, r.h]);
         let foot = sidebar::foot(r, self.win.sidebar_filter.is_some());
+        let groups = crate::directory::groups();
         json!({
             "open": self.win.sidebar_open, "shown": self.sidebar_shown(), "frame": [r.x, r.y, r.w, r.h], "rows": rows,
             "top": {"toggle": rect(top.toggle), "agents": rect(top.agents), "palette": rect(top.palette), "new": rect(top.new)},
@@ -1539,14 +1540,14 @@ impl Client {
             "scroll": self.win.sidebar_scroll, "content": placed.content, "list": [r.x, sidebar::TOP_H, r.w, sidebar::list_height(r)],
             "hosts": placed.hosts.iter().map(|(key, f)| {
                 let [new, fold] = sidebar::heading_buttons(*f);
-                json!({"host": key, "frame": rect(*f), "collapsed": self.win.sidebar_collapsed.contains(key), "new": rect(new), "fold": rect(fold)})
+                json!({"host": key, "frame": rect(*f), "sound": self.host_heading_sounds(&groups, key), "collapsed": self.win.sidebar_collapsed.contains(key), "new": rect(new), "fold": rect(fold)})
             }).collect::<Vec<_>>(),
             "sessions": placed.labels.iter().map(|l| {
                 let [new, fold] = sidebar::heading_buttons(l.rect);
-                json!({"host": l.host, "session": l.session, "name": self.sidebar_session_name(&l.host, &l.session), "frame": rect(l.rect),
+                json!({"host": l.host, "session": l.session, "name": self.sidebar_session_name(&l.host, &l.session), "sound": self.session_heading_sounds(&groups, &l.host, &l.session), "frame": rect(l.rect),
                     "collapsed": self.win.sidebar_collapsed.contains(&sidebar::session_fold_key(&l.host, &l.session)), "new": rect(new), "fold": rect(fold)})
             }).collect::<Vec<_>>(),
-            "away": placed.away.iter().map(|t| json!({"host": t.host, "session": t.session, "id": t.id, "name": away_tab(&crate::directory::groups(), &t.host, &t.id).map(|a| a.name.clone()), "frame": rect(t.rect)})).collect::<Vec<_>>(),
+            "away": placed.away.iter().map(|t| json!({"host": t.host, "session": t.session, "id": t.id, "name": away_tab(&groups, &t.host, &t.id).map(|a| a.name.clone()), "sound": away_tab(&groups, &t.host, &t.id).is_some_and(|a| a.sounds(&t.host)), "frame": rect(t.rect)})).collect::<Vec<_>>(),
             "new_sessions": placed.new_sessions.iter().map(|(host, f)| json!({"host": host, "frame": rect(*f)})).collect::<Vec<_>>(),
             "drag": self.space_drag.as_ref().map(|d| json!({"space": d.space, "target": d.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion().map(|(_, i)| i), "insertion_session": self.space_drag_insertion().map(|(s, _)| s), "hint": self.space_drag_hint(),
                 "screen": d.screen.map(|(x, y)| [x, y]), "measured": self.space_drag_world.as_ref().map(|w| json!({"origin": [w.origin.0, w.origin.1], "windows": w.windows.iter().filter(|d| !d.little).map(|d| d.id.clone()).collect::<Vec<_>>(), "popover": w.popover.as_ref().map(|p| p.cards.len())}))})),
@@ -1711,6 +1712,7 @@ impl Client {
                         Some(mark) => Some(self.host_mark_el(key, mark, cx)),
                         None => self.symbol(group.map_or("laptopcomputer", |g| g.icon()), 14., colour),
                     }))
+                    .children(self.speaker(self.host_heading_sounds(&groups, key), 13.))
                     .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(rems(13. / 16.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(colour)).child(lit(&name, &query))))
                 .when(up, |d| d.child(button(format!("sidebar-host-new-{key}"), new, "New Session")
                     .invisible().group_hover(hover.clone(), |s| s.visible())
@@ -1756,7 +1758,8 @@ impl Client {
                     this.open_space_menu(&key, f32::from(e.position.x), f32::from(e.position.y));
                     cx.notify();
                 }))
-                .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center()
+                .child(div().size_full().px(px(10.)).pr(px(2. * sidebar::HEAD_BUTTON + 8.)).flex().items_center().gap(px(6.))
+                    .children(self.speaker(self.session_heading_sounds(&groups, &label.host, &label.session), 12.))
                     .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(rems(11.5 / 16.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_TERTIARY))
                         .child(lit(&self.sidebar_session_name(&label.host, &label.session), &query))))
                 .when(up, |d| d.child(button(format!("sidebar-session-new-{}-{}", label.host, label.session), new, "New Tab")
@@ -1796,7 +1799,7 @@ impl Client {
                         .child(self.field_element(&super::fields::FieldId::SpaceName, &rn.draft))).into_any_element(),
                 None => sidebar_name(&tab.name, &query, if active { racks::TEXT_PRIMARY } else { racks::TEXT_CODE }),
             };
-            let el = self.sidebar_tab(&tab, rr, r, active, cx)
+            let el = self.sidebar_tab(&tab, &row.host, rr, r, active, cx)
                 .group(group.clone())
                 .when(restarting, |d| d.opacity(super::DOWN_OPACITY))
                 .when(dimmed, |d| d.opacity(0.4))
@@ -1848,7 +1851,7 @@ impl Client {
             let Some(tab) = away_tab(&groups, &row.host, &row.id) else { continue };
             let up = groups.iter().find(|g| g.key == row.host).is_none_or(|g| g.up);
             let restarting = groups.iter().any(|g| g.key == row.host && g.restart.blocks());
-            let mut el = self.sidebar_tab(tab, row.rect, r, false, cx).child(sidebar_name(&tab.name, &query, if up { racks::TEXT_CODE } else { racks::TEXT_TERTIARY }))
+            let mut el = self.sidebar_tab(tab, &row.host, row.rect, r, false, cx).child(sidebar_name(&tab.name, &query, if up { racks::TEXT_CODE } else { racks::TEXT_TERTIARY }))
                 .when(restarting, |d| d.opacity(super::DOWN_OPACITY));
             if up {
                 let row = row.clone();
@@ -1973,8 +1976,9 @@ impl Client {
         }
     }
     /// A tab row's pill with its mark: the first pane's tile, the tiles of two more peeking above
-    /// it, and the status dot of the tab's most urgent pane. The caller adds the name.
-    fn sidebar_tab(&self, tab: &crate::directory::Tab, rect: Rect, bar: Rect, active: bool, cx: &App) -> gpui::Div {
+    /// it, and the status dot of the tab's most urgent pane, then the speaker while a pane sounds
+    /// off screen. `host` is the tab's server. The caller adds the name.
+    fn sidebar_tab(&self, tab: &crate::directory::Tab, host: &str, rect: Rect, bar: Rect, active: bool, cx: &App) -> gpui::Div {
         use crate::racks;
         let tile = racks::desktop::SIDEBAR_TILE;
         let front = tab.tiles.first().copied().unwrap_or_else(|| header::Tile::Glyph(crate::tab_icons::own("terminal")));
@@ -1997,6 +2001,20 @@ impl Client {
             .bg(rgb(if active { racks::TITLEBAR_SESSION_PILL } else { racks::WINDOW_BG }))
             .when(!active, |d| d.hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL))))
             .child(mark)
+            .children(self.speaker(tab.sounds(host), 13.).map(|s| s.ml(px(-2.)).mr(px(-3.))))
+    }
+
+    /// Whether session `session`'s divider carries the speaker: folded, it hides a tab that would.
+    fn session_heading_sounds(&self, groups: &[crate::directory::Group], host: &str, session: &str) -> bool {
+        self.sidebar_folds(&sidebar::session_fold_key(host, session)) && Self::session_sounds(groups, host, Some(session))
+    }
+    /// The same of server `host`'s heading.
+    fn host_heading_sounds(&self, groups: &[crate::directory::Group], host: &str) -> bool {
+        self.sidebar_folds(host) && Self::session_sounds(groups, host, None)
+    }
+    /// A filter opens every fold.
+    fn sidebar_folds(&self, key: &str) -> bool {
+        self.win.sidebar_filter.as_ref().is_none_or(|f| f.query.trim().is_empty()) && self.win.sidebar_collapsed.contains(key)
     }
 
     /// A status mark on a tab's tile: needs-you orange, working the turning arc, done
@@ -2100,7 +2118,9 @@ impl Client {
                 pane = pane.bg(gpui::rgba(wash));
             }
             if named {
-                pane = pane.child(div().max_w_full().text_xs().text_color(rgb(DIM)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(preview_name(&p.leaf)));
+                pane = pane.child(div().max_w_full().flex().items_center().gap(px(4.))
+                    .children(self.speaker(crate::sound::any(self.server(), [p.leaf.id.as_str()]), 12.))
+                    .child(div().min_w(px(0.)).text_xs().text_color(rgb(DIM)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(preview_name(&p.leaf))));
             }
             if let (true, Some(colour), Some(line)) = (reasoned, line_colour, line) {
                 pane = pane.child(div().text_xs().text_color(rgb(colour)).max_h(px(30.)).overflow_hidden().child(line));

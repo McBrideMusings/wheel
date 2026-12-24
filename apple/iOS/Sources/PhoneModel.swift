@@ -1141,13 +1141,21 @@ final class PhoneModel {
         client?.send(.renderOffer)
     }
 
+    /// Whether pane `pane`'s page makes sound where it is not on screen: on home, or while another pane's page shows.
+    func sounds(_ pane: String) -> Bool {
+        let source = mirror(pane)?.source ?? pane
+        guard browsers[source]?.sounding ?? webPanes[source]?.sounding ?? false else { return false }
+        guard onScreen, !ServerList.shared.home, let shownPane else { return true }
+        return (mirror(shownPane)?.source ?? shownPane) != source
+    }
+
     /// Keeps one `PhoneBrowser` per browser pane in the layout. Each opens at the pane's home when
     /// it is made and never moves because the layout names another home; it keeps the latest for
     /// `goHome`.
     private func syncBrowsers() {
         let wanted = BrowserPanes.urls(spaces)
         for pane in browsers.keys where wanted[pane] == nil {
-            if let browser = browsers[pane] { PageSchemeHandler.close(browser.view) }
+            browsers[pane]?.close()
             browsers[pane] = nil
             consoleOutbox[pane] = nil
             Log.info("browser pane \(pane) left the layout")
@@ -1271,14 +1279,14 @@ final class PhoneModel {
     /// Artifact card `id` left the screen: its page closes.
     func cardPageHidden(_ id: String) {
         guard let web = cardPages.removeValue(forKey: id) else { return }
-        PageSchemeHandler.close(web.view)
+        web.close()
     }
 
     /// Keeps one `WebPane` per web pane in the layout, loading each new one.
     private func syncWebPanes() {
         let wanted = WebPanes.panes(spaces)
         for (pane, web) in webPanes where wanted[pane]?.artifact != web.artifact {
-            PageSchemeHandler.close(web.view)
+            web.close()
             webPanes[pane] = nil
             Log.info("web pane \(pane) left the layout")
         }

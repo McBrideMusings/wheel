@@ -54,6 +54,6 @@ impl Client {
         });
         let mut style = StyleRefinement::default();
         style = style.absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h));
-        AnyView::from(sidebar.view.clone()).cached(style)
+        super::cached::cached(&sidebar.view, style, cx)
     }
 }

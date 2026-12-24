@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 /// The pane an embed key (`<pane>#<node>`) belongs to.
-fn pane_of(key: &str) -> &str {
+pub(crate) fn pane_of(key: &str) -> &str {
     key.split_once('#').map_or(key, |(pane, _)| pane)
 }
 

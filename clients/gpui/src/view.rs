@@ -62,6 +62,8 @@ mod running;
 mod settings;
 pub mod server;
 mod sidebar;
+mod sound;
+mod cached;
 pub(crate) mod sidebar_view;
 pub(crate) mod term_feed;
 mod switcher;
@@ -488,6 +490,8 @@ pub struct Client {
     metrics: Rc<RefCell<metrics::Metrics>>,
     card_views: HashMap<String, card_rows::CardPlacement>,
     card_panes: HashSet<String>,
+    /// The agent pane each artifact card's page was opened in, by page id.
+    card_holders: HashMap<String, String>,
     /// The artifact cards whose link was clicked open, by page id: each shows its page under the link.
     card_open: HashSet<String>,
     /// The pane host's overlay is the open footer menu's rect (`sync_sidebar_overlay`).
@@ -764,7 +768,7 @@ impl Client {
             popped_frames, card_drag: None, toast_frames: Rc::default(), toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
-            status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
+            status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], agent_views: HashSet::new(), plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
@@ -1397,7 +1401,7 @@ impl Client {
     }
     /// The window is closing: drop its native views, report that it shows nothing (wheeld drops a
     /// window whose view is empty), and leave the connection it shares with the app's other windows.
-    pub fn shutdown(&mut self) {
+    pub fn shutdown(&mut self, cx: &mut App) {
         if self.solo.is_none() {
             let _ = self.out.send(crate::daemon::frame(&ClientMsg::View { req: None, window: self.window_id.clone(), session: None, space: None, pane: None }));
         }
@@ -1411,6 +1415,10 @@ impl Client {
         self.cancel_space_drag(false);
         self.cancel_pane_drag();
         self.native.detach();
+        // The other windows' speakers for what this one played go with it.
+        if crate::sound::forget(&self.window_id, self.server()) {
+            crate::refresh_windows(cx);
+        }
         crate::forget_window(&self.window_id);
     }
     /// What the grid draws, bottom first: the space's grid, then a card per popped tree, the one
@@ -1901,6 +1909,7 @@ impl Client {
             Frame::Event(BrowserEvent::StreamEnded { pane, socket, why, shown }) => self.stream_ended(&pane, &socket, &why, shown),
             Frame::Event(BrowserEvent::Link { pane, url, keys }) => self.open_page_link(&pane, &url, keys, cx),
             Frame::Event(BrowserEvent::EmbedSize { pane, height }) => self.embed_sized(&pane, height, cx),
+            Frame::Event(BrowserEvent::Audio { pane, playing }) => self.sound_heard(&pane, playing, cx),
             Frame::Event(BrowserEvent::Playback { pane, time, duration, playing }) => self.video_playback(&pane, time, duration, playing, cx),
             // What waits on a page's load (a pane drawn alone for a shot) reads it from the host's status; the frame wakes it.
             Frame::Event(BrowserEvent::Loaded { .. }) => {}
@@ -3517,6 +3526,7 @@ impl Render for Client {
             }
         }
         self.sync_native(&layers, warmed, cx);
+        self.sync_sound(cx);
         stages.mark("sync_native");
         self.count_drawn_embeds();
         stages.mark("count_embeds");

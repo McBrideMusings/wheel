@@ -15,6 +15,8 @@ pub const PAGE_H: f32 = 240.;
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardSlot {
     pub id: String,
+    /// The agent whose transcript holds the card.
+    pub agent: String,
     pub name: String,
     pub scope: ArtifactScope,
     pub space: Option<String>,
@@ -101,7 +103,7 @@ impl Client {
                 if !open {
                     return div().child(link);
                 }
-                let slot = CardSlot { id: id.clone(), name: name.clone(), scope: *scope, space: space.clone(), bounds: Bounds::default(), clip: Bounds::default() };
+                let slot = CardSlot { id: id.clone(), agent: agent.to_owned(), name: name.clone(), scope: *scope, space: space.clone(), bounds: Bounds::default(), clip: Bounds::default() };
                 let (slots, last, drew_in) = (self.card_slots.clone(), self.card_last.clone(), self.card_slots.scope());
                 let page = canvas(
                     move |bounds, window, _| {
@@ -146,6 +148,9 @@ impl Client {
             if !self.card_views.contains_key(&slot.id) {
                 let space = slot.space.clone().or_else(|| self.space_id.clone());
                 let cwd = space.as_deref().and_then(|id| self.spaces.iter().find(|s| s.id == id)).map(|s| s.dir().to_owned()).unwrap_or_default();
+                if let Some(pane) = self.agent_pane_id(&slot.agent) {
+                    self.card_holders.insert(slot.id.clone(), pane);
+                }
                 self.native.open_artifact(&slot.id, &slot.name, slot.scope.name(), space.as_deref(), &cwd, &self.endpoint.daemon());
                 self.log_local(format!("card view opened: {} for artifact {} ({})", slot.id, slot.name, slot.scope.name()));
             }
