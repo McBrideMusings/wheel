@@ -9,7 +9,7 @@
 //! page may send the same string with different variables.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -198,6 +198,58 @@ impl AppState {
             }
             _ => Ok(json!({"started": true, "pid": pid, "running": true, "log": log})),
         }
+    }
+}
+
+impl AppState {
+    /// Run a clicked toast button's command as from `pane`, and wait for it: an `Err` is the last
+    /// line it printed. Like a page's run it writes to a log rather than a pipe, so a process it
+    /// leaves in the background holds nothing open, and it outlives a restart of wheeld.
+    pub(crate) async fn toast_run(&self, label: &str, command: &str, dir: Option<&str>, pane: Option<&str>) -> Result<(), String> {
+        let dir = dir.map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or_else(|| "/".into());
+        let runs = self.instance_dir.join("toast-runs");
+        std::fs::create_dir_all(&runs).map_err(|e| format!("make {}: {e}", runs.display()))?;
+        let log = runs.join(format!("{}.log", unix_ms()));
+        let out = std::fs::File::create(&log).map_err(|e| format!("make {}: {e}", log.display()))?;
+        let err = out.try_clone().map_err(|e| e.to_string())?;
+        let mut shell = tokio::process::Command::new("/bin/sh");
+        shell
+            .arg("-c")
+            .arg(command)
+            .current_dir(&dir)
+            .envs(crate::shell::command_env(self.control.lock().unwrap().as_ref(), &self.instance_dir, &self.path()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(out))
+            .stderr(Stdio::from(err))
+            .process_group(0)
+            .kill_on_drop(false);
+        if let Some(pane) = pane {
+            shell.env("WHEEL_PANE", pane);
+            let space = self.spaces.lock().unwrap().spaces.iter().find(|s| crate::spaces::space_find(s, pane).is_some()).map(|s| s.id.clone());
+            if let Some(space) = space {
+                shell.env("WHEEL_SPACE", space);
+            }
+        }
+        let mut child = shell.spawn().map_err(|e| format!("run in {}: {e}", dir.display()))?;
+        let pid = child.id();
+        if let Some(pid) = pid {
+            crate::handoff::outlives_restart(pid);
+        }
+        tracing::info!(%label, ?pane, dir = %dir.display(), ?pid, log = %log.display(), "toast run started");
+        let status = child.wait().await;
+        tracing::info!(%label, ?pid, ?status, "toast run ended");
+        if let Some(pid) = pid {
+            crate::handoff::ended(pid);
+        }
+        let status = status.map_err(|e| e.to_string())?;
+        if status.success() {
+            return Ok(());
+        }
+        let printed = tail(&std::fs::read(&log).unwrap_or_default());
+        Err(match printed.lines().rev().find(|l| !l.trim().is_empty()) {
+            Some(line) => line.chars().take(300).collect(),
+            None => status.to_string(),
+        })
     }
 }
 

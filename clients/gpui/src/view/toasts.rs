@@ -7,6 +7,13 @@ use crate::{pairing::{self, Pairing}, toast_motion::{Frame, Item}, toasts::{Act,
 
 type Widths = Rc<RefCell<HashMap<String, f32>>>;
 
+/// A command button pressed and not yet answered.
+pub(super) struct ToastRun {
+    toast: String,
+    label: String,
+    command: String,
+}
+
 impl Client {
     // MARK: Notices
 
@@ -58,10 +65,39 @@ impl Client {
             Act::RetryRestart(server) if server == crate::daemon::LOCAL => super::server::restart(self.spaces.len()),
             Act::RetryRestart(server) => crate::directory::ask(crate::directory::Ask::Retry { window: self.window_id().to_owned(), server: server.clone() }),
             Act::CancelRollback => super::server::cancel_rollback(),
+            Act::Run { toast, label, command, dir, pane } => self.run_toast_command(toast, label, command, dir.clone(), pane.clone()),
             Act::FocusPane(pane) => self.show_pane(pane),
             Act::ClosePane(pane) => self.ask_close_pane(pane),
             Act::TakeHostCopy(local) => self.take_host_copy(local, cx),
             Act::KeepMacCopy(local) => self.keep_mac_copy(local, cx),
+        }
+    }
+    /// Have wheeld run a command button; a press while that command still runs does nothing.
+    fn run_toast_command(&mut self, toast: &str, label: &str, command: &str, dir: Option<String>, pane: Option<String>) {
+        if self.toast_runs.values().any(|run| run.toast == toast && run.command == command) {
+            return;
+        }
+        let req = self.req();
+        self.toast_runs.insert(req, ToastRun { toast: toast.to_owned(), label: label.to_owned(), command: command.to_owned() });
+        self.log(format!("toast {toast}: {label} pressed"));
+        self.send(&ClientMsg::ToastRun { req: Some(req), label: label.to_owned(), command: command.to_owned(), dir, pane });
+    }
+    /// A command button's command ended: success takes its toast down, a failure says why beside it.
+    fn toast_run_ended(&mut self, req: u64, failed: Option<&String>) {
+        let Some(run) = self.toast_runs.remove(&req) else { return };
+        match failed {
+            None => {
+                // A toast replaced since the press, under the same id, stays.
+                let asked = |t: &Toast| t.buttons.iter().any(|b| matches!(b, wheel_proto::ToastButton::Run { command, .. } if *command == run.command));
+                if self.posted.iter().any(|t| t.id == run.toast && asked(t)) {
+                    self.remove_toast(&run.toast);
+                    // Every other window and client holds the same toast and its button.
+                    if let Some(id) = run.toast.strip_prefix("notify:") {
+                        self.send(&ClientMsg::NotifyClear { req: None, id: id.to_owned() });
+                    }
+                }
+            }
+            Some(why) => self.post(Toast::posted(format!("run:{}:{}", run.toast, run.label), Level::Error, format!("{} failed: {why}", run.label), None)),
         }
     }
     /// Show the space holding `pane` and give it the keyboard.
@@ -89,8 +125,8 @@ impl Client {
     /// A message the stack is built from. Returns whether it was one.
     pub fn on_toast_message(&mut self, message: &ServerMsg) -> bool {
         match message {
-            ServerMsg::Toast { id, level, text, pane } => {
-                self.post(Toast::posted(format!("notify:{id}"), Level::of(level), text.clone(), pane.clone()));
+            ServerMsg::Toast { id, level, text, pane, buttons } => {
+                self.post(Toast { buttons: buttons.clone(), ..Toast::posted(format!("notify:{id}"), Level::of(level), text.clone(), pane.clone()) });
             }
             ServerMsg::ToastClear { id } => self.remove_toast(&format!("notify:{id}")),
             ServerMsg::AgentNotice { agent, notice } => match notice {
@@ -98,7 +134,7 @@ impl Client {
                     let pane = self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.agent.as_deref() == Some(agent)).map(|l| l.id.clone());
                     let mut toast = Toast::posted(format!("chat:{agent}"), Level::Warning, format!("{agent}: {notice}"), pane);
                     toast.dismiss = Dismiss::AgentNotice(agent.clone());
-                    self.post(toast);
+                    self.post(toast.about_pane());
                 }
                 None => self.remove_toast(&format!("chat:{agent}")),
             },
@@ -115,6 +151,8 @@ impl Client {
                 self.tray_answered(*req, true);
             }
             ServerMsg::Ok { req } if self.layout_reqs.remove(req) => self.tray_answered(*req, false),
+            ServerMsg::Ok { req } if self.toast_runs.contains_key(req) => self.toast_run_ended(*req, None),
+            ServerMsg::Error { req: Some(req), message, .. } if self.toast_runs.contains_key(req) => self.toast_run_ended(*req, Some(message)),
             _ => return false,
         }
         true
@@ -430,7 +468,7 @@ impl Client {
             // move with it instead of jumping.
             let height = self.toast_frame_of(&item.slot).unwrap_or(UNDRAWN);
             let room = if self.reduce_motion { 0. } else { (1. - frame.shown) * (height + GAP) };
-            column = column.child(toast_view(item, frame, width, self.reduce_motion, self.toast_widths.clone(), cx).mt(px(-room)));
+            column = column.child(toast_view(item, frame, width, self.reduce_motion, self.toast_widths.clone(), &self.symbols, cx).mt(px(-room)));
         }
         self.toast_widths.borrow_mut().retain(|slot, _| self.toast_motion.items.iter().any(|i| &i.slot == slot));
         if self.toast_motion.moving(now) {
@@ -560,9 +598,9 @@ const ROLL: f32 = 24.;
 const GAP: f32 = 8.;
 const UNDRAWN: f32 = 38.;
 
-/// One notice where its motion has it: a short one with at most one button as a pill, else a card
-/// with the message, its buttons and Copy, and the close button.
-fn toast_view(item: &Item, frame: Frame, width: f32, reduce: bool, widths: Widths, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+/// One notice where its motion has it: a short one with no button as a pill, else a card
+/// with the message over its buttons, then the copy icon and the close button.
+fn toast_view(item: &Item, frame: Frame, width: f32, reduce: bool, widths: Widths, symbols: &Symbols, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     let toast = &item.toast;
     let live = !frame.leaving;
     let base = div().id(gpui::ElementId::Name(format!("toast.{}", item.slot).into())).relative().max_w(px(460f32.min(width - 28.))).bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER)).text_color(rgb(crate::racks::TEXT_PRIMARY)).shadow_lg()
@@ -580,9 +618,9 @@ fn toast_view(item: &Item, frame: Frame, width: f32, reduce: bool, widths: Width
         });
         let rolling = frame.rolled < 1.;
         let shift = |by: f32| px(if reduce { 0. } else { by });
-        pill = pill.child(pill_face(toast, live, cx).flex_none().relative().top(shift((1. - frame.rolled) * ROLL)).opacity(frame.rolled));
+        pill = pill.child(pill_face(toast, live, symbols, cx).flex_none().relative().top(shift((1. - frame.rolled) * ROLL)).opacity(frame.rolled));
         if let Some((was, from)) = item.was.as_ref().filter(|_| rolling) {
-            pill = pill.child(pill_face(was, false, cx).absolute().left_0().top(shift(-frame.rolled * ROLL)).opacity(1. - frame.rolled));
+            pill = pill.child(pill_face(was, false, symbols, cx).absolute().left_0().top(shift(-frame.rolled * ROLL)).opacity(1. - frame.rolled));
             let to = widths.borrow().get(&item.slot).copied();
             if let (Some(from), Some(to)) = (from, to) {
                 pill = pill.w(px(if reduce { from.max(to) } else { from + (to - from) * frame.rolled }));
@@ -593,7 +631,6 @@ fn toast_view(item: &Item, frame: Frame, width: f32, reduce: bool, widths: Width
     let tint = toast.level.colour();
     let badge = badge(toast);
     let actions = actions(toast, live, cx);
-    let copy = copy_button(toast, live, cx);
     if let Some((from, deadline)) = toast.countdown {
         // The bar empties from the left as the deadline nears; the seconds left say the same.
         let now = now_ms().clamp(from, deadline);
@@ -603,11 +640,15 @@ fn toast_view(item: &Item, frame: Frame, width: f32, reduce: bool, widths: Width
             .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_2()
                 .child(div().flex().justify_between().child(toast.text.clone()).child(div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("{left} s"))))
                 .child(div().w_full().h(px(4.)).rounded_full().bg(rgba(crate::racks::FILL_RGBA)).child(div().h_full().w(gpui::relative(fraction)).rounded_full().bg(rgb(tint))))
-                .child(actions.child(copy)));
+                .child(actions))
+            .child(copy_button(toast, live, symbols, cx));
     }
     // A card takes its full width so the message wraps inside it.
     let mut row = base.w(px(460f32.min(width - 28.))).rounded_lg().pl(px(12.)).pr(px(8.)).py(px(10.)).flex().items_start().gap(px(10.)).child(badge)
-        .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_2().child(div().child(toast.text.clone())).child(actions.child(copy)));
+        .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_2().child(div().child(toast.text.clone())).when(!toast.actions.is_empty(), |column| column.child(actions)));
+    if toast.copy {
+        row = row.child(copy_button(toast, live, symbols, cx));
+    }
     if toast.closable {
         row = row.child(close(toast, live, cx));
     }
@@ -619,10 +660,10 @@ fn badge(toast: &Toast) -> gpui::Div {
 }
 
 fn actions(toast: &Toast, live: bool, cx: &mut Context<Client>) -> gpui::Div {
-    let mut row = div().flex().gap(px(6.)).items_center();
+    let mut row = div().flex().flex_wrap().gap(px(6.)).items_center();
     for action in &toast.actions {
         let act = action.act.clone();
-        row = row.child(pill_base(action.title.to_owned(), toast.level.colour()).when(live, |pill| pill.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+        row = row.child(pill_base(action.title.to_string(), toast.level.colour()).when(live, |pill| pill.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             this.run_toast_action(&act, cx);
             cx.stop_propagation();
             cx.notify();
@@ -631,13 +672,17 @@ fn actions(toast: &Toast, live: bool, cx: &mut Context<Client>) -> gpui::Div {
     row
 }
 
-fn copy_button(toast: &Toast, live: bool, cx: &mut Context<Client>) -> gpui::Div {
+fn copy_button(toast: &Toast, live: bool, symbols: &Symbols, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     let copied = toast.text.clone();
-    pill_base("Copy".into(), toast.level.colour()).when(live, |pill| pill.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-        this.log(format!("toast: copied {} characters", copied.chars().count()));
-        cx.stop_propagation();
-    })))
+    let glyph = wheel_plugin_view::symbols::symbol(symbols, crate::appkit::images::symbol, "doc.on.doc", 12., crate::racks::TEXT_PRIMARY).unwrap_or_else(|| div().text_xs().child("⧉").into_any_element());
+    div().id("toast.copy").w(px(22.)).h(px(22.)).rounded_full().flex_none().cursor_pointer().bg(rgba(crate::racks::FILL_RGBA)).flex().items_center().justify_center()
+        .tooltip(wheel_plugin_view::tooltip::tip("Copy"))
+        .child(glyph)
+        .when(live, |x| x.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+            this.log(format!("toast: copied {} characters", copied.chars().count()));
+            cx.stop_propagation();
+        })))
 }
 
 fn close(toast: &Toast, live: bool, cx: &mut Context<Client>) -> gpui::Div {
@@ -647,7 +692,7 @@ fn close(toast: &Toast, live: bool, cx: &mut Context<Client>) -> gpui::Div {
 }
 
 /// A pill's one line. A restart under way leads with a spinner and ends with a dot per step.
-fn pill_face(toast: &Toast, live: bool, cx: &mut Context<Client>) -> gpui::Div {
+fn pill_face(toast: &Toast, live: bool, symbols: &Symbols, cx: &mut Context<Client>) -> gpui::Div {
     use crate::restart::Mark;
     let running = toast.steps.iter().any(|(_, mark)| *mark == Mark::Now);
     let mark = if running {
@@ -670,7 +715,7 @@ fn pill_face(toast: &Toast, live: bool, cx: &mut Context<Client>) -> gpui::Div {
         row = row.child(actions(toast, live, cx));
     }
     if toast.copy {
-        row = row.child(copy_button(toast, live, cx));
+        row = row.child(copy_button(toast, live, symbols, cx));
     }
     if toast.closable {
         row = row.child(close(toast, live, cx));

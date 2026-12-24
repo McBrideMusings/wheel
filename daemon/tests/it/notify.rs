@@ -59,6 +59,7 @@ async fn a_notify_reaches_every_attached_connection_and_a_clear_follows() {
         level: NoticeLevel::Error,
         text: "it broke".into(),
         pane: Some("p4".into()),
+        buttons: vec![],
     };
     assert_eq!(next_toast(&mut watcher).await, want);
     assert_eq!(next_toast(&mut sender).await, want);
@@ -86,6 +87,41 @@ async fn a_notify_reaches_every_attached_connection_and_a_clear_follows() {
     };
     assert_eq!(refusal.0, Some(3));
     assert!(refusal.1.contains("1 to 4000 bytes"), "{}", refusal.1);
+
+    // A clicked command button: `ok` when it succeeds, else its last line, and a process it
+    // leaves in the background holds nothing up.
+    for (req, command, want) in [
+        (4, "sleep 5 & test $WHEEL_PANE = p4", None),
+        (5, "echo first; echo boom >&2; exit 3", Some("boom")),
+        (6, "false", Some("exit status: 1")),
+    ] {
+        let op = format!(r#"{{"op":"toast_run","req":{req},"label":"Go","command":"{command}","pane":"p4"}}"#);
+        sender.send(Message::Text(op.into())).await.unwrap();
+        let answer = loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), sender.next()).await.expect("the command ended").unwrap().unwrap();
+            let Message::Text(text) = frame else { continue };
+            match serde_json::from_str(&text).unwrap() {
+                ServerMsg::Ok { req: at } if at == req => break None,
+                ServerMsg::Error { req: Some(at), message, .. } if at == req => break Some(message),
+                _ => {}
+            }
+        };
+        assert_eq!(answer.as_deref(), want, "{command}");
+    }
+
+    // A pane button with no pane is refused.
+    sender
+        .send(Message::Text(r#"{"op":"notify","req":7,"id":"n3","level":"notice","text":"x","buttons":[{"kind":"focus"}]}"#.into()))
+        .await
+        .unwrap();
+    let refused = loop {
+        let frame = tokio::time::timeout(Duration::from_secs(2), sender.next()).await.unwrap().unwrap().unwrap();
+        let Message::Text(text) = frame else { continue };
+        if let ServerMsg::Error { req: Some(7), message, .. } = serde_json::from_str(&text).unwrap() {
+            break message;
+        }
+    };
+    assert!(refused.contains("need a pane"), "{refused}");
 
     // A connection made afterwards is told nothing: the daemon holds no toast.
     let (mut late, _) = tokio_tungstenite::connect_async(url).await.unwrap();

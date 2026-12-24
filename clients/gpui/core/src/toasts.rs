@@ -2,7 +2,8 @@
 //! three at the bottom right with a count of the rest, and the order they come in. The model is pure; `view/toasts.rs`
 //! draws it.
 use crate::restart::{Mark, Phase, Restart};
-use wheel_proto::NoticeLevel;
+use std::borrow::Cow;
+use wheel_proto::{NoticeLevel, ToastButton};
 
 /// How a notice reads: green for news, orange for a warning, red for an error. Ordered by weight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,6 +57,8 @@ pub enum Act {
     CancelRollback,
     FocusPane(String),
     ClosePane(String),
+    /// Run a command button of the toast `toast` on the wheeld that sent it.
+    Run { toast: String, label: String, command: String, dir: Option<String>, pane: Option<String> },
     /// Replace the Mac's copy of a remote file (by its path here), whose save its host refused,
     /// with the host's version.
     TakeHostCopy(String),
@@ -67,8 +70,8 @@ pub enum Act {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Action {
-    pub id: &'static str,
-    pub title: &'static str,
+    pub id: Cow<'static, str>,
+    pub title: Cow<'static, str>,
     pub act: Act,
 }
 
@@ -99,15 +102,17 @@ pub struct Toast {
     pub level: Level,
     pub text: String,
     pub actions: Vec<Action>,
-    /// The pane the notice is about; it gets Focus pane and Close pane buttons while it exists.
+    /// The pane the notice is about, which Focus pane and Close pane act on.
     pub pane: Option<String>,
+    /// The buttons its sender asked for; `stack` makes them `actions`.
+    pub buttons: Vec<ToastButton>,
     pub dismiss: Dismiss,
     pub closable: bool,
     /// A bar that empties from `from` to `deadline` (unix ms): the rollback's countdown.
     pub countdown: Option<(u64, u64)>,
     /// A restart's three steps, drawn as dots after the text.
     pub steps: Vec<(&'static str, Mark)>,
-    /// The Copy button.
+    /// The copy icon.
     pub copy: bool,
     /// The notice this one turns into rather than sits beside: the update offer and this window's
     /// restart share one.
@@ -121,14 +126,22 @@ impl Toast {
     pub fn posted(id: String, level: Level, text: String, pane: Option<String>) -> Self {
         Toast { pane, ..Toast::notice(&id, level, text, Dismiss::Posted, true) }
     }
+    /// A posted notice about `pane` that offers to show or close it: wheeld's own refusals.
+    fn pane_buttons() -> Vec<ToastButton> {
+        vec![ToastButton::Focus, ToastButton::Close]
+    }
+    pub fn about_pane(mut self) -> Self {
+        self.buttons = Self::pane_buttons();
+        self
+    }
     /// A notice about nothing in particular: no pane, no buttons, no countdown.
     fn notice(id: &str, level: Level, text: impl Into<String>, dismiss: Dismiss, closable: bool) -> Self {
-        Toast { id: id.into(), level, text: text.into(), actions: vec![], pane: None, dismiss, closable, countdown: None, steps: vec![], copy: true, shared: None }
+        Toast { id: id.into(), level, text: text.into(), actions: vec![], pane: None, buttons: vec![], dismiss, closable, countdown: None, steps: vec![], copy: true, shared: None }
     }
-    /// A short message with at most one button sits on one line, as a pill; a restart and the
-    /// update offer before it always do.
+    /// A short message with no button sits on one line, as a pill; a restart and the update offer
+    /// before it always do. Anything with buttons is a card, the buttons under the message.
     pub fn compact(&self) -> bool {
-        !self.copy || (self.countdown.is_none() && self.text.chars().count() <= 60 && self.actions.len() <= 1)
+        !self.copy || (self.countdown.is_none() && self.text.chars().count() <= 60 && self.actions.is_empty())
     }
     /// What keeps a notice one object on screen while it changes.
     pub fn slot(&self) -> &str {
@@ -233,22 +246,22 @@ fn restart_notice(r: &Restarting) -> Toast {
     }
     // A rolled-back update has no newer version left to run.
     if r.restart.phase() == Phase::Failed && !r.restart.kept_old() && r.can_retry {
-        toast.actions = vec![Action { id: "retry", title: "Retry", act: Act::RetryRestart(r.server.clone()) }];
+        toast.actions = vec![Action { id: "retry".into(), title: "Retry".into(), act: Act::RetryRestart(r.server.clone()) }];
     }
     toast
 }
 
 /// Every notice now, in the order they stack from the top: the client update, the server update,
 /// a rollback counting down or a lost connection, a rollback done, the daemon's last refusal,
-/// then what was posted (`notify` toasts and agents' notices). A notice about a pane that exists
-/// gets Focus pane and Close pane after its own buttons.
+/// then what was posted (`notify` toasts and agents' notices). A notice has its own buttons, then
+/// those its sender asked for; the pane ones only while the pane exists.
 pub fn stack(sources: &Sources, posted: &[Toast], pane_exists: impl Fn(&str) -> bool) -> Vec<Toast> {
     let mut list = vec![];
     if let Some(installed) = sources.client_installed
         && Some(installed) != sources.client_update_dismissed
     {
         list.push(Toast {
-            actions: vec![Action { id: "relaunch", title: "Relaunch Wheel", act: Act::Relaunch }],
+            actions: vec![Action { id: "relaunch".into(), title: "Relaunch Wheel".into(), act: Act::Relaunch }],
             ..Toast::notice("client-update", Level::Notice, "A newer Wheel is installed", Dismiss::ClientUpdate(installed), true)
         });
     }
@@ -259,7 +272,7 @@ pub fn stack(sources: &Sources, posted: &[Toast], pane_exists: impl Fn(&str) -> 
         && Some(key) != sources.server_update_dismissed.as_ref()
     {
         list.push(Toast {
-            actions: if sources.server_restart_available { vec![Action { id: "restart", title: "Restart Server", act: Act::RestartServer }] } else { vec![] },
+            actions: if sources.server_restart_available { vec![Action { id: "restart".into(), title: "Restart Server".into(), act: Act::RestartServer }] } else { vec![] },
             copy: false,
             shared: Some(OWN_SERVER),
             ..Toast::notice("server-update", Level::Notice, crate::server::UPDATED, Dismiss::ServerUpdate(key.clone()), true)
@@ -267,7 +280,7 @@ pub fn stack(sources: &Sources, posted: &[Toast], pane_exists: impl Fn(&str) -> 
     }
     if let Some(offer) = &sources.rollback_offer {
         list.push(Toast {
-            actions: vec![Action { id: "cancel", title: "Cancel", act: Act::CancelRollback }],
+            actions: vec![Action { id: "cancel".into(), title: "Cancel".into(), act: Act::CancelRollback }],
             countdown: Some((offer.from, offer.deadline)),
             ..Toast::notice("rollback", Level::Warning, "Rolling back", Dismiss::Posted, false)
         });
@@ -278,13 +291,23 @@ pub fn stack(sources: &Sources, posted: &[Toast], pane_exists: impl Fn(&str) -> 
         list.push(Toast::notice("rolled-back", Level::Notice, format!("Rolled back to {target}"), Dismiss::RolledBack, true));
     }
     if let Some(error) = &sources.layout_error {
-        list.push(Toast { pane: pane_named(error), ..Toast::notice("layout-error", Level::Error, error.clone(), Dismiss::LayoutError, true) });
+        list.push(Toast { pane: pane_named(error), ..Toast::notice("layout-error", Level::Error, error.clone(), Dismiss::LayoutError, true) }.about_pane());
     }
     list.extend(posted.iter().cloned());
     for toast in &mut list {
-        if let Some(pane) = toast.pane.clone().filter(|p| pane_exists(p)) {
-            toast.actions.push(Action { id: "focus", title: "Focus pane", act: Act::FocusPane(pane.clone()) });
-            toast.actions.push(Action { id: "close", title: "Close pane", act: Act::ClosePane(pane) });
+        let pane = toast.pane.clone().filter(|p| pane_exists(p));
+        for (ix, button) in toast.buttons.iter().enumerate() {
+            let action = match (button, &pane) {
+                (ToastButton::Focus, Some(pane)) => Action { id: "focus".into(), title: "Focus pane".into(), act: Act::FocusPane(pane.clone()) },
+                (ToastButton::Close, Some(pane)) => Action { id: "close".into(), title: "Close pane".into(), act: Act::ClosePane(pane.clone()) },
+                (ToastButton::Focus | ToastButton::Close, None) => continue,
+                (ToastButton::Run { label, command, dir, pane }, _) => Action {
+                    id: format!("run-{ix}").into(),
+                    title: label.clone().into(),
+                    act: Act::Run { toast: toast.id.clone(), label: label.clone(), command: command.clone(), dir: dir.clone(), pane: pane.clone() },
+                },
+            };
+            toast.actions.push(action);
         }
     }
     list
@@ -326,16 +349,20 @@ mod tests {
     }
 
     #[test]
-    fn stacks_in_order_and_adds_pane_buttons() {
-        let posted = vec![Toast::posted("notify:a".into(), Level::Notice, "hi".into(), Some("p1".into()))];
+    fn stacks_in_order_with_the_buttons_asked_for() {
+        let run = ToastButton::Run { label: "Open log".into(), command: "true".into(), dir: None, pane: None };
+        let asked = Toast { buttons: vec![ToastButton::Focus, run], ..Toast::posted("notify:a".into(), Level::Notice, "hi".into(), Some("p1".into())) };
+        let bare = Toast::posted("notify:b".into(), Level::Notice, "no buttons".into(), Some("p1".into()));
+        let posted = vec![asked, bare];
         let sources = Sources { client_installed: Some(5), server_updated: Some("protocol 32".into()), server_restart_available: true, layout_error: Some("no such pane p7".into()), ..Sources::default() };
         let list = stack(&sources, &posted, |p| p == "p1");
-        assert_eq!(list.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["client-update", "server-update", "layout-error", "notify:a"]);
-        assert_eq!((list[1].text.as_str(), list[1].actions[0].title), ("The server was updated.", "Restart Server"));
+        assert_eq!(list.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["client-update", "server-update", "layout-error", "notify:a", "notify:b"]);
+        assert_eq!((list[1].text.as_str(), list[1].actions[0].title.as_ref()), ("The server was updated.", "Restart Server"));
         assert_eq!(list[2].pane.as_deref(), Some("p7"));
         assert!(list[2].actions.is_empty(), "a pane that is gone gets no buttons");
-        assert_eq!(list[3].actions.iter().map(|a| a.title).collect::<Vec<_>>(), ["Focus pane", "Close pane"]);
-        assert!(!list[3].compact(), "two buttons make a card");
+        assert_eq!(list[3].actions.iter().map(|a| a.title).collect::<Vec<_>>(), ["Focus pane", "Open log"]);
+        assert!(!list[3].compact(), "buttons make a card");
+        assert!(list[4].actions.is_empty() && list[4].compact(), "naming a pane adds no button");
         let dismissed = Sources { client_update_dismissed: Some(5), server_update_dismissed: Some("protocol 32".into()), ..sources };
         assert_eq!(stack(&dismissed, &[], |_| false).len(), 1);
     }
@@ -355,7 +382,7 @@ mod tests {
         let sources = Sources { rollback_offer: Some(offer), unreachable: Some("refused".into()), rolled_back_to: Some("v0".into()), ..Sources::default() };
         let list = stack(&sources, &[], |_| false);
         assert_eq!(list.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["rollback", "rolled-back"]);
-        assert_eq!((list[0].text.as_str(), list[0].actions[0].title, list[0].closable, list[0].countdown), ("Rolling back", "Cancel", false, Some((10, 20))));
+        assert_eq!((list[0].text.as_str(), list[0].actions[0].title.as_ref(), list[0].closable, list[0].countdown), ("Rolling back", "Cancel", false, Some((10, 20))));
         assert_eq!((list[1].text.as_str(), list[1].closable), ("Rolled back to v0", true));
         let down = Sources { unreachable: Some("refused".into()), ..Sources::default() };
         let list = stack(&down, &[], |_| false);
@@ -376,7 +403,7 @@ mod tests {
         restart.down();
         restart.fail();
         let list = stack(&of(restart), &[], |_| false);
-        assert_eq!((list[0].text.as_str(), list[0].actions[0].title, list[0].closable), ("dev did not come back", "Retry", false));
+        assert_eq!((list[0].text.as_str(), list[0].actions[0].title.as_ref(), list[0].closable), ("dev did not come back", "Retry", false));
     }
 
     #[test]

@@ -1741,12 +1741,32 @@ async fn wheel_call(
             if id.len() > 200 {
                 return Err(bad_args(method, "id is at most 150 bytes"));
             }
+            let mut buttons: Vec<wheel_proto::ToastButton> = parsed("buttons")?
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| bad_args(method, e))?
+                .unwrap_or_default();
+            if let Some(why) = wheel_proto::ToastButton::refusal(&buttons, text("pane").as_deref()) {
+                return Err(bad_args(method, why));
+            }
+            // A command button runs what `command.run` would, so it needs the same grant.
+            for button in &mut buttons {
+                if let wheel_proto::ToastButton::Run { command, dir, pane, .. } = button {
+                    // The grant names a command, never a folder to run it in or a pane to run it as.
+                    (*dir, *pane) = (None, text("pane"));
+                    let need = format!("run:{command}");
+                    if !needs.contains(&need) {
+                        return Err(bad_args(method, format!("a button runs a command [backend] needs does not name: {need:?}")));
+                    }
+                }
+            }
             tracing::info!(%plugin, %id, ?level, bytes = body.len(), "plugin toast sent");
             let _ = state.global.send(wheel_proto::ServerMsg::Toast {
                 id,
                 level,
                 text: body,
                 pane: text("pane"),
+                buttons,
             });
             Ok(json!({}))
         }

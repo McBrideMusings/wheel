@@ -218,8 +218,8 @@ fn refused_notice(local: &str, failed: Option<&str>) -> crate::toasts::Toast {
     }
     Toast {
         actions: vec![
-            Action { id: "keep-mine", title: "Keep Mine", act: Act::KeepMacCopy(local.to_owned()) },
-            Action { id: "take-theirs", title: "Take Theirs", act: Act::TakeHostCopy(local.to_owned()) },
+            Action { id: "keep-mine".into(), title: "Keep Mine".into(), act: Act::KeepMacCopy(local.to_owned()) },
+            Action { id: "take-theirs".into(), title: "Take Theirs".into(), act: Act::TakeHostCopy(local.to_owned()) },
         ],
         ..Toast::posted(format!("save-back:{local}"), Level::Error, text, None)
     }

@@ -2217,8 +2217,11 @@ async fn handle(
             level,
             text,
             pane,
+            buttons,
         } => {
-            if text.trim().is_empty() || text.len() > 4000 || id.is_empty() || id.len() > 200 {
+            if let Some(why) = wheel_proto::ToastButton::refusal(&buttons, pane.as_deref()) {
+                Some(failed(req, why.into()))
+            } else if text.trim().is_empty() || text.len() > 4000 || id.is_empty() || id.len() > 200 {
                 Some(failed(
                     req,
                     "notify needs a text of 1 to 4000 bytes and an id of 1 to 200 bytes".into(),
@@ -2231,9 +2234,24 @@ async fn handle(
                     level,
                     text,
                     pane,
+                    buttons,
                 });
                 req.map(|req| ServerMsg::Ok { req })
             }
+        }
+        ClientMsg::ToastRun { req, label, command, dir, pane } => {
+            let state = state.clone();
+            let out = out.clone();
+            tokio::spawn(async move {
+                let answer = match state.toast_run(&label, &command, dir.as_deref(), pane.as_deref()).await {
+                    Ok(()) => req.map(|req| ServerMsg::Ok { req }),
+                    Err(why) => Some(failed(req, why)),
+                };
+                if let Some(answer) = answer {
+                    let _ = out.send(answer).await;
+                }
+            });
+            None
         }
         ClientMsg::NotifyClear { req, id } => {
             tracing::info!(%peer, %id, "toast cleared");

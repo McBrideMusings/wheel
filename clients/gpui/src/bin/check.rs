@@ -9089,13 +9089,13 @@ async fn notices(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncAp
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
     // Notices (Toasts.swift), the pairing window (PairingWindow.swift) and the quarantine card
     // (QuarantineCard.swift). `wheel notify` posts a toast to every client; it names a pane, so
-    // the notice gets Focus pane and Close pane after Copy; `--clear` takes it down.
+    // the notice has the buttons `--button` names and no others; `--clear` takes it down.
     let wheel = |args: &[&str]| -> Result<std::process::Output> {
         let cli = std::env::var("WHEEL_CLIENT_CLI")?;
         Ok(std::process::Command::new(&cli).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy()]).args(args).output()?)
     };
     let toast_pane = native_panes[0].0.clone();
-    let posted = wheel(&["notify", "The fixture says hello", "--id", "check", "--level", "warning", "--pane", &toast_pane])?;
+    let posted = wheel(&["notify", "The fixture says hello", "--id", "check", "--level", "warning", "--pane", &toast_pane, "--button", "focus", "--button", "close", "--button", "Say=true"])?;
     ensure!(posted.status.success(), "wheel notify failed: {}", String::from_utf8_lossy(&posted.stderr));
     let mut toast_ids: Vec<String> = vec![];
     for _ in 0..50 {
@@ -9108,8 +9108,8 @@ async fn notices(run: Run, native_panes: Vec<(String, String)>, cx: &mut AsyncAp
     ensure!(toast_ids.iter().any(|id| id == "notify:check"), "the notify toast never showed: {toast_ids:?}");
     let toast = window.update(cx, |c, _, _| c.toasts().into_iter().find(|t| t.id == "notify:check"))?.unwrap();
     ensure!(toast.text == "The fixture says hello" && toast.level == wheel_gpui::toasts::Level::Warning, "toast read {toast:?}");
-    let toast_actions: Vec<&str> = toast.actions.iter().map(|a| a.title).collect();
-    ensure!(toast_actions == ["Focus pane", "Close pane"], "a toast about pane {toast_pane} offers {toast_actions:?}");
+    let toast_actions: Vec<&str> = toast.actions.iter().map(|a| a.title.as_ref()).collect();
+    ensure!(toast_actions == ["Focus pane", "Close pane", "Say"], "a toast about pane {toast_pane} offers {toast_actions:?}");
     // A second notice with the same id replaces the first; a long one draws as a card.
     let long = "A second notice with the same id replaces the first one, and one this long is a card rather than a pill.";
     wheel(&["notify", long, "--id", "check"])?;
