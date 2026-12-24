@@ -129,6 +129,10 @@ pub struct Voice {
     pub problem: Option<String>,
     /// How far the models' download has got, `0..=1`.
     pub progress: f64,
+    /// The voiced agent is running a turn and waits on nothing from the person.
+    working: bool,
+    /// Something was said aloud since the person's last turn went, so they know it was heard.
+    confirmed: bool,
     /// A reply that came while the person was mid-turn, spoken once that turn is sent.
     waiting: Option<String>,
     /// What the voice agent says (`voice_said`, ADR-0059), spoken a sentence at a time.
@@ -243,6 +247,7 @@ impl Voice {
     /// The window sent the turn: the orb thinks until the reply is spoken, and a reply that came
     /// while the person spoke is spoken now.
     pub fn sent(&mut self) -> Vec<Effect> {
+        self.confirmed = false;
         if matches!(self.phase, Phase::Listening | Phase::Transcribing) {
             self.phase = Phase::Thinking;
         }
@@ -328,6 +333,7 @@ impl Voice {
         self.phase = Phase::Listening;
         self.level = 0.;
         self.stream.speaking = false;
+        self.confirmed = true;
         self.speak_next()
     }
 
@@ -339,10 +345,22 @@ impl Voice {
             return vec![];
         }
         self.stream.cut();
+        self.confirmed = true;
         self.speech += 1;
         self.phase = Phase::Listening;
         self.level = 0.;
         vec![Effect::Silence]
+    }
+
+    /// Whether the voiced agent is working, as its window sees it.
+    pub fn set_working(&mut self, on: bool) {
+        self.working = on;
+    }
+
+    /// Whether the working sound plays: the agent works, the person has heard an answer to their
+    /// turn, and neither side is talking.
+    pub fn cue(&self) -> bool {
+        self.working && self.confirmed && matches!(self.phase, Phase::Listening | Phase::Thinking)
     }
 
     /// The VAD heard speech start in `session`.
@@ -434,6 +452,8 @@ impl Voice {
 
     fn reset(&mut self) {
         self.waiting = None;
+        self.working = false;
+        self.confirmed = false;
         self.stream = Stream::default();
         self.muted = false;
         self.level = 0.;
@@ -458,6 +478,8 @@ pub struct Session {
     pub claim_req: Option<u64>,
     /// This connection's id as the `voice` lease names its holder, once claimed.
     pub holder: Option<String>,
+    /// What the app's voice was last told of the agent working.
+    pub working: bool,
     /// The last spoken turn already sent, so the same turn is never sent twice.
     pub sent: u64,
     /// wheeld streams the voice agent's words (`voice_said`); without it the last reply is spoken
@@ -819,6 +841,28 @@ mod tests {
         assert_eq!(slot(None, "a1"), Slot::Composer);
         assert_eq!(slot(Some("a1"), "a1"), Slot::Pill);
         assert_eq!(slot(Some("a1"), "a2"), Slot::Hidden);
+    }
+
+    #[test]
+    fn the_working_sound_plays_between_the_answer_and_the_reply() {
+        let mut v = listening();
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("run the tests".into()));
+        v.sent();
+        v.set_working(true);
+        assert!(!v.cue(), "nothing has been said back yet");
+        v.voice_said(1, "Running them. ", true);
+        assert!(!v.cue(), "not over speech");
+        v.spoke(1);
+        assert!(v.cue());
+        v.heard_start(1);
+        assert!(!v.cue(), "not while the person speaks");
+        v.turn_ended(1);
+        v.transcribed(1, Ok(String::new()));
+        assert!(v.cue());
+        v.set_working(false);
+        assert!(!v.cue());
     }
 
     #[test]

@@ -815,6 +815,12 @@ impl Client {
 
     /// Take one thing the connection reported. Returns true when it was a layout.
     pub fn on_event(&mut self, event: Event) -> bool {
+        let layout = self.take_event(event);
+        self.sync_voice_working();
+        layout
+    }
+
+    fn take_event(&mut self, event: Event) -> bool {
         if let Event::Message(message) = &event && self.on_settings_poll(message.as_ref()) {
             return false;
         }

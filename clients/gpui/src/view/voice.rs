@@ -223,6 +223,17 @@ impl Client {
         speech::send(Cmd::VoiceSpeak(text));
     }
 
+    /// Tell the app's voice when the voiced agent starts or stops working. One waiting on a
+    /// permission or a question is not working.
+    pub(super) fn sync_voice_working(&mut self) {
+        let Some(s) = self.voice.as_mut() else { return };
+        let working = self.transcripts.get(&s.agent).is_some_and(Transcript::busy) && crate::perms::waiting(&self.perms, &s.agent).is_none();
+        if s.working != working {
+            s.working = working;
+            speech::send(Cmd::VoiceWorking(working));
+        }
+    }
+
     /// `voice_said`: what the voice agent says for this window's voiced agent, spoken as it streams.
     pub(super) fn on_voice_said(&mut self, agent: &str, turn: u64, text: &str, done: bool) {
         if self.voice.as_ref().is_none_or(|s| s.agent != agent || s.holder.is_none()) {

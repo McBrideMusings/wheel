@@ -36,6 +36,8 @@ pub enum Cmd {
     VoiceDownload,
     VoiceMute(bool),
     VoiceInterrupt,
+    /// Whether the voiced agent is working.
+    VoiceWorking(bool),
     /// The window sent the turn the person said.
     VoiceSent,
     /// The agent's finished reply, as Markdown.
@@ -155,10 +157,14 @@ impl Speech {
 
     /// Take one message; true when what windows show changed.
     fn handle(&mut self, msg: Msg) -> bool {
-        match msg {
+        let changed = match msg {
             Msg::Cmd(cmd) => self.command(cmd),
             Msg::Event(event) => self.event(event),
+        };
+        if let Some(audio) = self.voice_audio.as_mut() {
+            audio.set_working_sound(self.voice.cue());
         }
+        changed
     }
 
     fn command(&mut self, cmd: Cmd) -> bool {
@@ -210,6 +216,7 @@ impl Speech {
                 }
                 self.run_voice(effects);
             }
+            Cmd::VoiceWorking(on) => self.voice.set_working(on),
             Cmd::VoiceSent => {
                 let effects = self.voice.sent();
                 self.run_voice(effects);

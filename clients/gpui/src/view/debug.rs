@@ -1292,7 +1292,7 @@ impl Client {
             crate::transcript::Kind::User { text, .. } => Some(text.clone()),
             _ => None,
         }));
-        out["voice"] = json!({"phase": v.phase.name(), "owner": v.owner.as_ref().map(|o| json!({"window": o.window, "agent": o.agent})), "muted": v.muted, "level": v.level,
+        out["voice"] = json!({"phase": v.phase.name(), "cue": v.cue(), "owner": v.owner.as_ref().map(|o| json!({"window": o.window, "agent": o.agent})), "muted": v.muted, "level": v.level,
             "said": v.said.as_ref().map(|s| json!({"agent": s.owner.agent, "text": s.text, "id": s.id})), "caption": v.caption, "heard": v.heard, "problem": v.problem, "reply_waiting": v.reply_waiting(),
             "session": self.voice.as_ref().map(|s| json!({"agent": s.agent, "pane": s.pane, "place": self.voice_place().map(|(_, p)| if p == crate::voice::Place::Floating { "floating" } else { "docked" }), "holder": s.holder, "sent": s.sent})), "last_user": last_user});
         out["dictation"] = json!({"phase": d.phase.name(), "owner": d.owner, "window": d.window, "problem": d.problem, "problem_owner": d.problem_owner,
