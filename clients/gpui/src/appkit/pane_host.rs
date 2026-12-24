@@ -580,14 +580,10 @@ impl Host for PaneHost {
         self.pages.open(pane, &slot, browser, url, remote, None);
     }
 
-    fn open_artifact(&self, pane: &str, name: &str, scope: &str, cwd: &str, daemon: &wheel_gpui_core::native::Daemon) {
+    fn open_artifact(&self, pane: &str, page: &wheel_gpui_core::layout::ServedPage, cwd: &str, daemon: &wheel_gpui_core::native::Daemon) {
         self.slot(pane);
         let Some(slot) = self.slots.borrow().get(pane).cloned() else { return };
-        self.pages.open_artifact(pane, &slot, name, scope, cwd, daemon);
-    }
-
-    fn quiet_new_views(&self, on: bool) {
-        self.pages.quiet.set(on);
+        self.pages.open_artifact(pane, &slot, page, cwd, daemon);
     }
 
     fn warm_web(&self) {
@@ -622,7 +618,8 @@ impl Host for PaneHost {
             Embedded::Web { url } => self.pages.open_embedded(key, &slot, url),
             Embedded::Artifact { id, name, scope, cwd, daemon, fits } => {
                 slot.ivars().passes_scroll.set(*fits);
-                self.pages.open_artifact_page(key, id, &slot, name, scope, cwd, daemon, true);
+                let page = wheel_gpui_core::layout::ServedPage { name: name.clone(), scope: scope.clone(), path: String::new() };
+                self.pages.open_artifact_page(key, id, &slot, &page, cwd, daemon, true);
             }
             Embedded::Map { latitude, longitude, span, markers } => {
                 self.pages.close(key);
@@ -726,7 +723,8 @@ impl Host for PaneHost {
             } else if let Some(stream) = self.streams.borrow().get(&key) {
                 finish(picture(stream.frame().map(|f| -> PictureSource { Box::new(move || f.pixels()) })));
             } else if let Some(video) = self.videos.borrow().get(&key) {
-                finish(picture(video.picture()));
+                // Sound alone has no frame: the player draws its symbol and controls itself.
+                finish(picture(video.picture().or_else(|| decoded(wheel_webkit::cached_png(&video.view)))));
             } else if let Some(web) = Self::web_view(&slot) {
                 let finish = finish.clone();
                 let shown = web.clone();

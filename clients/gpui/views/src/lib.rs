@@ -8,6 +8,8 @@ pub mod chat_lines;
 pub mod composer;
 pub mod diagrams;
 pub mod editor;
+pub mod lightbox;
+pub mod maths;
 pub mod perms;
 pub mod shrink;
 pub mod tile;

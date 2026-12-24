@@ -26,13 +26,12 @@ use objc2_foundation::{
     NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
 };
 use objc2_web_kit::{
-    WKAudiovisualMediaTypes,
-    WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
+        WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use wheel_gpui_core::native::{Answer, Daemon, Frame};
-use wheel_gpui_core::{artifact_page, chat_links::Held, loopback};
+use wheel_gpui_core::{artifact_page, chat_links::Held, layout::ServedPage, loopback};
 use serde_json::{Map, Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -52,6 +51,10 @@ const SIZE: &str = "wheelSize";
 fn size_script() -> String {
     swift_raw_string(include_str!("../../../../apple/WheelUI/Sources/WheelUI/EmbedSize.swift"), "script = #\"\"\"\n")
 }
+/// Whether the page makes sound: 1 while it does, muted and paused media aside. WebKit's own
+/// property, observed on every page whose WebKit has it (`Pages::watch_sound`).
+const SOUND: &str = "_isPlayingAudio";
+
 /// The key paths of a browser's view that change its chrome.
 const OBSERVED: [&str; 6] = ["URL", "title", "loading", "estimatedProgress", "canGoBack", "canGoForward"];
 
@@ -106,6 +109,8 @@ struct Artifact {
     key: String,
     /// wheeld's page id: the page opens at `/artifacts/<id>/` and stays in that folder. A web pane's is its pane id.
     id: String,
+    /// Where in that folder it opens; empty for an artifact.
+    path: String,
     store: String,
     scheme: Retained<PageScheme>,
 }
@@ -141,13 +146,13 @@ pub struct Pages {
     pages: RefCell<HashMap<String, Page>>,
     /// The view [`Pages::warm`] made to start the web content process.
     warm: RefCell<Option<Retained<WKWebView>>>,
-    /// Views made while this is set play nothing with sound until pressed.
-    pub quiet: std::cell::Cell<bool>,
     /// What the browsers logged, the last 200 lines, for the check's report.
     logs: RefCell<VecDeque<String>>,
     errors: RefCell<Vec<String>>,
     /// The panes whose snapshot has not answered yet.
     waiting: RefCell<BTreeSet<String>>,
+    /// The pages that make sound now.
+    sounding: RefCell<BTreeSet<String>>,
     gpu: GpuWatch,
     /// What pictures a page: `record`, `composite` and the visibility hold; None on the phone.
     capture: Option<Capture>,
@@ -251,8 +256,11 @@ define_class!(
 
     impl PageDelegate {
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
-        fn observe(&self, _key: Option<&NSString>, _object: Option<&AnyObject>, _change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>, _context: *mut c_void) {
-            if let Some(p) = self.pages() {
+        fn observe(&self, key: Option<&NSString>, _object: Option<&AnyObject>, _change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>, _context: *mut c_void) {
+            let Some(p) = self.pages() else { return };
+            if key.is_some_and(|k| k.to_string() == SOUND) {
+                p.sound_changed(&self.ivars().pane);
+            } else {
                 p.observed(&self.ivars().pane);
             }
         }
@@ -329,10 +337,22 @@ fn json_text(value: Option<&AnyObject>) -> Option<String> {
     Some(text.strip_prefix('[')?.strip_suffix(']')?.to_owned())
 }
 
+/// Whether this WebKit says when a page makes sound.
+fn has_sound(view: &WKWebView) -> bool {
+    view.respondsToSelector(objc2::sel!(_isPlayingAudio))
+}
+
 /// What a page threw, as the page worded it.
 fn script_message(error: &NSError) -> String {
     let message = error.userInfo().objectForKey(&NSString::from_str("WKJavaScriptExceptionMessage"));
     message.and_then(|m| m.downcast::<NSString>().ok()).map_or_else(|| error.localizedDescription().to_string(), |m| m.to_string())
+}
+
+/// Silences `view`'s page for good, media it would start later included. A dropped view's page plays on
+/// until whatever still holds the view (a recording, a snapshot) lets go. WebKit's private `_close` would
+/// also never run the callback a capture that is starting waits on (`capture::hold`).
+pub(crate) fn silence(view: &WKWebView) {
+    unsafe { view.setAllMediaPlaybackSuspended_completionHandler(true, None) };
 }
 
 /// `script` evaluated in `view`; `done` gets the result or the page's error.
@@ -428,10 +448,10 @@ impl Pages {
             frames,
             pages: RefCell::default(),
             warm: RefCell::default(),
-            quiet: Default::default(),
             logs: RefCell::default(),
             errors: RefCell::default(),
             waiting: RefCell::default(),
+            sounding: RefCell::default(),
             gpu: GpuWatch::default(),
             capture,
             #[cfg(target_os = "macos")]
@@ -506,12 +526,6 @@ impl Pages {
         self.pages.borrow().get(pane).is_some_and(|p| p.browser.is_some())
     }
 
-    fn quieten(&self, configuration: &WKWebViewConfiguration) {
-        if self.quiet.get() {
-            unsafe { configuration.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::Audio) };
-        }
-    }
-
     /// Launch the web content process: a view with a blank page, kept and shown nowhere, so the first
     /// pane's view finds the process running. Does nothing once done.
     pub fn warm(&self) {
@@ -555,7 +569,6 @@ impl Pages {
         let delegate = PageDelegate::new(pane, self.me.clone());
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
         no_popups_unasked(&configuration);
-        self.quieten(&configuration);
         let scheme = loopback.filter(|_| browser).map(|daemon| PageScheme::loopback(pane, daemon.clone(), self.me.clone()));
         if let Some(scheme) = &scheme {
             unsafe {
@@ -591,6 +604,7 @@ impl Pages {
                 }
             }
         }
+        self.watch_sound(&view, &delegate);
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
         let model = browser.then(|| Browser {
@@ -639,6 +653,7 @@ impl Pages {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         }
+        self.watch_sound(&view, &delegate);
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
         self.pages
@@ -652,18 +667,19 @@ impl Pages {
     /// Artifact `name` (`scope` project or machine) of the space at `cwd` in `slot`: its page at
     /// `wheel-page://pages/artifacts/<pane>/`, fetched from `daemon`.
     /// Opening the same artifact for the same space again keeps the view.
-    pub fn open_artifact(&self, pane: &str, slot: &Slot, name: &str, scope: &str, cwd: &str, daemon: &Daemon) {
-        self.open_artifact_page(pane, pane, slot, name, scope, cwd, daemon, false);
+    pub fn open_artifact(&self, pane: &str, slot: &Slot, page: &ServedPage, cwd: &str, daemon: &Daemon) {
+        self.open_artifact_page(pane, pane, slot, page, cwd, daemon, false);
     }
 
     /// Artifact `name`'s page `id` under `key`: a web pane's own (`id` its pane id), or a plugin page's
     /// `WebView{artifact}` (`id` the page wheeld keeps for it). Another page id is another view.
     /// An `embedded` page is see-through, and says how tall its document is (`embed_size`).
     #[allow(clippy::too_many_arguments)]
-    pub fn open_artifact_page(&self, key: &str, id: &str, slot: &Slot, name: &str, scope: &str, cwd: &str, daemon: &Daemon, embedded: bool) {
+    pub fn open_artifact_page(&self, key: &str, id: &str, slot: &Slot, page: &ServedPage, cwd: &str, daemon: &Daemon, embedded: bool) {
         let pane = key;
+        let ServedPage { name, scope, path } = page;
         // Another wheeld, or the same one trusted by another certificate, is another view.
-        let key = format!("{scope}/{name}\n{cwd}\n{id}\n{}\n{}", daemon.ws.split('?').next().unwrap_or_default(), daemon.pin.as_deref().unwrap_or_default());
+        let key = format!("{scope}/{name}\n{path}\n{cwd}\n{id}\n{}\n{}", daemon.ws.split('?').next().unwrap_or_default(), daemon.pin.as_deref().unwrap_or_default());
         if self.pages.borrow().get(pane).and_then(|p| p.artifact.as_ref()).is_some_and(|a| a.key == key) {
             return;
         }
@@ -672,7 +688,6 @@ impl Pages {
         let store = artifact_page::store_id(cwd, scope == "machine", name);
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
         no_popups_unasked(&configuration);
-        self.quieten(&configuration);
         if let Some(id) = NSUUID::from_string(&NSString::from_str(&store)) {
             unsafe { configuration.setWebsiteDataStore(&WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm)) };
         }
@@ -694,12 +709,13 @@ impl Pages {
         if embedded {
             platform::make_transparent(&view);
         }
+        self.watch_sound(&view, &delegate);
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
-        let url = artifact_page::page_url(id);
+        let url = artifact_page::page_url(id, path);
         self.pages.borrow_mut().insert(
             pane.to_owned(),
-            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), store, scheme }), embedded: false, url: url.clone(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None },
+            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), path: path.clone(), store, scheme }), embedded: false, url: url.clone(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None },
         );
         self.load_page(pane);
     }
@@ -707,16 +723,22 @@ impl Pages {
     /// Open an artifact pane's page address, which also serves as its reload: `WKWebView.reload()`
     /// does nothing when the first load never committed (wheeld was down).
     fn load_page(&self, pane: &str) {
-        let Some(id) = self.artifact_id(pane) else { return };
-        if let (Some(view), Some(target)) = (self.view(pane), url_of(&artifact_page::page_url(&id))) {
+        let Some(address) = self.pages.borrow().get(pane).and_then(|p| p.artifact.as_ref()).map(|a| artifact_page::page_url(&a.id, &a.path)) else { return };
+        if let (Some(view), Some(target)) = (self.view(pane), url_of(&address)) {
             unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(&target))) };
         }
     }
 
-    /// Drop `pane`'s page: its observers, console handler, scheme handler's requests and view.
+    /// Drop `pane`'s page: its sound, observers, console handler, scheme handler's requests and view.
     pub fn close(&self, pane: &str) {
         let Some(page) = self.pages.borrow_mut().remove(pane) else { return };
         self.waiting.borrow_mut().remove(pane);
+        if has_sound(&page.view) {
+            // SAFETY: `watch_sound` added it to every page whose WebKit has the property.
+            unsafe { page.view.removeObserver_forKeyPath(&page.delegate, &NSString::from_str(SOUND)) };
+        }
+        self.set_sounding(pane, false);
+        silence(&page.view);
         unsafe {
             if page.browser.is_some() {
                 for key in OBSERVED {
@@ -738,6 +760,31 @@ impl Pages {
             }
         }
         page.view.removeFromSuperview();
+    }
+
+    /// Hear `view` start and stop making sound.
+    fn watch_sound(&self, view: &WKWebView, delegate: &PageDelegate) {
+        if has_sound(view) {
+            // SAFETY: `close` removes it before the view and its delegate go.
+            unsafe { view.addObserver_forKeyPath_options_context(delegate, &NSString::from_str(SOUND), NSKeyValueObservingOptions::New, std::ptr::null_mut()) };
+        } else {
+            self.log(format!("sound: this WebKit has no {SOUND}, so no page is marked as sounding"));
+        }
+    }
+
+    fn sound_changed(&self, pane: &str) {
+        let Some(view) = self.view(pane) else { return };
+        // SAFETY: a BOOL property the view was asked for when it was observed.
+        let playing: bool = unsafe { msg_send![&*view, _isPlayingAudio] };
+        self.set_sounding(pane, playing);
+    }
+
+    /// Say it once per change.
+    fn set_sounding(&self, pane: &str, playing: bool) {
+        let changed = if playing { self.sounding.borrow_mut().insert(pane.to_owned()) } else { self.sounding.borrow_mut().remove(pane) };
+        if changed {
+            self.emit(json!({"event": "audio", "pane": pane, "playing": playing}));
+        }
     }
 
     pub fn close_all(&self) {
@@ -1065,6 +1112,10 @@ impl Pages {
 
     fn failed(&self, pane: &str, error: &NSError, provisional: bool) {
         let (domain, code) = (error.domain().to_string(), error.code());
+        // WebKit reports a video or audio file opened as the page this way: its own player took the load over.
+        if domain == "WebKitErrorDomain" && code == 204 {
+            return self.finished(pane);
+        }
         // A load the person stopped, or replaced with another, is not a failure.
         let stopped = (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && code == 102);
         if !stopped && let Some(page) = self.pages.borrow_mut().get_mut(pane) {

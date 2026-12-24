@@ -38,6 +38,7 @@ impl Client {
         let up = self.link == Link::Up;
         let entries = self.sessions.iter().map(|s| Entry {
             id: s.id.clone(), name: s.name.clone(),
+            sound: self.spaces.iter().filter(|sp| s.spaces.contains(&sp.id)).any(|sp| self.space_sounds(sp)),
             status: crate::status::most_urgent(self.spaces.iter().filter(|sp| s.spaces.contains(&sp.id)), &self.status_dots),
         }).collect::<Vec<_>>();
         let own = |name: String, icon: &str, color: Option<String>| Host {
@@ -45,7 +46,7 @@ impl Client {
         };
         let other = |g: &crate::directory::Group| Host {
             key: g.key.clone(), name: g.name.clone(), icon: g.icon().into(), color: g.color.clone(), up: g.up, current: false,
-            sessions: g.sessions.iter().map(|(id, name)| Entry { id: id.clone(), name: name.clone(), status: None }).collect(), shown: None,
+            sessions: g.sessions.iter().map(|(id, name)| Entry { id: id.clone(), name: name.clone(), status: None, sound: g.tabs.iter().filter(|(s, _)| s == id).flat_map(|(_, tabs)| tabs).any(|t| t.sounds(&g.key)) }).collect(), shown: None,
         };
         let groups = crate::directory::groups();
         if !groups.iter().any(|g| g.key == here) {
@@ -174,7 +175,7 @@ impl Client {
             "content": placed.content,
             "rows": rows.iter().zip(&placed.rows).map(|(r, rect)| json!({
                 "id": r.id, "title": r.title, "keys": r.trailing, "checked": r.checked, "enabled": r.enabled,
-                "heading": r.kind == Kind::Heading, "selected": self.switcher.selected.as_deref() == Some(r.id.as_str()),
+                "heading": r.kind == Kind::Heading, "selected": self.switcher.selected.as_deref() == Some(r.id.as_str()), "sound": r.sound,
                 "status": r.status.as_ref().map(crate::status::rank),
                 "button": r.button.as_ref().map(|(id, on)| json!({"id": id, "enabled": on, "frame": frame(rows_of::button_rect(*rect))})),
                 "frame": frame(*rect),
@@ -250,6 +251,7 @@ impl Client {
         };
         // The name and its mark sit together, as Rex's blue dot follows the session's name.
         let name = div().flex_1().min_w(px(0.)).flex().items_center().gap(px(6.))
+            .children(self.speaker(row.sound, 13.))
             .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(row.title.clone()))
             .children(row.status.as_ref().and_then(|s| crate::status::dot(s, &self.status_dots, gpui::ElementId::Name(format!("switcher-dot-{}", row.id).into()))));
         let el = at(div()).px(px(6.)).rounded(px(7.)).flex().items_center().gap(px(6.)).text_size(rems(13. / 16.)).font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(text))

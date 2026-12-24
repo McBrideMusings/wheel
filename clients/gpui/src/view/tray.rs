@@ -144,6 +144,9 @@ impl Client {
         if needs_you {
             el = el.child(div().absolute().top(px(-3.)).right(px(-3.)).w(px(10.)).h(px(10.)).rounded_full().bg(rgb(crate::racks::NEEDS_YOU)));
         }
+        // In the chip's corner while a pane of the closed list sounds.
+        let sounds = crate::sound::any(self.server(), panes.iter().map(|l| l.id.as_str()));
+        el = el.children(self.speaker(sounds, 10.).map(|s| s.absolute().bottom(px(2.)).right(px(2.))));
         out.push(el.into_any_element());
         let Some(list) = self.tray_list_rect() else { return out };
         let mut card = div().id("tray-list").absolute().left(px(list.x)).top(px(list.y)).w(px(list.w)).h(px(list.h)).occlude()
@@ -175,6 +178,7 @@ impl Client {
                     cx.notify();
                 }))
                 .child(tile)
+                .children(self.speaker(crate::sound::any(self.server(), [leaf.id.as_str()]), 13.))
                 .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().child(name).child(hint))
                 .child(div().id(gpui::ElementId::Name(format!("tray-pop-{}", leaf.id).into())).group(group).w(px(tray::POP)).h(px(tray::POP)).flex_none().rounded_sm().flex().items_center().justify_center()
                     .hover(|s| s.bg(rgb(crate::racks::SURFACE_SELECTED))).child(pop)
@@ -195,9 +199,9 @@ impl Client {
         let rows: Vec<Value> = self.tray_panes().iter().enumerate().map(|(i, l)| {
             let row = list.map(|r| Rect { x: r.x, y: r.y + tray::PAD + i as f32 * tray::ROW, w: r.w, h: tray::ROW });
             let pop = row.map(|r| Rect { x: r.x + r.w - tray::POP_INSET - tray::POP, y: r.y + (tray::ROW - tray::POP) / 2., w: tray::POP, h: tray::POP });
-            json!({"pane": l.id, "title": tray::title(l), "icon": tray::icon(&l.kind), "tile": header::tile(l).name(), "frame": row.map(at), "pop": pop.map(at)})
+            json!({"pane": l.id, "sound": crate::sound::any(self.server(), [l.id.as_str()]), "title": tray::title(l), "icon": tray::icon(&l.kind), "tile": header::tile(l).name(), "frame": row.map(at), "pop": pop.map(at)})
         }).collect();
-        json!({"chip": self.tray_chip_rect().map(at), "open": list.is_some(), "badge": self.tray_needs_you(), "place": tray::edge_name(place.edge), "anchor": tray::anchor_name(place.anchor), "offset": place.offset,
+        json!({"chip": self.tray_chip_rect().map(at), "open": list.is_some(), "badge": self.tray_needs_you(), "sound": crate::sound::any(self.server(), self.tray_panes().iter().map(|l| l.id.as_str())), "place": tray::edge_name(place.edge), "anchor": tray::anchor_name(place.anchor), "offset": place.offset,
             "list": list.map(at), "rows": rows, "dragging": self.tray_drag.as_ref().map(|d| d.moved), "moving": self.tray_move})
     }
 }

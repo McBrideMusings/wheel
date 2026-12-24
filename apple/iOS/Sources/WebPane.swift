@@ -6,19 +6,25 @@ import WheelUI
 /// One web pane's page. The model keeps it across swipes and layout changes, so a page keeps its
 /// scroll position. The page opens under `WebPanes.scheme`; `PageSchemeHandler` fetches it from
 /// the Mac's remote listener with the token in a header, pinning the listener's certificate.
-@MainActor
+@MainActor @Observable
 final class WebPane: NSObject, WKNavigationDelegate {
     let pane: String
     let artifact: ArtifactRef
+    /// Where the page opens under `/artifacts/<pane>/`; empty for an artifact.
+    let path: String
     let view: WKWebView
-    private var url: URL?
-    private var status: Int?
+    @ObservationIgnored private var url: URL?
+    @ObservationIgnored private var status: Int?
+    @ObservationIgnored private var sound: PageSound?
+    /// Whether the page makes sound now.
+    private(set) var sounding = false
     private let daemon: PageDaemon
 
-    init(pane: String, artifact: ArtifactRef, store: UUID, daemon: PageDaemon) {
+    init(pane: String, artifact: ArtifactRef, path: String = "", store: UUID, daemon: PageDaemon) {
         self.pane = pane
         self.daemon = daemon
         self.artifact = artifact
+        self.path = path
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: store)
         let pages = PageSchemeHandler(pane: pane, daemon: daemon)
@@ -27,6 +33,17 @@ final class WebPane: NSObject, WKNavigationDelegate {
         super.init()
         view.navigationDelegate = self
         pages.onDocument = { [weak self] code in self?.status = code }
+        sound = PageSound(view) { [weak self] playing in
+            guard let self, sounding != playing else { return }
+            sounding = playing
+            Log.info("sound: web pane \(self.pane) \(playing ? "started" : "stopped")")
+        }
+    }
+
+    /// The pane left the layout, or its card the screen: nothing more comes from its page.
+    func close() {
+        sound = nil
+        PageSchemeHandler.close(view)
     }
 
     func load(_ url: URL) {

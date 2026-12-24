@@ -69,9 +69,11 @@ struct PanesList: View {
         let status = model.paneStatus(pane.id)
         let waiting = if case .needsYou = status { true } else { false }
         let name = model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id
+        let sounds = model.sounds(pane.id)
         return Button { open(pane.id) } label: {
             HStack(spacing: 12) {
                 PaneIcon(kind: pane.kind)
+                if sounds { SoundMark() }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(.body).foregroundStyle(.primary).lineLimit(1)
                     Text(detail(pane, status: status)).font(.footnote).foregroundStyle(.secondary)
@@ -88,7 +90,7 @@ struct PanesList: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("pane row \(pane.id)")
-        .accessibilityValue([pane.id == shown ? "shown" : nil, waiting ? "needs you" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue([pane.id == shown ? "shown" : nil, waiting ? "needs you" : nil, sounds ? "playing sound" : nil].compactMap { $0 }.joined(separator: ", "))
     }
 
     /// The line under a pane's name: a browser's page, an agent's state, an artifact's scope, a shell's kind.

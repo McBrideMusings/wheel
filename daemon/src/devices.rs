@@ -72,7 +72,7 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-fn random_hex() -> String {
+pub(crate) fn random_hex() -> String {
     let mut raw = [0u8; 32];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut raw))
@@ -267,6 +267,12 @@ impl Devices {
             .map(|d| d.id.clone())
     }
 
+    /// Whether `credential` opens any listener: a device's own, or one it did not come in on.
+    pub fn issued(&self, credential: &str) -> bool {
+        let wanted = hash(credential);
+        self.inner.lock().unwrap().devices.iter().any(|d| same(&d.hash, &wanted))
+    }
+
     /// The device's name, if it is still paired.
     pub fn name(&self, id: &str) -> Option<String> {
         let inner = self.inner.lock().unwrap();
@@ -456,6 +462,8 @@ mod tests {
         assert_eq!(devices.authenticate(&second, Some("nABC")), Some(id.clone()));
         assert_eq!(devices.authenticate(&second, Some("nXYZ")), None, "a credential opens only its own node");
         assert_eq!(devices.authenticate(&second, None), None, "a tailnet credential opens no remote listener");
+        assert!(devices.issued(&second), "and is known for a credential there");
+        assert!(!devices.issued(&first) && !devices.issued("mine"));
         assert_eq!(devices.revoke(&id), [id.clone()]);
         assert_eq!(devices.authenticate(&second, Some("nABC")), None);
         assert!(Devices::load(&dir).enroll("nABC", "phone").is_err());

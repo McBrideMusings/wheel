@@ -101,7 +101,7 @@ impl Client {
     /// `focused_agent` while its pane draws a composer: voice mode puts the pill in the voiced
     /// pane's composer place and hides every other agent's, so no key reaches a draft not on screen.
     pub(super) fn typing_agent(&self) -> Option<(String, String)> {
-        self.focused_agent().filter(|(a, _)| self.voice_slot(a) == crate::voice::Slot::Composer)
+        self.focused_agent().filter(|(a, _)| self.voice_slot(a) == crate::voice::Slot::Composer && !self.keyboard_target().is_some_and(|p| self.diagrams.lightbox.is_open(&p)))
     }
 
     pub(super) fn focused_agent(&self) -> Option<(String, String)> {

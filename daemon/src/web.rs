@@ -137,7 +137,7 @@ impl Seen {
 }
 
 /// The SHA-256 of the file at `path`, read in pieces.
-fn digest(path: &Path) -> Option<[u8; 32]> {
+pub(crate) fn digest(path: &Path) -> Option<[u8; 32]> {
     use sha2::Digest;
     let mut file = std::fs::File::open(path).ok()?;
     let mut hash = sha2::Sha256::new();
@@ -814,6 +814,11 @@ impl AppState {
     /// The file on disk that page `pane` serves at `path`, confined exactly as a request for it
     /// is: an error when the page serves no such file.
     pub(crate) fn page_file(&self, pane: &str, path: &str) -> Result<PathBuf, String> {
+        if let Some(page) = self.plugin_page(pane) {
+            let page = page?;
+            let folder = page.folder().ok_or_else(|| format!("the backend of plugin {} serves this page, so {path:?} names no file", page.host.plugin))?;
+            return resolve(folder, "", path).ok_or_else(|| format!("{path:?} is no file in the page's folder"));
+        }
         let serve = self.serve(pane, path).ok_or_else(|| format!("no web pane {pane}"))??;
         if !inside(&serve.root, &serve.base) {
             return Err("the page's folder leads out of its directory".into());
@@ -890,23 +895,6 @@ fn web_panes_in(node: &Node) -> Vec<(&str, &ArtifactRef)> {
     }
 }
 
-/// The page-side half of the two-way channel (`page.rs`), served at `.wheel/client.js`.
-const CLIENT_JS: &str = include_str!("page_client.js");
-
-/// The lightbox a page asks for with `<script src=".wheel/lightbox.js">`, served at `.wheel/lightbox.js`.
-const LIGHTBOX_JS: &str = include_str!("page_lightbox.js");
-
-/// What a page asks for with `<script src=".wheel/links.js">`: a link to a file in the page's
-/// folder opens in a new browser pane (`page_open.rs`).
-const LINKS_JS: &str = include_str!("page_links.js");
-
-/// What a page asks for with `<script src=".wheel/prompt.js">`: Copy and per-agent buttons under
-/// each `data-prompt` element (`page_agent.rs`).
-const PROMPT_JS: &str = include_str!("page_prompt.js");
-
-/// Wheel's default design system for artifact pages, served at `.wheel/wheel.css`.
-const WHEEL_CSS: &str = include_str!("wheel.css");
-
 /// The page-facing endpoints answer for a pane that is a web pane and a caller holding the token;
 /// the status and message to refuse with otherwise.
 fn page_for(
@@ -921,42 +909,6 @@ fn page_for(
         tracing::warn!(via, %why, "page request refused");
         (StatusCode::NOT_FOUND, why)
     })
-}
-
-async fn page_client(
-    State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
-    UrlPath(pane): UrlPath<String>,
-    headers: HeaderMap,
-) -> Response {
-    page_asset(&state, listener, &pane, &headers, "client.js", "text/javascript", CLIENT_JS)
-}
-
-async fn page_lightbox(
-    State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
-    UrlPath(pane): UrlPath<String>,
-    headers: HeaderMap,
-) -> Response {
-    page_asset(&state, listener, &pane, &headers, "lightbox.js", "text/javascript", LIGHTBOX_JS)
-}
-
-async fn page_links(
-    State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
-    UrlPath(pane): UrlPath<String>,
-    headers: HeaderMap,
-) -> Response {
-    page_asset(&state, listener, &pane, &headers, "links.js", "text/javascript", LINKS_JS)
-}
-
-async fn page_prompt(
-    State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
-    UrlPath(pane): UrlPath<String>,
-    headers: HeaderMap,
-) -> Response {
-    page_asset(&state, listener, &pane, &headers, "prompt.js", "text/javascript", PROMPT_JS)
 }
 
 /// `GET /artifacts/<pane>/.wheel/agents`: the agents whose program is found on this machine.
@@ -1009,38 +961,18 @@ async fn page_agent(
     }
 }
 
-async fn page_css(
+/// `GET /artifacts/<pane>/.wheel/<name>`: a file every page may link (`page_files.rs`).
+async fn page_file(
     State(state): State<Arc<AppState>>,
     Extension(listener): Extension<Listener>,
-    UrlPath(pane): UrlPath<String>,
+    UrlPath((pane, name)): UrlPath<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    page_asset(&state, listener, &pane, &headers, "wheel.css", "text/css", WHEEL_CSS)
-}
-
-/// A file wheeld carries for every page, served under the pane's `.wheel/` to a caller the
-/// page-facing endpoints answer.
-fn page_asset(
-    state: &AppState,
-    listener: Listener,
-    pane: &str,
-    headers: &HeaderMap,
-    name: &str,
-    content_type: &'static str,
-    body: &'static str,
-) -> Response {
     let via = format!("artifacts {pane}/.wheel/{name}");
-    if let Err(r) = page_for(state, listener, pane, &via, headers) {
+    if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
         return r.into_response();
     }
-    (
-        [
-            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-        ],
-        body,
-    )
-        .into_response()
+    state.page_file_response(&pane, &name)
 }
 
 /// `PUT /artifacts/<pane>/.wheel/state/<key>`: store the request body, which must be JSON, as the
@@ -1351,11 +1283,7 @@ pub(crate) async fn mirror_to_source(
 /// pane's own data directory for a path under `data/`.
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
-        .route("/artifacts/{pane}/.wheel/client.js", get(page_client))
-        .route("/artifacts/{pane}/.wheel/wheel.css", get(page_css))
-        .route("/artifacts/{pane}/.wheel/lightbox.js", get(page_lightbox))
-        .route("/artifacts/{pane}/.wheel/links.js", get(page_links))
-        .route("/artifacts/{pane}/.wheel/prompt.js", get(page_prompt))
+        .route("/artifacts/{pane}/.wheel/{name}", get(page_file))
         .route("/artifacts/{pane}/.wheel/agents", get(page_agents))
         .route("/artifacts/{pane}/.wheel/agent", post(page_agent))
         .route("/artifacts/{pane}/.wheel/open", post(page_open))
@@ -1461,7 +1389,8 @@ async fn loopback(
     let (method, path) = (req.method().clone(), req.uri().path().to_string());
     let prefix = format!("/loopback/{port}");
     let label = format!("loopback:{port}");
-    let resp = match crate::proxy::forward_port(port, &prefix, &label, COOKIE, origin, host, req).await {
+    let query = crate::proxy::program_query(req.uri());
+    let resp = match crate::proxy::forward_port(port, &prefix, query, &label, COOKIE, origin, host, req).await {
         Ok(resp) => resp,
         Err(down) => {
             let why = match down {
@@ -1493,7 +1422,7 @@ async fn loopback(
 /// here: the real folder holding the artifact's page, with no name under it, and the pane's own
 /// directory under the instance's `panes`. A link inside the folder that points out of it serves
 /// nothing, so a page reads what is beside and below it and nothing else (ADR-0003).
-fn resolve(root: &Path, name: &str, path: &str) -> Option<PathBuf> {
+pub(crate) fn resolve(root: &Path, name: &str, path: &str) -> Option<PathBuf> {
     let rel = Path::new(name).join(path);
     if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
         return None;
@@ -1542,8 +1471,15 @@ fn cookie_token(headers: &HeaderMap) -> Option<&str> {
         .find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('='))
 }
 
-fn from_query_token(query: &HashMap<String, String>) -> Option<&str> {
-    query.get("token").map(String::as_str)
+/// The client token in the query of a request for `pane`. A plugin's page may name a parameter of
+/// its own `token`, so there it is the one whose value wheeld gave out, whatever else came with it.
+fn from_query_token<'a>(state: &AppState, pane: &str, query: &'a [(String, String)]) -> Option<&'a str> {
+    let mut tokens = query.iter().filter(|(name, _)| name == "token").map(|(_, value)| value.as_str());
+    if state.shows_plugin_page(pane) {
+        tokens.find(|token| state.is_client_token(token))
+    } else {
+        tokens.next_back()
+    }
 }
 
 /// Check a request to a pane's URLs: the page's own requests may carry an Origin, and only the
@@ -1603,16 +1539,25 @@ async fn artifact(
     State(state): State<Arc<AppState>>,
     Extension(listener): Extension<Listener>,
     UrlPath(params): UrlPath<HashMap<String, String>>,
-    Query(query): Query<HashMap<String, String>>,
+    Query(query): Query<Vec<(String, String)>>,
     req: axum::extract::Request,
 ) -> Response {
     let (uri, headers) = (req.uri().clone(), req.headers().clone());
     let pane = params.get("pane").map(String::as_str).unwrap_or_default();
     let path = params.get("path").map(String::as_str).unwrap_or_default();
     let via = format!("artifacts {pane}/{path}");
-    let from_query = from_query_token(&query);
+    let from_query = from_query_token(&state, pane, &query);
     if let Err(status) = authorize(&state, listener, &via, &headers, from_query) {
         return status.into_response();
+    }
+    let asked = pane.to_string();
+    let reader = state.clone();
+    // Reading manifests can stall on a guarded or synced volume.
+    if let Ok(Some(page)) = tokio::task::spawn_blocking(move || reader.plugin_page(&asked)).await {
+        if let Some(token) = from_query {
+            return token_for_cookie(&via, pane, token, &uri);
+        }
+        return crate::plugin_pages::serve(&state, pane, path, &via, COOKIE, page, req).await;
     }
     if req.method() != axum::http::Method::GET {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -1660,26 +1605,24 @@ async fn artifact(
     };
     // A page in a folder resolves its relative URLs against the address it was loaded from, so a
     // folder asked for without its trailing slash goes to the address with one.
-    if !uri.path().ends_with('/') && is_folder(&root, &name, &path) {
-        let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
-        let Ok(location) = HeaderValue::from_str(&format!("{}/{query}", uri.path())) else {
-            return StatusCode::BAD_REQUEST.into_response();
-        };
-        tracing::info!(
-            via,
-            ?location,
-            "artifact folder redirected to its trailing slash"
-        );
-        return (
-            StatusCode::PERMANENT_REDIRECT,
-            [
-                (header::LOCATION, location),
-                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-            ],
-        )
-            .into_response();
+    if let Some(redirect) = to_folder(&via, &uri, &root, &name, &path) {
+        return redirect;
     }
     serve_file(&via, &file, &headers, req).await
+}
+
+/// The redirect to its trailing slash for an address that names a folder without one.
+pub(crate) fn to_folder(via: &str, uri: &Uri, root: &Path, name: &str, path: &str) -> Option<Response> {
+    if uri.path().ends_with('/') || !is_folder(root, name, path) {
+        return None;
+    }
+    let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
+    let Ok(location) = HeaderValue::from_str(&format!("{}/{query}", uri.path())) else {
+        return Some(StatusCode::BAD_REQUEST.into_response());
+    };
+    tracing::info!(via, ?location, "artifact folder redirected to its trailing slash");
+    let headers = [(header::LOCATION, location), (header::CACHE_CONTROL, HeaderValue::from_static("no-store"))];
+    Some((StatusCode::PERMANENT_REDIRECT, headers).into_response())
 }
 
 /// The bytes of `file`, whole or the `Range` asked for, tagged with its version. A request whose

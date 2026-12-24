@@ -558,7 +558,7 @@ const KEYS: [Key; 93] = [
         id: "links.open",
         accepts: Accepts::Choice(&["wheel", "os"]),
         default: "wheel",
-        help: "Where a link that leaves its view opens: in Wheel (a page or file from a chat in a browser pane beside it, a page from an artifact in a browser pane beside it, a new window from a browser pane in that pane), or in the system's default app. Holding `links.modifier` while clicking opens it in the other place.",
+        help: "Where a link that leaves its view opens: in Wheel (a page from a chat in a browser pane beside it, a file from a chat in a Files pane beside it, a page from an artifact in a browser pane beside it, a new window from a browser pane in that pane), or in the system's default app. Holding `links.modifier` while clicking opens it in the other place.",
     },
     Key {
         id: "links.modifier",

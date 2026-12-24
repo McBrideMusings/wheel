@@ -53,6 +53,10 @@ impl Client {
         if e.is_held {
             return false;
         }
+        // A card behind an open picture is not answered unseen.
+        if self.keyboard_target().is_some_and(|p| self.diagrams.lightbox.is_open(&p)) {
+            return false;
+        }
         let Some((agent, _)) = self.focused_agent() else { return false };
         let Some((_, perm)) = self.composer_perm(&agent) else { return false };
         // The composer on screen is the focused agent's, whoever asks: a draft there means Return sends it.

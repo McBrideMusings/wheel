@@ -49,14 +49,14 @@ impl Bodies {
     pub fn view(&mut self, p: &Placed, inner: (f32, f32), cx: &mut Context<Client>) -> AnyView {
         self.placed.insert(p.leaf.id.clone(), p.clone());
         let (view, style, _) = self.body(&p.leaf.id, None, inner, cx);
-        view.cached(style)
+        super::cached::cached(&view, style, cx)
     }
     /// The cached view for the plugin page `pane` shows `size` big, made on its first frame.
     pub fn page(&mut self, pane: &str, size: (f32, f32), cx: &mut Context<Client>) -> AnyElement {
         let (view, style, fresh) = self.body(pane, Some(size), size, cx);
         if fresh || self.stale.remove(pane) {
             // Uncached, and still laid out as its own root, so a slow frame charges this page's layout to it.
-            let mut view = Some(view);
+            let mut view = Some(AnyView::from(view));
             let lay_out = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut gpui::App| {
                 let mut page = view.take().map(IntoElement::into_any_element)?;
                 page.layout_as_root(bounds.size.into(), window, cx);
@@ -69,10 +69,10 @@ impl Bodies {
                 }
             }).flex_none().w(px(size.0)).h(px(size.1)).into_any_element();
         }
-        view.cached(style).into_any_element()
+        super::cached::cached(&view, style, cx).into_any_element()
     }
     /// `pane`'s body view, uncached, the style its cached view takes, and whether it is new or turned between chat and page.
-    fn body(&mut self, pane: &str, page: Option<(f32, f32)>, inner: (f32, f32), cx: &mut Context<Client>) -> (AnyView, StyleRefinement, bool) {
+    fn body(&mut self, pane: &str, page: Option<(f32, f32)>, inner: (f32, f32), cx: &mut Context<Client>) -> (Entity<PaneBody>, StyleRefinement, bool) {
         self.seen.insert(pane.to_owned());
         if let Some(outer) = self.drawing.last() {
             self.inner.entry(outer.clone()).or_default().insert(pane.to_owned());
@@ -96,7 +96,7 @@ impl Bodies {
         let mut style = StyleRefinement::default();
         style.size.width = Some(px(inner.0).into());
         style.size.height = Some(px(inner.1).into());
-        (AnyView::from(entity.clone()), style, !same_kind)
+        (entity.clone(), style, !same_kind)
     }
     /// Every body draws again on the next frame: whatever changed in the window may be in it.
     pub fn invalidate(&mut self, cx: &mut gpui::App) {

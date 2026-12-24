@@ -3,10 +3,11 @@
 //! and drawn to a picture by GPUI's SVG renderer once per source, in the client, in the chat's palette, and shown in the code block's frame
 //! in place of its source. A block that does not parse keeps its source with the parse error under
 //! it. `/state` lists every diagram a reply drew under `chat_diagrams`, by agent.
-use crate::chat::{CODE_BG, Texts, code_frame};
-use gpui::{App, ParentElement as _, Styled as _, StyledImage as _, div, px};
+use crate::chat::{CODE_BG, CODE_DIM, CODE_PLAIN, Texts, code_frame};
+use gpui::{App, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, canvas, div, px, relative};
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::{BTreeMap, HashMap, HashSet}, rc::Rc, sync::Arc};
+use wheel_plugin_view::symbols::symbol;
 
 /// The tallest a diagram is drawn, in points; a taller one is scaled down to it.
 pub const MAX_HEIGHT: f32 = 420.;
@@ -23,10 +24,20 @@ type Shown = BTreeMap<(usize, usize), Value>;
 /// Every diagram the transcripts drew, by source, and what each reply showed.
 #[derive(Default)]
 pub struct Diagrams {
+    /// Typeset maths, held here as one more thing a reply draws as a picture.
+    pub formulas: crate::maths::Formulas,
+    /// The picture each chat has open over its pane.
+    pub lightbox: crate::lightbox::Lightbox,
     drawn: RefCell<HashMap<(Kind, String), Rc<Drawing>>>,
     /// Per agent, each (row, nth Mermaid block in it) a reply drew: whether it is a picture, its drawn size, its error.
     shown: RefCell<HashMap<String, Shown>>,
+    /// The diagrams showing their source, by (agent, row, nth).
+    source: Rc<RefCell<HashSet<(Place, String)>>>,
+    /// Where each diagram's source toggle was last painted.
+    toggles: Rc<RefCell<HashMap<Place, (f32, f32)>>>,
 }
+
+type Place = (String, usize, usize);
 
 pub use wheel_diagrams::is_mermaid;
 
@@ -106,6 +117,26 @@ fn draw_svg(source: &str, cx: &App) -> Drawing {
     }
 }
 
+/// The most pixels across a picture opened in the lightbox is drawn at.
+/// GPUI's renderer draws an SVG at `SMOOTH` times the scale asked for.
+const SHARP: f32 = 4096.;
+const SMOOTH: f32 = 2.;
+
+/// `source` drawn for the lightbox, large enough to stay sharp zoomed, with its size in points.
+fn draw_large(kind: Kind, source: &str, cx: &App) -> Option<(Arc<gpui::RenderImage>, (f32, f32))> {
+    let (svg, width, height) = match kind {
+        Kind::Mermaid => layout(source).ok()?,
+        Kind::Svg => {
+            let clean = wheel_chat::svg::clean(source).ok()?;
+            let (width, height) = wheel_diagrams::svg_size(&clean).ok()?;
+            (clean, width, height)
+        }
+    };
+    let scale = (SHARP / width.max(height).max(1.) / SMOOTH).min(2.);
+    let image = cx.svg_renderer().render_single_frame(svg.as_bytes(), scale).ok()?;
+    Some((image, (width, height)))
+}
+
 /// The drawn size of a `width` by `height` diagram: its own, scaled down to `MAX_HEIGHT` tall.
 pub fn fitted(width: f32, height: f32) -> (f32, f32) {
     let scale = (MAX_HEIGHT / height.max(1.)).min(1.);
@@ -127,7 +158,46 @@ impl Diagrams {
 
     /// Every diagram each agent's replies drew, as `/state` lists them.
     pub fn json(&self) -> Value {
-        Value::Object(self.shown.borrow().iter().map(|(agent, shown)| (agent.clone(), Value::Array(shown.values().cloned().collect()))).collect())
+        let toggles = self.toggles.borrow();
+        Value::Object(self.shown.borrow().iter().map(|(agent, shown)| {
+            let entries = shown.iter().map(|(&(row, nth), entry)| {
+                let mut entry = entry.clone();
+                entry["toggle"] = json!(toggles.get(&(agent.clone(), row, nth)));
+                entry
+            });
+            (agent.clone(), Value::Array(entries.collect()))
+        }).collect())
+    }
+
+    /// The header button that swaps the diagram at `place` with its source.
+    fn toggle(&self, place: Place, code: String, showing_source: bool, texts: &Texts) -> gpui::AnyElement {
+        let (name, tip) = if showing_source { ("photo", "Show the diagram") } else { ("chevron.left.forwardslash.chevron.right", "Show the source") };
+        let size = (wheel_chat::metrics::METRICS.size - wheel_chat::metrics::METRICS.meta_step) as f32;
+        let icon = symbol(texts.symbols, texts.raster, name, size, CODE_DIM).unwrap_or_else(|| div().child(tip).into_any_element());
+        let (source, toggles, painted) = (self.source.clone(), self.toggles.clone(), place.clone());
+        div()
+            .id(gpui::ElementId::Name(format!("source-{}-{}-{}", place.0, place.1, place.2).into()))
+            .relative()
+            .min_w(px(16.))
+            .flex()
+            .justify_center()
+            .cursor_pointer()
+            .tooltip(wheel_plugin_view::tooltip::tip(tip))
+            .child(icon)
+            .child(canvas(move |bounds, _, _| {
+                let middle = bounds.center();
+                toggles.borrow_mut().insert(painted, (f32::from(middle.x), f32::from(middle.y)));
+            }, |_, _, _, _| ()).absolute().size_full())
+            .on_mouse_down(MouseButton::Left, move |_, window, cx: &mut App| {
+                cx.stop_propagation();
+                let mut source = source.borrow_mut();
+                let key = (place.clone(), code.clone());
+                if !source.remove(&key) {
+                    source.insert(key);
+                }
+                window.refresh();
+            })
+            .into_any_element()
     }
 }
 
@@ -144,8 +214,35 @@ pub fn diagram_el(kind: Kind, code: &str, texts: &mut Texts, cx: &App) -> Result
             entry["drawn"] = json!(true);
             entry["width"] = json!(w);
             entry["height"] = json!(h);
-            let picture = div().p_2().child(gpui::img(gpui::ImageSource::Render(image.clone())).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain));
-            Ok(code_frame(kind.name(), code.to_owned(), format!("copy-diagram-{}-{nth}", texts.row), picture, texts))
+            let place = (texts.agent.clone(), texts.row, nth);
+            // Keyed by the text too: another diagram drawn in this place later starts as a diagram.
+            let showing_source = texts.diagrams.source.borrow().contains(&(place.clone(), code.to_owned()));
+            entry["source"] = json!(showing_source);
+            let body = if showing_source {
+                let words = texts.styled("code", code, &[], CODE_PLAIN, None, false);
+                div().px(px(12.)).pt(px(4.)).pb(px(10.)).font_family(crate::chat::MONO).text_size(px(wheel_chat::metrics::METRICS.code_size as f32)).line_height(relative(1.5)).child(words)
+            } else {
+                let picture = gpui::img(gpui::ImageSource::Render(image.clone())).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain);
+                let pane = texts.pictures.scope();
+                let picture = if texts.diagrams.lightbox.draws(&pane) {
+                    let (lightbox, source) = (texts.diagrams.lightbox.clone(), code.to_owned());
+                    div().p_2().child(div()
+                        .id(gpui::ElementId::Name(format!("open-diagram-{}-{}-{nth}", texts.agent, texts.row).into()))
+                        .cursor_pointer()
+                        .child(picture)
+                        .on_click(move |_, window, cx: &mut App| {
+                            if let Some((image, natural)) = draw_large(kind, &source, cx) {
+                                lightbox.show(&pane, gpui::ImageSource::Render(image), natural, kind.name());
+                                window.refresh();
+                            }
+                        }))
+                } else {
+                    div().p_2().child(picture)
+                };
+                texts.hidden(code, picture)
+            };
+            let toggle = texts.diagrams.toggle(place, code.to_owned(), showing_source, texts);
+            Ok(code_frame(kind.name(), code.to_owned(), format!("copy-diagram-{}-{nth}", texts.row), Some(toggle), body, texts))
         }
         Drawing::Failed(error) => {
             entry["error"] = json!(error);

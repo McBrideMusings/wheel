@@ -180,6 +180,8 @@ pub struct Chip {
     pub tint: Option<String>,
     /// A badge's dot, in `tint` when it names a colour, else needs-you orange.
     pub dot: bool,
+    /// The speaker between the icon and the name.
+    pub sound: bool,
     pub enabled: bool,
     /// Whether a press does anything: an entry with no command is an indicator.
     pub pressable: bool,
@@ -223,6 +225,8 @@ pub struct Tab {
     pub name: String,
     pub marks: Vec<Tile>,
     pub shown: bool,
+    /// One of its panes makes sound where it is not shown.
+    pub sound: bool,
 }
 
 /// What the row shows: the session and its host, the session's spaces, the mode.
@@ -232,6 +236,8 @@ pub struct Shown {
     pub host: String,
     /// The host's SF Symbol: a Mac or a rack.
     pub host_icon: String,
+    /// A space with no tab here makes sound: the session pill says so.
+    pub sound: bool,
     pub tabs: Vec<Tab>,
     /// The pinned views the shown space offers, in pin order, at most the pin count.
     pub pins: Vec<ViewButton>,
@@ -300,7 +306,7 @@ pub fn arrow(slot: Rect) -> Rect {
 }
 
 fn chip(hit: Hit, rect: Rect, label: &str, icon: &str) -> Chip {
-    Chip { hit, rect, label: label.to_owned(), detail: String::new(), active: false, icon: icon.to_owned(), marks: vec![], badge: None, tint: None, dot: false, enabled: true, pressable: true }
+    Chip { hit, rect, label: label.to_owned(), detail: String::new(), active: false, icon: icon.to_owned(), marks: vec![], badge: None, tint: None, dot: false, sound: false, enabled: true, pressable: true }
 }
 
 /// The row for a window `width` points wide; empty while the sidebar shows.
@@ -323,8 +329,12 @@ pub fn row(width: f32, shown: &Shown) -> Row {
     if shown.active.is_none() {
         let mut host = chip(Hit::Host, Rect { x: host_x, y: PILL_Y, w: HOST_W, h: PILL_H }, &shown.session, &shown.host_icon);
         host.detail = shown.host.clone();
+        let tabs = tabs(&shown.tabs, tabs_x, glyph(3. + pins).x - PILL_GAP);
+        // A tab the row has no room for leaves its speaker to the pill too.
+        let drawn = tabs.iter().filter(|c| c.sound).count();
+        host.sound = shown.sound || shown.tabs.iter().filter(|t| t.sound).count() > drawn;
         chips.extend([chip(Hit::Sidebar, toggle, "Show the sidebar", "sidebar.left"), host]);
-        chips.extend(tabs(&shown.tabs, tabs_x, glyph(3. + pins).x - PILL_GAP));
+        chips.extend(tabs);
         chips.push(chip(Hit::NewSpace, glyph(3. + pins), "New space", "plus"));
     }
     chips.extend(view_buttons(shown, narrow, glyph(2.), |i| glyph(2. + n - i as f32)));
@@ -401,6 +411,7 @@ fn tabs(list: &[Tab], x: f32, end: f32) -> Vec<Chip> {
     picked.into_iter().enumerate().map(|(i, tab)| {
         let mut c = chip(Hit::Tab(tab.id.clone()), Rect { x: x + i as f32 * (w + TAB_GAP), y: TAB_Y, w, h: TAB_H }, &tab.name, "");
         c.active = tab.shown;
+        c.sound = tab.sound;
         c.marks = tab.marks.clone();
         c
     }).collect()
@@ -414,14 +425,27 @@ mod tests {
         row.chips.iter().map(|c| frame_id(&c.hit).unwrap_or_else(|| "title".into())).collect()
     }
     fn tab(id: &str, panes: usize, shown: bool) -> Tab {
-        Tab { id: id.into(), name: format!("space {id}"), marks: vec![Tile::Letters("AI"); panes], shown }
+        Tab { id: id.into(), name: format!("space {id}"), marks: vec![Tile::Letters("AI"); panes], shown, sound: false }
     }
     fn shown(tabs: Vec<Tab>, view_mode: bool, needs_you: bool) -> Shown {
         let agents = ViewButton { mode: "agents".into(), title: "Agents".into(), icon: "rectangle.3.group".into(), badge: Badge { dot: needs_you, count: needs_you.then_some(2), tint: None } };
-        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), tabs, pins: vec![agents.clone()], active: view_mode.then_some(agents), more: Badge::default(), sidebar: false, waiting: 0 }
+        Shown { session: "rex-style-header".into(), host: "Studio".into(), host_icon: "laptopcomputer".into(), sound: false, tabs, pins: vec![agents.clone()], active: view_mode.then_some(agents), more: Badge::default(), sidebar: false, waiting: 0 }
     }
     fn button(mode: &str) -> ViewButton {
         ViewButton { mode: mode.into(), title: mode.into(), icon: "star".into(), badge: Badge::default() }
+    }
+    #[test]
+    fn a_sounding_space_is_marked_on_its_tab_or_else_on_the_session_pill() {
+        let marked = |width: f32, at: usize, elsewhere: bool| {
+            let mut s = shown((0..12).map(|i| tab(&i.to_string(), 1, i == 0)).collect(), false, false);
+            s.tabs[at].sound = true;
+            s.sound = elsewhere;
+            row(width, &s).chips.iter().filter(|c| c.sound).filter_map(|c| frame_id(&c.hit)).collect::<Vec<_>>()
+        };
+        let pill = frame_id(&Hit::Host).unwrap();
+        assert_eq!(marked(4000., 11, false), [frame_id(&Hit::Tab("11".into())).unwrap()]);
+        assert_eq!(marked(900., 11, false), [pill.clone()], "no room for the tab");
+        assert_eq!(marked(4000., 1, true), [pill, frame_id(&Hit::Tab("1".into())).unwrap()]);
     }
     fn at(r: &Row, id: &str) -> Rect {
         r.chips.iter().find(|c| frame_id(&c.hit).as_deref() == Some(id)).unwrap_or_else(|| panic!("no {id} in {:?}", ids(r))).rect
@@ -593,7 +617,7 @@ mod tests {
     fn a_tile_names_the_harness_then_the_program_then_the_kind() {
         let leaf = |kind: &str, harness: Option<&str>, program: Option<&str>| Leaf {
             id: "p".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None,
-            harness: harness.map(Into::into), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, files: None,
+            harness: harness.map(Into::into), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, files: None, page: None,
             program: program.map(|name| wheel_proto::TermProgram { name: name.into(), path: String::new(), argv0: name.into(), script: None }),
         };
         assert_eq!(tile(&leaf("agent", Some("claude"), None)).name(), "claude");

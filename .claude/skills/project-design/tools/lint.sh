@@ -6,7 +6,11 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 cd "$REPO" || exit 2
 status=0
 
-out="$(npx --yes @google/design.md@0.4.0 lint --format json DESIGN.md 2>&1)" || true
+if ! command -v designmd >/dev/null; then
+  echo "FAIL design.md lint needs designmd on PATH (install @google/design.md@0.4.0 separately)." >&2
+  exit 1
+fi
+out="$(designmd lint --format json DESIGN.md 2>&1)" || true
 errors="$(printf '%s' "$out" | jq -r '.summary.errors // empty' 2>/dev/null)"
 if [ -z "$errors" ]; then
   echo "FAIL design.md lint did not run: $out" | head -5; status=1

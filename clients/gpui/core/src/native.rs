@@ -60,12 +60,10 @@ pub trait Host {
     fn open_page(&self, pane: &str, browser: bool, url: &str, remote: bool);
     /// Start the web content process before the first page needs it (a page's first view otherwise waits for the process to launch).
     fn warm_web(&self);
-    /// Whether web views made from now on wait for a press before playing anything with sound.
-    fn quiet_new_views(&self, on: bool);
     /// Drop `pane`'s browser or web page, keeping its slot.
     fn close_page(&self, pane: &str);
     /// Show artifact `name` (`scope`) of the space at `cwd` in `pane`'s slot, fetched from `daemon`.
-    fn open_artifact(&self, pane: &str, name: &str, scope: &str, cwd: &str, daemon: &Daemon);
+    fn open_artifact(&self, pane: &str, page: &crate::layout::ServedPage, cwd: &str, daemon: &Daemon);
     /// Show `what` in the slot under `key`, a plugin page's embed (`<host pane>#<node>`). Opening the
     /// same kind again keeps the view: a web page loads a new address, an artifact a new page id, and
     /// a map takes the new markers but keeps where it looks.
@@ -254,10 +252,11 @@ pub struct Native {
     parked: Cell<bool>,
     /// The panes are darkened: no slot takes a click or the keyboard.
     frozen: Cell<bool>,
+    covered: std::cell::RefCell<Vec<String>>,
 }
 impl Native {
     pub fn new() -> Rc<Self> {
-        Rc::new(Self { ns_view: Cell::new(0), host: std::cell::RefCell::new(None), parked: Cell::new(false), frozen: Cell::new(false) })
+        Rc::new(Self { ns_view: Cell::new(0), host: std::cell::RefCell::new(None), parked: Cell::new(false), frozen: Cell::new(false), covered: std::cell::RefCell::default() })
     }
     /// The window's pane host, given once its content view `ns_view` exists.
     pub fn set_host(&self, host: Rc<dyn Host>, ns_view: *mut c_void) {
@@ -317,7 +316,8 @@ impl Native {
                 }
                 if value["kind"] == "web" {
                     let text = |k: &str| value[k].as_str().unwrap_or_default().to_owned();
-                    h.open_artifact(pane, &text("artifact"), &text("scope"), &text("cwd"), &Daemon::of(&text("ws"), value["pin"].as_str()));
+                    let page = crate::layout::ServedPage { name: text("artifact"), scope: text("scope"), path: text("path") };
+                    h.open_artifact(pane, &page, &text("cwd"), &Daemon::of(&text("ws"), value["pin"].as_str()));
                     return self.status();
                 }
                 h.close_page(pane);
@@ -390,15 +390,10 @@ impl Native {
     pub fn open_web(&self, pane: &str, url: &str) {
         self.call(json!({"op":"open","pane":pane,"kind":"web","url":url,"slot":self.slot(pane)}));
     }
-    /// Show an artifact for `pane`: its page in a WKWebView under the client's own `wheel-page` scheme, fetched from `daemon` and kept in the store of the
+    /// Show the page wheeld serves for `pane`, an artifact's or a plugin's: its page in a WKWebView under the client's own `wheel-page` scheme, fetched from `daemon` and kept in the store of the
     /// artifact in the space at `cwd`.
-    pub fn open_artifact(&self, pane: &str, name: &str, scope: &str, space: Option<&str>, cwd: &str, daemon: &Daemon) {
-        self.call(json!({"op":"open","pane":pane,"kind":"web","artifact":name,"scope":scope,"space":space,"cwd":cwd,"ws":daemon.ws,"pin":daemon.pin,"slot":self.slot(pane)}));
-    }
-    pub fn quiet_new_views(&self, on: bool) {
-        if let Some(h) = self.host() {
-            h.quiet_new_views(on);
-        }
+    pub fn open_artifact(&self, pane: &str, page: &crate::layout::ServedPage, space: Option<&str>, cwd: &str, daemon: &Daemon) {
+        self.call(json!({"op":"open","pane":pane,"kind":"web","artifact":page.name,"scope":page.scope,"path":page.path,"space":space,"cwd":cwd,"ws":daemon.ws,"pin":daemon.pin,"slot":self.slot(pane)}));
     }
     /// Start the web content process now, so the first browser or web pane a space shows does not wait for it. Asking again does nothing.
     pub fn warm_web(&self) {
@@ -447,13 +442,23 @@ impl Native {
     pub fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64) {
         if let Some(host) = self.host() {
             host.place(pane, rect, hidden || self.parked.get(), holes, alpha);
-            host.inert(pane, self.frozen.get());
+            // A plugin pane's embed slots are named `<pane>#…`.
+            let covered = self.covered.borrow().iter().any(|c| Some(c.as_str()) == pane.split('#').next());
+            host.inert(pane, self.frozen.get() || covered);
         }
     }
     pub fn corner_radius(&self, pane: &str, radius: f64) {
         if let Some(host) = self.host() {
             host.corner_radius(pane, radius);
         }
+    }
+    /// The slots `ids` lie under a card: they take no clicks from their next placement on.
+    pub fn cover(&self, ids: &[String]) {
+        *self.covered.borrow_mut() = ids.to_vec();
+    }
+    /// Slot `id` lies under the card too.
+    pub fn cover_also(&self, id: &str) {
+        self.covered.borrow_mut().push(id.to_owned());
     }
     /// Every slot placed from now on takes no click, and `focus` gives the keyboard to the GPUI view.
     pub fn freeze(&self, frozen: bool) {
@@ -603,6 +608,8 @@ pub enum BrowserEvent {
     /// `playing` or not: raised when it is ready, about 4 times a second while it plays, and when
     /// it starts, stops or jumps.
     Playback { pane: String, time: f64, duration: Option<f64>, playing: bool },
+    /// `pane`'s native view started or stopped making sound.
+    Audio { pane: String, playing: bool },
 }
 /// The answer to `render_pane` or `inspect_pane` `id`: a PNG or a movie, as bytes.
 #[derive(Debug)]
@@ -639,6 +646,8 @@ mod tests {
         assert!(matches!(ended, Frame::Event(BrowserEvent::StreamEnded { ref pane, ref why, .. }) if pane == "p4#n7" && why == "The stream ended"));
         let loaded = Frame::event(serde_json::from_str(r#"{"event":"loaded","pane":"p5"}"#).unwrap()).unwrap();
         assert!(matches!(loaded, Frame::Event(BrowserEvent::Loaded { ref pane }) if pane == "p5"));
+        let audio = Frame::event(serde_json::from_str(r#"{"event":"audio","pane":"p5#n2","playing":true}"#).unwrap()).unwrap();
+        assert!(matches!(audio, Frame::Event(BrowserEvent::Audio { ref pane, playing: true }) if pane == "p5#n2"));
         assert!(Frame::event(serde_json::json!({"answer": "refused", "id": 8, "message": "not shown"})).is_err(), "an answer is never JSON");
     }
 }

@@ -55,7 +55,7 @@ done
 for i in $(seq "$((AGENTS_N + TERMS + PLUGINS))" $((AGENTS_N + TERMS + PLUGINS + BROWSERS - 1))); do
   [ "$BROWSERS" -gt 0 ] && w pane kind "${PANES[$i]}" browser --page about:blank >/dev/null
 done
-# An artifact pane in the heavy space: its view made ahead must use that space's folder, or the switch makes it again.
+# An artifact pane in the heavy space: its view uses that space's folder, or a later switch makes it again.
 w artifact new heavy-page --space "$HEAVY" >/dev/null
 WEB="$(w pane split "$FIRST_PANE" down)"
 w pane kind "$WEB" web --artifact heavy-page >/dev/null
@@ -70,25 +70,17 @@ for i in $(seq "$AGENTS_N" $((AGENTS_N + TERMS - 1))); do
 done
 sleep 5
 
-# Idle now, the app makes the browser views of the space it has not shown, one at a time.
+# A page loads when its space is first shown: idle, a space never shown has no web view.
 opened() { grep -ch "native $1 view opened" "$APP_HOME"/Library/Logs/*/mac-app/spool.jsonl 2>/dev/null | awk '{n+=$1} END {print n+0}'; }
 made() { opened browser; }
 webmade() { opened web; }
-for _ in $(seq 1 60); do [ "$(webmade)" -ge 1 ] && break; sleep 0.5; done
-check "idle, the app makes the artifact pane's view before the space is shown ($(webmade))" test "$(webmade)" -eq 1
-if [ "$BROWSERS" -gt 0 ]; then
-  for _ in $(seq 1 60); do [ "$(made)" -ge "$BROWSERS" ] && break; sleep 0.5; done
-  MADE="$(made)"
-  check "idle, the app makes every browser view before the space is shown ($MADE of $BROWSERS)" test "$MADE" -eq "$BROWSERS"
-fi
+check "idle, the space not yet shown has no browser or artifact view ($(made) and $(webmade))" test "$(made) $(webmade)" = "0 0"
 
 hop() { # hop <space>...: taps, recorded
   app_post "/metrics?action=start" >/dev/null
   for s in "$@"; do app_post "/spacetap?space=$s&quiet=1" >/dev/null; sleep 1.2; done
   app_post "/metrics?action=stop"
 }
-# What exists before the first switch: the switches must add nothing to it.
-BEFORE="$(made)"; WEBBEFORE="$(webmade)"
 app_post "/sidebar?open=true&quiet=1" >/dev/null; sleep 1
 app_post "/metrics?action=start" >/dev/null
 app_post "/spacetap?space=$HEAVY&quiet=1" >/dev/null
@@ -100,6 +92,9 @@ fi
 sleep 1.2
 FIRST="$(app_post "/metrics?action=stop")"
 [ "$BROWSERS" -gt 0 ] && check "a web eval on the last browser pane, sent at the switch, finds its view ($EVAL)" test "$EVAL" = '{"result":2}'
+# What the first show made: the later switches must add nothing to it.
+BEFORE="$(made)"; WEBBEFORE="$(webmade)"
+check "the first show makes every browser view and the artifact view ($BEFORE of $BROWSERS, $WEBBEFORE of 1)" test "$BEFORE $WEBBEFORE" = "$BROWSERS 1"
 BACK="$(hop "$LIGHT")"
 SWITCH="$(hop "$HEAVY" "$LIGHT" "$HEAVY" "$LIGHT" "$HEAVY" "$LIGHT" "$HEAVY" "$LIGHT")"
 field() { jq -r "$2" <<<"$1"; }

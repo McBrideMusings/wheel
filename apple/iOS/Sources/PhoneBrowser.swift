@@ -35,6 +35,9 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
     /// started leaves the later one's scripts alone.
     @ObservationIgnored private var scriptGeneration = 0
     @ObservationIgnored private var watches: [NSKeyValueObservation] = []
+    @ObservationIgnored private var sound: PageSound?
+    /// Whether the page makes sound now.
+    private(set) var sounding = false
     /// Keeps every drag that starts on the page for the page: the pane pager waits for it to fail.
     @ObservationIgnored private let pagerBlock = PagerBlock()
     /// Whether the web view has a page behind and ahead of this one.
@@ -87,7 +90,18 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         watches.append(view.observe(\.canGoForward, options: [.new]) { [weak self] web, _ in
             MainActor.assumeIsolated { self?.canGoForward = web.canGoForward }
         })
+        sound = PageSound(view) { [weak self] playing in
+            guard let self, sounding != playing else { return }
+            sounding = playing
+            Log.info("sound: browser pane \(self.pane) \(playing ? "started" : "stopped")")
+        }
         load(home)
+    }
+
+    /// The pane left the layout: nothing more comes from its page.
+    func close() {
+        sound = nil
+        PageSchemeHandler.close(view)
     }
 
     func setCollapsed(_ on: Bool, by why: String) {
@@ -259,8 +273,14 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
     }
 
     private func failed(_ error: Error) {
+        let e = error as NSError
         // A navigation the page itself replaced (a link clicked mid-load) is no failure to show.
-        if (error as NSError).code == NSURLErrorCancelled { return }
+        if e.code == NSURLErrorCancelled { return }
+        // WebKit ends a video file's load with 204, "Plug-in handled load": its own player took the page over.
+        if e.domain == "WebKitErrorDomain", e.code == 204 {
+            Log.info("browser pane \(pane) loaded")
+            return
+        }
         failure = WebPanes.describe(error)
         Log.info("browser pane \(pane) failed to load: \(failure ?? "")")
     }

@@ -191,7 +191,12 @@ impl Phone {
         let done = match target {
             Target::Web(url) if system => open_outside(&url),
             Target::Web(url) => self.open_beside(place, Some(url), None),
-            Target::File { path, line } => self.open_beside(place, Some(chat_links::file_url(&chat_links::in_dir(Some(&place.dir), path), line)), None),
+            Target::File { path, .. } => {
+                let req = self.req();
+                let file = wheel_proto::FilesPath::File(chat_links::in_dir(Some(&place.dir), path));
+                self.remotes[place.server].send(&ClientMsg::PaneOpen { req: Some(req), pane: place.pane.clone(), files: Some(file), reuse: true, dir: Some(wheel_proto::Dir::Right), url: None, home: None, artifact: None, scope: None, focus: false, site: None });
+                "files beside"
+            }
             Target::Artifact(name) => self.open_beside(place, None, Some(name)),
             Target::Pane(id) => self.show_pane(place.server, &id),
             Target::Space(name) => self.show_space(place.server, &name),
@@ -211,7 +216,7 @@ impl Phone {
 
     fn open_beside(&mut self, place: &Place, url: Option<String>, artifact: Option<String>) -> &'static str {
         let req = self.req();
-        self.remotes[place.server].send(&ClientMsg::PaneOpen { req: Some(req), pane: place.pane.clone(), files: None, dir: Some(wheel_proto::Dir::Right), url, home: None, artifact, scope: None, focus: false, site: None });
+        self.remotes[place.server].send(&ClientMsg::PaneOpen { req: Some(req), pane: place.pane.clone(), files: None, reuse: false, dir: Some(wheel_proto::Dir::Right), url, home: None, artifact, scope: None, focus: false, site: None });
         "opened beside"
     }
 

@@ -17,6 +17,7 @@ public struct TranscriptView: View {
     @ObservedObject var earlier: EarlierConversations
     @Environment(\.transcriptPlatform) private var platform
     @Environment(\.spaceShown) private var spaceShown
+    @Environment(\.chatLinks) private var links
 
     public init(chat: AgentChat, empty: String, permissions: PermissionQueue = PermissionQueue(), look: ChatAppearance = .standard, conversations: ConversationActions? = nil, earlier: EarlierConversations = .none) {
         self.chat = chat
@@ -37,6 +38,14 @@ public struct TranscriptView: View {
         content
             .environment(\.chatAppearance, look)
             .onChange(of: look.layout, initial: true) { chat.layout = look.layout }
+            #if os(iOS)
+            .fullScreenCover(item: Binding(
+                get: { links?.fullImages[chat.name] },
+                set: { if $0 == nil { links?.closeImage(agent: chat.name) } }
+            )) { image in
+                ChatLightbox(image: image) { links?.closeImage(agent: chat.name) }
+            }
+            #endif
     }
 
     @ViewBuilder private var content: some View {

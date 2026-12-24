@@ -1,7 +1,10 @@
 //! A browser page's `window.open` popup: a small window holding the child web view WebKit asked
 //! for, so the page keeps `window.opener` and a sign-in popup (Google, Apple, Microsoft) can hand
 //! its result back. The window closes when the page calls `window.close()` or the person closes it.
-use crate::{main_thread, pages::Pages};
+use crate::{
+    main_thread,
+    pages::{Pages, silence},
+};
 use block2::DynBlock;
 use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send,
@@ -37,13 +40,14 @@ impl Popup {
         self.view.clone()
     }
 
-    /// Lets go of the delegates so no call reaches a popup that is gone.
+    /// Lets go of the delegates so no call reaches a popup that is gone, and silences its page.
     pub fn release(&self) {
         unsafe {
             self.view.setNavigationDelegate(None);
             self.view.setUIDelegate(None);
             self.view.stopLoading();
         }
+        silence(&self.view);
         self.window.setDelegate(None);
         let _ = &self.delegate;
     }

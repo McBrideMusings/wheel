@@ -144,9 +144,10 @@ pub struct Panels {
     share_for: Option<(String, String)>,
 }
 
-/// The `<plugin>/<pane>` `leaf` runs: a plugin pane's own; None for any other pane.
+/// The `<plugin>/<pane>` `leaf` runs: a plugin pane's own, when it names no page; None for any other pane.
 fn runs_of(leaf: &Leaf) -> Option<String> {
-    (leaf.kind == "plugin").then(|| leaf.label.clone())
+    (leaf.kind == "plugin" && leaf.page.is_none()).then(|| leaf.label.clone())
+}
 }
 
 impl Client {

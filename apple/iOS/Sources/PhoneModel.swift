@@ -160,6 +160,12 @@ final class PhoneModel {
     private var showWhenMade: [UInt64: ShowWhenMade] = [:]
     /// What each `pane_split` request puts in its new pane once it is made, by request id.
     private var startWhenMade: [UInt64: (String) -> Void] = [:]
+    /// A clicked link's line for a Files pane the layout does not hold yet, by pane id.
+    @ObservationIgnored private var pendingJumps: [String: FilesPaneModel.Jump] = [:]
+    /// The line a clicked file link names, by the request that opens its pane.
+    @ObservationIgnored private var linkLines: [UInt64: Int] = [:]
+    /// The Files panes with unsaved edits as this connection last reported them (`panes_dirty`).
+    @ObservationIgnored private var dirtySent: [String] = []
     /// The page of each web pane in the layout, kept across swipes and layout changes.
     private(set) var webPanes: [String: WebPane] = [:]
     /// The page of each artifact card a chat shows now, by the card's page id (`CardRef.artifact`).
@@ -857,6 +863,10 @@ final class PhoneModel {
             remoteRelay.connectedAgain()
             // And each Files pane watches its folder and lists what it shows again.
             for files in heldFiles where filesPanes[files.pane] === files { files.connected() }
+            // wheeld's list of this phone's unsaved edits ended with the last connection.
+            dirtySent = []
+            linkLines = [:]
+            reportDirty()
             artifactEmbeds?.connected()
             // A wheeld without `page_watch` serves each page's event stream over a connection of its own.
             if offer.has("page_watch") {
@@ -1048,7 +1058,11 @@ final class PhoneModel {
                 // The phone's own browser goes there; the Mac's stays where it is.
                 browsers[pane]?.open(url)
             }
-        case let .created(req, id):
+        case let .created(req, id, file):
+            if let line = linkLines.removeValue(forKey: req), let file {
+                let jump = FilesPaneModel.Jump(file: file, line: line)
+                if let files = filesPanes[id] { files.jump = jump } else { pendingJumps[id] = jump }
+            }
             if menuReqs.remove(req) != nil || spaceReqs.remove(req) != nil { Log.info("created \(id)") }
             startWhenMade.removeValue(forKey: req)?(id)
             switch showWhenMade.removeValue(forKey: req) {
@@ -1143,13 +1157,21 @@ final class PhoneModel {
         client?.send(.renderOffer)
     }
 
+    /// Whether pane `pane`'s page makes sound where it is not on screen: on home, or while another pane's page shows.
+    func sounds(_ pane: String) -> Bool {
+        let source = mirror(pane)?.source ?? pane
+        guard browsers[source]?.sounding ?? webPanes[source]?.sounding ?? false else { return false }
+        guard onScreen, !ServerList.shared.home, let shownPane else { return true }
+        return (mirror(shownPane)?.source ?? shownPane) != source
+    }
+
     /// Keeps one `PhoneBrowser` per browser pane in the layout. Each opens at the pane's home when
     /// it is made and never moves because the layout names another home; it keeps the latest for
     /// `goHome`.
     private func syncBrowsers() {
         let wanted = BrowserPanes.urls(spaces)
         for pane in browsers.keys where wanted[pane] == nil {
-            if let browser = browsers[pane] { PageSchemeHandler.close(browser.view) }
+            browsers[pane]?.close()
             browsers[pane] = nil
             consoleOutbox[pane] = nil
             Log.info("browser pane \(pane) left the layout")
@@ -1273,32 +1295,32 @@ final class PhoneModel {
     /// Artifact card `id` left the screen: its page closes.
     func cardPageHidden(_ id: String) {
         guard let web = cardPages.removeValue(forKey: id) else { return }
-        PageSchemeHandler.close(web.view)
+        web.close()
     }
 
-    /// Keeps one `WebPane` per web pane in the layout, loading each new one.
+    /// Keeps one `WebPane` per pane that shows a page wheeld serves, loading each new one.
     private func syncWebPanes() {
         let wanted = WebPanes.panes(spaces)
-        for (pane, web) in webPanes where wanted[pane]?.artifact != web.artifact {
-            PageSchemeHandler.close(web.view)
+        for (pane, web) in webPanes where wanted[pane]?.artifact != web.artifact || wanted[pane]?.path != web.path {
+            web.close()
             webPanes[pane] = nil
             Log.info("web pane \(pane) left the layout")
         }
         for (pane, shown) in wanted where webPanes[pane] == nil {
-            guard let url = WebPanes.pageURL(pane: pane) else { continue }
-            let web = WebPane(pane: pane, artifact: shown.artifact, store: shown.store, daemon: pageDaemon)
+            guard let url = WebPanes.pageURL(pane: pane, path: shown.path) else { continue }
+            let web = WebPane(pane: pane, artifact: shown.artifact, path: shown.path, store: shown.store, daemon: pageDaemon)
             webPanes[pane] = web
             web.load(url)
         }
     }
 
-    /// Keeps one `PluginPaneLink` per plugin pane in the layout. A pane that leaves, or comes to run another plugin pane,
+    /// Keeps one `PluginPaneLink` per plugin pane in the layout that runs a script. A pane that leaves, or comes to run another plugin pane,
     /// or moves to another space, closes its link; a new one asks wheeld for its script once a connection is up.
     private func syncPluginPanes() {
         var wanted: [String: (plugin: String, pane: String, space: SpaceInfo)] = [:]
         for space in spaces {
             for pane in space.allPanes {
-                if let ids = pane.kind.plugin { wanted[pane.id] = (ids.plugin, ids.pane, space) }
+                if let ids = pane.kind.plugin, pane.kind.pluginPage == nil { wanted[pane.id] = (ids.plugin, ids.pane, space) }
             }
         }
         for (pane, link) in pluginPanes {
@@ -1387,10 +1409,23 @@ final class PhoneModel {
             }, files: { [weak self] in
                 self?.daemonHTTP().map { Files(client: $0.client, daemon: $0.url, token: $0.token) }
             }, canSetRoot: { [weak self] in self?.serverOffer.has("fs_set_root") ?? false })
+            files.jump = pendingJumps.removeValue(forKey: pane)
+            files.editsChanged = { [weak self] in self?.reportDirty() }
             filesPanes[pane] = files
             Log.info("files pane \(pane): \(want.file ?? want.root)")
             files.connected()
         }
+        reportDirty()
+    }
+
+    /// wheeld holds no editor text: tell it which panes hold unsaved edits, so no file link or
+    /// close from anywhere drops them.
+    private func reportDirty() {
+        guard serverOffer.has("panes_dirty"), case .connected = connection, let client else { return }
+        let edited = filesPanes.values.filter(\.edited).map(\.pane).sorted()
+        guard edited != dirtySent else { return }
+        client.send(.panesDirty(req: nil, panes: edited))
+        dirtySent = edited
     }
 
     /// One `phone.log` line per change of what a plugin pane shows: which script, how many reloads, the error, the state.
@@ -2394,13 +2429,22 @@ final class PhoneModel {
             if let space = spaces.first(where: { $0.allPanes.contains { $0.id == id } }) { focus(space: space.id, pane: id) }
         case let .openPage(url): beside(url: url)
         case let .openArtifact(name): beside(artifact: name)
-        case let .openFile(path, line): beside(url: ChatLinks.fileURL(path: path, line: line))
+        case let .openFile(path, line): openFileLink(path, line: line, agent: agent)
         case let .openInSystemBrowser(url):
             if let url = URL(string: url) { UIApplication.shared.open(externalPage(url) ?? url) }
         case let .runCommand(command):
             runCommand(command, beside: agent)
         case let .copyText(text):
             UIPasteboard.general.string = text
+        }
+    }
+
+    /// Show the file a chat link names in the Files pane beside the chat, at `line` when it names one.
+    private func openFileLink(_ path: String, line: Int?, agent: String) {
+        guard let place = links.locate(agent) else { return }
+        menuOp(showing: .pane) { req in
+            if let line { linkLines[req] = line }
+            return .paneOpenFile(req: req, pane: place.pane, path: path)
         }
     }
 
@@ -2562,7 +2606,13 @@ final class PhoneModel {
         }
     }
     func split(_ pane: String, _ dir: Dir?) { menuOp(showing: .pane) { .paneSplit(req: $0, pane: pane, dir: dir, focus: false) } }
-    func closePane(_ pane: String) { menuOp { .paneClose(req: $0, pane: pane) } }
+    func closePane(_ pane: String) {
+        // The person confirmed dropping this phone's edits (`holdsEdits`).
+        let force = holdsEdits(pane)
+        menuOp { .paneClose(req: $0, pane: pane, force: force) }
+    }
+    /// Whether closing `pane` drops unsaved edits this phone holds; a mirror's edits stay with its source.
+    func holdsEdits(_ pane: String) -> Bool { mirror(pane) == nil && filesPanes[pane]?.edited == true }
     /// Whether `pane` sends no push of its own, as wheeld's layout last said.
     func isQuiet(_ pane: String) -> Bool { spaces.contains { $0.quietPanes.contains(pane) } }
     func setPush(_ pane: String, on: Bool) { menuOp { .panePush(req: $0, pane: pane, on: on) } }

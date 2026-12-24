@@ -187,7 +187,8 @@ impl Client {
     /// The icon-only button floating at the top right of a pane body that has another view; none
     /// when Settings hides it. It switches as `switch_view` does.
     pub(super) fn view_float(&self, leaf: &Leaf, width: f32, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
-        let view = self.other_view(leaf).filter(|_| crate::saved::shows_view_button())?;
+        // An open picture covers the body, and the button with it.
+        let view = self.other_view(leaf).filter(|_| crate::saved::shows_view_button() && !self.diagrams.lightbox.is_open(&leaf.id))?;
         let symbol = if view == PaneView::Agent { "bubble.left.and.text.bubble.right" } else { "terminal" };
         let pane = leaf.id.clone();
         Some(div().id(gpui::ElementId::Name(format!("view-float-{pane}").into())).absolute().left(px(width - BUTTON - 10.)).top(px(TITLE + 6.)).w(px(BUTTON)).h(px(BUTTON)).rounded_md().flex().items_center().justify_center()

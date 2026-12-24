@@ -44,6 +44,11 @@ pub fn file_type(extension: &str) -> Option<FileType> {
     Some(FileType { name, previews, streams })
 }
 
+/// The `file:` address of `path`, escaped.
+pub fn file_url(path: &str) -> String {
+    NSURL::fileURLWithPath(&NSString::from_str(path)).absoluteString().map(|s| s.to_string()).unwrap_or_default()
+}
+
 /// A Quick Look view of the file at `path`, sized `frame`.
 pub fn view(path: &str, frame: NSRect, mtm: MainThreadMarker) -> Option<Retained<NSView>> {
     let class = AnyClass::get(c"QLPreviewView")?;

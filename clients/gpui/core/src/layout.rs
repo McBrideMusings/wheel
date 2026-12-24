@@ -38,6 +38,9 @@ pub struct Leaf {
     pub program: Option<wheel_proto::TermProgram>,
     /// A Files pane's real folder and, for a one-file pane, the real file in it.
     pub files: Option<(String, Option<String>, bool)>,
+    /// The web page a plugin pane shows in place of a script (ADR-0080): its path under
+    /// `/artifacts/<pane>/`.
+    pub page: Option<String>,
 }
 
 /// What a mirror pane says about its source.
@@ -190,7 +193,7 @@ impl From<&Node> for Tree {
                 b: Box::new(Tree::from(b.as_ref())),
             },
             Node::Pane { id, kind, status, name, title, quiet, cwd, .. } => {
-                let mut leaf = Leaf { id: id.clone(), kind: String::new(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, status: status.clone(), name: name.clone(), title: title.clone(), visited: vec![], mirror: None, quiet: *quiet, program: None, files: None };
+                let mut leaf = Leaf { id: id.clone(), kind: String::new(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, status: status.clone(), name: name.clone(), title: title.clone(), visited: vec![], mirror: None, quiet: *quiet, program: None, files: None, page: None };
                 leaf.show(kind, cwd.as_deref());
                 Tree::Pane(leaf)
             }
@@ -198,7 +201,30 @@ impl From<&Node> for Tree {
     }
 }
 
+/// A page wheeld serves for a pane: whose browser storage it keeps, and where it opens under
+/// `/artifacts/<pane>/`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServedPage {
+    /// An artifact's name, or `plugin/<plugin>`, which no artifact can be called.
+    pub name: String,
+    pub scope: String,
+    pub path: String,
+}
+
 impl Leaf {
+    /// The page wheeld serves for this pane: a web pane's artifact, or the page a plugin pane's
+    /// manifest names. None for a pane that shows neither.
+    pub fn served_page(&self) -> Option<ServedPage> {
+        match (self.kind.as_str(), &self.page) {
+            ("web", _) => Some(ServedPage { name: self.label.clone(), scope: self.scope.clone().unwrap_or_else(|| "project".into()), path: String::new() }),
+            ("plugin", Some(path)) => {
+                let plugin = self.label.split('/').next().unwrap_or_default();
+                Some(ServedPage { name: format!("plugin/{plugin}"), scope: "project".into(), path: path.clone() })
+            }
+            _ => None,
+        }
+    }
+
     /// Fill in what the pane shows from its kind. A mirror is `mirror` until [`resolve_mirrors`]
     /// fills it in from its source.
     fn show(&mut self, kind: &PaneKind, cwd: Option<&str>) {
@@ -230,8 +256,9 @@ impl Leaf {
                         leaf.harness = Some(harness.clone());
                         leaf.visited = visited.clone();
                     }
-                    PaneKind::Plugin { plugin, pane, .. } => {
+                    PaneKind::Plugin { plugin, pane, page, .. } => {
                         leaf.kind = "plugin".into();
+                        leaf.page = page.clone();
                         leaf.label = format!("{plugin}/{pane}");
                     }
                     PaneKind::Mirror { .. } => leaf.kind = "mirror".into(),
@@ -465,8 +492,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_plugin_pane_with_a_page_is_served_and_one_with_a_script_is_not() {
+        let leaf = |more: &str| {
+            let node: Node = serde_json::from_str(&format!(r#"{{"node":"pane","id":"p1","kind":"plugin","plugin":"demo","pane":"main"{more}}}"#)).unwrap();
+            let Tree::Pane(leaf) = Tree::from(&node) else { panic!("a pane is a leaf") };
+            leaf
+        };
+        assert_eq!(leaf("").served_page(), None);
+        let page = leaf(r#","page":"web/index.html""#).served_page().unwrap();
+        assert_eq!((page.name.as_str(), page.path.as_str()), ("plugin/demo", "web/index.html"));
+    }
+
+    #[test]
     fn a_stopped_server_leaves_no_status() {
-        let leaf = |status| Tree::Pane(Leaf { id: "p1".into(), kind: "agent".into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, status, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None });
+        let leaf = |status| Tree::Pane(Leaf { id: "p1".into(), kind: "agent".into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, status, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None });
         let working = Some(PaneStatus::Working { progress: None, note: None, phase: Default::default() });
         let mut spaces = vec![Space { id: "s1".into(), name: "s".into(), dirs: Default::default(), root: leaf(working.clone()), status: working.clone(), popped: vec![leaf(working)], backgrounded: vec![], frames: Default::default(), background: false, muted: false }];
         clear_statuses(&mut spaces);
@@ -506,14 +545,14 @@ mod tests {
     #[test]
     fn every_kind_keeps_what_the_view_draws() {
         let leaves: Vec<_> = leaves_of(&tree()).into_iter().cloned().collect();
-        assert_eq!(leaves[0], Leaf { id: "p1".into(), kind: "web".into(), label: "page".into(), term: None, url: None, scope: Some("project".into()), agent: None, harness: None, status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None });
-        assert_eq!(leaves[1], Leaf { id: "p2".into(), kind: "terminal".into(), label: "/tmp".into(), term: Some("t1".into()), url: None, scope: None, agent: None, harness: None, status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None });
-        assert_eq!(leaves[2], Leaf { id: "p3".into(), kind: "browser".into(), label: "about:blank".into(), term: None, url: Some("about:blank".into()), scope: None, agent: None, harness: None, status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None });
+        assert_eq!(leaves[0], Leaf { id: "p1".into(), kind: "web".into(), label: "page".into(), term: None, url: None, scope: Some("project".into()), agent: None, harness: None, status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None });
+        assert_eq!(leaves[1], Leaf { id: "p2".into(), kind: "terminal".into(), label: "/tmp".into(), term: Some("t1".into()), url: None, scope: None, agent: None, harness: None, status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None });
+        assert_eq!(leaves[2], Leaf { id: "p3".into(), kind: "browser".into(), label: "about:blank".into(), term: None, url: Some("about:blank".into()), scope: None, agent: None, harness: None, status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None });
         let agent = node(json!({"node":"pane","id":"p4","kind":"agent","agent":"w1","harness":"claude"}));
-        assert_eq!(agent, Tree::Pane(Leaf { id: "p4".into(), kind: "agent".into(), label: String::new(), term: None, url: None, scope: None, agent: Some("w1".into()), harness: Some("claude".into()), status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None }));
+        assert_eq!(agent, Tree::Pane(Leaf { id: "p4".into(), kind: "agent".into(), label: String::new(), term: None, url: None, scope: None, agent: Some("w1".into()), harness: Some("claude".into()), status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None }));
         // A shell running a coding agent carries the agent as its harness.
         let shell = node(json!({"node":"pane","id":"p5","kind":"terminal","term":"t2","agent":{"name":"codex","conversation":"c1"}}));
-        assert_eq!(shell, Tree::Pane(Leaf { id: "p5".into(), kind: "terminal".into(), label: String::new(), term: Some("t2".into()), url: None, scope: None, agent: None, harness: Some("codex".into()), status: None, name: None, title: None, visited: vec!["c1".into()], mirror: None, quiet: false, program: None, files: None }));
+        assert_eq!(shell, Tree::Pane(Leaf { id: "p5".into(), kind: "terminal".into(), label: String::new(), term: Some("t2".into()), url: None, scope: None, agent: None, harness: Some("codex".into()), status: None, name: None, title: None, visited: vec!["c1".into()], mirror: None, quiet: false, program: None, files: None, page: None }));
         // A pane made quiet (`pane_push`) says so; one that sends pushes omits the field.
         let Tree::Pane(quiet) = node(json!({"node":"pane","id":"p6","kind":"empty","quiet":true})) else { panic!() };
         assert!(quiet.quiet);
@@ -569,7 +608,7 @@ mod tests {
     #[test]
     fn unknown_kinds_survive_parsing() {
         let leaf = node(json!({"node":"pane","id":"p9","kind":"hologram"}));
-        assert_eq!(leaf, Tree::Pane(Leaf { id: "p9".into(), kind: "hologram".into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: None }));
+        assert_eq!(leaf, Tree::Pane(Leaf { id: "p9".into(), kind: "hologram".into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None }));
     }
 
     #[test]
@@ -626,5 +665,33 @@ mod tests {
         let mut broadcast = Layout::new(&listing, &[]);
         broadcast.keep_statuses(&layout.spaces);
         assert_eq!((status_of(&broadcast, "p1"), status_of(&broadcast, "p2"), status_of(&broadcast, "p3")), (None, asks.clone(), asks));
+    }
+}
+
+/// The pane folder picker's card over the pane at `pane`, whose title line is `top` high, in a
+/// window `win_w` by `win_h`: under the title and inside the pane, past it only where the pane is
+/// too small to hold a usable picker, and never past the window.
+pub fn picker_card(pane: Rect, top: f32, win_w: f32, win_h: f32) -> Rect {
+    let w = (pane.w - 12.).clamp(360., 560.).min(win_w - 16.).max(0.);
+    let h = (pane.h - top - 16.).clamp(200., 420.).min(win_h - 16.).max(0.);
+    let x = (pane.x + (pane.w - w) / 2.).min(win_w - 8. - w).max(8.);
+    let y = (pane.y + top + 8.).min(win_h - 8. - h).max(8.);
+    Rect { x, y, w, h }
+}
+
+#[cfg(test)]
+mod picker_card_tests {
+    use super::*;
+
+    #[test]
+    fn the_card_stays_in_its_pane_and_in_the_window() {
+        let at = |x, y, w, h| {
+            let r = picker_card(Rect { x, y, w, h }, 22., 1200., 800.);
+            (r.x, r.y, r.w, r.h)
+        };
+        assert_eq!(at(600., 30., 600., 700.), (620., 60., 560., 420.));
+        assert_eq!(at(0., 30., 400., 300.), (8., 60., 388., 262.));
+        // Too small to hold it: the card keeps a usable size and stays on screen.
+        assert_eq!(at(1000., 700., 200., 80.), (832., 592., 360., 200.));
     }
 }

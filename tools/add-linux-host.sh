@@ -20,7 +20,7 @@ for tool in systemctl python3 tar; do
   grep -q "/$tool\$" <<<"$reach" || { echo "add-linux-host: $HOST has no $tool, which the deploy runs there" >&2; exit 1; }
 done
 
-for step in deploy restart plugins; do
+for step in deploy restart pages plugins; do
   WHEEL_LINUX_HOSTS="$HOST" bash "$ROOT/tools/linux-server.sh" "$step"
 done
 

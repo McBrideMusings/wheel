@@ -84,6 +84,7 @@ impl Client {
             return Ok(Some("its first frame".into()));
         }
         let waiting = match leaf.kind.as_str() {
+            _ if leaf.served_page().is_some() => (!page_loaded(&self.native.status()["panes"][leaf.id.as_str()])).then(|| "its page".to_owned()),
             "terminal" => {
                 let model = leaf.term.as_ref().and_then(|t| self.terms.models.get(t));
                 (!model.is_some_and(|m| m.replayed())).then(|| "its terminal's screen".to_owned())
@@ -93,7 +94,7 @@ impl Client {
             "plugin" if self.images.waiting() => Some("its pictures".to_owned()),
             "plugin" => self.embed_pages_loading(&leaf.id),
             "agent" => leaf.agent.as_ref().filter(|a| !self.transcripts.get(*a).is_some_and(|t| t.attaches > 0)).map(|_| "its conversation".to_owned()),
-            "web" | "browser" => (!page_loaded(&self.native.status()["panes"][leaf.id.as_str()])).then(|| "its page".to_owned()),
+            "browser" => (!page_loaded(&self.native.status()["panes"][leaf.id.as_str()])).then(|| "its page".to_owned()),
             _ => None,
         };
         // The pictures the pane drew come from wheeld after its first frame; each answer, loaded or failed, ends the wait.
@@ -268,9 +269,9 @@ pub fn draw_alone(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: Str
 /// The picture of the pane drawn alone in `any`: a page view's own render, a plugin page with its
 /// embeds drawn in, else the pane's rectangle of the window's frame.
 async fn picture(client: &gpui::Entity<Client>, any: gpui::AnyWindowHandle, pane: &str, full: bool, cx: &mut gpui::AsyncApp) -> Result<Vec<u8>, String> {
-    let kind = client.read_with(cx, |c, _| c.solo_leaf().map(|l| l.kind.clone())).unwrap_or_default();
+    let page = client.read_with(cx, |c, _| c.solo_leaf().is_some_and(|l| l.kind == "browser" || l.served_page().is_some()));
     let plugin = client.read_with(cx, |c, _| c.plugins.contains_key(pane));
-    if kind == "web" || kind == "browser" {
+    if page {
         let receive = client.update(cx, |c, _| c.render_native_owned(pane, full));
         return receive.await.unwrap_or_else(|_| Err("the page view did not answer".into()));
     }

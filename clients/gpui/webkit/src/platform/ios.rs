@@ -102,6 +102,10 @@ impl WKWebView {
         #[unsafe(method_family = none)]
         pub unsafe fn stopLoading(&self);
 
+        #[unsafe(method(setAllMediaPlaybackSuspended:completionHandler:))]
+        #[unsafe(method_family = none)]
+        pub unsafe fn setAllMediaPlaybackSuspended_completionHandler(&self, suspended: bool, completion_handler: Option<&block2::DynBlock<dyn Fn()>>);
+
         #[unsafe(method(setAllowsBackForwardNavigationGestures:))]
         #[unsafe(method_family = none)]
         pub unsafe fn setAllowsBackForwardNavigationGestures(&self, allows_back_forward_navigation_gestures: bool);
