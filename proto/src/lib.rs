@@ -5236,6 +5236,9 @@ pub struct BackgroundTask {
     /// summary, an MCP task's status message).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// A workflow's phases in order, the ones with no agent yet included.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phases: Vec<String>,
     /// A workflow's agents in the order it started them, each with its state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<TaskStep>,

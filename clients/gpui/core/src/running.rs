@@ -191,44 +191,94 @@ pub fn ending(task: &BackgroundTask) -> String {
     format!("{label} \u{b7} {}", wheel_chat::format_elapsed((end.ended_ms - task.started_ms) as f64 / 1000.))
 }
 
-/// A workflow's agents, one line each with its state's mark: `✓` done, `●` running, `✗` failed,
-/// `○` queued.
-pub fn step_lines(task: &BackgroundTask, now: u64) -> Vec<String> {
-    task.steps.iter().map(|step| {
-        let mark = match step.state {
-            StepState::Done => '\u{2713}',
-            StepState::Running => '\u{25cf}',
-            StepState::Failed => '\u{2717}',
-            StepState::Queued => '\u{25cb}',
-        };
-        // An unlabelled agent is named by its whole prompt, which would push its facts off the line.
-        let mut name = step_name(step);
-        if let Some((cut, _)) = name.char_indices().nth(48) {
-            name.truncate(cut);
-            name.push('\u{2026}');
-        }
-        let mut line = format!("{mark} {name}");
-        let ran = match step.state {
-            StepState::Running => step.started_ms.map(|at| now.saturating_sub(at)),
-            StepState::Queued => None,
-            StepState::Done | StepState::Failed => step.duration_ms,
-        };
-        for fact in [step.model.clone(), ran.map(|ms| clock(ms / 1000))].into_iter().flatten() {
-            line = format!("{line} \u{b7} {fact}");
-        }
-        line
-    }).collect()
+fn mark(state: StepState) -> char {
+    match state {
+        StepState::Done => '\u{2713}',
+        StepState::Running => '\u{25cf}',
+        StepState::Failed => '\u{2717}',
+        StepState::Queued => '\u{25cb}',
+    }
 }
 
-/// A row opened: a shell's last lines, a workflow's agents (the running and latest ones when
-/// there are more than eight), a subagent's brief.
+/// An agent's line: `✓` done, `●` running, `✗` failed, `○` queued, its name, model and time.
+fn agent_line(step: &TaskStep, mut name: String, now: u64) -> String {
+    // An unlabelled agent is named by its whole prompt, which would push its facts off the line.
+    if let Some((cut, _)) = name.char_indices().nth(48) {
+        name.truncate(cut);
+        name.push('\u{2026}');
+    }
+    let mut line = format!("{} {name}", mark(step.state));
+    let ran = match step.state {
+        StepState::Running => step.started_ms.map(|at| now.saturating_sub(at)),
+        StepState::Queued => None,
+        StepState::Done | StepState::Failed => step.duration_ms,
+    };
+    for fact in [step.model.clone(), ran.map(|ms| clock(ms / 1000))].into_iter().flatten() {
+        line = format!("{line} \u{b7} {fact}");
+    }
+    line
+}
+
+/// A phase's state from its agents', and what its line says about them.
+fn phase_facts(steps: &[&TaskStep]) -> (StepState, String) {
+    if steps.iter().all(|s| s.state == StepState::Queued) {
+        return (StepState::Queued, "not started".into());
+    }
+    let finished = steps.iter().filter(|s| matches!(s.state, StepState::Done | StepState::Failed)).count();
+    let mut facts = format!("{finished} of {}", steps.len());
+    if finished < steps.len() {
+        return (StepState::Running, facts);
+    }
+    let start = steps.iter().filter_map(|s| s.started_ms).min();
+    let end = steps.iter().filter_map(|s| Some(s.started_ms? + s.duration_ms?)).max();
+    if let (Some(start), Some(end)) = (start, end) {
+        facts = format!("{facts} \u{b7} {}", clock(end.saturating_sub(start) / 1000));
+    }
+    let failed = steps.iter().any(|s| s.state == StepState::Failed);
+    (if failed { StepState::Failed } else { StepState::Done }, facts)
+}
+
+/// A workflow as lines: one per phase, its agents under it while it runs (under every phase with
+/// `every`), then the agents that belong to none. An agent's line carries its state; a phase's none.
+fn workflow_lines(task: &BackgroundTask, now: u64, every: bool) -> Vec<(Option<StepState>, String)> {
+    let width = task.phases.iter().map(|p| p.chars().count()).max().unwrap_or(0);
+    let mut lines = vec![];
+    for phase in &task.phases {
+        let steps: Vec<&TaskStep> = task.steps.iter().filter(|s| s.phase.as_ref() == Some(phase)).collect();
+        let (state, facts) = phase_facts(&steps);
+        lines.push((None, format!("{} {phase:<width$}  {facts}", mark(state))));
+        if state == StepState::Running || every {
+            lines.extend(steps.iter().map(|s| (Some(s.state), format!("   {}", agent_line(s, s.label.clone(), now)))));
+        }
+    }
+    let loose = task.steps.iter().filter(|s| s.phase.as_ref().is_none_or(|p| !task.phases.contains(p)));
+    lines.extend(loose.map(|s| (Some(s.state), agent_line(s, step_name(s), now))));
+    lines
+}
+
+/// `lines` in `room` lines: finished agents go first, oldest first, then the last waiting ones,
+/// then the last running ones, so every phase keeps its line.
+fn fit(mut lines: Vec<(Option<StepState>, String)>, room: usize) -> Vec<String> {
+    while lines.len() > room {
+        let finished = lines.iter().position(|l| matches!(l.0, Some(StepState::Done | StepState::Failed)));
+        let gone = finished
+            .or_else(|| lines.iter().rposition(|l| l.0 == Some(StepState::Queued)))
+            .or_else(|| lines.iter().rposition(|l| l.0.is_some()));
+        let Some(gone) = gone else { break };
+        lines.remove(gone);
+    }
+    lines.into_iter().map(|l| l.1).collect()
+}
+
+fn is_workflow(task: &BackgroundTask) -> bool {
+    !task.steps.is_empty() || !task.phases.is_empty()
+}
+
+/// A row opened: a shell's last lines, a workflow's stages and agents in eight lines, a subagent's
+/// brief.
 pub fn detail_lines(task: &BackgroundTask, now: u64) -> Vec<String> {
     let lines: Vec<String> = match task.kind {
-        TaskKind::Agent if !task.steps.is_empty() => {
-            let lines = step_lines(task, now);
-            let first = task.steps.iter().position(|s| matches!(s.state, StepState::Running | StepState::Queued)).unwrap_or(lines.len()).min(lines.len().saturating_sub(8));
-            lines[first..].to_vec()
-        }
+        TaskKind::Agent if is_workflow(task) => fit(workflow_lines(task, now, false), 8),
         TaskKind::Agent => task.command.clone().unwrap_or_else(|| latest(task)).split('\n').map(str::to_owned).collect(),
         TaskKind::Shell if task.tail.is_empty() => vec![latest(task)],
         TaskKind::Shell => task.tail.clone(),
@@ -250,7 +300,7 @@ pub fn full_lines(task: &BackgroundTask, read: Option<&(String, bool)>, now: u64
         return vec![error.clone()];
     }
     match task.kind {
-        TaskKind::Agent if !task.steps.is_empty() => step_lines(task, now),
+        TaskKind::Agent if is_workflow(task) => workflow_lines(task, now, true).into_iter().map(|l| l.1).collect(),
         TaskKind::Agent => vec![latest(task)],
         TaskKind::Shell if task.tail.is_empty() => vec!["no output yet".into()],
         TaskKind::Shell => task.tail.clone(),
@@ -413,11 +463,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_workflow_lists_every_phase_and_opens_the_running_one() {
+        let step = |label: &str, phase: &str, state, started_ms, duration_ms| TaskStep { label: label.into(), phase: Some(phase.into()), state, started_ms, duration_ms, ..Default::default() };
+        let mut t = agent();
+        t.phases = ["Assess", "Fan-out", "Land"].map(String::from).to_vec();
+        t.steps = vec![step("a", "Assess", StepState::Done, Some(1_000), Some(65_000)), step("docs", "Fan-out", StepState::Running, None, None)];
+        assert_eq!(detail_lines(&t, 0), ["\u{2713} Assess   1 of 1 \u{b7} 1:05", "\u{25cf} Fan-out  0 of 1", "   \u{25cf} docs", "\u{25cb} Land     not started"]);
+        assert_eq!(full_lines(&t, None, 0)[1], "   \u{2713} a \u{b7} 1:05");
+    }
+
+    #[test]
+    fn a_crowded_stage_keeps_every_stage_line_and_its_running_agents() {
+        let mut t = agent();
+        t.phases = ["Assess", "Fan-out", "Land"].map(String::from).to_vec();
+        t.steps = (0..12).map(|i| TaskStep { label: format!("a{i}"), phase: Some("Fan-out".into()), state: if i < 9 { StepState::Done } else { StepState::Running }, ..Default::default() }).collect();
+        let lines = detail_lines(&t, 0);
+        assert_eq!(lines.len(), 8);
+        assert_eq!([&lines[1], &lines[4], &lines[6], &lines[7]], ["\u{25cf} Fan-out  9 of 12", "   \u{25cf} a9", "   \u{25cf} a11", "\u{25cb} Land     not started"]);
+    }
+
+    #[test]
     fn a_step_names_its_model_and_how_long_it_has_run() {
         let step = |state, started_ms, duration_ms| TaskStep { label: "a".into(), state, model: Some("sonnet".into()), started_ms, duration_ms, ..Default::default() };
         let mut t = agent();
         t.steps = vec![step(StepState::Done, Some(1_000), Some(130_000)), step(StepState::Running, Some(1_000), None), step(StepState::Queued, None, None)];
-        assert_eq!(step_lines(&t, 66_000), ["\u{2713} a \u{b7} sonnet \u{b7} 2:10", "\u{25cf} a \u{b7} sonnet \u{b7} 1:05", "\u{25cb} a \u{b7} sonnet"]);
+        assert_eq!(detail_lines(&t, 66_000), ["\u{2713} a \u{b7} sonnet \u{b7} 2:10", "\u{25cf} a \u{b7} sonnet \u{b7} 1:05", "\u{25cb} a \u{b7} sonnet"]);
     }
 
     #[test]
@@ -494,7 +564,7 @@ mod tests {
         assert_eq!(full_lines(&w, None, 0), detail_lines(&w, 0));
         assert!(facts(&w, 0).contains("2 of 4 agents finished"));
         assert_eq!(quiet_secs(&w, u64::MAX / 2), None);
-        // Past eight agents the open row starts at the first unfinished one, still eight lines.
+        // Past eight agents the open row drops the oldest finished ones, still eight lines.
         let mut many = w.clone();
         many.steps = (0..12).map(|i| TaskStep { label: format!("a{i}"), state: if i < 9 { StepState::Done } else { StepState::Running }, ..Default::default() }).collect();
         let lines = detail_lines(&many, 0);
