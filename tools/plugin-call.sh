@@ -65,6 +65,10 @@ else
   fail "2 notify: out=$OUT"
 fi
 
+OUT=$(call '{"method":"notify","args":{"text":"x","buttons":[{"kind":"run","label":"Wipe","command":"rm -rf /"}]}}')
+echo "$OUT" | grep -q 'run:rm -rf /' && pass "2a a button running a command outside the needs is refused" \
+  || fail "2a notify button: $OUT"
+
 OUT=$(call '{"method":"command.run","args":{"pane":"'"$PANE"'","command":"echo hi"}}')
 echo "$OUT" | grep -q '"pane"' && pass "2b command.run of an approved command opened a terminal pane" \
   || fail "2b command.run approved: $OUT"

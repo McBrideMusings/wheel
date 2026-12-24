@@ -649,6 +649,8 @@ pub struct Client {
     tiles: title::Tiles,
     /// The layout ops this window sent and wheeld has not answered; a refusal of one is the layout-error notice.
     layout_reqs: HashSet<u64>,
+    /// Toast command buttons waiting for wheeld's answer, by request id.
+    toast_runs: HashMap<u64, toasts::ToastRun>,
     /// The permission requests waiting, from `status` and `perm_requested`.
     pub perms: Vec<wheel_proto::PermInfo>,
     /// The pairing window and the copied code.
@@ -776,7 +778,7 @@ impl Client {
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_pane_asked: None, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), settings_pane_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), shortcuts: wheel_gpui_core::prefs::Store::shared((!hidden).then(wheel_gpui_core::prefs::Store::<pane_picker::Shortcuts>::default_file)), shortcut_query: String::new(), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), usage_open: false, usage_refreshing: false,
-            session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
+            session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
@@ -1102,6 +1104,7 @@ impl Client {
                     self.posted.clear();
                     self.perms.clear();
                     self.layout_reqs.clear();
+                    self.toast_runs.clear();
                     self.conversations.link_lost();
                     // Answers to the last connection's listings never come: the pickers' spaces list
                     // again, against the layout the new daemon sends.

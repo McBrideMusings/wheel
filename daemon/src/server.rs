@@ -128,6 +128,8 @@ const KEPT_AGENT_RETRY_MOST: Duration = Duration::from_secs(300);
 type ProcsWatcher = (String, mpsc::WeakSender<ServerMsg>);
 
 pub struct AppState {
+    /// The toast button commands running now, by command, folder and pane.
+    pub(crate) toast_running: crate::page_run::ToastRunning,
     started: Instant,
     /// This wheeld's id (`identity::load_or_create`); empty only when the support directory
     /// cannot be written, which `main` refuses to run with.
@@ -520,6 +522,7 @@ impl AppState {
             agent_starts: Mutex::new(HashSet::new()),
             view_options: Mutex::new(HashMap::new()),
             spaces: Mutex::new(Spaces::default()),
+            toast_running: Default::default(),
             saved_extra: Mutex::new(Default::default()),
             recent: Mutex::new(Vec::new()),
             state_file: Mutex::new(None),
@@ -2227,8 +2230,11 @@ async fn handle(
             level,
             text,
             pane,
+            buttons,
         } => {
-            if text.trim().is_empty() || text.len() > 4000 || id.is_empty() || id.len() > 200 {
+            if let Some(why) = wheel_proto::ToastButton::refusal(&buttons, pane.as_deref()) {
+                Some(failed(req, why.into()))
+            } else if text.trim().is_empty() || text.len() > 4000 || id.is_empty() || id.len() > 200 {
                 Some(failed(
                     req,
                     "notify needs a text of 1 to 4000 bytes and an id of 1 to 200 bytes".into(),
@@ -2241,9 +2247,24 @@ async fn handle(
                     level,
                     text,
                     pane,
+                    buttons,
                 });
                 req.map(|req| ServerMsg::Ok { req })
             }
+        }
+        ClientMsg::ToastRun { req, label, command, dir, pane } => {
+            let state = state.clone();
+            let out = out.clone();
+            tokio::spawn(async move {
+                let answer = match state.toast_run(&label, &command, dir.as_deref(), pane.as_deref()).await {
+                    Ok(()) => req.map(|req| ServerMsg::Ok { req }),
+                    Err(why) => Some(failed(req, why)),
+                };
+                if let Some(answer) = answer {
+                    let _ = out.send(answer).await;
+                }
+            });
+            None
         }
         ClientMsg::NotifyClear { req, id } => {
             tracing::info!(%peer, %id, "toast cleared");
