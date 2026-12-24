@@ -4,16 +4,17 @@ version = "0.1.0"
 
 # kennel's own commands, run by Wheel's command backend (docs/plugin-runtime.md, Command backend). backend.py runs wheel-commands
 # in this folder, so a manifest of its own holds the table: a package has a [backend] or a [commands] table, not both. kennel prints text
-# for routes, which and doctor, and JSON for harness show and vault ls. The page passes `dir` (its space's directory), so
-# `kennel which` and a project scope read that project.
+# for routes, which (`kennel route`) and doctor, and JSON for harness show and vault ls. The page passes `dir` (its space's directory), so
+# `kennel route` and a project scope read that project.
 
 [commands.feeds.routes]
-run = 'kennel route list'
+# The assignments, then each profile and its folders, indented under a `Profiles:` line.
+run = 'kennel route --all && echo Profiles: && kennel profile | sed "s/^/  /"'
 output = "lines"
 watch = ["~/.config/kennel"]
 
 [commands.feeds.which]
-run = 'kennel which'
+run = 'kennel route'
 output = "lines"
 watch = ["~/.config/kennel"]
 
@@ -33,14 +34,13 @@ run = 'kennel vault ls --json'
 output = "json"
 
 [commands.actions.route_add]
-# kennel use reads a path only when it starts with /, ~ or ., so a typed relative path gets ./
-run = 'case "$ARG_PATH" in /*|~*|.*) p="$ARG_PATH" ;; *) p="./$ARG_PATH" ;; esac; if [ "$ARG_PERMANENT" = true ]; then kennel use "$ARG_PROFILE" "$p" --permanent; else kennel use "$ARG_PROFILE" "$p"; fi'
+# kennel reads a path only when it starts with /, ~ or ., so a typed relative path gets ./. A route with no end is
+# permanent, so one not asked to be permanent gets one day.
+run = 'case "$ARG_PATH" in /*|~*|.*) p="$ARG_PATH" ;; *) p="./$ARG_PATH" ;; esac; if [ "$ARG_PERMANENT" = true ]; then kennel route "$ARG_PROFILE" "$p"; else kennel route "$ARG_PROFILE" "$p" 1d; fi'
 
 [commands.actions.route_rm]
-run = 'kennel route rm "$ARG_PATH"'
-
-[commands.actions.route_prune]
-run = 'kennel route prune'
+# An empty path would clear the folder the command runs in.
+run = '[ -n "$ARG_PATH" ] || { echo "route_rm needs a path" >&2; exit 2; }; kennel route --clear "$ARG_PATH"'
 
 # The vault's write commands and file history. Each runs `../gate.sh` first, which asks kennel again whether the item or
 # path is one it lists (the vault, a skills page, a section's files) in global or a space's folder, and refuses anything
@@ -48,12 +48,12 @@ run = 'kennel route prune'
 # never a file in a folder the caller named. Every path they take is absolute.
 
 [commands.feeds.file_log]
-run = 'jq -en "env.WHEEL_PARAMS | fromjson | has(\"dir\") | not" > /dev/null || { echo "this feed takes no dir" >&2; exit 2; }; sh ../gate.sh file "$PARAM_PATH" "$PARAM_SECTION" "$PARAM_SCOPE" "$PARAM_HARNESS" "" && kennel file log "$PARAM_PATH" --json'
+run = 'jq -en "env.WHEEL_PARAMS | fromjson | has(\"dir\") | not" > /dev/null || { echo "this feed takes no dir" >&2; exit 2; }; sh ../gate.sh file "$PARAM_PATH" "$PARAM_SECTION" "$PARAM_SCOPE" "$PARAM_HARNESS" "" && kennel vault file log "$PARAM_PATH" --json'
 output = "json"
 timeout = 20
 
 [commands.feeds.file_show]
-run = 'jq -en "env.WHEEL_PARAMS | fromjson | has(\"dir\") | not" > /dev/null || { echo "this feed takes no dir" >&2; exit 2; }; sh ../gate.sh file "$PARAM_PATH" "$PARAM_SECTION" "$PARAM_SCOPE" "$PARAM_HARNESS" "$PARAM_REV" && if [ -n "$PARAM_REV" ]; then kennel file show "$PARAM_PATH@$PARAM_REV"; else kennel file show "$PARAM_PATH"; fi'
+run = 'jq -en "env.WHEEL_PARAMS | fromjson | has(\"dir\") | not" > /dev/null || { echo "this feed takes no dir" >&2; exit 2; }; sh ../gate.sh file "$PARAM_PATH" "$PARAM_SECTION" "$PARAM_SCOPE" "$PARAM_HARNESS" "$PARAM_REV" && if [ -n "$PARAM_REV" ]; then kennel vault file show "$PARAM_PATH@$PARAM_REV"; else kennel vault file show "$PARAM_PATH"; fi'
 output = "text"
 timeout = 20
 

@@ -22,7 +22,7 @@ FILES = {
     "app.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
 }
-ROUTE_ACTIONS = ("route_add", "route_rm", "route_prune")
+ROUTE_ACTIONS = ("route_add", "route_rm")
 VAULT_ACTIONS = ("vault_add", "vault_unlink", "vault_install", "vault_copy", "vault_update", "vault_rm")
 SECTIONS = ("skills", "guidance", "permissions", "hooks", "mcp")
 KEEPALIVE = 10
@@ -229,12 +229,26 @@ def handler(key, child, feeds):
             subs = [(feed, params, lambda value, slot=slot: out.put({"slot": slot, **value}))
                     for slot, feed, params in page_subscriptions(query, folder)]
             out.put({"dir": folder})
+
+            # The page sends nothing after its request, so this read ends when it leaves. The stream drops its feeds
+            # then, not at the next write, so a view opened again runs its commands again.
+            def gone():
+                try:
+                    self.rfile.read(1)
+                except OSError:
+                    pass
+                out.put(None)
+
+            threading.Thread(target=gone, daemon=True).start()
             try:
                 for feed, params, sink in subs:
                     feeds.subscribe(feed, params, sink)
                 while True:
                     try:
-                        line = "data: %s\n\n" % json.dumps(out.get(timeout=KEEPALIVE))
+                        value = out.get(timeout=KEEPALIVE)
+                        if value is None:
+                            break
+                        line = "data: %s\n\n" % json.dumps(value)
                     except queue.Empty:
                         line = ": keepalive\n\n"
                     self.wfile.write(line.encode())

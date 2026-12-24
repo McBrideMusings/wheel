@@ -1,7 +1,11 @@
 """python3 -m unittest backend_test   (from plugins/kennel)"""
+import queue
+import socket
+import threading
 import unittest
+from http.server import ThreadingHTTPServer
 
-from backend import Feeds, apply_patch, page_subscriptions
+from backend import Feeds, apply_patch, handler, page_subscriptions
 
 
 class Backend(unittest.TestCase):
@@ -34,6 +38,18 @@ class Backend(unittest.TestCase):
         feeds.subscribe("vault", {}, page.append)
         feeds.update({"params": {"feed": "vault", "params": {}, "patch": [{"op": "replace", "path": "/error", "value": "x"}]}})
         self.assertEqual(page, [])
+
+    def test_a_page_that_leaves_drops_its_feeds_at_once(self):
+        sent = queue.Queue()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler("k", None, Feeds(sent.put, lambda m: None)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        page = socket.create_connection(server.server_address)
+        page.sendall(b"GET /events?view=doctor HTTP/1.1\r\nHost: x\r\nWheel-Key: k\r\n\r\n")
+        self.assertEqual(sent.get(timeout=2)["method"], "feed/subscribe")
+        page.close()
+        self.assertEqual(sent.get(timeout=2)["method"], "feed/unsubscribe")
 
     def test_a_view_reads_its_own_feeds(self):
         self.assertEqual(page_subscriptions("view=routes", "/p"), [("which", "which", {"dir": "/p"}), ("routes", "routes", {"dir": "/p"})])

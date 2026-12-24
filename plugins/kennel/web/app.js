@@ -32,7 +32,6 @@
     more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
     back: "M10 3L5 8l5 5",
     add: "M8 3v10M3 8h10",
-    prune: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v3.5M9.2 7v3.5",
     now: "M4 2h5l3 3v9H4zM9 2v3h3M6 8h4M6 11h4",
     list: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01",
   };
@@ -52,7 +51,8 @@
 
   // ───────────────────────────── kennel's text and JSON ─────────────────────────────
 
-  // `kennel route list`: the routes (path, profile, status) and the profiles (name, homes).
+  // `kennel route --all`, then `kennel profile`: the routes, one line per path and tool, and the profiles (name,
+  // homes). The lines of one path with the same profile and end are one route listing its tools.
   const parseRoutes = (ls) => {
     const routes = [], profiles = [];
     let part = null;
@@ -60,8 +60,12 @@
       if (l.startsWith("Routes")) part = "routes";
       else if (l.startsWith("Profiles")) part = "profiles";
       else if (part === "routes") {
-        const m = l.match(/^\s+(.*?)\s+→\s+(\S+)(.*)$/);
-        if (m) routes.push({ path: m[1], profile: m[2], status: m[3].replace(/^\s*\[/, "").replace(/\]\s*$/, "") });
+        const m = l.match(/^\s+(.*?)\s+→\s+(\S+)(?:\s+\((\S+)\))?(.*)$/);
+        if (!m) continue;
+        const [, path, profile, tool] = m, status = m[4].trim().replace(/^\[|\]$/g, "").replace(/\]\s*\[/g, ", ");
+        const same = routes.find((r) => r.path === path && r.profile === profile && r.status === status);
+        if (same) same.tools.push(tool);
+        else routes.push({ path, profile, status, tools: tool ? [tool] : [] });
       } else if (part === "profiles") {
         const m = l.match(/^\s+(\S+)\s+(.*)$/);
         if (m) profiles.push({ name: m[1], homes: m[2] });
@@ -330,6 +334,8 @@
     source = new EventSource(`../events?${q}`);
     source.onmessage = (event) => {
       const message = JSON.parse(event.data);
+      // A value already on screen is not drawn again: a rebuilt row loses a click that is under way.
+      if ("slot" in message && !lost && JSON.stringify(data[message.slot]) === JSON.stringify(message)) return;
       if ("slot" in message) data[message.slot] = message;
       else dir = message.dir;
       lost = false;
@@ -358,8 +364,7 @@
     profile.id = "profile";
     const permanent = el("input", { type: "checkbox", checked: s.permanent, onchange: () => { s.permanent = permanent.checked; keep(); } });
     return [el("span", { className: "grow" }, path), profile, el("label", { className: "check" }, permanent, "Permanent"),
-      icon("add", "Add route", () => act("route_add", { path: path.value, profile: profile.value, permanent: s.permanent })),
-      icon("prune", "Prune expired", () => act("route_prune", {}))];
+      icon("add", "Add route", () => act("route_add", { path: path.value, profile: profile.value, permanent: s.permanent }))];
   }
 
   // What the feeds change inside controls that stay, so typing and an open menu are not interrupted.
@@ -400,10 +405,13 @@
     if (!data[slot]) return el("div", { className: "empty" }, "Loading…");
     if (k === "routes") {
       const { routes, profiles } = parseRoutes(lines("routes"));
-      return table("routes", [["path", "Path", null], ["profile", "Profile", 120], ["status", "Status", 260]], [
+      return table("routes", [["path", "Path", null], ["profile", "Profile", 120], ["tools", "Tools", 130], ["status", "Status", 220]], [
         { title: "Routes", rows: routes.map((r) => ({
-          cells: { path: cell(r.path, { mono: true }), profile: cell(r.profile), status: cell(r.status, { tone: /IGNORED|EXPIRED/.test(r.status) ? "bad" : "muted" }) },
-          menu: [{ label: "Remove route", run: () => act("route_rm", { path: r.path }) }],
+          cells: { path: cell(r.path, { mono: true }), profile: cell(r.profile), tools: cell(r.tools.join(", ")),
+            status: cell(r.status, { tone: /IGNORED|EXPIRED/.test(r.status) ? "bad" : "muted" }) },
+          // kennel clears a folder whole, so a folder with two rows says both go.
+          menu: [{ label: routes.filter((o) => o.path === r.path).length > 1 ? "Remove every route on this folder" : "Remove route",
+            run: () => act("route_rm", { path: r.path }) }],
         })) },
         { title: "Profiles", rows: profiles.map((p) => ({ cells: { path: cell(p.name), profile: cell(""), status: cell(p.homes, { tone: "muted" }) } })) },
       ], "No routes.");
