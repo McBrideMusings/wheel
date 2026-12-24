@@ -8,6 +8,7 @@ pub mod images;
 pub mod keys;
 pub mod live_resize;
 pub mod motion;
+mod pane_feed;
 pub mod pane_host;
 pub mod panels;
 pub mod quick_look;

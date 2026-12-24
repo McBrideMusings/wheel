@@ -12,6 +12,8 @@ mod popup;
 
 pub use pages::{Pages, shot_page, snapshot_image, snapshot_now};
 pub use platform::{Image, Slot, WKWebView, cached_png, image_png};
+#[cfg(target_os = "macos")]
+pub use platform::{Pointer, feed_key, feed_pointer};
 
 static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

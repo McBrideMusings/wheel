@@ -960,6 +960,7 @@ fn deliver_to(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view:
         let layout = client.on_event(event);
         client.apply_interface_type(cx);
         client.run_plugin_inspects(cx);
+        client.run_pane_feeds(cx);
         if let Some(text) = client.terms.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }

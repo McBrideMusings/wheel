@@ -384,6 +384,8 @@ impl Client {
     /// native views hide, wheeld hears the window shows nothing, and the window's state is handed on.
     pub fn park(&mut self, cx: &mut Context<Self>) -> WindowState {
         self.close_voice();
+        // A fed pane nobody can see has no button to stop it.
+        self.end_feeds("the window shows another server");
         // A recording nothing would show stops, as when the window closes.
         self.drop_dictation();
         // Nothing floats over the grid when the window comes back to it. A point outside the

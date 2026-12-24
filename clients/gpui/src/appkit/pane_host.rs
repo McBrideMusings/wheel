@@ -233,6 +233,8 @@ pub struct PaneHost {
     streams: RefCell<HashMap<String, Rc<StreamEmbed>>>,
     /// The Files panes' Quick Look views, by slot key, with the file each shows.
     looks: RefCell<HashMap<String, (Retained<NSView>, Embedded)>>,
+    /// The panes a live feed pictures.
+    feeds: RefCell<HashMap<String, super::pane_feed::Fed>>,
 }
 
 impl PaneHost {
@@ -739,6 +741,29 @@ impl Host for PaneHost {
             }
         }
         finish(None);
+    }
+
+    fn feed_begin(&self, pane: &str) -> Result<(), String> {
+        let view = self.slots.borrow().get(pane).and_then(|s| Self::web_view(s)).ok_or("this window has not shown the pane's page yet")?;
+        self.feeds.borrow_mut().insert(pane.to_owned(), super::pane_feed::Fed::begin(view));
+        Ok(())
+    }
+
+    fn feed_frame(&self, pane: &str, done: Box<dyn FnOnce(Result<FeedFrame, String>)>) {
+        let current = self.slots.borrow().get(pane).and_then(|s| Self::web_view(s));
+        match self.feeds.borrow().get(pane) {
+            Some(fed) if current.is_some_and(|v| fed.shows(&v)) => fed.frame(self.keys.clone(), done),
+            _ => done(Err("the pane's page went away".into())),
+        }
+    }
+
+    fn feed_input(&self, pane: &str, events: &[FeedEvent]) -> Result<(), String> {
+        self.feeds.borrow_mut().get_mut(pane).ok_or("the pane is not being fed")?.input(events)
+    }
+
+    fn feed_end(&self, pane: &str) {
+        let fed = self.feeds.borrow_mut().remove(pane);
+        drop(fed);
     }
 
     fn render(&self, id: u64, pane: &str, full: bool) -> bool {

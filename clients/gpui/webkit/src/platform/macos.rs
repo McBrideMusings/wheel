@@ -271,6 +271,12 @@ fn type_char(view: &WKWebView, ch: char) -> Result<(), String> {
 
 /// A named key, with `cmd+`, `ctrl+`, `alt+` and `shift+` in front: `Enter`, `Tab`, `Escape`, `Backspace`, `Delete`, an arrow, `Home`, `End`, `PageUp`, `PageDown`, `Space` or a single character.
 fn press(view: &WKWebView, key: &str) -> Result<(), String> {
+    let (characters, code, flags) = key_of(key)?;
+    key_events(view, &characters, code, flags)
+}
+
+/// The characters, key code and modifiers [`press`] types for `key`.
+fn key_of(key: &str) -> Result<(String, u16, NSEventModifierFlags), String> {
     let mut flags = NSEventModifierFlags::empty();
     let mut name = key;
     while let Some((prefix, rest)) = name.split_once('+').filter(|(_, rest)| !rest.is_empty()) {
@@ -300,9 +306,102 @@ fn press(view: &WKWebView, key: &str) -> Result<(), String> {
         "pageup" => ("\u{f72c}".to_owned(), 116, flags | pad),
         "pagedown" => ("\u{f72d}".to_owned(), 121, flags | pad),
         single if single.chars().count() == 1 => (name.to_owned(), key_code(name.chars().next().unwrap_or(' ')), flags),
-        other => return Err(format!("unknown key {other}")),
+        _ => return Err("unknown key".into()),
     };
-    key_events(view, &characters, code, flags)
+    Ok((characters, code, flags))
+}
+
+/// The modifier `name` is on its own, with its key code.
+fn modifier(name: &str) -> Option<(NSEventModifierFlags, u16)> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "shift" => (NSEventModifierFlags::Shift, 56),
+        "control" | "ctrl" => (NSEventModifierFlags::Control, 59),
+        "alt" | "option" => (NSEventModifierFlags::Option, 58),
+        "meta" | "cmd" | "command" => (NSEventModifierFlags::Command, 55),
+        _ => return None,
+    })
+}
+
+fn modifiers_of(held: &[String]) -> NSEventModifierFlags {
+    held.iter().filter_map(|k| modifier(k)).fold(NSEventModifierFlags::empty(), |all, (flag, _)| all | flag)
+}
+
+/// One key event to the web view: `down` or up for one half, None for a press and release.
+/// `held` names the keys a feed already holds down, whose modifiers this event carries. The
+/// error never names the key: what a feed types is not written to a log.
+pub fn feed_key(view: &WKWebView, key: &str, down: Option<bool>, held: &[String]) -> Result<(), String> {
+    let Some(down) = down else {
+        let (characters, code, flags) = key_of(key)?;
+        return key_events(view, &characters, code, flags | modifiers_of(held));
+    };
+    let number = view.window().map_or(0, |w| w.windowNumber());
+    let time = NSProcessInfo::processInfo().systemUptime();
+    let (kind, characters, code, flags) = match modifier(key) {
+        Some((flag, code)) => {
+            let others = modifiers_of(held) & !flag;
+            (NSEventType::FlagsChanged, String::new(), code, if down { others | flag } else { others })
+        }
+        None => {
+            let (characters, code, flags) = key_of(key)?;
+            (if down { NSEventType::KeyDown } else { NSEventType::KeyUp }, characters, code, flags | modifiers_of(held))
+        }
+    };
+    let text = NSString::from_str(&characters);
+    let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(kind, NSPoint::ZERO, flags, time, number, None, &text, &text, false, code)
+        .ok_or("AppKit made no key event")?;
+    match kind {
+        NSEventType::FlagsChanged => view.flagsChanged(&event),
+        NSEventType::KeyDown => view.keyDown(&event),
+        _ => view.keyUp(&event),
+    }
+    Ok(())
+}
+
+/// What a feed's pointer event does.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Pointer {
+    Move,
+    Down,
+    Up,
+}
+
+/// One pointer event to the web view at viewport point `(x, y)`. `button` is the one going down
+/// or up, or for a move the one held (a drag); None moves with nothing held. No focus changes.
+pub fn feed_pointer(view: &WKWebView, x: f64, y: f64, what: Pointer, button: Option<&str>, held: &[String]) -> Result<(), String> {
+    use NSEventType as T;
+    let kind = match (what, button) {
+        (Pointer::Move, None) => T::MouseMoved,
+        (Pointer::Move, Some("right")) => T::RightMouseDragged,
+        (Pointer::Move, Some("middle")) => T::OtherMouseDragged,
+        (Pointer::Move, Some(_)) => T::LeftMouseDragged,
+        (Pointer::Down, Some("right")) => T::RightMouseDown,
+        (Pointer::Down, Some("middle")) => T::OtherMouseDown,
+        (Pointer::Down, _) => T::LeftMouseDown,
+        (Pointer::Up, Some("right")) => T::RightMouseUp,
+        (Pointer::Up, Some("middle")) => T::OtherMouseUp,
+        (Pointer::Up, _) => T::LeftMouseUp,
+    };
+    let height = view.bounds().size.height;
+    let at = view.convertPoint_toView(NSPoint::new(x, if view.isFlipped() { y } else { height - y }), None);
+    let number = view.window().map_or(0, |w| w.windowNumber());
+    let time = NSProcessInfo::processInfo().systemUptime();
+    let clicks = if what == Pointer::Move { 0 } else { 1 };
+    let pressure = if what == Pointer::Down { 1. } else { 0. };
+    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, at, modifiers_of(held), time, number, None, 0, clicks, pressure)
+        .ok_or("AppKit made no mouse event")?;
+    match kind {
+        T::MouseMoved => view.mouseMoved(&event),
+        T::LeftMouseDragged => view.mouseDragged(&event),
+        T::RightMouseDragged => view.rightMouseDragged(&event),
+        T::OtherMouseDragged => view.otherMouseDragged(&event),
+        T::LeftMouseDown => view.mouseDown(&event),
+        T::RightMouseDown => view.rightMouseDown(&event),
+        T::OtherMouseDown => view.otherMouseDown(&event),
+        T::RightMouseUp => view.rightMouseUp(&event),
+        T::OtherMouseUp => view.otherMouseUp(&event),
+        _ => view.mouseUp(&event),
+    }
+    Ok(())
 }
 
 fn key_events(view: &WKWebView, characters: &str, code: u16, flags: NSEventModifierFlags) -> Result<(), String> {

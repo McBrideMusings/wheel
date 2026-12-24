@@ -233,6 +233,10 @@ impl Client {
     }
     /// The header's Record: start filming `pane`, or stop and copy the movie.
     pub fn toggle_recording(&mut self, pane: &str) {
+        // On a fed pane the same button stops the watching, and films nothing.
+        if self.fed(pane) {
+            return self.end_feed(pane, "stopped at the pane");
+        }
         self.pane_images.record_toggles.push(pane.to_owned());
     }
     /// Film `pane` until it is stopped: a frame about every 100 ms, from whatever draws it.
@@ -378,7 +382,7 @@ impl Client {
             self.pane_images.until = Some(now_ms() + NOTICE_MS);
         }
         // The Record button pulses while any pane films, so the window draws again every 120 ms.
-        if !self.pane_images.recordings.is_empty() {
+        if !self.pane_images.recordings.is_empty() || self.any_fed() {
             self.redraw_in(120, cx);
         }
         if let Some(until) = self.pane_images.until {

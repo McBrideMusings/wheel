@@ -93,6 +93,8 @@ pub struct Keys {
     /// The chords the GPUI view runs an action for now, in wheeld's spelling (`keymap` op).
     routed: RefCell<HashSet<String>>,
     monitor: RefCell<Option<Retained<AnyObject>>>,
+    /// The hardware keys held down in this window, by key code, for a fed pane's labels.
+    down: RefCell<Vec<(u16, String)>>,
 }
 
 impl Keys {
@@ -105,20 +107,46 @@ impl Keys {
                 window.setIgnoresMouseEvents(true);
             }
         }
-        let keys = Rc::new(Self { root, held: Cell::new(None), routed: RefCell::default(), monitor: RefCell::default() });
+        let keys = Rc::new(Self { root, held: Cell::new(None), routed: RefCell::default(), monitor: RefCell::default(), down: RefCell::default() });
         // Hardware keys reach the focused native view first; the pane-cycling shortcuts are the
         // GPUI view's, so a native pane hands the window's keyboard back to it for those.
         let weak = Rc::downgrade(&keys);
         let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
             if let Some(keys) = weak.upgrade() {
                 // SAFETY: AppKit hands the monitor a live event for the length of the call.
-                keys.route(unsafe { event.as_ref() });
+                let event = unsafe { event.as_ref() };
+                keys.track(event);
+                if event.r#type() == NSEventType::KeyDown {
+                    keys.route(event);
+                }
             }
             event.as_ptr()
         });
         // SAFETY: the block returns the event it was given, which AppKit then delivers.
-        *keys.monitor.borrow_mut() = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block) };
+        *keys.monitor.borrow_mut() = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown | NSEventMask::KeyUp, &block) };
         keys
+    }
+
+    fn track(&self, event: &NSEvent) {
+        let code = event.keyCode();
+        let mut down = self.down.borrow_mut();
+        down.retain(|(c, _)| *c != code);
+        if event.r#type() != NSEventType::KeyDown {
+            return;
+        }
+        let typed = event.charactersByApplyingModifiers(NSEventModifierFlags::empty()).map(|s| s.to_string());
+        if let Some(chord) = chord(code, NSEventModifierFlags::empty(), typed.as_deref()) {
+            down.push((code, chord));
+        }
+    }
+
+    /// The keys held in this window now, as a feed names them. A window that is not key hears no
+    /// release, so it holds none.
+    pub fn held(&self) -> Vec<String> {
+        if !self.root.window().is_some_and(|w| w.isKeyWindow()) {
+            self.down.borrow_mut().clear();
+        }
+        self.down.borrow().iter().map(|(_, name)| name.replace('_', "")).collect()
     }
 
     /// A chord the GPUI view's keymap runs now belongs to it, wherever the keyboard is: make the
