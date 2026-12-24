@@ -60,8 +60,6 @@ impl Default for Little {
 pub struct Registry {
     pub windows: Vec<Record>,
     pub focused: Option<String>,
-    /// The one main window that makes web views ahead of time, so no page is held twice for it.
-    pub builds_ahead: Option<String>,
     /// The little windows, in the order they opened.
     pub littles: Vec<Little>,
     /// Where each window was last measured, by window id (saved.rs).
@@ -122,12 +120,6 @@ impl Registry {
     pub fn little_showing(&self, server: &str, space: &str) -> Option<&Little> {
         self.littles.iter().find(|l| l.server == server && l.space == space)
     }
-    /// Whether a window other than `id` holds the views of `server`'s `space`: its little window,
-    /// or a main window on the session holding it.
-    pub fn held_elsewhere(&self, id: &str, server: &str, space: &str, sessions: &[Session]) -> bool {
-        self.little_showing(server, space).is_some()
-            || session_holding(sessions, space).is_some_and(|home| self.on(server).any(|w| w.id != id && w.session.as_deref() == Some(home.id.as_str())))
-    }
     /// The main windows on `server`, in the order they opened.
     pub fn on<'a>(&'a self, server: &'a str) -> impl Iterator<Item = &'a Record> {
         self.windows.iter().filter(move |w| w.server == server)
@@ -158,9 +150,6 @@ impl Registry {
         self.changed();
     }
     pub fn remove(&mut self, id: &str) {
-        if self.builds_ahead.as_deref() == Some(id) {
-            self.builds_ahead = None;
-        }
         if self.windows.iter().any(|w| w.id == id)
             && let Some(place) = self.places.get(id)
         {
@@ -306,17 +295,6 @@ mod tests {
         registry.put(window("w1", "n1", "s1"));
         registry.put(Record { name: Some("Notes".into()), ..window("w2", "n1", "s2") });
         (registry, sessions, spaces)
-    }
-
-    #[test]
-    fn a_space_another_window_holds_is_not_built_here() {
-        let (mut registry, sessions, _) = fixture();
-        registry.put(window("w3", "n2", "s3"));
-        assert!(registry.held_elsewhere("w1", LOCAL, "s3", &sessions), "another window's session");
-        assert!(!registry.held_elsewhere("w3", LOCAL, "s3", &sessions), "its own session");
-        assert!(!registry.held_elsewhere("w1", "dev", "s3", &sessions), "another server's window");
-        registry.put_little(Little { id: "l1".into(), space: "s1".into(), ..Default::default() });
-        assert!(registry.held_elsewhere("w1", LOCAL, "s1", &sessions), "a little window");
     }
 
     #[test]

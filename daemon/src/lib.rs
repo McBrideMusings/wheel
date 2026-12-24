@@ -41,6 +41,7 @@ pub mod logship;
 mod mac_windows;
 mod page;
 mod page_agent;
+mod page_files;
 mod page_open;
 mod page_run;
 mod pane_data;

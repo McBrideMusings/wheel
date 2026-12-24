@@ -103,6 +103,17 @@ pub struct Drawn {
     pub layout: TextLayout,
 }
 
+/// A drawn block with no text of its own, as painted: where a pointer can select it.
+#[derive(Clone)]
+pub struct Picture {
+    pub agent: String,
+    pub row: usize,
+    pub block: usize,
+    /// Its source's length: a selection takes all of it or none.
+    pub len: usize,
+    pub bounds: gpui::Bounds<gpui::Pixels>,
+}
+
 /// What a press on a picture asks the client: open `address` for `agent`, with the keys held.
 pub type OpenLink = Rc<dyn Fn(&str, &str, Held, &mut Window, &mut App)>;
 
@@ -116,6 +127,7 @@ pub struct Texts<'a> {
     /// The hovered link in this row: (block, byte range).
     pub hover: Option<(usize, Range<usize>)>,
     pub drawn: &'a Rc<Scoped<Drawn>>,
+    pub pictures: &'a Rc<Scoped<Picture>>,
     /// The row's texts in block order, when the row's are not kept yet.
     pub kept: Option<Vec<String>>,
     /// The replies' images, and the directory this agent's relative paths start from.
@@ -212,6 +224,22 @@ impl Texts<'_> {
             })
             .child(timed(format!("{}-{}-{block}", self.agent, self.row), text, styled))
             .child(canvas(move |_, _, _| drawn.push(&scope, entry), |_, _, _, _| ()).absolute().size_0())
+    }
+    /// The source of a block drawn as a picture: it takes a block's place in the row, so a
+    /// selection across it copies it. Returns `picture`, tinted while it is selected.
+    pub fn hidden(&mut self, source: &str, picture: gpui::Div) -> gpui::Div {
+        let selected = self.selection.and_then(|s| s.slice(self.row, self.next, source.len())).is_some();
+        let (agent, row, block, len) = (self.agent.clone(), self.row, self.next, source.len());
+        self.next += 1;
+        if let Some(kept) = &mut self.kept {
+            kept.push(source.to_owned());
+        }
+        let (pictures, scope) = (self.pictures.clone(), self.pictures.scope());
+        div()
+            .relative()
+            .child(picture)
+            .when(selected, |d| d.child(div().absolute().inset_0().bg(gpui::rgba(SELECTION << 8 | 0x80))))
+            .child(canvas(move |bounds, _, _| pictures.push(&scope, Picture { agent, row, block, len, bounds }), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
     }
     pub fn inline(&mut self, kind: &'static str, text: &Text, base: u32) -> gpui::Div {
         self.styled(kind, &text.text, &text.runs, base, None, false)
@@ -595,7 +623,7 @@ fn meta_size() -> f32 {
 
 /// A code block's frame as WheelUI's `CodeBlockView` draws it: its language and a copy icon that
 /// copies `copied` on a line over `body`, on the code theme's ground with rounded corners.
-pub fn code_frame(label: &str, copied: String, id: String, body: gpui::Div, texts: &Texts) -> gpui::Div {
+pub fn code_frame(label: &str, copied: String, id: String, toggle: Option<gpui::AnyElement>, body: gpui::Div, texts: &Texts) -> gpui::Div {
     let icon = symbol(texts.symbols, texts.raster, "doc.on.doc", meta_size(), CODE_DIM).unwrap_or_else(|| div().child("Copy").into_any_element());
     div()
         .rounded(px(12.))
@@ -607,7 +635,7 @@ pub fn code_frame(label: &str, copied: String, id: String, body: gpui::Div, text
         .overflow_hidden()
         .child(
             div().pt(px(6.)).pb(px(2.)).px(px(12.)).flex().items_center().justify_between().text_size(px(meta_size())).line_height(relative(1.2)).text_color(rgb(CODE_DIM)).child(label.to_owned()).child(
-                div()
+                div().flex().items_center().gap(px(10.)).children(toggle).child(div()
                     .id(gpui::ElementId::Name(id.into()))
                     .min_w(px(16.))
                     .flex()
@@ -618,7 +646,7 @@ pub fn code_frame(label: &str, copied: String, id: String, body: gpui::Div, text
                     .on_mouse_down(MouseButton::Left, move |_, _, cx: &mut App| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                         cx.stop_propagation();
-                    }),
+                    })),
             ),
         )
         .child(body)
@@ -642,6 +670,7 @@ pub fn code_el(language: Option<&str>, code: &str, texts: &mut Texts, highlights
         language.unwrap_or_default(),
         code.to_owned(),
         id,
+        None,
         div().px(px(12.)).pt(px(4.)).pb(px(10.)).font_family(MONO).text_size(px(size)).line_height(relative(1.5)).child(body),
         texts,
     )
@@ -689,7 +718,7 @@ fn diff_el(language: Option<&str>, code: &str, lines: &[DiffFenceLine], texts: &
         .line_height(relative(1.5))
         .child(tints)
         .child(div().px(px(12.)).child(text));
-    code_frame(language.unwrap_or_default(), code.to_owned(), id, body, texts)
+    code_frame(language.unwrap_or_default(), code.to_owned(), id, None, body, texts)
 }
 
 /// What starts the address of a web image's placeholder; a press on it loads the image.
@@ -729,7 +758,7 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
             let playing = gpui::ElementId::Name(format!("picture-{}", image.id).into());
             let address = if is_web(src) { src.to_owned() } else { Target::File { path: full, line: None }.address() };
             let (agent, open) = (texts.agent.clone(), texts.open_link.clone());
-            div().child(
+            let picture = div().child(
                 div()
                     .id(gpui::ElementId::Name(format!("chat-image-{}-{}-{src}", texts.agent, texts.row).into()))
                     .cursor_pointer()
@@ -740,10 +769,11 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
                         let m = &e.modifiers;
                         open(&agent, &address, Held { command: m.platform, shift: m.shift, option: m.alt, control: m.control }, window, cx);
                     }),
-            )
+            );
+            texts.hidden(src, picture)
         }
-        Load::Failed { error, .. } => div().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).child(format!("\u{1F5BC} {error}")),
-        Load::Waiting => div().text_xs().text_color(rgb(racks::TEXT_TERTIARY)).child(if alt.is_empty() { "Loading image\u{2026}".to_owned() } else { format!("Loading {alt}\u{2026}") }),
+        Load::Failed { error, .. } => texts.hidden(src, div().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).child(format!("\u{1F5BC} {error}"))),
+        Load::Waiting => texts.hidden(src, div().text_xs().text_color(rgb(racks::TEXT_TERTIARY)).child(if alt.is_empty() { "Loading image\u{2026}".to_owned() } else { format!("Loading {alt}\u{2026}") })),
     }
 }
 

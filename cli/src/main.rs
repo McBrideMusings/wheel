@@ -876,6 +876,13 @@ enum ArtifactCommand {
         /// A file holding one JSON value, or `-` for stdin.
         file: String,
     },
+    /// Print the folder every page's `.wheel/` files are served from, and the files in it that
+    /// differ from wheeld's built-in copy.
+    Files {
+        /// Write the built-in copy over those files, keeping what each held under replaced/.
+        #[arg(long)]
+        update: bool,
+    },
     /// Built-in artifacts: pages wheeld carries and installs for every project on this machine.
     #[command(subcommand)]
     Builtin(BuiltinCommand),
@@ -6475,6 +6482,25 @@ async fn artifact_state(
     }
 }
 
+/// Print the page files' folder and the files that differ from the built-in copy, or update them.
+async fn page_files(conn: &mut Conn, update: bool) -> Result<(), Fail> {
+    let req = conn.req();
+    match conn.call(ClientMsg::PageFiles { req: Some(req), update }, req).await? {
+        ServerMsg::PageFiles { files, .. } => {
+            println!("{}", files.dir);
+            let state = if update { "updated" } else { "differs from the built-in copy" };
+            for file in &files.files {
+                println!("  {state}: {file}");
+            }
+            if let Some(kept) = files.replaced {
+                println!("  the replaced copies are in {kept}");
+            }
+            Ok(())
+        }
+        other => Err(Fail::Other(format!("unexpected reply {other:?}"))),
+    }
+}
+
 /// Push one JSON value into a web pane's page; see `ArtifactCommand::Data`.
 async fn artifact_data(conn: &mut Conn, pane: String, file: String) -> Result<(), Fail> {
     let text = if file == "-" {
@@ -8598,6 +8624,7 @@ async fn run() -> ExitCode {
                 artifact_data(&mut conn, pane, file).await
             }
             Command::Artifact(ArtifactCommand::Builtin(command)) => builtin(&mut conn, command).await,
+            Command::Artifact(ArtifactCommand::Files { update }) => page_files(&mut conn, update).await,
             Command::Artifact(ArtifactCommand::Show {
                 name,
                 scope,

@@ -1031,7 +1031,7 @@ impl Client {
     /// `blocks` drawn as a chat reply's are, with relative pictures read against the file's folder.
     fn files_blocks(&self, pane: &str, p: &FilesPane, blocks: &[Block], cx: &mut Context<Self>) -> gpui::Div {
         let dir = p.open.as_ref().map(|o| join(&p.root, parent(&o.path))).unwrap_or_else(|| p.root.clone());
-        let mut texts = Texts { agent: format!("files:{pane}"), row: 0, next: 0, selection: None, hover: None, drawn: &self.drawn, kept: None, images: &self.images, dir, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, last_layout: None, open_link: Self::link_opener(cx), body: crate::racks::TEXT_PRIMARY, look: Default::default(), symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let mut texts = Texts { agent: format!("files:{pane}"), row: 0, next: 0, selection: None, hover: None, drawn: &self.drawn, pictures: &self.pictures, kept: None, images: &self.images, dir, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, last_layout: None, open_link: Self::link_opener(cx), body: crate::racks::TEXT_PRIMARY, look: Default::default(), symbols: &self.symbols, raster: crate::appkit::images::symbol };
         blocks_el(blocks, &mut texts, &self.highlights, cx)
     }
 

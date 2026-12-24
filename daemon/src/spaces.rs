@@ -1281,9 +1281,13 @@ impl AppState {
     /// artifact and remove the data directory it was given. Whatever was uploaded to the pane goes
     /// too; switching a pane between its chat and its terminal view comes nowhere near here, so the
     /// conversation keeps its files.
-    fn drop_content(&self, pane: &str, kind: &PaneKind) {
+    fn drop_content(&self, pane: &str, kind: &PaneKind, page_stays: bool) {
         self.drop_uploads(pane);
         self.drop_embed_pages(pane, 0);
+        // A client keeps a page it already shows and does not fetch its files again.
+        if !page_stays {
+            self.forget_page_links(pane);
+        }
         match kind {
             PaneKind::Terminal { term, .. } => {
                 self.streams.pane_dropped(pane);
@@ -1748,7 +1752,7 @@ impl AppState {
         self.streams.close_space(&space.id);
         let mut gone = vec![(wheel_proto::StoreScope::Space, space.id.clone())];
         for (pane, kind) in space_panes(&space) {
-            self.drop_content(pane, kind);
+            self.drop_content(pane, kind, false);
             gone.push((wheel_proto::StoreScope::Pane, pane.to_string()));
         }
         self.store_forget(gone);
@@ -2112,7 +2116,7 @@ impl AppState {
         if shows_tray {
             self.tray_to_grid(space);
         }
-        self.drop_content(pane, &kind);
+        self.drop_content(pane, &kind, false);
         self.store_forget(vec![(wheel_proto::StoreScope::Pane, pane.to_string())]);
         tracing::info!(space = %space.id, %pane, site = site.name(), "pane closed");
         if close_space && last {
@@ -2376,11 +2380,15 @@ impl AppState {
             .iter_mut()
             .find_map(|s| space_find_mut(s, pane))
         else {
-            self.drop_content(pane, &new);
+            self.drop_content(pane, &new, false);
             return Err(format!("no pane {pane}"));
         };
         let old = std::mem::replace(slot, new);
-        self.drop_content(pane, &old);
+        let page_stays = matches!(
+            (&old, &*slot),
+            (PaneKind::Web { artifact: was, .. }, PaneKind::Web { artifact: now, .. }) if was == now
+        );
+        self.drop_content(pane, &old, page_stays);
         if let Some(Node::Pane { work, title, .. }) = spaces
             .spaces
             .iter_mut()

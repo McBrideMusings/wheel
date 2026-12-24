@@ -374,6 +374,8 @@ impl Client {
             return;
         }
         if let Some(url) = address.strip_prefix(wheel_views::chat::LOAD_IMAGE) {
+            // The row's kept texts hold the placeholder's words; the picture's source takes their place.
+            self.row_texts.get_mut().remove(agent);
             let dir = self.agent_place(agent).map(|p| p.2).unwrap_or_default();
             self.images.fetch_web(&dir, url);
             // The row draws "Loading" now and grows again when the picture comes.
