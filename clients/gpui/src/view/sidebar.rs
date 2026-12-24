@@ -1866,15 +1866,20 @@ impl Client {
         // New Session under a host with no session.
         for (host, rect) in placed.new_sessions.iter().filter(|(_, rect)| sidebar::in_list(*rect, r)) {
             let (host, rect) = (host.clone(), *rect);
-            inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(10.)).rounded_full().flex().items_center().gap(px(8.))
-                .cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.sidebar_new_session(&host);
-                    cx.notify();
-                }))
-                .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol("plus.rectangle.on.rectangle", 14., racks::TEXT_SECONDARY)))
-                .child(div().text_size(rems(13. / 16.)).text_color(rgb(racks::TEXT_SECONDARY)).child("New Session")));
+            let up = groups.iter().find(|g| g.key == host).is_none_or(|g| g.up);
+            let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
+            let mut el = div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(10.)).rounded_full().flex().items_center().gap(px(8.))
+                .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol("plus.rectangle.on.rectangle", 14., colour)))
+                .child(div().text_size(rems(13. / 16.)).text_color(rgb(colour)).child("New Session"));
+            if up {
+                el = el.cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.sidebar_new_session(&host);
+                        cx.notify();
+                    }));
+            }
+            inner = inner.child(el);
         }
 
         if let Some(bar_rect) = insertion.and_then(|(session, i)| sidebar::bar_rect(placed.lists.iter().find(|l| l.session == session)?, i)) {
