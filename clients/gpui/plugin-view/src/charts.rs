@@ -123,21 +123,24 @@ pub type Shown = BTreeMap<(usize, usize), Value>;
 /// A block's chart, or why it cannot be drawn.
 pub type Parsed = Result<Rc<Chart>, String>;
 
-/// Every chart the transcripts drew, by source, and what each reply showed.
+/// What each agent's replies showed.
 #[derive(Default)]
 pub struct Charts {
-    pub parsed: RefCell<HashMap<String, Parsed>>,
     pub shown: RefCell<HashMap<String, Shown>>,
 }
 
-impl Charts {
-    pub fn chart(&self, source: &str) -> Parsed {
-        let mut parsed = self.parsed.borrow_mut();
+/// [`Chart::new`] once per source and height: a redraw with the same data reads and lays out nothing.
+pub fn cached(source: &str, height: f32) -> Parsed {
+    thread_local!(static PARSED: RefCell<HashMap<(String, u32), Parsed>> = RefCell::default());
+    PARSED.with_borrow_mut(|parsed| {
         if parsed.len() > 64 {
             parsed.clear();
         }
-        parsed.entry(source.to_owned()).or_insert_with(|| Chart::new(source, HEIGHT)).clone()
-    }
+        parsed.entry((source.to_owned(), height.to_bits())).or_insert_with(|| Chart::new(source, height)).clone()
+    })
+}
+
+impl Charts {
 
     /// Every chart each agent's replies drew, as `/state` lists them.
     pub fn json(&self) -> Value {

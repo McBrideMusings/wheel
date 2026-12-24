@@ -1029,7 +1029,7 @@ impl<C: PluginClient> Draw<'_, C> {
             .into_iter()
             .filter_map(|k| n.props.get(k).map(|v| (k.to_owned(), v.clone())))
             .collect();
-        match crate::charts::Chart::new(&Json::Object(spec).to_string(), 120.) {
+        match crate::charts::cached(&Json::Object(spec).to_string(), 120.) {
             Ok(chart) => {
                 let mut legend = div().flex().flex_wrap().gap_3().text_size(px(11.)).text_color(rgba(SECONDARY));
                 for (i, entry) in chart.measured.legend.iter().enumerate() {

@@ -8,7 +8,7 @@ use wheel_gpui_core::racks;
 
 /// The element a closed chart block in a reply draws (an open one, still streaming, stays code).
 pub fn chart_el(code: &str, texts: &mut Texts) -> Result<gpui::Div, String> {
-    let parsed = texts.charts.chart(code);
+    let parsed = cached(code, HEIGHT);
     let nth = texts.chart;
     texts.chart += 1;
     let mut entry = json!({"row": texts.row, "block": nth, "drawn": false, "height": 0, "error": null});

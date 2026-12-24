@@ -185,3 +185,13 @@ fn a_line_over_rows_runs_down_them() {
     assert!(line.windows(2).all(|w| w[0].1 < w[1].1), "{line:?}");
     assert_eq!(s.data[0].label, "a: 5");
 }
+
+#[test]
+fn many_categories_across_draw_and_many_down_the_side_do_not() {
+    let rows: Vec<String> = (0..1000).map(|i| format!(r#"{{"x":"{i}","y":{}}}"#, i % 97)).collect();
+    let data = rows.join(",");
+    let across = scene(&format!(r#"{{"mark":"bar","data":{{"values":[{data}]}},"encoding":{{"x":{{"field":"x"}},"y":{{"field":"y","type":"quantitative"}}}}}}"#));
+    assert_eq!(across.data.len(), 1000);
+    let down = why(&format!(r#"{{"mark":"bar","data":{{"values":[{data}]}},"encoding":{{"y":{{"field":"x"}},"x":{{"field":"y","type":"quantitative"}}}}}}"#));
+    assert!(down.contains("down the side"), "{down}");
+}

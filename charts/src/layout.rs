@@ -1,5 +1,6 @@
 //! Turns a parsed spec into shapes: values and aggregates per layer, shared axes, then marks.
 
+use std::collections::HashMap;
 use crate::spec::{Aggregate, Channel, Extent, Kind, Layer, Mark, Sort, Spec, Stack, colour, plain, seconds};
 use crate::{Anchor, Color, Datum, Item, LegendEntry, Scene};
 use chrono::{DateTime, Datelike, NaiveDate};
@@ -249,7 +250,7 @@ fn prepare(layer: &Layer) -> Result<Prepared<'_>, String> {
     let mut points: Vec<Pt> = Vec::new();
     // Rows that share every channel not being reduced fall in one group.
     let mut groups: Vec<(String, usize, Vec<Vec<f64>>)> = Vec::new();
-    let mut index = std::collections::HashMap::<String, usize>::new();
+    let mut index = HashMap::<String, usize>::new();
     let measure_slot = if sideways { Slot::X } else { Slot::Y };
     for (i, row) in rows.iter().enumerate() {
         let n = i + 1;
@@ -366,11 +367,11 @@ fn stack(p: &mut Prepared, series: &[String]) -> Result<(), String> {
     let dim = |pt: &Pt| format!("{}\u{1}{}", (if sideways { &pt.y } else { &pt.x }).as_ref().map(V::key).unwrap_or_default(), pt.offset);
     let mut order: Vec<usize> = (0..p.points.len()).collect();
     order.sort_by_key(|&i| series.iter().position(|s| *s == p.points[i].color));
-    let mut totals = std::collections::HashMap::<String, f64>::new();
+    let mut totals = HashMap::<String, f64>::new();
     for pt in &p.points {
         *totals.entry(dim(pt)).or_insert(0.) += of(pt).abs();
     }
-    let mut ends = std::collections::HashMap::<String, (f64, f64)>::new();
+    let mut ends = HashMap::<String, (f64, f64)>::new();
     for i in order {
         let key = dim(&p.points[i]);
         let mut v = of(&p.points[i]);
@@ -397,7 +398,8 @@ fn stack(p: &mut Prepared, series: &[String]) -> Result<(), String> {
 
 /// Where a value sits along an axis, as a fraction from its low end.
 enum Scale {
-    Band(Vec<String>),
+    /// The categories in order, and where each one is.
+    Band(Vec<String>, HashMap<String, usize>),
     Linear(f64, f64),
     Log(f64, f64),
     Time(f64, f64),
@@ -411,9 +413,8 @@ fn linear(lo: f64, hi: f64, v: f64) -> f64 {
 impl Scale {
     fn fraction(&self, v: &V) -> f64 {
         match self {
-            Scale::Band(list) => {
-                let k = v.key();
-                let i = list.iter().position(|c| *c == k).unwrap_or(0);
+            Scale::Band(list, at) => {
+                let i = at.get(&v.key()).copied().unwrap_or(0);
                 (i as f64 + 0.5) / list.len().max(1) as f64
             }
             Scale::Linear(lo, hi) | Scale::Time(lo, hi) => linear(*lo, *hi, v.num().unwrap_or(*lo).clamp(lo.min(*hi), lo.max(*hi))),
@@ -424,7 +425,7 @@ impl Scale {
     /// Each tick's value and label.
     fn ticks(&self, wanted: usize) -> Vec<(V, String)> {
         match self {
-            Scale::Band(list) => list.iter().map(|c| (V::Cat(c.clone()), c.clone())).collect(),
+            Scale::Band(list, _) => list.iter().map(|c| (V::Cat(c.clone()), c.clone())).collect(),
             Scale::Linear(lo, hi) => {
                 let range: RangedCoordf64 = (*lo..*hi).into();
                 let points = range.key_points(BoldPoints(wanted.max(2)));
@@ -549,28 +550,38 @@ fn truncate(s: &str, size: f64, room: f64) -> String {
     out + "…"
 }
 
+const MAX_CATEGORY_ROWS: usize = 200;
+
+fn band(list: Vec<String>) -> Scale {
+    let at = list.iter().enumerate().map(|(i, c)| (c.clone(), i)).collect();
+    Scale::Band(list, at)
+}
+
 /// The values of one axis: its scale from every layer that uses it.
 fn axis(layers: &[Prepared], along_x: bool) -> Result<(Scale, Option<Channel>), String> {
     let channel = |p: &Prepared| if along_x { p.layer.encoding.x.clone() } else { p.layer.encoding.y.clone() };
     let used: Vec<&Prepared> = layers.iter().filter(|p| channel(p).is_some()).collect();
-    let Some(first) = used.first().and_then(|p| channel(p)) else { return Ok((Scale::Band(vec![String::new()]), None)) };
+    let Some(first) = used.first().and_then(|p| channel(p)) else { return Ok((band(vec![String::new()]), None)) };
     let places: Vec<Place> = used.iter().map(|p| if along_x { p.x } else { p.y }).collect();
     let settings = |f: &dyn Fn(&Channel) -> bool| used.iter().filter_map(|p| channel(p)).any(|c| f(&c));
 
     if places.iter().any(|p| p.banded()) {
         let mut list: Vec<(V, f64)> = Vec::new();
+        let mut found: HashMap<String, usize> = HashMap::new();
         for p in &used {
             for pt in &p.points {
                 let Some(v) = (if along_x { &pt.x } else { &pt.y }) else { continue };
                 let size = (if along_x { &pt.y } else { &pt.x }).as_ref().and_then(V::num).unwrap_or(0.);
-                match list.iter_mut().find(|(c, _)| c.key() == v.key()) {
-                    Some(c) => c.1 += size,
-                    None => list.push((v.clone(), size)),
-                }
+                let i = *found.entry(v.key()).or_insert_with(|| {
+                    list.push((v.clone(), 0.));
+                    list.len() - 1
+                });
+                list[i].1 += size;
             }
         }
-        if list.len() > 200 {
-            return Err(format!("{} categories on one axis, and at most 200 are drawn", list.len()));
+        // Categories down the side make the chart taller, one row each; across it they only get thinner.
+        if !along_x && list.len() > MAX_CATEGORY_ROWS {
+            return Err(format!("{} categories down the side, and at most {MAX_CATEGORY_ROWS} are drawn", list.len()));
         }
         let by_value = |a: &(V, f64), b: &(V, f64)| {
             let (a, b) = (a.0.key(), b.0.key());
@@ -589,7 +600,7 @@ fn axis(layers: &[Prepared], along_x: bool) -> Result<(Scale, Option<Channel>), 
             Sort::ByMeasure { descending: true } => list.sort_by(|a, b| b.1.total_cmp(&a.1)),
             Sort::List(order) => list.sort_by_key(|c| order.iter().position(|o| *o == c.0.key()).unwrap_or(order.len())),
         }
-        return Ok((Scale::Band(list.into_iter().map(|c| c.0.key()).collect()), Some(first)));
+        return Ok((band(list.into_iter().map(|c| c.0.key()).collect()), Some(first)));
     }
 
     let time = places.contains(&Place::Time);
@@ -803,7 +814,7 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
     }
     top += size / 2.;
     let bottom_room = if shown(&xc) { size + 8. } else { 4. } + if x_title.is_empty() { 0. } else { line };
-    if let Scale::Band(list) = &ys {
+    if let Scale::Band(list, _) = &ys {
         let offsets = layers.iter().flat_map(|p| p.points.iter().map(|pt| pt.offset.as_str())).collect::<std::collections::BTreeSet<_>>().len().max(1);
         let each = (size * 1.8).max(offsets as f64 * size * 0.8);
         height = height.max(list.len() as f64 * each + top + bottom_room);
@@ -819,7 +830,7 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
     // Categories read from the top down; numbers grow from the bottom up.
     let py = |v: &V| {
         let up = ys.fraction(v) * (bottom - top);
-        if matches!(ys, Scale::Band(_)) { top + up } else { bottom - up }
+        if matches!(ys, Scale::Band(..)) { top + up } else { bottom - up }
     };
 
     if !y_title.is_empty() {
@@ -827,7 +838,7 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
     }
     for (v, label) in &y_ticks {
         let y = py(v);
-        if !matches!(ys, Scale::Band(_)) {
+        if !matches!(ys, Scale::Band(..)) {
             let zero = v.num() == Some(0.);
             scene.items.push(Item::Line { points: vec![(left, y), (right, y)], color: if zero { Color::Axis } else { Color::Grid }, width: 1., dashed: false });
         }
@@ -839,15 +850,15 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
     let widest = x_ticks.iter().map(|t| width_of(&t.1, size)).fold(0., f64::max);
     let band = (right - left) / x_ticks.len().max(1) as f64;
     // Labels that would be cut too short are thinned instead.
-    let every = if matches!(xs, Scale::Band(_)) && band < widest.min(size * 4.) { (widest.min(size * 4.) / band).ceil().max(1.) as usize } else { 1 };
+    let every = if matches!(xs, Scale::Band(..)) && band < widest.min(size * 4.) { (widest.min(size * 4.) / band).ceil().max(1.) as usize } else { 1 };
     for (i, (v, label)) in x_ticks.iter().enumerate() {
         let x = px(v);
-        if !matches!(xs, Scale::Band(_)) {
+        if !matches!(xs, Scale::Band(..)) {
             let zero = v.num() == Some(0.) && !matches!(xs, Scale::Time(..));
             scene.items.push(Item::Line { points: vec![(x, top), (x, bottom)], color: if zero { Color::Axis } else { Color::Grid }, width: 1., dashed: false });
         }
         if shown(&xc) && i % every == 0 {
-            let room = if matches!(xs, Scale::Band(_)) { band * every as f64 - 2. } else { width };
+            let room = if matches!(xs, Scale::Band(..)) { band * every as f64 - 2. } else { width };
             let text = truncate(label, size, room);
             let half = width_of(&text, size) / 2.;
             scene.items.push(Item::Text { x: x.clamp(half, width - half.min(width / 2.)), y: bottom + 4. + size / 2., text, size, anchor: Anchor::Middle, color: Color::Dim });
@@ -856,9 +867,9 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
     if !x_title.is_empty() {
         scene.items.push(Item::Text { x: (left + right) / 2., y: height - line / 2., text: truncate(&x_title, size, width - 8.), size, anchor: Anchor::Middle, color: Color::Dim });
     }
-    if let Scale::Band(list) = &xs {
+    if let Scale::Band(list, _) = &xs {
         scene.categories = list.clone();
-    } else if let Scale::Band(list) = &ys {
+    } else if let Scale::Band(list, _) = &ys {
         scene.categories = list.clone();
     }
 
@@ -886,7 +897,7 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
         let dim_length = if sideways { bottom - top } else { right - left };
         let dim_scale = if sideways { &ys } else { &xs };
         let bands = match dim_scale {
-            Scale::Band(l) => l.len().max(1),
+            Scale::Band(l, _) => l.len().max(1),
             _ => p.points.len().max(1),
         };
         let slot = dim_length / bands as f64 * 0.7 / offsets.len().max(1) as f64;
@@ -996,7 +1007,7 @@ pub fn layout(spec: &Spec, width: f64, height: f64, size: f64) -> Result<Scene, 
                 }
             }
             Mark::Rect => {
-                let (Scale::Band(cols), Scale::Band(rows)) = (&xs, &ys) else { return Err("a rect needs categories on both axes".into()) };
+                let (Scale::Band(cols, _), Scale::Band(rows, _)) = (&xs, &ys) else { return Err("a rect needs categories on both axes".into()) };
                 let (w, h) = ((right - left) / cols.len().max(1) as f64, (bottom - top) / rows.len().max(1) as f64);
                 for pt in &p.points {
                     let (Some(x), Some(y)) = (&pt.x, &pt.y) else { continue };
