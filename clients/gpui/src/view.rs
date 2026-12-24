@@ -2083,7 +2083,6 @@ impl Client {
         self.columns.retain(|a, _| transcripts.contains_key(a));
         self.row_texts.get_mut().retain(|a, _| transcripts.contains_key(a));
         let agents: Vec<String> = self.transcripts.keys().cloned().collect();
-        let hearing = self.voice_hearing();
         for agent in agents {
             let queue = self.queue_view(&agent);
             // The earlier conversations' items come first; every row index below is the live
@@ -2099,8 +2098,7 @@ impl Client {
             let changed = t.take_changed();
             let replaced = t.take_replaced();
             // Under earlier conversations an empty transcript draws its prompt as one more item.
-            // While voice hears the person, their speech is a live bubble after everything else.
-            let count = t.rows.len() + usize::from(t.busy()) + usize::from(e > 0 && t.rows.is_empty() && !t.busy()) + usize::from(hearing.as_deref() == Some(agent.as_str()));
+            let count = t.rows.len() + usize::from(t.busy()) + usize::from(e > 0 && t.rows.is_empty() && !t.busy());
             let column = self.columns.entry(agent.clone()).or_insert_with(|| {
                 let state = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
                 state.set_follow_mode(FollowMode::Tail);
@@ -4092,9 +4090,6 @@ impl Client {
     fn row_of(&self, agent: &str, past: Option<&str>, t: &Transcript, ix: usize, cx: &mut Context<Self>) -> gpui::Div {
         let live = past.is_none();
         let Some(row) = t.rows.get(ix) else {
-            if live && ix == t.rows.len() + usize::from(t.busy()) && self.voice_hearing().as_deref() == Some(agent) {
-                return self.voice_bubble(agent);
-            }
             if !(live && t.busy()) {
                 return div();
             }

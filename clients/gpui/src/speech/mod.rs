@@ -72,6 +72,8 @@ pub enum Event {
     InputLevel(f32),
     OutputLevel(f32),
     HeardStart { session: u64 },
+    /// The words of the turn still being spoken.
+    Partial { session: u64, text: String },
     TurnEnded { session: u64 },
     Said { session: u64, result: Result<String, String>, ms: u128, seconds: f32 },
     /// A buffer of speech `speech` the synthesizer wrote, to play on the main thread.
@@ -325,6 +327,7 @@ impl Speech {
                 let effects = self.voice.heard_start(session);
                 self.run_voice(effects);
             }
+            Event::Partial { session, text } => return self.voice.partial(session, text),
             Event::TurnEnded { session } => self.voice.turn_ended(session),
             Event::Said { session, result, ms, seconds } => {
                 match &result {
@@ -568,11 +571,15 @@ mod tests {
         worker.voice_begin(7, root.clone(), speech_models::PARAKEET);
         assert!(matches!(next(&mut rx, 60), Some(Event::VoiceReady { session: 7, result: Ok(_) })));
         let audio = audio::VoiceAudio::start(Some(clip), true, 7, tx.clone(), worker.jobs()).unwrap();
-        let (mut started, mut ended, mut said) = (false, false, None);
+        let (mut started, mut ended, mut said, mut looks) = (false, false, None, 0);
         let end = Instant::now() + Duration::from_secs(60);
         while said.is_none() && Instant::now() < end {
             match next(&mut rx, 1) {
                 Some(Event::HeardStart { session: 7 }) => started = true,
+                Some(Event::Partial { session: 7, text }) => {
+                    eprintln!("so far {text:?}");
+                    looks += 1;
+                }
                 Some(Event::TurnEnded { session: 7 }) => ended = true,
                 Some(Event::Said { session: 7, result, ms, seconds }) => {
                     eprintln!("voice heard {result:?} from {seconds:.1} s in {ms} ms");
@@ -582,6 +589,7 @@ mod tests {
             }
         }
         assert!(started && ended && said.is_some_and(|s| !s.is_empty()), "the VAD heard no turn");
+        assert!(looks > 0, "no words showed before the turn ended");
         audio.stop();
     }
 }

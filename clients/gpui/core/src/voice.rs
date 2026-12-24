@@ -124,6 +124,8 @@ pub struct Voice {
     pub said: Option<Said>,
     /// What is being spoken, for the caption.
     pub caption: Option<String>,
+    /// The person's words, as far as the turn they are speaking has been heard.
+    pub heard: String,
     pub problem: Option<String>,
     /// How far the models' download has got, `0..=1`.
     pub progress: f64,
@@ -354,9 +356,19 @@ impl Voice {
         }
         let effects = self.interrupt();
         if matches!(self.phase, Phase::Listening | Phase::Thinking) {
+            self.heard.clear();
             self.phase = Phase::Hearing;
         }
         effects
+    }
+
+    /// The words of the turn being spoken in `session`; true when what shows changed.
+    pub fn partial(&mut self, session: u64, text: String) -> bool {
+        let shows = session == self.session && self.phase == Phase::Hearing && !self.muted && self.heard != text;
+        if shows {
+            self.heard = text;
+        }
+        shows
     }
 
     /// The VAD heard the turn end in `session`; the model is transcribing it.
@@ -592,6 +604,22 @@ mod tests {
         // Spoken once the turn is sent, the newest reply that waited.
         assert_eq!(v.sent(), vec![Effect::Speak { text: "Still waiting.".into(), speech: 1 }]);
         assert!(!v.reply_waiting());
+    }
+
+    #[test]
+    fn the_words_heard_so_far_show_only_while_the_person_speaks() {
+        let mut v = listening();
+        assert!(!v.partial(1, "noise".into()), "nobody is speaking");
+        v.heard_start(1);
+        assert!(v.partial(1, "what is".into()));
+        // A pause inside the turn keeps what was heard.
+        v.heard_start(1);
+        assert_eq!(v.heard, "what is");
+        v.turn_ended(1);
+        v.transcribed(1, Ok("what is two".into()));
+        assert!(!v.partial(1, "late".into()));
+        v.heard_start(1);
+        assert_eq!(v.heard, "", "a new turn starts empty");
     }
 
     #[test]

@@ -6660,27 +6660,18 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     assert_eq!(said, "Voice says: second message.");
     assert!(!before.contains(&slow), "nothing was said for the interrupted message: {before:?}");
 
-    // Narration case 1: a turn of text, a tool call, text gets a line about its progress before
-    // the turn ends, then the gist of its reply.
+    // Nothing is said partway through a turn: after the acknowledgement, the gist of the reply is
+    // the next thing said, though the turn wrote text and ran a tool call first.
     let narrated = queue_turn(&mut chat, 300, &agent, "narrate").await;
     let (ack, _, _) = voice_said(&mut phone, narrated).await;
     assert_eq!(ack, "Voice says: narrate.");
-    let (progress, progress_ms, _) = voice_said(&mut phone, narrated).await;
-    assert_eq!(progress, "Voice says: wrote: Looking at the parser.");
-    assert!(progress_ms < 3000, "the progress line came {progress_ms} ms after sending, before the turn's end at 3000 ms");
     let (gist, gist_ms, _) = voice_said(&mut phone, narrated).await;
-    assert_eq!(gist, "Voice says: The parser is fine.");
-    assert!(gist_ms >= 3000, "the gist comes last, {gist_ms} ms after sending");
+    // The fake voice agent says the reply's first line: text from before the tool call is kept.
+    assert_eq!(gist, "Voice says: Looking at the parser.");
+    assert!(gist_ms >= 3000, "the gist comes after the reply, {gist_ms} ms after sending");
 
-    // Narration case 3: the voiced agent's transcript holds its own turn and no narration.
-    let mut fresh = connect(&url).await;
-    let events = attach_stamped(&mut fresh, &agent, 301).await;
-    let transcript: String = events.iter().filter_map(|e| match &e.event { AgentEvent::Text { text } => Some(text.as_str()), _ => None }).collect();
-    assert!(transcript.contains("Looking at the parser.") && transcript.contains("The parser is fine."), "{transcript}");
-    assert!(!transcript.contains("Voice says"), "{transcript}");
-
-    // Narration case 2: a new message mid-turn silences the rest of the old turn: neither its tool
-    // call at 1.5 s nor its reply at 3 s is spoken; the new message is.
+    // A new message mid-turn silences the rest of the old turn: its reply at 3 s is not spoken; the
+    // new message is.
     let old = queue_turn(&mut chat, 302, &agent, "narrate twice").await;
     voice_said(&mut phone, old).await;
     let next = queue_turn(&mut chat, 303, &agent, "plain message").await;

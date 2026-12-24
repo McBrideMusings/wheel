@@ -24,6 +24,12 @@ const VAD_WINDOW: usize = 512;
 const PREROLL: usize = RATE as usize * 4 / 10;
 /// The most audio kept while nobody speaks.
 const KEPT: usize = RATE as usize * 2;
+/// The pause that ends a phrase: it is transcribed once, and the turn may go on.
+const PHRASE_PAUSE: f32 = 0.3;
+/// Silence after a phrase that ends the turn: 0.6 s of pause in all.
+const TURN_END: usize = RATE as usize * 3 / 10;
+/// New speech between one look at the words of the open phrase and the next.
+const LOOK: usize = RATE as usize * 7 / 10;
 
 pub enum Job {
     Load { root: PathBuf, model: Model },
@@ -85,6 +91,30 @@ struct State {
     /// What the VAD was fed since its last turn, and the VAD's sample index of its first sample.
     kept: Vec<f32>,
     kept_from: usize,
+    turn: Turn,
+}
+
+/// The turn being spoken: the words of its finished phrases, and what was heard since.
+#[derive(Default)]
+struct Turn {
+    words: String,
+    /// Audio and transcribing time of the finished phrases.
+    seconds: f32,
+    ms: u128,
+    /// A phrase has finished, so silence can end the turn.
+    open: bool,
+    silent: usize,
+    /// Speech since the last look at the open phrase.
+    unseen: usize,
+    /// A look took longer than the speech it looked for: the model is behind, so the turn's later
+    /// words show only as its phrases finish, and looking never delays hearing the turn end.
+    behind: bool,
+}
+
+impl Turn {
+    fn join(&self, more: &str) -> String {
+        [self.words.as_str(), more].iter().filter(|w| !w.is_empty()).copied().collect::<Vec<_>>().join(" ")
+    }
 }
 
 fn run(jobs: Receiver<Job>, events: UnboundedSender<Msg>) {
@@ -143,6 +173,7 @@ impl State {
         self.speaking = false;
         self.kept.clear();
         self.kept_from = 0;
+        self.turn = Turn::default();
     }
 
     /// `model`, loaded from `root` (again when the folder or the model changed).
@@ -174,7 +205,7 @@ impl State {
         Ok(&mut self.recognizer.as_mut().expect("loaded above").2)
     }
 
-    /// Feed the VAD; a start of speech and each finished turn go back, the turn transcribed.
+    /// Feed the VAD. A start of speech, the turn's words so far and each finished turn go back.
     fn hear(&mut self, session: u64, samples: Vec<f32>, send: &impl Fn(Event)) {
         self.partial.extend(samples);
         let whole = self.partial.len() / VAD_WINDOW * VAD_WINDOW;
@@ -188,23 +219,54 @@ impl State {
                 send(Event::HeardStart { session });
             }
             self.speaking = speaking;
+            if speaking {
+                self.turn.silent = 0;
+                self.turn.unseen += window.len();
+            }
             while !vad.is_empty() {
                 let segment = vad.front();
                 vad.pop();
-                send(Event::TurnEnded { session });
-                let turn = take_turn(&mut self.kept, &mut self.kept_from, segment.start.max(0) as usize, segment.samples.len());
-                let seconds = turn.len() as f32 / RATE as f32;
+                let phrase = take_turn(&mut self.kept, &mut self.kept_from, segment.start.max(0) as usize, segment.samples.len());
                 let started = Instant::now();
-                let result = match self.recognizer.as_mut() {
-                    Some((_, _, r)) => Ok(transcribe(r, &turn)),
-                    None => Err("the speech model is not loaded".into()),
-                };
-                send(Event::Said { session, result, ms: started.elapsed().as_millis(), seconds });
+                if let Some((_, _, r)) = self.recognizer.as_mut() {
+                    self.turn.words = self.turn.join(&transcribe(r, &phrase));
+                }
+                self.turn.ms += started.elapsed().as_millis();
+                self.turn.seconds += phrase.len() as f32 / RATE as f32;
+                self.turn.open = true;
+                self.turn.silent = 0;
+                self.turn.unseen = 0;
+                send(Event::Partial { session, text: self.turn.words.clone() });
+            }
+            if !speaking && self.turn.open {
+                self.turn.silent += window.len();
+                if self.turn.silent >= TURN_END {
+                    let turn = std::mem::take(&mut self.turn);
+                    send(Event::TurnEnded { session });
+                    let result = match self.recognizer {
+                        Some(_) => Ok(turn.words),
+                        None => Err("the speech model is not loaded".into()),
+                    };
+                    send(Event::Said { session, result, ms: turn.ms, seconds: turn.seconds });
+                }
             }
             if !self.speaking && self.kept.len() > KEPT {
                 let drop = self.kept.len() - PREROLL;
                 self.kept.drain(..drop);
                 self.kept_from += drop;
+            }
+        }
+        if self.speaking && !self.turn.behind && self.turn.unseen >= LOOK {
+            self.turn.unseen = 0;
+            if let Some((_, _, r)) = self.recognizer.as_mut() {
+                let started = Instant::now();
+                let text = transcribe(r, &self.kept);
+                let took = started.elapsed();
+                if took.as_secs_f32() > LOOK as f32 / RATE as f32 {
+                    self.turn.behind = true;
+                    crate::applog::info("speech", &format!("voice: live words paused for this turn, a look at {:.1} s took {} ms", self.kept.len() as f32 / RATE as f32, took.as_millis()));
+                }
+                send(Event::Partial { session, text: self.turn.join(&text) });
             }
         }
     }
@@ -238,10 +300,11 @@ fn vad(root: &Path) -> Result<SileroVad, String> {
         SileroVadConfig {
             model: SILERO_VAD.path(root, "silero_vad.onnx").to_string_lossy().into_owned(),
             threshold: 0.5,
-            min_silence_duration: 0.6,
+            min_silence_duration: PHRASE_PAUSE,
             min_speech_duration: 0.25,
             // The default ends a turn after half a second of speech.
-            max_speech_duration: 30.,
+            // A cut here ends a phrase, never the turn.
+            max_speech_duration: 15.,
             sample_rate: RATE,
             window_size: VAD_WINDOW as i32,
             provider: Some(PROVIDER.into()),

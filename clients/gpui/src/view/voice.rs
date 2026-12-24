@@ -276,29 +276,6 @@ impl Client {
             .into_any_element())
     }
 
-    /// The voiced agent, while voice hears the person speak and turns it into text.
-    pub(super) fn voice_hearing(&self) -> Option<String> {
-        let v = &self.speech.voice;
-        let hearing = matches!(v.phase, Phase::Hearing | Phase::Transcribing) && !v.muted;
-        self.voice.as_ref().filter(|_| hearing).map(|s| s.agent.clone())
-    }
-
-    /// The person's speech, live (R6's dashed bubble): the microphone's level while they talk,
-    /// until the transcribed turn takes its place as their message. Speech has no words before it
-    /// is transcribed, so the bubble shows the level, not text.
-    pub(super) fn voice_bubble(&self, agent: &str) -> gpui::Div {
-        let v = &self.speech.voice;
-        let words = if v.phase == Phase::Transcribing { "Turning your words into text…" } else { "You’re speaking" };
-        let level = if v.phase == Phase::Hearing { v.level } else { 0. };
-        div().flex().flex_col().items_end().pb_1()
-            .child(div().relative().max_w(gpui::relative(0.78)).px(px(12.)).py(px(7.)).rounded(px(14.)).border_1().border_dashed().border_color(rgb(crate::racks::ACCENT))
-                .flex().items_center().gap(px(10.)).text_color(rgb(crate::racks::TEXT_SECONDARY))
-                .child(words)
-                .child(div().flex_none().h(px(BAR_H)).flex().items_center().gap(px(3.))
-                    .children(meter_bars(level).into_iter().map(|f| div().w(px(3.)).rounded(px(1.5)).h(px(3. + (BAR_H - 3.) * f)).bg(rgb(crate::racks::ACCENT)))))
-                .child(recorded(agent, "voice-bubble", &self.controls)))
-    }
-
     /// The room voice's download prompt takes above the docked pill: while it asks or downloads,
     /// and only when `room` (the pane's height left over the pill, the footer and a line of
     /// transcript) holds it, so the pill and its X never go past the pane's edge; otherwise the
@@ -370,8 +347,16 @@ impl Client {
         let caption = v.caption.as_deref().filter(|_| v.phase == Phase::Speaking).map(|c| voice::caption(c, 160));
         let note = v.problem.clone().map(|p| (p, crate::racks::STOPPED))
             .or_else(|| caption.map(|c| (c, crate::racks::TEXT_PRIMARY)));
-        let text = div().flex_1().min_w_0().overflow_hidden().text_sm().whitespace_nowrap().text_ellipsis()
-            .children(note.map(|(n, color)| div().text_color(rgb(color)).overflow_hidden().text_ellipsis().child(n)));
+        // The person's words as they speak. The spacer keeps a short line at the left; a long one
+        // is cut at its start, so the newest words stay in view.
+        let heard = Some(v.heard.clone()).filter(|h| v.problem.is_none() && !v.muted && !h.is_empty() && matches!(v.phase, Phase::Hearing | Phase::Transcribing));
+        let text = div().flex_1().min_w_0().overflow_hidden().text_sm().whitespace_nowrap();
+        let text = match heard {
+            Some(words) => text.flex().justify_end()
+                .child(div().flex_none().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(voice::caption(&words, 400)))
+                .child(div().flex_1()),
+            None => text.text_ellipsis().children(note.map(|(n, color)| div().text_color(rgb(color)).overflow_hidden().text_ellipsis().child(n))),
+        };
         // With no prompt above it, the pill offers the download itself; the prompt's words are its tip.
         let models = [self.speech.manage.chosen, crate::speech_models::SILERO_VAD].iter().map(|m| m.described()).collect::<Vec<_>>().join(" and ");
         let download = (v.phase == Phase::Asking && !prompted).then(|| div().id(gpui::ElementId::Name(format!("voice-download-{agent}").into())).relative().flex_none().h(px(30.)).px_3().rounded_full()
