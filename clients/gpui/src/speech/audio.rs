@@ -16,11 +16,11 @@ use objc2_avf_audio::{
     AVAudioConverterOutputStatus, AVAudioEngine, AVAudioFormat, AVAudioMixing as _, AVAudioPCMBuffer, AVAudioPlayerNode, AVAudioTime, AVSpeechBoundary,
     AVSpeechSynthesizer, AVSpeechUtterance,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSArray, NSNumber, NSString};
 use std::cell::Cell;
 use std::path::Path;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -79,6 +79,13 @@ impl Converter {
     fn new(from: &AVAudioFormat, to: Retained<AVAudioFormat>) -> Option<Self> {
         // SAFETY: both formats are valid PCM formats.
         let converter = unsafe { AVAudioConverter::initFromFormat_toFormat(AVAudioConverter::alloc(), from, &to) }?;
+        // Several channels mixed down to one come out as silence with no error, so take the first.
+        // SAFETY: the map names one input channel for the one output channel.
+        unsafe {
+            if from.channelCount() > 1 && to.channelCount() == 1 {
+                converter.setChannelMap(&NSArray::from_retained_slice(&[NSNumber::new_i32(0)]));
+            }
+        }
         let ratio = unsafe { to.sampleRate() / from.sampleRate() };
         Some(Converter { converter, to, ratio })
     }
@@ -125,6 +132,12 @@ fn rms(samples: &[f32]) -> f32 {
     (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
 }
 
+fn log_format(format: &AVAudioFormat) {
+    // SAFETY: plain reads of a valid format.
+    let (channels, rate) = unsafe { (format.channelCount(), format.sampleRate()) };
+    crate::applog::info("speech", &format!("microphone: {channels} channel(s) at {rate} Hz"));
+}
+
 /// A 16 kHz WAV standing in for the microphone.
 fn read_file(path: &Path) -> Result<Vec<f32>, String> {
     let (samples, rate) = sherpa_rs::read_audio_file(&path.to_string_lossy()).map_err(|e| format!("could not read {}: {e}", path.display()))?;
@@ -156,6 +169,7 @@ impl Mic {
                 return Err("No microphone is available.".into());
             }
             let converter = Converter::new(&format, mono(RATE)).ok_or("The microphone's audio cannot be converted.")?;
+            log_format(&format);
             let into = heard.clone();
             let tap = RcBlock::new(move |buffer: NonNull<AVAudioPCMBuffer>, _: NonNull<AVAudioTime>| {
                 if let Some(out) = converter.convert(buffer.as_ref()) {
@@ -194,6 +208,8 @@ pub struct VoiceAudio {
     speech_format: Retained<AVAudioFormat>,
     uses_mic: bool,
     muted: Arc<AtomicBool>,
+    /// The loudest level the microphone gave, as `f32` bits: 0 means it gave only silence.
+    loudest: Arc<AtomicU32>,
     feeding: Option<Arc<AtomicBool>>,
     /// The speech playing now (0 for none): buffers of any other are dropped.
     current: Arc<AtomicU64>,
@@ -205,6 +221,7 @@ pub struct VoiceAudio {
 impl VoiceAudio {
     pub fn start(file: Option<std::path::PathBuf>, silent: bool, session: u64, events: UnboundedSender<Msg>, worker: Sender<Job>) -> Result<Self, String> {
         let muted = Arc::new(AtomicBool::new(false));
+        let loudest = Arc::new(AtomicU32::new(0));
         let speech_format = mono(22_050.);
         // SAFETY: made, wired and started on the main thread; taps only send.
         unsafe {
@@ -244,15 +261,18 @@ impl VoiceAudio {
                     player.removeTapOnBus(0);
                     return Err("No microphone is available.".into());
                 }
+                log_format(&format);
                 let converter = Converter::new(&format, mono(RATE)).ok_or("The microphone's audio cannot be converted.")?;
-                let (hush, events) = (muted.clone(), events.clone());
+                let (hush, events, peak) = (muted.clone(), events.clone(), loudest.clone());
                 let tap = RcBlock::new(move |buffer: NonNull<AVAudioPCMBuffer>, _: NonNull<AVAudioTime>| {
                     if hush.load(Ordering::Relaxed) {
                         return;
                     }
                     if let Some(out) = converter.convert(buffer.as_ref()) {
                         let heard = samples(&out);
-                        let _ = events.unbounded_send(Msg::Event(Event::InputLevel(rms(&heard))));
+                        let level = rms(&heard);
+                        peak.fetch_max(level.to_bits(), Ordering::Relaxed);
+                        let _ = events.unbounded_send(Msg::Event(Event::InputLevel(level)));
                         let _ = worker.send(Job::VoiceAudio { session, samples: heard });
                     }
                 });
@@ -276,6 +296,7 @@ impl VoiceAudio {
                 speech_format,
                 uses_mic: file.is_none(),
                 muted,
+                loudest,
                 feeding,
                 current: Arc::new(AtomicU64::new(0)),
                 queued: 0,
@@ -377,6 +398,10 @@ impl VoiceAudio {
         }
     }
 
+    pub fn loudest(&self) -> f32 {
+        f32::from_bits(self.loudest.load(Ordering::Relaxed))
+    }
+
     pub fn stop(mut self) {
         if let Some(stop) = &self.feeding {
             stop.store(true, Ordering::Relaxed);
@@ -431,6 +456,35 @@ impl Preview {
         unsafe {
             self.0.stopSpeakingAtBoundary(AVSpeechBoundary::Immediate);
             self.0.speakUtterance(&AVSpeechUtterance::speechUtteranceWithString(&NSString::from_str(text)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_avf_audio::AVAudioChannelLayout;
+    use objc2_core_audio_types::kAudioChannelLayoutTag_DiscreteInOrder;
+
+    /// Voice processing hands the tap several discrete channels, the voice on the first.
+    #[test]
+    fn a_microphone_with_several_channels_is_still_heard() {
+        // SAFETY: a float format with a discrete layout, and a buffer filled within its capacity.
+        unsafe {
+            let layout = AVAudioChannelLayout::initWithLayoutTag(AVAudioChannelLayout::alloc(), kAudioChannelLayoutTag_DiscreteInOrder | 5).unwrap();
+            let format = AVAudioFormat::initWithCommonFormat_sampleRate_interleaved_channelLayout(AVAudioFormat::alloc(), AVAudioCommonFormat::PCMFormatFloat32, 48_000., false, &layout);
+            let buffer = AVAudioPCMBuffer::initWithPCMFormat_frameCapacity(AVAudioPCMBuffer::alloc(), &format, 4800).unwrap();
+            buffer.setFrameLength(4800);
+            let channels = buffer.floatChannelData();
+            for channel in 0..5 {
+                let data = (*channels.add(channel)).as_ptr();
+                for i in 0..4800 {
+                    *data.add(i) = if channel == 0 { 0.5 * (i as f32 * std::f32::consts::TAU * 440. / 48_000.).sin() } else { 0. };
+                }
+            }
+            let out = Converter::new(&format, mono(RATE)).unwrap().convert(&buffer).unwrap();
+            let level = rms(&samples(&out));
+            assert!(level > 0.3, "the tone came out at {level}");
         }
     }
 }

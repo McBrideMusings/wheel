@@ -61,7 +61,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice", "MTLTexture", "MTLResource", "MTLAllocation", "MTLTypes", "MTLPixelFormat", "MTLCommandQueue", "MTLCommandBuffer", "MTLCommandEncoder", "MTLBlitCommandEncoder"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 objc2-core-image = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-video", "CIFilter", "CIImage"] }
-objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "block2", "bitflags", "objc2-core-audio-types", "AVAudioApplication", "AVAudioBuffer", "AVAudioConverter", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioMixing", "AVAudioNode", "AVAudioPlayerNode", "AVAudioSourceNode", "AVAudioTime", "AVAudioTypes", "AVSpeechSynthesis"] }
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "block2", "bitflags", "objc2-core-audio-types", "AVAudioApplication", "AVAudioBuffer", "AVAudioChannelLayout", "AVAudioConverter", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioMixing", "AVAudioNode", "AVAudioPlayerNode", "AVAudioSourceNode", "AVAudioTime", "AVAudioTypes", "AVSpeechSynthesis"] }
 block2 = "0.6"
 # A recording of a browser pane written as a movie (src/appkit/film.rs); the WKWebView host is webkit/.
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
