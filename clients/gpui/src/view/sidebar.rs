@@ -1632,6 +1632,9 @@ impl Client {
                 press(this);
                 cx.notify();
             }));
+        // What makes a tab or session on this window's wheeld is inert while that wheeld cannot take it.
+        let live = self.link == Link::Up;
+        let idle = |rect: Rect, id: &'static str, tip: &'static str| at(rect, id, tip).cursor_default();
         let waiting = wheel_gpui_core::agent_list::waiting(&crate::directory::agents());
         bar = bar.child(button(top.agents, "sidebar-agents", "Agents", |c| c.press_title(&header::Hit::Agents), cx).children(self.symbol(header::AGENTS_ICON, 14., racks::TEXT_SECONDARY))
             .children((waiting > 0).then(|| div().absolute().top(px(-3.)).right(px(-4.)).min_w(px(14.)).h(px(14.)).px(px(3.)).rounded(px(7.)).flex().items_center().justify_center()
@@ -1641,7 +1644,8 @@ impl Client {
         } else {
             bar = bar.child(button(top.palette, "sidebar-palette", "Command palette", |c| c.press_title(&header::Hit::Palette), cx)
                 .child(div().text_size(rems(15. / 16.)).line_height(rems(15. / 16.)).text_color(rgb(racks::TEXT_CODE)).child("⌘")));
-            bar = bar.child(button(top.new, "sidebar-new", "New space", |c| c.press_title(&header::Hit::NewSpace), cx).children(self.symbol("plus", 13., racks::TEXT_PRIMARY)));
+            let face = self.symbol("plus", 13., if live { racks::TEXT_PRIMARY } else { racks::TEXT_TERTIARY });
+            bar = bar.child(if live { button(top.new, "sidebar-new", "New space", |c| c.press_title(&header::Hit::NewSpace), cx) } else { idle(top.new, "sidebar-new", "New space") }.children(face));
         }
 
         let foot = sidebar::foot(r, self.win.sidebar_filter.is_some());
@@ -1667,10 +1671,15 @@ impl Client {
         } else {
             bar = bar.child(button(foot.filter, "sidebar-filter", "Filter", Self::open_sidebar_filter, cx).children(self.symbol("line.3.horizontal.decrease.circle", 14., racks::TEXT_SECONDARY)));
         }
-        bar = bar.child(button(foot.new_session, "sidebar-new-session", "New Session", |c| {
-            let host = c.server().to_owned();
-            c.sidebar_new_session(&host);
-        }, cx).children(self.symbol("plus.rectangle.on.rectangle", 13., racks::TEXT_SECONDARY)));
+        let face = self.symbol("plus.rectangle.on.rectangle", 13., if live { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY });
+        bar = bar.child(if live {
+            button(foot.new_session, "sidebar-new-session", "New Session", |c| {
+                let host = c.server().to_owned();
+                c.sidebar_new_session(&host);
+            }, cx)
+        } else {
+            idle(foot.new_session, "sidebar-new-session", "New Session")
+        }.children(face));
         if let Some(rect) = foot.add_host {
             bar = bar.child(button(rect, "sidebar-add-host", "Add Remote Host", Self::begin_add_server, cx).children(self.symbol("globe", 13., racks::TEXT_SECONDARY)));
         }
