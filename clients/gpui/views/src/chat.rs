@@ -779,8 +779,8 @@ fn diff_el(language: Option<&str>, code: &str, lines: &[DiffFenceLine], texts: &
 /// What starts the address of a web image's placeholder; a press on it loads the image.
 pub const LOAD_IMAGE: &str = "wheel-load-image:";
 
-/// The element a reply's image draws: the picture, a press on it opening the file through the
-/// client, or a line saying why there is none. A web image is a line to click before anything is
+/// The element a reply's image draws: the picture, a press on it opening it in the pane's
+/// lightbox or, with a key held, the file through the client, or a line saying why there is none. A web image is a line to click before anything is
 /// fetched; with `chat.images.inline` off every image is a link.
 pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
     let file = file_of(src);
@@ -813,6 +813,8 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
             let playing = gpui::ElementId::Name(format!("picture-{}", image.id).into());
             let address = if is_web(src) { src.to_owned() } else { Target::File { path: full, line: None }.address() };
             let (agent, open) = (texts.agent.clone(), texts.open_link.clone());
+            let (lightbox, pane) = (texts.diagrams.lightbox.clone(), texts.pictures.scope());
+            let shown = (source(image.clone()), (width as f32, height as f32), if alt.is_empty() { src.to_owned() } else { alt.to_owned() });
             let picture = div().child(
                 div()
                     .id(gpui::ElementId::Name(format!("chat-image-{}-{}-{src}", texts.agent, texts.row).into()))
@@ -820,9 +822,16 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
                     .when(!alt.is_empty(), |d| d.tooltip(wheel_plugin_view::tooltip::tip(alt)))
                     .child(gpui::img(source(image)).id(playing).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain))
                     .on_mouse_down(MouseButton::Left, move |e: &gpui::MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
                         let m = &e.modifiers;
-                        open(&agent, &address, Held { command: m.platform, shift: m.shift, option: m.alt, control: m.control }, window, cx);
+                        // A plain press opens the lightbox, and reaches the pane, which takes focus for Esc;
+                        // with a key held it opens the file as a link does.
+                        if lightbox.draws(&pane) && !(m.platform || m.shift || m.alt || m.control) {
+                            lightbox.show(&pane, shown.0.clone(), shown.1, &shown.2);
+                            window.refresh();
+                        } else {
+                            cx.stop_propagation();
+                            open(&agent, &address, Held { command: m.platform, shift: m.shift, option: m.alt, control: m.control }, window, cx);
+                        }
                     }),
             );
             texts.hidden(src, picture)

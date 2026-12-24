@@ -26,6 +26,8 @@ type Shown = BTreeMap<(usize, usize), Value>;
 pub struct Diagrams {
     /// Typeset maths, held here as one more thing a reply draws as a picture.
     pub formulas: crate::maths::Formulas,
+    /// The picture each chat has open over its pane.
+    pub lightbox: crate::lightbox::Lightbox,
     drawn: RefCell<HashMap<(Kind, String), Rc<Drawing>>>,
     /// Per agent, each (row, nth Mermaid block in it) a reply drew: whether it is a picture, its drawn size, its error.
     shown: RefCell<HashMap<String, Shown>>,
@@ -115,6 +117,26 @@ fn draw_svg(source: &str, cx: &App) -> Drawing {
     }
 }
 
+/// The most pixels across a picture opened in the lightbox is drawn at.
+/// GPUI's renderer draws an SVG at `SMOOTH` times the scale asked for.
+const SHARP: f32 = 4096.;
+const SMOOTH: f32 = 2.;
+
+/// `source` drawn for the lightbox, large enough to stay sharp zoomed, with its size in points.
+fn draw_large(kind: Kind, source: &str, cx: &App) -> Option<(Arc<gpui::RenderImage>, (f32, f32))> {
+    let (svg, width, height) = match kind {
+        Kind::Mermaid => layout(source).ok()?,
+        Kind::Svg => {
+            let clean = wheel_chat::svg::clean(source).ok()?;
+            let (width, height) = wheel_diagrams::svg_size(&clean).ok()?;
+            (clean, width, height)
+        }
+    };
+    let scale = (SHARP / width.max(height).max(1.) / SMOOTH).min(2.);
+    let image = cx.svg_renderer().render_single_frame(svg.as_bytes(), scale).ok()?;
+    Some((image, (width, height)))
+}
+
 /// The drawn size of a `width` by `height` diagram: its own, scaled down to `MAX_HEIGHT` tall.
 pub fn fitted(width: f32, height: f32) -> (f32, f32) {
     let scale = (MAX_HEIGHT / height.max(1.)).min(1.);
@@ -200,7 +222,23 @@ pub fn diagram_el(kind: Kind, code: &str, texts: &mut Texts, cx: &App) -> Result
                 let words = texts.styled("code", code, &[], CODE_PLAIN, None, false);
                 div().px(px(12.)).pt(px(4.)).pb(px(10.)).font_family(crate::chat::MONO).text_size(px(wheel_chat::metrics::METRICS.code_size as f32)).line_height(relative(1.5)).child(words)
             } else {
-                let picture = div().p_2().child(gpui::img(gpui::ImageSource::Render(image.clone())).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain));
+                let picture = gpui::img(gpui::ImageSource::Render(image.clone())).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain);
+                let pane = texts.pictures.scope();
+                let picture = if texts.diagrams.lightbox.draws(&pane) {
+                    let (lightbox, source) = (texts.diagrams.lightbox.clone(), code.to_owned());
+                    div().p_2().child(div()
+                        .id(gpui::ElementId::Name(format!("open-diagram-{}-{}-{nth}", texts.agent, texts.row).into()))
+                        .cursor_pointer()
+                        .child(picture)
+                        .on_click(move |_, window, cx: &mut App| {
+                            if let Some((image, natural)) = draw_large(kind, &source, cx) {
+                                lightbox.show(&pane, gpui::ImageSource::Render(image), natural, kind.name());
+                                window.refresh();
+                            }
+                        }))
+                } else {
+                    div().p_2().child(picture)
+                };
                 texts.hidden(code, picture)
             };
             let toggle = texts.diagrams.toggle(place, code.to_owned(), showing_source, texts);
