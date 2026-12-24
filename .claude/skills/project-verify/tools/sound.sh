@@ -71,6 +71,16 @@ poll 20 curl -sf "http://127.0.0.1:$SPORT/"
 plugin "$SCR/plug" web "ui.WebView{ url = \"http://127.0.0.1:$SPORT/\", height = 160 }"
 w pane kind "$PV" plugin --plugin vid --plugin-pane main >/dev/null
 PE="$(w pane split "$PV" right)"; w pane kind "$PE" plugin --plugin web --plugin-pane main >/dev/null
+# A silent AudioWorklet: WebKit calls its page playing, and the level script calls it quiet.
+cat >"$SCR/site/silent.html" <<'HTML'
+<title>silent</title><body>a silent worklet<script>
+let ctx;
+(async () => { ctx = new AudioContext(); await ctx.audioWorklet.addModule('silent.js'); new AudioWorkletNode(ctx, 'silent').connect(ctx.destination); await ctx.resume(); document.title = 'running'; })();
+function tone() { const o = ctx.createOscillator(), g = ctx.createGain(); g.gain.value = 0.0005; o.connect(g).connect(ctx.destination); o.start(); window.o = o; }
+function hush() { window.o.stop(); }
+</script>
+HTML
+echo "registerProcessor('silent', class extends AudioWorkletProcessor { process() { return true } })" >"$SCR/site/silent.js"
 # A plugin pane that names a page (ADR-0080), served from its package.
 mkdir -p "$SCR/served/.wheel/plugins/paged"; cp "$SCR/tone.html" "$SCR/served/.wheel/plugins/paged/index.html"
 printf '[plugin]\nid = "paged"\nversion = "1"\n\n[[pane]]\nid = "main"\ntitle = "paged"\npage = "index.html"\n' >"$SCR/served/.wheel/plugins/paged/wheel-plugin.toml"
@@ -150,6 +160,18 @@ js "$PB" "stop()"
 check "the mark goes within 2 s of the sound" wait_st "$(row "$PAGE") | not" 2
 js "$PB" "play()"
 check "and comes back with it" wait_st "$(row "$PAGE")" 3
+
+# ---- a page that runs web audio and sends silence
+w pane kind "$PB" browser --page "http://127.0.0.1:$SPORT/silent.html" >/dev/null
+w pane page "$PB" "http://127.0.0.1:$SPORT/silent.html" >/dev/null
+show "$PAGE"; sleep 4; show "$QUIET"; sleep 2
+eq "a silent worklet's page is not marked" "$(st "$(row "$PAGE")")" false
+js "$PB" "tone()"
+check "it is marked once it sends a tone" wait_st "$(row "$PAGE")" 5
+js "$PB" "hush()"
+check "and not once it is silent again" wait_st "$(row "$PAGE") | not" 5
+w pane page "$PB" "file://$SCR/tone.html" >/dev/null
+wait_st "$(row "$PAGE")" 5
 
 # ---- a zoomed pane covers its neighbours
 show "$PAGE"
