@@ -4891,7 +4891,7 @@ mod tests {
         match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
             ServerMsg::Error { req, message, .. } => {
                 assert_eq!(req, Some(7), "the refusal answers the subscribe");
-                assert!(message.contains("is not a plugin or agent pane"), "{message}");
+                assert!(message.contains("is not a plugin pane"), "{message}");
             }
             other => panic!("expected the refusal, got {other:?}"),
         }

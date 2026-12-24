@@ -2205,14 +2205,11 @@ pub(crate) struct PaneCtx {
     /// The pane whose content this is: the pane itself, or the source a mirror shows.
     pub(crate) shown: String,
     plugin_pane: String,
-    /// Whether the pane is an agent pane, which may also invoke the actions a package's
-    /// `[agent] actions` grant (ADR-0045).
+    /// Whether the pane holds an agent: it has no `[[pane]]` entry and holds only the actions a
+    /// package's `[agent] actions` grant (ADR-0045).
     agent: bool,
     /// Whether `pane` is a view's address, whose grants are its `[[view]]`'s.
     view: bool,
-    /// Whether `pane` is a terminal an agent runs in, which has no `[[pane]]` entry and holds
-    /// only the `[agent] actions` grant.
-    terminal: bool,
 }
 
 /// `items` joined by commas, or `none`.
@@ -2247,7 +2244,7 @@ impl AppState {
         }
     }
 
-    /// The space, directory, plugin and plugin pane id that `pane` shows (a plugin pane, or an agent pane's view).
+    /// The space, directory, plugin and plugin pane id that `pane` shows (a plugin pane).
     pub(crate) fn plugin_pane_ctx(&self, pane: &str) -> Result<PaneCtx, String> {
         use crate::plugins::HostKind;
         let spaces = self.spaces.lock().unwrap();
@@ -2259,21 +2256,20 @@ impl AppState {
             plugin: host.plugin,
             shown,
             plugin_pane: host.entry,
-            agent: host.kind == HostKind::Agent,
+            agent: false,
             view: host.kind == HostKind::View,
-            terminal: false,
         })
     }
 
-    /// The caller of a plugin action: what [`Self::plugin_pane_ctx`] finds, or a terminal pane an
-    /// agent runs in (ADR-0045).
+    /// The caller of a plugin action: what [`Self::plugin_pane_ctx`] finds, or a pane holding an
+    /// agent (ADR-0045).
     fn action_ctx(&self, pane: &str) -> Result<PaneCtx, String> {
         let not_a_host = match self.plugin_pane_ctx(pane) {
             Ok(ctx) => return Ok(ctx),
             Err(e) => e,
         };
         let spaces = self.spaces.lock().unwrap();
-        let (space, cwd) = crate::plugins::terminal_agent_caller(&spaces, pane).unwrap_or(Err(not_a_host))?;
+        let (space, cwd) = crate::plugins::agent_caller(&spaces, pane).unwrap_or(Err(not_a_host))?;
         Ok(PaneCtx {
             space,
             cwd,
@@ -2282,7 +2278,6 @@ impl AppState {
             plugin_pane: String::new(),
             agent: true,
             view: false,
-            terminal: true,
         })
     }
 
@@ -2452,7 +2447,7 @@ impl AppState {
     /// space) lists the action's name under `[agent] actions` (ADR-0045). Returns whether the
     /// agent grant is the one that allowed it.
     async fn action_grant(&self, ctx: &PaneCtx, pane: &str, action: &str) -> Result<bool, String> {
-        let own = if ctx.terminal { Vec::new() } else { self.pane_entry(ctx).await?.actions };
+        let own = if ctx.agent { Vec::new() } else { self.pane_entry(ctx).await?.actions };
         if own.iter().any(|a| crate::plugins::glob_match(a, action)) {
             return Ok(false);
         }
@@ -2467,15 +2462,11 @@ impl AppState {
                 }
             }
         }
-        let mut err = if ctx.terminal {
-            format!("pane {pane} (a terminal running an agent) may not invoke {action}")
+        Err(if ctx.agent {
+            format!("pane {pane} (an agent's) may not invoke {action}; actions granted to agents: {}", list_or_none(&granted_to_agents))
         } else {
             format!("pane {pane} ({}.{}) may not invoke {action}; its actions: {}", ctx.plugin, ctx.plugin_pane, list_or_none(&own))
-        };
-        if ctx.agent {
-            err.push_str(&format!("; actions granted to agents: {}", list_or_none(&granted_to_agents)));
-        }
-        Err(err)
+        })
     }
 
     /// Run action `action` (`<plugin>.<name>`) with `args` for plugin pane `pane`: refused unless

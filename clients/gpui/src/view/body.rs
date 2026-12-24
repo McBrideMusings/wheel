@@ -1,6 +1,6 @@
 //! A pane's body as a view of its own, drawn cached: an agent pane's (its transcript, request card,
-//! composer and status line) and a plugin page's (a plugin pane, an agent pane shown as its
-//! `agent/view` page, a plugin's whole-window view). A frame that changes nothing it shows (a
+//! composer and status line) and a plugin page's (a plugin pane, a plugin's
+//! whole-window view). A frame that changes nothing it shows (a
 //! working arc turning, another pane's scroll, a terminal's output) replays it instead of laying it
 //! out again. The window's frame and every pane's header still draw each frame.
 use super::{Client, Placed};

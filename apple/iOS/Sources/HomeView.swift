@@ -215,6 +215,7 @@ struct HomeView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("host \(server.serverName)")
             if server.showsServerBehind { ServerBehindNotice(model: server).padding(.bottom, Racks.Space.gap) }
+            UsageStripView(model: server).padding(.top, Racks.Space.gap)
             ForEach(server.sessions) { session in
                 sessionSection(session, of: server)
             }

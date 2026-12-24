@@ -1,7 +1,7 @@
 //! A plugin pane's script run by wheel-luau and fed on this window's own wheeld connection
 //! (ADR-0056, ADR-0052): the source, its feeds and its actions travel as `plugin_source`,
 //! `feed_subscribe`, `feed_update` and `plugin_action`, and `wheel-plugin-view` (`clients/gpui/plugin-view`) draws the tree. Every
-//! plugin pane runs this way, and so does an agent pane shown as its `agent/view` page.
+//! plugin pane runs this way.
 use super::timing;
 use super::*;
 use super::local_store;
@@ -144,14 +144,9 @@ pub struct Panels {
     share_for: Option<(String, String)>,
 }
 
-/// The `<plugin>/<pane>` `leaf` runs: a plugin pane's own, or `agent/view` for an agent pane shown
-/// as its view (`agent_view`); None for any other pane.
-fn runs_of(leaf: &Leaf, agent_view: bool) -> Option<String> {
-    match leaf.kind.as_str() {
-        "plugin" => Some(leaf.label.clone()),
-        "agent" if agent_view => Some("agent/view".to_owned()),
-        _ => None,
-    }
+/// The `<plugin>/<pane>` `leaf` runs: a plugin pane's own; None for any other pane.
+fn runs_of(leaf: &Leaf) -> Option<String> {
+    (leaf.kind == "plugin").then(|| leaf.label.clone())
 }
 
 impl Client {
@@ -170,7 +165,7 @@ impl Client {
         if let Some(view) = self.shown_view().filter(|v| v.address == pane) {
             return Some((super::modes::view_mode(view), self.focused_dir().unwrap_or_default()));
         }
-        self.spaces.iter().find_map(|s| s.all().find(|l| l.id == pane).map(|l| (s, l))).and_then(|(s, l)| Some((runs_of(l, self.agent_views.contains(pane))?, s.pane_dir(pane).unwrap_or_default().to_owned())))
+        self.spaces.iter().find_map(|s| s.all().find(|l| l.id == pane).map(|l| (s, l))).and_then(|(s, l)| Some((runs_of(l)?, s.pane_dir(pane).unwrap_or_default().to_owned())))
     }
 
     /// Runs pane `pane`'s script in this client unless it runs it already: it asks wheeld for the
@@ -213,36 +208,30 @@ impl Client {
         true
     }
 
-    /// Whether agent pane `pane` draws its `agent/view` page here: the person chose it and the
-    /// script runs.
-    pub(super) fn agent_view_shown(&self, pane: &str) -> bool {
-        self.agent_views.contains(pane) && self.plugins.contains_key(pane)
-    }
-
     /// Plugin pane `leaf`'s script error, shown beside its title; None for any other pane.
     pub(super) fn plugin_error(&self, leaf: &Leaf) -> Option<String> {
         (leaf.kind == "plugin").then(|| self.plugins.get(&leaf.id)?.pane.error().map(str::to_owned)).flatten()
     }
 
     /// The plugin pane that fills the window's bottom row for the shown space, as a row address:
-    /// `strip.artifact` (`<plugin>:<pane>`, default `usage:strip`). None while a `[strip] command`
-    /// fills the row in its place.
+    /// `strip.artifact` (`<plugin>:<pane>`). None while the usage strip does, or a `[strip]
+    /// command` fills the row in its place.
     pub(super) fn row_address(&self) -> Option<String> {
         let space = self.space_id.as_deref()?;
         if self.strips.contains_key(space) {
             return None;
         }
         let setting = self.strip_artifacts.get(&Some(space.to_owned())).or_else(|| self.strip_artifacts.get(&None));
-        let (plugin, entry) = setting.map_or("usage:strip", String::as_str).split_once(':')?;
+        let (plugin, entry) = setting?.split_once(':')?;
         Some(wheel_proto::row_address(space, plugin, entry))
     }
 
     /// The address of the plugin pane that fills the footer under agent pane `agent_pane`: `chat.footer.artifact`
-    /// (`<plugin>:<pane>`, default `agent:footer`). None while the pane is in no space or the setting is not `<plugin>:<pane>`.
+    /// (`<plugin>:<pane>`). None while the built-in items do, or the pane is in no space.
     pub(super) fn footer_address(&self, agent_pane: &str) -> Option<String> {
         let space = self.spaces.iter().find(|s| s.all().any(|l| l.id == agent_pane))?.id.clone();
         let setting = self.footer_artifacts.get(&Some(space)).or_else(|| self.footer_artifacts.get(&None));
-        let (plugin, entry) = setting.map_or("agent:footer", String::as_str).split_once(':')?;
+        let (plugin, entry) = setting?.split_once(':')?;
         Some(wheel_proto::footer_address(agent_pane, plugin, entry))
     }
 
@@ -252,11 +241,21 @@ impl Client {
         self.host_plugin(&address).then_some(address)
     }
 
-    /// The texts the footer under agent `agent` drew last, in order; empty while no footer script runs.
+    /// The texts the footer under agent `agent` drew last, in order, whether the built-in items
+    /// or a plugin pane drew them.
     pub fn footer_texts(&self, agent: &str) -> Vec<String> {
         let Some(pane) = self.spaces.iter().find_map(|s| s.shown().find(|l| l.agent.as_deref() == Some(agent)).map(|l| l.id.clone())) else { return vec![] };
-        let Some(host) = self.footer_address(&pane).and_then(|a| self.plugins.get(&a)) else { return vec![] };
+        let Some(address) = self.footer_address(&pane) else { return self.footer_drawn.get(agent).cloned().unwrap_or_default() };
+        let Some(host) = self.plugins.get(&address) else { return vec![] };
         host.pane.component_texts().into_iter().filter(|c| c.get("type").is_some_and(|t| t == "Text")).filter_map(|mut c| c.remove("text")).collect()
+    }
+
+    /// Ends the footer scripts of agent pane `agent_pane` but the one at `keep`.
+    pub(super) fn end_footer_pages(&mut self, agent_pane: &str, keep: Option<&str>) {
+        let stale: Vec<String> = self.plugins.keys().filter(|k| Some(k.as_str()) != keep && wheel_proto::parse_footer_address(k).is_some_and(|(pane, _, _)| pane == agent_pane)).cloned().collect();
+        for address in stale {
+            self.end_plugin(&address);
+        }
     }
 
     /// Ends the footer scripts whose agent pane is no longer drawn, `live` being the agent panes drawn this frame.

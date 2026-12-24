@@ -5107,6 +5107,15 @@ pub struct AgentFooter {
     /// `PI_CODING_AGENT_DIR`); none when it runs with the agent's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
+    /// The home folder on wheeld's machine, which the footer writes `~`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_home: Option<String>,
+    /// The name of the login the agent runs under, sent while its harness has two or more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// What pays for that login, from its usage reading; for pi, the provider of its model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing: Option<String>,
     /// What the `[chat.footer]` command printed, drawn under the composer in place of the
     /// built-in items; none while no command is set (ADR-0035).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5771,6 +5780,9 @@ pub struct UsageBoard {
     /// The `usage.labels` setting's entries: `billing`, `folder`, `email`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    /// Whether a forced read is running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
 }
 
 /// How far a usage reading can be trusted.

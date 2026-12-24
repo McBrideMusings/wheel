@@ -1,10 +1,12 @@
 #!/bin/bash
-# Check wheel-9jv0 / ADR-0035: an agent pane's footer is the plugin pane `chat.footer.artifact` names (default
-# agent:footer), hosted at footer:<agent pane>/<plugin>/<pane>. A throwaway wheeld running the fake agent over a git
-# project, and the hidden GPUI app (never shown, never focused).
-# Case 1: the footer draws the project's directory and branch from the wheel.agent.footer feed.
-# Case 2: a hand edit of chat.footer.items to "directory" leaves only the directory.
-# Case 3: chat.footer.command replaces the page with the command's line.
+# Check an agent pane's footer (ADR-0035): the items `chat.footer.items` lists, drawn by the app from the pane's
+# footer. A throwaway wheeld running the fake agent over a git project, and the hidden GPUI app (never shown,
+# never focused).
+# Case 1: the footer draws the project's directory and branch.
+# Case 2: a press of the branch copies it, and one of the directory reveals it.
+# Case 3: a hand edit of chat.footer.items to "directory" leaves only the directory.
+# Case 4: chat.footer.command replaces the items with the command's line.
+# Case 5: chat.footer.artifact naming a plugin pane puts that pane there in place of the items.
 #
 #   tools/gpui-footer-plugin.sh [path to wheel-gpui]
 set -u
@@ -74,16 +76,29 @@ wait_page() {
 }
 shot() { curl -s -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG/window/snapshot?path=$T/$1.png" > /dev/null; }
 
-Z=$(wait_page '(z.get("page") or {}).get("texts") and any(t=="trunk" for t in z["page"]["texts"])') && pass "1 the footer page draws the directory and the branch: $(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["page"]["texts"])' "$Z")" || fail "1 the footer page shows $Z"
+texts() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])["page"]["texts"])' "$1"; }
+Z=$(wait_page '(z.get("page") or {}).get("texts") and any(t=="trunk" for t in z["page"]["texts"])') && pass "1 the footer draws the directory and the branch: $(texts "$Z")" || fail "1 the footer shows $Z"
 shot builtin
 
+press() { curl -sf -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG/footer/press?pane=$PANE&item=$1" > /dev/null; }
+logged() { for _ in $(seq 1 50); do grep -rqs -- "$1" "$T/app.out" "$T/logs" && return 0; sleep 0.2; done; return 1; }
+press branch && logged "footer: copied trunk" && pass "2 a press of the branch copies it" || fail "2 the branch press"
+press directory && logged "footer reveal:" && pass "2 a press of the directory reveals it" || fail "2 the directory press"
+
 printf '[chat.footer]\nitems = "directory"\n' > "$T/proj/wheel.toml"
-Z=$(wait_page '(z.get("page") or {}).get("texts") and "trunk" not in z["page"]["texts"] and len(z["page"]["texts"])==1') && pass "2 chat.footer.items = directory leaves one item: $Z" || fail "2 the footer page shows $Z"
+Z=$(wait_page '(z.get("page") or {}).get("texts") and "trunk" not in z["page"]["texts"] and len(z["page"]["texts"])==1') && pass "3 chat.footer.items = directory leaves one item: $Z" || fail "3 the footer shows $Z"
 shot directory-only
 
 printf '[chat.footer]\ncommand = "echo from-command"\nlines = 1\n' > "$T/proj/wheel.toml"
-Z=$(wait_page '(z.get("footer") or {}).get("lines") == ["from-command"] and not z.get("page")') && pass "3 chat.footer.command replaces the page" || fail "3 the footer shows $Z"
+Z=$(wait_page '(z.get("footer") or {}).get("lines") == ["from-command"] and not z.get("page")') && pass "4 chat.footer.command replaces the items" || fail "4 the footer shows $Z"
 shot command
-echo "shots: $T/builtin.png $T/directory-only.png $T/command.png"
+
+mkdir -p "$T/proj/.wheel/plugins/mine"
+printf '[plugin]\nid = "mine"\nversion = "1"\n\n[[pane]]\nid = "line"\ntitle = "Line"\nscript = "main.luau"\n' > "$T/proj/.wheel/plugins/mine/wheel-plugin.toml"
+printf 'return { init = function() return {} end, update = function() end, view = function() return ui.Text("from-my-page") end }\n' > "$T/proj/.wheel/plugins/mine/main.luau"
+printf '[chat.footer]\nartifact = "mine:line"\n' > "$T/proj/wheel.toml"
+Z=$(wait_page '(z.get("page") or {}).get("texts") == ["from-my-page"]') && pass "5 chat.footer.artifact hosts that plugin pane" || fail "5 the footer shows $Z"
+shot page
+echo "shots: $T/builtin.png $T/directory-only.png $T/command.png $T/page.png"
 [ "$FAILS" = 0 ] && echo "ALL PASS" || echo "$FAILS FAILED"
 exit $((FAILS > 0))

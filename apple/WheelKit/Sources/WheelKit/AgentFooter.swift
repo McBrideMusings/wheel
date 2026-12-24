@@ -19,8 +19,23 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
     /// The config directory the agent runs with (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
     /// `PI_CODING_AGENT_DIR`); nil when it runs with the agent's own default.
     public let home: String?
+    /// The home folder on the agent's machine, written `~`.
+    public let userHome: String?
+    /// The login's account name, sent while the harness has two or more logins.
+    public let profile: String?
+    /// What pays: the login's billing, or the provider of the model pi runs.
+    public let billing: String?
+    /// The lines `chat.footer.command` printed, ANSI escapes kept; nil while no command is set.
+    public let commandLines: [String]?
+    /// How many lines that command's place holds, whatever it printed.
+    public let commandReserve: Int
 
-    public init(directory: String, branch: String? = nil, added: UInt32 = 0, removed: UInt32 = 0, tasks: [RunningTask] = [], finished: [RunningTask] = [], stopsTasks: Bool = false, home: String? = nil) {
+    public init(directory: String, branch: String? = nil, added: UInt32 = 0, removed: UInt32 = 0, tasks: [RunningTask] = [], finished: [RunningTask] = [], stopsTasks: Bool = false, home: String? = nil, userHome: String? = nil, profile: String? = nil, billing: String? = nil, commandLines: [String]? = nil, commandReserve: Int = 0) {
+        self.profile = profile
+        self.billing = billing
+        self.commandReserve = commandReserve
+        self.userHome = userHome
+        self.commandLines = commandLines
         self.directory = directory
         self.branch = branch
         self.added = added
@@ -32,7 +47,12 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey { case directory, branch, added, removed, tasks, finished, home
-        case stopsTasks = "stops_tasks" }
+        case stopsTasks = "stops_tasks"
+        case userHome = "user_home"
+        case profile, billing
+        case footerZone = "footer_zone" }
+
+    private struct Zone: Decodable { let lines: [String]; let reserve: Int }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -44,6 +64,12 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
         finished = try c.decodeIfPresent([RunningTask].self, forKey: .finished) ?? []
         stopsTasks = try c.decodeIfPresent(Bool.self, forKey: .stopsTasks) ?? false
         home = try c.decodeIfPresent(String.self, forKey: .home)
+        userHome = try c.decodeIfPresent(String.self, forKey: .userHome)
+        profile = try c.decodeIfPresent(String.self, forKey: .profile)
+        billing = try c.decodeIfPresent(String.self, forKey: .billing)
+        let zone = try c.decodeIfPresent(Zone.self, forKey: .footerZone)
+        commandLines = zone?.lines
+        commandReserve = zone?.reserve ?? 0
     }
 
     /// The directory with the agent's home folder written `~`, as the status line shows it. The

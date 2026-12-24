@@ -54,11 +54,6 @@ fn switch_title(view: PaneView) -> &'static str {
     if view == PaneView::Agent { "Show as Chat" } else { "Show in Terminal" }
 }
 
-/// The agent-view item's title: what choosing it switches the pane to.
-pub(crate) fn agent_view_title(luau: bool) -> &'static str {
-    if luau { "Show Native View" } else { "Show Luau View" }
-}
-
 /// The width `n` header buttons take.
 fn buttons_width(n: usize) -> f32 {
     n as f32 * BUTTON + n.saturating_sub(1) as f32 * BUTTON_GAP
@@ -253,9 +248,6 @@ impl Client {
         if let Some(view) = self.other_view(&leaf) {
             controls.push(item("switch-view", switch_title(view), true));
         }
-        if leaf.kind == "agent" {
-            controls.push(item("agent-view", agent_view_title(self.agent_views.contains(pane)), true));
-        }
         for control in [Control::Screenshot, Control::Record, Control::Duplicate, Control::Zoom] {
             if !offered(control) {
                 continue;
@@ -307,11 +299,6 @@ impl Client {
             "background" => self.toggle_site(&pane, PaneSite::Backgrounded),
             "zoom" => self.toggle_zoom(&pane),
             "switch-view" => self.switch_view(&pane),
-            "agent-view" => {
-                if !self.agent_views.remove(&pane) {
-                    self.agent_views.insert(pane);
-                }
-            }
             "info" => self.toggle_pane_info(&pane),
             "screenshot" => self.copy_pane_image(&pane),
             "record" => self.toggle_recording(&pane),

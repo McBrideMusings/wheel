@@ -1138,7 +1138,7 @@ mod tests {
         let board = UsageBoard { agents: vec![
             wheel_proto::UsageAgent { id: "claude".into(), name: "Claude".into(), shown: true, readable: true, why: None, accounts: Vec::new() },
             wheel_proto::UsageAgent { id: "codex".into(), name: "Codex".into(), shown: false, readable: true, why: None, accounts: Vec::new() },
-        ], meters: Vec::new(), labels: vec!["billing".into()] };
+        ], meters: Vec::new(), labels: vec!["billing".into()], reading: false };
         assert_eq!(agents_setting(&board, "codex"), "claude,codex");
         assert_eq!(agents_setting(&board, "claude"), "");
         assert_eq!(labels_setting(&board, "email"), "billing,email");

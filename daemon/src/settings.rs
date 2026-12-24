@@ -1003,8 +1003,8 @@ const KEYS: [Key; 93] = [
     Key {
         id: "chat.footer.artifact",
         accepts: Accepts::List,
-        default: "agent:footer",
-        help: "The plugin pane, as <plugin>:<pane>, that fills the line under an agent's composer. The built-in agent:footer draws chat.footer.items. chat.footer.command, when set, replaces it.",
+        default: "",
+        help: "A plugin pane, as <plugin>:<pane>, that fills the line under an agent's composer in place of chat.footer.items; empty draws the items. chat.footer.command, when set, replaces either.",
     },
     Key {
         id: "chat.footer.command",
@@ -1045,8 +1045,8 @@ const KEYS: [Key; 93] = [
     Key {
         id: "strip.artifact",
         accepts: Accepts::List,
-        default: "usage:strip",
-        help: "The plugin pane, as <plugin>:<pane>, that fills the window's bottom row right of the connection marks. The built-in usage:strip draws the usage of every login. strip.command, when set, replaces it.",
+        default: "",
+        help: "A plugin pane, as <plugin>:<pane>, that fills the window's bottom row right of the connection marks in place of the usage strip; empty draws the usage of every login. strip.command, when set, replaces either.",
     },
     Key {
         id: "strip.every",

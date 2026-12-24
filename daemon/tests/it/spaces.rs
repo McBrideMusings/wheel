@@ -4757,7 +4757,7 @@ async fn a_terminal_holds_the_agent_grant_only_while_an_agent_runs_in_it() {
     std::fs::write(claude.join("projects").join(&project).join(format!("{AGENT}.jsonl")), "{}").unwrap();
     let post = ClientMsg::PluginAction { req: Some(1), pane: "p1".into(), action: "nosuch.post".into(), args: serde_json::Value::Null };
     for (agent, refused) in [
-        (Some(serde_json::json!({"name": "claude", "conversation": AGENT, "home": claude.to_string_lossy()})), "pane p1 (a terminal running an agent) may not invoke nosuch.post; actions granted to agents: none"),
+        (Some(serde_json::json!({"name": "claude", "conversation": AGENT, "home": claude.to_string_lossy()})), "pane p1 (an agent's) may not invoke nosuch.post; actions granted to agents: none"),
         (None, "p1 is a terminal pane with no agent running in it, so it may invoke no plugin action"),
     ] {
         let mut root = serde_json::json!({"node": "pane", "id": "p1", "kind": "terminal", "term": "t1", "cwd": work.to_string_lossy()});
@@ -8194,10 +8194,10 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
     };
     let in_a = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(41), space: Some(a.id.clone()), pane: None, dir: None }).await);
     let in_b = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(42), space: Some(b.id.clone()), pane: None, dir: None }).await);
-    assert_eq!(in_a, ["demo", "sample", "usage", "agent"]);
-    assert_eq!(in_b, ["sample", "usage", "agent"]);
+    assert_eq!(in_a, ["demo", "sample"]);
+    assert_eq!(in_b, ["sample"]);
     let by_pane = ids(call(&mut ws, ClientMsg::PluginLs { req: Some(43), space: None, pane: Some(first_pane(&a.root)), dir: None }).await);
-    assert_eq!(by_pane, ["demo", "sample", "usage", "agent"], "a pane alone names its project");
+    assert_eq!(by_pane, ["demo", "sample"], "a pane alone names its project");
 
     // Setting the kind is checked against the pane's own space.
     let pane_a = first_pane(&a.root);
@@ -8780,7 +8780,7 @@ async fn a_plugin_pane_embeds_an_artifact_served_as_a_web_panes_page() {
 
     // Only a pane that shows a plugin embeds.
     let refused = embed(&mut ws, &pane, "site").await.unwrap_err();
-    assert!(refused.contains("is not a plugin or agent pane"), "{refused}");
+    assert!(refused.contains("is not a plugin pane"), "{refused}");
     assert_eq!(embed(&mut ws, "p999999", "site").await.unwrap_err(), "no pane p999999");
 
     ok(&mut ws, set_plugin(&pane, Some(("sample", "counter")))).await;

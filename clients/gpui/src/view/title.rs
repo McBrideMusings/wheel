@@ -6,7 +6,7 @@
 use super::*;
 use super::settings::{SELECTED, BOX, DIM, LINE, PANEL, TEXT, button, click};
 use crate::racks;
-use crate::strip::{self, Item};
+use crate::strip;
 use gpui::{rems, Image, TextRun, relative};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -929,9 +929,9 @@ impl Client {
         }
         marks
     }
-    /// The row along the bottom edge: a mark for each server, then what the row's plugin pane
-    /// draws, or the line a `[strip] command` printed.
-    pub(super) fn bottom_row(&mut self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    /// The row along the bottom edge: a mark for each server, then the usage strip, the plugin
+    /// pane `strip.artifact` names, or the line a `[strip] command` printed.
+    pub(super) fn bottom_row(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let (w, h) = self.win.viewport;
         let marks = self.connection_marks();
         let hosted = self.sync_row_host();
@@ -961,9 +961,14 @@ impl Client {
         row = row.child(stack);
         row = row.child(div().w(px(8.)).flex_none());
         if let Some(runs) = self.strip_line() {
+            self.strip_drawn = None;
             return row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));
         }
         let rest = (w - 2. * header::MARGIN - marks_w).max(0.);
+        if self.draws_builtin_strip() {
+            return row.child(self.usage_strip_row(rest, ROW_H, window, cx));
+        }
+        self.strip_drawn = None;
         match hosted {
             Some(address) => row.child(self.page_view(&address, (rest, ROW_H), cx)),
             None => row,
@@ -1003,10 +1008,10 @@ impl Client {
         self.send(&ClientMsg::Usage { req: Some(req), due_only });
     }
     /// A board arrived (a `usage` reply or a `usage_changed` push): the strip, the window and
-    /// Settings › Usage draw it; a Refresh All is over.
+    /// Settings › Usage draw it; `reading` says whether a Refresh All still runs.
     pub fn take_usage_board(&mut self, board: &wheel_proto::UsageBoard) {
         self.settings.usage = board.clone();
-        self.usage_refreshing = false;
+        self.usage_refreshing = board.reading;
         self.log(format!("usage board agents={} meters={} labels={}",
             board.agents.iter().map(|a| format!("{}{}", a.id, if a.shown { "" } else { "(hidden)" })).collect::<Vec<_>>().join(","),
             board.meters.iter().map(|m| format!("{}:{}:{}", m.agent, m.window, strip::level_name(m.level))).collect::<Vec<_>>().join(","), board.labels.join(",")));
@@ -1127,27 +1132,13 @@ impl Client {
     pub fn usage_json(&self) -> Value {
         let board = &self.settings.usage;
         let now = now_unix();
-        let strip_rows: Vec<Value> = strip::shown(board).into_iter().flat_map(|agent| match strip::agent_note(agent) {
-            Some(note) => vec![json!({"agent": agent.id, "account": Value::Null, "note": note, "stale": false, "age_secs": Value::Null, "labels": [], "rows": []})],
-            None => agent.accounts.iter().map(|account| json!({
-                "agent": agent.id, "account": account.name, "note": strip::account_note(account), "stale": strip::is_stale(account), "age_secs": account.usage.age_secs,
-                "labels": strip::labels(board, agent, account).into_iter().map(|(_, t)| t).collect::<Vec<_>>(),
-                "rows": strip::rows(board, agent, account).into_iter().map(|(w, level)| {
-                    let pace = strip::pace(w.resets_at.as_deref(), w.length_secs, now);
-                    json!({"id": w.id, "label": w.label, "pct": w.pct, "level": strip::level_name(level),
-                        "pace": pace, "pace_points": strip::pace_points(w.pct, pace),
-                        "resets": strip::countdown(w.resets_at.as_deref(), now)})
-                }).collect::<Vec<_>>(),
-            })).collect(),
-        }).collect();
-        let items = strip::items(board);
+        let strip_rows = self.usage_strip_json();
         json!({
             "window_open": self.usage_open,
             "loaded": !board.agents.is_empty(),
             "refreshing": self.usage_refreshing,
             "meters": board.meters.iter().map(|m| format!("{}:{}:{}", m.agent, m.window, strip::level_name(m.level))).collect::<Vec<_>>(),
             "labels": board.labels,
-            "entries": items.iter().map(Item::id).collect::<Vec<_>>(),
             "strip": strip_rows,
             "agents": board.agents.iter().map(|agent| json!({
                 "id": agent.id, "name": agent.name, "shown": agent.shown, "readable": agent.readable, "why": agent.why,
@@ -1168,6 +1159,7 @@ impl Client {
         let mut state = json!({
             "buttons": self.title_buttons.iter().map(|(space, list)| (space.clone(), json!(list))).collect::<serde_json::Map<_, _>>(),
             "strips": self.strips.iter().map(|(space, text)| (space.clone(), json!(text))).collect::<serde_json::Map<_, _>>(),
+            "strip": self.strip_drawn,
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
             "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "icon": c.icon, "marks": c.marks.iter().map(|t| t.name()).collect::<Vec<_>>(), "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
             "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Agents => "agents", TitleMenu::Switcher => "switcher" },

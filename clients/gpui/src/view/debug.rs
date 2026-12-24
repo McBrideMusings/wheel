@@ -227,6 +227,14 @@ impl Client {
             }
             // Presses the plugin pane row of an empty pane's picker (`pane=<id>&plugin=<id>&plugin_pane=<id>`) through the row's own press,
             // so it exists only while the pane is empty and the shown space's `plugin_ls` lists that plugin pane.
+            // A click on the built-in footer's item: `pane`, `item` (its id, `directory` or `branch`).
+            "/footer/press" => {
+                let (Some(pane), Some(item)) = (q("pane"), q("item")) else { return refuse(BAD, "pane= and item= are required") };
+                if !self.press_footer_item(&pane, &item, cx) {
+                    return refuse(MISSING, "the footer has no such item to press");
+                }
+                None
+            }
             "/empty/plugin" => {
                 let (Some(pane), Some(plugin), Some(plugin_pane)) = (q("pane"), q("plugin"), q("plugin_pane")) else { return refuse(BAD, "pane=, plugin= and plugin_pane= are required") };
                 if !self.leaf(&pane).is_some_and(|l| l.kind == "empty") {
@@ -1131,9 +1139,6 @@ impl Client {
                 if leaf.kind == "files" {
                     entry["files"] = self.files_json(&leaf.id);
                 }
-                if leaf.kind == "agent" {
-                    entry["agent_view"] = json!(if self.agent_views.contains(&leaf.id) { "luau" } else { "native" });
-                }
                 if let Some(agent) = &leaf.agent {
                     entry["draft"] = json!(self.drafts.get(agent).cloned().unwrap_or_default());
                     entry["rows"] = json!(self.transcripts.get(agent).map(|t| t.rows.len()).unwrap_or(0));
@@ -1293,7 +1298,7 @@ impl Client {
     /// What `agent`'s `[chat.footer]` and `[chat.header]` commands drew (ADR-0035): each zone's
     /// lines as plain text and the rect it took, with the composer's rect, so a check sees the
     /// composer stay put whatever the footer printed, and the composer's hint, placeholder and
-    /// snippet buttons with their rects, and the texts and rect of the footer's plugin pane (`page`). A zone not filled by a command is null.
+    /// snippet buttons with their rects, and the texts and rect of the footer's items or plugin pane (`page`). A zone not filled by a command is null.
     fn zones_json(&self, agent: &str) -> Value {
         let rect = |id: &str| self.control_bounds(agent, id).map(|(x, y, w, h)| json!({ "x": x, "y": y, "w": w, "h": h }));
         let zone = |header: bool, id: &str| self.zone_lines(agent, header).map(|lines| json!({

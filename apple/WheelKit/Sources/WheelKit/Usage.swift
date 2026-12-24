@@ -44,10 +44,13 @@ public struct UsageReading: Sendable, Equatable, Decodable {
     public let billing: String?
     public let extraUsage: Bool?
     public let email: String?
+    /// When the reading was taken, in Unix milliseconds.
+    public let readAt: UInt64
 
     private enum CodingKeys: String, CodingKey {
         case windows, billing, email
         case extraUsage = "extra_usage"
+        case readAt = "read_at"
     }
 
     public init(from decoder: Decoder) throws {
@@ -56,13 +59,15 @@ public struct UsageReading: Sendable, Equatable, Decodable {
         billing = try c.decodeIfPresent(String.self, forKey: .billing)
         extraUsage = try c.decodeIfPresent(Bool.self, forKey: .extraUsage)
         email = try c.decodeIfPresent(String.self, forKey: .email)
+        readAt = try c.decodeIfPresent(UInt64.self, forKey: .readAt) ?? 0
     }
 
-    public init(windows: [UsageWindow], billing: String? = nil, extraUsage: Bool? = nil, email: String? = nil) {
+    public init(windows: [UsageWindow], billing: String? = nil, extraUsage: Bool? = nil, email: String? = nil, readAt: UInt64 = 0) {
         self.windows = windows
         self.billing = billing
         self.extraUsage = extraUsage
         self.email = email
+        self.readAt = readAt
     }
 
     /// The window with `id`, when the reading has it.
@@ -147,7 +152,6 @@ public struct UsageAgent: Sendable, Equatable, Identifiable, Decodable {
     public let why: String?
     /// One entry per account this Mac is logged in to, in name order.
     public let accounts: [UsageAccount]
-
     private enum CodingKeys: String, CodingKey { case id, name, shown, readable, why, accounts }
 
     public init(id: String, name: String, shown: Bool, readable: Bool, why: String?, accounts: [UsageAccount] = []) {
@@ -226,20 +230,24 @@ public struct UsageBoard: Sendable, Equatable, Decodable {
     public var meters: [UsageMeter]
     /// The `usage.labels` entries.
     public var labels: [String]
+    /// Whether a forced read is running.
+    public var reading: Bool
 
-    public init(agents: [UsageAgent] = [], meters: [UsageMeter] = [], labels: [String] = []) {
+    public init(agents: [UsageAgent] = [], meters: [UsageMeter] = [], labels: [String] = [], reading: Bool = false) {
+        self.reading = reading
         self.agents = agents
         self.meters = meters
         self.labels = labels
     }
 
-    private enum CodingKeys: String, CodingKey { case agents, meters, labels }
+    private enum CodingKeys: String, CodingKey { case agents, meters, labels, reading }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         agents = try c.decodeIfPresent([UsageAgent].self, forKey: .agents) ?? []
         meters = try c.decodeIfPresent([UsageMeter].self, forKey: .meters) ?? []
         labels = try c.decodeIfPresent([String].self, forKey: .labels) ?? []
+        reading = try c.decodeIfPresent(Bool.self, forKey: .reading) ?? false
     }
 
     /// The agents the strip and the window show.

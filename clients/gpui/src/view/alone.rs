@@ -92,7 +92,6 @@ impl Client {
             // A WebView's page loads after the script settles; the shot waits for it, as a web pane's does.
             "plugin" if self.images.waiting() => Some("its pictures".to_owned()),
             "plugin" => self.embed_pages_loading(&leaf.id),
-            "agent" if self.agent_view_shown(&leaf.id) => (!self.plugins.get(&leaf.id).is_some_and(|h| h.settled())).then(|| "its view's script and feeds".to_owned()),
             "agent" => leaf.agent.as_ref().filter(|a| !self.transcripts.get(*a).is_some_and(|t| t.attaches > 0)).map(|_| "its conversation".to_owned()),
             "web" | "browser" => (!page_loaded(&self.native.status()["panes"][leaf.id.as_str()])).then(|| "its page".to_owned()),
             _ => None,

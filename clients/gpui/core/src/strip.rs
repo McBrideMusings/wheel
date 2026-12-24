@@ -1,41 +1,13 @@
-//! The usage strip along the window's bottom edge: per shown agent its note or one
-//! entry per account (its name over its plan, then its first two metered windows as lines of
-//! label, bar, percentage, pace and time to reset), the entries that fit the width and a `+N`
-//! for the rest, then the reading's age, refresh and the connection mark.
-use wheel_proto::{UsageAccount, UsageAgent, UsageBoard, UsageKind, UsageMeter, UsageMeterLevel, UsageWindow};
+//! The Usage window's words and figures. The strip along the window's bottom edge is
+//! [`wheel_chat::status_line::usage_strip`].
+pub use wheel_chat::status_line::{TRACK, bar_fill, countdown, pace, pace_points, parse_rfc3339};
+use wheel_proto::{UsageAccount, UsageAgent, UsageBoard, UsageKind, UsageMeter, UsageMeterLevel};
 
-/// The space between entries, and the bar's size.
-pub const SPACING: f32 = 18.0;
+/// The Usage window's bar height.
 pub const BAR_H: f32 = 7.0;
-/// The strip's bars are thinner and shorter than the Usage window's: two lines share 28 pt.
-pub const ROW_BAR_W: f32 = 36.0;
-pub const ROW_BAR_H: f32 = 4.0;
-/// The widths the percentage, the pace number and the time to reset take in a strip line, right-aligned.
-pub const ROW_PCT_W: f32 = 30.0;
-pub const ROW_PACE_W: f32 = 26.0;
-/// How many metered windows an entry draws: one per line of the 28 pt row.
-pub const ROW_LINES: usize = 2;
 
 /// The labels `usage.labels` may name, in the order Settings lists them.
 pub const LABELS: [&str; 3] = ["billing", "folder", "email"];
-
-/// One entry of the strip: an agent's note, or one of its accounts.
-#[derive(Clone, Debug, PartialEq)]
-// Items are built once per refresh and few; boxing would only add an allocation per account.
-#[allow(clippy::large_enum_variant)]
-pub enum Item {
-    Note { agent: UsageAgent, note: String },
-    Account { agent: UsageAgent, account: UsageAccount },
-}
-
-impl Item {
-    pub fn id(&self) -> String {
-        match self {
-            Item::Note { agent, .. } => format!("note-{}", agent.id),
-            Item::Account { agent, account } => format!("{}-{}", agent.id, account.id),
-        }
-    }
-}
 
 /// The agents the strip shows: those `usage.agents` lists.
 pub fn shown(board: &UsageBoard) -> Vec<&UsageAgent> {
@@ -56,45 +28,9 @@ pub fn is_stale(account: &UsageAccount) -> bool {
     account.usage.kind == UsageKind::Stale
 }
 
-/// Every entry in strip order: per shown agent its note or its accounts.
-pub fn items(board: &UsageBoard) -> Vec<Item> {
-    shown(board).into_iter().flat_map(|agent| match agent_note(agent) {
-        Some(note) => vec![Item::Note { agent: agent.clone(), note }],
-        None => agent.accounts.iter().map(|account| Item::Account { agent: agent.clone(), account: account.clone() }).collect(),
-    }).collect()
-}
-
 /// The level `usage.meters` gives `window` of `agent`; None when the window is off.
 pub fn level(board: &UsageBoard, agent: &str, window: &str) -> Option<UsageMeterLevel> {
     board.meters.iter().find(|m| m.agent == agent && m.window == window).map(|m| m.level)
-}
-
-/// Whether the strip prints `agent`'s login folders: the folder label is on and the agent has
-/// two or more logins on the board.
-pub fn prints_folder(board: &UsageBoard, agent: &UsageAgent) -> bool {
-    board.labels.iter().any(|l| l == "folder") && agent.accounts.len() >= 2
-}
-
-/// The labels printed beside `account`'s mark, in `usage.labels` order, each with its text: the
-/// billing chip, the login folder (only when the agent has two or more logins) and the email.
-pub fn labels(board: &UsageBoard, agent: &UsageAgent, account: &UsageAccount) -> Vec<(&'static str, String)> {
-    board.labels.iter().filter_map(|name| {
-        let label = LABELS.iter().copied().find(|l| l == name)?;
-        let reading = account.usage.reading.as_ref();
-        let text = match label {
-            "billing" => reading.and_then(|r| r.billing.clone()),
-            "folder" => prints_folder(board, agent).then(|| account.name.clone()),
-            _ => reading.and_then(|r| r.email.clone()),
-        };
-        text.map(|t| (label, t))
-    }).collect()
-}
-
-/// The strip's rows for `account` of `agent`: its metered windows in meter order. A metered
-/// window the reading lacks draws nothing; nothing stands in for it.
-pub fn rows(board: &UsageBoard, agent: &UsageAgent, account: &UsageAccount) -> Vec<(UsageWindow, UsageMeterLevel)> {
-    let Some(reading) = &account.usage.reading else { return vec![] };
-    board.meters.iter().filter(|m| m.agent == agent.id).filter_map(|m| reading.windows.iter().find(|w| w.id == m.window).map(|w| (w.clone(), m.level))).collect()
 }
 
 /// The `usage.meters` value after giving `window` of `agent` the level `level`: a changed entry
@@ -118,37 +54,6 @@ pub fn level_name(level: UsageMeterLevel) -> &'static str {
         UsageMeterLevel::Full => "full",
     }
 }
-
-/// The most entries, in order, that fit `room` beside the gauge, and the `+N` when some are left
-/// out. `widths` are the entries' drawn widths.
-pub fn fitting(widths: &[f32], more: f32, gauge: f32, room: f32) -> usize {
-    if room <= 0. {
-        return widths.len();
-    }
-    let mut used = gauge;
-    for (index, width) in widths.iter().enumerate() {
-        used += width + SPACING;
-        let rest = if index + 1 < widths.len() { more + SPACING } else { 0. };
-        if used + rest > room {
-            return index;
-        }
-    }
-    widths.len()
-}
-
-/// The bar's fill: neutral, orange from 80%, red from 95%, the track's colour when stale.
-pub fn bar_fill(pct: f64, stale: bool) -> u32 {
-    if stale {
-        TRACK
-    } else if pct >= 95. {
-        0xff453a
-    } else if pct >= 80. {
-        0xff9f0a
-    } else {
-        0x9fb3a9
-    }
-}
-pub const TRACK: u32 = 0x2c3d34;
 
 /// A percentage as the bars write it: whole numbers.
 pub fn percent(pct: f64) -> String {
@@ -181,49 +86,6 @@ pub fn resets(iso: Option<&str>, now: i64) -> Option<String> {
     } else {
         format!("resets {}d", secs / 86_400)
     })
-}
-
-/// The share of a window that has passed by `now`, from its reset time and length: 0 at the
-/// window's start, 1 at its reset; None without a length or a reset time.
-pub fn pace(resets_at: Option<&str>, length_secs: Option<u64>, now: i64) -> Option<f64> {
-    let at = parse_rfc3339(resets_at?)?;
-    let length = length_secs.filter(|l| *l > 0)? as f64;
-    let elapsed = length - (at - now) as f64;
-    Some((elapsed / length).clamp(0., 1.))
-}
-
-/// How far the percentage is past the share of the window that has gone by, in points: positive
-/// while the window is being used faster than time passes. None without a pace.
-pub fn pace_points(pct: f64, elapsed: Option<f64>) -> Option<i64> {
-    elapsed.map(|e| (pct - e * 100.).round() as i64)
-}
-
-/// Time to reset as two units at most, no spaces: "31m", "5h12m", "2d9h"; "now" once it has passed;
-/// None when the time is absent or unreadable.
-pub fn countdown(iso: Option<&str>, now: i64) -> Option<String> {
-    let secs = parse_rfc3339(iso?)? - now;
-    Some(if secs <= 0 {
-        "now".into()
-    } else if secs < 3600 {
-        format!("{}m", (secs / 60).max(1))
-    } else if secs < 86_400 {
-        format!("{}h{}m", secs / 3600, secs % 3600 / 60)
-    } else {
-        format!("{}d{}h", secs / 86_400, secs % 86_400 / 3600)
-    })
-}
-
-/// How old a reading is, in one unit: "0s", "14m", "3h", "2d".
-pub fn age_short(secs: u64) -> String {
-    if secs < 60 {
-        format!("{secs}s")
-    } else if secs < 3600 {
-        format!("{}m", secs / 60)
-    } else if secs < 86_400 {
-        format!("{}h", secs / 3600)
-    } else {
-        format!("{}d", secs / 86_400)
-    }
 }
 
 pub struct LocalTime {
@@ -359,52 +221,10 @@ mod time_tests {
     }
 }
 
-/// An RFC 3339 time (`2026-10-17T20:00:00Z`, `…T20:00:00.5+02:00`) as seconds since the Unix epoch.
-pub fn parse_rfc3339(text: &str) -> Option<i64> {
-    let text = text.trim();
-    let bytes = text.as_bytes();
-    if bytes.len() < 20 {
-        return None;
-    }
-    let num = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();
-    let (year, month, day) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
-    if !matches!(bytes[10], b'T' | b't' | b' ') {
-        return None;
-    }
-    let (hour, minute, second) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
-    let mut at = 19;
-    if bytes.get(at) == Some(&b'.') {
-        at += 1;
-        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
-            at += 1;
-        }
-    }
-    let offset = match bytes.get(at)? {
-        b'Z' | b'z' => 0,
-        sign @ (b'+' | b'-') => {
-            let (oh, om) = (num(at + 1, at + 3)?, num(at + 4, at + 6)?);
-            let secs = oh * 3600 + om * 60;
-            if *sign == b'+' { secs } else { -secs }
-        }
-        _ => return None,
-    };
-    Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset)
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wheel_proto::{UsageInfo, UsageReading};
+    use wheel_proto::{UsageInfo, UsageReading, UsageWindow};
 
     fn window(id: &str, pct: f64) -> UsageWindow {
         UsageWindow { id: id.into(), label: id.into(), pct, resets_at: Some("2026-10-17T20:00:00Z".into()), length_secs: Some(18_000) }
@@ -421,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn entries_labels_and_rows_follow_the_swift_board() {
+    fn notes_ages_and_meter_settings_read_as_the_window_writes_them() {
         let board = UsageBoard {
             agents: vec![
                 agent("claude", vec![account(".claude", vec![window("5h", 3.), window("weekly", 86.)], UsageKind::Fresh), account(".claude-work", vec![], UsageKind::Missing)]),
@@ -431,17 +251,9 @@ mod tests {
             ],
             meters: vec![meter("claude", "5h", UsageMeterLevel::Meter), meter("claude", "weekly", UsageMeterLevel::Full), meter("codex", "5h", UsageMeterLevel::Meter), meter("codex", "weekly", UsageMeterLevel::Meter)],
             labels: vec!["folder".into(), "billing".into()],
+            reading: false,
         };
-        let list = items(&board);
-        assert_eq!(list.iter().map(Item::id).collect::<Vec<_>>(), ["claude-.claude", "claude-.claude-work", "codex-.codex-work", "note-pi"]);
-        assert_eq!(list[3], Item::Note { agent: board.agents[2].clone(), note: "not detected".into() });
         let (claude, codex) = (&board.agents[0], &board.agents[1]);
-        assert_eq!(labels(&board, claude, &claude.accounts[0]), vec![("folder", ".claude".to_owned()), ("billing", "Max 20x".to_owned())]);
-        assert_eq!(labels(&board, codex, &codex.accounts[0]), vec![("billing", "Max 20x".to_owned())]);
-        let rows_claude = rows(&board, claude, &claude.accounts[0]);
-        assert_eq!(rows_claude.iter().map(|(w, l)| (w.id.as_str(), *l)).collect::<Vec<_>>(), [("5h", UsageMeterLevel::Meter), ("weekly", UsageMeterLevel::Full)]);
-        assert_eq!(rows(&board, codex, &codex.accounts[0]).len(), 1);
-        assert!(rows(&board, claude, &claude.accounts[1]).is_empty());
         assert_eq!(account_note(&claude.accounts[1]).as_deref(), Some("HTTP 429"));
         assert!(is_stale(&codex.accounts[0]));
         assert_eq!(age(account(".x", vec![], UsageKind::Stale).usage.age_secs.unwrap()), "6 min");
@@ -473,7 +285,6 @@ mod tests {
         assert_eq!(countdown(Some("2026-10-17T20:00:00Z"), now - 2 * 86_400).as_deref(), Some("2d4h"));
         assert_eq!(countdown(Some("2026-10-17T20:00:00Z"), now + 86_400).as_deref(), Some("now"));
         assert_eq!(countdown(None, now), None);
-        assert_eq!((age_short(59), age_short(840), age_short(10_800), age_short(172_800)), ("59s".to_owned(), "14m".to_owned(), "3h".to_owned(), "2d".to_owned()));
         assert_eq!(age(59), "59 s");
         assert_eq!(age(3_599), "59 min");
         assert_eq!(age(90_000), "1 d");
@@ -481,16 +292,5 @@ mod tests {
         assert_eq!(bar_fill(80., false), 0xff9f0a);
         assert_eq!(bar_fill(95., false), 0xff453a);
         assert_eq!(bar_fill(99., true), TRACK);
-    }
-
-    #[test]
-    fn the_entries_that_fit_stay_and_the_rest_fold_into_the_count() {
-        let widths = [200., 200., 200.];
-        assert_eq!(fitting(&widths, 30., 20., 0.), 3);
-        assert_eq!(fitting(&widths, 30., 20., 1000.), 3);
-        // The third entry needs 20 + 3 × 218 = 674; with 600 the second must also leave room for "+N".
-        assert_eq!(fitting(&widths, 30., 20., 600.), 2);
-        assert_eq!(fitting(&widths, 30., 20., 480.), 1);
-        assert_eq!(fitting(&widths, 30., 20., 200.), 0);
     }
 }
