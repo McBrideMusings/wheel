@@ -7368,6 +7368,7 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             let site = site_flag(pop, background);
             let files = files_path(files_dir, file, browse)?;
             create(conn, |req| ClientMsg::PaneOpen {
+                reuse: false,
                 req: Some(req),
                 pane,
                 files,

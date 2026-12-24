@@ -75,6 +75,11 @@ public enum ClientMsg: Sendable, Equatable {
     /// Split `pane` and show a page in a browser pane, or an artifact in a web pane, on its `dir`
     /// side; the daemon answers `created` with the new pane's id.
     case paneOpen(req: UInt64?, pane: String, dir: Dir, url: String?, artifact: String?, focus: Bool)
+    /// A clicked file link: show `path` (read from `pane`'s folder) in the Files pane right of
+    /// `pane`, reusing the one there; the daemon answers `created` with the id of the pane showing it.
+    case paneOpenFile(req: UInt64?, pane: String, path: String)
+    /// The Files panes holding unsaved edits on this connection, which wheeld never reuses or closes.
+    case panesDirty(req: UInt64?, panes: [String])
     /// Run `command` in a new terminal pane split right of `pane`; the daemon answers `created` with the new pane's id.
     case paneRun(req: UInt64?, pane: String, command: String, focus: Bool)
     /// The folders a person starts browsing for a space from (`spaces.roots`); the daemon answers `dirRoots`.
@@ -333,6 +338,10 @@ public enum ClientMsg: Sendable, Equatable {
             if let url { o["url"] = url }
             if let artifact { o["artifact"] = artifact }
             if focus { o["focus"] = true }
+        case let .paneOpenFile(req, pane, path):
+            o = ["op": "pane_open", "pane": pane, "dir": Dir.right.rawValue, "files": ["file": path], "reuse": true]; put(req)
+        case let .panesDirty(req, panes):
+            o = ["op": "panes_dirty", "panes": panes]; put(req)
         case let .paneRun(req, pane, command, focus):
             o = ["op": "pane_run", "pane": pane, "command": command]; put(req)
             if focus { o["focus"] = true }

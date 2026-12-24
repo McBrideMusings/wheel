@@ -160,6 +160,8 @@ final class PhoneModel {
     private var showWhenMade: [UInt64: ShowWhenMade] = [:]
     /// What each `pane_split` request puts in its new pane once it is made, by request id.
     private var startWhenMade: [UInt64: (String) -> Void] = [:]
+    /// A clicked link's line for a Files pane the layout does not hold yet, by pane id.
+    @ObservationIgnored private var pendingJumps: [String: FilesPaneModel.Jump] = [:]
     /// The page of each web pane in the layout, kept across swipes and layout changes.
     private(set) var webPanes: [String: WebPane] = [:]
     /// The page of each artifact card a chat shows now, by the card's page id (`CardRef.artifact`).
@@ -1385,6 +1387,7 @@ final class PhoneModel {
             }, files: { [weak self] in
                 self?.daemonHTTP().map { Files(client: $0.client, daemon: $0.url, token: $0.token) }
             }, canSetRoot: { [weak self] in self?.serverOffer.has("fs_set_root") ?? false })
+            files.jump = pendingJumps.removeValue(forKey: pane)
             filesPanes[pane] = files
             Log.info("files pane \(pane): \(want.file ?? want.root)")
             files.connected()
@@ -2382,7 +2385,7 @@ final class PhoneModel {
             if let space = spaces.first(where: { $0.allPanes.contains { $0.id == id } }) { focus(space: space.id, pane: id) }
         case let .openPage(url): beside(url: url)
         case let .openArtifact(name): beside(artifact: name)
-        case let .openFile(path, line): beside(url: ChatLinks.fileURL(path: path, line: line))
+        case let .openFile(path, line): openFileLink(path, line: line, agent: agent)
         case let .openInSystemBrowser(url):
             if let url = URL(string: url) { UIApplication.shared.open(externalPage(url) ?? url) }
         case let .runCommand(command):
@@ -2390,6 +2393,20 @@ final class PhoneModel {
         case let .copyText(text):
             UIPasteboard.general.string = text
         }
+    }
+
+    /// Show the file a chat link names in the Files pane beside the chat, at `line` when it names one.
+    private func openFileLink(_ path: String, line: Int?, agent: String) {
+        guard let place = links.locate(agent) else { return }
+        // wheeld holds no editor text: name the edited panes for this one request, so it reuses none of them.
+        let edited = serverOffer.has("panes_dirty") ? filesPanes.values.filter(\.edited).map(\.pane) : []
+        if !edited.isEmpty { client?.send(.panesDirty(req: nil, panes: edited)) }
+        menuOp(showing: .pane, then: { [unowned self] id in
+            guard let line else { return }
+            let jump = FilesPaneModel.Jump(path: path, line: line)
+            if let files = filesPanes[id] { files.jump = jump } else { pendingJumps[id] = jump }
+        }) { .paneOpenFile(req: $0, pane: place.pane, path: path) }
+        if !edited.isEmpty { client?.send(.panesDirty(req: nil, panes: [])) }
     }
 
     /// The appearance of the chat showing `agent`, from its space's resolved `chat.*` settings.

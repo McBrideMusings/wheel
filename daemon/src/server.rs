@@ -2705,6 +2705,7 @@ async fn handle(
             req,
             pane,
             files,
+            reuse,
             dir,
             url,
             home,
@@ -2713,9 +2714,12 @@ async fn handle(
             focus,
             site,
         } => {
-            let opened = state
-                .pane_open(&pane, dir, site, home.or(url), artifact, scope, files)
-                .await;
+            let opened = match files {
+                Some(wheel_proto::FilesPath::File(path)) if reuse && url.is_none() && home.is_none() && artifact.is_none() && scope.is_none() => {
+                    state.pane_open_file_link(&pane, dir, site, &path).await
+                }
+                files => state.pane_open(&pane, dir, site, home.or(url), artifact, scope, files).await,
+            };
             if let (true, Ok(new)) = (focus, &opened) {
                 state.show_pane(new);
             }

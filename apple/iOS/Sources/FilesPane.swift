@@ -50,6 +50,26 @@ final class FilesPaneModel {
         case failed(String)
     }
 
+    /// A clicked link's line, held until the editor shows the file its path names.
+    struct Jump: Equatable {
+        var path: String
+        var line: Int
+    }
+    var jump: Jump? { didSet { showJumpSource() } }
+
+    /// A line is a line of the source, so a Markdown file with one to show is not drawn.
+    private func showJumpSource() {
+        if jumpLine != nil, isMarkdown { markdownSource = true }
+    }
+
+    /// `jump`'s line, when the open file is the one it names. The link's path may still start at `~`
+    /// or go through a symlinked folder such as `/tmp`.
+    var jumpLine: Int? {
+        guard let jump, let open else { return nil }
+        let full = root.hasSuffix("/") ? root + open : root + "/" + open
+        return full.hasSuffix(jump.path.hasPrefix("~") ? String(jump.path.dropFirst()) : jump.path) ? jump.line : nil
+    }
+
     /// The most of a file the editor holds; a bigger file opens read-only at its first this many bytes.
     static let cap = 10 << 20
 
@@ -314,6 +334,7 @@ final class FilesPaneModel {
             savedText = string
             textVersion += 1
             shown = .text(readOnly: total > Int64(body.count))
+            showJumpSource()
             Log.info("files pane \(pane): opened \(path) as text, \(body.count) bytes, etag \(etag ?? "none")\(total > Int64(body.count) ? ", read-only" : "")")
         } else {
             Task { await preview(path: path) }
@@ -723,6 +744,22 @@ private struct FileViewer: View {
     }
 }
 
+/// A text view that goes to `line` once it has a size to scroll in.
+private final class JumpingTextView: TextView {
+    var line: Int?
+    var jumped: () -> Void = {}
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let line, bounds.height > 0 else { return }
+        self.line = nil
+        goToLine(line - 1, select: .line)
+        // goToLine takes the keyboard; a link click must not raise it.
+        resignFirstResponder()
+        jumped()
+    }
+}
+
 /// Runestone's text view, holding the model's text and colouring it with the code theme.
 private struct CodeEditor: UIViewRepresentable {
     let files: FilesPaneModel
@@ -731,8 +768,8 @@ private struct CodeEditor: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(files: files) }
 
-    func makeUIView(context: Context) -> TextView {
-        let view = TextView()
+    func makeUIView(context: Context) -> JumpingTextView {
+        let view = JumpingTextView()
         view.editorDelegate = context.coordinator
         view.backgroundColor = OceanTheme.background
         view.showLineNumbers = true
@@ -748,13 +785,25 @@ private struct CodeEditor: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: TextView, context: Context) {
+    func updateUIView(_ view: JumpingTextView, context: Context) {
         view.isEditable = !readOnly
         let key = "\(files.open ?? "")#\(files.textVersion)"
-        guard context.coordinator.shown != key else { return }
-        context.coordinator.shown = key
-        let theme = OceanTheme()
-        view.setState(language.map { TextViewState(text: files.text, theme: theme, language: $0) } ?? TextViewState(text: files.text, theme: theme))
+        if context.coordinator.shown != key {
+            context.coordinator.shown = key
+            let theme = OceanTheme()
+            view.setState(language.map { TextViewState(text: files.text, theme: theme, language: $0) } ?? TextViewState(text: files.text, theme: theme))
+        }
+        if let line = files.jumpLine {
+            view.line = line
+            view.jumped = {
+                // Outside the layout pass that called this: the model must not change inside it.
+                Task { @MainActor in
+                    files.jump = nil
+                    Log.info("files pane \(files.pane): line \(line)")
+                }
+            }
+            view.setNeedsLayout()
+        }
     }
 
     @MainActor final class Coordinator: NSObject, @preconcurrency TextViewDelegate {

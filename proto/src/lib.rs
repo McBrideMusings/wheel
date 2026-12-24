@@ -47,7 +47,7 @@ pub const DEFAULT_INSTANCE: &str = "wheel";
 /// The protocol this build speaks, which `status` reports as `protocol` (1 when absent): a label
 /// for logs and reports. No client decides anything from it; what a client may send is the
 /// server's `ops`, and whether it can connect is `compat` (ADR-0050).
-pub const PROTOCOL_VERSION: u32 = 58;
+pub const PROTOCOL_VERSION: u32 = 59;
 
 /// The largest file `PUT /uploads/<pane>/<name>` takes (protocol 3): 100 MB.
 pub const UPLOAD_MAX_BYTES: u64 = 100 << 20;
@@ -1401,6 +1401,11 @@ pub enum ClientMsg {
         /// `pane`'s directory). Given alone, with no `url` and no `artifact`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         files: Option<FilesPath>,
+        /// A clicked file link, with `files` naming a file: show it in the one-file Files pane
+        /// already right of `pane` when that holds no unsaved edits, and reply its id; open what a
+        /// Files pane cannot show (a folder, a missing file) in a browser pane. `PROTOCOL_VERSION` 59.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reuse: bool,
         /// The side of `pane` the new pane goes on. With none and no `site`, `panes.placement`
         /// chooses it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
