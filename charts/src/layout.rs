@@ -525,7 +525,13 @@ fn short(v: f64) -> String {
 
 /// The estimated width of `s` at `size` points; wide (East Asian) characters count double.
 fn width_of(s: &str, size: f64) -> f64 {
-    s.chars().map(|c| if c >= '\u{2E80}' { 1.1 } else { 0.58 }).sum::<f64>() * size
+    let em = |c: char| match c {
+        c if c >= '\u{2E80}' => 1.1,
+        'M' | 'W' | 'm' | 'w' | '@' | '%' => 0.9,
+        'A'..='Z' => 0.7,
+        _ => 0.58,
+    };
+    s.chars().map(em).sum::<f64>() * size
 }
 
 fn truncate(s: &str, size: f64, room: f64) -> String {
