@@ -10395,7 +10395,11 @@ async fn older_server(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     ensure!(server_toast.text == "The server was updated." && server_toast_actions == ["Restart Server"], "the server notice reads {server_toast:?}");
     let older_view = json!({"server_offer": older_state["server_offer"], "connection": older_state["connection"], "spaces": older_state["spaces"]});
     ensure!(older_view == json!({"server_offer": null, "connection": "incompatible", "spaces": []}), "the older window's state reads {older_view}");
+    // The other machines stay reachable: the sidebar draws beside the notice.
+    older_window.update(cx, |c, _, _| c.set_sidebar(true))?;
     draw(older_window, Some(output.join("client-server-updated.png")), cx)?;
+    let older_hosts = older_window.update(cx, |c, _, _| c.state_json()["sidebar"]["hosts"].clone())?;
+    ensure!(older_hosts.as_array().is_some_and(|h| !h.is_empty()), "no machine in the sidebar beside an older wheeld: {older_hosts}");
     let (stop_file, start_file) = (output.join("server.stop"), output.join("server.start"));
     older_window.update(cx, |c, _, cx| c.run_toast_action(&server_toast.actions[0].act, cx))?;
     let mut restart_log = None;
