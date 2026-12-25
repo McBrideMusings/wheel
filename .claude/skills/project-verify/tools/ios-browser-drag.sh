@@ -115,3 +115,4 @@ if step pinned; then
   ack pinned
 fi
 ios_ui_finish browser-drag
+finish

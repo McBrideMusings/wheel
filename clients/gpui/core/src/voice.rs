@@ -94,6 +94,27 @@ pub fn sentences(text: &str, finished: bool) -> (Vec<String>, String) {
     (found, rest.to_owned())
 }
 
+/// Whether wheeld's voice agent can speak for the voiced agent yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Line {
+    #[default]
+    Starting,
+    Ready,
+    /// wheeld refused to start it: the microphone works, nothing is spoken.
+    Failed,
+}
+
+/// What became of the person's last turn, until something answers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Delivery {
+    #[default]
+    None,
+    /// Written to wheeld, which has not answered.
+    Sending,
+    Sent,
+    Failed,
+}
+
 /// What the app's audio side does for a change of state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
@@ -124,9 +145,17 @@ pub struct Voice {
     pub said: Option<Said>,
     /// What is being spoken, for the caption.
     pub caption: Option<String>,
+    /// The person's words, as far as the turn they are speaking has been heard.
+    pub heard: String,
     pub problem: Option<String>,
     /// How far the models' download has got, `0..=1`.
     pub progress: f64,
+    pub line: Line,
+    pub delivery: Delivery,
+    /// The voiced agent is running a turn and waits on nothing from the person.
+    working: bool,
+    /// Something was said aloud since the person's last turn went, so they know it was heard.
+    confirmed: bool,
     /// A reply that came while the person was mid-turn, spoken once that turn is sent.
     waiting: Option<String>,
     /// What the voice agent says (`voice_said`, ADR-0059), spoken a sentence at a time.
@@ -241,13 +270,60 @@ impl Voice {
     /// The window sent the turn: the orb thinks until the reply is spoken, and a reply that came
     /// while the person spoke is spoken now.
     pub fn sent(&mut self) -> Vec<Effect> {
-        if matches!(self.phase, Phase::Listening | Phase::Transcribing) {
+        self.confirmed = false;
+        self.delivery = Delivery::Sending;
+        if self.phase == Phase::Listening {
             self.phase = Phase::Thinking;
         }
         match self.waiting.take() {
             Some(reply) => self.speak(&reply),
             None => self.speak_next(),
         }
+    }
+
+    /// wheeld answered the request for the voice agent.
+    pub fn set_line(&mut self, line: Line) {
+        self.line = line;
+        self.stop_waiting_if_silent();
+    }
+
+    /// The link to wheeld dropped, taking the lease and the voice agent with it. Whether an
+    /// unanswered turn arrived is unknown, so nothing is claimed about it.
+    pub fn lost(&mut self) {
+        self.line = Line::Failed;
+        if self.delivery == Delivery::Sending {
+            self.delivery = Delivery::None;
+            if self.phase == Phase::Thinking {
+                self.phase = Phase::Listening;
+            }
+        }
+    }
+
+    /// With no voice agent nothing will be spoken, so a delivered turn has nothing to wait for.
+    fn stop_waiting_if_silent(&mut self) {
+        if self.line == Line::Failed && self.delivery == Delivery::Sent && self.phase == Phase::Thinking {
+            self.phase = Phase::Listening;
+        }
+    }
+
+    /// Something newer than a delivered or refused turn is on the bar. A turn wheeld has not
+    /// answered yet is kept, so its refusal is still told.
+    fn answered(&mut self) {
+        if self.delivery != Delivery::Sending {
+            self.delivery = Delivery::None;
+        }
+    }
+
+    /// wheeld answered the turn sent last: it took it, or it did not.
+    pub fn accepted(&mut self, ok: bool) {
+        if self.delivery != Delivery::Sending {
+            return;
+        }
+        self.delivery = if ok { Delivery::Sent } else { Delivery::Failed };
+        if !ok && self.phase == Phase::Thinking {
+            self.phase = Phase::Listening;
+        }
+        self.stop_waiting_if_silent();
     }
 
     /// `voice_said`: a chunk of what the voice agent says for the voiced agent's turn `turn`. Each
@@ -285,6 +361,7 @@ impl Voice {
                 continue;
             }
             self.stream.speaking = true;
+            self.answered();
             self.caption = Some(text.clone());
             self.phase = Phase::Speaking;
             self.speech += 1;
@@ -312,6 +389,7 @@ impl Voice {
             return vec![];
         }
         self.stream.speaking = false;
+        self.answered();
         self.caption = Some(text.clone());
         self.phase = Phase::Speaking;
         self.speech += 1;
@@ -326,6 +404,7 @@ impl Voice {
         self.phase = Phase::Listening;
         self.level = 0.;
         self.stream.speaking = false;
+        self.confirmed = true;
         self.speak_next()
     }
 
@@ -337,10 +416,22 @@ impl Voice {
             return vec![];
         }
         self.stream.cut();
+        self.confirmed = true;
         self.speech += 1;
         self.phase = Phase::Listening;
         self.level = 0.;
         vec![Effect::Silence]
+    }
+
+    /// Whether the voiced agent is working, as its window sees it.
+    pub fn set_working(&mut self, on: bool) {
+        self.working = on;
+    }
+
+    /// Whether the working sound plays: the agent works, the person has heard an answer to their
+    /// turn, and neither side is talking.
+    pub fn cue(&self) -> bool {
+        self.working && self.confirmed && matches!(self.phase, Phase::Listening | Phase::Thinking)
     }
 
     /// The VAD heard speech start in `session`.
@@ -348,15 +439,27 @@ impl Voice {
         if session != self.session || self.muted {
             return vec![];
         }
-        // Speech that starts between two sentences of a turn still talks over it.
-        if self.stream.live() {
+        // Speech that starts between two sentences of a turn still talks over it; speech that
+        // resumes after a pause in the same message cuts nothing more.
+        if self.phase != Phase::Hearing && self.stream.live() {
             self.stream.cut();
         }
         let effects = self.interrupt();
         if matches!(self.phase, Phase::Listening | Phase::Thinking) {
+            self.heard.clear();
+            self.answered();
             self.phase = Phase::Hearing;
         }
         effects
+    }
+
+    /// The words of the turn being spoken in `session`; true when what shows changed.
+    pub fn partial(&mut self, session: u64, text: String) -> bool {
+        let shows = session == self.session && self.phase == Phase::Hearing && !self.muted && self.heard != text;
+        if shows {
+            self.heard = text;
+        }
+        shows
     }
 
     /// The VAD heard the turn end in `session`; the model is transcribing it.
@@ -422,6 +525,10 @@ impl Voice {
 
     fn reset(&mut self) {
         self.waiting = None;
+        self.working = false;
+        self.confirmed = false;
+        self.line = Line::default();
+        self.delivery = Delivery::default();
         self.stream = Stream::default();
         self.muted = false;
         self.level = 0.;
@@ -446,8 +553,13 @@ pub struct Session {
     pub claim_req: Option<u64>,
     /// This connection's id as the `voice` lease names its holder, once claimed.
     pub holder: Option<String>,
+    /// What the app's voice was last told of the agent working.
+    pub working: bool,
     /// The last spoken turn already sent, so the same turn is never sent twice.
     pub sent: u64,
+    /// The `agent_voice` and the last spoken turn's `agent_send`, until wheeld answers each.
+    pub line_req: Option<u64>,
+    pub send_req: Option<u64>,
     /// wheeld streams the voice agent's words (`voice_said`); without it the last reply is spoken
     /// when the agent's turn ends.
     pub streamed: bool,
@@ -510,20 +622,38 @@ pub fn slot(voiced: Option<&str>, agent: &str) -> Slot {
 }
 
 /// How the pill shows the voice state: the word and its colour (spike voice-r6-mac, variant
-/// Line). Mute wins over the phase.
+/// Line). Mute wins over the phase. The word says which of the steps is under way: microphone
+/// ready, voice agent ready, transcribing, sending, sent.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub color: u32,
     pub word: &'static str,
 }
 
-pub fn look(phase: Phase, muted: bool) -> Look {
-    if muted {
+pub fn look(v: &Voice) -> Look {
+    if v.muted {
         return Look { color: crate::racks::STOPPED, word: "Muted" };
     }
-    match phase {
-        Phase::Listening | Phase::Hearing => Look { color: crate::racks::ACCENT, word: "Listening" },
-        Phase::Transcribing | Phase::Thinking => Look { color: crate::racks::TEXT_SECONDARY, word: "Thinking" },
+    match v.phase {
+        Phase::Listening if v.delivery == Delivery::Failed => Look { color: crate::racks::STOPPED, word: "Not sent" },
+        Phase::Listening if v.delivery == Delivery::Sent && v.line == Line::Failed => Look { color: crate::racks::ACCENT, word: "Sent · no spoken replies" },
+        Phase::Listening | Phase::Hearing => Look {
+            color: crate::racks::ACCENT,
+            word: match v.line {
+                Line::Starting => "Listening · voice starting",
+                Line::Ready => "Listening",
+                Line::Failed => "Listening · no spoken replies",
+            },
+        },
+        Phase::Transcribing => Look { color: crate::racks::TEXT_SECONDARY, word: "Transcribing…" },
+        Phase::Thinking => Look {
+            color: crate::racks::TEXT_SECONDARY,
+            word: match v.delivery {
+                Delivery::Sending => "Sending…",
+                Delivery::Sent => "Sent",
+                Delivery::None | Delivery::Failed => "Thinking",
+            },
+        },
         Phase::Speaking => Look { color: crate::racks::DONE, word: "Speaking · click to interrupt" },
         Phase::Asking | Phase::Downloading => Look { color: crate::racks::TEXT_SECONDARY, word: "Needs the speech models" },
         Phase::Starting => Look { color: crate::racks::TEXT_SECONDARY, word: "Starting…" },
@@ -592,6 +722,22 @@ mod tests {
         // Spoken once the turn is sent, the newest reply that waited.
         assert_eq!(v.sent(), vec![Effect::Speak { text: "Still waiting.".into(), speech: 1 }]);
         assert!(!v.reply_waiting());
+    }
+
+    #[test]
+    fn the_words_heard_so_far_show_only_while_the_person_speaks() {
+        let mut v = listening();
+        assert!(!v.partial(1, "noise".into()), "nobody is speaking");
+        v.heard_start(1);
+        assert!(v.partial(1, "what is".into()));
+        // A pause inside the turn keeps what was heard.
+        v.heard_start(1);
+        assert_eq!(v.heard, "what is");
+        v.turn_ended(1);
+        v.transcribed(1, Ok("what is two".into()));
+        assert!(!v.partial(1, "late".into()));
+        v.heard_start(1);
+        assert_eq!(v.heard, "", "a new turn starts empty");
     }
 
     #[test]
@@ -780,10 +926,10 @@ mod tests {
 
     #[test]
     fn the_pill_names_the_phase_and_mute_wins() {
-        assert_eq!(look(Phase::Hearing, false).word, "Listening");
-        assert_eq!(look(Phase::Transcribing, false), look(Phase::Thinking, false));
-        assert_eq!(look(Phase::Speaking, false).word, "Speaking · click to interrupt");
-        assert_eq!(look(Phase::Speaking, true).word, "Muted");
+        let word = |phase, muted| look(&Voice { phase, muted, line: Line::Ready, ..Default::default() }).word;
+        assert_eq!(word(Phase::Hearing, false), "Listening");
+        assert_eq!(word(Phase::Speaking, false), "Speaking · click to interrupt");
+        assert_eq!(word(Phase::Speaking, true), "Muted");
     }
 
     #[test]
@@ -791,6 +937,106 @@ mod tests {
         assert_eq!(slot(None, "a1"), Slot::Composer);
         assert_eq!(slot(Some("a1"), "a1"), Slot::Pill);
         assert_eq!(slot(Some("a1"), "a2"), Slot::Hidden);
+    }
+
+    #[test]
+    fn the_working_sound_plays_between_the_answer_and_the_reply() {
+        let mut v = listening();
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("run the tests".into()));
+        v.sent();
+        v.set_working(true);
+        assert!(!v.cue(), "nothing has been said back yet");
+        v.voice_said(1, "Running them. ", true);
+        assert!(!v.cue(), "not over speech");
+        v.spoke(1);
+        assert!(v.cue());
+        v.heard_start(1);
+        assert!(!v.cue(), "not while the person speaks");
+        v.turn_ended(1);
+        v.transcribed(1, Ok(String::new()));
+        assert!(v.cue());
+        v.set_working(false);
+        assert!(!v.cue());
+    }
+
+    #[test]
+    fn words_that_arrive_during_a_pause_in_a_message_are_still_spoken() {
+        let mut v = listening();
+        v.heard_start(1);
+        v.voice_said(1, "Running them. ", true);
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("run the tests and then lint".into()));
+        assert_eq!(v.sent(), vec![Effect::Speak { text: "Running them.".into(), speech: 1 }]);
+    }
+
+    #[test]
+    fn each_step_of_a_turn_has_its_own_word() {
+        let mut v = listening();
+        let mut words = vec![look(&v).word];
+        v.set_line(Line::Ready);
+        words.push(look(&v).word);
+        v.heard_start(1);
+        v.turn_ended(1);
+        words.push(look(&v).word);
+        v.transcribed(1, Ok("run the tests".into()));
+        v.sent();
+        words.push(look(&v).word);
+        v.accepted(true);
+        words.push(look(&v).word);
+        assert_eq!(words, ["Listening · voice starting", "Listening", "Transcribing…", "Sending…", "Sent"]);
+        v.sent();
+        v.accepted(false);
+        assert_eq!(look(&v).word, "Not sent");
+        v.heard_start(1);
+        assert_eq!(look(&v).word, "Listening");
+    }
+
+    #[test]
+    fn a_refusal_that_arrives_while_a_reply_plays_is_still_told() {
+        let mut v = listening();
+        v.heard_start(1);
+        v.speak("The earlier answer.");
+        v.turn_ended(1);
+        v.transcribed(1, Ok("and lint".into()));
+        assert_eq!(v.sent().len(), 1, "the waiting reply plays");
+        v.accepted(false);
+        v.spoke(1);
+        assert_eq!(look(&v).word, "Not sent");
+    }
+
+    #[test]
+    fn with_no_voice_agent_or_no_link_the_bar_does_not_wait_for_speech() {
+        let mut v = listening();
+        v.set_line(Line::Failed);
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("run the tests".into()));
+        v.sent();
+        v.accepted(true);
+        assert_eq!((v.phase, look(&v).word), (Phase::Listening, "Sent · no spoken replies"));
+
+        let mut v = listening();
+        v.set_line(Line::Ready);
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("run the tests".into()));
+        v.sent();
+        v.lost();
+        assert_eq!((v.phase, look(&v).word), (Phase::Listening, "Listening · no spoken replies"));
+    }
+
+    #[test]
+    fn sending_kept_words_again_does_not_drop_the_turn_being_transcribed() {
+        let mut v = listening();
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.sent();
+        assert_eq!(v.phase, Phase::Transcribing);
+        v.transcribed(1, Ok("the second sentence".into()));
+        assert_eq!(v.said.as_ref().map(|s| s.text.as_str()), Some("the second sentence"));
     }
 
     #[test]

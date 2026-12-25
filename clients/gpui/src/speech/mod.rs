@@ -36,8 +36,16 @@ pub enum Cmd {
     VoiceDownload,
     VoiceMute(bool),
     VoiceInterrupt,
+    /// Whether the voiced agent is working.
+    VoiceWorking(bool),
     /// The window sent the turn the person said.
     VoiceSent,
+    /// Whether wheeld took that turn.
+    VoiceAccepted(bool),
+    /// Whether wheeld's voice agent is up.
+    VoiceLine(crate::voice::Line),
+    /// The link to the voiced agent's wheeld dropped.
+    VoiceLost,
     /// The agent's finished reply, as Markdown.
     VoiceSpeak(String),
     /// A chunk of what the voice agent says for the voiced agent's turn (`voice_said`).
@@ -72,6 +80,8 @@ pub enum Event {
     InputLevel(f32),
     OutputLevel(f32),
     HeardStart { session: u64 },
+    /// The words of the turn still being spoken.
+    Partial { session: u64, text: String },
     TurnEnded { session: u64 },
     Said { session: u64, result: Result<String, String>, ms: u128, seconds: f32 },
     /// A buffer of speech `speech` the synthesizer wrote, to play on the main thread.
@@ -153,10 +163,14 @@ impl Speech {
 
     /// Take one message; true when what windows show changed.
     fn handle(&mut self, msg: Msg) -> bool {
-        match msg {
+        let changed = match msg {
             Msg::Cmd(cmd) => self.command(cmd),
             Msg::Event(event) => self.event(event),
+        };
+        if let Some(audio) = self.voice_audio.as_mut() {
+            audio.set_working_sound(self.voice.cue());
         }
+        changed
     }
 
     fn command(&mut self, cmd: Cmd) -> bool {
@@ -208,10 +222,14 @@ impl Speech {
                 }
                 self.run_voice(effects);
             }
+            Cmd::VoiceWorking(on) => self.voice.set_working(on),
             Cmd::VoiceSent => {
                 let effects = self.voice.sent();
                 self.run_voice(effects);
             }
+            Cmd::VoiceAccepted(ok) => self.voice.accepted(ok),
+            Cmd::VoiceLine(line) => self.voice.set_line(line),
+            Cmd::VoiceLost => self.voice.lost(),
             Cmd::VoiceSpeak(reply) => {
                 let effects = self.voice.speak(&reply);
                 self.run_voice(effects);
@@ -325,6 +343,7 @@ impl Speech {
                 let effects = self.voice.heard_start(session);
                 self.run_voice(effects);
             }
+            Event::Partial { session, text } => return self.voice.partial(session, text),
             Event::TurnEnded { session } => self.voice.turn_ended(session),
             Event::Said { session, result, ms, seconds } => {
                 match &result {
@@ -568,11 +587,15 @@ mod tests {
         worker.voice_begin(7, root.clone(), speech_models::PARAKEET);
         assert!(matches!(next(&mut rx, 60), Some(Event::VoiceReady { session: 7, result: Ok(_) })));
         let audio = audio::VoiceAudio::start(Some(clip), true, 7, tx.clone(), worker.jobs()).unwrap();
-        let (mut started, mut ended, mut said) = (false, false, None);
+        let (mut started, mut ended, mut said, mut looks) = (false, false, None, 0);
         let end = Instant::now() + Duration::from_secs(60);
         while said.is_none() && Instant::now() < end {
             match next(&mut rx, 1) {
                 Some(Event::HeardStart { session: 7 }) => started = true,
+                Some(Event::Partial { session: 7, text }) => {
+                    eprintln!("so far {text:?}");
+                    looks += 1;
+                }
                 Some(Event::TurnEnded { session: 7 }) => ended = true,
                 Some(Event::Said { session: 7, result, ms, seconds }) => {
                     eprintln!("voice heard {result:?} from {seconds:.1} s in {ms} ms");
@@ -582,6 +605,7 @@ mod tests {
             }
         }
         assert!(started && ended && said.is_some_and(|s| !s.is_empty()), "the VAD heard no turn");
+        assert!(looks > 0, "no words showed before the turn ended");
         audio.stop();
     }
 }

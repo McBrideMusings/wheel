@@ -87,3 +87,4 @@ if step no-tray; then
   ack no-tray
 fi
 ios_ui_finish carousel
+finish

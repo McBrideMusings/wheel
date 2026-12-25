@@ -402,6 +402,10 @@ pub struct Client {
     bookmarks_asked: HashMap<String, (String, std::time::Instant)>,
     /// wheeld's last refusal of a request about an agent's messages, shown under its composer.
     composer_errors: HashMap<String, String>,
+    /// Spoken turns wheeld has not answered yet: request, then agent and words.
+    spoken_reqs: HashMap<u64, (String, String)>,
+    /// Spoken words wheeld did not take, by agent, kept on the voice bar to send again.
+    unsent: HashMap<String, String>,
     /// Each agent's composer text input, made when its composer is first drawn. `drafts` stays
     /// the model every other piece reads; an edit in the input copies into it.
     inputs: HashMap<String, gpui::Entity<InputState>>,
@@ -787,7 +791,7 @@ impl Client {
         Self {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), ring: Default::default(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), card_frames: vec![], toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
-            native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
+            native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), spoken_reqs: HashMap::new(), unsent: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], footer_drawn: HashMap::new(), strip_drawn: None, plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
@@ -817,6 +821,12 @@ impl Client {
 
     /// Take one thing the connection reported. Returns true when it was a layout.
     pub fn on_event(&mut self, event: Event) -> bool {
+        let layout = self.take_event(event);
+        self.sync_voice_working();
+        layout
+    }
+
+    fn take_event(&mut self, event: Event) -> bool {
         if let Event::Message(message) = &event && self.on_settings_poll(message.as_ref()) {
             return false;
         }
@@ -1170,6 +1180,7 @@ impl Client {
             Event::Down(reason) => {
                 self.plugin_link_down(&reason);
                 self.embeds_link_down();
+                self.voice_link_down();
                 self.link = Link::Down(reason);
                 // A host that could not be reached takes the menu item waiting on it with it.
                 self.win.after_switch = None;
@@ -1393,7 +1404,8 @@ impl Client {
         }
         let remembered = self.space_id.as_ref().and_then(|s| self.space_focus.get(s)).filter(|p| drawn.contains(p));
         match remembered.or(drawn.first()).cloned() {
-            Some(pane) => self.jump_to(&pane),
+            // Switching spaces is the person's own move: no ring.
+            Some(pane) => self.focus_pane(&pane),
             None => {
                 self.focus.current = None;
                 self.native.focus("");
@@ -2085,7 +2097,6 @@ impl Client {
         self.columns.retain(|a, _| transcripts.contains_key(a));
         self.row_texts.get_mut().retain(|a, _| transcripts.contains_key(a));
         let agents: Vec<String> = self.transcripts.keys().cloned().collect();
-        let hearing = self.voice_hearing();
         for agent in agents {
             let queue = self.queue_view(&agent);
             // The earlier conversations' items come first; every row index below is the live
@@ -2101,8 +2112,7 @@ impl Client {
             let changed = t.take_changed();
             let replaced = t.take_replaced();
             // Under earlier conversations an empty transcript draws its prompt as one more item.
-            // While voice hears the person, their speech is a live bubble after everything else.
-            let count = t.rows.len() + usize::from(t.busy()) + usize::from(e > 0 && t.rows.is_empty() && !t.busy()) + usize::from(hearing.as_deref() == Some(agent.as_str()));
+            let count = t.rows.len() + usize::from(t.busy()) + usize::from(e > 0 && t.rows.is_empty() && !t.busy());
             let column = self.columns.entry(agent.clone()).or_insert_with(|| {
                 let state = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
                 state.set_follow_mode(FollowMode::Tail);
@@ -3383,7 +3393,6 @@ impl Client {
                 }
             }))
             .child(div().h(px(TITLE)).w(px(r.w)).pl(px(panes::HEADER_LEAD - panes::HANDLE_PAD)).pr(px(6.)).gap(px(7.)).text_size(rems(12.5 / 16.)).font_weight(FontWeight::MEDIUM).text_color(rgb(crate::racks::TEXT_PRIMARY)).flex().items_center().justify_between().overflow_hidden()
-                .when(focused, |d| d.rounded_t(px(crate::racks::desktop::PANE_RADIUS - 1.)).bg(rgba((crate::racks::ACCENT << 8) | 0x33)))
                 .on_mouse_down(MouseButton::Left, cx.listener({
                     let id = p.leaf.id.clone();
                     move |this, e: &MouseDownEvent, _, cx| {
@@ -3477,7 +3486,6 @@ impl Client {
             .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || p.leaf.kind == "files" { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
             .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
             .children(self.view_float(&p.leaf, r.w, cx))
-            .children(focused.then(|| div().absolute().left_0().top_0().w(px(r.w - 2.)).h(px(r.h - 2.)).rounded(px(crate::racks::desktop::PANE_RADIUS - 1.)).border(px(focus_ring::RESTING - 1.)).border_color(rgb(crate::racks::ACCENT))))
     }
     /// The strip along the top of a card of two or more panes, which moves the card.
     fn card_strip(&self, card: &Card, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -4102,9 +4110,6 @@ impl Client {
     fn row_of(&self, agent: &str, past: Option<&str>, t: &Transcript, ix: usize, cx: &mut Context<Self>) -> gpui::Div {
         let live = past.is_none();
         let Some(row) = t.rows.get(ix) else {
-            if live && ix == t.rows.len() + usize::from(t.busy()) && self.voice_hearing().as_deref() == Some(agent) {
-                return self.voice_bubble(agent);
-            }
             if !(live && t.busy()) {
                 return div();
             }

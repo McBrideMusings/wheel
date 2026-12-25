@@ -13,7 +13,7 @@ use objc2::rc::Retained;
 use objc2::runtime::Bool;
 use objc2_avf_audio::{
     AVAudioApplication, AVAudioApplicationRecordPermission, AVAudioBuffer, AVAudioCommonFormat, AVAudioConverter, AVAudioConverterInputStatus,
-    AVAudioConverterOutputStatus, AVAudioEngine, AVAudioFormat, AVAudioMixing as _, AVAudioPCMBuffer, AVAudioPlayerNode, AVAudioTime, AVSpeechBoundary,
+    AVAudioConverterOutputStatus, AVAudioEngine, AVAudioFormat, AVAudioMixing as _, AVAudioPCMBuffer, AVAudioPlayerNode, AVAudioPlayerNodeBufferOptions, AVAudioTime, AVSpeechBoundary,
     AVSpeechSynthesizer, AVSpeechUtterance,
 };
 use objc2_foundation::{NSArray, NSNumber, NSString};
@@ -204,6 +204,9 @@ impl Mic {
 pub struct VoiceAudio {
     engine: Retained<AVAudioEngine>,
     player: Retained<AVAudioPlayerNode>,
+    /// The working sound's own player, on the same engine so the microphone does not hear it.
+    ticks: Retained<AVAudioPlayerNode>,
+    ticking: bool,
     synthesizer: Retained<AVSpeechSynthesizer>,
     speech_format: Retained<AVAudioFormat>,
     uses_mic: bool,
@@ -229,8 +232,12 @@ impl VoiceAudio {
             let player = AVAudioPlayerNode::new();
             engine.attachNode(&player);
             engine.connect_to_format(&player, &engine.mainMixerNode(), Some(&speech_format));
+            let ticks = AVAudioPlayerNode::new();
+            engine.attachNode(&ticks);
+            engine.connect_to_format(&ticks, &engine.mainMixerNode(), Some(&speech_format));
             if silent {
                 player.setVolume(0.);
+                ticks.setVolume(0.);
             }
             let level = events.clone();
             let out_tap = RcBlock::new(move |buffer: NonNull<AVAudioPCMBuffer>, _: NonNull<AVAudioTime>| {
@@ -292,6 +299,8 @@ impl VoiceAudio {
             Ok(VoiceAudio {
                 engine,
                 player,
+                ticks,
+                ticking: false,
                 synthesizer: AVSpeechSynthesizer::new(),
                 speech_format,
                 uses_mic: file.is_none(),
@@ -308,6 +317,27 @@ impl VoiceAudio {
 
     pub fn set_muted(&self, on: bool) {
         self.muted.store(on, Ordering::Relaxed);
+    }
+
+    /// Loop two quiet ticks while `on`.
+    pub fn set_working_sound(&mut self, on: bool) {
+        if on == self.ticking {
+            return;
+        }
+        self.ticking = on;
+        let samples = ticks();
+        // SAFETY: on the main thread; a mono float buffer filled within its capacity.
+        unsafe {
+            if !on {
+                self.ticks.stop();
+                return;
+            }
+            let Some(buffer) = AVAudioPCMBuffer::initWithPCMFormat_frameCapacity(AVAudioPCMBuffer::alloc(), &self.speech_format, samples.len() as u32) else { return };
+            buffer.setFrameLength(samples.len() as u32);
+            std::ptr::copy_nonoverlapping(samples.as_ptr(), (*buffer.floatChannelData()).as_ptr(), samples.len());
+            self.ticks.scheduleBuffer_atTime_options_completionHandler(&buffer, None, AVAudioPlayerNodeBufferOptions::Loops, std::ptr::null_mut());
+            self.ticks.play();
+        }
     }
 
     /// Say `text` as speech `speech`: the synthesizer writes buffers that come back through the
@@ -407,6 +437,7 @@ impl VoiceAudio {
             stop.store(true, Ordering::Relaxed);
         }
         self.silence();
+        self.set_working_sound(false);
         // SAFETY: on the main thread, where the engine was made.
         unsafe {
             self.player.removeTapOnBus(0);
@@ -416,6 +447,22 @@ impl VoiceAudio {
             self.engine.stop();
         }
     }
+}
+
+/// One period of the working sound at 22,050 Hz: 1.5 s with a low soft tick and a fainter one,
+/// after a lead of silence so it never cuts in on the end of a sentence.
+fn ticks() -> Vec<f32> {
+    const RATE: f32 = 22_050.;
+    let mut out = vec![0f32; (1.5 * RATE) as usize];
+    for (at, gain) in [(0.6, 0.09), (0.82, 0.06)] {
+        let start = (at * RATE) as usize;
+        for (i, sample) in out[start..start + (0.1 * RATE) as usize].iter_mut().enumerate() {
+            let t = i as f32 / RATE;
+            let envelope = (t / 0.008).min(1.) * (-t / 0.03).exp() * ((0.1 - t) / 0.02).min(1.);
+            *sample = gain * envelope * (std::f32::consts::TAU * 330. * t).sin();
+        }
+    }
+    out
 }
 
 /// Feed a stand-in file to the worker a quarter second at a time, as if spoken, then silence
@@ -465,6 +512,15 @@ mod tests {
     use super::*;
     use objc2_avf_audio::AVAudioChannelLayout;
     use objc2_core_audio_types::kAudioChannelLayoutTag_DiscreteInOrder;
+
+    #[test]
+    fn the_working_sound_is_quiet_and_starts_with_silence() {
+        let ticks = ticks();
+        assert_eq!(ticks.len(), 33_075);
+        assert!(ticks[..13_000].iter().all(|s| *s == 0.));
+        let peak = ticks.iter().fold(0f32, |peak, s| peak.max(s.abs()));
+        assert!(peak > 0.03 && peak < 0.1, "peak {peak}");
+    }
 
     /// Voice processing hands the tap several discrete channels, the voice on the first.
     #[test]

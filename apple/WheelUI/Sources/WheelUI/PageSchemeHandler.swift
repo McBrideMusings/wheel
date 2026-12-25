@@ -238,27 +238,7 @@ public final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             let response: URLResponse
             let body: AsyncThrowingStream<Data, Error>
             if streaming {
-                let (bytes, answered) = try await session.bytes(for: request, delegate: delegate)
-                response = answered
-                body = AsyncThrowingStream { continuation in
-                    let work = Task {
-                        do {
-                            var line = Data()
-                            for try await byte in bytes {
-                                line.append(byte)
-                                if byte == 0x0A {
-                                    continuation.yield(line)
-                                    line.removeAll(keepingCapacity: true)
-                                }
-                            }
-                            if !line.isEmpty { continuation.yield(line) }
-                            continuation.finish()
-                        } catch {
-                            continuation.finish(throwing: error)
-                        }
-                    }
-                    continuation.onTermination = { _ in work.cancel() }
-                }
+                (response, body) = try await Arriving.open(request, on: session, follow: follow)
             } else {
                 let (data, answered) = try await session.data(for: request, delegate: delegate)
                 response = answered
@@ -275,6 +255,8 @@ public final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             return Reply(status: http.statusCode, headers: headers, body: body)
         }
     }
+    /// What a page puts in `Accept` for a response that never ends (`.wheel/stream.js`).
+    static let liveStream = "application/vnd.wheel.stream"
     private var running: [ObjectIdentifier: (serial: Int, work: Task<Void, Never>)] = [:]
     private var serial = 0
     /// The validators of the last answer for each loopback page, to tell the headers WebKit adds
@@ -383,11 +365,13 @@ public final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         let work = Task { @MainActor [weak self] in
             defer { if self?.running[key]?.serial == mine { self?.running.removeValue(forKey: key) } }
             do {
-                // The page's event stream, and any `EventSource` a loopback page opens (it asks
-                // for `text/event-stream`), never completes, so it is handed over as it arrives;
-                // every other response is held whole so its length is known.
+                // The page's event stream, any `EventSource` a loopback page opens (it asks for
+                // `text/event-stream`) and a live stream (`.wheel/stream.js` asks for its type)
+                // never complete, so they are handed over as they arrive; every other response is
+                // held whole so its length is known.
+                let accept = sent.value(forHTTPHeaderField: "Accept") ?? ""
                 let streaming = target.path.hasSuffix("/.wheel/events")
-                    || (sent.value(forHTTPHeaderField: "Accept") ?? "").contains("text/event-stream")
+                    || accept.contains("text/event-stream") || accept.contains(Self.liveStream)
                 guard !Task.isCancelled else { return }
                 let reply: Reply
                 if let feed {
@@ -429,7 +413,13 @@ public final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
                 UILog.info("web pane \(pane) page \(shown) -> \(reply.status), \(streaming ? "streaming" : "\(held.count) bytes")")
                 if task.request.mainDocumentURL == page { self?.onDocument?(reply.status) }
                 task.didReceive(answer)
-                if streaming {
+                if streaming, !(answer.value(forHTTPHeaderField: "Content-Type") ?? "").hasPrefix("text/event-stream") {
+                    for try await chunk in reply.body {
+                        guard !Task.isCancelled else { return }
+                        task.didReceive(chunk)
+                    }
+                    guard !Task.isCancelled else { return }
+                } else if streaming {
                     // Flushing at every newline sends whole lines, so a page never sees half of one.
                     var pending = Data()
                     for try await chunk in reply.body {
@@ -458,6 +448,69 @@ public final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     public func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
         running.removeValue(forKey: ObjectIdentifier(task))?.work.cancel()
     }
+}
+
+/// A response's body in the pieces the network brings it in: `URLSession.bytes` gives single bytes,
+/// with no way to tell where what has arrived ends.
+private final class Arriving: NSObject, URLSessionDataDelegate, Sendable {
+    private let follow: Bool
+    private let head: AsyncThrowingStream<URLResponse, Error>.Continuation
+    private let pieces: AsyncThrowingStream<Data, Error>.Continuation
+
+    private init(follow: Bool, head: AsyncThrowingStream<URLResponse, Error>.Continuation,
+                 pieces: AsyncThrowingStream<Data, Error>.Continuation) {
+        self.follow = follow
+        self.head = head
+        self.pieces = pieces
+    }
+
+    static func open(_ request: URLRequest, on session: URLSession, follow: Bool) async throws -> (URLResponse, AsyncThrowingStream<Data, Error>) {
+        let (arrived, pieces) = AsyncThrowingStream.makeStream(of: Data.self)
+        // A stream, not a continuation: a request cancelled at once may complete before anyone waits.
+        let (heads, head) = AsyncThrowingStream.makeStream(of: URLResponse.self)
+        let arriving = Arriving(follow: follow, head: head, pieces: pieces)
+        let task = session.dataTask(with: request)
+        task.delegate = arriving
+        // The task keeps `arriving` and its stream alive, so a body dropped unread ends it only
+        // through the release of what the returned stream captures.
+        let reader = Reader(arrived, of: task)
+        let body = AsyncThrowingStream<Data, Error> { try await reader.next() }
+        task.resume()
+        for try await response in heads { return (response, body) }
+        throw CancellationError()
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
+        head.yield(response)
+        head.finish()
+        return .allow
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        pieces.yield(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        head.finish(throwing: error ?? URLError(.badServerResponse))
+        pieces.finish(throwing: error)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { follow ? request : nil }
+}
+
+/// An `Arriving` body's one reader; releasing it ends the request.
+private final class Reader: @unchecked Sendable {
+    private var each: AsyncThrowingStream<Data, Error>.Iterator
+    private let task: URLSessionTask
+
+    init(_ arrived: AsyncThrowingStream<Data, Error>, of task: URLSessionTask) {
+        each = arrived.makeAsyncIterator()
+        self.task = task
+    }
+
+    func next() async throws -> Data? { try await each.next(isolation: #isolation) }
+    deinit { task.cancel() }
 }
 
 /// Hands a redirect back instead of following it, so the scheme handler sees each hop's cookies.

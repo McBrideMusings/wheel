@@ -64,5 +64,15 @@ shot flight-web
 check "it ends" wait_st '.focus_ring.frame == null' 15
 shot rest-web
 
+# Switching spaces hands the keyboard to a pane of the new one, with no ring.
+S1="$(w space ls | jq -r --arg p "$A" '.spaces[] | select([.root | .. | .id?] | index($p)) | .id')"
+S2="$(w space new --dir "$SCR/proj")"
+sleep 1
+switched="$(st .focus_ring.started)"
+app_post "/focus?space=$S2" >/dev/null; sleep 1
+app_post "/focus?space=$S1" >/dev/null; sleep 1
+app_post "/focus?space=$S2" >/dev/null; sleep 1
+check "switching spaces starts no ring" wait_st ".active == \"$S2\" and .focus_ring.started == $switched" 3
+
 check "the app is still up" app_get /state
 finish

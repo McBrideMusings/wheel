@@ -24,3 +24,4 @@ if step paired; then
   ack paired
 fi
 ios_ui_finish addhost
+finish

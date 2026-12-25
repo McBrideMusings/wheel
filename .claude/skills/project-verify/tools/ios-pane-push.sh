@@ -31,3 +31,4 @@ if step on; then
   ack on
 fi
 ios_ui_finish push
+finish

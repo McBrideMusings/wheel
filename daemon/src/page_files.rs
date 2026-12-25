@@ -16,13 +16,14 @@ use wheel_proto::ServerMsg;
 use crate::server::AppState;
 
 /// What wheeld writes into the folder.
-const BUILT_IN: [(&str, &str); 6] = [
+const BUILT_IN: [(&str, &str); 7] = [
     ("wheel.css", include_str!("wheel.css")),
     ("client.js", include_str!("page_client.js")),
     ("lightbox.js", include_str!("page_lightbox.js")),
     ("links.js", include_str!("page_links.js")),
     ("prompt.js", include_str!("page_prompt.js")),
     ("app.js", include_str!("page_app.js")),
+    ("stream.js", include_str!("page_stream.js")),
 ];
 
 /// The folder's name, beside the machine `wheel.toml`.
