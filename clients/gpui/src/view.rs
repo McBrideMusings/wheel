@@ -2213,7 +2213,7 @@ impl Client {
             None => false,
         }
     }
-    /// The text selected on a plugin page: the pane's only while it has the keyboard, a window row's
+    /// The text selected on a plugin page: the pane's only while it has the keyboard, a view's
     /// (which never has it) until a press elsewhere drops it.
     fn page_text(&self) -> Option<String> {
         let pane = self.text_pane.as_deref()?;

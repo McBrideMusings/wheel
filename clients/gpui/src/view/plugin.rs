@@ -65,7 +65,7 @@ impl wheel_plugin_view::PluginClient for Client {
     fn plugin_selecting(&mut self, pane: &str) {
         self.selection = None;
         self.text_pane = Some(pane.to_owned());
-        // A window row or a full-window view draws in no pane, so there is none to give the keyboard.
+        // A full-window view draws in no pane, so there is none to give the keyboard.
         if let Some(own) = super::links::link_pane(pane) {
             Client::focus_pane(self, own);
         }
@@ -89,7 +89,7 @@ impl wheel_plugin_view::PluginClient for Client {
         Client::plugin_open_menu(self, pane, items, cx)
     }
     fn plugin_open_link(&mut self, pane: &str, url: &str, keys: gpui::Modifiers, cx: &mut Context<Self>) {
-        // A window row or a full-window view draws in no pane of the layout, so its link has no pane to open beside.
+        // A full-window view draws in no pane of the layout, so its link has no pane to open beside.
         match super::links::link_pane(pane) {
             Some(own) => self.open_page_link(own, url, super::links::held(&keys), cx),
             None => cx.open_url(url),
@@ -153,15 +153,6 @@ impl Client {
     /// What pane `pane` runs ([`runs_of`]) and the directory of its space, None when it runs no script.
     /// A view's address (`view:<space>/<plugin>/<view>`) runs the view's script while the window shows it.
     fn pane_runs(&self, pane: &str) -> Option<(String, String)> {
-        // A window row runs a plugin's pane for the shown space.
-        if let Some((space, plugin, entry)) = wheel_proto::parse_row_address(pane) {
-            return Some((format!("{plugin}/{entry}"), self.spaces.iter().find(|s| s.id == space).and_then(|s| s.all().next().and_then(|l| s.pane_dir(&l.id))).unwrap_or_default().to_owned()));
-        }
-        // An agent pane's footer runs a plugin pane in the agent pane's directory (ADR-0035).
-        if let Some((agent_pane, plugin, entry)) = wheel_proto::parse_footer_address(pane) {
-            let dir = self.spaces.iter().find_map(|s| s.pane_dir(agent_pane)).unwrap_or_default().to_owned();
-            return Some((format!("{plugin}/{entry}"), dir));
-        }
         if let Some(view) = self.shown_view().filter(|v| v.address == pane) {
             return Some((super::modes::view_mode(view), self.focused_dir().unwrap_or_default()));
         }
@@ -182,9 +173,7 @@ impl Client {
 
     /// The space `pane` lives in: the one a view's address names, else the one whose layout holds it.
     fn pane_space(&self, pane: &str) -> Option<&Space> {
-        let space_of = wheel_proto::parse_view_address(pane).map(|(space, _, _)| space).or_else(|| wheel_proto::parse_row_address(pane).map(|(space, _, _)| space));
-        // A footer's space is its agent pane's.
-        let pane = wheel_proto::parse_footer_address(pane).map_or(pane, |(agent_pane, _, _)| agent_pane);
+        let space_of = wheel_proto::parse_view_address(pane).map(|(space, _, _)| space);
         self.spaces.iter().find(|s| space_of.map_or_else(|| s.all().any(|l| l.id == pane), |id| s.id == id))
     }
 
