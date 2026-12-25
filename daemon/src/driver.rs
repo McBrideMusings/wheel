@@ -71,7 +71,7 @@ pub struct Launch {
     /// The permission mode to start in, in the agent's own terms, and Codex's sandbox; a field
     /// left unset leaves the agent's default.
     pub permissions: AgentPermissions,
-    /// Set while each turn should carry the voice line (ADR-0055); Claude reads it.
+    /// Set while each turn should carry the voice line (ADR-0055); Claude and Codex read it.
     pub voice: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// This process is a voice agent (ADR-0059): `brief` replaces the agent's own instructions,
     /// it has no tools, no settings, hooks or MCP servers of its own, and its conversation is
