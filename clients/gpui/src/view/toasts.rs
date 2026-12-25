@@ -281,12 +281,10 @@ impl Client {
         if let Link::Incompatible { server, client } = self.link {
             return self.blocked_box(wheel_proto::Mismatch { server, client }, cx);
         }
-        let mut col = div().flex().flex_col().gap_2().p(px(10.)).rounded_md().bg(rgb(BOX)).border_1().border_color(rgb(LINE));
-        col = col.child(div().text_color(rgb(crate::server::ORANGE)).child(crate::server::UPDATED));
-        let (restarting, problem) = super::server::with(|s| (s.busy == Some(crate::server::Op::Restart), s.problem.clone())).unwrap_or((false, None));
-        let via = self.restart_via();
-        let restarting = restarting || self.server_restart().blocks();
-        if via != crate::server::RestartVia::Nothing {
+        let mut col = div().flex().flex_col().gap_2().p(px(10.)).rounded_md().bg(rgb(BOX)).border_1().border_color(rgb(LINE))
+            .child(div().text_color(rgb(crate::server::ORANGE)).child(crate::server::UPDATED));
+        let (restarting, problem) = self.restart_progress();
+        if self.restart_via() != crate::server::RestartVia::Nothing {
             col = col.child(div().flex().child(button(if restarting { "Restarting…" } else { "Restart Server" }, click(cx, |this| {
                 this.restart_server();
             }))));
@@ -306,8 +304,7 @@ impl Client {
         } else {
             ("Wheel needs an update".to_owned(), format!("wheeld is at level {}. Wheel is at {}.", mismatch.server, mismatch.client))
         };
-        let (restarting, problem) = super::server::with(|s| (s.busy == Some(crate::server::Op::Restart), s.problem.clone())).unwrap_or((false, None));
-        let restarting = restarting || self.server_restart().blocks();
+        let (restarting, problem) = self.restart_progress();
         let mut col = div().flex().flex_col().items_center().gap_2().px(px(16.)).py(px(20.)).rounded_md().bg(rgb(BOX)).border_1().border_color(rgb(LINE))
             .children(self.symbol(super::sidebar::BLOCKED_ICON, 36., crate::racks::BLOCKED))
             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(TEXT)).text_center().child(title))
@@ -325,6 +322,12 @@ impl Client {
             col = col.child(div().text_xs().text_color(rgb(crate::racks::STOPPED)).child(problem));
         }
         col
+    }
+
+    /// Whether a restart is under way, and why the last one did not work.
+    fn restart_progress(&self) -> (bool, Option<String>) {
+        let (busy, problem) = super::server::with(|s| (s.busy == Some(crate::server::Op::Restart), s.problem.clone())).unwrap_or((false, None));
+        (busy || self.server_restart().blocks(), problem)
     }
 
     // MARK: The client on disk

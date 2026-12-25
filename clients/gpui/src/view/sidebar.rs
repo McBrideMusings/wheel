@@ -268,18 +268,26 @@ impl Client {
         let mut list = div().absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).h(px(at.h)).py(px(4.)).rounded(px(MORE_MENU_RADIUS)).occlude()
             .bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(CARD_BORDER)).flex().flex_col().text_sm();
         for (id, title) in sidebar::MORE_ITEMS {
+            // New Space is inert like the + it stands for.
+            let live = id == "palette" || self.link == Link::Up;
             let icon = match id {
                 "palette" => Some(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("⌘").into_any_element()),
-                _ => self.symbol("plus", 13., crate::racks::TEXT_SECONDARY).map(|s| s.into_any_element()),
+                _ => self.symbol("plus", 13., if live { crate::racks::TEXT_SECONDARY } else { crate::racks::TEXT_TERTIARY }).map(|s| s.into_any_element()),
             };
-            list = list.child(div().h(px(sidebar::MENU_ROW_H)).px(px(10.)).flex().items_center().gap(px(8.)).cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED)))
+            let mut item = div().h(px(sidebar::MENU_ROW_H)).px(px(10.)).flex().items_center().gap(px(8.))
                 .child(div().w(px(16.)).flex().justify_center().children(icon))
-                .child(title)
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.run_sidebar_more(id);
-                    cx.notify();
-                })));
+                .child(title);
+            item = if live {
+                item.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.run_sidebar_more(id);
+                        cx.notify();
+                    }))
+            } else {
+                item.text_color(rgb(crate::racks::TEXT_TERTIARY))
+            };
+            list = list.child(item);
         }
         Some(list)
     }

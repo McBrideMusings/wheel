@@ -1,6 +1,7 @@
 //! Lucide's icons (ISC, `icons/LICENSE-lucide`), which both apps ship: the Mac draws an icon's SVG
 //! and the iPhone, which has no SVG decoder, strokes it as the commands `icon_strokes` gives.
-//! `icons/update-lucide.py` rewrites `icons/lucide.txt` from a Lucide release.
+//! `icons/update-lucide.py` rewrites `icons/lucide.txt` from a Lucide release; `icons/wheel.txt`
+//! holds Wheel's own icons, drawn on the same grid.
 use std::{collections::HashMap, sync::OnceLock};
 use svgtypes::{SimplePathSegment, SimplifyingPathParser};
 
@@ -48,7 +49,7 @@ fn rounded(x: f64, y: f64, w: f64, h: f64, rx: f64, ry: f64, out: &mut Vec<IconS
     ]);
 }
 
-/// The strokes icon `name` is drawn with; none for a name Lucide lacks.
+/// The strokes icon `name` is drawn with; none for a name the table lacks.
 #[uniffi::export]
 pub fn icon_strokes(name: String) -> Vec<IconStroke> {
     body(&name).and_then(strokes).unwrap_or_default()
