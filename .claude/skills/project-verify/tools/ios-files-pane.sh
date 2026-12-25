@@ -160,3 +160,4 @@ if step markdown; then
   ack markdown
 fi
 ios_ui_finish files
+finish

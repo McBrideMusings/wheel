@@ -3191,6 +3191,11 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         done: bool,
     },
+    /// The voice agent speaking for `agent` ended on its own, sent to the connection that holds
+    /// the `voice` lease: nothing more of it is coming.
+    VoiceGone {
+        agent: String,
+    },
     /// One step of an agent's conversation. `text` events are chunks: append each to the last.
     /// An agent that ends sends an `error` with no `turn`, then nothing more.
     Agent {
@@ -3974,6 +3979,7 @@ impl ServerMsg {
             | ServerMsg::PermRequested { .. }
             | ServerMsg::Lease { .. }
             | ServerMsg::VoiceSaid { .. }
+            | ServerMsg::VoiceGone { .. }
             | ServerMsg::PermResolved { .. }
             | ServerMsg::Spaces { .. }
             | ServerMsg::SpaceFocused { .. }

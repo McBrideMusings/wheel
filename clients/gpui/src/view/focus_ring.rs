@@ -1,16 +1,17 @@
 //! Where focus went, drawn (DESIGN.md Pane frame): when focus moves without a press in the pane
 //! taking it (a link, a key, a request), a ring travels from the pane it left to the one it is on.
-//! A press in a pane calls `focus_pane`; every other way of moving focus calls `jump_to`.
+//! A press in a pane and a space switch call `focus_pane`; a move aimed at one pane calls `jump_to`.
 use super::*;
 use crate::motion;
 use std::time::Instant;
 
-/// The ring's border, how far its two glow bands reach outside it, and its tint.
-const BORDER: f32 = 4.;
-const GLOW: f32 = 7.;
-const FILL: u32 = 0x1f;
+/// The ring's border and how opaque it is.
+const BORDER: f32 = 2.;
+const ALPHA: u32 = 0xb3;
 /// The focused pane's resting border.
-pub(super) const RESTING: f32 = 2.;
+const RESTING: f32 = 1.;
+/// A watched pane's red frame.
+pub(super) const WATCHED: f32 = 2.;
 
 #[derive(Default)]
 pub struct FocusRing {
@@ -70,8 +71,7 @@ impl Client {
     pub(super) fn ring_cuts(&self, pane: &str, rect: Rect) -> Vec<Rect> {
         let mut cuts = vec![];
         if let Some((r, _)) = self.ring.frame {
-            let (x, y, w, h) = (r.x - GLOW, r.y - GLOW, r.w + 2. * GLOW, r.h + 2. * GLOW);
-            let band = GLOW + BORDER;
+            let (x, y, w, h, band) = (r.x, r.y, r.w, r.h, BORDER);
             cuts.extend([
                 Rect { x, y, w, h: band },
                 Rect { x, y: y + h - band, w, h: band },
@@ -79,26 +79,22 @@ impl Client {
                 Rect { x: x + w - band, y, w: band, h },
             ]);
         }
-        // A watched pane's red frame is as wide as the focused one's line.
+        // A watched pane's red frame is cut for its full width, wider than the focused one's line.
+        let line = if self.fed(pane) { WATCHED } else { RESTING };
         if self.focus.current.as_deref() == Some(pane) || self.fed(pane) {
             cuts.extend([
-                Rect { x: rect.x, y: rect.y, w: RESTING, h: rect.h },
-                Rect { x: rect.x + rect.w - RESTING, y: rect.y, w: RESTING, h: rect.h },
-                Rect { x: rect.x, y: rect.y + rect.h - RESTING, w: rect.w, h: RESTING },
+                Rect { x: rect.x, y: rect.y, w: line, h: rect.h },
+                Rect { x: rect.x + rect.w - RESTING, y: rect.y, w: line, h: rect.h },
+                Rect { x: rect.x, y: rect.y + rect.h - RESTING, w: rect.w, h: line },
             ]);
         }
         cuts
     }
-    /// The ring over every pane: a bordered, tinted box with two fainter bands round it for a glow.
+    /// The ring over every pane.
     pub(super) fn ring_element(&self) -> Option<gpui::Div> {
         let (r, opacity) = self.ring.frame?;
-        let accent = crate::racks::ACCENT;
-        let band = |grow: f32, width: f32, alpha: u32| div().absolute().left(px(-grow)).top(px(-grow)).w(px(r.w + 2. * grow)).h(px(r.h + 2. * grow))
-            .rounded(px(crate::racks::desktop::PANE_RADIUS + grow)).border(px(width)).border_color(rgba((accent << 8) | alpha));
         Some(div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).opacity(opacity)
-            .child(band(GLOW, 4., 0x26))
-            .child(band(3., 3., 0x66))
-            .child(band(0., BORDER, 0xff).bg(rgba((accent << 8) | FILL))))
+            .rounded(px(crate::racks::desktop::PANE_RADIUS)).border(px(BORDER)).border_color(rgba((crate::racks::ACCENT << 8) | ALPHA)))
     }
     /// What `/state` reports of the ring.
     pub(super) fn ring_json(&self) -> serde_json::Value {

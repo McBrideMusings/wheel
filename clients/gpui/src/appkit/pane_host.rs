@@ -777,6 +777,20 @@ impl Host for PaneHost {
         true
     }
 
+    fn hold(&self, pane: &str, seconds: f64) -> bool {
+        let Some(view) = self.slots.borrow().get(pane).and_then(|s| Self::web_view(s)) else { return false };
+        let Ok(length) = std::time::Duration::try_from_secs_f64(seconds) else { return false };
+        super::capture::hold(&view, Box::new(move |hold| {
+            let bound = dispatch2::MainThreadBound::new(hold, super::main_thread());
+            let when = dispatch2::DispatchTime::try_from(length).unwrap_or(dispatch2::DispatchTime::NOW);
+            let _ = dispatch2::DispatchQueue::main().after(when, move || {
+                let mtm = objc2::MainThreadMarker::new().expect("the main queue runs on the main thread");
+                drop(bound.into_inner(mtm));
+            });
+        }));
+        true
+    }
+
     fn inspect(&self, id: u64, pane: &str, action: &str, arg: Option<&str>) {
         self.pages.inspect(id, pane, action, arg);
     }

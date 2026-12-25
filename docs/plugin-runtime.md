@@ -360,9 +360,11 @@ Every request `wheeld` passes on carries five headers, each percent-encoded UTF-
 
 - `wheeld` passes every response on as its bytes arrive, one that never ends included, and closes the backend's when the page leaves.
 - A response with no `Cache-Control` is given `no-cache`, so a page that loads again asks for each of its files again. A backend that names its own rule keeps it.
-- Live data is an `EventSource` (a `text/event-stream` response). The apps hand a page any other response whole, when it ends, so a `fetch()` read piece by piece gets nothing until then.
+- Live data is an `EventSource` (a `text/event-stream` response), or a binary stream (below). The apps hand a page any other response whole, when it ends, so a `fetch()` read piece by piece gets nothing until then.
 - A WebSocket does not open: the apps' page address cannot carry one.
-- A client of a remote `wheeld` holds at most 16 connections to it, and each open `EventSource` is one. A page keeps one stream, not one per list.
+- A client of a remote `wheeld` holds at most 16 connections to it, and each open `EventSource` or live stream is one. A page keeps one `EventSource`, not one per list.
+
+**Live streams.** A request with `Accept: application/vnd.wheel.stream` has its response handed to the page piece by piece as it arrives, so the response never has to end. `.wheel/stream.js` plays one: `wheelStream(url, {video, volume, onState, onData})` reads it in a worker, decodes H.264 or HEVC into the `<video>`, plays its sound through an audio worklet, hands the page its data frames, retries a dropped stream and stops while the page cannot be seen. `wheelStream.sender(url)` posts input events back in order. The frames are a type byte, a 4-byte big-endian length and a payload; the types are listed at the top of `daemon/src/page_stream.js`. On the iPhone a page's video plays inline and needs no tap. `.claude/skills/project-verify/tools/plugin-page-stream.sh` checks it.
 
 **When there is no page**, the pane says why (the backend's exit, nothing listening on its port, a missing file) with a 502 or 404, and loads by itself when the backend next answers `initialize`. An `[[external_backend]]`, a `[backend]` that `wheeld` attached to through `connect`, and a built-in package cannot serve a page: `wheeld` gives the first two no port, and the third has no folder.
 

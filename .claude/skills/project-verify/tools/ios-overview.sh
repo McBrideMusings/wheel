@@ -69,3 +69,4 @@ if step done; then
   ack done
 fi
 ios_ui_finish overview
+finish

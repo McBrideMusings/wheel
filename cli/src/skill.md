@@ -68,7 +68,7 @@ terminal or agent, a pane id showing it works too. `wheel <command> --help` list
   (`--wait` blocks until the key is written: post a question, wait for the answer);
   `wheel artifact data <pane> <file|->` pushes a JSON value into the running page (its
   `wheel.onData(fn)`), no reload. A page loads the helper with `<script src=".wheel/client.js">`.
-  wheeld serves five more under `.wheel/`, each loaded only by a page that names it. All six come
+  wheeld serves six more under `.wheel/`, each loaded only by a page that names it. All seven come
   from the folder `wheel artifact files` prints: an edit there reloads the pages that load the file,
   and `wheel artifact files --update` writes wheeld's built-in copy back.
   `<link rel="stylesheet" href=".wheel/wheel.css">` (Wheel's page design system),
@@ -80,6 +80,7 @@ terminal or agent, a pane id showing it works too. `wheel <command> --help` list
   scrolls); `<dialog class="w-sheet" id=x>` with `.w-grabber`, `.w-sheet-head` and `.w-scroll`, opened by
   `data-sheet="x"` or `wheelSheet.open("x")`, closed by `data-sheet-close`; `<li class="w-swipe">` holding
   a `.w-swipe-action` button and a `.w-cell`; `<div class="w-zoom"><img></div>`.
+  `<script src=".wheel/stream.js">` plays a plugin backend's live stream: `wheelStream(url, {video, volume, onState, onData})`.
 - `wheel config ls | get | set | unset | watch`: settings, for the machine or one space.
 - `wheel preset ls | save | use | rm <terminal|chat> <name>`: a named copy of one area's settings on this machine; `use` writes it back.
 - `wheel guidance show | path [--agent <name>]`: the text an agent is given and the path of the person's own guidance file for every agent or one agent (made empty if missing).

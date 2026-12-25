@@ -49,7 +49,7 @@ test-scripts: ## The shell tests that need no daemon or app
 	bash $(ROOT)/tools/tests/linux-plugins.sh
 	bash $(ROOT)/tools/tests/linux-hosts.sh
 	bash $(ROOT)/tools/tests/linux-pages.sh
-	node --test $(ROOT)/daemon/tests/page_app.test.mjs
+	node --test $(ROOT)/daemon/tests/page_app.test.mjs $(ROOT)/daemon/tests/page_stream.test.mjs
 	bash $(ROOT)/tools/match-server-level.test.sh
 	bash $(ROOT)/tools/detached.test.sh
 	bash $(ROOT)/clients/gpui/server/wheel-server.test.sh

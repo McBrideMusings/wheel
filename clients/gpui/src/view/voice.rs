@@ -8,7 +8,7 @@
 use super::*;
 use crate::dictation::Dictation;
 use crate::speech::{self, Cmd};
-use crate::voice::{self, Phase, Session, Voice};
+use crate::voice::{self, Line, Phase, Session, Voice};
 
 /// The pill's height, docked in the composer's place and floating (spike voice-pill-mac).
 pub(super) const PILL: f32 = 52.;
@@ -29,7 +29,7 @@ pub(super) struct SpeechState {
 
 impl Client {
     /// Speech changed: text dictated in this window goes into its draft, a turn said to this
-    /// window's session goes to the agent, and a session whose voice moved elsewhere ends.
+    /// window's session goes to the agent on its own, and a session whose voice moved elsewhere ends.
     /// Returns whether this window draws anything that changed.
     pub fn on_speech(&mut self, dictation: &Dictation, voice: &Voice, manage: &crate::speech_settings::Manage) -> bool {
         let window = self.window_id().to_owned();
@@ -49,16 +49,14 @@ impl Client {
                 // Voice is another window's now: this layer goes, and the audio stays with it.
                 let s = self.voice.take().expect("checked above");
                 self.release_voice_lease(&s);
+                self.unsent_to_draft(&s.agent);
                 self.log(format!("voice: moved away from {}", s.agent));
                 return true;
             }
             if let Some(text) = s.take_said(&window, voice) {
                 let agent = s.agent.clone();
-                let draft = self.draft(&agent);
                 self.log(format!("voice: said {} chars to {agent}", text.chars().count()));
-                self.set_draft(&agent, crate::dictation::dictated(&draft, &text));
-                self.send_draft(&agent, false);
-                speech::send(Cmd::VoiceSent);
+                self.say(&agent, text);
             }
         }
         !level_only || self.voice.is_some()
@@ -173,7 +171,46 @@ impl Client {
         let Some(s) = self.voice.take() else { return };
         speech::send(Cmd::VoiceStop(s.owner(self.window_id())));
         self.release_voice_lease(&s);
+        self.unsent_to_draft(&s.agent);
         self.log(format!("voice: closed for {}", s.agent));
+    }
+
+    /// Send spoken words to `agent`; words wheeld does not take are kept to send again.
+    pub fn say(&mut self, agent: &str, text: String) {
+        let req = self.send_spoken(agent, text.clone());
+        if let Some(s) = self.voice.as_mut().filter(|s| s.agent == agent) {
+            s.send_req = req;
+            s.owed = req.is_some();
+        }
+        speech::send(Cmd::VoiceSent);
+        match req {
+            Some(req) => {
+                self.spoken_reqs.insert(req, (agent.to_owned(), text));
+            }
+            None => {
+                self.keep_unsent(agent, &text);
+                speech::send(Cmd::VoiceAccepted(false));
+            }
+        }
+    }
+
+    /// Keep `text` for `agent`: on the voice bar while voice talks to it, else in its draft.
+    pub fn keep_unsent(&mut self, agent: &str, text: &str) {
+        if self.voice.as_ref().is_some_and(|s| s.agent == agent) {
+            let kept = self.unsent.entry(agent.to_owned()).or_default();
+            *kept = crate::dictation::dictated(kept, text);
+        } else {
+            let draft = self.draft(agent);
+            self.set_draft(agent, crate::dictation::dictated(&draft, text));
+        }
+    }
+
+    /// Voice is leaving `agent`: what it kept goes where the person can still send it.
+    fn unsent_to_draft(&mut self, agent: &str) {
+        if let Some(text) = self.unsent.remove(agent) {
+            let draft = self.draft(agent);
+            self.set_draft(agent, crate::dictation::dictated(&draft, &text));
+        }
     }
 
     fn release_voice_lease(&self, s: &Session) {
@@ -189,8 +226,52 @@ impl Client {
         s.claim_req = None;
         s.holder = Some(owner.to_owned());
         let agent = s.agent.clone();
-        self.send(&ClientMsg::AgentVoice { req: None, agent: Some(agent.clone()) });
+        let line_req = self.req();
+        if let Some(s) = self.voice.as_mut() {
+            s.line_req = Some(line_req);
+        }
+        self.send(&ClientMsg::AgentVoice { req: Some(line_req), agent: Some(agent.clone()) });
         self.log(format!("voice: lease held as {owner}; voice line on for {agent}"));
+    }
+
+    /// wheeld answered `req`, which may be this session's voice agent or its last spoken turn.
+    pub(super) fn voice_answered(&mut self, req: u64, refused: Option<&str>) {
+        if let Some((agent, text)) = self.spoken_reqs.remove(&req)
+            && refused.is_some()
+        {
+            self.keep_unsent(&agent, &text);
+        }
+        let Some(s) = self.voice.as_mut() else { return };
+        if s.line_req == Some(req) {
+            s.line_req = None;
+            if let Some(why) = refused {
+                let why = why.to_owned();
+                self.log(format!("voice: no voice agent: {why}"));
+            }
+            if refused.is_none() {
+                speech::send(Cmd::VoiceLine(Line::Ready));
+            } else {
+                self.voice_agent_gone();
+            }
+        } else if s.send_req == Some(req) {
+            s.send_req = None;
+            speech::send(Cmd::VoiceAccepted(refused.is_none()));
+        }
+    }
+
+    /// The link to wheeld dropped: neither request will be answered.
+    pub(super) fn voice_link_down(&mut self) {
+        // Whether these arrived is unknown, so they are kept for the person to send, never sent unasked.
+        for (agent, text) in std::mem::take(&mut self.spoken_reqs).into_values() {
+            self.keep_unsent(&agent, &text);
+            self.composer_errors.insert(agent, "The connection dropped; this may not have been sent.".into());
+        }
+        let Some(s) = self.voice.as_mut() else { return };
+        s.line_req = None;
+        s.send_req = None;
+        // wheeld drops the voice agent with the connection, so replies are read out from here.
+        s.streamed = false;
+        speech::send(Cmd::VoiceLost);
     }
 
     /// wheeld refused the claim: voice mode closes and says why under the composer.
@@ -216,17 +297,55 @@ impl Client {
     /// `agent`'s turn ended: in voice mode its reply is spoken, unless wheeld streams what the
     /// voice agent says instead.
     pub(super) fn voice_turn_ended(&mut self, agent: &str) {
-        if self.voice.as_ref().is_none_or(|s| s.agent != agent || !s.speaks_reply()) {
-            return;
-        }
+        let Some(s) = self.voice.as_mut().filter(|s| s.agent == agent && s.speaks_reply()) else { return };
+        s.owed = false;
         let text = self.transcripts.get(agent).and_then(Transcript::last_reply).unwrap_or_default();
         speech::send(Cmd::VoiceSpeak(text));
+    }
+
+    /// The voice agent's process ended: finished replies are read out instead, starting with the
+    /// one it never got to.
+    pub(super) fn on_voice_gone(&mut self, agent: &str) {
+        if self.voice.as_ref().is_none_or(|s| s.agent != agent || s.holder.is_none()) {
+            return;
+        }
+        self.log(format!("voice: the voice agent for {agent} ended"));
+        self.voice_agent_gone();
+    }
+
+    /// No voice agent from here: read finished replies, the one still owed first.
+    fn voice_agent_gone(&mut self) {
+        let Some(s) = self.voice.as_mut() else { return };
+        s.streamed = false;
+        let (agent, owed) = (s.agent.clone(), s.owed);
+        speech::send(Cmd::VoiceLine(Line::Failed));
+        if owed && !self.transcripts.get(&agent).is_some_and(Transcript::busy) {
+            self.voice_turn_ended(&agent);
+        }
+    }
+
+    /// Tell the app's voice when the voiced agent starts or stops working. One waiting on a
+    /// permission or a question is not working.
+    pub(super) fn sync_voice_working(&mut self) {
+        let Some(s) = self.voice.as_mut() else { return };
+        let working = self.link == Link::Up && self.transcripts.get(&s.agent).is_some_and(Transcript::busy) && crate::perms::waiting(&self.perms, &s.agent).is_none();
+        if s.working != working {
+            s.working = working;
+            speech::send(Cmd::VoiceWorking(working));
+            if !working && !self.transcripts.get(&s.agent).is_some_and(Transcript::busy) {
+                speech::send(Cmd::VoiceIdle);
+            }
+        }
     }
 
     /// `voice_said`: what the voice agent says for this window's voiced agent, spoken as it streams.
     pub(super) fn on_voice_said(&mut self, agent: &str, turn: u64, text: &str, done: bool) {
         if self.voice.as_ref().is_none_or(|s| s.agent != agent || s.holder.is_none()) {
             return;
+        }
+        let finished = done && !self.transcripts.get(agent).is_some_and(Transcript::busy);
+        if let Some(s) = self.voice.as_mut().filter(|_| finished) {
+            s.owed = false;
         }
         speech::send(Cmd::VoiceSaid { turn, text: text.to_owned(), done });
     }
@@ -244,6 +363,13 @@ impl Client {
                 }
             }
             "download" => speech::send(Cmd::VoiceDownload),
+            "retry" => {
+                if let Some(agent) = self.voice.as_ref().map(|s| s.agent.clone())
+                    && let Some(text) = self.unsent.remove(&agent)
+                {
+                    self.say(&agent, text);
+                }
+            }
             _ => {}
         }
     }
@@ -274,29 +400,6 @@ impl Client {
         Some(div().absolute().left(px((w - width) / 2.)).w(px(width)).top(px(h - crate::view::BOTTOM - FLOAT_GAP - PILL))
             .child(self.voice_pill(&agent, Some(&label), vec![], false, cx))
             .into_any_element())
-    }
-
-    /// The voiced agent, while voice hears the person speak and turns it into text.
-    pub(super) fn voice_hearing(&self) -> Option<String> {
-        let v = &self.speech.voice;
-        let hearing = matches!(v.phase, Phase::Hearing | Phase::Transcribing) && !v.muted;
-        self.voice.as_ref().filter(|_| hearing).map(|s| s.agent.clone())
-    }
-
-    /// The person's speech, live (R6's dashed bubble): the microphone's level while they talk,
-    /// until the transcribed turn takes its place as their message. Speech has no words before it
-    /// is transcribed, so the bubble shows the level, not text.
-    pub(super) fn voice_bubble(&self, agent: &str) -> gpui::Div {
-        let v = &self.speech.voice;
-        let words = if v.phase == Phase::Transcribing { "Turning your words into text…" } else { "You’re speaking" };
-        let level = if v.phase == Phase::Hearing { v.level } else { 0. };
-        div().flex().flex_col().items_end().pb_1()
-            .child(div().relative().max_w(gpui::relative(0.78)).px(px(12.)).py(px(7.)).rounded(px(14.)).border_1().border_dashed().border_color(rgb(crate::racks::ACCENT))
-                .flex().items_center().gap(px(10.)).text_color(rgb(crate::racks::TEXT_SECONDARY))
-                .child(words)
-                .child(div().flex_none().h(px(BAR_H)).flex().items_center().gap(px(3.))
-                    .children(meter_bars(level).into_iter().map(|f| div().w(px(3.)).rounded(px(1.5)).h(px(3. + (BAR_H - 3.) * f)).bg(rgb(crate::racks::ACCENT)))))
-                .child(recorded(agent, "voice-bubble", &self.controls)))
     }
 
     /// The room voice's download prompt takes above the docked pill: while it asks or downloads,
@@ -338,7 +441,7 @@ impl Client {
     /// the floating pill, leads it and takes the person back to the pane.
     pub(super) fn voice_pill(&self, agent: &str, name: Option<&str>, config: Vec<gpui::AnyElement>, prompted: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let v = &self.speech.voice;
-        let look = voice::look(v.phase, v.muted);
+        let look = voice::look(v);
         let floating = name.is_some();
         let button = |id: &'static str, symbol: &str, fallback: &'static str, lit: bool, cx: &mut Context<Self>| {
             let icon = self.symbol(symbol, 14., if lit { crate::racks::BG_PANE } else { crate::racks::TEXT_PRIMARY }).unwrap_or_else(|| div().text_sm().child(fallback).into_any_element());
@@ -370,8 +473,18 @@ impl Client {
         let caption = v.caption.as_deref().filter(|_| v.phase == Phase::Speaking).map(|c| voice::caption(c, 160));
         let note = v.problem.clone().map(|p| (p, crate::racks::STOPPED))
             .or_else(|| caption.map(|c| (c, crate::racks::TEXT_PRIMARY)));
-        let text = div().flex_1().min_w_0().overflow_hidden().text_sm().whitespace_nowrap().text_ellipsis()
-            .children(note.map(|(n, color)| div().text_color(rgb(color)).overflow_hidden().text_ellipsis().child(n)));
+        // The person's words as they speak. The spacer keeps a short line at the left; a long one
+        // is cut at its start, so the newest words stay in view.
+        let heard = Some(v.heard.clone()).filter(|h| v.problem.is_none() && !v.muted && !h.is_empty() && matches!(v.phase, Phase::Hearing | Phase::Transcribing));
+        let unsent = self.unsent.get(agent);
+        let note = note.or_else(|| unsent.map(|u| (u.clone(), crate::racks::TEXT_PRIMARY)));
+        let text = div().flex_1().min_w_0().overflow_hidden().text_sm().whitespace_nowrap();
+        let text = match heard {
+            Some(words) => text.flex().justify_end()
+                .child(div().flex_none().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(voice::caption(&words, 400)))
+                .child(div().flex_1()),
+            None => text.text_ellipsis().children(note.map(|(n, color)| div().text_color(rgb(color)).overflow_hidden().text_ellipsis().child(n))),
+        };
         // With no prompt above it, the pill offers the download itself; the prompt's words are its tip.
         let models = [self.speech.manage.chosen, crate::speech_models::SILERO_VAD].iter().map(|m| m.described()).collect::<Vec<_>>().join(" and ");
         let download = (v.phase == Phase::Asking && !prompted).then(|| div().id(gpui::ElementId::Name(format!("voice-download-{agent}").into())).relative().flex_none().h(px(30.)).px_3().rounded_full()
@@ -401,6 +514,10 @@ impl Client {
             .child(state)
             .child(text)
             .children(download)
+            .when(unsent.is_some(), |d| {
+                let why = self.composer_errors.get(agent).map_or_else(|| "Send again".to_owned(), |w| format!("Send again: {w}"));
+                d.child(button("retry", "arrow.clockwise", "↻", false, cx).tooltip(crate::tooltip::tip(&why)))
+            })
             .child(div().flex_shrink(1.).min_w_0().overflow_hidden().flex().items_center().gap(px(6.)).children(config))
             .child(button("mute", if v.muted { "mic.slash.fill" } else { "mic.slash" }, "m", v.muted, cx))
             .child(button("end", "xmark", "×", true, cx))

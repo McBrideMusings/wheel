@@ -65,7 +65,7 @@ pub fn ops() -> &'static [&'static str] {
 
 /// The events a client checks the server for before relying on them, as serde writes them in `ev`.
 /// `status` lists them after the ops, so a client reads both from one list (ADR-0050).
-pub const EVENTS: &[&str] = &["voice_said"];
+pub const EVENTS: &[&str] = &["voice_said", "voice_gone"];
 
 /// The ops that are traffic, not a person's action: keystrokes, resizes, polls, subscriptions,
 /// reads a pane makes on its own, reports programs send. A client logs a request of one only when
@@ -296,9 +296,10 @@ mod tests {
 
     #[test]
     fn each_listed_event_is_a_server_msg_and_status_lists_it_after_the_ops() {
-        let said = crate::ServerMsg::VoiceSaid { agent: "a".into(), turn: 1, text: "Hi.".into(), ms: 5, done: false };
-        let ev = serde_json::to_value(&said).unwrap()["ev"].as_str().unwrap().to_owned();
-        assert_eq!(EVENTS, [ev.as_str()]);
+        let name = |msg: crate::ServerMsg| serde_json::to_value(&msg).unwrap()["ev"].as_str().unwrap().to_owned();
+        let said = name(crate::ServerMsg::VoiceSaid { agent: "a".into(), turn: 1, text: "Hi.".into(), ms: 5, done: false });
+        let gone = name(crate::ServerMsg::VoiceGone { agent: "a".into() });
+        assert_eq!(EVENTS, [said.as_str(), gone.as_str()]);
         let listed: Vec<&str> = offered().collect();
         assert_eq!(listed.len(), ops().len() + EVENTS.len());
         assert!(Offer::ours().has("voice_said") && Offer::ours().lacks().is_empty());

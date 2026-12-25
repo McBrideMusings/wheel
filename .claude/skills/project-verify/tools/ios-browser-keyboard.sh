@@ -65,3 +65,4 @@ if step keyboard; then
   ack keyboard
 fi
 ios_ui_finish keyboard
+finish

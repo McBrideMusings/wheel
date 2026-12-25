@@ -78,6 +78,16 @@ impl Client {
                 let (id, result) = self.eval_for_debug(pane, js);
                 return Answer::Eval(id, result);
             }
+            // Count the pane's page visible for `seconds`, so a hidden app's page runs as one on screen.
+            "/web/hold" => {
+                let (Some(pane), Some(seconds)) = (q("pane"), q("seconds").and_then(|s| s.parse::<f64>().ok())) else { return refuse(BAD, "pane=<id> and seconds=<n> are required") };
+                self.open_waiting_view(&pane);
+                if !self.native.hold(&pane, seconds) {
+                    return refuse(MISSING, &format!("pane {pane} has no web view"));
+                }
+                self.log(format!("debug: web hold on {pane} for {seconds} s"));
+                return ok(serde_json::json!({}));
+            }
             "/key" => {
                 let Some(keys) = q("keys") else { return refuse(BAD, "keys=<chord> is required") };
                 let Some(chord) = crate::keymap::KeyChord::parse(&keys) else { return refuse(BAD, "keys must be a chord such as shift+cmd+d or escape") };
@@ -1293,8 +1303,8 @@ impl Client {
             crate::transcript::Kind::User { text, .. } => Some(text.clone()),
             _ => None,
         }));
-        out["voice"] = json!({"phase": v.phase.name(), "owner": v.owner.as_ref().map(|o| json!({"window": o.window, "agent": o.agent})), "muted": v.muted, "level": v.level,
-            "said": v.said.as_ref().map(|s| json!({"agent": s.owner.agent, "text": s.text, "id": s.id})), "caption": v.caption, "problem": v.problem, "reply_waiting": v.reply_waiting(),
+        out["voice"] = json!({"phase": v.phase.name(), "word": crate::voice::look(v).word, "cue": v.cue(), "owner": v.owner.as_ref().map(|o| json!({"window": o.window, "agent": o.agent})), "muted": v.muted, "level": v.level,
+            "said": v.said.as_ref().map(|s| json!({"agent": s.owner.agent, "text": s.text, "id": s.id})), "caption": v.caption, "heard": v.heard, "problem": v.problem, "reply_waiting": v.reply_waiting(),
             "session": self.voice.as_ref().map(|s| json!({"agent": s.agent, "pane": s.pane, "place": self.voice_place().map(|(_, p)| if p == crate::voice::Place::Floating { "floating" } else { "docked" }), "holder": s.holder, "sent": s.sent})), "last_user": last_user});
         out["dictation"] = json!({"phase": d.phase.name(), "owner": d.owner, "window": d.window, "problem": d.problem, "problem_owner": d.problem_owner,
             "heard": d.heard.as_ref().map(|h| json!({"owner": h.owner, "window": h.window, "text": h.text, "id": h.id})),

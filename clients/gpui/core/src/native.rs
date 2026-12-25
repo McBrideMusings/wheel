@@ -103,6 +103,9 @@ pub trait Host {
     }
     /// The feed of `pane` is over: let go of every key and button it holds, and of the page.
     fn feed_end(&self, _pane: &str) {}
+    /// Count `pane`'s web view visible for `seconds`, as a recording does, for a check of the hidden
+    /// app; false when the slot holds none.
+    fn hold(&self, pane: &str, seconds: f64) -> bool;
     /// The pictures of plugin pane `pane`'s shown embed slots (`<pane>#<node>`: a web page, a map, a
     /// video stream), handed to `done` once every one is drawn; a slot that drew nothing is left out.
     fn embed_pictures(&self, pane: &str, done: Box<dyn FnOnce(Vec<EmbedPicture>)>);
@@ -467,6 +470,10 @@ impl Native {
         if let Some(h) = self.host() {
             h.feed_end(pane);
         }
+    }
+    /// [`Host::hold`]; false without a host.
+    pub fn hold(&self, pane: &str, seconds: f64) -> bool {
+        self.host().is_some_and(|h| h.hold(pane, seconds))
     }
     /// Plugin pane `pane`'s embed slot pictures ([`Host::embed_pictures`]); none without a host.
     pub fn embed_pictures(&self, pane: &str, done: Box<dyn FnOnce(Vec<EmbedPicture>)>) {

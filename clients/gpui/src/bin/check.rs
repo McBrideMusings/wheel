@@ -45,10 +45,10 @@ impl Connection {
     }
 }
 
-/// Nothing is cut out of a pane's native view but the focused pane's 2 pt border: both sides and the bottom.
+/// Nothing is cut out of a pane's native view but the focused pane's 1 pt border: both sides and the bottom.
 fn uncovered(pane: &Value) -> bool {
     let Some(holes) = pane["bridge"]["holes"].as_array() else { return false };
-    let thin = |at: usize| holes.iter().filter(|h| h[at] == 2.0).count();
+    let thin = |at: usize| holes.iter().filter(|h| h[at] == 1.0).count();
     if pane["focused"] == true { holes.len() == 3 && thin(2) == 2 && thin(3) == 1 } else { holes.is_empty() }
 }
 
@@ -3670,7 +3670,7 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     };
 
     let clip = dir.join("turn.wav");
-    spoken_clip(&clip, "Please run the tests in the daemon.")?;
+    spoken_clip(&clip, "Please run the tests in the daemon, and then tell me which of them failed and why, so I can look at each one.")?;
     // SAFETY: as in SpeechCleanup.
     unsafe {
         std::env::set_var("WHEEL_SPEECH_MODELS", &models);
@@ -3678,13 +3678,27 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
         std::env::set_var("WHEEL_VOICE_SILENT", "1");
     }
     press_named(&native, window, &agent_name, "voice", cx).await?;
+    // A half-typed message stays in the box while speech goes on its own.
+    window.update(cx, |c, _, _| c.set_draft(&agent_name, "half typed".into()))?;
     let started = std::time::Instant::now();
     let mut seen: Vec<String> = vec![];
+    let mut heard = String::new();
+    let mut words: Vec<String> = vec![];
     let mut v = Value::Null;
     while started.elapsed() < Duration::from_secs(120) {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
         v = state(cx)?;
         let phase = v["phase"].as_str().unwrap_or("").to_owned();
+        let word = v["word"].as_str().unwrap_or("").to_owned();
+        if words.last() != Some(&word) {
+            words.push(word);
+        }
+        // The words show in the bar while they are being said; the last picture has the most.
+        if phase == "hearing" && v["heard"].as_str().is_some_and(|h| !h.is_empty()) {
+            draw(window, None, cx)?;
+            draw(window, Some(output.join("voice-hearing.png")), cx)?;
+            heard = v["heard"].as_str().unwrap_or("").to_owned();
+        }
         if seen.last() != Some(&phase) {
             if phase == "listening" && !seen.contains(&phase) {
                 draw(window, None, cx)?;
@@ -3701,9 +3715,14 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
         }
     }
     let seconds = started.elapsed().as_secs_f32();
+    ensure!(v["word"] == "Listening", "the bar never said the voice agent is up: words {words:?}; {v}");
+    ensure!(!heard.is_empty(), "no words showed while the clip was heard: phases {seen:?}; {v}");
     ensure!(v["session"]["holder"].is_string(), "voice mode holds no lease: {v}");
     let spoken = v["last_user"].as_str().unwrap_or("").to_lowercase();
     ensure!(spoken.contains("run the tests"), "voice sent {spoken:?}, not the clip's words; phases {seen:?}; {v}");
+    let draft = window.update(cx, |c, _, _| c.draft(&agent_name))?;
+    ensure!(draft == "half typed" && !spoken.contains("half typed"), "speech took the draft: draft {draft:?}, sent {spoken:?}");
+    window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
     ensure!(seen.iter().any(|p| p == "speaking") && v["caption"].as_str().is_some_and(|c| c.contains("echo")), "the reply was not spoken: phases {seen:?}; {v}");
     draw(window, None, cx)?;
     ensure!(drawn("voice-pill", cx)? && drawn("voice-orb", cx)? && drawn("voice-mute", cx)? && drawn("voice-end", cx)?, "the pill lacks its controls");
@@ -3720,6 +3739,36 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     draw(window, Some(output.join("voice-muted.png")), cx)?;
     press_named(&native, window, &agent_name, "voice-mute", cx).await?;
     let holder = v["session"]["holder"].clone();
+    // Words that were not taken stay on the bar, and its button sends them.
+    window.update(cx, |c, _, cx| {
+        c.keep_unsent(&agent_name, "send me again");
+        cx.notify();
+    })?;
+    draw(window, None, cx)?;
+    ensure!(drawn("voice-retry", cx)?, "kept words offered no way to send them");
+    draw(window, Some(output.join("voice-unsent.png")), cx)?;
+    press_named(&native, window, &agent_name, "voice-retry", cx).await?;
+    let mut sent_again = false;
+    for _ in 0..50 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        if state(cx)?["last_user"] == "send me again" && !drawn("voice-retry", cx)? {
+            sent_again = true;
+            break;
+        }
+    }
+    ensure!(sent_again, "Send again did not send the kept words: {}", state(cx)?);
+    // Refused words for a conversation voice is not on go to its draft.
+    window.update(cx, |c, _, _| c.say("no-such-agent", "refused words".into()))?;
+    let mut refused = String::new();
+    for _ in 0..30 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        refused = window.update(cx, |c, _, _| c.draft("no-such-agent"))?;
+        if !refused.is_empty() {
+            break;
+        }
+    }
+    ensure!(refused == "refused words", "a refused spoken message left {refused:?}");
     press_named(&native, window, &agent_name, "voice-end", cx).await?;
     for _ in 0..30 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;
@@ -3730,7 +3779,7 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     draw(window, None, cx)?;
     let closed = state(cx)?;
     ensure!(closed["phase"] == "off" && closed["session"].is_null() && !drawn("voice-pill", cx)? && drawn("voice", cx)?, "X left voice mode open: {closed}");
-    let report = json!({"asked": asking["phase"], "floated": floating["session"]["place"], "phases": seen, "sent": spoken, "caption": v["caption"], "lease_holder": holder, "seconds": seconds});
+    let report = json!({"asked": asking["phase"], "floated": floating["session"]["place"], "phases": seen, "words": words, "sent": spoken, "caption": v["caption"], "lease_holder": holder, "seconds": seconds});
     let mut run = Run { connection, layouts, window, native, markers, output };
     zoom_pane(&mut run, &agent_pane, false, cx).await?;
     Ok((run, report))
