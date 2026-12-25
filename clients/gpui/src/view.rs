@@ -38,6 +38,7 @@ mod messages;
 mod metrics;
 pub use menubar::{MenuBar, Popover, focused_client, menu_bar, reopen, start as start_menu_bar};
 pub use little::{MIN_SIZE as LITTLE_MIN_SIZE, SIZE as LITTLE_SIZE};
+mod pane_feed;
 mod pane_image;
 mod rem;
 mod pane_info;
@@ -395,6 +396,7 @@ pub struct Client {
     pub pane_info: Option<pane_info::PaneInfo>,
     /// Copy Pane Image: the renders asked of the pane host, what came back, and when the notice goes.
     pane_images: pane_image::PaneImages,
+    pane_feeds: pane_feed::PaneFeeds,
     /// The bookmarks wheeld last listed for each browser or empty pane, and the requests waiting for a list.
     bookmarks: HashMap<String, Vec<wheel_proto::BookmarkInfo>>,
     bookmark_reqs: HashMap<u64, String>,
@@ -402,6 +404,10 @@ pub struct Client {
     bookmarks_asked: HashMap<String, (String, std::time::Instant)>,
     /// wheeld's last refusal of a request about an agent's messages, shown under its composer.
     composer_errors: HashMap<String, String>,
+    /// Spoken turns wheeld has not answered yet: request, then agent and words.
+    spoken_reqs: HashMap<u64, (String, String)>,
+    /// Spoken words wheeld did not take, by agent, kept on the voice bar to send again.
+    unsent: HashMap<String, String>,
     /// Each agent's composer text input, made when its composer is first drawn. `drafts` stays
     /// the model every other piece reads; an edit in the input copies into it.
     inputs: HashMap<String, gpui::Entity<InputState>>,
@@ -789,7 +795,7 @@ impl Client {
         Self {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), ring: Default::default(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), card_frames: vec![], toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
-            native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
+            native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), spoken_reqs: HashMap::new(), unsent: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], footer_drawn: HashMap::new(), strip_drawn: None, plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(), item_actions: HashMap::new(),
@@ -800,7 +806,7 @@ impl Client {
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
+            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pane_feeds: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
             name_edit: None, pending_show: None, pending_pane: None, pump: None, term_pump: None,
         }
     }
@@ -834,6 +840,7 @@ impl Client {
                     if let ServerMsg::Status { agents, perms, uptime_secs, strips, .. } = message.as_ref() {
                         self.strips = strips.iter().map(|s| (s.space.clone(), s.clone())).collect();
                         let offer = message.offer();
+                        self.offer_feeds(offer.as_ref().is_some_and(|o| o.has("feed_offer")));
                         let new_offer = self.server_offer != offer;
                         if new_offer && let Some(offer) = &offer {
                             self.log(format!("server protocol {}, level {}; lacks {:?}", offer.protocol, offer.compat, offer.lacks()));
@@ -884,7 +891,7 @@ impl Client {
                     true
                 }
                 None => {
-                    if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_close_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) || self.on_files_message(message.as_ref()) {
+                    if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_close_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) || self.on_files_message(message.as_ref()) || self.on_feed_message(message.as_ref()) {
                         return false;
                     }
                     match message.as_ref() {
@@ -1066,6 +1073,7 @@ impl Client {
                         ServerMsg::LeaseClaimed { req, owner, .. } => self.on_lease_claimed(*req, owner),
                         ServerMsg::Lease { key, owner } => self.on_lease(key, owner.as_deref()),
                         ServerMsg::VoiceSaid { agent, turn, text, done, .. } => self.on_voice_said(agent, *turn, text, *done),
+                        ServerMsg::VoiceGone { agent } => self.on_voice_gone(agent),
                         ServerMsg::Started { req, pane, agent: Some(forked), .. } if self.agent_reqs.contains_key(req) => {
                             self.log(format!("forked into {forked} in pane {pane}"));
                             self.on_agent_answer(*req, None);
@@ -1180,8 +1188,10 @@ impl Client {
                 false
             }
             Event::Down(reason) => {
+                self.drop_feeds();
                 self.plugin_link_down(&reason);
                 self.embeds_link_down();
+                self.voice_link_down();
                 self.link = Link::Down(reason);
                 // A host that could not be reached takes the menu item waiting on it with it.
                 self.win.after_switch = None;
@@ -1573,7 +1583,7 @@ impl Client {
         let bar = self.edge_bar().map(|r| (r, 0.));
         let more = self.sidebar_more_rect().map(|r| (r, f64::from(MORE_MENU_RADIUS)));
         let picker = self.picker_card.as_ref().map(|c| (c.2, f64::from(PICKER_RADIUS)));
-        chip.into_iter().chain(list).chain(bar).chain(self.toast_frames.borrow().iter().copied()).chain(more).chain(picker).collect()
+        chip.into_iter().chain(list).chain(bar).chain(self.toast_frames.borrow().iter().copied()).chain(more).chain(picker).chain(self.window_feed_stop_rect()).chain(self.window_feed_frame_rects()).collect()
     }
     /// The corner radius of each of `holes` (window rects): the overlay's or popped card's it was
     /// cut for; any other hole is square.
@@ -3351,7 +3361,7 @@ impl Client {
         let body = timing::timed(key, None, body.into_any_element());
         let focused = self.focus.current.as_ref() == Some(&p.leaf.id);
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::PANE_BG)).rounded(px(crate::racks::desktop::PANE_RADIUS)).overflow_hidden()
-            .border_1().border_color(rgb(if focused { crate::racks::ACCENT } else { crate::racks::PANE_BORDER }))
+            .border_1().border_color(rgb(if self.fed(&p.leaf.id) { crate::racks::STOPPED } else if focused { crate::racks::ACCENT } else { crate::racks::PANE_BORDER }))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = p.leaf.id.clone();
                 // A press in an agent pane's transcript band starts a pointer selection.
@@ -3481,6 +3491,8 @@ impl Client {
             .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || p.leaf.kind == "files" { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
             .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
             .children(self.view_float(&p.leaf, r.w, cx))
+            // A watched pane is framed in red, a second line inside the card's makes it 2 pt.
+            .children(self.fed(&p.leaf.id).then(|| div().absolute().left_0().top_0().w(px(r.w - 2.)).h(px(r.h - 2.)).rounded(px(crate::racks::desktop::PANE_RADIUS - 1.)).border(px(focus_ring::WATCHED - 1.)).border_color(rgb(crate::racks::STOPPED))))
     }
     /// The strip along the top of a card of two or more panes, which moves the card.
     fn card_strip(&self, card: &Card, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -3891,6 +3903,12 @@ stages.mark("chrome");
         }
         if let Some(pill) = self.voice_float(w, h, cx) {
             root = root.child(pill);
+        }
+        if self.fed(pane_feed::APP) {
+            root = root.child(div().absolute().left_0().top_0().size_full().border(px(pane_feed::FRAME)).border_color(rgb(crate::racks::STOPPED)));
+        }
+        if let Some(stop) = self.window_feed_stop(cx) {
+            root = root.child(stop);
         }
         root = root.child(self.toast_stack(w, h, window, cx));
         if let Some(card) = link_card {

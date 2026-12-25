@@ -349,12 +349,104 @@ pub fn stop_pair() -> (Stop, Stopped) {
     (Stop(flag.clone()), Stopped(flag))
 }
 
-/// Send `send` to the wheeld whose socket is at `socket_url` (secured by `tls`), with `token`,
-/// handing `on` the reply's head and then each piece of its body. Blocks until the body ends,
-/// the request fails or `stopped` fires; the connect and the head must come within [`DEADLINE`],
-/// the body may take as long as it runs (a page's event stream never ends).
+/// Page requests' connections, kept after a reply for the next one: opening one costs two round
+/// trips, and a video asks hundreds of times over. They live on a runtime of their own, which
+/// drives them between requests.
+static IDLE: std::sync::Mutex<Vec<Idle>> = std::sync::Mutex::new(Vec::new());
+
+/// Kept per process. wheeld refuses a peer past 16 connections, which the socket and streams share.
+const IDLE_CAP: usize = 4;
+const IDLE_FOR: Duration = Duration::from_secs(20);
+
+type Sender = hyper::client::conn::http1::SendRequest<http_body_util::Full<hyper::body::Bytes>>;
+
+/// What a kept connection was made to: it serves only a request that would make the same one.
+#[derive(Clone, PartialEq)]
+struct Peer {
+    secure: bool,
+    address: String,
+    pin: Option<String>,
+}
+
+struct Idle {
+    peer: Peer,
+    sender: Sender,
+    /// Wall time: an `Instant` stands still while a Mac sleeps, and the connection does not survive it.
+    since: std::time::SystemTime,
+}
+
+fn page_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
+    static RUNTIME: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> = std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| tokio::runtime::Builder::new_multi_thread().worker_threads(1).thread_name("wheel-page net").enable_all().build().map_err(|e| e.to_string()))
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn idle() -> std::sync::MutexGuard<'static, Vec<Idle>> {
+    let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+    idle.retain(|i| !i.sender.is_closed() && i.since.elapsed().is_ok_and(|age| age < IDLE_FOR));
+    idle
+}
+
+fn kept(peer: &Peer) -> Option<Sender> {
+    let mut idle = idle();
+    let at = idle.iter().rposition(|i| i.peer == *peer)?;
+    Some(idle.remove(at).sender)
+}
+
+fn keep(peer: Peer, sender: Sender) {
+    let mut idle = idle();
+    if idle.len() >= IDLE_CAP {
+        idle.remove(0);
+    }
+    idle.push(Idle { peer, sender, since: std::time::SystemTime::now() });
+    drop(idle);
+    // Closed on time, not at the next request: each holds one of wheeld's places.
+    tokio::spawn(async {
+        tokio::time::sleep(IDLE_FOR).await;
+        drop(self::idle());
+    });
+}
+
+/// Send `request` on a kept connection to `peer`, or a new one, and hand back the reply and the
+/// connection it came on.
+async fn reply(at: &Address, peer: &Peer, tls: Option<rustls::ClientConfig>, request: hyper::Request<http_body_util::Full<hyper::body::Bytes>>) -> Result<(hyper::Response<hyper::body::Incoming>, Sender), String> {
+    let method = request.method().clone();
+    let failed = |e: hyper::Error| format!("{method} {}: {e}", at.authority);
+    let mut request = request;
+    let mut reused = kept(peer);
+    if let Some(sender) = reused.as_mut() {
+        if sender.ready().await.is_err() {
+            reused = None;
+        }
+    }
+    if let Some(mut sender) = reused {
+        // wheeld may close a kept connection just as it is used. A request never written comes back
+        // to be sent again, and one that changes nothing may be sent twice (RFC 9110 9.2.2).
+        let again = matches!(method, hyper::Method::GET | hyper::Method::HEAD | hyper::Method::OPTIONS).then(|| request.clone());
+        match sender.try_send_request(request).await {
+            Ok(reply) => return Ok((reply, sender)),
+            Err(mut e) => match e.take_message().or(again) {
+                Some(unsent) => request = unsent,
+                None => return Err(failed(e.into_error())),
+            },
+        }
+    }
+    let io = at.connect(tls).await?;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io)).await.map_err(failed)?;
+    tokio::spawn(connection);
+    let reply = sender.send_request(request).await.map_err(failed)?;
+    Ok((reply, sender))
+}
+
+/// Send `send` to the wheeld whose socket is at `socket_url` (secured by `tls`, which trusts
+/// `pin`), with `token`, handing `on` the reply's head and then each piece of its body. Blocks
+/// until the body ends, the request fails or `stopped` fires; the connect and the head must come
+/// within [`DEADLINE`], the body may take as long as it runs (a page's event stream never ends).
 pub fn send_blocking(
     socket_url: &str,
+    pin: Option<&str>,
     tls: Option<rustls::ClientConfig>,
     token: &str,
     send: PageRequest,
@@ -362,6 +454,7 @@ pub fn send_blocking(
     mut on: impl FnMut(Streamed),
 ) -> Result<(), String> {
     let at = Address::of(socket_url)?;
+    let peer = Peer { secure: at.secure, address: at.with_port.clone(), pin: pin.map(str::to_owned) };
     let method = hyper::Method::from_bytes(send.method.as_bytes()).map_err(|e| e.to_string())?;
     let mut request = hyper::Request::builder().method(method.clone()).uri(&send.target).header("host", &at.authority).header("authorization", format!("Bearer {token}"));
     for (name, value) in &send.headers {
@@ -372,14 +465,13 @@ pub fn send_blocking(
     }
     let request = request.body(http_body_util::Full::new(hyper::body::Bytes::from(send.body))).map_err(|e| e.to_string())?;
     let failed = |e: hyper::Error| format!("{method} {}: {e}", at.authority);
-    runtime()?.block_on(async {
-        let head = async {
-            let io = at.connect(tls).await?;
-            let (mut sender, connection) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io)).await.map_err(failed)?;
-            tokio::spawn(connection);
-            sender.send_request(request).await.map_err(failed)
-        };
-        let reply = tokio::select! {
+    page_runtime()?.block_on(async {
+        // A stopped request is not sent at all, however ready a kept connection is.
+        if stopped.is_stopped() {
+            return Ok(());
+        }
+        let head = reply(&at, &peer, tls, request);
+        let (reply, mut sender) = tokio::select! {
             _ = stopped.fired() => return Ok(()),
             reply = tokio::time::timeout(DEADLINE, head) => reply.map_err(|_| format!("wheeld at {} did not answer in {}s", at.with_port, DEADLINE.as_secs()))??,
         };
@@ -388,11 +480,12 @@ pub fn send_blocking(
         let mut body = reply.into_body();
         loop {
             let frame = tokio::select! {
+                // A connection left mid-body is dropped with its sender.
                 _ = stopped.fired() => return Ok(()),
                 frame = body.frame() => frame,
             };
             match frame {
-                None => return Ok(()),
+                None => break,
                 Some(Err(e)) => return Err(failed(e)),
                 Some(Ok(frame)) => {
                     if let Ok(data) = frame.into_data() {
@@ -401,6 +494,10 @@ pub fn send_blocking(
                 }
             }
         }
+        if sender.ready().await.is_ok() {
+            keep(peer, sender);
+        }
+        Ok(())
     })
 }
 
@@ -430,7 +527,7 @@ mod tests {
         let (_stop, stopped) = stop_pair();
         let mut got = vec![];
         let send = PageRequest { method: "POST".into(), target: "/artifacts/p1/save?x=1".into(), headers: vec![("x-page".into(), "yes".into())], body: b"{}".to_vec() };
-        send_blocking(&url, None, "tok", send, &stopped, |s| got.push(s)).unwrap();
+        send_blocking(&url, None, None, "tok", send, &stopped, |s| got.push(s)).unwrap();
         let sent = server.join().unwrap();
         assert!(sent.starts_with("POST /artifacts/p1/save?x=1 HTTP/1.1\r\n"), "{sent}");
         assert!(sent.contains("authorization: Bearer tok") && sent.contains("x-page: yes") && sent.ends_with("{}"), "{sent}");
@@ -447,7 +544,7 @@ mod tests {
         let (stop, stopped) = stop_pair();
         let stop = std::sync::Mutex::new(Some(stop));
         let mut chunks = 0;
-        send_blocking(&url, None, "tok", PageRequest { method: "GET".into(), target: "/e".into(), ..Default::default() }, &stopped, |s| {
+        send_blocking(&url, None, None, "tok", PageRequest { method: "GET".into(), target: "/e".into(), ..Default::default() }, &stopped, |s| {
             if matches!(s, Streamed::Chunk(_)) {
                 chunks += 1;
                 // The first event arrived: the page goes away.
@@ -467,8 +564,37 @@ mod tests {
         stop.stop();
         let started = std::time::Instant::now();
         let mut got = 0;
-        send_blocking(&url, None, "tok", PageRequest { method: "GET".into(), target: "/next".into(), ..Default::default() }, &stopped, |_| got += 1).unwrap();
+        send_blocking(&url, None, None, "tok", PageRequest { method: "GET".into(), target: "/next".into(), ..Default::default() }, &stopped, |_| got += 1).unwrap();
         assert!(stopped.is_stopped() && got == 0 && started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_second_request_uses_the_first_connection_and_a_closed_one_is_replaced() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        // Two answers on the first connection, which then closes; one on a second.
+        let server = std::thread::spawn(move || {
+            for answers in [2, 1] {
+                let (mut stream, _) = listener.accept().unwrap();
+                for _ in 0..answers {
+                    let mut got = vec![0u8; 4096];
+                    assert!(stream.read(&mut got).unwrap() > 0);
+                    stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok").unwrap();
+                }
+            }
+        });
+        for n in 0..3 {
+            let (_stop, stopped) = stop_pair();
+            let mut body = vec![];
+            send_blocking(&url, None, None, "tok", PageRequest { method: "GET".into(), target: "/a".into(), ..Default::default() }, &stopped, |s| {
+                if let Streamed::Chunk(c) = s {
+                    body.extend(c);
+                }
+            })
+            .unwrap();
+            assert_eq!(body, b"ok", "request {n}");
+        }
+        server.join().unwrap();
     }
 
     #[test]

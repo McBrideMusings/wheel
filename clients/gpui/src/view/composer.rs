@@ -400,17 +400,16 @@ impl Client {
     }
 
     /// Send what the person said as a message of its own: the draft and its files stay as they are.
-    /// With no wheeld to take it, the words go to the draft so they are not lost.
-    pub(super) fn send_spoken(&mut self, agent: &str, text: String) {
+    /// Returns the request wheeld will answer, or None when nothing was sent.
+    pub(super) fn send_spoken(&mut self, agent: &str, text: String) -> Option<u64> {
         if self.paused() || self.link != Link::Up {
-            let draft = self.draft(agent);
-            self.set_draft(agent, crate::dictation::dictated(&draft, &text));
-            self.composer_errors.insert(agent.to_owned(), "Not connected to wheeld; what you said is in the box.".into());
-            return;
+            self.composer_errors.insert(agent.to_owned(), "Not connected to wheeld.".into());
+            return None;
         }
         self.follow_end(agent);
         let req = self.agent_req(agent, false, None);
         self.send(&ClientMsg::AgentSend { req: Some(req), agent: agent.to_owned(), text });
+        Some(req)
     }
 
     /// A request id for an op on `agent`'s messages, kept until wheeld answers it.
@@ -424,6 +423,7 @@ impl Client {
     /// wheeld answered `req`: an `ok`, `agent_queued`, or a refusal (`refused`, shown under the
     /// composer; a message being edited stays in place).
     pub(super) fn on_agent_answer(&mut self, req: u64, refused: Option<&str>) {
+        self.voice_answered(req, refused);
         let Some(r) = self.agent_reqs.remove(&req) else { return };
         if let Some(why) = refused {
             if let Some(turn) = r.editing {

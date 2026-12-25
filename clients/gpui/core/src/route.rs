@@ -55,11 +55,23 @@ struct Held {
     /// Subscribers that sent `render_offer` / `window_offer`.
     render_offered: BTreeSet<u32>,
     window_offered: BTreeSet<u32>,
+    /// Subscribers that sent `feed_offer`, and each live feed's one window.
+    feed_offered: BTreeSet<u32>,
+    live: HashMap<u64, LiveFeed>,
     /// A `render_pane` or `inspect_pane` sent to several subscribers: who has not answered yet.
     renders: HashMap<u64, Render>,
     /// Subscribers that sized each term: wheeld keeps one size per term per socket, which
     /// `term_detach` lets go of.
     terms: HashMap<String, BTreeSet<u32>>,
+}
+
+/// A feed of a pane (ADR-0083), which one window sends.
+struct LiveFeed {
+    owner: u32,
+    /// The windows still to ask while the owner has sent no picture.
+    rest: Vec<u32>,
+    pane: String,
+    pictured: bool,
 }
 
 /// A render or inspect request waiting on the subscribers it was sent to.
@@ -122,6 +134,15 @@ impl Router {
         }
         held.terms.retain(|_, h| !h.is_empty());
         out.extend(self.procs_change());
+        self.held.feed_offered.remove(&n);
+        for feed in self.held.live.values_mut() {
+            feed.rest.retain(|s| *s != n);
+        }
+        let closed: Vec<u64> = self.held.live.iter().filter(|(_, f)| f.owner == n).map(|(id, _)| *id).collect();
+        for id in closed {
+            self.held.live.remove(&id);
+            out.push(crate::daemon::frame(&wheel_proto::ClientMsg::FeedEnded { id, message: "the window showing the pane closed".into() }));
+        }
         self.held.render_offered.remove(&n);
         self.held.window_offered.remove(&n);
         // A render waiting on the one who left: its silence is a refusal.
@@ -169,6 +190,13 @@ impl Router {
         }
         self.held.renders.remove(&id);
         Some(json!({"op": "render_refused", "id": id, "message": message}).to_string())
+    }
+
+    /// Feed `id`'s window sent a picture: it is the feed's from now on.
+    pub fn pictured(&mut self, id: u64) {
+        if let Some(feed) = self.held.live.get_mut(&id) {
+            feed.pictured = true;
+        }
     }
 
     /// A subscriber answered render `id` with its bytes, over HTTP: nobody else answers it.
@@ -237,6 +265,24 @@ impl Router {
                     }
                     None => answer_ok(n, req),
                 };
+            }
+            "feed_offer" => {
+                held.feed_offered.insert(n);
+            }
+            // A window that cannot show the pane hands the feed to the next, before any picture.
+            "feed_ended" => {
+                let id = frame.get("id").and_then(Value::as_u64).unwrap_or_default();
+                let Some(feed) = held.live.get_mut(&id) else { return Outgoing::Hold };
+                if feed.owner != n {
+                    return Outgoing::Hold;
+                }
+                if !feed.pictured && !feed.rest.is_empty() {
+                    feed.owner = feed.rest.remove(0);
+                    let start = ServerMsg::FeedStart { id, pane: feed.pane.clone() };
+                    self.tells.push((feed.owner, Event::Message(Box::new(start))));
+                    return Outgoing::Hold;
+                }
+                held.live.remove(&id);
             }
             "render_offer" => {
                 held.render_offered.insert(n);
@@ -313,6 +359,27 @@ impl Router {
                 };
                 self.held.renders.insert(*id, Render { left: asked.clone(), alone });
                 return to(asked.into_iter().collect(), message);
+            }
+            ServerMsg::FeedStart { id, pane } => {
+                let mut rest: Vec<u32> = self.held.feed_offered.iter().copied().filter(|n| self.subscribers.get(n).is_some_and(|events| !events.is_closed())).collect();
+                if rest.is_empty() {
+                    self.back.push(crate::daemon::frame(&wheel_proto::ClientMsg::FeedEnded { id: *id, message: "no window of this app is open".into() }));
+                    return vec![];
+                }
+                let owner = rest.remove(0);
+                self.held.live.insert(*id, LiveFeed { owner, rest, pane: pane.clone(), pictured: false });
+                return vec![(owner, message)];
+            }
+            ServerMsg::FeedStop { id } => {
+                return self.held.live.remove(id).map(|feed| (feed.owner, message)).into_iter().collect();
+            }
+            ServerMsg::FeedInput { id, input, .. } => {
+                if let Some(feed) = self.held.live.get(id) {
+                    return vec![(feed.owner, message)];
+                }
+                let error = Some("the pane is not being fed".to_owned());
+                self.back.push(crate::daemon::frame(&wheel_proto::ClientMsg::FeedInputDone { id: *id, input: *input, error }));
+                return vec![];
             }
             ServerMsg::Agent { agent, .. } => {
                 let holders = self.held.agents.get(agent).map(|h| h.iter().copied().collect()).unwrap_or_default();
@@ -604,5 +671,25 @@ mod tests {
         assert!(r.incoming(m, &raw).is_empty(), "the menu bar is not asked");
         let back: Vec<Value> = r.take_back().iter().map(|t| serde_json::from_str(t).unwrap()).collect();
         assert_eq!(back, [json!({"op":"window_answer","id":3,"error":"no window of this app is open"})]);
+    }
+
+    #[test]
+    fn one_window_sends_a_feed_and_a_refusal_hands_it_on() {
+        let (mut r, _rx) = router(2);
+        for n in 1..=2 {
+            sent(r.outgoing(n, r#"{"op":"feed_offer"}"#));
+        }
+        let (start, raw) = msg(json!({"ev":"feed_start","id":3,"pane":"p1"}));
+        let to: Vec<u32> = r.incoming(start, &raw).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(to, [1]);
+        assert_eq!(r.outgoing(1, r#"{"op":"feed_ended","id":3,"message":"not shown"}"#), Outgoing::Hold);
+        let tells = r.take_tells();
+        assert!(matches!(tells.as_slice(), [(2, Event::Message(_))]), "{tells:?}");
+        r.pictured(3);
+        let (input, raw) = msg(json!({"ev":"feed_input","id":3,"input":4,"events":[]}));
+        assert_eq!(r.incoming(input, &raw).into_iter().map(|(n, _)| n).collect::<Vec<_>>(), [2]);
+        assert_eq!(sent(r.outgoing(2, r#"{"op":"feed_input_done","id":3,"input":4}"#))["input"], 4);
+        let undo = r.leave(2);
+        assert!(undo.iter().any(|f| f.contains("feed_ended")), "{undo:?}");
     }
 }

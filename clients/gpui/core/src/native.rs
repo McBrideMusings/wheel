@@ -8,7 +8,21 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{cell::Cell, ffi::c_void, rc::Rc};
-use wheel_proto::ConsoleEntry;
+use wheel_proto::{ConsoleEntry, FeedEvent};
+
+/// One picture of a fed pane and what was held on it when it was taken.
+pub struct FeedFrame {
+    /// Tightly packed BGRA.
+    pub bgra: Vec<u8>,
+    pub width: usize,
+    pub height: usize,
+    /// In the picture's pixels; None when the pointer is not over the pane.
+    pub pointer: Option<(u32, u32)>,
+    pub buttons: Vec<&'static str>,
+    pub keys: Vec<String>,
+    /// How long the main thread was held to take it.
+    pub cost: std::time::Duration,
+}
 
 /// A window's native pane host (`appkit::pane_host` in the app crate, which links AppKit): one
 /// slot view per native pane in the window's content view, where it sits, what is cut out of it,
@@ -74,6 +88,21 @@ pub trait Host {
     fn reload(&self, pane: &str) -> bool;
     /// `render_pane` `id` when `pane`'s slot holds a WKWebView, answered with a frame; false when it holds none.
     fn render(&self, id: u64, pane: &str, full: bool) -> bool;
+    /// Start picturing browser or web pane `pane` for a live feed (ADR-0083): its page is kept
+    /// drawing until [`Host::feed_end`]. The error says why it cannot be fed.
+    fn feed_begin(&self, _pane: &str) -> Result<(), String> {
+        Err("this client cannot send a feed of a pane".into())
+    }
+    /// One picture of a fed pane, handed to `done` once the page has drawn it.
+    fn feed_frame(&self, _pane: &str, done: Box<dyn FnOnce(Result<FeedFrame, String>)>) {
+        done(Err("this client cannot send a feed of a pane".into()))
+    }
+    /// Apply a feed's clicks and keys to a fed pane's page, moving no focus.
+    fn feed_input(&self, _pane: &str, _events: &[FeedEvent]) -> Result<(), String> {
+        Err("this client cannot send a feed of a pane".into())
+    }
+    /// The feed of `pane` is over: let go of every key and button it holds, and of the page.
+    fn feed_end(&self, _pane: &str) {}
     /// Count `pane`'s web view visible for `seconds`, as a recording does, for a check of the hidden
     /// app; false when the slot holds none.
     fn hold(&self, pane: &str, seconds: f64) -> bool;
@@ -424,6 +453,23 @@ impl Native {
     /// false when it holds none.
     pub fn render(&self, id: u64, pane: &str, full: bool) -> bool {
         self.host().is_some_and(|h| h.render(id, pane, full))
+    }
+    pub fn feed_begin(&self, pane: &str) -> Result<(), String> {
+        self.host().ok_or("this window has no pages")?.feed_begin(pane)
+    }
+    pub fn feed_frame(&self, pane: &str, done: Box<dyn FnOnce(Result<FeedFrame, String>)>) {
+        match self.host() {
+            Some(h) => h.feed_frame(pane, done),
+            None => done(Err("this window has no pages".into())),
+        }
+    }
+    pub fn feed_input(&self, pane: &str, events: &[FeedEvent]) -> Result<(), String> {
+        self.host().ok_or("this window has no pages")?.feed_input(pane, events)
+    }
+    pub fn feed_end(&self, pane: &str) {
+        if let Some(h) = self.host() {
+            h.feed_end(pane);
+        }
     }
     /// [`Host::hold`]; false without a host.
     pub fn hold(&self, pane: &str, seconds: f64) -> bool {

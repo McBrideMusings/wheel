@@ -21,6 +21,7 @@ pub mod sample;
 pub mod subagents;
 pub mod tags;
 pub mod status_line;
+pub mod voice;
 pub mod words;
 
 pub use agents::{agent_groups, card_heading, card_mark, CardMark, AgentCard, AgentEntry, AgentGroup, CardState};
@@ -40,6 +41,12 @@ pub fn line_counts(old: Option<&str>, new: &str) -> LineCounts {
 /// The type sizes and gaps as one table, re-exported for the Mac.
 pub use metrics::METRICS;
 pub use words::{format_clock, format_elapsed, task_row_limit, task_rows_more};
+
+/// `voice::is_filler`, for the iPhone.
+#[uniffi::export]
+pub fn is_filler_speech(text: String, while_speaking: bool) -> bool {
+    voice::is_filler(&text, while_speaking)
+}
 
 /// The agent event's `kind` as wheeld sends it, or nothing when the text is not an event.
 #[uniffi::export]

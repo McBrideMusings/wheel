@@ -320,6 +320,8 @@ pub struct AppState {
     pub(crate) me: Weak<AppState>,
     /// The connections that offered to draw panes, and the draws waiting on them.
     pub(crate) renderers: crate::render::Renderers,
+    /// The connections that can send a pane's feed, and the feeds being watched.
+    pub(crate) feeds: crate::pane_feed::Feeds,
     /// wheeld's own drawing of panes, with no client (ADR-0076).
     pub(crate) headless: crate::headless::Headless,
     /// The token each render of a web page holds, with the one pane it opens.
@@ -569,6 +571,7 @@ impl AppState {
             streams: Default::default(),
             me: me.clone(),
             renderers: Default::default(),
+            feeds: Default::default(),
             headless: Default::default(),
             local_address: Default::default(),
             render_tokens: Default::default(),
@@ -1525,6 +1528,7 @@ pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
         .merge(crate::web::router(state.clone()))
         .merge(crate::uploads::router(state.clone()))
         .merge(crate::render::router(state.clone()))
+        .merge(crate::pane_feed::router(state.clone()))
         .merge(crate::term_stream::router(state.clone()))
         .merge(crate::files::router(state.clone()))
         .merge(crate::store_feed::router(state.clone()));
@@ -1891,6 +1895,7 @@ async fn connection(
         ended.push(task);
     }
     state.renderers.gone(peer);
+    state.feeds.gone(peer);
     state.mac_apps.gone(peer);
     let left = state.views.gone(peer);
     state.panes_shown(&left);
@@ -3262,6 +3267,22 @@ async fn handle(
                 Caller::Local => (None, side.as_str().to_string()),
             };
             state.renderers.offer(peer, out.clone(), device, side, name);
+            None
+        }
+        ClientMsg::FeedOffer {} => {
+            let device = match caller {
+                Caller::Device(id) => Some(id.clone()),
+                Caller::Local => None,
+            };
+            state.feeds.offer(peer, out.clone(), device);
+            None
+        }
+        ClientMsg::FeedEnded { id, message } => {
+            state.feeds.ended(peer, id, &message);
+            None
+        }
+        ClientMsg::FeedInputDone { id, input, error } => {
+            state.feeds.input_done(peer, id, input, error);
             None
         }
         ClientMsg::Inspected { id, text } => {

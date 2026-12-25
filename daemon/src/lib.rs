@@ -61,6 +61,7 @@ mod reload;
 pub mod remote;
 pub mod signals;
 pub mod tailnet;
+mod pane_feed;
 mod render;
 mod resume;
 mod builtin_feed;
