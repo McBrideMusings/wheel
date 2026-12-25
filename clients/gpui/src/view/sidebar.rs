@@ -291,7 +291,7 @@ impl Client {
         }
         Some(list)
     }
-    fn sidebar_layout(&self) -> sidebar::Layout {
+    pub(super) fn sidebar_layout(&self) -> sidebar::Layout {
         let sections = self.shown_sections();
         let r = self.sidebar_rect();
         let content = sidebar::layout(&sections, r, 0.).content;
@@ -403,39 +403,59 @@ impl Client {
         self.space_press = Some((space.to_owned(), x, y));
     }
     /// A press on a session's divider, which may become a session drag.
-    pub fn session_press_down(&mut self, session: &str, x: f32, y: f32) {
+    pub fn session_press_down(&mut self, host: &str, session: &str, x: f32, y: f32) {
         if self.session_drag.is_none() && self.space_drag.is_none() {
-            self.session_press = Some((session.to_owned(), x, y));
+            self.session_press = Some((host.to_owned(), session.to_owned(), x, y));
         }
     }
-    /// This window's host's session dividers, top to bottom, as drawn.
-    fn session_labels(&self) -> Vec<sidebar::Label> {
-        let here = self.server().to_owned();
-        self.sidebar_layout().labels.into_iter().filter(|l| l.host == here).collect()
+    /// `host`'s sessions, in the order its wheeld holds them.
+    fn host_sessions(&self, host: &str) -> Vec<String> {
+        if host == self.server() {
+            return self.sessions.iter().map(|s| s.id.clone()).collect();
+        }
+        crate::directory::groups().into_iter().find(|g| g.key == host).map(|g| g.sessions.into_iter().map(|(id, _)| id).collect()).unwrap_or_default()
     }
-    /// The slot a session dragged to height `y` would take, counted in the list as it stands.
-    fn move_session_drag(&mut self, y: f32) {
-        let index = sidebar::session_index_above(&self.session_labels(), y);
-        if let Some((_, at)) = &mut self.session_drag {
-            *at = Some(index);
+    /// The slot a session held at (`x`, `y`) would take, counted in its host's list as it stands.
+    fn move_session_drag(&mut self, x: f32, y: f32) {
+        let Some((host, ..)) = &self.session_drag else { return };
+        let index = sidebar::session_drop_index(&self.sidebar_layout(), self.sidebar_rect(), host, x, y);
+        if let Some((.., at)) = &mut self.session_drag {
+            *at = index;
         }
     }
-    /// Release: the session takes the slot the pointer is over.
+    /// Release: the session takes the slot the pointer is over, on the wheeld that holds it.
     pub fn end_session_drag(&mut self) {
-        let Some((session, Some(index))) = self.session_drag.take() else { return };
-        let held: Vec<String> = self.sessions.iter().map(|s| s.id.clone()).collect();
+        let Some((host, session, at)) = self.session_drag.take() else { return };
+        let Some(index) = at else {
+            self.log(format!("session drag {host}:{session}: dropped nowhere"));
+            return;
+        };
+        let held = self.host_sessions(&host);
         if sidebar::bar_index(index, &held, &session).is_none() {
             return;
         }
         let index = sidebar::move_index(index, &held, &session);
-        self.log(format!("session drag {session}: dropped at {index}"));
-        self.send_layout(|req| ClientMsg::SessionReorder { req: Some(req), session, index });
+        self.log(format!("session drag {host}:{session}: dropped at {index}"));
+        self.reorder_session(host, session, index);
+    }
+    /// Put `session` of `host` at `index` among its sessions, on the wheeld that holds it.
+    pub(super) fn reorder_session(&mut self, host: String, session: String, index: usize) {
+        if host == self.server() {
+            self.send_layout(|req| ClientMsg::SessionReorder { req: Some(req), session, index });
+        } else {
+            crate::directory::ask(crate::directory::Ask::Reorder { server: host, session, index });
+        }
+    }
+    /// One place up or down, as the session's menu moves it.
+    pub(super) fn step_session(&mut self, host: String, session: String, up: bool) {
+        let Some(i) = self.host_sessions(&host).iter().position(|s| *s == session) else { return };
+        let index = if up { i.saturating_sub(1) } else { i + 1 };
+        self.reorder_session(host, session, index);
     }
     /// The bar's slot while a session is dragged, none where the drop changes nothing.
-    fn session_drag_bar(&self) -> Option<usize> {
-        let (session, index) = self.session_drag.as_ref()?;
-        let held: Vec<String> = self.sessions.iter().map(|s| s.id.clone()).collect();
-        sidebar::bar_index((*index)?, &held, session)
+    fn session_drag_bar(&self) -> Option<(&str, usize)> {
+        let (host, session, index) = self.session_drag.as_ref()?;
+        sidebar::bar_index((*index)?, &self.host_sessions(host), session).map(|i| (host.as_str(), i))
     }
     /// A press on a pane's header, which may become a pane drag.
     pub fn pane_press_down(&mut self, pane: &str, label: &str, x: f32, y: f32, grab: (f32, f32)) {
@@ -451,18 +471,19 @@ impl Client {
             self.space_press = None;
             self.pane_press = None;
             self.session_press = None;
+            self.session_drag = None;
         }
-        if let Some((session, px0, py0)) = self.session_press.clone()
+        if let Some((host, session, px0, py0)) = self.session_press.clone()
             && self.session_drag.is_none()
             && self.win.sidebar_filter.is_none()
             && ((x - px0).powi(2) + (y - py0).powi(2)).sqrt() >= sidebar::DRAG_DISTANCE
         {
             self.session_press = None;
-            self.log(format!("session drag {session}: started"));
-            self.session_drag = Some((session, None));
+            self.log(format!("session drag {host}:{session}: started"));
+            self.session_drag = Some((host, session, None));
         }
         if self.session_drag.is_some() {
-            self.move_session_drag(y);
+            self.move_session_drag(x, y);
         }
         if let Some((space, px0, py0)) = self.space_press.clone()
             && self.space_drag.is_none()
@@ -1556,6 +1577,7 @@ impl Client {
             }).collect::<Vec<_>>(),
             "away": placed.away.iter().map(|t| json!({"host": t.host, "session": t.session, "id": t.id, "name": away_tab(&groups, &t.host, &t.id).map(|a| a.name.clone()), "sound": away_tab(&groups, &t.host, &t.id).is_some_and(|a| a.sounds(&t.host)), "frame": rect(t.rect)})).collect::<Vec<_>>(),
             "new_sessions": placed.new_sessions.iter().map(|(host, f)| json!({"host": host, "frame": rect(*f)})).collect::<Vec<_>>(),
+            "session_drag": self.session_drag.as_ref().map(|(host, session, at)| json!({"host": host, "session": session, "insertion": at})),
             "drag": self.space_drag.as_ref().map(|d| json!({"space": d.space, "target": d.target.as_ref().map(describe_target), "insertion": self.space_drag_insertion().map(|(_, i)| i), "insertion_session": self.space_drag_insertion().map(|(s, _)| s), "hint": self.space_drag_hint(),
                 "screen": d.screen.map(|(x, y)| [x, y]), "measured": self.space_drag_world.as_ref().map(|w| json!({"origin": [w.origin.0, w.origin.1], "windows": w.windows.iter().filter(|d| !d.little).map(|d| d.id.clone()).collect::<Vec<_>>(), "popover": w.popover.as_ref().map(|p| p.cards.len())}))})),
             // A drag from any window, as this window draws it.
@@ -1760,14 +1782,14 @@ impl Client {
             let button = |id: String, at: Rect, tip: &'static str| div().id(gpui::SharedString::from(id)).tooltip(crate::tooltip::tip(tip)).absolute().left(px(at.x - rect.x)).top(px(at.y - rect.y)).w(px(at.w)).h(px(at.h))
                 .flex().items_center().justify_center().rounded(px(at.w / 2.)).cursor_pointer().hover(|s| s.bg(rgb(racks::SURFACE_RAISED)));
             let (new_at, fold_at) = ((label.host.clone(), label.session.clone()), (label.host.clone(), label.session.clone()));
-            let (press_session, here) = (label.session.clone(), label.host == self.server());
-            let lifted = self.session_drag.as_ref().is_some_and(|(s, _)| *s == label.session);
+            let (press_host, press_session) = (label.host.clone(), label.session.clone());
+            let lifted = self.session_drag.as_ref().is_some_and(|(h, s, _)| *h == label.host && *s == label.session);
             let restarting = groups.iter().any(|g| g.key == label.host && g.restart.blocks());
             inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).group(hover.clone())
                 .when(restarting, |d| d.opacity(super::DOWN_OPACITY))
                 .when(lifted, |d| d.opacity(0.4))
-                .when(here, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
-                    this.session_press_down(&press_session, f32::from(e.position.x), f32::from(e.position.y));
+                .when(up, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    this.session_press_down(&press_host, &press_session, f32::from(e.position.x), f32::from(e.position.y));
                 })))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
@@ -1904,13 +1926,14 @@ impl Client {
         if let Some(bar_rect) = insertion.and_then(|(session, i)| sidebar::bar_rect(placed.lists.iter().find(|l| l.session == session)?, i)) {
             inner = inner.child(div().absolute().left(px(bar_rect.x - r.x)).top(px(bar_rect.y - r.y)).w(px(bar_rect.w)).h(px(bar_rect.h)).rounded_full().bg(rgb(ACCENT)));
         }
-        if let Some(bar_rect) = self.session_drag_bar().and_then(|i| sidebar::session_bar_rect(&placed.labels.iter().filter(|l| l.host == self.server()).cloned().collect::<Vec<_>>(), &placed.lists, i)) {
+        if let Some(bar_rect) = self.session_drag_bar().and_then(|(host, i)| sidebar::session_bar_rect(&placed, host, i)) {
             inner = inner.child(div().absolute().left(px(bar_rect.x - r.x)).top(px(bar_rect.y - r.y)).w(px(bar_rect.w)).h(px(bar_rect.h)).rounded_full().bg(rgb(ACCENT)));
         }
         bar = bar.child(div().absolute().left_0().top(px(sidebar::TOP_H)).w(px(r.w)).h(px(list_h)).overflow_hidden()
             .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
                 cx.stop_propagation();
                 this.scroll_sidebar(-f32::from(e.delta.pixel_delta(px(20.)).y));
+                this.move_session_drag(f32::from(e.position.x), f32::from(e.position.y));
                 cx.notify();
             }))
             .child(inner));
@@ -2002,7 +2025,7 @@ impl Client {
     fn sidebar_tab(&self, tab: &crate::directory::Tab, host: &str, rect: Rect, bar: Rect, active: bool, cx: &App) -> gpui::Div {
         use crate::racks;
         let tile = racks::desktop::SIDEBAR_TILE;
-        let front = tab.tiles.first().copied().unwrap_or_else(|| header::Tile::Glyph(crate::tab_icons::own("terminal")));
+        let front = tab.tiles.first().copied().unwrap_or_else(|| header::Tile::Glyph(header::EMPTY));
         let behind = sidebar::stack(tab.tiles.len(), tile);
         let layers = behind.len();
         let mark = div().relative().w(px(tile)).h(px(tile)).flex_none()

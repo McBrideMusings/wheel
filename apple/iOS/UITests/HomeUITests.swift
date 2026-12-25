@@ -47,15 +47,27 @@ final class HomeUITests: XCTestCase {
         app.buttons["collapse Games"].tap()
         XCTAssertTrue(app.buttons["space chess"].waitForExistence(timeout: 5), "Games expanded")
 
-        // Search narrows every session's spaces.
+        // Search opens focused and narrows every session's spaces as the person types.
         app.buttons["home search"].tap()
         let field = app.textFields["home search field"]
         if !field.waitForExistence(timeout: 5) { print("HIERARCHY " + app.debugDescription) }
         XCTAssertTrue(field.exists)
-        field.tap()
-        field.typeText("alp")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the field has the keyboard without a tap")
+        app.typeText("alp")
         XCTAssertTrue(waitUntil { !rows[0].exists && !rows[2].exists && rows[1].exists }, "only alpha matches 'alp'")
         shot("search")
+        // A session's name finds its spaces, and a word nothing has says so.
+        let retype = { (old: String, new: String) in self.app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + new) }
+        retype("alp", "games")
+        XCTAssertTrue(waitUntil { self.app.buttons["space chess"].exists && !rows[1].exists }, "session Games finds chess")
+        retype("games", "zzz")
+        XCTAssertTrue(any("no matches").waitForExistence(timeout: 5), "nothing matches 'zzz'")
+        retype("zzz", "chess")
+        // The agents view is narrowed by the same field.
+        app.buttons["home agents"].tap()
+        XCTAssertTrue(waitUntil { self.app.staticTexts.matching(identifier: "agent state").count == 1 }, "only chess's agent is listed")
+        shot("search-agents")
+        app.buttons["home agents"].tap()
         app.buttons["home search"].tap()
         XCTAssertTrue(rows[0].waitForExistence(timeout: 5), "closing search lists every space again")
 

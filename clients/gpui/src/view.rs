@@ -722,9 +722,9 @@ pub struct Client {
     /// The drag every window draws changed here: the other windows redraw.
     space_hover_changed: bool,
     space_press: Option<(String, f32, f32)>,
-    /// A press on a session's divider, which may become a session drag, and the drag: the session and the slot it would take.
-    session_press: Option<(String, f32, f32)>,
-    session_drag: Option<(String, Option<usize>)>,
+    /// A press on a session's divider, which may become a session drag, and the drag: the host, the session and the slot it would take among that host's.
+    session_press: Option<(String, String, f32, f32)>,
+    session_drag: Option<(String, String, Option<usize>)>,
     /// A pane held by its header, and the press that may become one: (pane, label, x, y, grab).
     pub pane_drag: Option<crate::sidebar::PaneDrag>,
     pub pane_out: sidebar::PaneOut,

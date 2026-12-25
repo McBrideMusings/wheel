@@ -103,6 +103,7 @@ struct AgentPane: View {
                 attachments: tray?.chips ?? [],
                 removeAttachment: { tray?.remove($0) },
                 retryAttachment: { tray?.retry($0) },
+                attach: model.canAttach ? tray.map { tray in { AttachmentMedia.addPasted($0, to: tray) } } : nil,
                 focusRequest: chat.composerFocusRequest,
                 skills: chat.accepted(model.agents.first { $0.name == agent }?.skills ?? [], agent: agent),
                 skillPrefix: SkillSearch.prefix(ofAgent: agent),
