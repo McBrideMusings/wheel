@@ -3740,7 +3740,10 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     press_named(&native, window, &agent_name, "voice-mute", cx).await?;
     let holder = v["session"]["holder"].clone();
     // Words that were not taken stay on the bar, and its button sends them.
-    window.update(cx, |c, _, _| c.keep_unsent(&agent_name, "send me again"))?;
+    window.update(cx, |c, _, cx| {
+        c.keep_unsent(&agent_name, "send me again");
+        cx.notify();
+    })?;
     draw(window, None, cx)?;
     ensure!(drawn("voice-retry", cx)?, "kept words offered no way to send them");
     draw(window, Some(output.join("voice-unsent.png")), cx)?;
