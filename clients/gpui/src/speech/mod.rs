@@ -91,6 +91,7 @@ pub enum Event {
     /// A buffer of speech `speech` the synthesizer wrote, to play on the main thread.
     SpeechBuffer { speech: u64, buffer: audio::SendBuffer },
     BufferPlayed { speech: u64 },
+    SpeechWritten { utterance: usize },
 }
 
 pub enum Msg {
@@ -379,8 +380,13 @@ impl Speech {
                 self.run_voice(effects);
             }
             Event::SpeechBuffer { speech, buffer } => {
-                let done = self.voice_audio.as_mut().and_then(|a| a.play(speech, buffer, &self.tx));
-                let Some(speech) = done else { return false };
+                if let Some(audio) = self.voice_audio.as_mut() {
+                    audio.play(speech, buffer, &self.tx);
+                }
+                return false;
+            }
+            Event::SpeechWritten { utterance } => {
+                let Some(speech) = self.voice_audio.as_mut().and_then(|a| a.written(utterance)) else { return false };
                 let effects = self.voice.spoke(speech);
                 self.run_voice(effects);
             }
