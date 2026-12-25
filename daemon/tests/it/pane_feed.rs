@@ -121,14 +121,14 @@ async fn a_watched_pane_is_pictured_by_its_client_and_takes_input() {
     assert_eq!(common::put(&url, TOKEN, &forged, JPEG).await.0, 400);
 
     let mut click = request(&addr, "POST", &format!("/feed/{pane}/input"), r#"[{"type":"click","x":3,"y":0,"button":"left"}]"#).await;
-    let (req, events) = loop {
-        if let ServerMsg::FeedInput { id: of, req, events } = recv(&mut app).await {
+    let (input, events) = loop {
+        if let ServerMsg::FeedInput { id: of, input, events } = recv(&mut app).await {
             assert_eq!(of, id);
-            break (req, events);
+            break (input, events);
         }
     };
     assert_eq!((events[0].kind.as_str(), events[0].x, events[0].y), ("click", 3.0, 0.0));
-    send(&mut app, ClientMsg::FeedInputDone { id, req, error: None }).await;
+    send(&mut app, ClientMsg::FeedInputDone { id, input, error: None }).await;
     assert!(status(&mut click).await.contains("204"));
 
     // A terminal's keys are written by wheeld: the app is not asked.

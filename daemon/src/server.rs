@@ -3281,8 +3281,8 @@ async fn handle(
             state.feeds.ended(peer, id, &message);
             None
         }
-        ClientMsg::FeedInputDone { id, req, error } => {
-            state.feeds.input_done(peer, id, req, error);
+        ClientMsg::FeedInputDone { id, input, error } => {
+            state.feeds.input_done(peer, id, input, error);
             None
         }
         ClientMsg::Inspected { id, text } => {

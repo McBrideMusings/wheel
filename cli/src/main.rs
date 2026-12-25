@@ -2533,9 +2533,6 @@ fn refusal(reply: &serde_json::Value) -> Option<Fail> {
     (reply["ev"] == "error").then(|| Fail::Daemon(reply["message"].as_str().unwrap_or("error").to_string()))
 }
 
-/// Whether `command` needs a wheeld at this build's compatibility level. `status` is how a person
-/// finds out what the server is, the reports are hooks that decode only an acknowledgement, and
-/// `restart` is how a wheeld at another level gets to this one.
 /// `wheel pane feed`: the pane's feed address on this machine's wheeld and its token file.
 async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBuf>, pane: Option<&str>) -> Result<(), Fail> {
     if server.is_some_and(|s| !servers::is_local(s)) {
@@ -2559,6 +2556,9 @@ async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBu
     Ok(())
 }
 
+/// Whether `command` needs a wheeld at this build's compatibility level. `status` is how a person
+/// finds out what the server is, the reports are hooks that decode only an acknowledgement, and
+/// `restart` is how a wheeld at another level gets to this one.
 fn checks_level(command: &Command) -> bool {
     !matches!(
         command,

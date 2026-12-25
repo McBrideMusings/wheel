@@ -91,13 +91,13 @@ impl Client {
                     self.forget_feed(&pane);
                 }
             }
-            ServerMsg::FeedInput { id, req, events } => {
+            ServerMsg::FeedInput { id, input, events } => {
                 let applied = match self.pane_of_feed(*id) {
                     Some(pane) if self.pane_feeds.drawn.contains(&pane) => Err("this feed can only be watched".into()),
                     Some(pane) => self.native.feed_input(&pane, events),
                     None => Err("the pane is not being fed".into()),
                 };
-                self.send(&ClientMsg::FeedInputDone { id: *id, req: *req, error: applied.err() });
+                self.send(&ClientMsg::FeedInputDone { id: *id, input: *input, error: applied.err() });
             }
             _ => return false,
         }

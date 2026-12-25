@@ -112,11 +112,11 @@ impl Feeds {
         }
     }
 
-    pub(crate) fn input_done(&self, peer: SocketAddr, id: u64, req: u64, error: Option<String>) {
+    pub(crate) fn input_done(&self, peer: SocketAddr, id: u64, input: u64, error: Option<String>) {
         let waiting = self
             .by_id(id)
             .filter(|f| f.peer == peer)
-            .and_then(|f| f.inputs.lock().unwrap().remove(&req));
+            .and_then(|f| f.inputs.lock().unwrap().remove(&input));
         if let Some(tx) = waiting {
             let _ = tx.send(error);
         }
@@ -412,16 +412,17 @@ async fn input(
             },
         };
     }
-    let req = state.feeds.next.fetch_add(1, Ordering::SeqCst) + 1;
+    // Not `req`: a `req` on the wire is a client's own request number, which it waits on.
+    let number = state.feeds.next.fetch_add(1, Ordering::SeqCst) + 1;
     let (tx, rx) = oneshot::channel();
-    feed.inputs.lock().unwrap().insert(req, tx);
+    feed.inputs.lock().unwrap().insert(number, tx);
     tracing::info!(pane, id = feed.id, events = events.len(), "feed input");
-    let sent = feed.out.send(ServerMsg::FeedInput { id: feed.id, req, events }).await;
+    let sent = feed.out.send(ServerMsg::FeedInput { id: feed.id, input: number, events }).await;
     let answer = match sent {
         Ok(()) => tokio::time::timeout(INPUT_WAIT, rx).await.ok().and_then(Result::ok),
         Err(_) => None,
     };
-    feed.inputs.lock().unwrap().remove(&req);
+    feed.inputs.lock().unwrap().remove(&number);
     match answer {
         Some(None) => StatusCode::NO_CONTENT.into_response(),
         Some(Some(error)) => (StatusCode::CONFLICT, error).into_response(),

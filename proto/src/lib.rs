@@ -1978,10 +1978,10 @@ pub enum ClientMsg {
     FeedOffer {},
     /// Feed `id` is over: the client cannot send it, or the person stopped it. `message` says why.
     FeedEnded { id: u64, message: String },
-    /// The answer to `feed_input` `req` of feed `id`; `error` when the events were not applied.
+    /// The answer to `feed_input` number `input` of feed `id`; `error` when the events were not applied.
     FeedInputDone {
         id: u64,
-        req: u64,
+        input: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
@@ -3815,7 +3815,7 @@ pub enum ServerMsg {
     /// Apply `events` to the pane of feed `id`, in order, and answer `feed_input_done`.
     FeedInput {
         id: u64,
-        req: u64,
+        input: u64,
         events: Vec<FeedEvent>,
     },
     /// `pane_inspect` `eval` or `dom` finished: `text` is the result.

@@ -84,8 +84,8 @@ impl Client {
         if self.focus.current.as_deref() == Some(pane) || self.fed(pane) {
             cuts.extend([
                 Rect { x: rect.x, y: rect.y, w: line, h: rect.h },
-                Rect { x: rect.x + rect.w - RESTING, y: rect.y, w: line, h: rect.h },
-                Rect { x: rect.x, y: rect.y + rect.h - RESTING, w: rect.w, h: line },
+                Rect { x: rect.x + rect.w - line, y: rect.y, w: line, h: rect.h },
+                Rect { x: rect.x, y: rect.y + rect.h - line, w: rect.w, h: line },
             ]);
         }
         cuts
