@@ -119,3 +119,4 @@ if step no-plugin-listing; then
   ack no-plugin-listing
 fi
 ios_ui_finish picker
+finish

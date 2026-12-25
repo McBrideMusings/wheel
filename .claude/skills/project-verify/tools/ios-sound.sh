@@ -50,3 +50,4 @@ ios_ui_start SoundUITests/testSoundMarks "WHEEL_BROWSER=$P1" "WHEEL_WEB=$P2"
 while kill -0 "$TPID" 2>/dev/null; do sleep 1; done
 check "the browser page's silent worklet was running" grep -q /worklet-running "$SCR/site.log"
 ios_ui_finish sound
+finish

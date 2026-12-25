@@ -75,3 +75,4 @@ if step allowed; then
 fi
 
 ios_ui_finish home
+finish

@@ -57,7 +57,7 @@ if step sample-end; then
   ack sample-end
 fi
 cp "$SYNC/tree.txt" "$SHOTS/presets-tree.txt" 2>/dev/null
-IOS_MORE=1 ios_ui_finish presets
+ios_ui_finish presets
 PLOG=""
 
 # The empty pane's list makes a settings pane, which is the phone's page for it.
@@ -75,3 +75,4 @@ if step pane; then
 fi
 cp "$SYNC/tree.txt" "$SHOTS/pane-tree.txt" 2>/dev/null
 ios_ui_finish pane
+finish
