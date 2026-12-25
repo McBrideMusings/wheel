@@ -343,7 +343,7 @@
         heard();
         return postMessage({ data: JSON.parse(new TextDecoder().decode(p)) });
       }
-      if (type === 1 && wantsVideo) return configure(p);
+      if (type === 1 && writer) return configure(p);
       if (type === 2 && decoder) {
         const view = new DataView(p.buffer, p.byteOffset);
         const time = view.getUint32(0) * 4294967296 + view.getUint32(4);
