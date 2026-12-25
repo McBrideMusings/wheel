@@ -269,6 +269,8 @@ impl Router {
             "feed_offer" => {
                 held.feed_offered.insert(n);
             }
+            // `req` here is the input's number, not this window's request: it goes as it is.
+            "feed_input_done" => return Outgoing::Send(text.to_owned()),
             // A window that cannot show the pane hands the feed to the next, before any picture.
             "feed_ended" => {
                 let id = frame.get("id").and_then(Value::as_u64).unwrap_or_default();
@@ -688,6 +690,7 @@ mod tests {
         r.pictured(3);
         let (input, raw) = msg(json!({"ev":"feed_input","id":3,"req":4,"events":[]}));
         assert_eq!(r.incoming(input, &raw).into_iter().map(|(n, _)| n).collect::<Vec<_>>(), [2]);
+        assert_eq!(sent(r.outgoing(2, r#"{"op":"feed_input_done","id":3,"req":4}"#))["req"], 4);
         let undo = r.leave(2);
         assert!(undo.iter().any(|f| f.contains("feed_ended")), "{undo:?}");
     }
