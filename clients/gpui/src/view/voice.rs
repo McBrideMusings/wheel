@@ -171,10 +171,11 @@ impl Client {
         let req = self.req();
         let sent = self.speech.voice.said.as_ref().map_or(0, |s| s.id);
         let streamed = self.server_has("voice_said");
-        let session = Session { agent: agent.to_owned(), pane: pane.to_owned(), claim_req: Some(req), sent, streamed, ..Default::default() };
+        let token = uuid::Uuid::new_v4().to_string();
+        let session = Session { agent: agent.to_owned(), pane: pane.to_owned(), claim_req: Some(req), token: token.clone(), sent, streamed, ..Default::default() };
         speech::send(Cmd::VoiceStart(session.owner(self.window_id())));
         self.voice = Some(session);
-        self.send(&ClientMsg::LeaseClaim { req: Some(req), key: "voice".into() });
+        self.send(&ClientMsg::LeaseClaim { req: Some(req), key: "voice".into(), token: Some(token) });
         self.log(format!("voice: open for {agent} in {pane}"));
     }
 
@@ -295,9 +296,9 @@ impl Client {
         let req = self.req();
         let streamed = self.server_has("voice_said");
         let Some(s) = self.voice.as_mut() else { return };
-        let Some(was) = s.reclaim(req) else { return };
+        let Some(token) = s.reclaim(req) else { return };
         s.streamed = streamed;
-        self.send(&ClientMsg::LeaseReclaim { req: Some(req), key: "voice".into(), was });
+        self.send(&ClientMsg::LeaseReclaim { req: Some(req), key: "voice".into(), token });
         self.log("voice: link back; taking the call back".into());
     }
 

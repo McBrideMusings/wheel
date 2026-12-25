@@ -4193,7 +4193,7 @@ async fn agent_events(conn: &mut Conn, follow: bool) -> Result<(), Fail> {
 async fn agent_voice(conn: &mut Conn, agent: String) -> Result<(), Fail> {
     let req = conn.req();
     let ServerMsg::LeaseClaimed { owner, .. } = conn
-        .call(ClientMsg::LeaseClaim { req: Some(req), key: "voice".into() }, req)
+        .call(ClientMsg::LeaseClaim { req: Some(req), key: "voice".into(), token: None }, req)
         .await?
     else {
         return Err(Fail::Other("unexpected reply to lease_claim".into()));

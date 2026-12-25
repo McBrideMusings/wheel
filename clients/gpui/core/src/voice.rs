@@ -810,9 +810,10 @@ pub struct Session {
     pub claim_req: Option<u64>,
     /// This connection's id as the `voice` lease names its holder, once claimed.
     pub holder: Option<String>,
-    /// The link dropped: the id the lease was held under, to take it back with; empty when the
-    /// claim was never answered.
-    pub was: Option<String>,
+    /// The secret the lease was claimed with, to take it back with after a dropped link.
+    pub token: String,
+    /// The link dropped and the lease has not been asked for again.
+    pub lost: bool,
     /// The claim awaited is that taking back.
     pub reclaiming: bool,
     /// What the app's voice was last told of the agent working.
@@ -836,22 +837,23 @@ pub struct Session {
 impl Session {
     /// The link to wheeld dropped, and the lease and both requests with it.
     pub fn link_down(&mut self) {
-        let held = self.holder.take().or_else(|| self.claim_req.take().map(|_| String::new()));
-        self.was = held.or(self.was.take());
-        self.claim_req = None;
+        // Anything asked of the lease, answered or not, is asked again.
+        self.lost |= self.holder.take().is_some() | self.claim_req.take().is_some();
         self.line_req = None;
         self.send_req = None;
         // wheeld drops the voice agent with the connection, so replies are read out from here.
         self.streamed = false;
     }
 
-    /// The link is back: take the lease back with request `req`; the id to name, or none when
+    /// The link is back: take the lease back with request `req`; the token to name, or none when
     /// nothing was lost.
     pub fn reclaim(&mut self, req: u64) -> Option<String> {
-        let was = self.was.take()?;
+        if !std::mem::take(&mut self.lost) {
+            return None;
+        }
         self.claim_req = Some(req);
         self.reclaiming = true;
-        Some(was)
+        Some(self.token.clone())
     }
 
     pub fn owner(&self, window: &str) -> Owner {
@@ -1300,14 +1302,14 @@ mod tests {
 
     #[test]
     fn a_dropped_link_takes_the_lease_back_and_hears_the_new_voice_agent() {
-        let mut s = Session { holder: Some("peer1".into()), streamed: true, ..Default::default() };
+        let mut s = Session { holder: Some("peer1".into()), token: "secret".into(), streamed: true, ..Default::default() };
         s.link_down();
         s.link_down();
         assert_eq!((s.holder.as_deref(), s.streamed), (None, false));
-        assert_eq!(s.reclaim(7).as_deref(), Some("peer1"));
+        assert_eq!(s.reclaim(7).as_deref(), Some("secret"));
         assert_eq!((s.claim_req, s.reclaim(8)), (Some(7), None));
         s.link_down();
-        assert_eq!(s.reclaim(9).as_deref(), Some(""), "unanswered, it asks only for a free lease");
+        assert_eq!(s.reclaim(9).as_deref(), Some("secret"), "a link that drops again before the answer asks the same");
 
         let mut v = listening();
         v.voice_said(5, "Before. ", true);

@@ -2449,16 +2449,16 @@ async fn handle(
             });
             None
         }
-        ClientMsg::LeaseClaim { req, key } => match state.lease_claim(&key, peer) {
+        ClientMsg::LeaseClaim { req, key, token } => match state.lease_claim(&key, peer, token) {
             Ok(owner) => {
                 tracing::info!(%peer, key, "lease claim");
                 req.map(|req| ServerMsg::LeaseClaimed { req, key, owner })
             }
             Err(message) => Some(failed(req, message)),
         },
-        ClientMsg::LeaseReclaim { req, key, was } => match state.lease_reclaim(&key, &was, peer) {
+        ClientMsg::LeaseReclaim { req, key, token } => match state.lease_reclaim(&key, &token, peer) {
             Ok(owner) => {
-                tracing::info!(%peer, key, was, "lease reclaim");
+                tracing::info!(%peer, key, "lease reclaim");
                 req.map(|req| ServerMsg::LeaseClaimed { req, key, owner })
             }
             Err(message) => Some(failed(req, message)),

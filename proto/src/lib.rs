@@ -1182,15 +1182,18 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         key: String,
+        /// A secret of the claimer's choosing, which `lease_reclaim` names after a dropped link.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
     },
     /// `lease_claim` that never takes a lease from another: it succeeds only when `key` is free, or
-    /// still held by `was`, the id this client's dropped connection held it under. Replies
-    /// `lease_claimed`, else fails.
+    /// still held by a connection that claimed it with `token`, as this client's dropped one did.
+    /// Replies `lease_claimed`, else fails.
     LeaseReclaim {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         key: String,
-        was: String,
+        token: String,
     },
     /// Give up the lease named `key`. Fails when this connection does not hold it.
     LeaseRelease {

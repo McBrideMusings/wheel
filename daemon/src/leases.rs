@@ -9,7 +9,8 @@ use std::sync::Mutex;
 /// happened and the last one every connection hears names the real holder.
 #[derive(Default)]
 pub(crate) struct Leases {
-    held: Mutex<HashMap<String, SocketAddr>>,
+    /// Each key's holder, and the token it claimed with.
+    held: Mutex<HashMap<String, (SocketAddr, Option<String>)>>,
 }
 
 /// A key is 1–64 characters of `a-z`, `0-9`, `.`, `_` and `-`: a name, never data.
@@ -33,30 +34,31 @@ impl Leases {
         &self,
         key: &str,
         peer: SocketAddr,
+        token: Option<String>,
         announce: impl Fn(&str, Option<String>),
     ) -> Result<String, String> {
         check_key(key)?;
         let mut held = self.held.lock().unwrap();
-        held.insert(key.to_owned(), peer);
+        held.insert(key.to_owned(), (peer, token));
         let owner = peer.to_string();
         announce(key, Some(owner.clone()));
         Ok(owner)
     }
 
-    /// [`Leases::claim`], refused when a connection other than `peer` and the one named `was` holds it.
+    /// [`Leases::claim`], refused while another connection holds `key` under another token.
     pub(crate) fn reclaim(
         &self,
         key: &str,
-        was: &str,
+        token: &str,
         peer: SocketAddr,
         announce: impl Fn(&str, Option<String>),
     ) -> Result<String, String> {
         check_key(key)?;
         let mut held = self.held.lock().unwrap();
-        if held.get(key).is_some_and(|p| *p != peer && p.to_string() != was) {
+        if held.get(key).is_some_and(|(p, t)| *p != peer && t.as_deref() != Some(token)) {
             return Err(format!("another connection holds the {key} lease"));
         }
-        held.insert(key.to_owned(), peer);
+        held.insert(key.to_owned(), (peer, Some(token.to_owned())));
         let owner = peer.to_string();
         announce(key, Some(owner.clone()));
         Ok(owner)
@@ -71,7 +73,7 @@ impl Leases {
     ) -> Result<(), String> {
         check_key(key)?;
         let mut held = self.held.lock().unwrap();
-        if held.get(key) != Some(&peer) {
+        if held.get(key).map(|h| h.0) != Some(peer) {
             return Err(format!("this connection does not hold {key}"));
         }
         held.remove(key);
@@ -82,7 +84,7 @@ impl Leases {
     /// `peer` disconnected: drop and announce every key it held.
     pub(crate) fn gone(&self, peer: SocketAddr, announce: impl Fn(&str, Option<String>)) {
         let mut held = self.held.lock().unwrap();
-        held.retain(|key, p| {
+        held.retain(|key, (p, _)| {
             let keep = *p != peer;
             if !keep {
                 announce(key, None);
@@ -95,7 +97,7 @@ impl Leases {
     /// refused when it does not hold it.
     pub(crate) fn while_held<T>(&self, key: &str, peer: SocketAddr, f: impl FnOnce() -> T) -> Result<T, String> {
         let held = self.held.lock().unwrap();
-        if held.get(key) != Some(&peer) {
+        if held.get(key).map(|h| h.0) != Some(peer) {
             return Err(format!("this connection does not hold the {key} lease"));
         }
         Ok(f())
@@ -105,22 +107,22 @@ impl Leases {
     pub(crate) fn holders(&self) -> BTreeMap<String, String> {
         let held = self.held.lock().unwrap();
         held.iter()
-            .map(|(k, p)| (k.clone(), p.to_string()))
+            .map(|(k, (p, _))| (k.clone(), p.to_string()))
             .collect()
     }
 }
 
 impl crate::server::AppState {
     /// Give `key` to `peer` and tell every connection.
-    pub(crate) fn lease_claim(&self, key: &str, peer: SocketAddr) -> Result<String, String> {
+    pub(crate) fn lease_claim(&self, key: &str, peer: SocketAddr, token: Option<String>) -> Result<String, String> {
         self.leases
-            .claim(key, peer, |k, o| self.lease_changed(k, o))
+            .claim(key, peer, token, |k, o| self.lease_changed(k, o))
     }
 
     /// `lease_reclaim`: take `key` back unless another connection took it.
-    pub(crate) fn lease_reclaim(&self, key: &str, was: &str, peer: SocketAddr) -> Result<String, String> {
+    pub(crate) fn lease_reclaim(&self, key: &str, token: &str, peer: SocketAddr) -> Result<String, String> {
         self.leases
-            .reclaim(key, was, peer, |k, o| self.lease_changed(k, o))
+            .reclaim(key, token, peer, |k, o| self.lease_changed(k, o))
     }
 
     /// `peer` gives `key` up, and every connection is told.
@@ -246,10 +248,10 @@ mod tests {
         let heard = Mutex::new(Vec::new());
         let say = |k: &str, o: Option<String>| heard.lock().unwrap().push((k.to_owned(), o));
         let l = Leases::default();
-        assert_eq!(l.claim("voice", a, say).unwrap(), "127.0.0.1:1");
-        l.claim("voice", b, say).unwrap();
+        assert_eq!(l.claim("voice", a, None, say).unwrap(), "127.0.0.1:1");
+        l.claim("voice", b, None, say).unwrap();
         assert!(l.release("voice", a, say).is_err());
-        l.claim("other", a, say).unwrap();
+        l.claim("other", a, None, say).unwrap();
         assert_eq!(
             l.holders().get("other").map(String::as_str),
             Some("127.0.0.1:1")
@@ -258,7 +260,7 @@ mod tests {
         assert!(l.release("voice", b, say).is_ok());
         l.gone(b, say);
         assert!(l.holders().is_empty());
-        assert!(l.claim("Voice!", a, say).is_err() && l.claim("", a, say).is_err());
+        assert!(l.claim("Voice!", a, None, say).is_err() && l.claim("", a, None, say).is_err());
         let heard = heard.into_inner().unwrap();
         let owners: Vec<_> = heard
             .iter()
