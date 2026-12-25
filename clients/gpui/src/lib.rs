@@ -116,7 +116,28 @@ pub fn init(cx: &mut App) {
     gpui_component::Theme::global_mut(cx).highlight_theme = std::sync::Arc::new(wheel_views::editor::highlight_theme());
     // Root binds Tab to the next focus stop; the client's keys read Tab themselves.
     cx.bind_keys([KeyBinding::new("tab", NoAction, Some("Root")), KeyBinding::new("shift-tab", NoAction, Some("Root"))]);
+    cx.intercept_keystrokes(delete_line).detach();
     cx.intercept_keystrokes(composer_key).detach();
+}
+
+/// ⌘U deletes the line the caret is on, in every input: a composer, a field, a plugin page's
+/// TextField, the files editor, the settings window.
+fn delete_line(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    let k = &event.keystroke;
+    let command = gpui::Modifiers { platform: true, ..Default::default() };
+    if k.key != "u" || k.modifiers != command || !window.context_stack().iter().any(|c| c.contains("Input")) {
+        return;
+    }
+    // A ⌘U the person bound to a command runs that command alone.
+    let bound = view::ClientWindow::client_of(window, cx)
+        .zip(keymap::KeyChord::from_keystroke(k))
+        .is_some_and(|(client, chord)| client.read(cx).keymap.action(&chord).is_some());
+    if bound {
+        return;
+    }
+    window.dispatch_action(Box::new(gpui_component::input::MoveEnd), cx);
+    window.dispatch_action(Box::new(gpui_component::input::DeleteToBeginningOfLine), cx);
+    cx.stop_propagation();
 }
 
 /// A keystroke in a window whose composer or field input is focused, before GPUI resolves it
