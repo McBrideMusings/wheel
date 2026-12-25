@@ -172,6 +172,12 @@ pub struct Voice {
     confirmed: bool,
     /// A sound began over the reply and its words are not yet known.
     pub over: bool,
+    /// How many times the person has asked to be shown what was read.
+    pub show: u64,
+    /// What was last read aloud, for "say that again": a streamed turn's sentences so far.
+    last: String,
+    /// The streamed turn `last` holds sentences of.
+    last_turn: u64,
     /// The streamed turn that sound began over.
     over_turn: u64,
     /// A reply that came while the person was mid-turn, spoken once that turn is sent.
@@ -387,6 +393,13 @@ impl Voice {
             if text.is_empty() {
                 continue;
             }
+            if !self.stream.begun || self.last_turn != self.stream.turn {
+                self.last.clear();
+                self.last_turn = self.stream.turn;
+            } else {
+                self.last.push(' ');
+            }
+            self.last.push_str(&text);
             self.stream.speaking = true;
             self.stream.begun = true;
             self.answered();
@@ -418,6 +431,7 @@ impl Voice {
         }
         self.stream.speaking = false;
         self.answered();
+        self.last = text.clone();
         self.caption = Some(text.clone());
         self.phase = Phase::Speaking;
         self.speech += 1;
@@ -494,6 +508,9 @@ impl Voice {
         self.over = false;
         self.heard.clear();
         let text = result.map(|t| t.trim().to_owned()).unwrap_or_default();
+        if let Some(effects) = self.command(&text) {
+            return [vec![Effect::Duck(false)], effects].concat();
+        }
         let owner = self.owner.clone().filter(|_| !wheel_chat::voice::is_filler(&text, true));
         let Some(owner) = owner else {
             let mut effects = vec![Effect::Duck(false)];
@@ -526,6 +543,54 @@ impl Voice {
         effects
     }
 
+    /// Act on a turn that is only a command, in the app; none for a turn to send, which "say that
+    /// again" is too while nothing has been read.
+    fn command(&mut self, text: &str) -> Option<Vec<Effect>> {
+        use wheel_chat::voice::Command;
+        let command = wheel_chat::voice::command(text)?;
+        if command == Command::Repeat && self.last.is_empty() {
+            return None;
+        }
+        let mut effects = vec![];
+        if command != Command::Show && self.phase == Phase::Speaking {
+            self.speech += 1;
+            effects.push(Effect::Silence);
+        }
+        // A sound that ended no turn leaves the phase where the reply had it.
+        if command != Command::Show || self.phase != Phase::Speaking {
+            self.phase = Phase::Listening;
+        }
+        self.level = 0.;
+        match command {
+            Command::Hold => {
+                if self.stream.live() {
+                    self.stream.cut();
+                }
+                // Not read now, and there for "say that again".
+                if let Some(reply) = self.waiting.take() {
+                    self.last = crate::spoken::from(&reply);
+                }
+            }
+            Command::Repeat => {
+                self.stream.speaking = false;
+                self.caption = Some(self.last.clone());
+                self.phase = Phase::Speaking;
+                self.speech += 1;
+                effects.push(Effect::Speak { text: self.last.clone(), speech: self.speech });
+            }
+            Command::Show => {
+                self.show += 1;
+                if self.phase == Phase::Listening {
+                    effects.extend(match self.waiting.take() {
+                        Some(reply) => self.speak(&reply),
+                        None => self.speak_next(),
+                    });
+                }
+            }
+        }
+        Some(effects)
+    }
+
     /// The words of the turn being spoken in `session`; true when what shows changed.
     pub fn partial(&mut self, session: u64, text: String) -> bool {
         let shows = session == self.session && (self.phase == Phase::Hearing || self.over) && !self.muted && self.heard != text;
@@ -554,6 +619,9 @@ impl Voice {
             return vec![];
         }
         let Some(owner) = self.owner.clone() else { return vec![] };
+        if let Some(effects) = result.as_ref().ok().and_then(|t| self.command(t)) {
+            return effects;
+        }
         match result.map(|t| t.trim().to_owned()) {
             Ok(text) if !wheel_chat::voice::is_filler(&text, false) => {
                 self.said_count += 1;
@@ -605,6 +673,7 @@ impl Voice {
     fn reset(&mut self) {
         self.waiting = None;
         self.over = false;
+        self.last.clear();
         self.working = false;
         self.confirmed = false;
         self.line = Line::default();
@@ -637,6 +706,8 @@ pub struct Session {
     pub working: bool,
     /// The last spoken turn already sent, so the same turn is never sent twice.
     pub sent: u64,
+    /// The last "show me that" already acted on.
+    pub shown: u64,
     /// A spoken turn was sent and nothing has yet been said after the agent finished it.
     pub owed: bool,
     /// The `agent_voice` and the last spoken turn's `agent_send`, until wheeld answers each.
@@ -656,6 +727,15 @@ impl Session {
     /// without stopping it.
     pub fn moved_away(&self, window: &str, voice: &Voice) -> bool {
         voice.owner.as_ref().is_some_and(|o| *o != self.owner(window))
+    }
+
+    /// Whether the person asked, since last time, to be shown what this session's agent wrote.
+    pub fn take_show(&mut self, window: &str, voice: &Voice) -> bool {
+        let asked = voice.show > self.shown && voice.owner.as_ref().is_some_and(|o| *o == self.owner(window));
+        if asked {
+            self.shown = voice.show;
+        }
+        asked
     }
 
     /// A turn the person said to this session that it has not sent yet, once.
@@ -965,6 +1045,53 @@ mod tests {
         v.turn_ended(1);
         v.transcribed(1, Ok("what about lint".into()));
         assert_eq!(v.sent(), speak("All tests passed.", 2));
+    }
+
+    fn say(v: &mut Voice, text: &str) -> Vec<Effect> {
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.transcribed(1, Ok(text.into()))
+    }
+
+    #[test]
+    fn hold_on_over_a_reply_stops_it_and_sends_nothing() {
+        let mut v = listening();
+        v.voice_said(1, "One. Two. ", true);
+        assert_eq!(say(&mut v, "Hold on."), vec![Effect::Duck(false), Effect::Silence]);
+        assert_eq!((v.phase, v.said.clone()), (Phase::Listening, None));
+        assert_eq!(v.voice_said(1, "Three. ", true), vec![], "the rest of that turn stays unread");
+    }
+
+    #[test]
+    fn say_that_again_reads_what_was_read_and_goes_on() {
+        let mut v = listening();
+        v.voice_said(1, "One. Two. Three. ", true);
+        v.spoke(1);
+        v.heard_start(1);
+        v.turn_ended(1);
+        assert_eq!(v.transcribed(1, Ok("Say that again".into())), [vec![Effect::Duck(false), Effect::Silence], speak("One. Two.", 4)].concat());
+        assert_eq!(v.said, None);
+        assert_eq!(v.spoke(4), speak("Three.", 5), "then the rest");
+    }
+
+    #[test]
+    fn with_nothing_read_say_that_again_is_a_message() {
+        let mut v = listening();
+        say(&mut v, "say that again");
+        assert_eq!(v.said.map(|s| s.text), Some("say that again".to_owned()));
+    }
+
+    #[test]
+    fn show_me_that_asks_for_the_pane_once_and_sends_nothing() {
+        let mut v = listening();
+        v.speak("Done.");
+        v.spoke(1);
+        assert_eq!(say(&mut v, "Show me that."), vec![]);
+        assert_eq!((v.phase, v.said.clone()), (Phase::Listening, None));
+        let mut s = Session { agent: "a1".into(), pane: "p1".into(), ..Default::default() };
+        v.owner = Some(s.owner("w"));
+        assert!(s.take_show("w", &v));
+        assert!(!s.take_show("w", &v));
     }
 
     #[test]
