@@ -274,7 +274,10 @@ async fn drawn_frame(this: &WeakEntity<Client>, target: &str, cx: &mut AsyncWind
             this.native.embed_pictures(&pane, Box::new(move |pictures| { let _ = send.send(pictures); }));
             // A single fed pane holds no page of its own: those are fed from the page itself.
             let placed = this.native_on_screen(&pane).then(|| this.placed.get(&pane)).flatten().map(|(rect, _, holes, _)| (*rect, holes.clone()));
-            placed.map(|(rect, holes)| (rect, holes, this.render_native_owned(&pane, false)))
+            placed.map(|(rect, holes)| {
+                let holes: Vec<_> = holes.iter().copied().zip(this.hole_radii(&holes)).collect();
+                (rect, holes, this.render_native_owned(&pane, false))
+            })
         }).ok()?;
         let pictures = receive.await.unwrap_or_default();
         let page = match page {
@@ -301,8 +304,9 @@ async fn drawn_frame(this: &WeakEntity<Client>, target: &str, cx: &mut AsyncWind
 }
 
 /// `shot`, a page's own picture, over `frame` (the window at `at`, `scale` pixels a point) where
-/// the page lies (`rect`), except in the `holes` the window draws over it. All in window points.
-fn draw_page(frame: &mut image::RgbaImage, shot: &image::RgbaImage, rect: [f64; 4], holes: &[[f64; 4]], at: [f64; 4], scale: f64) {
+/// the page lies (`rect`), except in the `holes` the window draws over it, each with its corner
+/// radius. All in window points.
+fn draw_page(frame: &mut image::RgbaImage, shot: &image::RgbaImage, rect: [f64; 4], holes: &[([f64; 4], f64)], at: [f64; 4], scale: f64) {
     let (w, h) = ((rect[2] * scale).round() as u32, (rect[3] * scale).round() as u32);
     if w == 0 || h == 0 {
         return;
@@ -315,11 +319,22 @@ fn draw_page(frame: &mut image::RgbaImage, shot: &image::RgbaImage, rect: [f64; 
             continue;
         }
         let (px, py) = (at[0] + (fx as f64 + 0.5) / scale, at[1] + (fy as f64 + 0.5) / scale);
-        if holes.iter().any(|hole| px >= hole[0] && py >= hole[1] && px < hole[0] + hole[2] && py < hole[1] + hole[3]) {
+        if holes.iter().any(|(hole, radius)| in_hole(*hole, *radius, px, py)) {
             continue;
         }
         frame.put_pixel(fx as u32, fy as u32, *pixel);
     }
+}
+
+/// Whether (`x`, `y`) is inside the rounded rect `hole`.
+fn in_hole(hole: [f64; 4], radius: f64, x: f64, y: f64) -> bool {
+    let [left, top, w, h] = hole;
+    if x < left || y < top || x >= left + w || y >= top + h {
+        return false;
+    }
+    let r = radius.min(w / 2.).min(h / 2.);
+    let (dx, dy) = ((left + r - x).max(x - (left + w - r)).max(0.), (top + r - y).max(y - (top + h - r)).max(0.));
+    dx * dx + dy * dy <= r * r
 }
 
 fn rest(taken: Duration, cost: Duration) -> Duration {
@@ -370,9 +385,11 @@ mod tests {
     fn a_page_is_drawn_where_it_lies_and_not_over_what_covers_it() {
         let mut frame = image::RgbaImage::from_pixel(4, 2, image::Rgba([0, 0, 0, 255]));
         let shot = image::RgbaImage::from_pixel(2, 2, image::Rgba([9, 9, 9, 255]));
-        draw_page(&mut frame, &shot, [11., 20., 2., 2.], &[[12., 20., 1., 1.]], [10., 20., 4., 2.], 1.);
+        draw_page(&mut frame, &shot, [11., 20., 2., 2.], &[([12., 20., 1., 1.], 0.)], [10., 20., 4., 2.], 1.);
         let lit: Vec<(u32, u32)> = frame.enumerate_pixels().filter(|(_, _, p)| p.0[0] == 9).map(|(x, y, _)| (x, y)).collect();
         assert_eq!(lit, [(1, 0), (1, 1), (2, 1)]);
+        // A rounded hole leaves the page showing in its corners.
+        assert!(in_hole([0., 0., 10., 10.], 5., 5., 5.) && !in_hole([0., 0., 10., 10.], 5., 0.5, 0.5));
     }
 
     #[test]
