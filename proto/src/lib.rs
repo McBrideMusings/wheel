@@ -428,6 +428,10 @@ pub struct PluginPaneInfo {
     pub title: String,
     /// The script, relative to the package's folder; empty for a pane that names a `page`.
     pub script: String,
+    /// The `<plugin>.<feed>` whose document fills an agent pane's footer or the usage strip
+    /// with items, for a pane that names no script and no page (ADR-0035).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<String>,
     /// The web page the pane shows (ADR-0080), a path the plugin's backend serves, or a file of
     /// the package's folder when it has none. A client opens it at `/artifacts/<pane>/<page>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5318,6 +5322,9 @@ pub struct AgentFooter {
     /// built-in items; none while no command is set (ADR-0035).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footer_zone: Option<ZoneText>,
+    /// The items document of the plugin pane `chat.footer.artifact` names, as its feed gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<String>,
     /// What the `[chat.header]` command printed, drawn right of the pane's title; none while no
     /// command is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5333,6 +5340,9 @@ pub struct StripText {
     /// The last non-empty line the command printed, ANSI escapes kept; when it printed nothing
     /// and failed, could not start or ran too long, why, so the row says it.
     pub line: String,
+    /// The items document of the plugin pane `strip.artifact` names, in place of a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<String>,
     /// The command's exit status; none when it did not start, ran too long or was killed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit: Option<i32>,

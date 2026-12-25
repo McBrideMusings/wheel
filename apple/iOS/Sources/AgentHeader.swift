@@ -2,7 +2,7 @@ import SwiftUI
 import WheelKit
 import WheelUI
 
-/// The agent chat's header: the shared page header (a round back button, the pane's tile and name over
+/// The agent chat's header: the shared page header (a round ✕ button, the pane's tile and name over
 /// `space · session · machine`) with the panes stack and a ••• menu at the right.
 struct AgentHeader: View {
     let model: PhoneModel
@@ -10,7 +10,7 @@ struct AgentHeader: View {
     let agent: String
     let harness: String
     @ObservedObject var chat: AgentChat
-    /// Back to the spaces and sessions; nil where the chat is embedded in another pane, which draws the button disabled.
+    /// Closes the page, back to where it was opened from; nil where the chat is embedded in another pane, which draws the button disabled.
     let back: (() -> Void)?
     /// The panes stack; nil where the chat is embedded in another pane, which draws the ••• alone.
     let stack: PaneStackButton?
@@ -23,7 +23,7 @@ struct AgentHeader: View {
 
     var body: some View {
         PageHeader(title: AgentInfo.title(of: agent), subtitle: model.pageSubtitle,
-                   kind: model.kind(ofPane: pane), button: nameButton, back: back) {
+                   kind: model.kind(ofPane: pane), button: nameButton, back: back, closes: settings != nil) {
             if let stack, let settings, let overview {
                 StackPill(stack: stack) { SpaceMenu(model: model, openOverview: overview, openSettings: settings) }
             } else {

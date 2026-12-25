@@ -55,6 +55,7 @@ final class CarouselUITests: XCTestCase {
         // A tap opens the pane in place; Back returns to the list.
         app.buttons["tray row \(tray[0])"].tap()
         XCTAssertTrue(app.pageBack.waitForExistence(timeout: 5), "the open pane has a back control")
+        XCTAssertEqual(app.pageBack.label, "Close page", "a pane's page closes with an ✕")
         XCTAssertFalse(list.exists, "the list gives way to the pane")
         expectPages("grid grid popped popped [tray]")
         shot("last-page-pane-open")
