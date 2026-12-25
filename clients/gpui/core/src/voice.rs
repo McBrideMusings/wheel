@@ -187,6 +187,12 @@ pub struct Voice {
     pub cut: Option<Cut>,
     /// The last full sentence read of the reply being read.
     heard_aloud: String,
+    /// The sentences of a whole reply still to read after the one playing.
+    reading: std::collections::VecDeque<String>,
+    /// "Say that again" is playing: stopping it loses nothing not already noted.
+    replaying: bool,
+    /// Words of a streamed reply were read since the person last asked something.
+    answering: bool,
     /// What was last read aloud, for "say that again": a streamed turn's sentences so far.
     last: String,
     /// The streamed turn `last` holds sentences of.
@@ -416,6 +422,8 @@ impl Voice {
             self.last.push_str(&text);
             self.stream.speaking = true;
             self.stream.begun = true;
+            self.replaying = false;
+            self.answering = true;
             self.answered();
             self.caption = Some(text.clone());
             self.phase = Phase::Speaking;
@@ -447,6 +455,14 @@ impl Voice {
         self.answered();
         self.last = text.clone();
         self.heard_aloud.clear();
+        self.replaying = false;
+        let (found, rest) = sentences(&text, true);
+        self.reading = found.into_iter().chain([rest]).filter(|s| !s.trim().is_empty()).collect();
+        let first = self.reading.pop_front().unwrap_or(text);
+        self.read(first)
+    }
+
+    fn read(&mut self, text: String) -> Vec<Effect> {
         self.caption = Some(text.clone());
         self.phase = Phase::Speaking;
         self.speech += 1;
@@ -462,7 +478,12 @@ impl Voice {
         self.level = 0.;
         self.stream.speaking = false;
         self.confirmed = true;
-        self.heard_aloud = self.caption.clone().unwrap_or_default();
+        if !std::mem::take(&mut self.replaying) {
+            self.heard_aloud = self.caption.clone().unwrap_or_default();
+        }
+        if let Some(next) = self.reading.pop_front() {
+            return self.read(next);
+        }
         let effects = self.speak_next();
         if !effects.is_empty() {
             return effects;
@@ -488,6 +509,7 @@ impl Voice {
         }
         self.note_cut();
         self.stream.cut();
+        self.reading.clear();
         self.confirmed = true;
         self.speech += 1;
         self.phase = Phase::Listening;
@@ -554,6 +576,7 @@ impl Voice {
         }
         if self.phase == Phase::Speaking {
             self.speech += 1;
+            self.reading.clear();
             effects.push(Effect::Silence);
         }
         effects.push(Effect::Duck(false));
@@ -565,6 +588,7 @@ impl Voice {
         }
         self.confirmed = true;
         self.answered();
+        self.answering = false;
         self.said_count += 1;
         self.said = Some(Said { owner, text, id: self.said_count });
         self.phase = Phase::Thinking;
@@ -574,10 +598,21 @@ impl Voice {
     /// The reply is about to be stopped: note it when some of it has not been read.
     fn note_cut(&mut self) {
         let s = &self.stream;
-        let unread = self.phase == Phase::Speaking || !s.sentences.is_empty() || (!s.done && (s.begun || !s.partial.trim().is_empty()));
-        if let Some(owner) = self.owner.clone().filter(|_| unread) {
+        let playing = self.phase == Phase::Speaking && (!self.replaying || !self.reading.is_empty());
+        let queued = !s.sentences.is_empty() || (!s.done && (s.begun || !s.partial.trim().is_empty()));
+        if !playing && !queued {
+            return;
+        }
+        // Words of a turn nothing has been read of: what was heard belongs to the one before.
+        let fresh = self.phase != Phase::Speaking && (!s.begun || s.turn != self.last_turn);
+        let heard = if fresh { String::new() } else { self.heard_aloud.clone() };
+        self.cut(heard);
+    }
+
+    fn cut(&mut self, heard: String) {
+        if let Some(owner) = self.owner.clone() {
             let id = self.cut.as_ref().map_or(1, |c| c.id + 1);
-            self.cut = Some(Cut { owner, heard: self.heard_aloud.clone(), id });
+            self.cut = Some(Cut { owner, heard, id });
         }
     }
 
@@ -592,6 +627,12 @@ impl Voice {
         let mut effects = vec![];
         if command == Command::Hold {
             self.note_cut();
+            // A reply that waited is read none of; one still being worked on is dropped too.
+            if self.waiting.is_some() {
+                self.cut(String::new());
+            } else if self.working && self.answering && self.phase != Phase::Speaking {
+                self.cut(self.heard_aloud.clone());
+            }
         }
         if command != Command::Show && self.phase == Phase::Speaking {
             self.speech += 1;
@@ -614,6 +655,7 @@ impl Voice {
                     }
                 }
                 self.stream.cut();
+                self.reading.clear();
                 self.confirmed = true;
                 if let Some(reply) = self.waiting.take() {
                     self.last = crate::spoken::from(&reply);
@@ -621,7 +663,8 @@ impl Voice {
             }
             Command::Repeat => {
                 self.stream.speaking = false;
-                self.heard_aloud.clear();
+                self.reading.clear();
+                self.replaying = true;
                 self.caption = Some(self.last.clone());
                 self.phase = Phase::Speaking;
                 self.speech += 1;
@@ -673,6 +716,7 @@ impl Voice {
         }
         match result.map(|t| t.trim().to_owned()) {
             Ok(text) if !wheel_chat::voice::is_filler(&text, false) => {
+                self.answering = false;
                 self.said_count += 1;
                 self.said = Some(Said { owner, text, id: self.said_count });
                 self.phase = Phase::Thinking;
@@ -724,6 +768,9 @@ impl Voice {
         self.over = false;
         self.last.clear();
         self.heard_aloud.clear();
+        self.reading.clear();
+        self.replaying = false;
+        self.answering = false;
         self.working = false;
         self.confirmed = false;
         self.line = Line::default();
@@ -1196,6 +1243,23 @@ mod tests {
         v.spoke(1);
         say(&mut v, "hold on");
         assert_eq!(v.cut, None, "all of it was read");
+
+        say(&mut v, "say that again");
+        v.interrupt();
+        assert_eq!(v.cut, None, "nor when it is stopped while read again");
+
+        let mut v = listening();
+        v.speak("One. Two. Three.");
+        v.spoke(1);
+        v.interrupt();
+        assert_eq!(v.cut.as_ref().map(|c| c.heard.as_str()), Some("One."));
+
+        let mut v = listening();
+        v.voice_said(1, "Before. ", true);
+        v.spoke(1);
+        v.voice_said(2, "Half a sen", false);
+        say(&mut v, "hold on");
+        assert_eq!(v.cut.as_ref().map(|c| c.heard.as_str()), Some(""), "nothing of the new turn was read");
     }
 
     #[test]

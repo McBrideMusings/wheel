@@ -335,7 +335,7 @@ fn hook_answer(request: &Value, voice: &crate::driver::VoiceContext) -> Value {
     }
     let Some((line, note)) = voice.take_turn() else { return json!({}) };
     let context = match note {
-        Some(note) => format!("{line}\n{note}"),
+        Some(heard) => format!("{line}\n{}", crate::driver::heard_note(&heard)),
         None => line.to_owned(),
     };
     json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}})

@@ -102,16 +102,25 @@ impl VoiceContext {
         *self.heard.lock().unwrap() = Some(heard);
     }
 
+    /// Put back what a turn the agent refused took, unless something newer was heard since.
+    pub fn restore_heard(&self, heard: String) {
+        self.heard.lock().unwrap().get_or_insert(heard);
+    }
+
     /// The voice line while voice mode is on, and, once, what was heard of a stopped reply.
     pub fn take_turn(&self) -> Option<(&'static str, Option<String>)> {
         if !self.on.load(std::sync::atomic::Ordering::SeqCst) {
             return None;
         }
-        let note = self.heard.lock().unwrap().take().map(|heard| match heard.as_str() {
-            "" => "The person stopped your last answer before any full sentence of it had been read to them. Do not assume they heard it.".to_owned(),
-            heard => format!("The person stopped your last answer part way through hearing it. The last sentence read to them was: \"{heard}\" Do not assume they heard anything after it."),
-        });
-        Some((crate::claude::VOICE_LINE, note))
+        Some((crate::claude::VOICE_LINE, self.heard.lock().unwrap().take()))
+    }
+}
+
+/// What the agent is told of a reply the person stopped: `heard` is the last sentence read to them.
+pub fn heard_note(heard: &str) -> String {
+    match heard {
+        "" => "The person stopped your last answer before any full sentence of it had been read to them. Do not assume they heard it.".to_owned(),
+        heard => format!("The person stopped your last answer part way through hearing it. The last sentence read to them was: \"{heard}\" Do not assume they heard anything after it."),
     }
 }
 
