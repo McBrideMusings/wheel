@@ -385,6 +385,9 @@ impl Host for PaneHost {
             content.setFrame(bounds);
         }
         slot.cut(&self.cuts(&slot));
+        if let Some(fed) = self.feeds.borrow().get(pane) {
+            fed.settle();
+        }
         if let Some(map) = self.maps.borrow_mut().get_mut(pane) {
             map.look();
         }

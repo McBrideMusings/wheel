@@ -349,12 +349,34 @@ pub fn feed_key(view: &WKWebView, key: &str, down: Option<bool>, held: &[String]
     let text = NSString::from_str(&characters);
     let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(kind, NSPoint::ZERO, flags, time, number, None, &text, &text, false, code)
         .ok_or("AppKit made no key event")?;
+    sent_to_page(&event);
     match kind {
         NSEventType::FlagsChanged => view.flagsChanged(&event),
         NSEventType::KeyDown => view.keyDown(&event),
         _ => view.keyUp(&event),
     }
     Ok(())
+}
+
+thread_local! {
+    /// The key events sent straight to a page, newest last.
+    static SENT: std::cell::RefCell<std::collections::VecDeque<Retained<NSEvent>>> = Default::default();
+}
+
+fn sent_to_page(event: &Retained<NSEvent>) {
+    SENT.with_borrow_mut(|sent| {
+        sent.push_back(event.clone());
+        if sent.len() > 64 {
+            sent.pop_front();
+        }
+    });
+}
+
+/// Whether `event` is a key event this crate gave to a page and the app sees again: WebKit sends a
+/// key the page did not use to the app, whose first responder is whatever the person is typing
+/// into. The app's key monitor drops it.
+pub fn is_sent_to_page(event: &NSEvent) -> bool {
+    SENT.with_borrow(|sent| sent.iter().any(|e| std::ptr::eq::<NSEvent>(&**e, event)))
 }
 
 /// What a feed's pointer event does.
@@ -411,6 +433,7 @@ fn key_events(view: &WKWebView, characters: &str, code: u16, flags: NSEventModif
         let time = NSProcessInfo::processInfo().systemUptime();
         let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(kind, NSPoint::ZERO, flags, time, number, None, &text, &text, false, code)
             .ok_or("AppKit made no key event")?;
+        sent_to_page(&event);
         if kind == NSEventType::KeyDown { view.keyDown(&event) } else { view.keyUp(&event) }
     }
     Ok(())

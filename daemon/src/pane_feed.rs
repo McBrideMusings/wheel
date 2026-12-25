@@ -237,9 +237,11 @@ async fn watch_pane(
     UrlPath(pane): UrlPath<String>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(refused) = admit(&state, &headers, listener) {
-        return *refused;
-    }
+    let device = match admit(&state, &headers, listener) {
+        Ok(Caller::Local) => None,
+        Ok(Caller::Device(id)) => Some(id),
+        Err(refused) => return *refused,
+    };
     if !state.pane_exists(&pane) {
         return (StatusCode::NOT_FOUND, format!("no such pane {pane}")).into_response();
     }
@@ -248,12 +250,16 @@ async fn watch_pane(
         Err(why) => return (StatusCode::CONFLICT, why).into_response(),
     };
     latest.mark_changed();
-    let parts = futures_util::stream::unfold(Some((watching, latest)), |held| async move {
-        let (watching, mut latest) = held?;
+    let parts = futures_util::stream::unfold(Some((watching, latest, device)), |held| async move {
+        let (watching, mut latest, device) = held?;
         loop {
             let changed = tokio::time::timeout(PANE_CHECK, latest.changed()).await;
             if !watching.state.pane_exists(&watching.feed.pane) {
                 watching.feed.end("the pane closed");
+            }
+            // A device no longer paired is sent nothing more; the feed goes on for the others.
+            if device.as_deref().is_some_and(|id| watching.state.devices.name(id).is_none()) {
+                return None;
             }
             let now = latest.borrow_and_update().clone();
             match now {
@@ -262,7 +268,7 @@ async fn watch_pane(
                     return Some((Ok::<_, Infallible>(end), None));
                 }
                 Latest::Picture(part) if matches!(changed, Ok(Ok(()))) => {
-                    return Some((Ok(part), Some((watching, latest))));
+                    return Some((Ok(part), Some((watching, latest, device))));
                 }
                 _ => {}
             }

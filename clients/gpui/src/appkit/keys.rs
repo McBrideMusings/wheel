@@ -115,6 +115,9 @@ impl Keys {
             if let Some(keys) = weak.upgrade() {
                 // SAFETY: AppKit hands the monitor a live event for the length of the call.
                 let event = unsafe { event.as_ref() };
+                if wheel_webkit::is_sent_to_page(event) {
+                    return std::ptr::null_mut();
+                }
                 keys.track(event);
                 if event.r#type() == NSEventType::KeyDown {
                     keys.route(event);

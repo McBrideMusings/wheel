@@ -48,9 +48,15 @@ impl Fed {
         std::ptr::eq(&*self.view, view)
     }
 
+    /// Put the page where it draws, now that its pane was shown or hidden.
+    pub fn settle(&self) {
+        capture::settle(&self.view);
+    }
+
     pub fn frame(&self, keys: Rc<Keys>, done: Box<dyn FnOnce(Result<FeedFrame, String>)>) {
         let view = self.view.clone();
         let width = self.width.clone();
+        self.settle();
         // A second hold, so the picture is taken once WebKit knows the page is shown.
         capture::hold(&self.view, Box::new(move |held| {
             let points = view.bounds().size.width;

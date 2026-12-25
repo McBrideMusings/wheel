@@ -76,6 +76,13 @@ impl Client {
         }
     }
 
+    /// End feed `id`, unless another feed of `pane` has taken its place.
+    fn end_own_feed(&mut self, id: u64, pane: &str, why: &str) {
+        if self.pane_feeds.live.get(pane) == Some(&id) {
+            self.end_feed(pane, why);
+        }
+    }
+
     /// End the feed of `pane` from this side, telling wheeld why.
     pub(super) fn end_feed(&mut self, pane: &str, why: &str) {
         let Some(id) = self.pane_feeds.live.get(pane).copied() else { return };
@@ -142,7 +149,7 @@ impl Client {
                 let frame = match receive.await.unwrap_or_else(|_| Err("the page returned no picture".into())) {
                     Ok(frame) => frame,
                     Err(why) => {
-                        let _ = this.update(cx, |this, _| this.end_feed(&pane, &why));
+                        let _ = this.update(cx, |this, _| this.end_own_feed(id, &pane, &why));
                         return;
                     }
                 };
@@ -157,13 +164,13 @@ impl Client {
                         // wheeld says the feed is over, or could not be reached: `FeedStop` or the
                         // lost connection ends it here too.
                         if put.await != Ok(true) {
-                            let _ = this.update(cx, |this, _| this.end_feed(&pane, "a picture did not reach wheeld"));
+                            let _ = this.update(cx, |this, _| this.end_own_feed(id, &pane, "a picture did not reach wheeld"));
                             return;
                         }
                     }
                     Ok(None) => {}
                     Err(why) => {
-                        let _ = this.update(cx, |this, _| this.end_feed(&pane, &why));
+                        let _ = this.update(cx, |this, _| this.end_own_feed(id, &pane, &why));
                         return;
                     }
                 }
