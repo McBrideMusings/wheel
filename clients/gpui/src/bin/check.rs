@@ -45,10 +45,10 @@ impl Connection {
     }
 }
 
-/// Nothing is cut out of a pane's native view but the focused pane's 2 pt border: both sides and the bottom.
+/// Nothing is cut out of a pane's native view but the focused pane's 1 pt border: both sides and the bottom.
 fn uncovered(pane: &Value) -> bool {
     let Some(holes) = pane["bridge"]["holes"].as_array() else { return false };
-    let thin = |at: usize| holes.iter().filter(|h| h[at] == 2.0).count();
+    let thin = |at: usize| holes.iter().filter(|h| h[at] == 1.0).count();
     if pane["focused"] == true { holes.len() == 3 && thin(2) == 2 && thin(3) == 1 } else { holes.is_empty() }
 }
 
