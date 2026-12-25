@@ -79,7 +79,8 @@ impl Client {
                 Rect { x: x + w - band, y, w: band, h },
             ]);
         }
-        if self.focus.current.as_deref() == Some(pane) {
+        // A watched pane's red frame is as wide as the focused one's line.
+        if self.focus.current.as_deref() == Some(pane) || self.fed(pane) {
             cuts.extend([
                 Rect { x: rect.x, y: rect.y, w: RESTING, h: rect.h },
                 Rect { x: rect.x + rect.w - RESTING, y: rect.y, w: RESTING, h: rect.h },

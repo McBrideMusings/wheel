@@ -1564,7 +1564,7 @@ impl Client {
         let bar = self.edge_bar().map(|r| (r, 0.));
         let more = self.sidebar_more_rect().map(|r| (r, f64::from(MORE_MENU_RADIUS)));
         let picker = self.picker_card.as_ref().map(|c| (c.2, f64::from(PICKER_RADIUS)));
-        chip.into_iter().chain(list).chain(bar).chain(self.toast_frames.borrow().iter().copied()).chain(more).chain(picker).chain(self.window_feed_stop_rect()).collect()
+        chip.into_iter().chain(list).chain(bar).chain(self.toast_frames.borrow().iter().copied()).chain(more).chain(picker).chain(self.window_feed_stop_rect()).chain(self.window_feed_frame_rects()).collect()
     }
     /// The corner radius of each of `holes` (window rects): the overlay's or popped card's it was
     /// cut for; any other hole is square.
@@ -3350,7 +3350,7 @@ impl Client {
         let body = timing::timed(key, None, body.into_any_element());
         let focused = self.focus.current.as_ref() == Some(&p.leaf.id);
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::PANE_BG)).rounded(px(crate::racks::desktop::PANE_RADIUS)).overflow_hidden()
-            .border_1().border_color(rgb(if focused { crate::racks::ACCENT } else { crate::racks::PANE_BORDER }))
+            .border_1().border_color(rgb(if self.fed(&p.leaf.id) { crate::racks::STOPPED } else if focused { crate::racks::ACCENT } else { crate::racks::PANE_BORDER }))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = p.leaf.id.clone();
                 // A press in an agent pane's transcript band starts a pointer selection.
@@ -3482,6 +3482,8 @@ impl Client {
             .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
             .children(self.view_float(&p.leaf, r.w, cx))
             .children(focused.then(|| div().absolute().left_0().top_0().w(px(r.w - 2.)).h(px(r.h - 2.)).rounded(px(crate::racks::desktop::PANE_RADIUS - 1.)).border(px(focus_ring::RESTING - 1.)).border_color(rgb(crate::racks::ACCENT))))
+            // A watched pane is framed in red, over the focused one's line.
+            .children(self.fed(&p.leaf.id).then(|| div().absolute().left_0().top_0().w(px(r.w - 2.)).h(px(r.h - 2.)).rounded(px(crate::racks::desktop::PANE_RADIUS - 1.)).border(px(focus_ring::RESTING - 1.)).border_color(rgb(crate::racks::STOPPED))))
     }
     /// The strip along the top of a card of two or more panes, which moves the card.
     fn card_strip(&self, card: &Card, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -3892,6 +3894,9 @@ stages.mark("chrome");
         }
         if let Some(pill) = self.voice_float(w, h, cx) {
             root = root.child(pill);
+        }
+        if self.fed(pane_feed::APP) {
+            root = root.child(div().absolute().left_0().top_0().size_full().border(px(pane_feed::FRAME)).border_color(rgb(crate::racks::STOPPED)));
         }
         if let Some(stop) = self.window_feed_stop(cx) {
             root = root.child(stop);

@@ -21,6 +21,8 @@ const QUALITY: u8 = 90;
 pub(super) const APP: &str = "app";
 const STOP_W: f32 = 140.;
 const STOP_H: f32 = 28.;
+/// The red frame round a watched window.
+pub(super) const FRAME: f32 = 3.;
 
 #[derive(Default)]
 pub(super) struct PaneFeeds {
@@ -49,6 +51,13 @@ impl Client {
     pub(super) fn window_feed_stop_rect(&self) -> Option<(Rect, f64)> {
         let (w, h) = self.win.viewport;
         self.fed(APP).then(|| (Rect { x: w - STOP_W - 16., y: h - crate::view::BOTTOM - STOP_H - 8., w: STOP_W, h: STOP_H }, f64::from(STOP_H / 2.)))
+    }
+
+    /// The watched window's frame, side by side, cut out of the native views that reach an edge.
+    pub(super) fn window_feed_frame_rects(&self) -> impl Iterator<Item = (Rect, f64)> {
+        let (w, h) = self.win.viewport;
+        let sides = [(0., 0., w, FRAME), (0., h - FRAME, w, FRAME), (0., 0., FRAME, h), (w - FRAME, 0., FRAME, h)];
+        self.fed(APP).then_some(sides).into_iter().flatten().map(|(x, y, w, h)| (Rect { x, y, w, h }, 0.))
     }
 
     /// While the whole window is watched: the button that stops it.
