@@ -400,13 +400,10 @@ impl Client {
     }
 
     /// Send what the person said as a message of its own: the draft and its files stay as they are.
-    /// With no wheeld to take it, the words go to the draft so they are not lost.
     /// Returns the request wheeld will answer, or None when nothing was sent.
     pub(super) fn send_spoken(&mut self, agent: &str, text: String) -> Option<u64> {
         if self.paused() || self.link != Link::Up {
-            let draft = self.draft(agent);
-            self.set_draft(agent, crate::dictation::dictated(&draft, &text));
-            self.composer_errors.insert(agent.to_owned(), "Not connected to wheeld; what you said is in the box.".into());
+            self.composer_errors.insert(agent.to_owned(), "Not connected to wheeld.".into());
             return None;
         }
         self.follow_end(agent);

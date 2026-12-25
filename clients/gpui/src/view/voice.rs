@@ -49,20 +49,14 @@ impl Client {
                 // Voice is another window's now: this layer goes, and the audio stays with it.
                 let s = self.voice.take().expect("checked above");
                 self.release_voice_lease(&s);
+                self.unsent_to_draft(&s.agent);
                 self.log(format!("voice: moved away from {}", s.agent));
                 return true;
             }
             if let Some(text) = s.take_said(&window, voice) {
                 let agent = s.agent.clone();
                 self.log(format!("voice: said {} chars to {agent}", text.chars().count()));
-                let req = self.send_spoken(&agent, text);
-                if let Some(s) = self.voice.as_mut() {
-                    s.send_req = req;
-                }
-                speech::send(Cmd::VoiceSent);
-                if req.is_none() {
-                    speech::send(Cmd::VoiceAccepted(false));
-                }
+                self.say(&agent, text);
             }
         }
         !level_only || self.voice.is_some()
@@ -177,7 +171,45 @@ impl Client {
         let Some(s) = self.voice.take() else { return };
         speech::send(Cmd::VoiceStop(s.owner(self.window_id())));
         self.release_voice_lease(&s);
+        self.unsent_to_draft(&s.agent);
         self.log(format!("voice: closed for {}", s.agent));
+    }
+
+    /// Send spoken words to `agent`; words wheeld does not take are kept to send again.
+    pub fn say(&mut self, agent: &str, text: String) {
+        let req = self.send_spoken(agent, text.clone());
+        if let Some(s) = self.voice.as_mut().filter(|s| s.agent == agent) {
+            s.send_req = req;
+        }
+        speech::send(Cmd::VoiceSent);
+        match req {
+            Some(req) => {
+                self.spoken_reqs.insert(req, (agent.to_owned(), text));
+            }
+            None => {
+                self.keep_unsent(agent, &text);
+                speech::send(Cmd::VoiceAccepted(false));
+            }
+        }
+    }
+
+    /// Keep `text` for `agent`: on the voice bar while voice talks to it, else in its draft.
+    pub fn keep_unsent(&mut self, agent: &str, text: &str) {
+        if self.voice.as_ref().is_some_and(|s| s.agent == agent) {
+            let kept = self.unsent.entry(agent.to_owned()).or_default();
+            *kept = crate::dictation::dictated(kept, text);
+        } else {
+            let draft = self.draft(agent);
+            self.set_draft(agent, crate::dictation::dictated(&draft, text));
+        }
+    }
+
+    /// Voice is leaving `agent`: what it kept goes where the person can still send it.
+    fn unsent_to_draft(&mut self, agent: &str) {
+        if let Some(text) = self.unsent.remove(agent) {
+            let draft = self.draft(agent);
+            self.set_draft(agent, crate::dictation::dictated(&draft, &text));
+        }
     }
 
     fn release_voice_lease(&self, s: &Session) {
@@ -203,6 +235,11 @@ impl Client {
 
     /// wheeld answered `req`, which may be this session's voice agent or its last spoken turn.
     pub(super) fn voice_answered(&mut self, req: u64, refused: Option<&str>) {
+        if let Some((agent, text)) = self.spoken_reqs.remove(&req)
+            && refused.is_some()
+        {
+            self.keep_unsent(&agent, &text);
+        }
         let Some(s) = self.voice.as_mut() else { return };
         if s.line_req == Some(req) {
             s.line_req = None;
@@ -219,6 +256,12 @@ impl Client {
 
     /// The link to wheeld dropped: neither request will be answered.
     pub(super) fn voice_link_down(&mut self) {
+        // Whether these arrived is unknown, so they go to the draft and are never sent twice unasked.
+        for (agent, text) in std::mem::take(&mut self.spoken_reqs).into_values() {
+            let draft = self.draft(&agent);
+            self.set_draft(&agent, crate::dictation::dictated(&draft, &text));
+            self.composer_errors.insert(agent, "The connection dropped; this may not have been sent.".into());
+        }
         let Some(s) = self.voice.as_mut() else { return };
         s.line_req = None;
         s.send_req = None;
@@ -287,6 +330,13 @@ impl Client {
                 }
             }
             "download" => speech::send(Cmd::VoiceDownload),
+            "retry" => {
+                if let Some(agent) = self.voice.as_ref().map(|s| s.agent.clone())
+                    && let Some(text) = self.unsent.remove(&agent)
+                {
+                    self.say(&agent, text);
+                }
+            }
             _ => {}
         }
     }
@@ -393,6 +443,8 @@ impl Client {
         // The person's words as they speak. The spacer keeps a short line at the left; a long one
         // is cut at its start, so the newest words stay in view.
         let heard = Some(v.heard.clone()).filter(|h| v.problem.is_none() && !v.muted && !h.is_empty() && matches!(v.phase, Phase::Hearing | Phase::Transcribing));
+        let unsent = self.unsent.get(agent);
+        let note = note.or_else(|| unsent.map(|u| (u.clone(), crate::racks::TEXT_PRIMARY)));
         let text = div().flex_1().min_w_0().overflow_hidden().text_sm().whitespace_nowrap();
         let text = match heard {
             Some(words) => text.flex().justify_end()
@@ -429,6 +481,10 @@ impl Client {
             .child(state)
             .child(text)
             .children(download)
+            .when(unsent.is_some(), |d| {
+                let why = self.composer_errors.get(agent).map_or_else(|| "Send again".to_owned(), |w| format!("Send again: {w}"));
+                d.child(button("retry", "arrow.clockwise", "↻", false, cx).tooltip(crate::tooltip::tip(&why)))
+            })
             .child(div().flex_shrink(1.).min_w_0().overflow_hidden().flex().items_center().gap(px(6.)).children(config))
             .child(button("mute", if v.muted { "mic.slash.fill" } else { "mic.slash" }, "m", v.muted, cx))
             .child(button("end", "xmark", "×", true, cx))
