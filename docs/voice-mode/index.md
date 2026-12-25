@@ -24,7 +24,7 @@ The orchestrator is the main user: you talk through what's in the queue, give in
 - **In the orchestrator, topics apply unchanged** (orchestrator doc §4.2): "next", "back to X" and "triage" work by voice, and nothing from the queue is spoken unless you ask.
 - **Turn-taking:** detection on the device decides when you've stopped speaking (a voice-activity detector, e.g. Silero VAD), then sends the transcript. Hold-to-talk is a setting for noisy places.
 - **Interrupting:** tap the orb, or talk while the agent speaks. A tap stops speech at once. On the iPhone a sound over the reply first lowers it to a fifth of its volume; when the sound ends it is transcribed, and only words stop the reply and go to the agent as a turn. Hums, clicks and nods ("yeah", "okay") let the reply carry on at full volume and are dropped; a hum or a click heard while listening is not sent either (`chat/src/voice.rs`, which the Mac shares). A stopped reply's unspoken rest is dropped from audio (it's still in the chat).
-- **A voice agent speaks for the agent.** While the voice client holds the `voice` lease and names an agent (`agent_voice`), wheeld runs a second process of that agent's harness on its voice model (Claude `haiku`, Codex `gpt-6.1-terra`) that says aloud what the conversation shows, and the agent keeps writing its full reply (ADR-0059). Claude's turns also carry the voice line (`daemon/src/voice.md`) through a `UserPromptSubmit` hook; Codex's carry none. pi has no voice mode.
+- **A voice agent speaks for the agent.** While the voice client holds the `voice` lease and names an agent (`agent_voice`), wheeld runs a second process of that agent's harness on its voice model (Claude `haiku`, Codex `gpt-6.1-terra`) that says aloud what the conversation shows, and the agent keeps writing its full reply (ADR-0059). The agent's turns also carry the voice line (`daemon/src/voice.md`) as hidden context: Claude's through a `UserPromptSubmit` hook, Codex's as `additionalContext` on `turn/start` and `turn/steer`. pi has no voice mode.
 - **Showing things:** when the agent refers to a diff, pane or doc, it shows it above the orb with `wheel agent card`. Tapping it opens it full screen.
 
 ## 4. Approvals
@@ -89,7 +89,7 @@ Settings › Speech on the Mac, and the gear's Speech and voice on the iPhone, l
 | Text to speech | On the device, system voice |
 | The conversation | The agent's own session in wheeld; voice sends text with `agent_send` and reads the transcript stream like any client |
 | Lock to one active voice client | wheeld (a small generic lock per agent, or for the whole daemon) |
-| Voice line while active | wheeld answers the Claude agent's `UserPromptSubmit` hook with it while the `voice` lease holder names that agent (`agent_voice`); it clears with the lease (ADR-0055) |
+| Voice line while active | wheeld answers the Claude agent's `UserPromptSubmit` hook with it, or sends it as a Codex turn's `additionalContext`, while the `voice` lease holder names that agent (`agent_voice`); it clears with the lease (ADR-0055) |
 | Panes during voice | Client: voice is a layer over the normal agent view, so pane navigation is unchanged |
 
 ## 7. Settings

@@ -6586,7 +6586,7 @@ async fn voice_said(ws: &mut Ws, turn: u64) -> (String, u64, Vec<u64>) {
     }
 }
 
-/// `agent_voice` (ADR-0055, ADR-0059): refused without the `voice` lease and for Codex and pi;
+/// `agent_voice` (ADR-0055, ADR-0059): refused without the `voice` lease and for pi;
 /// with it, a named Claude agent gets a Haiku voice agent with no tools whose speech streams to the
 /// holder before the voiced agent's turn ends and never enters its transcript, while each turn of
 /// the voiced agent carries the card-only voice line. Another client taking the lease, the holder's
@@ -6742,6 +6742,8 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
     send(&mut phone, ClientMsg::LeaseClaim { req: Some(1), key: "voice".into() }).await;
     while !matches!(recv(&mut phone).await, ServerMsg::LeaseClaimed { req: 1, .. }) {}
 
+    assert_eq!(reply(&mut chat, &agent, "show voice").await.lines().next(), Some("voice: - | echo: show voice"));
+
     // Case 2: status names a Codex voice agent on gpt-6.1-terra. The fake refuses its thread
     // unless it is ephemeral, read-only and never asks.
     op_result(&mut phone, 2, voice(2, Some(&agent))).await.unwrap();
@@ -6752,7 +6754,7 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
     assert!(alive(info.pid), "the voice agent's process runs");
 
     // Case 1: the voice agent speaks the message while the voiced agent is silent, then the gist
-    // of its reply, which is the whole prompt echoed: the voiced Codex agent got no voice line.
+    // of its reply, which is the whole prompt echoed: the voice line rides beside the message.
     let turn = queue_turn(&mut chat, 4, &agent, "hold first 3000 then answer").await;
     let (ack, ack_ms, _) = voice_said(&mut phone, turn).await;
     assert_eq!(ack, "Voice says: hold first 3000 then answer.");
@@ -6760,6 +6762,8 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
     let (gist, gist_ms, _) = voice_said(&mut phone, turn).await;
     assert_eq!(gist, "Voice says: echo: hold first 3000 then answer.");
     assert!(gist_ms >= 3000, "the gist comes after the reply, {gist_ms} ms after sending");
+    let told = reply(&mut chat, &agent, "show voice").await;
+    assert!(told.contains("voice: Voice mode is on: the"), "{told:?}");
 
     op_result(&mut phone, 5, voice(5, None)).await.unwrap();
     assert!(ended(info.pid).await, "naming none ends the voice agent");

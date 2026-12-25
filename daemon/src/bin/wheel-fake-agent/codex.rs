@@ -86,6 +86,8 @@ struct State {
     /// Messages sent with `turn/steer` that the turn has not taken in, with the id each was sent
     /// under.
     steered: Mutex<Vec<(String, String)>>,
+    /// The last turn's `additionalContext`.
+    context: Mutex<Value>,
 }
 
 fn home() -> PathBuf {
@@ -234,6 +236,7 @@ pub async fn main() {
         current: Mutex::new(None),
         voice: AtomicBool::new(false),
         steered: Mutex::new(Vec::new()),
+        context: Mutex::new(Value::Null),
     });
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Ok(Some(line)) = lines.next_line().await {
@@ -328,6 +331,7 @@ pub async fn main() {
                 state.interrupted.store(false, Ordering::SeqCst);
                 let turn = format!("turn-{}", state.turns.load(Ordering::SeqCst));
                 out.send(json!({"id": id, "result": {"turn": {"id": turn, "status": "inProgress", "items": []}}}));
+                *state.context.lock().unwrap() = params["additionalContext"].clone();
                 let prompt: String = params["input"]
                     .as_array()
                     .into_iter()
@@ -499,6 +503,12 @@ async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: Strin
                 _ = waiting => {}
             }
         }
+    }
+    if prompt.contains("show voice") {
+        let line = state.context.lock().unwrap()["wheel_voice"]["value"]
+            .as_str()
+            .map(|v| v.split_whitespace().take(5).collect::<Vec<_>>().join(" "));
+        say(&format!("voice: {}", line.as_deref().unwrap_or("-")));
     }
     if prompt.contains("show setup") {
         let home = std::env::var("CODEX_HOME").unwrap_or_else(|_| "-".into());
