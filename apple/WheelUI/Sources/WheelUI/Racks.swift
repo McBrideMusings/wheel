@@ -21,7 +21,7 @@ public enum Racks {
         case accent = "accent", selectNavy = "select.navy"
         case codeChipText = "codeChip.text", codeChipBg = "codeChip.bg", codeChipBorder = "codeChip.border"
         case needsYou = "status.needsYou", working = "status.working", done = "status.done"
-        case stopped = "status.stopped", endVoice = "status.endVoice", permissionBorder = "permission.border"
+        case stopped = "status.stopped", endVoice = "status.endVoice", blocked = "status.blocked", permissionBorder = "permission.border"
         case syntaxKeyword = "syntax.keyword", syntaxType = "syntax.type", syntaxString = "syntax.string"
         case syntaxComment = "syntax.comment", syntaxNumber = "syntax.number", syntaxProperty = "syntax.property"
 
@@ -53,6 +53,7 @@ public enum Racks {
             case .codeChipText: 0x7FB2FF
             case .codeChipBg: 0x16203A
             case .codeChipBorder: 0x233258
+            case .blocked: 0xFFD60A
             case .needsYou: 0xFF9F0A
             case .done: 0x4ADE80
             case .stopped: 0xFF6961

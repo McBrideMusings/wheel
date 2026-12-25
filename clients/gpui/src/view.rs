@@ -3821,7 +3821,8 @@ stages.mark("chrome");
         if !space_held && !grid_off {
             root = root.children(self.tray_elements(window, cx));
         }
-        if !little && self.sidebar_shown() && self.session_id.is_some() && !matches!(self.link, Link::Incompatible { .. }) {
+        // A wheeld that cannot serve this window leaves the other machines in the sidebar.
+        if !little && self.sidebar_shown() && (self.session_id.is_some() || matches!(self.link, Link::Down(_) | Link::Incompatible { .. })) {
             let sidebar = self.sidebar_cached(cx).into_any_element();
             root = root.child(timing::timed("sidebar".into(), None, sidebar)).child(self.sidebar_resize_strip(cx));
         }
@@ -3885,7 +3886,8 @@ stages.mark("chrome");
         }
         self.tick_pane_image(window, cx);
         if matches!(self.link, Link::Incompatible { .. }) {
-            root = root.child(div().absolute().left_0().top(px(HEADER)).w(px(w)).h(px(h - HEADER)).flex().justify_center().items_center()
+            let a = self.grid_area();
+            root = root.child(div().absolute().left(px(a.x)).top(px(a.y)).w(px(a.w)).h(px(a.h)).flex().justify_center().items_center()
                 .child(div().w(px(420.)).child(self.server_box(cx))));
         }
         if self.usage_open {
