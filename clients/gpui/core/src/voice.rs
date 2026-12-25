@@ -321,6 +321,14 @@ impl Voice {
         }
     }
 
+    /// The voiced agent stopped working. With no voice agent, a turn that ended with no reply (a
+    /// stopped or failed one) leaves nothing to wait for.
+    pub fn idle(&mut self) {
+        if self.line == Line::Failed && self.delivery == Delivery::Sent && self.phase == Phase::Thinking {
+            self.phase = Phase::Listening;
+        }
+    }
+
     /// `voice_said`: a chunk of what the voice agent says for the voiced agent's turn `turn`. Each
     /// sentence is spoken once it is finished, in order, one at a time; `done` finishes what is
     /// left. Words of a newer turn drop what an older one still had queued; words of a turn that
@@ -552,6 +560,8 @@ pub struct Session {
     pub working: bool,
     /// The last spoken turn already sent, so the same turn is never sent twice.
     pub sent: u64,
+    /// A spoken turn was sent and nothing has yet been said after the agent finished it.
+    pub owed: bool,
     /// The `agent_voice` and the last spoken turn's `agent_send`, until wheeld answers each.
     pub line_req: Option<u64>,
     pub send_req: Option<u64>,
@@ -1034,6 +1044,19 @@ mod tests {
         assert_eq!(v.phase, Phase::Transcribing);
         v.transcribed(1, Ok("the second sentence".into()));
         assert_eq!(v.said.as_ref().map(|s| s.text.as_str()), Some("the second sentence"));
+    }
+
+    #[test]
+    fn with_no_voice_agent_a_stopped_turn_leaves_nothing_to_wait_for() {
+        let mut v = listening();
+        v.set_line(Line::Failed);
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("run the tests".into()));
+        v.sent();
+        v.accepted(true);
+        v.idle();
+        assert_eq!(v.phase, Phase::Listening);
     }
 
     #[test]

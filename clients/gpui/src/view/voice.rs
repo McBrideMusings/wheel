@@ -180,6 +180,7 @@ impl Client {
         let req = self.send_spoken(agent, text.clone());
         if let Some(s) = self.voice.as_mut().filter(|s| s.agent == agent) {
             s.send_req = req;
+            s.owed = req.is_some();
         }
         speech::send(Cmd::VoiceSent);
         match req {
@@ -250,8 +251,7 @@ impl Client {
             if refused.is_none() {
                 speech::send(Cmd::VoiceLine(Line::Ready));
             } else {
-                s.streamed = false;
-                speech::send(Cmd::VoiceLine(Line::Failed));
+                self.voice_agent_gone();
             }
         } else if s.send_req == Some(req) {
             s.send_req = None;
@@ -297,9 +297,8 @@ impl Client {
     /// `agent`'s turn ended: in voice mode its reply is spoken, unless wheeld streams what the
     /// voice agent says instead.
     pub(super) fn voice_turn_ended(&mut self, agent: &str) {
-        if self.voice.as_ref().is_none_or(|s| s.agent != agent || !s.speaks_reply()) {
-            return;
-        }
+        let Some(s) = self.voice.as_mut().filter(|s| s.agent == agent && s.speaks_reply()) else { return };
+        s.owed = false;
         let text = self.transcripts.get(agent).and_then(Transcript::last_reply).unwrap_or_default();
         speech::send(Cmd::VoiceSpeak(text));
     }
@@ -307,12 +306,21 @@ impl Client {
     /// The voice agent's process ended: finished replies are read out instead, starting with the
     /// one it never got to.
     pub(super) fn on_voice_gone(&mut self, agent: &str) {
-        let Some(s) = self.voice.as_mut().filter(|s| s.agent == agent && s.holder.is_some()) else { return };
-        s.streamed = false;
+        if self.voice.as_ref().is_none_or(|s| s.agent != agent || s.holder.is_none()) {
+            return;
+        }
         self.log(format!("voice: the voice agent for {agent} ended"));
+        self.voice_agent_gone();
+    }
+
+    /// No voice agent from here: read finished replies, the one still owed first.
+    fn voice_agent_gone(&mut self) {
+        let Some(s) = self.voice.as_mut() else { return };
+        s.streamed = false;
+        let (agent, owed) = (s.agent.clone(), s.owed);
         speech::send(Cmd::VoiceLine(Line::Failed));
-        if self.speech.voice.phase == Phase::Thinking && !self.transcripts.get(agent).is_some_and(Transcript::busy) {
-            self.voice_turn_ended(agent);
+        if owed && !self.transcripts.get(&agent).is_some_and(Transcript::busy) {
+            self.voice_turn_ended(&agent);
         }
     }
 
@@ -324,6 +332,9 @@ impl Client {
         if s.working != working {
             s.working = working;
             speech::send(Cmd::VoiceWorking(working));
+            if !working && !self.transcripts.get(&s.agent).is_some_and(Transcript::busy) {
+                speech::send(Cmd::VoiceIdle);
+            }
         }
     }
 
@@ -331,6 +342,10 @@ impl Client {
     pub(super) fn on_voice_said(&mut self, agent: &str, turn: u64, text: &str, done: bool) {
         if self.voice.as_ref().is_none_or(|s| s.agent != agent || s.holder.is_none()) {
             return;
+        }
+        let finished = done && !self.transcripts.get(agent).is_some_and(Transcript::busy);
+        if let Some(s) = self.voice.as_mut().filter(|_| finished) {
+            s.owed = false;
         }
         speech::send(Cmd::VoiceSaid { turn, text: text.to_owned(), done });
     }
