@@ -44,11 +44,11 @@ impl Client {
         !self.pane_feeds.live.is_empty()
     }
 
-    /// Where the button that stops the watching of the whole window lies: in the strip under the
-    /// grid, and cut out of any native view that reaches it.
+    /// Where the button that stops the watching of the whole window lies: at the grid's lower
+    /// right, clear of the strip under it, and cut out of the native views it covers.
     pub(super) fn window_feed_stop_rect(&self) -> Option<(Rect, f64)> {
         let (w, h) = self.win.viewport;
-        self.fed(APP).then(|| (Rect { x: (w - STOP_W) / 2., y: h - STOP_H - 4., w: STOP_W, h: STOP_H }, f64::from(STOP_H / 2.)))
+        self.fed(APP).then(|| (Rect { x: w - STOP_W - 16., y: h - crate::view::BOTTOM - STOP_H - 8., w: STOP_W, h: STOP_H }, f64::from(STOP_H / 2.)))
     }
 
     /// While the whole window is watched: the button that stops it.
