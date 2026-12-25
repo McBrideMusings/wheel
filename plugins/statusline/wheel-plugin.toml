@@ -1,21 +1,13 @@
 [plugin]
 id = "statusline"
-version = "0.1.0"
+version = "0.2.0"
 icon = "panel-bottom"
 
-# What the git host and the papercut log say about a directory: `info` is the GitHub address of the repo and the number
-# of papercuts logged; `pr` is the open pull request of the branch, its own feed because `gh` takes seconds. A footer pane passes `target` (the agent's directory).
-[commands.feeds.info]
-run = 'python3 info.py'
-every = 30
-output = "json"
-timeout = 20
-
-[commands.feeds.pr]
-run = 'python3 info.py pr'
+[commands.feeds.footer]
+run = 'python3 footer.py'
 every = 60
 output = "json"
-timeout = 30
+timeout = 40
 
 # Opens a folder in a files pane beside the agent pane `pane`.
 [commands.actions.open]
@@ -26,6 +18,5 @@ timeout = 10
 id = "footer"
 title = "Status line"
 description = "The line under an agent's composer: directory, branch, pull request, changes, papercuts and login."
-script = "footer.luau"
-reads = ["wheel.agent.footer", "statusline.info", "statusline.pr"]
+items = "statusline.footer"
 actions = ["statusline.open"]

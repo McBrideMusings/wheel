@@ -213,68 +213,43 @@ impl Client {
         (leaf.kind == "plugin").then(|| self.plugins.get(&leaf.id)?.pane.error().map(str::to_owned)).flatten()
     }
 
-    /// The plugin pane that fills the window's bottom row for the shown space, as a row address:
-    /// `strip.artifact` (`<plugin>:<pane>`). None while the usage strip does, or a `[strip]
-    /// command` fills the row in its place.
-    pub(super) fn row_address(&self) -> Option<String> {
-        let space = self.space_id.as_deref()?;
-        if self.strips.contains_key(space) {
-            return None;
+    /// The address an item's action is sent for: the plugin pane the zone's setting names, under
+    /// the agent pane (`scope` is the agent) or in the bottom row (`scope` is `row`).
+    fn item_address(&self, scope: &str) -> Option<String> {
+        let parts = |setting: Option<&String>| setting.and_then(|s| s.split_once(':')).map(|(p, e)| (p.to_owned(), e.to_owned()));
+        if scope == "row" {
+            let space = self.space_id.clone()?;
+            let (plugin, entry) = parts(self.strip_artifacts.get(&Some(space.clone())).or_else(|| self.strip_artifacts.get(&None)))?;
+            return Some(wheel_proto::row_address(&space, &plugin, &entry));
         }
-        let setting = self.strip_artifacts.get(&Some(space.to_owned())).or_else(|| self.strip_artifacts.get(&None));
-        let (plugin, entry) = setting?.split_once(':')?;
-        Some(wheel_proto::row_address(space, plugin, entry))
+        let (space, pane) = self.spaces.iter().find_map(|s| s.all().find(|l| l.agent.as_deref() == Some(scope)).map(|l| (s.id.clone(), l.id.clone())))?;
+        let (plugin, entry) = parts(self.footer_artifacts.get(&Some(space)).or_else(|| self.footer_artifacts.get(&None)))?;
+        Some(wheel_proto::footer_address(&pane, &plugin, &entry))
     }
 
-    /// The address of the plugin pane that fills the footer under agent pane `agent_pane`: `chat.footer.artifact`
-    /// (`<plugin>:<pane>`). None while the built-in items do, or the pane is in no space.
-    pub(super) fn footer_address(&self, agent_pane: &str) -> Option<String> {
-        let space = self.spaces.iter().find(|s| s.all().any(|l| l.id == agent_pane))?.id.clone();
-        let setting = self.footer_artifacts.get(&Some(space)).or_else(|| self.footer_artifacts.get(&None));
-        let (plugin, entry) = setting?.split_once(':')?;
-        Some(wheel_proto::footer_address(agent_pane, plugin, entry))
+    pub(super) fn run_item_action(&mut self, scope: &str, action: &str, args: &std::collections::HashMap<String, String>) {
+        let Some(address) = self.item_address(scope) else { return self.log(format!("{scope}: no plugin takes {action}")) };
+        let req = self.req();
+        self.log(format!("{scope}: action {action} at {address}"));
+        self.item_actions.insert(req, action.to_owned());
+        self.send(&ClientMsg::PluginAction { req: Some(req), pane: address, action: action.to_owned(), args: serde_json::json!(args) });
     }
 
-    /// The footer's address under `agent_pane`, its script running.
-    pub(super) fn footer_host(&mut self, agent_pane: &str) -> Option<String> {
-        let address = self.footer_address(agent_pane)?;
-        self.host_plugin(&address).then_some(address)
-    }
-
-    /// The texts the footer under agent `agent` drew last, in order, whether the built-in items
-    /// or a plugin pane drew them.
+    /// The texts the footer under agent `agent` drew last, in order.
     pub fn footer_texts(&self, agent: &str) -> Vec<String> {
-        let Some(pane) = self.spaces.iter().find_map(|s| s.shown().find(|l| l.agent.as_deref() == Some(agent)).map(|l| l.id.clone())) else { return vec![] };
-        let Some(address) = self.footer_address(&pane) else { return self.footer_drawn.get(agent).cloned().unwrap_or_default() };
-        let Some(host) = self.plugins.get(&address) else { return vec![] };
-        host.pane.component_texts().into_iter().filter(|c| c.get("type").is_some_and(|t| t == "Text")).filter_map(|mut c| c.remove("text")).collect()
-    }
-
-    /// Ends the footer scripts of agent pane `agent_pane` but the one at `keep`.
-    pub(super) fn end_footer_pages(&mut self, agent_pane: &str, keep: Option<&str>) {
-        let stale: Vec<String> = self.plugins.keys().filter(|k| Some(k.as_str()) != keep && wheel_proto::parse_footer_address(k).is_some_and(|(pane, _, _)| pane == agent_pane)).cloned().collect();
-        for address in stale {
-            self.end_plugin(&address);
+        fn said(value: &serde_json::Value, out: &mut Vec<String>) {
+            match value {
+                serde_json::Value::Array(all) => all.iter().for_each(|v| said(v, out)),
+                serde_json::Value::Object(o) => {
+                    out.extend(o.get("text").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).map(str::to_owned));
+                    ["row", "column", "grid"].iter().filter_map(|k| o.get(*k)).for_each(|v| said(v, out));
+                }
+                _ => {}
+            }
         }
-    }
-
-    /// Ends the footer scripts whose agent pane is no longer drawn, `live` being the agent panes drawn this frame.
-    pub(super) fn end_footer_hosts(&mut self, live: &std::collections::HashSet<String>) {
-        let stale: Vec<String> = self.plugins.keys().filter(|k| wheel_proto::parse_footer_address(k).is_some_and(|(pane, _, _)| !live.contains(pane))).cloned().collect();
-        for address in stale {
-            self.end_plugin(&address);
-        }
-    }
-
-    /// Each frame: the row's script runs and a row no longer shown ends its own. Returns the
-    /// address of the row drawn.
-    pub(super) fn sync_row_host(&mut self) -> Option<String> {
-        let wanted = self.row_address();
-        let stale: Vec<String> = self.plugins.keys().filter(|k| k.starts_with("row:") && Some(*k) != wanted.as_ref()).cloned().collect();
-        for address in stale {
-            self.end_plugin(&address);
-        }
-        wanted.filter(|a| self.host_plugin(a))
+        let mut out = vec![];
+        self.footer_drawn.get(agent).into_iter().flatten().for_each(|v| said(v, &mut out));
+        out
     }
 
     /// Page `pane`'s cached body `size` big. When GPUI replays it, the embeds its last draw

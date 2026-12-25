@@ -99,6 +99,7 @@ mod stream_time;
 #[cfg(test)]
 mod test_support;
 mod streams;
+mod items;
 mod strip;
 mod uploads;
 mod web;
