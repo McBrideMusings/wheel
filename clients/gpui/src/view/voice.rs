@@ -53,10 +53,15 @@ impl Client {
                 self.log(format!("voice: moved away from {}", s.agent));
                 return true;
             }
+            let show = s.take_show(&window, voice).then(|| s.pane.clone());
             if let Some(text) = s.take_said(&window, voice) {
                 let agent = s.agent.clone();
                 self.log(format!("voice: said {} chars to {agent}", text.chars().count()));
                 self.say(&agent, text);
+            }
+            if let Some(pane) = show {
+                self.log(format!("voice: asked to show {pane}"));
+                self.reveal_pane(&pane);
             }
         }
         !level_only || self.voice.is_some()

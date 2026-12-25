@@ -13,6 +13,7 @@ pub mod icons;
 pub mod items;
 pub mod svg;
 pub mod layout;
+pub mod links;
 pub mod marks;
 pub mod metrics;
 pub mod pane_chips;

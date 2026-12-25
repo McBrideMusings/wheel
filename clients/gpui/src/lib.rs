@@ -1,5 +1,5 @@
 //! Wheel's GPUI client: a window over wheeld, drawn in Rust.
-pub use wheel_gpui_core::{applog, artifact_page, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_menu, markdown, menu, menubar, motion, native, pairing, pane_header, pane_mention, pane_menu, pane_picker, perms, popped, procs, racks, restart, running, server, servers, settings, sidebar, sound, speech_models, speech_settings, spoken, strip, switcher, tab_icons, toast_motion, toasts, transcript, tray, view_pins, voice, windows};
+pub use wheel_gpui_core::{applog, artifact_page, chat_links, command_palette, composer, conversations, crash_guard, daemon, debug, dictation, earlier, focus, footer, grid_drop, header, layout, link_chips, link_menu, markdown, menu, menubar, motion, native, pairing, pane_header, pane_mention, pane_menu, pane_picker, perms, popped, procs, racks, restart, running, server, servers, settings, sidebar, sound, speech_models, speech_settings, spoken, strip, switcher, tab_icons, toast_motion, toasts, transcript, tray, view_pins, voice, windows};
 pub mod actions;
 pub mod appkit;
 pub mod browser;
