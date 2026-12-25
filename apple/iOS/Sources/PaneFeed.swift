@@ -172,8 +172,9 @@ struct WatchedFrame: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Rectangle()
-                .strokeBorder(Racks.Tone.danger.color, lineWidth: 2)
+            // Follows the screen's rounded corners; half of the line falls outside, leaving 2 points.
+            ConcentricRectangle()
+                .stroke(Racks.Tone.danger.color, lineWidth: 4)
                 .ignoresSafeArea(.container)
                 .allowsHitTesting(false)
             Button(action: stop) {
