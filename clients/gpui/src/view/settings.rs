@@ -1107,7 +1107,8 @@ impl Client {
         {
             let input = field.input.read(cx).focus_handle(cx);
             if !input.is_focused(window) {
-                input.focus(window, cx);
+                // After this draw, so the new input hears it and starts its caret (see `render`).
+                window.defer(cx, move |window, cx| input.focus(window, cx));
             }
         } else if let Some(focus) = focus && self.focused_input(window, cx).is_none() && !focus.is_focused(window) {
             // A section switch can remove the focused field. Put focus on the
