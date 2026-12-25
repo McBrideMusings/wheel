@@ -56,7 +56,8 @@ step() {
 }
 ack() { touch "$SYNC/ack-$1"; }
 
-# ios_ui_finish <shot prefix>: wait for the suite's end, check it passed, list the shots, finish.
+# ios_ui_finish <shot prefix>: wait for the suite's end, check it passed and list the shots.
+# It returns: the script calls finish as its last line, after any checks of its own.
 ios_ui_finish() {
   local test_exit
   for _ in $(seq 1 120); do grep -qE "Test Suite 'Selected tests' (passed|failed)" "$SCR/xcodebuild.log" && break; sleep 0.5; done
@@ -68,6 +69,4 @@ ios_ui_finish() {
   for f in "$SHOTS"/"$1"-*.png; do echo "shot $f"; done
   plog . && cp "$PLOG" "$SHOTS/$1-phone.log" && echo "phone.log $SHOTS/$1-phone.log"
   cp "$SCR/xcodebuild.log" "$SHOTS/$1-xcodebuild.log" && echo "xcodebuild.log $SHOTS/$1-xcodebuild.log"
-  # A script with another test to run sets IOS_MORE and calls this again for its last one.
-  [ -n "${IOS_MORE:-}" ] || finish
 }

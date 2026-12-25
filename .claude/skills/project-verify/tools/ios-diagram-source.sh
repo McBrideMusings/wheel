@@ -36,3 +36,4 @@ for name in drawn source back; do
   fi
 done
 ios_ui_finish source
+finish

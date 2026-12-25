@@ -78,3 +78,4 @@ if step tapped; then
   ack tapped
 fi
 ios_ui_finish suggestions
+finish

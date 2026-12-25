@@ -68,3 +68,4 @@ if step finished; then
   ack finished
 fi
 ios_ui_finish tasks
+finish

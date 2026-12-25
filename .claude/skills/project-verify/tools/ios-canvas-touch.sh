@@ -111,3 +111,4 @@ if step after; then
 fi
 [ -n "${WHEEL_SHOTS:-}" ] && xcrun simctl io "$UDID" screenshot "$SHOTS/canvas-touch-end.png" >/dev/null 2>&1
 ios_ui_finish canvas-touch
+finish

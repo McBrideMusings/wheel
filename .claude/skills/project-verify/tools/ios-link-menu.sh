@@ -42,3 +42,4 @@ if step tap; then
 fi
 cp "$SYNC/tree.txt" "$SHOTS/link-tree.txt" 2>/dev/null
 ios_ui_finish link
+finish
