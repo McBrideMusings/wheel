@@ -1973,6 +1973,18 @@ pub enum ClientMsg {
     /// The answer to `render_pane` `id` when this client cannot draw the pane: it does not show it,
     /// or the drawing failed. `message` says which.
     RenderRefused { id: u64, message: String },
+    /// This connection can send a live feed of a pane it shows and apply input to it, so the
+    /// daemon may send it `feed_start`. Sent once after connecting.
+    FeedOffer {},
+    /// Feed `id` is over: the client cannot send it, or the person stopped it. `message` says why.
+    FeedEnded { id: u64, message: String },
+    /// The answer to `feed_input` number `input` of feed `id`; `error` when the events were not applied.
+    FeedInputDone {
+        id: u64,
+        input: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// This connection is the Mac app, which owns the windows (ADR-0014): the daemon may send it
     /// `window_request`. Sent once after connecting; it lasts until the connection closes.
     WindowOffer {},
@@ -3795,6 +3807,17 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         arg: Option<String>,
     },
+    /// Sent to one connection that sent `feed_offer`: someone is watching `pane`. Send its
+    /// pictures as `PUT /feed-picture/<id>` until `feed_stop`, or answer `feed_ended`.
+    FeedStart { id: u64, pane: String },
+    /// Nobody watches feed `id` any more: stop sending it.
+    FeedStop { id: u64 },
+    /// Apply `events` to the pane of feed `id`, in order, and answer `feed_input_done`.
+    FeedInput {
+        id: u64,
+        input: u64,
+        events: Vec<FeedEvent>,
+    },
     /// `pane_inspect` `eval` or `dom` finished: `text` is the result.
     Inspected {
         req: u64,
@@ -3964,9 +3987,80 @@ impl ServerMsg {
             | ServerMsg::ArtifactGone { .. }
             | ServerMsg::WindowRequest { .. }
             | ServerMsg::InspectPane { .. }
+            | ServerMsg::FeedStart { .. }
+            | ServerMsg::FeedStop { .. }
+            | ServerMsg::FeedInput { .. }
             | ServerMsg::RenderPane { .. } => None,
         }
     }
+}
+
+/// The bytes a terminal receives when the named key is pressed.
+pub fn key_bytes(name: &str) -> Option<Vec<u8>> {
+    let lower = name.to_lowercase();
+    let fixed: Option<&[u8]> = match lower.as_str() {
+        "enter" | "return" => Some(b"\r"),
+        "tab" => Some(b"\t"),
+        "esc" | "escape" => Some(b"\x1b"),
+        "space" => Some(b" "),
+        "backspace" => Some(b"\x7f"),
+        "delete" | "del" => Some(b"\x1b[3~"),
+        "up" | "arrowup" => Some(b"\x1b[A"),
+        "down" | "arrowdown" => Some(b"\x1b[B"),
+        "right" | "arrowright" => Some(b"\x1b[C"),
+        "left" | "arrowleft" => Some(b"\x1b[D"),
+        "home" => Some(b"\x1b[H"),
+        "end" => Some(b"\x1b[F"),
+        "pageup" | "pgup" => Some(b"\x1b[5~"),
+        "pagedown" | "pgdn" => Some(b"\x1b[6~"),
+        "f1" => Some(b"\x1bOP"),
+        "f2" => Some(b"\x1bOQ"),
+        "f3" => Some(b"\x1bOR"),
+        "f4" => Some(b"\x1bOS"),
+        "f5" => Some(b"\x1b[15~"),
+        "f6" => Some(b"\x1b[17~"),
+        "f7" => Some(b"\x1b[18~"),
+        "f8" => Some(b"\x1b[19~"),
+        "f9" => Some(b"\x1b[20~"),
+        "f10" => Some(b"\x1b[21~"),
+        "f11" => Some(b"\x1b[23~"),
+        "f12" => Some(b"\x1b[24~"),
+        _ => None,
+    };
+    if let Some(bytes) = fixed {
+        return Some(bytes.to_vec());
+    }
+    if let Some(letter) = lower.strip_prefix("ctrl-").or_else(|| lower.strip_prefix("ctrl+")).and_then(|l| {
+        let mut chars = l.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) if c.is_ascii_lowercase() => Some(c),
+            _ => None,
+        }
+    }) {
+        return Some(vec![letter as u8 - b'a' + 1]);
+    }
+    (name.chars().count() == 1).then(|| name.as_bytes().to_vec())
+}
+
+/// One click, move or key a feed's watcher sends to the watched pane. Points are in the feed's
+/// picture pixels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FeedEvent {
+    /// `move`, `down`, `up`, `click` or `key`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
+    /// `left`, `right` or `middle`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// For `key`: `down` or `up`; absent for a press and release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press: Option<String>,
 }
 
 /// A button its sender put on a toast.

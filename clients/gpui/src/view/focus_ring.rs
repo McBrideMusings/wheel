@@ -10,6 +10,8 @@ const BORDER: f32 = 2.;
 const ALPHA: u32 = 0xb3;
 /// The focused pane's resting border.
 const RESTING: f32 = 1.;
+/// A watched pane's red frame.
+pub(super) const WATCHED: f32 = 2.;
 
 #[derive(Default)]
 pub struct FocusRing {
@@ -77,11 +79,13 @@ impl Client {
                 Rect { x: x + w - band, y, w: band, h },
             ]);
         }
-        if self.focus.current.as_deref() == Some(pane) {
+        // A watched pane's red frame is cut for its full width, wider than the focused one's line.
+        let line = if self.fed(pane) { WATCHED } else { RESTING };
+        if self.focus.current.as_deref() == Some(pane) || self.fed(pane) {
             cuts.extend([
-                Rect { x: rect.x, y: rect.y, w: RESTING, h: rect.h },
-                Rect { x: rect.x + rect.w - RESTING, y: rect.y, w: RESTING, h: rect.h },
-                Rect { x: rect.x, y: rect.y + rect.h - RESTING, w: rect.w, h: RESTING },
+                Rect { x: rect.x, y: rect.y, w: line, h: rect.h },
+                Rect { x: rect.x + rect.w - line, y: rect.y, w: line, h: rect.h },
+                Rect { x: rect.x, y: rect.y + rect.h - line, w: rect.w, h: line },
             ]);
         }
         cuts

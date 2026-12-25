@@ -194,7 +194,7 @@ pub fn fetch(ws: &str, pin: Option<&str>, token: &str, ask: &wheel_proto::fetch:
 /// A web page's request on the wheeld whose `/ws` URL is `ws`, secured as its socket is.
 pub fn send(ws: &str, pin: Option<&str>, token: &str, request: wheel_proto::fetch::PageRequest, stopped: &wheel_proto::fetch::Stopped, on: impl FnMut(wheel_proto::fetch::Streamed)) -> Result<(), String> {
     let config = tls(pin, ws.starts_with("wss://")).map_err(|e| e.to_string())?;
-    wheel_proto::fetch::send_blocking(ws, config, token, request, stopped, on)
+    wheel_proto::fetch::send_blocking(ws, pin, config, token, request, stopped, on)
 }
 
 /// The socket, connected and blocking (the connection thread makes it non-blocking and sleeps in
@@ -299,6 +299,8 @@ enum Out {
     /// Subscriber `n`'s answer to render `id`: `body` (a PNG, or a movie with `film`'s frames and
     /// milliseconds) goes to wheeld as `PUT /render/<id>`; a refusal goes back through `back`.
     Put { n: u32, id: u64, film: Option<(u64, u64)>, body: Vec<u8>, back: Outbox },
+    /// One picture of feed `id`, `PUT /feed-picture/<id>`; `done` hears whether to go on.
+    Feed { id: u64, query: String, body: Vec<u8>, done: futures::channel::oneshot::Sender<bool> },
     Join(u32, fmpsc::UnboundedSender<Event>),
     Leave(u32),
     /// Close the socket and read the server list again: its server was taken off the app's
@@ -332,6 +334,14 @@ impl Outbox {
     /// delivered, wheeld hears `render_refused` with why.
     pub fn put_render(&self, id: u64, film: Option<(u64, u64)>, body: Vec<u8>) {
         let _ = self.put(Out::Put { n: self.n, id, film, body, back: self.clone() });
+    }
+
+    /// Send feed `id` its next picture, a JPEG labelled by `query`. The answer is false once
+    /// wheeld takes no more.
+    pub fn put_feed_picture(&self, id: u64, query: String, body: Vec<u8>) -> futures::channel::oneshot::Receiver<bool> {
+        let (done, answer) = futures::channel::oneshot::channel();
+        let _ = self.put(Out::Feed { id, query, body, done });
+        answer
     }
 
     /// This subscriber is done: what only it held on wheeld (an agent stream, a feed, a process
@@ -581,6 +591,20 @@ fn take(hub: &mut Hub, out: Out, live: Option<(&mut Socket, &wheel_proto::Offer,
                     write(ws, unsent, text)?;
                 }
             }
+        }
+        Out::Feed { id, query, body, done } => {
+            hub.router.pictured(id);
+            let up = hub.up.clone();
+            std::thread::spawn(move || {
+                let target = format!("/feed-picture/{id}?{query}");
+                let sent = up.map(|endpoint| endpoint.put(wheel_proto::fetch::Put { target, if_match: None, body }));
+                match &sent {
+                    Some(Ok(reply)) if reply.status != 204 && reply.status != 410 => eprintln!("wheel-gpui: feed {id}: wheeld refused a picture ({}): {}", reply.status, reply.error()),
+                    Some(Err(why)) => eprintln!("wheel-gpui: feed {id}: a picture did not reach wheeld: {why}"),
+                    _ => {}
+                }
+                let _ = done.send(matches!(sent, Some(Ok(reply)) if reply.status == 204));
+            });
         }
         Out::Put { n, id, film, body, back } => {
             hub.router.answered(id);
