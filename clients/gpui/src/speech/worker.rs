@@ -27,7 +27,7 @@ const KEPT: usize = RATE as usize * 2;
 /// The pause that ends a phrase: it is transcribed once, and the turn may go on.
 const PHRASE_PAUSE: f32 = 0.3;
 /// The longest pause one message may hold.
-const TURN_PAUSE: f32 = 0.6;
+const TURN_PAUSE: f32 = 1.2;
 /// The speech the VAD needs to hear before it says the person is speaking again.
 const MIN_SPEECH: f32 = 0.25;
 /// Silence after a phrase that ends the turn: the rest of the pause, and the VAD's time to notice speech.
@@ -364,9 +364,9 @@ mod tests {
         let samples = crate::speech::audio::Mic::from_file(&clip).unwrap().stop();
         let start = samples.iter().position(|s| s.abs() > 0.02).expect("the clip has speech");
         let speech = &samples[start..start + RATE as usize * 3 / 2];
-        for pause in [0.2, 0.35, 0.45, 0.55] {
+        for pause in [0.2, 0.45, 0.8, 1.1] {
             assert_eq!(turns(&root, speech, pause), 1, "a {pause} s pause split the message");
         }
-        assert_eq!(turns(&root, speech, 1.2), 2);
+        assert_eq!(turns(&root, speech, 1.8), 2);
     }
 }
