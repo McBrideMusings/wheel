@@ -419,7 +419,6 @@ impl VoiceAudio {
         })
     }
 
-    /// Stop speaking at once; buffers of what was being said are dropped.
     /// The speech at a fifth of its volume, or back at full.
     pub fn duck(&self, on: bool) {
         let volume = match (self.silent, on) {
@@ -431,6 +430,7 @@ impl VoiceAudio {
         unsafe { self.player.setVolume(volume) }
     }
 
+    /// Stop speaking at once; buffers of what was being said are dropped.
     pub fn silence(&mut self) {
         self.current.store(0, Ordering::Relaxed);
         self.queued = 0;

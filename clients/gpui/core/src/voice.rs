@@ -66,14 +66,25 @@ struct Stream {
     sentences: VecDeque<String>,
     /// What plays now is one of `turn`'s sentences.
     speaking: bool,
+    /// One of `turn`'s sentences has been said aloud.
+    begun: bool,
+    /// Nothing more of `turn` will come.
+    done: bool,
     /// Turns up to this one were cut off: their later words are not spoken.
     cut_through: u64,
 }
 
 impl Stream {
-    /// Whether `turn` is part-way through what it says: a sentence plays, waits, or is half come.
+    /// Whether the person is part-way through hearing `turn`: one of its sentences has been said,
+    /// and another plays, waits, or may still come.
     fn live(&self) -> bool {
-        self.speaking || !self.sentences.is_empty() || !self.partial.trim().is_empty()
+        self.begun && (self.speaking || !self.sentences.is_empty() || !self.done)
+    }
+
+    /// The source of the words is gone: a half-come sentence is never finished.
+    fn end(&mut self) {
+        self.partial.clear();
+        self.done = true;
     }
 
     /// Nothing more of the current turn is spoken.
@@ -82,6 +93,7 @@ impl Stream {
         self.partial.clear();
         self.sentences.clear();
         self.speaking = false;
+        self.begun = false;
     }
 }
 
@@ -160,6 +172,8 @@ pub struct Voice {
     confirmed: bool,
     /// A sound began over the reply and its words are not yet known.
     pub over: bool,
+    /// The streamed turn that sound began over.
+    over_turn: u64,
     /// A reply that came while the person was mid-turn, spoken once that turn is sent.
     waiting: Option<String>,
     /// What the voice agent says (`voice_said`, ADR-0059), spoken a sentence at a time.
@@ -293,8 +307,7 @@ impl Voice {
     pub fn set_line(&mut self, line: Line) {
         self.line = line;
         if line == Line::Failed {
-            // A half-come sentence of a voice agent that is gone is never finished.
-            self.stream.partial.clear();
+            self.stream.end();
         }
     }
 
@@ -302,6 +315,7 @@ impl Voice {
     /// unanswered turn arrived is unknown, so nothing is claimed about it.
     pub fn lost(&mut self) {
         self.line = Line::Failed;
+        self.stream.end();
         if self.delivery == Delivery::Sending {
             self.delivery = Delivery::None;
             if self.phase == Phase::Thinking {
@@ -353,7 +367,9 @@ impl Voice {
             s.turn = turn;
             s.partial.clear();
             s.sentences.clear();
+            s.begun = false;
         }
+        s.done = done;
         s.partial.push_str(text);
         let (found, rest) = sentences(&s.partial, done);
         s.partial = rest;
@@ -372,6 +388,7 @@ impl Voice {
                 continue;
             }
             self.stream.speaking = true;
+            self.stream.begun = true;
             self.answered();
             self.caption = Some(text.clone());
             self.phase = Phase::Speaking;
@@ -459,6 +476,7 @@ impl Voice {
         // A reply between two of its sentences is still being talked over.
         if self.phase == Phase::Speaking || (self.phase != Phase::Hearing && self.stream.live()) {
             self.over = true;
+            self.over_turn = self.stream.turn;
             self.heard.clear();
             return vec![Effect::Duck(true)];
         }
@@ -494,8 +512,12 @@ impl Voice {
             effects.push(Effect::Silence);
         }
         effects.push(Effect::Duck(false));
-        self.stream.cut();
-        self.waiting = None;
+        // A newer turn's words, and a reply that waited, were not talked over: they follow the send.
+        if self.stream.turn == self.over_turn {
+            self.stream.cut();
+        } else {
+            self.stream.cut_through = self.stream.cut_through.max(self.over_turn);
+        }
         self.confirmed = true;
         self.answered();
         self.said_count += 1;
@@ -913,6 +935,36 @@ mod tests {
         v.transcribed(1, Ok("wait".into()));
         assert_eq!(v.voice_said(1, " and three.", true), vec![]);
         assert_eq!(v.sent(), vec![], "nothing more of the turn talked over is spoken");
+    }
+
+    #[test]
+    fn a_link_dropped_mid_sentence_leaves_no_reply_to_talk_over() {
+        let mut v = listening();
+        v.voice_said(1, "One. Two", false);
+        v.spoke(1);
+        v.lost();
+        assert_eq!(v.heard_start(1), vec![]);
+        assert_eq!(v.phase, Phase::Hearing);
+    }
+
+    #[test]
+    fn a_first_sentence_still_half_come_is_not_talked_over() {
+        let mut v = listening();
+        v.voice_said(2, "I'll run", false);
+        assert_eq!(v.heard_start(1), vec![]);
+        assert_eq!(v.voice_said(2, " the tests. Then", false), vec![], "it waits for the turn");
+    }
+
+    #[test]
+    fn words_over_a_reply_keep_the_newer_reply_that_waited() {
+        let mut v = listening();
+        v.speak("Done.");
+        v.heard_start(1);
+        v.spoke(1);
+        assert_eq!(v.speak("All tests passed."), vec![]);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("what about lint".into()));
+        assert_eq!(v.sent(), speak("All tests passed.", 2));
     }
 
     #[test]
