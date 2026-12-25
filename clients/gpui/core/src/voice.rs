@@ -448,11 +448,19 @@ impl Voice {
         self.stream.speaking = false;
         self.confirmed = true;
         let effects = self.speak_next();
-        // The reply ended while a sound over it is still being heard.
-        if effects.is_empty() && self.over {
-            self.phase = Phase::Hearing;
+        if !effects.is_empty() {
+            return effects;
         }
-        effects
+        // The reply ended while a sound over it is still being heard.
+        if self.over {
+            self.phase = Phase::Hearing;
+            return effects;
+        }
+        // A reply that came while "say that again" was said follows the one read again.
+        match self.waiting.take() {
+            Some(reply) => self.speak(&reply),
+            None => effects,
+        }
     }
 
     /// A press on the orb, or speech while it speaks: silence at once, and listen. The unspoken
@@ -563,10 +571,17 @@ impl Voice {
         self.level = 0.;
         match command {
             Command::Hold => {
-                if self.stream.live() {
-                    self.stream.cut();
-                }
                 // Not read now, and there for "say that again".
+                let unread = self.stream.sentences.iter().map(|s| crate::spoken::from(s)).collect::<Vec<_>>().join(" ");
+                if !unread.is_empty() {
+                    if self.stream.begun && self.last_turn == self.stream.turn {
+                        self.last = format!("{} {unread}", self.last);
+                    } else {
+                        self.last = unread;
+                    }
+                }
+                self.stream.cut();
+                self.confirmed = true;
                 if let Some(reply) = self.waiting.take() {
                     self.last = crate::spoken::from(&reply);
                 }
@@ -1072,6 +1087,29 @@ mod tests {
         assert_eq!(v.transcribed(1, Ok("Say that again".into())), [vec![Effect::Duck(false), Effect::Silence], speak("One. Two.", 4)].concat());
         assert_eq!(v.said, None);
         assert_eq!(v.spoke(4), speak("Three.", 5), "then the rest");
+    }
+
+    #[test]
+    fn hold_on_drops_sentences_that_had_not_started() {
+        let mut v = listening();
+        v.heard_start(1);
+        assert_eq!(v.voice_said(2, "Running the tests.", true), vec![]);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("hold on".into()));
+        assert_eq!(v.sent(), vec![], "not read after the next send");
+        assert_eq!(say(&mut v, "say that again"), speak("Running the tests.", 1));
+    }
+
+    #[test]
+    fn a_reply_that_came_during_say_that_again_follows_it() {
+        let mut v = listening();
+        v.speak("Done.");
+        v.spoke(1);
+        v.heard_start(1);
+        assert_eq!(v.speak("All tests pass."), vec![]);
+        v.turn_ended(1);
+        assert_eq!(v.transcribed(1, Ok("say that again".into())), speak("Done.", 2));
+        assert_eq!(v.spoke(2), speak("All tests pass.", 3));
     }
 
     #[test]

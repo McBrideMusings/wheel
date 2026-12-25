@@ -11,7 +11,7 @@ const NODS: &[&str] = &["yeah", "yep", "yes", "ok", "okay", "right", "sure", "co
 /// reply. Such a turn is neither sent nor stops a reply.
 pub fn is_filler(text: &str, while_speaking: bool) -> bool {
     text.to_lowercase()
-        .split(|c: char| !(c.is_alphabetic() || c == '-' || c == '\''))
+        .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '\''))
         .map(|w| w.trim_matches(['-', '\'']))
         .filter(|w| !w.is_empty())
         .all(|w| SOUNDS.contains(&w) || (while_speaking && NODS.contains(&w)))
@@ -33,7 +33,7 @@ pub enum Command {
 pub fn command(text: &str) -> Option<Command> {
     let lower = text.to_lowercase();
     let said = lower
-        .split(|c: char| !(c.is_alphabetic() || c == '-' || c == '\''))
+        .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '\''))
         .map(|w| w.trim_matches(['-', '\'']))
         .filter(|w| !w.is_empty() && !SOUNDS.contains(w))
         .collect::<Vec<_>>()
@@ -57,6 +57,8 @@ mod tests {
         assert_eq!(command("Show me that."), Some(Command::Show));
         assert_eq!(command("Hold on, fix the other one too."), None);
         assert_eq!(command("Wait."), None);
+        assert_eq!(command("Show me that 404."), None, "a number makes it a message");
+        assert!(!is_filler("42.", true));
     }
 
     #[test]
