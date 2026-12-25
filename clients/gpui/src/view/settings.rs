@@ -2059,7 +2059,7 @@ impl Client {
             let on_disk = model.on_disk(&root);
             let downloading = m.downloading.filter(|(x, _)| *x == model).map(|(_, f)| f);
             let in_use = crate::speech_settings::in_use(&model, &m.chosen, d, v);
-            let role = if model == speech_models::SILERO_VAD { "Hears when you stop speaking, for voice mode" } else if model == m.chosen { "Speech to text, in use" } else { "Speech to text" };
+            let role = if model == speech_models::SILERO_VAD { "Hears when you stop speaking, for voice mode" } else if model == speech_models::SMART_TURN { "Judges whether you finished your sentence, for voice mode" } else if model == m.chosen { "Speech to text, in use" } else { "Speech to text" };
             let status = match (downloading, on_disk) {
                 (Some(f), _) => format!("Downloading, {}%", (f * 100.).floor() as u32),
                 (None, true) => "On this Mac".to_owned(),

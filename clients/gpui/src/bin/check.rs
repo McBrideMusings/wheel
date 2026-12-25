@@ -3203,7 +3203,7 @@ async fn composer_and_queue(run: Run, agent_pane: String, agent_name: String, cl
 /// out as `crate::speech_models` keeps them), or None when the run has none: those steps then
 /// check only the prompts that ask for them.
 fn check_models() -> Option<PathBuf> {
-    std::env::var_os("WHEEL_CHECK_SPEECH_MODELS").map(PathBuf::from).filter(|p| wheel_gpui::speech_models::PARAKEET.on_disk(p) && wheel_gpui::speech_models::SILERO_VAD.on_disk(p))
+    std::env::var_os("WHEEL_CHECK_SPEECH_MODELS").map(PathBuf::from).filter(|p| wheel_gpui::speech_models::PARAKEET.on_disk(p) && wheel_gpui::speech_models::VOICE_ONLY.iter().all(|m| m.on_disk(p)))
 }
 
 /// A `say` clip of `words`, 16 kHz, standing in for the microphone.
@@ -3234,7 +3234,7 @@ impl Drop for SpeechCleanup {
 /// as sparse files of their catalogue sizes, so no 600 MB download runs.
 async fn speech_settings(run: Run, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     use wheel_gpui::speech::{self, Cmd};
-    use wheel_gpui::speech_models::{self, PARAKEET, PARAKEET_V2, SILERO_VAD};
+    use wheel_gpui::speech_models::{self, PARAKEET, PARAKEET_V2, SILERO_VAD, SMART_TURN};
     let Run { connection, layouts, window, native, markers, output } = run;
     let dir = std::env::temp_dir().join(format!("wheel-gpui-speech-settings-{}", std::process::id()));
     let root = dir.join("models");
@@ -3265,8 +3265,8 @@ async fn speech_settings(run: Run, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     draw_settings(window, Some(output.join("settings-speech-empty.png")), cx)?;
     let listed = state(cx)?;
     let models = listed["models"].as_array().cloned().unwrap_or_default();
-    ensure!(models.len() == 3 && models.iter().all(|m| m["on_disk"] == false), "Settings › Speech listed {listed}");
-    for (m, want) in models.iter().zip([PARAKEET, PARAKEET_V2, SILERO_VAD]) {
+    ensure!(models.len() == 4 && models.iter().all(|m| m["on_disk"] == false), "Settings › Speech listed {listed}");
+    for (m, want) in models.iter().zip([PARAKEET, PARAKEET_V2, SILERO_VAD, SMART_TURN]) {
         ensure!(m["name"] == want.name && m["size"] == want.size().as_str() && m["source"] == want.source && m["dir"] == want.dir(&root).to_string_lossy().as_ref(), "a row names {m}, not {}", want.described());
     }
     // v2 on disk: picking it makes it the choice, kept in the speech folder.
