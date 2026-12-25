@@ -245,6 +245,14 @@ impl Client {
                 }
                 None
             }
+            // A click on the bottom row's item `item` (its id).
+            "/strip/press" => {
+                let Some(item) = q("item") else { return refuse(BAD, "item= is required") };
+                if !self.press_strip_item(&item, cx) {
+                    return refuse(MISSING, "the bottom row has no such item to press");
+                }
+                None
+            }
             "/empty/plugin" => {
                 let (Some(pane), Some(plugin), Some(plugin_pane)) = (q("pane"), q("plugin"), q("plugin_pane")) else { return refuse(BAD, "pane=, plugin= and plugin_pane= are required") };
                 if !self.leaf(&pane).is_some_and(|l| l.kind == "empty") {

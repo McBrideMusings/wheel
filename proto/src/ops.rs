@@ -26,6 +26,7 @@ pub const BREAKS: &[(u32, &str)] = &[
     (13, "the apps ship their own logs: the log op and its AppLogLine are removed, and wheeld keeps no applog.jsonl"),
     (14, "the bottom row's usage strip is a plugin: wheeld serves the usage plugin, the wheel.usage feed and the row:<space>/<plugin>/<pane> address, and a client draws no strip of its own"),
     (15, "the clients draw the usage strip and the agent footer: wheeld serves no usage or agent plugin, and an empty strip.artifact or chat.footer.artifact means the client's own view, not nothing"),
+    (16, "a plugin fills the agent footer and the usage strip with items wheeld reads from its feed (agent_footer's items, strip_changed's items): no client runs a pane script for either"),
 ];
 
 /// This build's compatibility level: the last entry of [`BREAKS`].
@@ -80,6 +81,8 @@ pub const QUIET_OPS: &[&str] = &[
     "render_offer",
     "render_refused",
     "window_offer",
+    "feed_offer",
+    "feed_input_done",
     "view",
     "artifact_state",
     "artifact_data",

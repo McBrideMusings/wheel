@@ -1552,6 +1552,20 @@ enum PaneCommand {
         #[arg(long)]
         wait: Option<f32>,
     },
+    /// Print the address of a pane's live feed and the file holding its token.
+    ///
+    /// `GET <address>/feed` streams JPEG pictures of the pane for as long as it is read, each
+    /// labelled with the time, the pointer and the held keys; `POST <address>/input` sends it
+    /// clicks and keys. Both take the token as `Authorization: Bearer`. The Mac app that shows
+    /// the pane sends the pictures, only while someone reads them. This machine's wheeld only.
+    Feed {
+        /// The pane; left out with --app.
+        #[arg(required_unless_present = "app", conflicts_with = "app")]
+        pane: Option<String>,
+        /// The app's whole window, watched only.
+        #[arg(long)]
+        app: bool,
+    },
     /// Record a browser pane to an MP4 movie and print the absolute path, frames written and
     /// duration.
     ///
@@ -1805,7 +1819,7 @@ enum AgentCommand {
     /// name the agent, so wheeld runs a voice agent that speaks for it (ADR-0059). Prints the
     /// agent's name once it is set, then each sentence the voice agent says, after the
     /// milliseconds since the person's message of that turn was sent, and ends with an error when
-    /// another connection takes the lease. Claude agents only.
+    /// another connection takes the lease. Claude and Codex agents.
     Voice {
         /// An agent pane's id or its agent name.
         agent: String,
@@ -2065,54 +2079,7 @@ fn install(status: bool, dir: Option<PathBuf>) -> Result<(), Fail> {
 
 /// The bytes a terminal receives when the named key is pressed.
 fn parse_key(name: &str) -> Result<Vec<u8>, String> {
-    let lower = name.to_lowercase();
-    let fixed: Option<&[u8]> = match lower.as_str() {
-        "enter" | "return" => Some(b"\r"),
-        "tab" => Some(b"\t"),
-        "esc" | "escape" => Some(b"\x1b"),
-        "space" => Some(b" "),
-        "backspace" => Some(b"\x7f"),
-        "delete" | "del" => Some(b"\x1b[3~"),
-        "up" => Some(b"\x1b[A"),
-        "down" => Some(b"\x1b[B"),
-        "right" => Some(b"\x1b[C"),
-        "left" => Some(b"\x1b[D"),
-        "home" => Some(b"\x1b[H"),
-        "end" => Some(b"\x1b[F"),
-        "pageup" | "pgup" => Some(b"\x1b[5~"),
-        "pagedown" | "pgdn" => Some(b"\x1b[6~"),
-        "f1" => Some(b"\x1bOP"),
-        "f2" => Some(b"\x1bOQ"),
-        "f3" => Some(b"\x1bOR"),
-        "f4" => Some(b"\x1bOS"),
-        "f5" => Some(b"\x1b[15~"),
-        "f6" => Some(b"\x1b[17~"),
-        "f7" => Some(b"\x1b[18~"),
-        "f8" => Some(b"\x1b[19~"),
-        "f9" => Some(b"\x1b[20~"),
-        "f10" => Some(b"\x1b[21~"),
-        "f11" => Some(b"\x1b[23~"),
-        "f12" => Some(b"\x1b[24~"),
-        _ => None,
-    };
-    if let Some(bytes) = fixed {
-        return Ok(bytes.to_vec());
-    }
-    if let Some(letter) = lower.strip_prefix("ctrl-").and_then(|l| {
-        let mut chars = l.chars();
-        match (chars.next(), chars.next()) {
-            (Some(c), None) if c.is_ascii_lowercase() => Some(c),
-            _ => None,
-        }
-    }) {
-        return Ok(vec![letter as u8 - b'a' + 1]);
-    }
-    if name.chars().count() == 1 {
-        return Ok(name.as_bytes().to_vec());
-    }
-    Err(format!(
-        "{name:?} is not a key name; see `wheel term send --help`"
-    ))
+    wheel_proto::key_bytes(name).ok_or_else(|| format!("{name:?} is not a key name; see `wheel term send --help`"))
 }
 
 fn parse_timeout(s: &str) -> Result<f64, String> {
@@ -2564,6 +2531,29 @@ impl Conn {
 /// The failure an `error` reply from `Conn::raw_reply` stands for; None for any other reply.
 fn refusal(reply: &serde_json::Value) -> Option<Fail> {
     (reply["ev"] == "error").then(|| Fail::Daemon(reply["message"].as_str().unwrap_or("error").to_string()))
+}
+
+/// `wheel pane feed`: the pane's feed address on this machine's wheeld and its token file.
+async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBuf>, pane: Option<&str>) -> Result<(), Fail> {
+    if server.is_some_and(|s| !servers::is_local(s)) {
+        return Err(Fail::Other("run `wheel pane feed` on the pane's own machine".into()));
+    }
+    let token_file = match token_file {
+        Some(path) => path,
+        None => wheel_proto::support_dir(wheel_proto::DEFAULT_INSTANCE)
+            .map(|dir| dir.join("token"))
+            .map_err(|_| Fail::Connect("HOME is not set; pass --token-file".into()))?,
+    };
+    if let Some(pane) = pane {
+        let mut conn = Conn::open(url, Some(token_file.clone())).await?;
+        let req = conn.req();
+        conn.call(ClientMsg::PaneInfo { req: Some(req), pane: pane.to_string() }, req).await?;
+    }
+    let pane = pane.unwrap_or("app");
+    let base = url.replacen("ws://", "http://", 1);
+    let base = base.strip_suffix("/ws").unwrap_or(&base);
+    println!("{base}/feed/{pane}\n{}", token_file.display());
+    Ok(())
 }
 
 /// Whether `command` needs a wheeld at this build's compatibility level. `status` is how a person
@@ -7862,7 +7852,7 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             })
             .await
         }
-        PaneCommand::Statusline { .. } => unreachable!("handled before connecting"),
+        PaneCommand::Statusline { .. } | PaneCommand::Feed { .. } => unreachable!("handled before connecting"),
         PaneCommand::WaitReload { pane, timeout } => wait_reload(conn, pane, timeout).await,
         PaneCommand::Console {
             pane,
@@ -8252,6 +8242,15 @@ async fn run() -> ExitCode {
     if let Command::Pane(PaneCommand::Statusline { pane }) = command {
         return statusline(&cli.url, cli.token_file, pane).await;
     }
+    if let Command::Pane(PaneCommand::Feed { pane, app: _ }) = &command {
+        return match feed_address(&cli.url, cli.server.as_deref(), cli.token_file, pane.as_deref()).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(fail) => {
+                eprintln!("wheel: {fail}");
+                ExitCode::from(fail.code())
+            }
+        };
+    }
     let result = async {
         let mut conn = match cli.server.as_deref() {
             None => Conn::open(&cli.url, cli.token_file).await?,
@@ -8597,7 +8596,7 @@ async fn run() -> ExitCode {
             }
             Command::Guidance(GuidanceCommand::Show { agent }) => {
                 let req = conn.req();
-                let voiced = agent.as_deref().is_none_or(|a| a == "claude");
+                let voiced = agent.as_deref().is_none_or(|a| a == "claude" || a == "codex");
                 let ServerMsg::Guidance { given, voice_line, voice_brief, .. } = conn
                     .call(ClientMsg::GuidanceLs { req: Some(req), agent }, req)
                     .await?
@@ -8606,7 +8605,7 @@ async fn run() -> ExitCode {
                 };
                 print!("{given}");
                 if voiced && !voice_line.is_empty() {
-                    print!("\nWhile voice mode talks to a Claude agent, each of its turns also carries, hidden from the transcript:\n{voice_line}");
+                    print!("\nWhile voice mode talks to a Claude or Codex agent, each of its turns also carries, hidden from the transcript:\n{voice_line}");
                 }
                 if voiced && !voice_brief.is_empty() {
                     print!("\nThe voice agent that speaks for it then is briefed:\n{voice_brief}");

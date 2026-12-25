@@ -38,6 +38,7 @@ mod messages;
 mod metrics;
 pub use menubar::{MenuBar, Popover, focused_client, menu_bar, reopen, start as start_menu_bar};
 pub use little::{MIN_SIZE as LITTLE_MIN_SIZE, SIZE as LITTLE_SIZE};
+mod pane_feed;
 mod pane_image;
 mod rem;
 mod pane_info;
@@ -395,6 +396,7 @@ pub struct Client {
     pub pane_info: Option<pane_info::PaneInfo>,
     /// Copy Pane Image: the renders asked of the pane host, what came back, and when the notice goes.
     pane_images: pane_image::PaneImages,
+    pane_feeds: pane_feed::PaneFeeds,
     /// The bookmarks wheeld last listed for each browser or empty pane, and the requests waiting for a list.
     bookmarks: HashMap<String, Vec<wheel_proto::BookmarkInfo>>,
     bookmark_reqs: HashMap<u64, String>,
@@ -549,7 +551,7 @@ pub struct Client {
     /// `wheel pane observe|click|type|set|scroll` asks of plugin panes, run by `run_plugin_inspects` where the window has a context: (request id, pane, op, arg).
     plugin_inspects: Vec<(u64, String, String, Option<String>)>,
     /// The texts each agent's built-in footer drew last, and the built-in usage strip as drawn, for `/state`.
-    footer_drawn: HashMap<String, Vec<String>>,
+    footer_drawn: HashMap<String, Vec<serde_json::Value>>,
     strip_drawn: Option<serde_json::Value>,
     /// The plugin packages each space can use, as `plugin_ls` last listed them, for the empty pane's buttons.
     plugin_packages: HashMap<String, Vec<PluginInfo>>,
@@ -563,6 +565,8 @@ pub struct Client {
     address_edit: Option<(String, String)>,
     /// `pane_browser_open` requests waiting for wheeld to read typed text: (pane, the text).
     open_reqs: HashMap<u64, (String, String)>,
+    /// The plugin actions an item's press asked for, so a refusal is shown.
+    item_actions: HashMap<u64, String>,
     /// Which chord runs which action: the built-in keys with the `keybind` setting applied.
     pub keymap: Keymap,
     keybind: String,
@@ -794,7 +798,7 @@ impl Client {
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), spoken_reqs: HashMap::new(), unsent: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
-            browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], footer_drawn: HashMap::new(), strip_drawn: None, plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(),
+            browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], footer_drawn: HashMap::new(), strip_drawn: None, plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(), item_actions: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, picker_card: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_pane_asked: None, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), settings_pane_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
@@ -802,7 +806,7 @@ impl Client {
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
-            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
+            sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pane_feeds: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
             name_edit: None, pending_show: None, pending_pane: None, pump: None, term_pump: None,
         }
     }
@@ -836,6 +840,7 @@ impl Client {
                     if let ServerMsg::Status { agents, perms, uptime_secs, strips, .. } = message.as_ref() {
                         self.strips = strips.iter().map(|s| (s.space.clone(), s.clone())).collect();
                         let offer = message.offer();
+                        self.offer_feeds(offer.as_ref().is_some_and(|o| o.has("feed_offer")));
                         let new_offer = self.server_offer != offer;
                         if new_offer && let Some(offer) = &offer {
                             self.log(format!("server protocol {}, level {}; lacks {:?}", offer.protocol, offer.compat, offer.lacks()));
@@ -886,7 +891,7 @@ impl Client {
                     true
                 }
                 None => {
-                    if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_close_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) || self.on_files_message(message.as_ref()) {
+                    if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_close_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) || self.on_files_message(message.as_ref()) || self.on_feed_message(message.as_ref()) {
                         return false;
                     }
                     match message.as_ref() {
@@ -930,6 +935,10 @@ impl Client {
                             self.on_lease_refused(*req, message);
                             self.on_agent_answer(*req, Some(message));
                             self.running_refused(*req, message);
+                            if let Some(action) = self.item_actions.remove(req) {
+                                let text = format!("{action} failed: {message}");
+                                self.post(crate::toasts::Toast::posted(format!("item:{action}"), crate::toasts::Level::Error, text, None));
+                            }
                             // A failed `plugin_ls` leaves the space unasked, so the next layout change asks again.
                             if let Some(space) = self.plugin_reqs.remove(req) {
                                 self.plugins_asked.remove(&space);
@@ -1179,6 +1188,7 @@ impl Client {
                 false
             }
             Event::Down(reason) => {
+                self.drop_feeds();
                 self.plugin_link_down(&reason);
                 self.embeds_link_down();
                 self.voice_link_down();
@@ -1573,7 +1583,7 @@ impl Client {
         let bar = self.edge_bar().map(|r| (r, 0.));
         let more = self.sidebar_more_rect().map(|r| (r, f64::from(MORE_MENU_RADIUS)));
         let picker = self.picker_card.as_ref().map(|c| (c.2, f64::from(PICKER_RADIUS)));
-        chip.into_iter().chain(list).chain(bar).chain(self.toast_frames.borrow().iter().copied()).chain(more).chain(picker).collect()
+        chip.into_iter().chain(list).chain(bar).chain(self.toast_frames.borrow().iter().copied()).chain(more).chain(picker).chain(self.window_feed_stop_rect()).chain(self.window_feed_frame_rects()).collect()
     }
     /// The corner radius of each of `holes` (window rects): the overlay's or popped card's it was
     /// cut for; any other hole is square.
@@ -1709,7 +1719,7 @@ impl Client {
     /// the built-in usage strip.
     pub fn strip_line(&self) -> Option<Vec<footer::ZoneRun>> {
         let space = self.space_id.as_deref()?;
-        let lines = vec![self.strips.get(space)?.line.clone()];
+        let lines = vec![self.strips.get(space).filter(|s| s.items.is_none())?.line.clone()];
         let look = self.terms.looks.get(space).cloned().unwrap_or_default();
         let dark = self.terms.dark;
         if let Some((cached, d, l, runs)) = self.strip_cache.borrow().as_ref()
@@ -2213,7 +2223,7 @@ impl Client {
             None => false,
         }
     }
-    /// The text selected on a plugin page: the pane's only while it has the keyboard, a window row's
+    /// The text selected on a plugin page: the pane's only while it has the keyboard, a view's
     /// (which never has it) until a press elsewhere drops it.
     fn page_text(&self) -> Option<String> {
         let pane = self.text_pane.as_deref()?;
@@ -3114,23 +3124,17 @@ impl Client {
         let busy = agent.and_then(|a| self.transcripts.get(a)).is_some_and(Transcript::busy);
         let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy, Some("⌥"));
         let input = agent.map(|a| self.composer_input(a, &placeholder, window, cx));
-        // The footer: a command's lines when `[chat.footer] command` is set, else the plugin pane
-        // `chat.footer.artifact` names, else the items drawn here.
+        // The footer: a command's lines when `[chat.footer] command` is set, else items, a plugin's
+        // or Wheel's own.
         let zone = agent.and_then(|a| self.zone_lines(a, false));
         let footer_h = footer_height(agent.and_then(|a| self.transcripts.get(a)));
-        let footer_address = agent.filter(|_| zone.is_none()).and_then(|_| self.footer_address(&p.leaf.id));
-        // A command or the built-in items in its place end a footer page's script.
-        self.end_footer_pages(&p.leaf.id, footer_address.as_deref());
         let footer_w = box_w - 2. * PAD - 2.;
-        // Only the built-in row records what it drew, again each time it draws.
+        // Only the item row records what it drew, again each time it draws.
         if let Some(agent) = agent {
             self.footer_drawn.remove(agent);
         }
-        let footer_page = match agent {
-            Some(agent) if zone.is_none() => match footer_address {
-                Some(_) => self.footer_host(&p.leaf.id).map(|address| self.page_view(&address, (footer_w, footer_h), cx)),
-                None => Some(self.footer_items_row(&p.leaf.id, agent, harness, footer_w, footer_h, window, cx).into_any_element()),
-            },
+        let footer_row_of_items = match agent {
+            Some(agent) if zone.is_none() => Some(self.footer_items_row(&p.leaf.id, agent, harness, footer_w, footer_h, window, cx).into_any_element()),
             _ => None,
         };
         let reply_w = chat_w - 2. * (PAD + TRANSCRIPT_SIDE);
@@ -3185,7 +3189,7 @@ impl Client {
         let error = refusal.or(note);
         let error = error.as_deref();
         let tasks = self.task_parts(&p.leaf.id, agent, crate::running::corner_fits(r.w - 2. * PAD, reply_w), cx);
-        let footer = FooterRow { page: footer_page, zone, height: footer_h, loading: agent.filter(|a| t.is_none_or(|t| t.footer.is_none()) && self.footer_texts(a).is_empty()).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
+        let footer = FooterRow { items: footer_row_of_items, zone, height: footer_h, loading: agent.filter(|a| t.is_none_or(|t| t.footer.is_none()) && self.footer_texts(a).is_empty()).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
         let chips_h = if typing { self.above_composer_height(agent) } else { 0. };
         let hint = agent.filter(|_| typing).and_then(|_| composer::hint_line(&look.hint));
         let snippets = agent.and_then(|a| composer::snippet_row(a, &p.leaf.id, &look.snippets, &self.controls, cx));
@@ -3357,7 +3361,7 @@ impl Client {
         let body = timing::timed(key, None, body.into_any_element());
         let focused = self.focus.current.as_ref() == Some(&p.leaf.id);
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::PANE_BG)).rounded(px(crate::racks::desktop::PANE_RADIUS)).overflow_hidden()
-            .border_1().border_color(rgb(if focused { crate::racks::ACCENT } else { crate::racks::PANE_BORDER }))
+            .border_1().border_color(rgb(if self.fed(&p.leaf.id) { crate::racks::STOPPED } else if focused { crate::racks::ACCENT } else { crate::racks::PANE_BORDER }))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = p.leaf.id.clone();
                 // A press in an agent pane's transcript band starts a pointer selection.
@@ -3487,6 +3491,8 @@ impl Client {
             .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || p.leaf.kind == "files" { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
             .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
             .children(self.view_float(&p.leaf, r.w, cx))
+            // A watched pane is framed in red, a second line inside the card's makes it 2 pt.
+            .children(self.fed(&p.leaf.id).then(|| div().absolute().left_0().top_0().w(px(r.w - 2.)).h(px(r.h - 2.)).rounded(px(crate::racks::desktop::PANE_RADIUS - 1.)).border(px(focus_ring::WATCHED - 1.)).border_color(rgb(crate::racks::STOPPED))))
     }
     /// The strip along the top of a card of two or more panes, which moves the card.
     fn card_strip(&self, card: &Card, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -3898,6 +3904,12 @@ stages.mark("chrome");
         if let Some(pill) = self.voice_float(w, h, cx) {
             root = root.child(pill);
         }
+        if self.fed(pane_feed::APP) {
+            root = root.child(div().absolute().left_0().top_0().size_full().border(px(pane_feed::FRAME)).border_color(rgb(crate::racks::STOPPED)));
+        }
+        if let Some(stop) = self.window_feed_stop(cx) {
+            root = root.child(stop);
+        }
         root = root.child(self.toast_stack(w, h, window, cx));
         if let Some(card) = link_card {
             root = root.child(card);
@@ -3914,8 +3926,6 @@ stages.mark("chrome");
         self.wraps.buttons.retain_scopes(live);
         self.card_slots.retain_scopes(live);
         let agents: HashSet<String> = bodies.iter().filter_map(|p| self.bodies.placed.get(p).and_then(|p| p.leaf.agent.clone())).collect();
-        let drawn_agent_panes: HashSet<String> = bodies.iter().cloned().collect();
-        self.end_footer_hosts(&drawn_agent_panes);
         self.zone_cache.borrow_mut().retain(|(agent, _), _| agents.contains(agent));
         self.footer_drawn.retain(|agent, _| agents.contains(agent));
         // An image first drawn this frame was queued after this frame asked wheeld: ask now.
@@ -4237,11 +4247,11 @@ fn sent_line(at: f64, group: String) -> gpui::Div {
         .child(crate::conversations::sent(at, crate::transcript::now_secs()))
 }
 
-/// What an agent's status line draws: the `[chat.footer]` command's lines, or `page`: the built-in
-/// items or the plugin pane the footer setting names.
+/// What an agent's status line draws: the `[chat.footer]` command's lines, or `items`: the built-in
+/// ones or those of the plugin pane the footer setting names.
 struct FooterRow {
-    page: Option<gpui::AnyElement>,
-    /// The `[chat.footer]` command's lines, drawn in place of `page`.
+    items: Option<gpui::AnyElement>,
+    /// The `[chat.footer]` command's lines, drawn in place of `items`.
     zone: Option<Vec<Vec<footer::ZoneRun>>>,
     height: f32,
     /// The session has not sent its footer yet and the page has nothing drawn from an earlier one: shimmer lines stand in for it.
@@ -4262,14 +4272,14 @@ const CONTROL_TEXT: f32 = 13.;
 /// tooltip in the Swift client's words. It shows status only: the context and the config
 /// controls are the composer row's (design §8.1).
 fn footer_row(agent: &str, footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>) -> gpui::Div {
-    let FooterRow { page, zone, height, loading } = footer;
+    let FooterRow { items, zone, height, loading } = footer;
     if let Some(lines) = zone {
         let left = div().flex_1().min_w_0().flex().flex_col().overflow_hidden().whitespace_nowrap().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY))
             .children(lines.iter().map(|runs| zone_line(runs)));
         // Recorded on the reserved box, the room the composer's place depends on.
         return div().relative().flex_none().h(px(height)).mt(px(FOOTER_ABOVE)).flex().items_start().pt(px(3.)).child(left).child(recorded(agent, "footer:zone", controls));
     }
-    div().relative().flex_none().h(px(height)).mt(px(FOOTER_ABOVE)).overflow_hidden().children(page).child(recorded(agent, "footer:page", controls))
+    div().relative().flex_none().h(px(height)).mt(px(FOOTER_ABOVE)).overflow_hidden().children(items).child(recorded(agent, "footer:page", controls))
         .when_some(loading, |d, widths| d.child(div().absolute().top_0().left_0().h(px(FOOTER)).flex().items_center().gap(px(10.))
             .children(widths.into_iter().enumerate().map(|(i, w)| skeleton("footer-skeleton", i, w, 10.)))))
 }

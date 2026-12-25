@@ -157,8 +157,10 @@ fn group_title(id: &str) -> String {
 
 fn group(p: &wheel_proto::PluginInfo) -> Group {
     let title = group_title(&p.id);
-    let many = p.panes.len() > 1;
-    let items = p.panes.iter().map(|pane| {
+    // A pane of items fills a footer or the usage strip; it is not one to open.
+    let panes = || p.panes.iter().filter(|pane| pane.items.is_none());
+    let many = panes().count() > 1;
+    let items = panes().map(|pane| {
         // Under its plugin's heading a pane drops the heading's words from its own title.
         let short = pane.title.strip_prefix(&title).and_then(|rest| rest.strip_prefix(' ')).filter(|_| many).unwrap_or(&pane.title);
         let mut item = Item::new(format!("plugin:{}/{}", p.id, pane.id), Kind::Plugin, short, short);
