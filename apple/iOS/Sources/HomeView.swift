@@ -173,10 +173,16 @@ struct HomeView: View {
     /// What the list is narrowed to, empty while search is closed.
     private var query: String { searching ? search.trimmingCharacters(in: .whitespaces) : "" }
 
-    /// Whether the machine has anything the shown view would list for the query.
+    /// Whether the machine is named by the query or has anything the shown view would list for it.
     private func hasMatch(_ server: PhoneModel) -> Bool {
+        if SpaceSearch.matches(query, [server.serverName]) { return true }
         if agentMode { return server.agentRows(scope: .all).contains { matches($0, of: server) } }
-        return server.sessions.contains { !listed($0, of: server).isEmpty }
+        return server.sessions.contains { shows($0, of: server) }
+    }
+
+    /// A session is listed when the query names it or its machine, spaces or none, or finds one of its spaces.
+    private func shows(_ session: SessionInfo, of server: PhoneModel) -> Bool {
+        SpaceSearch.matches(query, [session.name, server.serverName]) || !listed(session, of: server).isEmpty
     }
 
     /// An agent is found by its title, program, space, session, machine or folder.
@@ -253,7 +259,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 0) {
             hostHeader(server)
             if server.showsServerBehind { ServerBehindNotice(model: server).padding(.bottom, Racks.Space.gap) }
-            ForEach(server.sessions.filter { query.isEmpty || !listed($0, of: server).isEmpty }) { session in
+            ForEach(server.sessions.filter { shows($0, of: server) }) { session in
                 sessionSection(session, of: server)
             }
             if server.isConnected, server.sessions.isEmpty {
