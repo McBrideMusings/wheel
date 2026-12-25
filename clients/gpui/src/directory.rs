@@ -106,8 +106,8 @@ pub enum Ask {
     ShowPane { window: String, server_id: String, pane: String },
     /// Make a session on `server` and show it in `window`.
     NewSession { window: String, server: String },
-    /// Move `session` of `server` one place up or down among its sessions.
-    Reorder { server: String, session: String, up: bool },
+    /// Put `session` of `server` at `index` among its sessions.
+    Reorder { server: String, session: String, index: usize },
     /// Pair with the server `wheel remote pair`'s `code` names, dialling `address`, when given, in
     /// place of the code's own; `window` hears how it went.
     Pair { window: String, attempt: u64, code: String, address: Option<String> },
@@ -299,6 +299,14 @@ fn watch(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Catch what windows ask of the directory, for a check that runs none.
+#[cfg(test)]
+pub fn capture_asks() -> mpsc::UnboundedReceiver<Ask> {
+    let (asks, asked) = mpsc::unbounded();
+    ASKS.with(|a| *a.borrow_mut() = Some(asks));
+    asked
 }
 
 /// Hand `ask` to the directory; it runs once the window's handler returns.
@@ -744,7 +752,7 @@ fn run(cx: &mut App, ask: Ask) {
         }
         Ask::ShowPane { window, server_id, pane } => show_pane(cx, &window, &server_id, &pane),
         Ask::NewSession { window, server } => new_session(cx, window, server),
-        Ask::Reorder { server, session, up } => reorder(server, session, up),
+        Ask::Reorder { server, session, index } => reorder(server, session, index),
         Ask::Pair { window, attempt, code, address } => {
             let task = pair(cx, code, servers::device_name(), address);
             added(cx, window, attempt, task);
@@ -949,17 +957,15 @@ fn show_pane(cx: &mut App, window: &str, server_id: &str, pane: &str) {
 }
 
 /// Send `server` the move of one of its sessions.
-fn reorder(server: String, session: String, up: bool) {
+fn reorder(server: String, session: String, index: usize) {
     let sent = ENTRIES.with(|e| {
         let mut entries = e.borrow_mut();
         let entry = entries.iter_mut().find(|e| e.group.key == server && e.group.up)?;
-        let i = entry.group.sessions.iter().position(|(id, _)| *id == session)?;
-        let index = if up { i.saturating_sub(1) } else { i + 1 };
         let req = entry.next_req;
         entry.next_req += 1;
         entry.out.send(daemon::frame(&ClientMsg::SessionReorder { req: Some(req), session: session.clone(), index })).ok()
     });
-    log(format!("server {server}: session {session} move {}: {}", if up { "up" } else { "down" }, if sent.is_some() { "sent" } else { "not sent" }));
+    log(format!("server {server}: session {session} move to {index}: {}", if sent.is_some() { "sent" } else { "not sent" }));
 }
 
 /// New Session on `server` for `window`: the name is the first free one on that server.

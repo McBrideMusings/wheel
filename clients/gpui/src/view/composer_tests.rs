@@ -8,7 +8,7 @@ use std::sync::mpsc;
 pub(super) struct Rig {
     pub(super) cx: VisualTestContext,
     pub(super) window: ClientWindow,
-    sent: mpsc::Receiver<String>,
+    pub(super) sent: mpsc::Receiver<String>,
 }
 
 fn leaf(id: &str, kind: &str, agent: Option<&str>) -> Leaf {
