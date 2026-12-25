@@ -7099,6 +7099,10 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
                     id,
                     message: "x".into(),
                 },
+                ("eval_frame", Some(_)) => ClientMsg::Inspected {
+                    id,
+                    text: "7".into(),
+                },
                 ("dom", Some("h1")) => ClientMsg::Inspected {
                     id,
                     text: "<h1>Hi</h1>".into(),
@@ -7131,6 +7135,17 @@ async fn a_browser_pane_is_inspected_through_a_rendering_client() {
         ),
         "x"
     );
+    // A frame's script goes to the client whole; one that names no frame or no script does not go.
+    assert!(matches!(
+        call(&mut ws, inspect("eval_frame", Some(r#"{"frame":"https://game.test/","script":"score"}"#), None)).await,
+        ServerMsg::Inspected { text, .. } if text == "7"
+    ));
+    for arg in [r#"{"script":"score"}"#, r#"{"frame":"","script":"score"}"#, "score"] {
+        assert_eq!(
+            refusal(call(&mut ws, inspect("eval_frame", Some(arg), None)).await),
+            "eval_frame needs a frame address and a script"
+        );
+    }
     assert!(matches!(
         call(&mut ws, inspect("dom", Some("h1"), None)).await,
         ServerMsg::Inspected { text, .. } if text == "<h1>Hi</h1>"
