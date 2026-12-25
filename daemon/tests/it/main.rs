@@ -8,6 +8,7 @@ mod double_start;
 mod logship;
 mod mac_windows;
 mod notify;
+mod pane_feed;
 mod pane_shot;
 mod reattach;
 mod refresh_warden;

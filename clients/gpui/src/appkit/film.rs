@@ -114,6 +114,15 @@ fn pixels(image: &CGImage) -> Result<(Vec<u8>, usize, usize), String> {
     Ok((pixels, width, height))
 }
 
+/// The page's picture now, as tightly packed BGRA with its size and how long the main thread
+/// spent reading it.
+pub fn raw(view: &WKWebView, done: impl FnOnce(Result<(Vec<u8>, usize, usize, std::time::Duration), String>) + 'static) {
+    frame(view, move |r| {
+        let started = std::time::Instant::now();
+        done(r.and_then(|image| pixels(&image)).map(|(p, w, h)| (p, w, h, started.elapsed())))
+    });
+}
+
 /// Write the frame at this moment, then take the next, until the time is up.
 fn next(recording: Rc<RefCell<Recording>>, image: Retained<CGImage>) {
     let up = {

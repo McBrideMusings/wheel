@@ -26,6 +26,7 @@ use wheel_gpui_core::{
     artifact_page,
     loopback::{self, cookies::Context},
     native::Daemon,
+    read_ahead,
 };
 use wheel_proto::fetch::{PageRequest, Stop, Stopped, Streamed};
 
@@ -283,8 +284,10 @@ fn fetch(id: usize, key: usize, serial: u64, daemon: &Daemon, mut next: PageRequ
         }
         let mut head = None;
         let mut onward = None;
-        daemon
-            .send(next.clone(), stopped, |s| match s {
+        read_ahead::send(
+            &daemon.ws,
+            next.clone(),
+            |s| match s {
                 Streamed::Head { status, headers } => {
                     onward = redirected(&daemon.ws, &next.target, status, &headers);
                     if onward.is_none() {
@@ -295,8 +298,10 @@ fn fetch(id: usize, key: usize, serial: u64, daemon: &Daemon, mut next: PageRequ
                 }
                 chunk if onward.is_none() => post(id, key, serial, Event::Streamed(chunk)),
                 _ => {}
-            })
-            .map_err(Failure::Unreached)?;
+            },
+            |request, on| daemon.send(request, stopped, on),
+        )
+        .map_err(Failure::Unreached)?;
         let (Some(to), Some((status, headers))) = (onward, head) else { return Ok(()) };
         keep_cookies(id, &plan, &next.target, &headers);
         if let Some(c) = &cross

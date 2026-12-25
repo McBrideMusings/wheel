@@ -1,5 +1,5 @@
 ---
-applies-to: ["daemon/src/voice.md", "daemon/src/claude.rs", "daemon/src/pi.rs", "daemon/src/shell/pi-voice.ts", "daemon/src/leases.rs"]
+applies-to: ["daemon/src/voice.md", "daemon/src/claude.rs", "daemon/src/codex.rs", "daemon/src/leases.rs"]
 ---
 
 # ADR-0055: Voice mode adds the voice line to each turn of the agent it talks to
@@ -10,7 +10,7 @@ While a connection holds the `voice` lease and has named an agent with `agent_vo
 
 A Claude agent takes the line through the `UserPromptSubmit` hook wheeld registers in `initialize` for every Claude process: each prompt fires it, a message sent while a turn runs included once the agent takes it in (checked on Claude Code 2.1.330), and wheeld answers with the line as `additionalContext` while the agent is voiced and with nothing otherwise. The line never shows in the transcript, and the person's message stays as they sent it.
 
-A pi agent takes the line through Wheel's extension `pi-voice.ts`, which wheeld loads into every pi process: from pi's `before_agent_start` hook it sets a `wheel_voice` section of the run's system prompt while it holds the line and removes the section otherwise (checked on pi 1.6.0). wheeld hands the extension the line with the command `/wheel-voice <line>`, and clears it with a bare `/wheel-voice`, before the first prompt or steer after the mark changes, and sends the message once pi answers. The section holds for the whole run, so a mark that changes while a run streams applies from the next run. Codex refuses `agent_voice`: its `turn/start` has no per-turn instruction field (checked on Codex 0.171.0, whose schema defines a collaboration mode with `developer_instructions` that `turn/start` does not take).
+A Codex agent takes the line as an `application` entry of `additionalContext` on `turn/start` and `turn/steer`, and an empty set while it is not voiced (checked on Codex 0.174.0: the model follows it and the user message stays as sent).
 
 This narrows two earlier rules. ADR-0054's "wheeld attaches nothing to the person's message" allows this one addition, made only while the person is in voice mode with that agent. ADR-0017's "the brief holds no instruction about how an agent should behave" allows the voice line, because how long a spoken reply may be is what voice mode needs to work, not the person's taste; `wheel guidance show` prints the line under its own heading so the person can read what the agent is told.
 

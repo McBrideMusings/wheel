@@ -420,6 +420,11 @@ impl Speech {
                         audio.silence();
                     }
                 }
+                voice::Effect::Duck(on) => {
+                    if let Some(audio) = self.voice_audio.as_ref() {
+                        audio.duck(on);
+                    }
+                }
                 voice::Effect::Mute(on) => {
                     if let Some(audio) = self.voice_audio.as_ref() {
                         audio.set_muted(on);

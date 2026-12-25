@@ -255,7 +255,7 @@ impl Client {
             }
             controls.push(match control {
                 Control::Screenshot => item("screenshot", "Copy Pane Image", true),
-                Control::Record => item("record", if self.recording(pane) { "Stop Recording" } else { "Record Pane" }, true),
+                Control::Record => item("record", if self.fed(pane) { "Stop Watching" } else if self.recording(pane) { "Stop Recording" } else { "Record Pane" }, true),
                 Control::Duplicate => item("duplicate", "Duplicate", true),
                 _ => {
                     let (enabled, zoomed) = self.zoom_button(pane);
@@ -527,7 +527,8 @@ impl Client {
     }
     /// The control a header always draws: a popped pane keeps Pop, the way back into the grid, whatever the person set it to.
     fn pinned_control(&self, pane: &str) -> Option<Control> {
-        (self.site_of(pane) == Some(PaneSite::Popped)).then_some(Control::Pop)
+        // A fed pane keeps its stop button in the bar at every width.
+        (self.site_of(pane) == Some(PaneSite::Popped)).then_some(Control::Pop).or_else(|| self.fed(pane).then_some(Control::Record))
     }
     /// The level of a header `width` points wide over `leaf`.
     pub(super) fn header_level_for(&self, leaf: &Leaf, width: f32) -> u8 {
@@ -544,6 +545,7 @@ impl Client {
         for control in self.header_layout.borrow().bar(kind, level, self.pinned_control(pane)) {
             out.push(match control {
                 Control::Screenshot => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Copy pane image", enabled: true, on: false },
+                Control::Record if self.fed(pane) => HeaderButton { id: control.id(), symbol: "stop.circle.fill", label: "Stop the agent watching this pane", enabled: true, on: true },
                 Control::Record if self.recording(pane) => HeaderButton { id: control.id(), symbol: "stop.circle.fill", label: "Stop recording and copy the movie", enabled: true, on: true },
                 Control::Record => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Record pane", enabled: true, on: false },
                 Control::Info => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Pane info", enabled: true, on: false },
