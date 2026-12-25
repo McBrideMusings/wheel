@@ -4,8 +4,11 @@ import WheelChat
 /// What the footer under an agent's composer holds, decided by `wheel-chat` so both apps show the
 /// same (ADR-0067).
 extension AgentFooter {
-    /// The built-in footer's items for an agent running `harness`, in `items` order.
-    public func items(_ items: [String], harness: String) -> [FooterItem] {
+    /// The footer's items: a plugin's while it gave any, else the built-in ones for an agent
+    /// running `harness`, in `items` order. A plugin named that has given nothing draws nothing.
+    public func items(_ items: [String], harness: String, plugin: String) -> [Item] {
+        if let pluginItems { return parseItems(json: pluginItems) }
+        if !plugin.isEmpty { return [] }
         let shells = tasks.filter { $0.kind == .shell }.count
         return footerItems(facts: FooterFacts(
             items: items, harness: harness, directory: directory, userHome: userHome, branch: branch,

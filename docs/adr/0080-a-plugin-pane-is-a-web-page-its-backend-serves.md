@@ -10,6 +10,6 @@ An artifact is a page made on request with no backend, kept or thrown away. Anyt
 
 Wheel has no Luau VM, no pane scripts and no page components. The agent pane's footer and the usage strip are client views drawn from data.
 
-This supersedes ADR-0041's pane scripts and its feeds as what a pane draws from, and ADR-0029, ADR-0031, ADR-0038, ADR-0047 and ADR-0052. It supersedes ADR-0075 and ADR-0076 for plugin panes: `wheeld` draws no plugin page itself. It restores the proxy of ADR-0026. A view (ADR-0064) names a page as a pane does. A plugin that fills an agent pane's footer does it through the text source of ADR-0035. ADR-0053's `VideoStream` stands until what a page uses for a live stream is decided.
+This supersedes ADR-0041's pane scripts and its feeds as what a pane draws from, and ADR-0029, ADR-0031, ADR-0038, ADR-0047 and ADR-0052. It supersedes ADR-0075 and ADR-0076 for plugin panes: `wheeld` draws no plugin page itself. It restores the proxy of ADR-0026. A view (ADR-0064) names a page as a pane does. A plugin that fills an agent pane's footer or the usage strip gives items from a feed, or a command prints text (ADR-0035). ADR-0053's `VideoStream` stands until what a page uses for a live stream is decided.
 
 Why: every component, and every fault in one, was written twice, for GPUI and for SwiftUI. A 2,500-row table took the same 30 to 60 ms an event as a Luau pane and as a plain page, so the script runtime bought no speed, and a pane script stopped at 100,000 values a flush.

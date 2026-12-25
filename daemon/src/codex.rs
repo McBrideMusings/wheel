@@ -161,6 +161,16 @@ fn sandbox_option(current: &str) -> ConfigOption {
     )
 }
 
+/// The turn's hidden context: the voice line while voice mode talks to this agent (ADR-0055), and
+/// an empty set otherwise, which drops it.
+fn voice_context(on: bool) -> Value {
+    if on {
+        json!({"wheel_voice": {"kind": "application", "value": crate::claude::VOICE_LINE}})
+    } else {
+        json!({})
+    }
+}
+
 /// Start `codex app-server` for `launch`.
 pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
     let Process {
@@ -412,6 +422,7 @@ impl Driver {
                 let mut params = json!({
                     "threadId": thread,
                     "input": [{"type": "text", "text": text, "text_elements": []}],
+                    "additionalContext": voice_context(self.launch.voice.load(std::sync::atomic::Ordering::SeqCst)),
                 });
                 if !self.model.is_empty() {
                     params["model"] = json!(self.model);
@@ -439,6 +450,7 @@ impl Driver {
                         "expectedTurnId": running,
                         "clientUserMessageId": id,
                         "input": [{"type": "text", "text": text, "text_elements": []}],
+                        "additionalContext": voice_context(self.launch.voice.load(std::sync::atomic::Ordering::SeqCst)),
                     }),
                 )
                 .await
