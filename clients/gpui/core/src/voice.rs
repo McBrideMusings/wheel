@@ -127,6 +127,15 @@ pub enum Delivery {
     Failed,
 }
 
+/// A reply stopped part way: what its agent is told.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cut {
+    pub owner: Owner,
+    /// The last full sentence read, empty when none was.
+    pub heard: String,
+    pub id: u64,
+}
+
 /// What the app's audio side does for a change of state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
@@ -174,6 +183,10 @@ pub struct Voice {
     pub over: bool,
     /// How many times the person has asked to be shown what was read.
     pub show: u64,
+    /// The last reply stopped before all of it was read, to tell the agent.
+    pub cut: Option<Cut>,
+    /// The last full sentence read of the reply being read.
+    heard_aloud: String,
     /// What was last read aloud, for "say that again": a streamed turn's sentences so far.
     last: String,
     /// The streamed turn `last` holds sentences of.
@@ -395,6 +408,7 @@ impl Voice {
             }
             if !self.stream.begun || self.last_turn != self.stream.turn {
                 self.last.clear();
+                self.heard_aloud.clear();
                 self.last_turn = self.stream.turn;
             } else {
                 self.last.push(' ');
@@ -432,6 +446,7 @@ impl Voice {
         self.stream.speaking = false;
         self.answered();
         self.last = text.clone();
+        self.heard_aloud.clear();
         self.caption = Some(text.clone());
         self.phase = Phase::Speaking;
         self.speech += 1;
@@ -447,6 +462,7 @@ impl Voice {
         self.level = 0.;
         self.stream.speaking = false;
         self.confirmed = true;
+        self.heard_aloud = self.caption.clone().unwrap_or_default();
         let effects = self.speak_next();
         if !effects.is_empty() {
             return effects;
@@ -470,6 +486,7 @@ impl Voice {
         if self.phase != Phase::Speaking {
             return vec![];
         }
+        self.note_cut();
         self.stream.cut();
         self.confirmed = true;
         self.speech += 1;
@@ -532,6 +549,9 @@ impl Voice {
             return effects;
         };
         let mut effects = vec![];
+        if self.phase == Phase::Speaking || self.stream.turn == self.over_turn {
+            self.note_cut();
+        }
         if self.phase == Phase::Speaking {
             self.speech += 1;
             effects.push(Effect::Silence);
@@ -551,6 +571,16 @@ impl Voice {
         effects
     }
 
+    /// The reply is about to be stopped: note it when some of it has not been read.
+    fn note_cut(&mut self) {
+        let s = &self.stream;
+        let unread = self.phase == Phase::Speaking || !s.sentences.is_empty() || (!s.done && (s.begun || !s.partial.trim().is_empty()));
+        if let Some(owner) = self.owner.clone().filter(|_| unread) {
+            let id = self.cut.as_ref().map_or(1, |c| c.id + 1);
+            self.cut = Some(Cut { owner, heard: self.heard_aloud.clone(), id });
+        }
+    }
+
     /// Act on a turn that is only a command, in the app; none for a turn to send, which "say that
     /// again" is too while nothing has been read.
     fn command(&mut self, text: &str) -> Option<Vec<Effect>> {
@@ -560,6 +590,9 @@ impl Voice {
             return None;
         }
         let mut effects = vec![];
+        if command == Command::Hold {
+            self.note_cut();
+        }
         if command != Command::Show && self.phase == Phase::Speaking {
             self.speech += 1;
             effects.push(Effect::Silence);
@@ -588,6 +621,7 @@ impl Voice {
             }
             Command::Repeat => {
                 self.stream.speaking = false;
+                self.heard_aloud.clear();
                 self.caption = Some(self.last.clone());
                 self.phase = Phase::Speaking;
                 self.speech += 1;
@@ -689,6 +723,7 @@ impl Voice {
         self.waiting = None;
         self.over = false;
         self.last.clear();
+        self.heard_aloud.clear();
         self.working = false;
         self.confirmed = false;
         self.line = Line::default();
@@ -721,6 +756,8 @@ pub struct Session {
     pub working: bool,
     /// The last spoken turn already sent, so the same turn is never sent twice.
     pub sent: u64,
+    /// The last stopped reply already told.
+    pub told: u64,
     /// The last "show me that" already acted on.
     pub shown: u64,
     /// A spoken turn was sent and nothing has yet been said after the agent finished it.
@@ -742,6 +779,13 @@ impl Session {
     /// without stopping it.
     pub fn moved_away(&self, window: &str, voice: &Voice) -> bool {
         voice.owner.as_ref().is_some_and(|o| *o != self.owner(window))
+    }
+
+    /// What this session's agent has not yet been told was heard of a reply the person stopped.
+    pub fn take_cut(&mut self, window: &str, voice: &Voice) -> Option<String> {
+        let cut = voice.cut.as_ref().filter(|c| c.owner == self.owner(window) && c.id > self.told)?;
+        self.told = cut.id;
+        Some(cut.heard.clone())
     }
 
     /// Whether the person asked, since last time, to be shown what this session's agent wrote.
@@ -1130,6 +1174,28 @@ mod tests {
         v.owner = Some(s.owner("w"));
         assert!(s.take_show("w", &v));
         assert!(!s.take_show("w", &v));
+    }
+
+    #[test]
+    fn a_stopped_reply_tells_what_was_heard_and_a_finished_one_does_not() {
+        let mut v = listening();
+        v.voice_said(1, "One. Two. Three. ", true);
+        v.spoke(1);
+        v.interrupt();
+        assert_eq!(v.cut.as_ref().map(|c| c.heard.as_str()), Some("One."));
+        let mut s = Session { agent: "a1".into(), pane: "p1".into(), ..Default::default() };
+        v.owner = Some(s.owner("w"));
+        if let Some(c) = v.cut.as_mut() {
+            c.owner = s.owner("w");
+        }
+        assert_eq!(s.take_cut("w", &v).as_deref(), Some("One."));
+        assert_eq!(s.take_cut("w", &v), None);
+
+        let mut v = listening();
+        v.speak("Done.");
+        v.spoke(1);
+        say(&mut v, "hold on");
+        assert_eq!(v.cut, None, "all of it was read");
     }
 
     #[test]

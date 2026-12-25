@@ -163,12 +163,14 @@ fn sandbox_option(current: &str) -> ConfigOption {
 
 /// The turn's hidden context: the voice line while voice mode talks to this agent (ADR-0055), and
 /// an empty set otherwise, which drops it.
-fn voice_context(on: bool) -> Value {
-    if on {
-        json!({"wheel_voice": {"kind": "application", "value": crate::claude::VOICE_LINE}})
-    } else {
-        json!({})
+fn voice_context(voice: &crate::driver::VoiceContext) -> Value {
+    let Some((line, note)) = voice.take_turn() else { return json!({}) };
+    let entry = |value: &str| json!({"kind": "application", "value": value});
+    let mut context = json!({"wheel_voice": entry(line)});
+    if let Some(note) = note {
+        context["wheel_heard"] = entry(&note);
     }
+    context
 }
 
 /// Start `codex app-server` for `launch`.
@@ -422,7 +424,7 @@ impl Driver {
                 let mut params = json!({
                     "threadId": thread,
                     "input": [{"type": "text", "text": text, "text_elements": []}],
-                    "additionalContext": voice_context(self.launch.voice.load(std::sync::atomic::Ordering::SeqCst)),
+                    "additionalContext": voice_context(&self.launch.voice),
                 });
                 if !self.model.is_empty() {
                     params["model"] = json!(self.model);
@@ -450,7 +452,7 @@ impl Driver {
                         "expectedTurnId": running,
                         "clientUserMessageId": id,
                         "input": [{"type": "text", "text": text, "text_elements": []}],
-                        "additionalContext": voice_context(self.launch.voice.load(std::sync::atomic::Ordering::SeqCst)),
+                        "additionalContext": voice_context(&self.launch.voice),
                     }),
                 )
                 .await

@@ -6763,7 +6763,15 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
     assert_eq!(gist, "Voice says: echo: hold first 3000 then answer.");
     assert!(gist_ms >= 3000, "the gist comes after the reply, {gist_ms} ms after sending");
     let told = reply(&mut chat, &agent, "show voice").await;
-    assert!(told.contains("voice: Voice mode is on: the"), "{told:?}");
+    assert!(told.contains("voice: Voice mode is on: the") && !told.contains("(heard)"), "{told:?}");
+    let heard = |req| ClientMsg::AgentVoiceHeard { req: Some(req), agent: agent.clone(), heard: "One.".into() };
+    let refused = op_result(&mut chat, 301, heard(301)).await;
+    assert!(refused.as_ref().is_err_and(|m| m.contains("voice lease")), "{refused:?}");
+    op_result(&mut phone, 302, heard(302)).await.unwrap();
+    let told = reply(&mut chat, &agent, "show voice").await;
+    assert!(told.contains("(heard)"), "{told:?}");
+    let told = reply(&mut chat, &agent, "show voice").await;
+    assert!(!told.contains("(heard)"), "told once: {told:?}");
 
     op_result(&mut phone, 5, voice(5, None)).await.unwrap();
     assert!(ended(info.pid).await, "naming none ends the voice agent");

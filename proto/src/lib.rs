@@ -1200,6 +1200,17 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
     },
+    /// The person stopped what was being read to them about `agent`'s answer before it was all
+    /// read; `heard` is the last full sentence read, empty when none was. The voiced agent's next turn
+    /// carries it as hidden context, once (ADR-0055). Refused unless this connection holds the
+    /// `voice` lease and named `agent`. Replies `ok`.
+    AgentVoiceHeard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        agent: String,
+        #[serde(default)]
+        heard: String,
+    },
     /// Stop an agent's current turn. Queued messages are left alone: taking one back is
     /// `agent_unsend`.
     AgentCancel {

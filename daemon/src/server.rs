@@ -2463,6 +2463,10 @@ async fn handle(
             }
             Err(message) => Some(failed(req, message)),
         },
+        ClientMsg::AgentVoiceHeard { req, agent, heard } => match state.voice_heard(&agent, heard, peer) {
+            Ok(()) => req.map(|req| ServerMsg::Ok { req }),
+            Err(message) => Some(failed(req, message)),
+        },
         ClientMsg::AgentVoice { req, agent } => {
             // On a task of its own: a voice agent can take seconds to be ready. Numbered here, so
             // calls are ordered as they arrived.

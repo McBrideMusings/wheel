@@ -142,6 +142,20 @@ impl crate::server::AppState {
         })?
     }
 
+    /// `agent_voice_heard`: only the `voice` holder, about the agent it named.
+    pub(crate) fn voice_heard(&self, agent: &str, heard: String, peer: SocketAddr) -> Result<(), String> {
+        let agent = self.resolve_agent(agent)?.agent;
+        self.leases.while_held("voice", peer, || {
+            match self.voiced.lock().unwrap().as_ref() {
+                Some(v) if std::sync::Arc::ptr_eq(&v.agent, &agent) => {
+                    agent.set_voice_heard(heard);
+                    Ok(())
+                }
+                _ => Err("voice mode is not talking to that agent".to_owned()),
+            }
+        })?
+    }
+
     /// Move the voice line to `next`, turning it off on the agent that had it.
     fn set_voiced(&self, next: Option<Voiced>) {
         let mut voiced = self.voiced.lock().unwrap();

@@ -329,12 +329,16 @@ pub(crate) const VOICE_LINE: &str = include_str!("voice.md");
 
 /// The answer to the agent's `hook_callback` request: the voice line as the turn's added context
 /// when `voice` is on and the hook is this host's, nothing otherwise.
-fn hook_answer(request: &Value, voice: bool) -> Value {
-    if voice && request["callback_id"] == VOICE_HOOK {
-        json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": VOICE_LINE}})
-    } else {
-        json!({})
+fn hook_answer(request: &Value, voice: &crate::driver::VoiceContext) -> Value {
+    if request["callback_id"] != VOICE_HOOK {
+        return json!({});
     }
+    let Some((line, note)) = voice.take_turn() else { return json!({}) };
+    let context = match note {
+        Some(note) => format!("{line}\n{note}"),
+        None => line.to_owned(),
+    };
+    json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}})
 }
 
 /// A request this side sent the agent, waiting for its `control_response`.
@@ -468,7 +472,7 @@ struct Driver {
     prompt: Option<String>,
     /// Set while each turn carries the voice line (ADR-0055), read when the agent's
     /// `UserPromptSubmit` hook asks.
-    voice: Arc<std::sync::atomic::AtomicBool>,
+    voice: Arc<crate::driver::VoiceContext>,
 }
 
 impl Driver {
@@ -1078,7 +1082,7 @@ impl Driver {
             .to_string();
         let request = &message["request"];
         if request["subtype"] == "hook_callback" {
-            let response = hook_answer(request, self.voice.load(std::sync::atomic::Ordering::SeqCst));
+            let response = hook_answer(request, &self.voice);
             if response != json!({}) {
                 tracing::info!(pid = self.pid, "voice line sent");
             }
@@ -2495,12 +2499,19 @@ mod tests {
     #[test]
     fn the_prompt_hook_carries_the_voice_line_only_while_voice_is_on() {
         let request = json!({"subtype": "hook_callback", "callback_id": "wheel_voice", "input": {"hook_event_name": "UserPromptSubmit"}});
-        let on = super::hook_answer(&request, true);
+        let voice = crate::driver::VoiceContext::default();
+        voice.set(true);
+        voice.set_heard("One.".into());
+        let told = super::hook_answer(&request, &voice);
+        let context = told["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+        assert!(context.starts_with(super::VOICE_LINE) && context.contains("read to them was: \"One.\""), "{context}");
+        // What was heard is told once.
+        let on = super::hook_answer(&request, &voice);
         assert_eq!(on["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
         assert_eq!(on["hookSpecificOutput"]["additionalContext"], super::VOICE_LINE);
-        assert_eq!(super::hook_answer(&request, false), json!({}));
+        assert_eq!(super::hook_answer(&request, &Default::default()), json!({}));
         let other = json!({"subtype": "hook_callback", "callback_id": "hook_7"});
-        assert_eq!(super::hook_answer(&other, true), json!({}));
+        assert_eq!(super::hook_answer(&other, &voice), json!({}));
     }
 
     #[test]

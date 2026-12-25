@@ -54,8 +54,17 @@ impl Client {
                 return true;
             }
             let show = s.take_show(&window, voice).then(|| s.pane.clone());
-            if let Some(text) = s.take_said(&window, voice) {
-                let agent = s.agent.clone();
+            let cut = s.take_cut(&window, voice);
+            let said = s.take_said(&window, voice);
+            let agent = s.agent.clone();
+            // Before the turn that stopped it is sent, so that turn carries it.
+            if let Some(heard) = cut
+                && self.server_has("agent_voice_heard")
+            {
+                let req = self.req();
+                self.send(&ClientMsg::AgentVoiceHeard { req: Some(req), agent: agent.clone(), heard });
+            }
+            if let Some(text) = said {
                 self.log(format!("voice: said {} chars to {agent}", text.chars().count()));
                 self.say(&agent, text);
             }
