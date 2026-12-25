@@ -256,10 +256,9 @@ impl Client {
 
     /// The link to wheeld dropped: neither request will be answered.
     pub(super) fn voice_link_down(&mut self) {
-        // Whether these arrived is unknown, so they go to the draft and are never sent twice unasked.
+        // Whether these arrived is unknown, so they are kept for the person to send, never sent unasked.
         for (agent, text) in std::mem::take(&mut self.spoken_reqs).into_values() {
-            let draft = self.draft(&agent);
-            self.set_draft(&agent, crate::dictation::dictated(&draft, &text));
+            self.keep_unsent(&agent, &text);
             self.composer_errors.insert(agent, "The connection dropped; this may not have been sent.".into());
         }
         let Some(s) = self.voice.as_mut() else { return };

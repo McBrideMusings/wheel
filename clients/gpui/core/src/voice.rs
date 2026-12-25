@@ -272,7 +272,7 @@ impl Voice {
     pub fn sent(&mut self) -> Vec<Effect> {
         self.confirmed = false;
         self.delivery = Delivery::Sending;
-        if matches!(self.phase, Phase::Listening | Phase::Transcribing) {
+        if self.phase == Phase::Listening {
             self.phase = Phase::Thinking;
         }
         match self.waiting.take() {
@@ -1026,6 +1026,17 @@ mod tests {
         v.sent();
         v.lost();
         assert_eq!((v.phase, look(&v).word), (Phase::Listening, "Listening · no spoken replies"));
+    }
+
+    #[test]
+    fn sending_kept_words_again_does_not_drop_the_turn_being_transcribed() {
+        let mut v = listening();
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.sent();
+        assert_eq!(v.phase, Phase::Transcribing);
+        v.transcribed(1, Ok("the second sentence".into()));
+        assert_eq!(v.said.as_ref().map(|s| s.text.as_str()), Some("the second sentence"));
     }
 
     #[test]
