@@ -1861,7 +1861,6 @@ public enum PaneMoveTarget: Sendable, Equatable {
     }
 }
 
-/// One process a pane started, as a process list row shows it.
 /// A pane that closing would stop something in.
 public struct RunningPane: Codable, Equatable, Sendable {
     public let pane: String
@@ -1884,6 +1883,7 @@ public struct RunningPane: Codable, Equatable, Sendable {
     }
 }
 
+/// One process a pane started, as a process list row shows it.
 public struct ProcInfo: Codable, Equatable, Sendable, Identifiable {
     public let pid: UInt32
     public let ppid: UInt32

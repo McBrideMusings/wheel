@@ -116,7 +116,8 @@ struct AgentPane: View {
                 meter: AnyView(ContextButton(model: model, pane: pane, chat: chat))
             )
             .padding(.horizontal, Racks.Space.bottomSide)
-            .padding(.vertical, Racks.Space.gap)
+            .padding(.top, Racks.Space.gap)
+            .padding(.bottom, Racks.Space.gapSmall)
         }
         .background(Racks.Tone.bgPane.color)
         // The Racks style is dark only (HANDOFF.md §1); the chat's system colours follow it.
