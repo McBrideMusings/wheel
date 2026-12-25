@@ -276,7 +276,7 @@ impl Client {
     }
 
     /// Something over the panes reads typed keys: a name field, the palette, a card, a confirmation.
-    fn typing_elsewhere(&self) -> bool {
+    pub(super) fn typing_elsewhere(&self) -> bool {
         self.name_edit.is_some() || self.rename.is_some() || self.command_palette.is_some()
             || self.procs.open.is_some() || self.conversations.open.is_some() || self.confirmation.is_some() || self.shortcuts_open
     }
