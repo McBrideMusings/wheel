@@ -1805,7 +1805,7 @@ enum AgentCommand {
     /// name the agent, so wheeld runs a voice agent that speaks for it (ADR-0059). Prints the
     /// agent's name once it is set, then each sentence the voice agent says, after the
     /// milliseconds since the person's message of that turn was sent, and ends with an error when
-    /// another connection takes the lease. Claude agents only.
+    /// another connection takes the lease. Claude and Codex agents.
     Voice {
         /// An agent pane's id or its agent name.
         agent: String,
@@ -8597,7 +8597,7 @@ async fn run() -> ExitCode {
             }
             Command::Guidance(GuidanceCommand::Show { agent }) => {
                 let req = conn.req();
-                let voiced = agent.as_deref().is_none_or(|a| a == "claude");
+                let voiced = agent.as_deref().is_none_or(|a| a == "claude" || a == "codex");
                 let ServerMsg::Guidance { given, voice_line, voice_brief, .. } = conn
                     .call(ClientMsg::GuidanceLs { req: Some(req), agent }, req)
                     .await?
@@ -8606,7 +8606,7 @@ async fn run() -> ExitCode {
                 };
                 print!("{given}");
                 if voiced && !voice_line.is_empty() {
-                    print!("\nWhile voice mode talks to a Claude agent, each of its turns also carries, hidden from the transcript:\n{voice_line}");
+                    print!("\nWhile voice mode talks to a Claude or Codex agent, each of its turns also carries, hidden from the transcript:\n{voice_line}");
                 }
                 if voiced && !voice_brief.is_empty() {
                     print!("\nThe voice agent that speaks for it then is briefed:\n{voice_brief}");

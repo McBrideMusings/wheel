@@ -6796,6 +6796,31 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
     assert_eq!(status_voice(&mut phone, 8).await, (None, None), "a refusal starts no voice agent");
 }
 
+/// A message steered into a turn that began before voice mode carries the voice line, and the
+/// line is gone from the first message after voice mode names none (ADR-0055).
+#[tokio::test]
+async fn a_steered_codex_message_carries_the_voice_line_only_while_voiced() {
+    let url = start_daemon().await;
+    let agent = codex_agent(&url).await;
+    let mut phone = connect(&url).await;
+    let mut chat = connect(&url).await;
+    attach(&mut chat, &agent, 1).await;
+    queue(&mut chat, &agent, "work slowly 30", 2).await;
+    until_turn_start(&mut chat, 1).await;
+    send(&mut phone, ClientMsg::LeaseClaim { req: Some(3), key: "voice".into() }).await;
+    while !matches!(recv(&mut phone).await, ServerMsg::LeaseClaimed { req: 3, .. }) {}
+    op_result(&mut phone, 4, ClientMsg::AgentVoice { req: Some(4), agent: Some(agent.clone()) }).await.unwrap();
+    queue(&mut chat, &agent, "show voice", 5).await;
+    let now = ClientMsg::AgentSendNow { req: Some(7), agent: agent.clone(), turn: 2 };
+    assert_eq!(ok_or_error(&mut chat, now, 7).await, ServerMsg::Ok { req: 7 });
+    let said = said_in(&events_until_ended(&mut chat, &[1, 2]).await);
+    assert!(said.contains("voice: Voice mode is on: the"), "{said:?}");
+
+    op_result(&mut phone, 6, ClientMsg::AgentVoice { req: Some(6), agent: None }).await.unwrap();
+    let told = reply(&mut chat, &agent, "show voice").await;
+    assert!(told.contains("voice: -"), "{told:?}");
+}
+
 /// What `agent_card` answered: Ok, or the error's message.
 async fn card_reply(ws: &mut Ws, req: u64, agent: &str, pane: Option<&str>, artifact: Option<&str>) -> Result<(), String> {
     send(ws, ClientMsg::AgentCard { req: Some(req), agent: agent.into(), pane: pane.map(String::from), artifact: artifact.map(String::from) }).await;

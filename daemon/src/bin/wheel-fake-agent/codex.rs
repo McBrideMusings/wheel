@@ -381,6 +381,7 @@ pub async fn main() {
                         .as_str()
                         .unwrap_or_default()
                         .to_string();
+                    *state.context.lock().unwrap() = params["additionalContext"].clone();
                     state.steered.lock().unwrap().push((client_id, text));
                     out.send(json!({"id": id, "result": {"turnId": running}}));
                 } else {
@@ -436,6 +437,14 @@ async fn ask(state: &State, method: &str, params: Value, decisions: Value) -> Op
         .out
         .notify("serverRequest/resolved", json!({"requestId": n}));
     decision
+}
+
+/// `voice: <the first five words of the voice line the last message carried>`, `-` with none.
+fn voice_line(state: &State) -> String {
+    let line = state.context.lock().unwrap()["wheel_voice"]["value"]
+        .as_str()
+        .map(|v| v.split_whitespace().take(5).collect::<Vec<_>>().join(" "));
+    format!("voice: {}", line.as_deref().unwrap_or("-"))
 }
 
 async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: String) {
@@ -505,10 +514,7 @@ async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: Strin
         }
     }
     if prompt.contains("show voice") {
-        let line = state.context.lock().unwrap()["wheel_voice"]["value"]
-            .as_str()
-            .map(|v| v.split_whitespace().take(5).collect::<Vec<_>>().join(" "));
-        say(&format!("voice: {}", line.as_deref().unwrap_or("-")));
+        say(&voice_line(&state));
     }
     if prompt.contains("show setup") {
         let home = std::env::var("CODEX_HOME").unwrap_or_else(|_| "-".into());
@@ -623,6 +629,9 @@ async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: Strin
     if !interrupted {
         say(&format!("echo: {prompt}"));
         for (_, text) in &steered {
+            if text.contains("show voice") {
+                say(&voice_line(&state));
+            }
             say(&format!("echo: {text}"));
         }
         let item =

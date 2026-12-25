@@ -3593,7 +3593,7 @@ pub enum ServerMsg {
         /// they differ per pane and are left out here.
         given: String,
         files: Vec<GuidanceFile>,
-        /// What each turn of a Claude agent carries, hidden, while voice mode talks to it (ADR-0055).
+        /// What each turn of a Claude or Codex agent carries, hidden, while voice mode talks to it (ADR-0055).
         #[serde(default)]
         voice_line: String,
         /// The brief of the voice agent that speaks for it then (ADR-0059).

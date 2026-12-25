@@ -161,7 +161,6 @@ fn sandbox_option(current: &str) -> ConfigOption {
     )
 }
 
-/// Start `codex app-server` for `launch`.
 /// The turn's hidden context: the voice line while voice mode talks to this agent (ADR-0055), and
 /// an empty set otherwise, which drops it.
 fn voice_context(on: bool) -> Value {
@@ -172,6 +171,7 @@ fn voice_context(on: bool) -> Value {
     }
 }
 
+/// Start `codex app-server` for `launch`.
 pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
     let Process {
         pid,
