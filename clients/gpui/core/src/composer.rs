@@ -416,7 +416,7 @@ impl Tray {
 /// A chip's thumbnail: the image scaled to at most 96 px on its longer side, as PNG.
 fn thumbnail(image: &image::DynamicImage) -> Option<Vec<u8>> {
     let mut png = vec![];
-    image.thumbnail(96, 96).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    image.thumbnail(192, 192).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
     Some(png)
 }
 

@@ -141,6 +141,8 @@ const CARD_BORDER: u32 = crate::racks::LINE_HAIRLINE;
 const DIM: u32 = crate::racks::TEXT_SECONDARY;
 const RED: u32 = crate::racks::STOPPED;
 const ORANGE: u32 = crate::racks::NEEDS_YOU;
+/// A warning triangle holding an up arrow: the machine must be updated before it opens.
+pub(super) const BLOCKED_ICON: &str = "triangle-arrow-up";
 
 impl Client {
     /// The sidebar's rectangle: the window's left edge, from the top over the title row's height down to the bottom row.
@@ -266,18 +268,26 @@ impl Client {
         let mut list = div().absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).h(px(at.h)).py(px(4.)).rounded(px(MORE_MENU_RADIUS)).occlude()
             .bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(CARD_BORDER)).flex().flex_col().text_sm();
         for (id, title) in sidebar::MORE_ITEMS {
+            // New Space is inert like the + it stands for.
+            let live = id == "palette" || self.link == Link::Up;
             let icon = match id {
                 "palette" => Some(div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("⌘").into_any_element()),
-                _ => self.symbol("plus", 13., crate::racks::TEXT_SECONDARY).map(|s| s.into_any_element()),
+                _ => self.symbol("plus", 13., if live { crate::racks::TEXT_SECONDARY } else { crate::racks::TEXT_TERTIARY }).map(|s| s.into_any_element()),
             };
-            list = list.child(div().h(px(sidebar::MENU_ROW_H)).px(px(10.)).flex().items_center().gap(px(8.)).cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED)))
+            let mut item = div().h(px(sidebar::MENU_ROW_H)).px(px(10.)).flex().items_center().gap(px(8.))
                 .child(div().w(px(16.)).flex().justify_center().children(icon))
-                .child(title)
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.run_sidebar_more(id);
-                    cx.notify();
-                })));
+                .child(title);
+            item = if live {
+                item.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.run_sidebar_more(id);
+                        cx.notify();
+                    }))
+            } else {
+                item.text_color(rgb(crate::racks::TEXT_TERTIARY))
+            };
+            list = list.child(item);
         }
         Some(list)
     }
@@ -1632,6 +1642,9 @@ impl Client {
                 press(this);
                 cx.notify();
             }));
+        // What makes a tab or session on this window's wheeld is inert while that wheeld cannot take it.
+        let live = self.link == Link::Up;
+        let idle = |rect: Rect, id: &'static str, tip: &'static str| at(rect, id, tip).cursor_default();
         let waiting = wheel_gpui_core::agent_list::waiting(&crate::directory::agents());
         bar = bar.child(button(top.agents, "sidebar-agents", "Agents", |c| c.press_title(&header::Hit::Agents), cx).children(self.symbol(header::AGENTS_ICON, 14., racks::TEXT_SECONDARY))
             .children((waiting > 0).then(|| div().absolute().top(px(-3.)).right(px(-4.)).min_w(px(14.)).h(px(14.)).px(px(3.)).rounded(px(7.)).flex().items_center().justify_center()
@@ -1641,7 +1654,8 @@ impl Client {
         } else {
             bar = bar.child(button(top.palette, "sidebar-palette", "Command palette", |c| c.press_title(&header::Hit::Palette), cx)
                 .child(div().text_size(rems(15. / 16.)).line_height(rems(15. / 16.)).text_color(rgb(racks::TEXT_CODE)).child("⌘")));
-            bar = bar.child(button(top.new, "sidebar-new", "New space", |c| c.press_title(&header::Hit::NewSpace), cx).children(self.symbol("plus", 13., racks::TEXT_PRIMARY)));
+            let face = self.symbol("plus", 13., if live { racks::TEXT_PRIMARY } else { racks::TEXT_TERTIARY });
+            bar = bar.child(if live { button(top.new, "sidebar-new", "New space", |c| c.press_title(&header::Hit::NewSpace), cx) } else { idle(top.new, "sidebar-new", "New space") }.children(face));
         }
 
         let foot = sidebar::foot(r, self.win.sidebar_filter.is_some());
@@ -1667,10 +1681,15 @@ impl Client {
         } else {
             bar = bar.child(button(foot.filter, "sidebar-filter", "Filter", Self::open_sidebar_filter, cx).children(self.symbol("line.3.horizontal.decrease.circle", 14., racks::TEXT_SECONDARY)));
         }
-        bar = bar.child(button(foot.new_session, "sidebar-new-session", "New Session", |c| {
-            let host = c.server().to_owned();
-            c.sidebar_new_session(&host);
-        }, cx).children(self.symbol("plus.rectangle.on.rectangle", 13., racks::TEXT_SECONDARY)));
+        let face = self.symbol("plus.rectangle.on.rectangle", 13., if live { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY });
+        bar = bar.child(if live {
+            button(foot.new_session, "sidebar-new-session", "New Session", |c| {
+                let host = c.server().to_owned();
+                c.sidebar_new_session(&host);
+            }, cx)
+        } else {
+            idle(foot.new_session, "sidebar-new-session", "New Session")
+        }.children(face));
         if let Some(rect) = foot.add_host {
             bar = bar.child(button(rect, "sidebar-add-host", "Add Remote Host", Self::begin_add_server, cx).children(self.symbol("globe", 13., racks::TEXT_SECONDARY)));
         }
@@ -1866,15 +1885,20 @@ impl Client {
         // New Session under a host with no session.
         for (host, rect) in placed.new_sessions.iter().filter(|(_, rect)| sidebar::in_list(*rect, r)) {
             let (host, rect) = (host.clone(), *rect);
-            inner = inner.child(div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(10.)).rounded_full().flex().items_center().gap(px(8.))
-                .cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.sidebar_new_session(&host);
-                    cx.notify();
-                }))
-                .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol("plus.rectangle.on.rectangle", 14., racks::TEXT_SECONDARY)))
-                .child(div().text_size(rems(13. / 16.)).text_color(rgb(racks::TEXT_SECONDARY)).child("New Session")));
+            let up = groups.iter().find(|g| g.key == host).is_none_or(|g| g.up);
+            let colour = if up { racks::TEXT_SECONDARY } else { racks::TEXT_TERTIARY };
+            let mut el = div().absolute().left(px(rect.x - r.x)).top(px(rect.y - r.y)).w(px(rect.w)).h(px(rect.h)).px(px(10.)).rounded_full().flex().items_center().gap(px(8.))
+                .child(div().w(px(racks::desktop::SIDEBAR_TILE)).flex_none().flex().justify_center().children(self.symbol("plus.rectangle.on.rectangle", 14., colour)))
+                .child(div().text_size(rems(13. / 16.)).text_color(rgb(colour)).child("New Session"));
+            if up {
+                el = el.cursor_pointer().hover(|s| s.bg(rgb(racks::TITLEBAR_HOST_PILL)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.sidebar_new_session(&host);
+                        cx.notify();
+                    }));
+            }
+            inner = inner.child(el);
         }
 
         if let Some(bar_rect) = insertion.and_then(|(session, i)| sidebar::bar_rect(placed.lists.iter().find(|l| l.session == session)?, i)) {
@@ -1916,19 +1940,19 @@ impl Client {
         let glyph = match mark {
             Connecting | Restarting => Some(crate::status::arc(crate::racks::TEXT_SECONDARY).into_any_element()),
             Unreachable => self.symbol("wifi.slash", 13., ORANGE),
-            Update => self.symbol("arrow.up.circle", 14., ORANGE),
-            OtherLevel { .. } => self.symbol("arrow.up.circle", 14., crate::racks::TEXT_TERTIARY),
+            Update => self.symbol("arrow.up.circle", 14., crate::racks::ACCENT),
+            MustUpdate | OtherLevel { .. } => self.symbol(BLOCKED_ICON, 14., crate::racks::BLOCKED),
         };
         let el = div().id(gpui::SharedString::from(format!("sidebar-host-mark-{key}"))).tooltip(crate::tooltip::tip(mark.words()))
             .flex_none().size(px(20.)).rounded_full().flex().items_center().justify_center().children(glyph);
-        if !matches!(mark, Update | Unreachable) {
+        if !matches!(mark, Update | MustUpdate | Unreachable) {
             return el.into_any_element();
         }
         let key = key.to_owned();
         el.cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_RAISED)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                if mark == Update { this.press_host_update(&key) } else { this.press_host_retry(&key) }
+                if matches!(mark, Update | MustUpdate) { this.press_host_update(&key) } else { this.press_host_retry(&key) }
                 cx.notify();
             }))
             .into_any_element()

@@ -444,7 +444,8 @@ fn voice_line(state: &State) -> String {
     let line = state.context.lock().unwrap()["wheel_voice"]["value"]
         .as_str()
         .map(|v| v.split_whitespace().take(5).collect::<Vec<_>>().join(" "));
-    format!("voice: {}", line.as_deref().unwrap_or("-"))
+    let heard = state.context.lock().unwrap()["wheel_heard"]["value"].as_str().map(|_| " (heard)").unwrap_or_default();
+    format!("voice: {}{heard}", line.as_deref().unwrap_or("-"))
 }
 
 async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: String) {

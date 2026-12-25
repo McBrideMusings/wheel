@@ -1182,6 +1182,18 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         key: String,
+        /// A secret of the claimer's choosing, which `lease_reclaim` names after a dropped link.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+    },
+    /// `lease_claim` that never takes a lease from another: it succeeds only when `key` is free, or
+    /// still held by a connection that claimed it with `token`, as this client's dropped one did.
+    /// Replies `lease_claimed`, else fails.
+    LeaseReclaim {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        key: String,
+        token: String,
     },
     /// Give up the lease named `key`. Fails when this connection does not hold it.
     LeaseRelease {
@@ -1192,13 +1204,24 @@ pub enum ClientMsg {
     /// Name the agent voice mode talks to (an agent or an agent pane), or none to clear it. wheeld then
     /// runs a voice agent that speaks for it, streamed to this connection as `voice_said`, and each turn
     /// of the agent carries the voice line as hidden context (ADR-0055, ADR-0059). Refused unless this
-    /// connection holds the `voice` lease, and for an agent whose harness has no voice mode; cleared
+    /// connection holds a `voice` lease, and for an agent whose harness has no voice mode; cleared
     /// when the lease leaves this connection or the agent ends. Replies `ok`.
     AgentVoice {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
+    },
+    /// The person stopped what was being read to them about `agent`'s answer before it was all
+    /// read; `heard` is the last full sentence read, empty when none was. The voiced agent's next turn
+    /// carries it as hidden context, once (ADR-0055). Refused unless this connection holds the
+    /// `voice` lease and named `agent`. Replies `ok`.
+    AgentVoiceHeard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        agent: String,
+        #[serde(default)]
+        heard: String,
     },
     /// Stop an agent's current turn. Queued messages are left alone: taking one back is
     /// `agent_unsend`.
@@ -2898,7 +2921,7 @@ pub enum ServerMsg {
         /// `lease` event, or connected after it, reads who holds what.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         leases: std::collections::BTreeMap<String, String>,
-        /// The agent voice mode talks to (`agent_voice`), whose turns carry the voice line.
+        /// The agent the latest voice call talks to (`agent_voice`), whose turns carry the voice line.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         voice: Option<String>,
         /// The voice agent speaking for `voice` while it runs (ADR-0059).
@@ -3181,10 +3204,11 @@ pub enum ServerMsg {
         owner: Option<String>,
     },
     /// What the voice agent says for the voiced agent `agent` (ADR-0059), sent as it streams to the
-    /// connection that holds the `voice` lease: `text` is a chunk to append, spoken for the voiced
+    /// connection that named the agent: `text` is a chunk to append, spoken for the voiced
     /// agent's turn `turn`, and `ms` the milliseconds since the person's message of that turn was
     /// sent. `done` (with no text) ends what it says for one feed: a message, a step of the turn or its reply;
-    /// a feed it says nothing about sends no event at all. Never part of the
+    /// a feed it says nothing about sends no event at all. `reply`: the
+    /// feed is the voiced agent's finished reply, not the acknowledgement of the person's message. Never part of the
     /// voiced agent's transcript.
     VoiceSaid {
         agent: String,
@@ -3194,6 +3218,8 @@ pub enum ServerMsg {
         ms: u64,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         done: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reply: bool,
     },
     /// The voice agent speaking for `agent` ended on its own, sent to the connection that holds
     /// the `voice` lease: nothing more of it is coming.

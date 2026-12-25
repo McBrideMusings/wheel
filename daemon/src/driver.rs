@@ -71,8 +71,8 @@ pub struct Launch {
     /// The permission mode to start in, in the agent's own terms, and Codex's sandbox; a field
     /// left unset leaves the agent's default.
     pub permissions: AgentPermissions,
-    /// Set while each turn should carry the voice line (ADR-0055); Claude and Codex read it.
-    pub voice: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// What each turn carries while voice mode talks to this agent; Claude and Codex read it.
+    pub voice: std::sync::Arc<VoiceContext>,
     /// This process is a voice agent (ADR-0059): `brief` replaces the agent's own instructions,
     /// it has no tools, no settings, hooks or MCP servers of its own, and its conversation is
     /// never saved.
@@ -80,6 +80,48 @@ pub struct Launch {
     /// The directory panes' uploads go under (`crate::uploads`), which the agent may read without
     /// asking: it lies outside `cwd`, and the paths of files the phone sends point into it.
     pub uploads: Option<PathBuf>,
+}
+
+/// The hidden context of the agent voice mode talks to (ADR-0055).
+#[derive(Debug, Default)]
+pub struct VoiceContext {
+    on: std::sync::atomic::AtomicBool,
+    /// What the person heard of a reply they stopped, for the next turn.
+    heard: std::sync::Mutex<Option<String>>,
+}
+
+impl VoiceContext {
+    pub fn set(&self, on: bool) {
+        self.on.store(on, std::sync::atomic::Ordering::SeqCst);
+        if !on {
+            self.heard.lock().unwrap().take();
+        }
+    }
+
+    pub fn set_heard(&self, heard: String) {
+        *self.heard.lock().unwrap() = Some(heard);
+    }
+
+    /// Put back what a turn the agent refused took, unless something newer was heard since.
+    pub fn restore_heard(&self, heard: String) {
+        self.heard.lock().unwrap().get_or_insert(heard);
+    }
+
+    /// The voice line while voice mode is on, and, once, what was heard of a stopped reply.
+    pub fn take_turn(&self) -> Option<(&'static str, Option<String>)> {
+        if !self.on.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        Some((crate::claude::VOICE_LINE, self.heard.lock().unwrap().take()))
+    }
+}
+
+/// What the agent is told of a reply the person stopped: `heard` is the last sentence read to them.
+pub fn heard_note(heard: &str) -> String {
+    match heard {
+        "" => "The person stopped your last answer before any full sentence of it had been read to them. Do not assume they heard it.".to_owned(),
+        heard => format!("The person stopped your last answer part way through hearing it. The last sentence read to them was: \"{heard}\" Do not assume they heard anything after it."),
+    }
 }
 
 /// The model `agent` runs its voice agent on, in the agent's own words; none when it has no voice

@@ -8,12 +8,35 @@ use serde_json::{Value, json};
 use gpui::{rems, ExternalPaths, Focusable as _, img};
 use std::path::PathBuf;
 
-/// The row of chips above the composer's text, while it holds any.
-const CHIPS: f32 = 44.;
+/// A picture's square above the composer's text, the width of another file's chip, the space
+/// between them, and the rows shown before the tray scrolls.
+const THUMB: f32 = 64.;
+const CHIP: f32 = 220.;
+const GAP: f32 = 6.;
+const TRAY_ROWS: usize = 3;
 
-/// The room the chips take above `tray`'s composer: none while it holds nothing.
-pub(super) fn chips_height(tray: Option<&Tray>) -> f32 {
-    if tray.is_some_and(|t| !t.is_empty()) { CHIPS } else { 0. }
+/// Whether `item` shows as its picture; a failed one keeps the chip that says why.
+fn pictured(item: &composer::Attachment) -> bool {
+    item.thumbnail.is_some() && item.failed.is_none()
+}
+
+/// The room the tray takes above `tray`'s composer `width` wide: its rows as they wrap, none
+/// while it holds nothing.
+pub(super) fn chips_height(tray: Option<&Tray>, width: f32) -> f32 {
+    let Some(tray) = tray.filter(|t| !t.is_empty()) else { return 0. };
+    let (mut rows, mut used) = (1, 0.);
+    for item in tray.items() {
+        let w = if pictured(item) { THUMB } else { CHIP };
+        if used > 0. && used + GAP + w > width {
+            rows += 1;
+            used = w;
+        } else {
+            used += if used > 0. { GAP + w } else { w };
+        }
+    }
+    // Past the last row, half of the next shows, so a person sees there is more to scroll to.
+    let peek = if rows > TRAY_ROWS { THUMB / 2. } else { 0. };
+    rows.min(TRAY_ROWS) as f32 * (THUMB + GAP) + peek + 4.
 }
 
 /// The hint line above the composer, while `chat.composer.hint` says anything.
@@ -144,6 +167,10 @@ impl Client {
     /// request): `drafts` takes it now and the input takes it, caret at the end, when its
     /// composer is next drawn (`composer_input`).
     pub fn set_draft(&mut self, agent: &str, text: String) {
+        // A message put back or quoted brings its links back as chips.
+        // Only what is new: a link half typed elsewhere in the draft stays text.
+        let added = crate::link_chips::inserted(self.drafts.get(agent).map_or("", String::as_str), &text);
+        let text = self.link_chips.collapse(&text, added).unwrap_or(text);
         self.drafts.insert(agent.to_owned(), text);
         self.stale_inputs.insert(agent.to_owned());
         self.draft_edited(agent);
@@ -182,15 +209,17 @@ impl Client {
             self.composer_placeholders.insert(agent.to_owned(), placeholder.to_owned());
             input.update(cx, |state, cx| state.set_placeholder(placeholder.to_owned(), window, cx));
         }
+        self.load_draft_links(&draft, cx);
         let view = self.chip_view(agent, cx);
         input.update(cx, |state, _| state.set_chip_view(view));
         if self.stale_inputs.remove(agent) && input.read(cx).value() != draft.as_str() {
             input.update(cx, |state, cx| {
                 // Text goes in by `insert`, which leaves the caret after it.
                 state.set_value("", window, cx);
-                state.insert(draft, window, cx);
+                state.insert(draft.clone(), window, cx);
             });
         }
+        self.retitle(agent, &input, window, cx);
         input
     }
 
@@ -211,10 +240,10 @@ impl Client {
 
     /// The room above `agent`'s composer box: the hint line, the snippet row and the chips, each
     /// only while it shows.
-    pub(super) fn above_composer_height(&self, agent: Option<&str>) -> f32 {
+    pub(super) fn above_composer_height(&self, agent: Option<&str>, width: f32) -> f32 {
         let Some(a) = agent else { return 0. };
         let look = self.composer_look_for(self.space_id.as_deref());
-        chips_height(self.attachments.get(a)) + if look.hint.is_empty() { 0. } else { HINT } + if look.snippets.is_empty() { 0. } else { SNIPPETS }
+        chips_height(self.attachments.get(a), width) + if look.hint.is_empty() { 0. } else { HINT } + if look.snippets.is_empty() { 0. } else { SNIPPETS }
     }
 
     /// The input that holds the keyboard, a composer's, a field's or the focused plugin pane's TextField's, if one does.
@@ -371,7 +400,7 @@ impl Client {
         }
         let tray = self.attachments.get(agent);
         let paths = tray.map(Tray::paths).unwrap_or_default();
-        let text = composer::message(&self.pane_chips.expand(self.drafts.get(agent).map(String::as_str).unwrap_or("")), &paths);
+        let text = composer::message(&self.pane_chips.expand(&self.link_chips.expand(self.drafts.get(agent).map(String::as_str).unwrap_or(""))), &paths);
         if text.is_empty() {
             return;
         }
@@ -970,35 +999,48 @@ pub(super) fn right_button(agent: &str, pane: &str, state: crate::composer::Righ
 
 pub(super) use wheel_views::composer::round_symbol as right_symbol;
 
-/// The chips above the composer's text (`AttachmentChips`): a thumbnail for an image or the
-/// `doc` symbol `doc` draws, the name, its size, Folder or why it failed (red), and × to take it out.
-pub(super) fn attachment_chips(agent: &str, tray: &Tray, doc: impl Fn() -> Option<gpui::AnyElement>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
-    let mut row = div().flex_none().h(px(CHIPS - 4.)).mt_1().flex().gap(px(6.)).overflow_hidden().child(recorded(agent, "chips", controls));
+/// The tray above the composer's text (`AttachmentChips`): each picture as a square with its
+/// name and size on hover, each other file as a chip with its name, size, Folder or why it failed
+/// (red), and × to take it out. The row wraps, and scrolls past `TRAY_ROWS` rows.
+pub(super) fn attachment_chips(agent: &str, tray: &Tray, width: f32, doc: impl Fn() -> Option<gpui::AnyElement>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+    let mut row = div().id(gpui::ElementId::Name(format!("tray-{agent}").into())).flex_none().h(px(chips_height(Some(tray), width) - 4.)).mt_1().flex().flex_wrap().content_start().items_start().gap(px(GAP)).overflow_y_scroll().child(recorded(agent, "chips", controls));
     for item in tray.items() {
         let (a, id) = (agent.to_owned(), item.id);
-        let thumb = div().flex_none().w(px(32.)).h(px(32.)).rounded(px(6.)).overflow_hidden().bg(rgb(crate::racks::SURFACE_RAISED)).flex().items_center().justify_center();
+        let size = if pictured(item) { THUMB } else { 32. };
+        let thumb = div().flex_none().w(px(size)).h(px(size)).rounded(px(if pictured(item) { 10. } else { 6. })).overflow_hidden().bg(rgb(crate::racks::SURFACE_RAISED)).flex().items_center().justify_center();
         let thumb = if let Some(png) = &item.thumbnail {
-            thumb.child(img(std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.clone()))).w(px(32.)).h(px(32.)).object_fit(gpui::ObjectFit::Cover))
+            thumb.child(img(std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.clone()))).size_full().rounded(px(if pictured(item) { 10. } else { 6. })).object_fit(gpui::ObjectFit::Cover))
         } else {
             thumb.children(doc())
         };
+        let remove = div().relative().flex_none().cursor_pointer().text_xs().child("✕")
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                this.remove_attachment(&a, id);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(recorded(agent, &format!("attachment:remove:{}", item.name), controls));
+        if pictured(item) {
+            row = row.child(div().id(gpui::ElementId::Name(format!("attachment-{agent}-{id}").into())).relative().flex_none()
+                .tooltip(crate::tooltip::tip(&format!("{}\n{}", item.name, item.detail)))
+                // Dimmed while the file is on its way to the agent's machine.
+                .child(thumb.when(item.uploading, |d| d.opacity(0.4)))
+                .child(div().absolute().top(px(3.)).right(px(3.)).child(remove.w(px(18.)).h(px(18.)).rounded_full().bg(rgb(crate::racks::SURFACE_CARD)).flex().items_center().justify_center().text_color(rgb(crate::racks::TEXT_PRIMARY))))
+                .child(recorded(agent, &format!("attachment:{}", item.name), controls)));
+            continue;
+        }
         let (detail, tint) = match &item.failed {
             Some(why) => (why.clone(), crate::racks::STOPPED),
             None => (item.detail.clone(), crate::racks::TEXT_SECONDARY),
         };
-        row = row.child(div().relative().flex_none().flex().items_center().gap(px(6.)).pl(px(4.)).pr(px(6.)).py(px(4.)).rounded(px(8.))
+        row = row.child(div().id(gpui::ElementId::Name(format!("attachment-{agent}-{id}").into())).relative().flex_none().w(px(CHIP)).h(px(THUMB)).flex().items_center().gap(px(6.)).px(px(6.)).rounded(px(10.))
+            .tooltip(crate::tooltip::tip(&format!("{}\n{detail}", item.name)))
             .bg(rgb(if item.failed.is_some() { crate::racks::DANGER_BG } else { crate::racks::SURFACE_RAISED }))
             .child(thumb)
-            .child(div().flex().flex_col().max_w(px(160.)).overflow_hidden().whitespace_nowrap().text_xs()
+            .child(div().flex_1().min_w_0().flex().flex_col().overflow_hidden().whitespace_nowrap().text_xs()
                 .child(div().text_color(rgb(crate::racks::TEXT_PRIMARY)).text_ellipsis().child(item.name.clone()))
                 .child(div().text_color(rgb(tint)).text_ellipsis().child(detail)))
-            .child(div().relative().flex_none().cursor_pointer().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("✕")
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                    this.remove_attachment(&a, id);
-                    cx.stop_propagation();
-                    cx.notify();
-                }))
-                .child(recorded(agent, &format!("attachment:remove:{}", item.name), controls)))
+            .child(remove.text_color(rgb(crate::racks::TEXT_SECONDARY)))
             .child(recorded(agent, &format!("attachment:{}", item.name), controls)));
     }
     row

@@ -1815,11 +1815,11 @@ enum AgentCommand {
         #[arg(long)]
         follow: bool,
     },
-    /// Talk to an agent in voice mode until this command is stopped: take the `voice` lease and
-    /// name the agent, so wheeld runs a voice agent that speaks for it (ADR-0059). Prints the
+    /// Talk to an agent in voice mode until this command is stopped: take a voice lease of this
+    /// command's own and name the agent, so wheeld runs a voice agent that speaks for it (ADR-0059). Prints the
     /// agent's name once it is set, then each sentence the voice agent says, after the
     /// milliseconds since the person's message of that turn was sent, and ends with an error when
-    /// another connection takes the lease. Claude and Codex agents.
+    /// another connection takes that lease. Claude and Codex agents.
     Voice {
         /// An agent pane's id or its agent name.
         agent: String,
@@ -4189,11 +4189,18 @@ async fn agent_events(conn: &mut Conn, follow: bool) -> Result<(), Fail> {
     }
 }
 
-/// Hold the `voice` lease with `agent` named until the process is stopped or the lease is taken.
+/// Hold a voice lease of this command's own with `agent` named until the process is stopped.
 async fn agent_voice(conn: &mut Conn, agent: String) -> Result<(), Fail> {
     let req = conn.req();
+    let started = std::time::UNIX_EPOCH.elapsed().map(|t| t.as_nanos()).unwrap_or_default();
+    // A wheeld without `voice_per_client` takes only `voice`.
+    let mine = if conn.offer.as_ref().is_some_and(|offer| offer.has("voice_per_client")) {
+        format!("voice.cli-{}-{started}", std::process::id())
+    } else {
+        "voice".to_owned()
+    };
     let ServerMsg::LeaseClaimed { owner, .. } = conn
-        .call(ClientMsg::LeaseClaim { req: Some(req), key: "voice".into() }, req)
+        .call(ClientMsg::LeaseClaim { req: Some(req), key: mine.clone(), token: None }, req)
         .await?
     else {
         return Err(Fail::Other("unexpected reply to lease_claim".into()));
@@ -4203,7 +4210,7 @@ async fn agent_voice(conn: &mut Conn, agent: String) -> Result<(), Fail> {
     let mut sentences = Sentences::default();
     loop {
         match conn.recv(Duration::from_secs(3600)).await? {
-            Some(ServerMsg::Lease { key, owner: now }) if key == "voice" && now.as_deref() != Some(owner.as_str()) => {
+            Some(ServerMsg::Lease { key, owner: now }) if key == mine && now.as_deref() != Some(owner.as_str()) => {
                 return Err(Fail::Other(format!("another connection took the voice lease ({})", now.unwrap_or_default())));
             }
             Some(ServerMsg::VoiceSaid { turn, text, ms, done, .. }) => {

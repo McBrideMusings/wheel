@@ -771,8 +771,10 @@ pub enum HostMark {
     Connecting,
     Restarting,
     Unreachable,
-    /// A newer version waits on the machine: the mark is a button that runs it.
+    /// A newer version waits on a machine that still opens: the mark is a button that runs it.
     Update,
+    /// This Mac's wheeld is too old to open: the mark is a button that restarts it into the app's.
+    MustUpdate,
     /// Its wheeld is at another compatibility level than this app, older or newer.
     OtherLevel { older: bool },
 }
@@ -784,7 +786,7 @@ impl HostMark {
         match (restarting, up, behind) {
             (true, ..) => Some(Self::Restarting),
             (_, true, _) => update.then_some(Self::Update),
-            (_, _, Some((server, client))) if local && server < client => Some(Self::Update),
+            (_, _, Some((server, client))) if local && server < client => Some(Self::MustUpdate),
             (_, _, Some((server, client))) => Some(Self::OtherLevel { older: server < client }),
             _ if failed => Some(Self::Unreachable),
             _ => Some(Self::Connecting),
@@ -796,7 +798,7 @@ impl HostMark {
             Self::Connecting => "Connecting…",
             Self::Restarting => "Restarting…",
             Self::Unreachable => "Not connected",
-            Self::Update => "Restart to Update",
+            Self::Update | Self::MustUpdate => "Restart to Update",
             Self::OtherLevel { older: true } => "Needs a deploy",
             Self::OtherLevel { older: false } => "This app needs an update",
         }
@@ -1245,7 +1247,7 @@ mod tests {
         assert_eq!(mark(false, true, true, None, false), Some(HostMark::Restarting));
         assert_eq!(mark(false, false, false, Some((13, 14)), false), Some(HostMark::OtherLevel { older: true }));
         assert_eq!(mark(false, false, false, Some((15, 14)), true), Some(HostMark::OtherLevel { older: false }));
-        assert_eq!(HostMark::of(true, false, false, false, Some((13, 14)), false), Some(HostMark::Update));
+        assert_eq!(HostMark::of(true, false, false, false, Some((13, 14)), false), Some(HostMark::MustUpdate));
         assert_eq!(HostMark::of(true, false, false, false, Some((15, 14)), false), Some(HostMark::OtherLevel { older: false }));
     }
 }
