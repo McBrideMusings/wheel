@@ -1176,6 +1176,7 @@ impl Client {
             Event::Down(reason) => {
                 self.plugin_link_down(&reason);
                 self.embeds_link_down();
+                self.voice_link_down();
                 self.link = Link::Down(reason);
                 // A host that could not be reached takes the menu item waiting on it with it.
                 self.win.after_switch = None;

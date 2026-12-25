@@ -284,6 +284,34 @@ impl Voice {
     /// wheeld answered the request for the voice agent.
     pub fn set_line(&mut self, line: Line) {
         self.line = line;
+        self.stop_waiting_if_silent();
+    }
+
+    /// The link to wheeld dropped, taking the lease and the voice agent with it. Whether an
+    /// unanswered turn arrived is unknown, so nothing is claimed about it.
+    pub fn lost(&mut self) {
+        self.line = Line::Failed;
+        if self.delivery == Delivery::Sending {
+            self.delivery = Delivery::None;
+            if self.phase == Phase::Thinking {
+                self.phase = Phase::Listening;
+            }
+        }
+    }
+
+    /// With no voice agent nothing will be spoken, so a delivered turn has nothing to wait for.
+    fn stop_waiting_if_silent(&mut self) {
+        if self.line == Line::Failed && self.delivery == Delivery::Sent && self.phase == Phase::Thinking {
+            self.phase = Phase::Listening;
+        }
+    }
+
+    /// Something newer than a delivered or refused turn is on the bar. A turn wheeld has not
+    /// answered yet is kept, so its refusal is still told.
+    fn answered(&mut self) {
+        if self.delivery != Delivery::Sending {
+            self.delivery = Delivery::None;
+        }
     }
 
     /// wheeld answered the turn sent last: it took it, or it did not.
@@ -295,6 +323,7 @@ impl Voice {
         if !ok && self.phase == Phase::Thinking {
             self.phase = Phase::Listening;
         }
+        self.stop_waiting_if_silent();
     }
 
     /// `voice_said`: a chunk of what the voice agent says for the voiced agent's turn `turn`. Each
@@ -332,7 +361,7 @@ impl Voice {
                 continue;
             }
             self.stream.speaking = true;
-            self.delivery = Delivery::None;
+            self.answered();
             self.caption = Some(text.clone());
             self.phase = Phase::Speaking;
             self.speech += 1;
@@ -360,7 +389,7 @@ impl Voice {
             return vec![];
         }
         self.stream.speaking = false;
-        self.delivery = Delivery::None;
+        self.answered();
         self.caption = Some(text.clone());
         self.phase = Phase::Speaking;
         self.speech += 1;
@@ -418,7 +447,7 @@ impl Voice {
         let effects = self.interrupt();
         if matches!(self.phase, Phase::Listening | Phase::Thinking) {
             self.heard.clear();
-            self.delivery = Delivery::None;
+            self.answered();
             self.phase = Phase::Hearing;
         }
         effects
@@ -607,6 +636,7 @@ pub fn look(v: &Voice) -> Look {
     }
     match v.phase {
         Phase::Listening if v.delivery == Delivery::Failed => Look { color: crate::racks::STOPPED, word: "Not sent" },
+        Phase::Listening if v.delivery == Delivery::Sent && v.line == Line::Failed => Look { color: crate::racks::ACCENT, word: "Sent · no spoken replies" },
         Phase::Listening | Phase::Hearing => Look {
             color: crate::racks::ACCENT,
             word: match v.line {
@@ -962,6 +992,40 @@ mod tests {
         assert_eq!(look(&v).word, "Not sent");
         v.heard_start(1);
         assert_eq!(look(&v).word, "Listening");
+    }
+
+    #[test]
+    fn a_refusal_that_arrives_while_a_reply_plays_is_still_told() {
+        let mut v = listening();
+        v.heard_start(1);
+        v.speak("The earlier answer.");
+        v.turn_ended(1);
+        v.transcribed(1, Ok("and lint".into()));
+        assert_eq!(v.sent().len(), 1, "the waiting reply plays");
+        v.accepted(false);
+        v.spoke(1);
+        assert_eq!(look(&v).word, "Not sent");
+    }
+
+    #[test]
+    fn with_no_voice_agent_or_no_link_the_bar_does_not_wait_for_speech() {
+        let mut v = listening();
+        v.set_line(Line::Failed);
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("run the tests".into()));
+        v.sent();
+        v.accepted(true);
+        assert_eq!((v.phase, look(&v).word), (Phase::Listening, "Sent · no spoken replies"));
+
+        let mut v = listening();
+        v.set_line(Line::Ready);
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("run the tests".into()));
+        v.sent();
+        v.lost();
+        assert_eq!((v.phase, look(&v).word), (Phase::Listening, "Listening · no spoken replies"));
     }
 
     #[test]

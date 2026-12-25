@@ -217,6 +217,14 @@ impl Client {
         }
     }
 
+    /// The link to wheeld dropped: neither request will be answered.
+    pub(super) fn voice_link_down(&mut self) {
+        let Some(s) = self.voice.as_mut() else { return };
+        s.line_req = None;
+        s.send_req = None;
+        speech::send(Cmd::VoiceLost);
+    }
+
     /// wheeld refused the claim: voice mode closes and says why under the composer.
     pub(super) fn on_lease_refused(&mut self, req: u64, message: &str) {
         let Some(agent) = self.voice.as_ref().filter(|s| s.claim_req == Some(req)).map(|s| s.agent.clone()) else { return };
