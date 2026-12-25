@@ -741,6 +741,18 @@ fn the_pane_name_field_edits_like_a_text_box(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_picker_search_leaves_a_bound_chord_to_its_command(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.open(|c| {
+        c.keymap = crate::keymap::Keymap::new(&[("usage", None)], "opt+cmd+arrow_left=usage");
+        c.spaces[0].root = Tree::Pane(leaf("p1", "empty", None));
+        c.pane_pickers.insert("p1".into(), Default::default());
+    });
+    rig.keys("cmd-alt-left");
+    assert!(rig.window.update(&mut rig.cx, |c, _, _| c.usage_open).unwrap(), "the search swallowed the chord");
+}
+
+#[gpui::test]
 fn a_bound_command_u_leaves_the_draft_alone(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.window.update(&mut rig.cx, |c, _, _| c.keymap = crate::keymap::Keymap::new(&[("usage", None)], "cmd+u=usage")).unwrap();

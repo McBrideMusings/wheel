@@ -2401,9 +2401,11 @@ impl Client {
         // palette's empty search leaves its stage instead.
         let palette_back = k.key == "backspace" && self.command_palette.as_ref().is_some_and(|p| p.query.is_empty());
         // An empty pane's search is open whenever the pane is focused, so ⌘C still goes first to
-        // what is selected elsewhere in the window.
-        let search_copy = k.modifiers.platform && k.key == "c" && matches!(self.open_fields().first(), Some((fields::FieldId::PickerSearch(_), ..)));
-        if self.typing_in_field() && fields::edits_text(k) && !palette_back && !search_copy {
+        // what is selected elsewhere in the window, and a chord bound to a command (⌥⌘←) runs it.
+        let search_passes = k.modifiers.platform
+            && matches!(self.open_fields().first(), Some((fields::FieldId::PickerSearch(_), ..)))
+            && (k.key == "c" || crate::keymap::KeyChord::from_keystroke(k).is_some_and(|chord| self.keymap.action(&chord).is_some()));
+        if self.typing_in_field() && fields::edits_text(k) && !palette_back && !search_passes {
             return false;
         }
         if self.command_palette.is_none() && let Some(handled) = self.settings_pane_key(k) {
