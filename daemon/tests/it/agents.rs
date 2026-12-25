@@ -6694,6 +6694,14 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     // The Mac names it, then closes: the voice agent goes with its connection.
     op_result(&mut mac, 216, voice(216, Some(&agent))).await.unwrap();
     let pid = voice_pid(&mut chat, 217).await;
+    // A voice agent that dies on its own is reported to the connection it spoke to.
+    assert!(std::process::Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap().success());
+    loop {
+        if let ServerMsg::VoiceGone { agent: gone } = recv(&mut mac).await {
+            assert_eq!(gone, agent);
+            break;
+        }
+    }
     drop(mac);
     let mut cleared = (Some(String::new()), None);
     for req in 218..260 {
