@@ -35,15 +35,10 @@ extension XCUIApplication {
         return all.allElementsBoundByIndex.first { $0.isHittable } ?? all.firstMatch
     }
 
-    /// The shown page's name, which opens its pane's menu: the pager keeps its neighbours' headers in the tree, so the one on screen is the hittable one.
+    /// The shown page's ⋯: the pane's and its space's actions. The pager keeps its neighbours' headers in the tree,
+    /// so the one on screen is the hittable one.
     var paneMenu: XCUIElement {
-        let all = buttons.matching(NSPredicate(format: "identifier == 'page title'"))
-        return all.allElementsBoundByIndex.first { $0.isHittable } ?? all.firstMatch
-    }
-
-    /// The shown page's ⋯, which acts on the space.
-    var spaceMenu: XCUIElement {
-        let all = buttons.matching(NSPredicate(format: "label == 'Space menu'"))
+        let all = buttons.matching(NSPredicate(format: "label == 'Pane menu'"))
         return all.allElementsBoundByIndex.first { $0.isHittable } ?? all.firstMatch
     }
 

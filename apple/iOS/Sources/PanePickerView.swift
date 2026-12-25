@@ -63,7 +63,7 @@ struct PanePickerView: View {
             picker.query = ""
             model.openBrowser(pane, $0)
         }
-        .sheet(isPresented: $choosingFolder) { NewSpaceSheet(model: model) { model.setDir(ofPane: pane, to: $0) } }
+        .sheet(isPresented: $choosingFolder) { FolderSheet(model: model, current: model.dir(ofPane: pane)) { model.setDir(ofPane: pane, to: $0) } }
     }
 
     /// The folder the pane opens in; a tap chooses another.

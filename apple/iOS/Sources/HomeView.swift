@@ -29,7 +29,6 @@ struct HomeView: View {
     @State private var newSessionOn: PhoneModel?
     @State private var newSessionName = ""
     @State private var renaming: SpaceRename?
-    @State private var closing: SpaceClose?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -114,7 +113,7 @@ struct HomeView: View {
                 }
             }
         }
-        .modifier(SpaceDialogs(renaming: $renaming, closing: $closing))
+        .modifier(SpaceDialogs(renaming: $renaming))
         // Home runs space and session ops on any server; a refusal lands on that server's model.
         .alert("Could not change the space", isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused?.spaceError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -361,8 +360,7 @@ struct HomeView: View {
     }
 
     private func spaceActions(_ space: SpaceInfo, of server: PhoneModel) -> some View {
-        SpaceItems(model: server, space: space, rename: { renaming = SpaceRename(server: server, space: space.id, name: space.name) },
-                   confirmClose: { closing = SpaceClose(server: server, space: space.id, question: $0) })
+        SpaceItems(model: server, space: space, rename: { renaming = SpaceRename(server: server, space: space.id, name: space.name) })
     }
 
     // MARK: Bottom bar

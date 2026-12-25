@@ -83,15 +83,4 @@ struct SessionsTests {
         let first = SessionView.restored(session: "gone", space: "gone", in: two)
         #expect(first.view.space == "s1" && first.took == "first session")
     }
-
-    private func space(_ id: String, name: String = "wheel", statuses: [String: PaneStatus], status: PaneStatus? = nil) -> SpaceInfo {
-        SpaceInfo(id: id, name: name, root: .split(id: "x1", axis: .horizontal, ratio: 0.5, a: .pane(id: "p1", kind: .empty), b: .pane(id: "p2", kind: .empty)),
-                  focus: "p1", status: status, paneStatuses: statuses)
-    }
-
-    @Test func closingAsksOnlyWhileAnAgentWorks() {
-        #expect(SessionCaption.closeQuestion(space("s1", statuses: ["p1": .working(), "p2": .working()])) == "Close wheel? 2 agents are working. Closing ends them and every terminal in it.")
-        #expect(SessionCaption.closeQuestion(space("s1", statuses: ["p1": .working(), "p2": .idle])) == "Close wheel? 1 agent is working. Closing ends it and every terminal in it.")
-        #expect(SessionCaption.closeQuestion(space("s1", statuses: ["p1": .needsYou(waiting: 1)])) == nil)
-    }
 }

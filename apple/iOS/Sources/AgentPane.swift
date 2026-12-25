@@ -14,10 +14,6 @@ struct AgentPane: View {
     /// Nil where the chat is embedded in another pane, which has no carousel to go back to.
     var back: (() -> Void)?
     var stack: PaneStackButton?
-    /// Opens Settings from the header's ⋯, which then holds the pane's actions; nil where the chat is embedded.
-    var settings: (() -> Void)?
-    /// Opens the session overview; nil where the chat is embedded in another pane.
-    var overview: (() -> Void)?
     @State private var keyboardUp = false
     @State private var tasksOpen = false
     /// The request whose sheet is open.
@@ -35,7 +31,7 @@ struct AgentPane: View {
         let tray = model.trays[pane]
         VStack(spacing: 0) {
             AgentHeader(model: model, pane: pane, agent: agent, harness: harness, chat: chat,
-                        back: back, stack: stack, voice: openVoice, settings: settings, overview: overview)
+                        back: back, stack: stack)
             TranscriptView(
                 chat: chat,
                 empty: "Give this agent a task.",
@@ -58,6 +54,10 @@ struct AgentPane: View {
                         .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in hideKeyboard("drag") })
                         .accessibilityHidden(true)
                 }
+            }
+            // Over the keyboard layer, so the first tap switches; a page's chat only, never a plugin's embed.
+            .overlay(alignment: .topTrailing) {
+                if stack != nil { ViewSwitchButton(model: model, pane: pane) }
             }
             .overlay { TaskFullView(chat: chat) { model.readTaskOutput(chat, task: $0) } }
             StatusLine(waiting: !asking.isEmpty)
@@ -116,8 +116,7 @@ struct AgentPane: View {
                 meter: AnyView(ContextButton(model: model, pane: pane, chat: chat))
             )
             .padding(.horizontal, Racks.Space.bottomSide)
-            .padding(.top, Racks.Space.gap)
-            AgentFooterRow(model: model, pane: pane, harness: harness, chat: chat)
+            .padding(.vertical, Racks.Space.gap)
         }
         .background(Racks.Tone.bgPane.color)
         // The Racks style is dark only (HANDOFF.md §1); the chat's system colours follow it.

@@ -483,6 +483,15 @@ struct ProtocolTests {
         #expect(try ClientMsg.paneInfo(req: 3, pane: "p2").json() == #"{"op":"pane_info","pane":"p2","req":3}"#)
     }
 
+    @Test func asksWhatIsRunningAndReadsTheAnswer() throws {
+        #expect(try ClientMsg.paneChangeDir(req: 6, pane: "p1", dir: "/w", force: true).json() == #"{"dir":"\/w","force":true,"op":"pane_change_dir","pane":"p1","req":6}"#)
+        #expect(try ClientMsg.paneRunning(req: 5, panes: ["p1"]).json() == #"{"op":"pane_running","panes":["p1"],"req":5}"#)
+        let reply = #"{"ev":"panes_running","req":5,"running":[{"pane":"p1","name":"claude","agent":true,"working":true},{"pane":"p2","name":"vim"}]}"#
+        guard case let .panesRunning(req, running) = try ServerMsg.decode(reply) else { Issue.record("wrong case"); return }
+        #expect(req == 5)
+        #expect(running.map(\.line) == ["Claude Code is still working", "vim is still running"])
+    }
+
     @Test func decodesAProcessListAndEncodesItsRequests() throws {
         let list = #"{"ev":"procs","req":4,"space":"s1","procs":[{"pid":812,"ppid":800,"pane":"p2","agent":"claude","name":"sleep","command":"sleep 30","cpu":1.5,"mem_kb":2048,"age_secs":9,"cwd":"/tmp"}]}"#
         guard case let .procs(req, space, procs) = try ServerMsg.decode(list) else { Issue.record("wrong case"); return }

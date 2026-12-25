@@ -80,6 +80,10 @@ public enum ClientMsg: Sendable, Equatable {
     case paneOpenFile(req: UInt64?, pane: String, path: String)
     /// The Files panes holding unsaved edits on this connection, which wheeld never reuses or closes.
     case panesDirty(req: UInt64?, panes: [String])
+    /// Which of `panes` would stop a running process if closed; the daemon answers `panesRunning`.
+    case paneRunning(req: UInt64?, panes: [String])
+    /// Move `pane` to the folder `dir`; `force` ends what it runs, after the person's yes.
+    case paneChangeDir(req: UInt64?, pane: String, dir: String, force: Bool = false)
     /// Run `command` in a new terminal pane split right of `pane`; the daemon answers `created` with the new pane's id.
     case paneRun(req: UInt64?, pane: String, command: String, focus: Bool)
     /// The folders a person starts browsing for a space from (`spaces.roots`); the daemon answers `dirRoots`.
@@ -342,6 +346,11 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "pane_open", "pane": pane, "dir": Dir.right.rawValue, "files": ["file": path], "reuse": true]; put(req)
         case let .panesDirty(req, panes):
             o = ["op": "panes_dirty", "panes": panes]; put(req)
+        case let .paneChangeDir(req, pane, dir, force):
+            o = ["op": "pane_change_dir", "pane": pane, "dir": dir]; put(req)
+            if force { o["force"] = true }
+        case let .paneRunning(req, panes):
+            o = ["op": "pane_running", "panes": panes]; put(req)
         case let .paneRun(req, pane, command, focus):
             o = ["op": "pane_run", "pane": pane, "command": command]; put(req)
             if focus { o["focus"] = true }
@@ -1475,6 +1484,7 @@ public enum ServerMsg: Sendable {
     case paneInfo(req: UInt64, pane: String, kind: String, fields: [InfoField], login: PaneLogin?)
     /// The processes `spaceProcs` found, in pane order.
     case procs(req: UInt64, space: String, procs: [ProcInfo])
+    case panesRunning(req: UInt64, running: [RunningPane])
     /// The conversations an agent's program holds for its directory, newest first.
     case conversations(req: UInt64, agent: String, conversations: [ConversationInfo], more: Bool)
     /// The conversation an agent is in after a new or a resume: the agent's id for it.
@@ -1618,7 +1628,7 @@ public enum ServerMsg: Sendable {
 
 extension ServerMsg: Decodable {
     private enum K: String, CodingKey {
-        case ev, buttons, file, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins, bookmarks, views, presets
+        case ev, buttons, file, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins, bookmarks, views, presets, running
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -1691,6 +1701,8 @@ extension ServerMsg: Decodable {
         case "procs":
             self = .procs(req: try c.decode(UInt64.self, forKey: .req), space: try c.decode(String.self, forKey: .space),
                           procs: try c.decode([ProcInfo].self, forKey: .procs))
+        case "panes_running":
+            self = .panesRunning(req: try c.decode(UInt64.self, forKey: .req), running: try c.decode([RunningPane].self, forKey: .running))
         case "pane_info":
             self = .paneInfo(req: try c.decode(UInt64.self, forKey: .req), pane: try c.decode(String.self, forKey: .pane),
                              kind: try c.decode(String.self, forKey: .kind), fields: try c.decode([InfoField].self, forKey: .fields),
@@ -1850,6 +1862,28 @@ public enum PaneMoveTarget: Sendable, Equatable {
 }
 
 /// One process a pane started, as a process list row shows it.
+/// A pane that closing would stop something in.
+public struct RunningPane: Codable, Equatable, Sendable {
+    public let pane: String
+    /// The agent's harness when `agent`, else the program's file name.
+    public let name: String
+    public let agent: Bool?
+    public let working: Bool?
+
+    public init(pane: String, name: String, agent: Bool? = nil, working: Bool? = nil) {
+        self.pane = pane
+        self.name = name
+        self.agent = agent
+        self.working = working
+    }
+
+    /// "Claude Code is still working", as the Mac's close question words it.
+    public var line: String {
+        let shown = agent == true ? (name == "claude" ? "Claude Code" : name.prefix(1).uppercased() + name.dropFirst()) : name
+        return "\(shown) is still \(working == true ? "working" : "running")"
+    }
+}
+
 public struct ProcInfo: Codable, Equatable, Sendable, Identifiable {
     public let pid: UInt32
     public let ppid: UInt32

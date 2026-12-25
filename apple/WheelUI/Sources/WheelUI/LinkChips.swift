@@ -116,10 +116,16 @@ struct LinkTextView: UIViewRepresentable {
         } else if state != context.coordinator.drawn {
             context.coordinator.refresh(state)
         }
-        if focused, !view.isFirstResponder {
-            Task { @MainActor in view.becomeFirstResponder() }
-        } else if !focused, view.isFirstResponder {
-            Task { @MainActor in view.resignFirstResponder() }
+        if focused != view.isFirstResponder {
+            // An update can run midway through a dismissal, so read the focus again when the step runs.
+            let coordinator = context.coordinator
+            Task { @MainActor in
+                if coordinator.parent.focused {
+                    view.becomeFirstResponder()
+                } else {
+                    view.resignFirstResponder()
+                }
+            }
         }
     }
 

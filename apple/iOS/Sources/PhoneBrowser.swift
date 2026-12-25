@@ -381,8 +381,6 @@ struct BrowserPage<Header: View>: View {
     @State private var headerHeight: CGFloat = 0
 
     private var browser: PhoneBrowser? { model.browsers[pane] }
-    /// Whether there is a header to tuck: the pin sheet draws the page under its own.
-    private var headed: Bool { Header.self != EmptyView.self }
 
     var body: some View {
         if let browser {
@@ -397,15 +395,14 @@ struct BrowserPage<Header: View>: View {
     }
 
     private func page(_ browser: PhoneBrowser) -> some View {
-        // WebKit raises when the least inset exceeds the most: with no header both are nothing, and until the header is
-        // measured it counts as the label.
-        let labelFoot = headed ? top + Racks.Browser.label + Racks.Browser.gap : 0
+        // WebKit raises when the least inset exceeds the most, so until the header is measured it counts as the label.
+        let labelFoot = top + Racks.Browser.label + Racks.Browser.gap
         let tucked = UIEdgeInsets(top: labelFoot, left: 0, bottom: 0, right: 0)
-        let shown = UIEdgeInsets(top: headed ? max(top + headerHeight, labelFoot) : 0, left: 0, bottom: 0, right: 0)
-        let collapsed = headed && browser.collapsed
+        let shown = UIEdgeInsets(top: max(top + headerHeight, labelFoot), left: 0, bottom: 0, right: 0)
+        let collapsed = browser.collapsed
         // While a page field has the keyboard the header steps aside and only the status bar covers the page: WebKit takes
         // anything more off the visual viewport twice, leaving a band above the keyboard.
-        let away = headed && pageTyping
+        let away = pageTyping
         let status = UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
         let covered = away ? status : collapsed ? tucked : shown
         return ZStack(alignment: .top) {
@@ -457,13 +454,14 @@ struct BrowserPage<Header: View>: View {
     }
 }
 
-/// What a tap on a browser pane's name opens: the address, back, forward, reload and Home, the page in the phone's
+/// What a browser pane's ⋯ opens: the address, back, forward, reload and Home, the page in the phone's
 /// own browser, and the bookmarks of the pane's `wheel.toml` files.
 struct BrowserPanel: View {
     let model: PhoneModel
     let pane: String
     /// The pane's own items under the browser's, where the panel is the pane's menu.
     var items: (pane: String, kind: PaneKind, ask: PaneAsk)?
+    var rename: (SpaceInfo) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var pending: (() -> Void)?
     @State private var height: CGFloat = 0
@@ -546,6 +544,13 @@ struct BrowserPanel: View {
                 PaneItems(model: model, pane: items.pane, kind: items.kind, ask: items.ask)
                     .buttonStyle(PanelRow())
                     .labelStyle(PanelLabel())
+                if let space = model.activeSpace {
+                    Divider()
+                    SpaceItems(model: model, space: space, rename: { rename(space) }, run: { items.ask.run($0) })
+                        .buttonStyle(PanelRow())
+                        .labelStyle(PanelLabel())
+                        .disabled(!model.isConnected)
+                }
             }
         }
         .padding(.vertical, Racks.Browser.gap)
@@ -613,25 +618,28 @@ struct BrowserPanel: View {
     }
 }
 
-/// A browser pane's name in its header: a tap opens the panel.
-struct BrowserName: View {
+/// A browser pane's ⋯: a tap opens the panel.
+struct BrowserMenu: View {
     let model: PhoneModel
     let pane: String
     let kind: PaneKind
     /// The pane whose browser is drawn: a mirror's source.
     let source: String
-    let name: PageName
     @State private var panelShown = false
     @State private var ask = PaneAsk()
+    @State private var renaming: SpaceRename?
 
     var body: some View {
-        Button { panelShown = true } label: { name }
+        Button { panelShown = true } label: { HeaderPillIcon(symbol: "ellipsis") }
             .buttonStyle(.plain)
+            .accessibilityLabel("Pane menu")
             .popover(isPresented: $panelShown) {
-                BrowserPanel(model: model, pane: source, items: (pane, kind, ask))
+                BrowserPanel(model: model, pane: source, items: (pane, kind, ask),
+                             rename: { space in renaming = SpaceRename(server: model, space: space.id, name: space.name) })
                     .presentationCompactAdaptation(.popover).presentationBackground(Racks.Tone.bgPane.color)
             }
             .modifier(PaneDialogs(model: model, pane: pane, kind: kind, ask: ask))
+            .modifier(SpaceDialogs(renaming: $renaming))
     }
 }
 
@@ -650,7 +658,8 @@ private struct PanelRow: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        // A row with a second line in a system menu (Folder's name) keeps it on the same row here.
+        HStack(spacing: Racks.Browser.side) { configuration.label }
             .font(.system(size: Racks.Browser.address))
             .foregroundStyle(configuration.role == .destructive ? Color.red : Racks.Tone.textPrimary.color)
             .frame(maxWidth: .infinity, minHeight: Racks.Space.hitTarget, alignment: .leading)
