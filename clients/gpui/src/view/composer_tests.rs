@@ -734,3 +734,17 @@ fn the_picker_search_edits_like_a_text_box(cx: &mut TestAppContext) {
         c.pane_pickers.insert("p1".into(), Default::default());
     });
 }
+
+#[gpui::test]
+fn the_pane_name_field_edits_like_a_text_box(cx: &mut TestAppContext) {
+    edits_like_a_text_box(cx, |c| c.begin_pane_rename("p1"));
+}
+
+#[gpui::test]
+fn a_bound_command_u_leaves_the_draft_alone(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.window.update(&mut rig.cx, |c, _, _| c.keymap = crate::keymap::Keymap::new(&[("usage", None)], "cmd+u=usage")).unwrap();
+    rig.typed("keep");
+    rig.keys("cmd-u");
+    assert_eq!(rig.draft(), "keep");
+}

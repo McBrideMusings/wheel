@@ -2394,7 +2394,10 @@ impl Client {
         // An open field's input takes the keys that edit its text; Backspace in the command
         // palette's empty search leaves its stage instead.
         let palette_back = k.key == "backspace" && self.command_palette.as_ref().is_some_and(|p| p.query.is_empty());
-        if self.typing_in_field() && fields::edits_text(k) && !palette_back {
+        // An empty pane's search is open whenever the pane is focused, so ⌘C still goes first to
+        // what is selected elsewhere in the window.
+        let search_copy = k.modifiers.platform && k.key == "c" && matches!(self.open_fields().first(), Some((fields::FieldId::PickerSearch(_), ..)));
+        if self.typing_in_field() && fields::edits_text(k) && !palette_back && !search_copy {
             return false;
         }
         if self.command_palette.is_none() && let Some(handled) = self.settings_pane_key(k) {
@@ -3423,8 +3426,9 @@ impl Client {
                     let title = {
                     let named = p.leaf.name.as_ref().or(p.leaf.title.as_ref());
                     if let Some(rn) = self.rename.as_ref().filter(|rn| rn.pane.as_deref() == Some(p.leaf.id.as_str())) {
-                        let field = div().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
-                            .child(format!("{}▏", rn.draft));
+                        // The input has no width of its own.
+                        let field = div().w(px(220.)).max_w_full().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
+                            .child(self.field_element(&fields::FieldId::SpaceName, &rn.draft));
                         let field = if rn.error.is_some() { field.border_color(rgb(crate::racks::STOPPED)) } else { field };
                         title.child(field).child(recorded(&p.leaf.id, "pane-title", &self.controls)).into_any_element()
                     } else {

@@ -128,6 +128,13 @@ fn delete_line(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     if k.key != "u" || k.modifiers != command || !window.context_stack().iter().any(|c| c.contains("Input")) {
         return;
     }
+    // A ⌘U the person bound to a command runs that command alone.
+    let bound = view::ClientWindow::client_of(window, cx)
+        .zip(keymap::KeyChord::from_keystroke(k))
+        .is_some_and(|(client, chord)| client.read(cx).keymap.action(&chord).is_some());
+    if bound {
+        return;
+    }
     window.dispatch_action(Box::new(gpui_component::input::MoveEnd), cx);
     window.dispatch_action(Box::new(gpui_component::input::DeleteToBeginningOfLine), cx);
     cx.stop_propagation();

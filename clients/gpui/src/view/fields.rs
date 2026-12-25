@@ -96,7 +96,7 @@ impl Client {
             open.push((FieldId::FilesPath(pane.clone()), draft.clone(), "Folder on this machine".into()));
         }
         // Last, and only while nothing over the panes reads keys: every field above takes them first.
-        if !self.paused() && !self.typing_elsewhere() && self.menu.is_none() && self.pane_menu.is_none()
+        if !self.paused() && !self.grid_off() && !self.typing_elsewhere() && self.menu.is_none() && self.pane_menu.is_none()
             && let Some(pane) = self.focus.current.as_ref()
             && let Some(picker) = self.pane_pickers.get(pane).filter(|p| p.field_focused)
         {
@@ -186,10 +186,20 @@ impl Client {
     }
 
     fn sync_field_group(&mut self, open: Vec<(FieldId, String, String)>, settings: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mut closed = false;
         self.fields.retain(|id, _| {
             let settings_field = id.is_settings();
-            settings_field != settings || open.iter().any(|(o, _, _)| o == id)
+            let keep = settings_field != settings || open.iter().any(|(o, _, _)| o == id);
+            closed |= !keep;
+            keep
         });
+        // The last field over the panes closed with GPUI still holding the keyboard: a web pane
+        // gets it back. A click that already moved it elsewhere is left alone.
+        if closed && !settings && open.is_empty() && self.native.status()["root_focused"] == true
+            && let Some(pane) = self.focus.current.as_ref().filter(|p| self.native_panes.contains(p))
+        {
+            self.native.focus(pane);
+        }
         for (id, text, placeholder) in open {
             let (input, shown, synced) = match self.fields.get(&id) {
                 Some(f) => (f.input.clone(), f.placeholder.clone(), f.synced.clone()),
