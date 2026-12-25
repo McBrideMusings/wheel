@@ -30,7 +30,6 @@ impl Client {
             let pane = self.agent_pane_id(agent).unwrap_or_default();
             return div().w_full().h(px(EMPTY_H)).child(self.empty_conversation(&pane, agent, cx)).into_any_element();
         }
-        // An item after the prompt (voice's live bubble) is the live transcript's next one.
         self.row_el(agent, ix - earlier - usize::from(prompt), cx).into_any_element()
     }
     /// Earlier conversation `i` of `agent`: its divider, then its rows dimmed once read. Drawing

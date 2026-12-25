@@ -368,8 +368,9 @@ impl Voice {
         if session != self.session || self.muted {
             return vec![];
         }
-        // Speech that starts between two sentences of a turn still talks over it.
-        if self.stream.live() {
+        // Speech that starts between two sentences of a turn still talks over it; speech that
+        // resumes after a pause in the same message cuts nothing more.
+        if self.phase != Phase::Hearing && self.stream.live() {
             self.stream.cut();
         }
         let effects = self.interrupt();
@@ -863,6 +864,17 @@ mod tests {
         assert!(v.cue());
         v.set_working(false);
         assert!(!v.cue());
+    }
+
+    #[test]
+    fn words_that_arrive_during_a_pause_in_a_message_are_still_spoken() {
+        let mut v = listening();
+        v.heard_start(1);
+        v.voice_said(1, "Running them. ", true);
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("run the tests and then lint".into()));
+        assert_eq!(v.sent(), vec![Effect::Speak { text: "Running them.".into(), speech: 1 }]);
     }
 
     #[test]

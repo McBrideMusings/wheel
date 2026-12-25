@@ -225,7 +225,7 @@ impl Client {
     /// permission or a question is not working.
     pub(super) fn sync_voice_working(&mut self) {
         let Some(s) = self.voice.as_mut() else { return };
-        let working = self.transcripts.get(&s.agent).is_some_and(Transcript::busy) && crate::perms::waiting(&self.perms, &s.agent).is_none();
+        let working = self.link == Link::Up && self.transcripts.get(&s.agent).is_some_and(Transcript::busy) && crate::perms::waiting(&self.perms, &s.agent).is_none();
         if s.working != working {
             s.working = working;
             speech::send(Cmd::VoiceWorking(working));
