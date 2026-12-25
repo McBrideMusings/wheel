@@ -2436,6 +2436,18 @@ final class PhoneModel {
         }
     }
 
+    /// Read every login's usage now.
+    func refreshUsage() {
+        guard let client else { return }
+        client.send(.usage(req: client.req(), dueOnly: false))
+    }
+
+    /// Run a footer item's plugin action for the footer at `address`.
+    func itemAction(address: String, action: String, args: [String: String]) {
+        guard let client else { return }
+        client.send(.pluginAction(req: client.req(), pane: address, action: action, args: .object(args.mapValues { .string($0) })))
+    }
+
     /// The appearance of the chat showing `agent`, from its space's resolved `chat.*` settings.
     func appearance(forAgent agent: String) -> ChatAppearance {
         appearances.appearance(forAgent: agent, in: spaces)

@@ -1269,6 +1269,11 @@ impl Agent {
         self.update_footer(|f| (f.user_home, f.profile, f.billing) = (user_home, profile, billing));
     }
 
+    /// Set the items a plugin fills the footer with; none draws the built-in ones.
+    pub(crate) fn set_footer_items(&self, items: Option<String>) {
+        self.update_footer(|f| f.items = items);
+    }
+
     /// Change the footer and tell every client; nothing is sent when it did not change. Under the
     /// lock `attach` reads, for the reason `announce_config` gives.
     fn update_footer(&self, change: impl FnOnce(&mut AgentFooter)) {

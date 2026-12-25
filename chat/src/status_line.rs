@@ -4,6 +4,8 @@
 
 use wheel_proto::{UsageBoard, UsageKind};
 
+use crate::items::{Item, ItemBody, ItemPress};
+
 /// The most metered windows one login's entry draws, one per line.
 const STRIP_LINES: usize = 2;
 /// The bar's track, which a stale reading's fill also takes.
@@ -109,24 +111,6 @@ pub struct FooterFacts {
     pub billing: Option<String>,
 }
 
-/// What pressing a footer item does.
-#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
-pub enum FooterPress {
-    /// Show the folder in Finder.
-    Reveal { path: String },
-    Copy { text: String },
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct FooterItem {
-    pub id: String,
-    /// An SF Symbol name.
-    pub icon: Option<String>,
-    pub text: String,
-    pub help: String,
-    pub press: Option<FooterPress>,
-}
-
 /// The help of the `…` that stands for the items that do not fit.
 pub const MORE_HELP: &str = "More items don't fit in this width";
 
@@ -139,16 +123,21 @@ fn with_tilde(path: &str, home: &str) -> String {
 
 /// The footer's items, each with something to show. `context` is the composer's ring, not one of these.
 #[uniffi::export]
-pub fn footer_items(facts: &FooterFacts) -> Vec<FooterItem> {
-    let item = |id: &str, icon: Option<&str>, text: String, help: String, press: Option<FooterPress>| {
-        Some(FooterItem { id: id.to_owned(), icon: icon.map(str::to_owned), text, help, press })
+pub fn footer_items(facts: &FooterFacts) -> Vec<Item> {
+    let item = |id: &str, icon: Option<&str>, text: String, help: &str, press: Option<ItemPress>| {
+        let mut item = Item::text(id, text).tooltip(help);
+        if let Some(icon) = icon {
+            item = item.icon(icon);
+        }
+        item.press = press;
+        item
     };
     let said = |text: &Option<String>| text.clone().filter(|t| !t.is_empty());
     facts.items.iter().filter_map(|id| match id.as_str() {
         "background" => {
             let count = |n: u32, one: &str| (n > 0).then(|| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") });
             let parts: Vec<String> = [count(facts.shells, "shell"), count(facts.agents, "agent")].into_iter().flatten().collect();
-            (!parts.is_empty()).then(|| parts.join(" · ")).and_then(|text| item(id, Some("gearshape.2"), text, "Background tasks the agent has running".into(), None))
+            (!parts.is_empty()).then(|| item(id, Some("gearshape.2"), parts.join(" · "), "Background tasks the agent has running", None))
         }
         "directory" => {
             let text = with_tilde(&facts.directory, facts.user_home.as_deref().unwrap_or_default());
@@ -156,81 +145,50 @@ pub fn footer_items(facts: &FooterFacts) -> Vec<FooterItem> {
                 return None;
             }
             let help = format!("Show {text} in Finder");
-            item(id, Some("folder"), text, help, Some(FooterPress::Reveal { path: facts.directory.clone() }))
+            Some(item(id, Some("folder"), text, &help, Some(ItemPress::Reveal { path: facts.directory.clone() })))
         }
         "branch" => {
             let branch = said(&facts.branch)?;
-            item(id, Some("arrow.triangle.branch"), branch.clone(), "Copy the branch name".into(), Some(FooterPress::Copy { text: branch }))
+            Some(item(id, Some("arrow.triangle.branch"), branch.clone(), "Copy the branch name", Some(ItemPress::Copy { text: branch })))
         }
-        "changes" => (facts.branch.is_some() && facts.added + facts.removed > 0).then_some(()).and_then(|()| {
-            item(id, None, format!("+{} \u{2212}{}", facts.added, facts.removed), "Lines added and removed against HEAD, untracked files not counted".into(), None)
+        "changes" => (facts.branch.is_some() && facts.added + facts.removed > 0)
+            .then(|| item(id, None, format!("+{} \u{2212}{}", facts.added, facts.removed), "Lines added and removed against HEAD, untracked files not counted", None)),
+        "profile" => said(&facts.profile).map(|name| {
+            item(id, Some("person.crop.circle"), name, &format!("The {} login this pane runs under", facts.harness), None)
         }),
-        "profile" => said(&facts.profile).and_then(|name| {
-            item(id, Some("person.crop.circle"), name, format!("The {} login this pane runs under", facts.harness), None)
-        }),
-        "billing" => said(&facts.billing).and_then(|text| {
+        "billing" => said(&facts.billing).map(|text| {
             let help = if facts.harness == "pi" { "The provider of the model pi runs" } else { "What pays for this login, from its usage reading" };
-            item(id, Some("creditcard"), text, help.into(), None)
+            item(id, Some("creditcard"), text, help, None)
         }),
         _ => None,
     }).collect()
 }
 
-/// One metered window's line in a login's entry.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StripLine {
-    pub label: String,
-    /// `40%`, `~40%` when stale.
-    pub pct: String,
-    /// The share of the bar filled, 0 to 1.
-    pub fill: f64,
-    pub color: u32,
-    /// Where the pace tick stands, 0 to 1; none without a pace or when stale.
-    pub tick: Option<f64>,
-    /// `+12`, `−6`, `0`, `–`.
-    pub pace: String,
-    /// Used faster than the window's time passes.
-    pub hot: bool,
-    /// `5h12m`; empty when unknown.
-    pub countdown: String,
-}
-
-/// One entry of the strip: a login, or why an agent has none.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StripEntry {
-    pub id: String,
-    pub top: String,
-    pub bottom: Option<String>,
-    /// The agent has no login; `top` says why.
-    pub note: bool,
-    /// Why the login has no reading, in place of its lines.
-    pub warn: Option<String>,
-    pub lines: Vec<StripLine>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Strip {
-    /// `14m`, `14m old`, `reading…`.
-    pub age: String,
-    /// A shown login's reading is not fresh.
-    pub stale: bool,
-    pub reading: bool,
-    pub entries: Vec<StripEntry>,
-}
-
-/// The usage strip at `now` (Unix seconds).
-pub fn usage_strip(board: &Board, now: i64) -> Strip {
+/// The usage strip at `now` (Unix seconds) for the machine named `machine`: its name, the
+/// `usage ↻ age` button, then one item per login with a divider between logins.
+pub fn usage_strip(board: &Board, now: i64, machine: &str) -> Vec<Item> {
     // Ages and countdowns move a minute at a time.
     let now = now - now.rem_euclid(60);
     let shown = || board.agents.iter().filter(|a| a.shown);
     let oldest = shown().flat_map(|a| &a.accounts).filter_map(|c| c.reading.as_ref()).map(|r| now - (r.read_at_ms / 1000) as i64).max().unwrap_or(0).max(0);
     let stale = shown().flat_map(|a| &a.accounts).any(|c| !c.fresh);
     let age = if board.reading { "reading…".to_owned() } else if stale { format!("{} old", age_short(oldest as u64)) } else { age_short(oldest as u64) };
-    let mut entries = Vec::new();
+    let glyph = if board.reading { "arrow.triangle.2.circlepath" } else { "arrow.clockwise" };
+    let age = Item::text("age", age).color(if stale { "orange" } else { "secondary" });
+    let refresh = Item::new("usage-refresh", ItemBody::Row {
+        items: vec![Item::text("", "usage").color("secondary"), Item::text("", "").icon(glyph).color("secondary"), age],
+        gap: Some(4.),
+    })
+    .tooltip(format!("Read every login on {machine} now"))
+    .press(ItemPress::RefreshUsage)
+    .width(112.)
+    .keep();
+    let mut strip = vec![Item::text("machine", machine).pad(3.).keep(), refresh];
+    let mut logins = Vec::new();
     for agent in shown() {
         if agent.accounts.is_empty() {
             let text = format!("{}: {}", agent.name, agent.why.as_deref().unwrap_or("no reading"));
-            entries.push(StripEntry { id: format!("note-{}", agent.id), top: text, bottom: None, note: true, warn: None, lines: vec![] });
+            logins.push(Item::text(format!("note-{}", agent.id), text).color("secondary"));
         }
         for account in &agent.accounts {
             let reading = account.reading.as_ref();
@@ -244,41 +202,65 @@ pub fn usage_strip(board: &Board, now: i64) -> Strip {
                     _ => {}
                 }
             }
-            let warn = reading.is_none().then(|| format!("{} · sign in", account.why.as_deref().unwrap_or_default().split(':').next().unwrap_or_default()));
-            let lines = reading.map_or_else(Vec::new, |r| {
-                board.meters.iter().filter(|m| m.agent == agent.id).filter_map(|m| r.windows.iter().find(|w| w.id == m.window)).take(STRIP_LINES).map(|w| line(w, account.stale, now)).collect()
-            });
-            entries.push(StripEntry {
-                id: format!("{}-{}", agent.id, account.id),
-                top: folder.unwrap_or_else(|| agent.name.clone()),
-                bottom: (!rest.is_empty()).then(|| rest.join(" · ")),
-                note: false,
-                warn,
-                lines,
-            });
+            let mut name = vec![Item::text("name", folder.unwrap_or_else(|| agent.name.clone()))];
+            if !rest.is_empty() {
+                name.push(Item::text("plan", rest.join(" · ")).color("secondary").size(10.));
+            }
+            let mut parts = vec![Item::new("", ItemBody::Column { items: name, gap: None })];
+            match reading {
+                None => {
+                    let why = account.why.as_deref().unwrap_or_default().split(':').next().unwrap_or_default();
+                    parts.push(Item::text("warn", format!("{why} · sign in")).color("orange"));
+                }
+                Some(r) => {
+                    let rows: Vec<Vec<Item>> = board.meters.iter().filter(|m| m.agent == agent.id)
+                        .filter_map(|m| r.windows.iter().find(|w| w.id == m.window))
+                        .take(STRIP_LINES)
+                        .map(|w| meter(w, account.stale, now))
+                        .collect();
+                    if !rows.is_empty() {
+                        parts.push(Item::new("windows", ItemBody::Grid { rows, gap: Some(4.) }));
+                    }
+                }
+            }
+            logins.push(Item::new(format!("{}-{}", agent.id, account.id), ItemBody::Row { items: parts, gap: Some(8.) }));
         }
     }
-    Strip { age, stale, reading: board.reading, entries }
+    for (i, login) in logins.into_iter().enumerate() {
+        if i > 0 {
+            strip.push(Item::new("", ItemBody::Divider));
+            strip.push(login);
+        } else {
+            // The first login shows however narrow the window is.
+            strip.push(login.keep());
+        }
+    }
+    strip
 }
 
-fn line(window: &BoardWindow, stale: bool, now: i64) -> StripLine {
+/// One metered window's cells: its name, bar, percentage, pace and the time to its reset.
+fn meter(window: &BoardWindow, stale: bool, now: i64) -> Vec<Item> {
     let share = pace(window.resets_at.as_deref(), window.length_secs, now);
     let points = pace_points(window.pct, share).filter(|_| !stale);
-    StripLine {
-        label: window.id.clone(),
-        pct: format!("{}{}%", if stale { "~" } else { "" }, (window.pct + 0.5).floor() as i64),
+    let pct = format!("{}{}%", if stale { "~" } else { "" }, (window.pct + 0.5).floor() as i64);
+    let said = match points {
+        None => "–".into(),
+        Some(p) if p > 0 => format!("+{p}"),
+        Some(p) if p < 0 => format!("\u{2212}{}", -p),
+        Some(_) => "0".into(),
+    };
+    let bar = ItemBody::Bar {
         fill: window.pct.clamp(0., 100.) / 100.,
-        color: bar_fill(window.pct, stale),
+        color: Some(format!("#{:06x}", bar_fill(window.pct, stale))),
         tick: share.filter(|_| !stale),
-        pace: match points {
-            None => "–".into(),
-            Some(p) if p > 0 => format!("+{p}"),
-            Some(p) if p < 0 => format!("\u{2212}{}", -p),
-            Some(_) => "0".into(),
-        },
-        hot: points.is_some_and(|p| p > 0),
-        countdown: countdown(window.resets_at.as_deref(), now).unwrap_or_default(),
-    }
+    };
+    vec![
+        Item::text("label", window.id.clone()).color("secondary"),
+        Item::new("bar", bar),
+        Item::text("pct", pct).trailing().width(30.),
+        Item::text("pace", said).color(if points.is_some_and(|p| p > 0) { "orange" } else { "secondary" }).trailing().width(26.),
+        Item::text("countdown", countdown(window.resets_at.as_deref(), now).unwrap_or_default()).color("secondary"),
+    ]
 }
 
 /// The bar's fill: neutral, orange from 80%, red from 95%, the track's colour when stale.
@@ -472,11 +454,21 @@ mod tests {
         }
     }
 
+    fn said(item: &Item) -> Vec<String> {
+        match &item.body {
+            ItemBody::Text { text, .. } => vec![text.clone()],
+            ItemBody::Row { items, .. } | ItemBody::Column { items, .. } => items.iter().flat_map(said).collect(),
+            ItemBody::Grid { rows, .. } => rows.iter().flatten().flat_map(said).collect(),
+            ItemBody::Bar { fill, .. } => vec![format!("bar {fill}")],
+            ItemBody::Divider => vec!["|".into()],
+        }
+    }
+
     #[test]
     fn the_footer_shows_each_item_only_when_it_has_something_to_say() {
         let all = "context,background,directory,branch,changes,profile,billing";
         let mut facts = FooterFacts { items: all.split(',').map(str::to_owned).collect(), harness: "claude".into(), directory: "/u/p/x".into(), user_home: Some("/u/p".into()), billing: Some("Max 20x".into()), ..Default::default() };
-        let texts = |f: &FooterFacts| footer_items(f).into_iter().map(|i| i.text).collect::<Vec<_>>();
+        let texts = |f: &FooterFacts| footer_items(f).iter().flat_map(said).collect::<Vec<_>>();
         assert_eq!(texts(&facts), ["~/x", "Max 20x"]);
         (facts.shells, facts.agents, facts.branch, facts.added, facts.profile) = (1, 2, Some("main".into()), 3, Some(".claude".into()));
         assert_eq!(texts(&facts), ["1 shell · 2 agents", "~/x", "main", "+3 \u{2212}0", ".claude", "Max 20x"]);
@@ -499,16 +491,16 @@ mod tests {
     fn the_strip_reads_fresh_stale_signed_out_and_no_login() {
         let mut b = board(vec![account(".claude", false, Some(85.)), account(".claude-work", false, None)]);
         b.agents.push(BoardAgent { id: "codex".into(), name: "Codex".into(), shown: true, why: Some("not detected".into()), ..Default::default() });
-        let s = usage_strip(&b, NOW);
-        assert_eq!((s.age.as_str(), s.stale), ("15m old", true));
-        assert_eq!(s.entries.iter().map(|e| e.top.as_str()).collect::<Vec<_>>(), [".claude", ".claude-work", "Codex: not detected"]);
-        assert_eq!(s.entries[0].bottom.as_deref(), Some("Max 20x"));
-        assert_eq!(s.entries[1].warn.as_deref(), Some("signed out · sign in"));
-        assert_eq!((s.entries[0].lines[0].pct.as_str(), s.entries[0].lines[0].color), ("85%", 0xff9f0a));
-        let stale = usage_strip(&board(vec![account(".claude", true, Some(99.))]), NOW);
-        let line = &stale.entries[0].lines[0];
-        assert_eq!((line.pct.as_str(), line.pace.as_str(), line.color, line.tick), ("~99%", "–", TRACK, None));
+        let s = usage_strip(&b, NOW, "mac");
+        assert_eq!(said(&s[0]), ["mac"]);
+        assert_eq!(said(&s[1]), ["usage", "", "15m old"]);
+        assert_eq!(said(&s[2])[..5], [".claude", "Max 20x", "5h", "bar 0.85", "85%"]);
+        assert_eq!(said(&s[4]), [".claude-work", "signed out · sign in"]);
+        assert_eq!(said(&s[6]), ["Codex: not detected"]);
+        assert_eq!(s.iter().map(|i| i.keep).collect::<Vec<_>>(), [true, true, true, false, false, false, false]);
+        let stale = usage_strip(&board(vec![account(".claude", true, Some(99.))]), NOW, "mac");
+        assert_eq!(said(&stale[2])[3..6], ["bar 0.99", "~99%", "–"]);
         b.reading = true;
-        assert_eq!(usage_strip(&b, NOW).age, "reading…");
+        assert_eq!(said(&usage_strip(&b, NOW, "mac")[1])[2], "reading…");
     }
 }

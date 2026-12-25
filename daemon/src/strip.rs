@@ -1,4 +1,5 @@
-//! The window's bottom row filled by a command: `[strip] command`, resolved for each
+//! The window's bottom row filled by wheeld: a plugin's items (`strip.artifact`, ADR-0035), or
+//! the line of `[strip] command`, resolved for each
 //! space (the project's over this machine's), run through `/bin/sh -c` in the space's directory
 //! with an agent pane's environment and a JSON context on stdin. The last line it printed goes to
 //! clients as `strip_changed` and into `status`'s `strips`; clients draw it with its ANSI colours.
@@ -74,7 +75,15 @@ impl AppState {
         all
     }
 
-    /// Keep `text` as `space`'s strip (none: the space has no command) and tell every client
+    /// Drop a plugin's items from a space's row; a command's line stays.
+    fn clear_strip_items(&self, space: &str) {
+        let filled = self.strips.lock().unwrap().get(space).is_some_and(|t| t.items.is_some());
+        if filled {
+            self.set_strip(space, None);
+        }
+    }
+
+    /// Keep `text` as `space`'s strip (none: wheeld fills nothing there) and tell every client
     /// when it differs from what they were told.
     fn set_strip(&self, space: &str, text: Option<StripText>) {
         let mut strips = self.strips.lock().unwrap();
@@ -92,6 +101,7 @@ impl AppState {
 async fn run(state: Weak<AppState>, mut rx: broadcast::Receiver<ServerMsg>) {
     let mut last: HashMap<String, Last> = HashMap::new();
     let mut pending = Some(Wake::All);
+    let mut plugins: HashMap<String, Option<crate::items::Following>> = HashMap::new();
     loop {
         if let Some(mut asked) = pending.take() {
             // Everything that arrived meanwhile is folded into this round.
@@ -109,6 +119,7 @@ async fn run(state: Weak<AppState>, mut rx: broadcast::Receiver<ServerMsg>) {
             }
             let Some(state) = state.upgrade() else { return };
             round(&state, &mut last, asked == Wake::All).await;
+            plugin_strips(&state, &mut plugins);
         }
         let next = last.values().filter_map(|l| l.due).min();
         tokio::select! {
@@ -164,6 +175,7 @@ async fn round(state: &AppState, last: &mut HashMap<String, Last>, all: bool) {
                     space: space.id.clone(),
                     command: String::new(),
                     line,
+                    items: None,
                     exit,
                     runs,
                 },
@@ -175,6 +187,34 @@ async fn round(state: &AppState, last: &mut HashMap<String, Last>, all: bool) {
         text.command.clone_from(&command);
         last.insert(space.id.clone(), Last { command, space: part, due: (every > 0).then(|| Instant::now() + Duration::from_secs(every)) });
         state.set_strip(&space.id, Some(text));
+    }
+}
+
+/// Fill each space's strip from the plugin pane its `strip.artifact` names, when no command is set.
+fn plugin_strips(state: &AppState, following: &mut HashMap<String, Option<crate::items::Following>>) {
+    let spaces = state.spaces().spaces;
+    following.retain(|id, _| {
+        let live = spaces.iter().any(|s| &s.id == id);
+        if !live {
+            state.clear_strip_items(id);
+        }
+        live
+    });
+    for space in &spaces {
+        let settings = state.settings_ls(Some(&space.id)).map(|(_, s)| s).unwrap_or_default();
+        let get = |key: &str| settings.iter().find(|s| s.key == key).map(|s| s.value.clone()).unwrap_or_default();
+        let source = get("strip.command").trim().is_empty().then(|| state.items_source(&space.dir(), "strip.artifact", &get("strip.artifact"))).flatten();
+        let read = source.map(|source| crate::items::Read::new(source, |plugin, entry| wheel_proto::row_address(&space.id, plugin, entry), json!({ "space": space.id, "target": space.dir() })));
+        let id = space.id.clone();
+        let weak = state.me.clone();
+        crate::items::follow(&state.me, following.entry(space.id.clone()).or_default(), read, move |items| {
+            if let Some(state) = weak.upgrade() {
+                match items {
+                    Some(items) => state.set_strip(&id, Some(StripText { space: id.clone(), command: String::new(), line: String::new(), items: Some(items), exit: None, runs: 0 })),
+                    None => state.clear_strip_items(&id),
+                }
+            }
+        });
     }
 }
 

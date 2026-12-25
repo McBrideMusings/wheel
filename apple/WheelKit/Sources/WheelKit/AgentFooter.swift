@@ -30,6 +30,9 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
     public let commandLines: [String]?
     /// How many lines that command's place holds, whatever it printed.
     public let commandReserve: Int
+    /// The items document of the plugin pane `chat.footer.artifact` names; nil while none is set
+    /// or it has given nothing.
+    public private(set) var pluginItems: String?
 
     public init(directory: String, branch: String? = nil, added: UInt32 = 0, removed: UInt32 = 0, tasks: [RunningTask] = [], finished: [RunningTask] = [], stopsTasks: Bool = false, home: String? = nil, userHome: String? = nil, profile: String? = nil, billing: String? = nil, commandLines: [String]? = nil, commandReserve: Int = 0) {
         self.profile = profile
@@ -51,7 +54,8 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
         case stopsTasks = "stops_tasks"
         case userHome = "user_home"
         case profile, billing
-        case footerZone = "footer_zone" }
+        case footerZone = "footer_zone"
+        case pluginItems = "items" }
 
     private struct Zone: Decodable { let lines: [String]; let reserve: Int }
 
@@ -71,6 +75,7 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
         let zone = try c.decodeIfPresent(Zone.self, forKey: .footerZone)
         commandLines = zone?.lines
         commandReserve = zone?.reserve ?? 0
+        pluginItems = try c.decodeIfPresent(String.self, forKey: .pluginItems)
     }
 
     /// The directory with the agent's home folder written `~`, as the status line shows it. The

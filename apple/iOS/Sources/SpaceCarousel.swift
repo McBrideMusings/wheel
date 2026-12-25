@@ -238,7 +238,7 @@ struct SpaceCarousel: View {
     private func pageHeader(_ pane: (id: String, kind: PaneKind), title: String, button: ((PageName) -> AnyView)? = nil) -> some View {
         PageHeader(title: title, subtitle: model.pageSubtitle, kind: pane.kind, button: button ?? { name in
             AnyView(PaneMenu(model: model, pane: pane.id, kind: pane.kind) { EmptyView() } label: { name })
-        }, back: back(from: pane.id)) {
+        }, back: back(from: pane.id), closes: true) {
             StackPill(stack: stack(shown: pane)) {
                 SpaceMenu(model: model, openOverview: openOverview) { settingsShown = SettingsOpening(route: nil) }
             }
@@ -614,7 +614,7 @@ struct PageName: View {
     }
 }
 
-/// The one header a page that is not an agent chat draws, laid out as the chat's (HANDOFF.md §4.2): a round back button,
+/// The one header a page that is not an agent chat draws, laid out as the chat's (HANDOFF.md §4.2): a round back or close button,
 /// the pane's icon with its name over a second line, both left-aligned plain text, and the pill it is given.
 struct PageHeader<Menu: View>: View {
     let title: String
@@ -623,18 +623,20 @@ struct PageHeader<Menu: View>: View {
     /// Makes the name the button holding the pane's controls; nil on a page that shows no pane.
     var button: ((PageName) -> AnyView)?
     let back: (() -> Void)?
+    /// A pane's page draws the button as an ✕, a list's as a chevron.
+    var closes = false
     @ViewBuilder var menu: () -> Menu
 
     var body: some View {
         HStack(spacing: Racks.Space.gapSmall) {
             Button { back?() } label: {
-                Image(systemName: "chevron.left").font(.system(size: Racks.Chat.backIcon, weight: .semibold))
+                Image(systemName: closes ? "xmark" : "chevron.left").font(.system(size: Racks.Chat.backIcon, weight: .semibold))
                     .frame(width: Racks.Chat.headerControl, height: Racks.Chat.headerControl)
                     .racksControl(Circle())
             }
             .buttonStyle(.plain)
             .disabled(back == nil)
-            .accessibilityLabel("Back")
+            .accessibilityLabel(closes ? "Close page" : "Back")
             .accessibilityIdentifier("page back")
             Group {
                 let name = PageName(title: title, subtitle: subtitle, kind: kind, pressable: button != nil)

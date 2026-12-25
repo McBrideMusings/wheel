@@ -10,6 +10,7 @@ pub mod chart;
 pub mod edits;
 pub mod fences;
 pub mod icons;
+pub mod items;
 pub mod svg;
 pub mod layout;
 pub mod marks;
@@ -24,6 +25,7 @@ pub mod voice;
 pub mod words;
 
 pub use agents::{agent_groups, card_heading, card_mark, CardMark, AgentCard, AgentEntry, AgentGroup, CardState};
+pub use items::{parse_items, Item, ItemAlign, ItemBody, ItemPress};
 pub use edits::{DiffLine, TurnEditedFile, EditsSummary, EditsRest, LineCounts};
 pub use layout::{ChatLayout, ItemKind, LayoutItem, Thinking, ToolSummary, TurnSpan, WorkSummary};
 pub use pane_chips::{MessagePiece, PaneChip};
