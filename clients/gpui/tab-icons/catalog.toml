@@ -21,6 +21,13 @@ symbol = "gearshape"
 bg = "#5B6472"
 
 [[glyph]]
+id = "empty"
+name = "New pane"
+kind = "own"
+symbol = "rectangle.dashed"
+bg = "#2B2D31"
+
+[[glyph]]
 id = "inspector"
 name = "Inspector"
 symbol = "magnifyingglass"
