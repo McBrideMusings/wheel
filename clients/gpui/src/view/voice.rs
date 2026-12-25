@@ -475,7 +475,7 @@ impl Client {
             .or_else(|| caption.map(|c| (c, crate::racks::TEXT_PRIMARY)));
         // The person's words as they speak. The spacer keeps a short line at the left; a long one
         // is cut at its start, so the newest words stay in view.
-        let heard = Some(v.heard.clone()).filter(|h| v.problem.is_none() && !v.muted && !h.is_empty() && matches!(v.phase, Phase::Hearing | Phase::Transcribing));
+        let heard = Some(v.heard.clone()).filter(|h| v.problem.is_none() && !v.muted && !h.is_empty() && (v.over || matches!(v.phase, Phase::Hearing | Phase::Transcribing)));
         let unsent = self.unsent.get(agent);
         let note = note.or_else(|| unsent.map(|u| (u.clone(), crate::racks::TEXT_PRIMARY)));
         let text = div().flex_1().min_w_0().overflow_hidden().text_sm().whitespace_nowrap();
