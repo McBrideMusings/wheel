@@ -3739,6 +3739,36 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     draw(window, Some(output.join("voice-muted.png")), cx)?;
     press_named(&native, window, &agent_name, "voice-mute", cx).await?;
     let holder = v["session"]["holder"].clone();
+    // Words that were not taken stay on the bar, and its button sends them.
+    window.update(cx, |c, _, cx| {
+        c.keep_unsent(&agent_name, "send me again");
+        cx.notify();
+    })?;
+    draw(window, None, cx)?;
+    ensure!(drawn("voice-retry", cx)?, "kept words offered no way to send them");
+    draw(window, Some(output.join("voice-unsent.png")), cx)?;
+    press_named(&native, window, &agent_name, "voice-retry", cx).await?;
+    let mut sent_again = false;
+    for _ in 0..50 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        draw(window, None, cx)?;
+        if state(cx)?["last_user"] == "send me again" && !drawn("voice-retry", cx)? {
+            sent_again = true;
+            break;
+        }
+    }
+    ensure!(sent_again, "Send again did not send the kept words: {}", state(cx)?);
+    // Refused words for a conversation voice is not on go to its draft.
+    window.update(cx, |c, _, _| c.say("no-such-agent", "refused words".into()))?;
+    let mut refused = String::new();
+    for _ in 0..30 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        refused = window.update(cx, |c, _, _| c.draft("no-such-agent"))?;
+        if !refused.is_empty() {
+            break;
+        }
+    }
+    ensure!(refused == "refused words", "a refused spoken message left {refused:?}");
     press_named(&native, window, &agent_name, "voice-end", cx).await?;
     for _ in 0..30 {
         pump(&mut connection, 100, &mut layouts, window, cx).await?;

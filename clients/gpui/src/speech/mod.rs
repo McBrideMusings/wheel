@@ -46,6 +46,8 @@ pub enum Cmd {
     VoiceLine(crate::voice::Line),
     /// The link to the voiced agent's wheeld dropped.
     VoiceLost,
+    /// The voiced agent stopped working.
+    VoiceIdle,
     /// The agent's finished reply, as Markdown.
     VoiceSpeak(String),
     /// A chunk of what the voice agent says for the voiced agent's turn (`voice_said`).
@@ -230,6 +232,7 @@ impl Speech {
             Cmd::VoiceAccepted(ok) => self.voice.accepted(ok),
             Cmd::VoiceLine(line) => self.voice.set_line(line),
             Cmd::VoiceLost => self.voice.lost(),
+            Cmd::VoiceIdle => self.voice.idle(),
             Cmd::VoiceSpeak(reply) => {
                 let effects = self.voice.speak(&reply);
                 self.run_voice(effects);
