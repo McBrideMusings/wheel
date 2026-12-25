@@ -40,6 +40,10 @@ pub enum Cmd {
     VoiceWorking(bool),
     /// The window sent the turn the person said.
     VoiceSent,
+    /// Whether wheeld took that turn.
+    VoiceAccepted(bool),
+    /// Whether wheeld's voice agent is up.
+    VoiceLine(crate::voice::Line),
     /// The agent's finished reply, as Markdown.
     VoiceSpeak(String),
     /// A chunk of what the voice agent says for the voiced agent's turn (`voice_said`).
@@ -221,6 +225,8 @@ impl Speech {
                 let effects = self.voice.sent();
                 self.run_voice(effects);
             }
+            Cmd::VoiceAccepted(ok) => self.voice.accepted(ok),
+            Cmd::VoiceLine(line) => self.voice.set_line(line),
             Cmd::VoiceSpeak(reply) => {
                 let effects = self.voice.speak(&reply);
                 self.run_voice(effects);

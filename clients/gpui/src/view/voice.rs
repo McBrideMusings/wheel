@@ -8,7 +8,7 @@
 use super::*;
 use crate::dictation::Dictation;
 use crate::speech::{self, Cmd};
-use crate::voice::{self, Phase, Session, Voice};
+use crate::voice::{self, Line, Phase, Session, Voice};
 
 /// The pill's height, docked in the composer's place and floating (spike voice-pill-mac).
 pub(super) const PILL: f32 = 52.;
@@ -55,8 +55,14 @@ impl Client {
             if let Some(text) = s.take_said(&window, voice) {
                 let agent = s.agent.clone();
                 self.log(format!("voice: said {} chars to {agent}", text.chars().count()));
-                self.send_spoken(&agent, text);
+                let req = self.send_spoken(&agent, text);
+                if let Some(s) = self.voice.as_mut() {
+                    s.send_req = req;
+                }
                 speech::send(Cmd::VoiceSent);
+                if req.is_none() {
+                    speech::send(Cmd::VoiceAccepted(false));
+                }
             }
         }
         !level_only || self.voice.is_some()
@@ -187,8 +193,28 @@ impl Client {
         s.claim_req = None;
         s.holder = Some(owner.to_owned());
         let agent = s.agent.clone();
-        self.send(&ClientMsg::AgentVoice { req: None, agent: Some(agent.clone()) });
+        let line_req = self.req();
+        if let Some(s) = self.voice.as_mut() {
+            s.line_req = Some(line_req);
+        }
+        self.send(&ClientMsg::AgentVoice { req: Some(line_req), agent: Some(agent.clone()) });
         self.log(format!("voice: lease held as {owner}; voice line on for {agent}"));
+    }
+
+    /// wheeld answered `req`, which may be this session's voice agent or its last spoken turn.
+    pub(super) fn voice_answered(&mut self, req: u64, refused: Option<&str>) {
+        let Some(s) = self.voice.as_mut() else { return };
+        if s.line_req == Some(req) {
+            s.line_req = None;
+            if let Some(why) = refused {
+                let why = why.to_owned();
+                self.log(format!("voice: no voice agent: {why}"));
+            }
+            speech::send(Cmd::VoiceLine(if refused.is_none() { Line::Ready } else { Line::Failed }));
+        } else if s.send_req == Some(req) {
+            s.send_req = None;
+            speech::send(Cmd::VoiceAccepted(refused.is_none()));
+        }
     }
 
     /// wheeld refused the claim: voice mode closes and says why under the composer.
@@ -324,7 +350,7 @@ impl Client {
     /// the floating pill, leads it and takes the person back to the pane.
     pub(super) fn voice_pill(&self, agent: &str, name: Option<&str>, config: Vec<gpui::AnyElement>, prompted: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let v = &self.speech.voice;
-        let look = voice::look(v.phase, v.muted);
+        let look = voice::look(v);
         let floating = name.is_some();
         let button = |id: &'static str, symbol: &str, fallback: &'static str, lit: bool, cx: &mut Context<Self>| {
             let icon = self.symbol(symbol, 14., if lit { crate::racks::BG_PANE } else { crate::racks::TEXT_PRIMARY }).unwrap_or_else(|| div().text_sm().child(fallback).into_any_element());
