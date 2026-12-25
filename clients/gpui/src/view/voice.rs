@@ -29,7 +29,7 @@ pub(super) struct SpeechState {
 
 impl Client {
     /// Speech changed: text dictated in this window goes into its draft, a turn said to this
-    /// window's session goes to the agent, and a session whose voice moved elsewhere ends.
+    /// window's session goes to the agent on its own, and a session whose voice moved elsewhere ends.
     /// Returns whether this window draws anything that changed.
     pub fn on_speech(&mut self, dictation: &Dictation, voice: &Voice, manage: &crate::speech_settings::Manage) -> bool {
         let window = self.window_id().to_owned();
@@ -54,10 +54,8 @@ impl Client {
             }
             if let Some(text) = s.take_said(&window, voice) {
                 let agent = s.agent.clone();
-                let draft = self.draft(&agent);
                 self.log(format!("voice: said {} chars to {agent}", text.chars().count()));
-                self.set_draft(&agent, crate::dictation::dictated(&draft, &text));
-                self.send_draft(&agent, false);
+                self.send_spoken(&agent, text);
                 speech::send(Cmd::VoiceSent);
             }
         }

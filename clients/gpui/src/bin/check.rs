@@ -3678,6 +3678,8 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
         std::env::set_var("WHEEL_VOICE_SILENT", "1");
     }
     press_named(&native, window, &agent_name, "voice", cx).await?;
+    // A half-typed message stays in the box while speech goes on its own.
+    window.update(cx, |c, _, _| c.set_draft(&agent_name, "half typed".into()))?;
     let started = std::time::Instant::now();
     let mut seen: Vec<String> = vec![];
     let mut heard = String::new();
@@ -3712,6 +3714,9 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     ensure!(v["session"]["holder"].is_string(), "voice mode holds no lease: {v}");
     let spoken = v["last_user"].as_str().unwrap_or("").to_lowercase();
     ensure!(spoken.contains("run the tests"), "voice sent {spoken:?}, not the clip's words; phases {seen:?}; {v}");
+    let draft = window.update(cx, |c, _, _| c.draft(&agent_name))?;
+    ensure!(draft == "half typed" && !spoken.contains("half typed"), "speech took the draft: draft {draft:?}, sent {spoken:?}");
+    window.update(cx, |c, _, _| c.set_draft(&agent_name, String::new()))?;
     ensure!(seen.iter().any(|p| p == "speaking") && v["caption"].as_str().is_some_and(|c| c.contains("echo")), "the reply was not spoken: phases {seen:?}; {v}");
     draw(window, None, cx)?;
     ensure!(drawn("voice-pill", cx)? && drawn("voice-orb", cx)? && drawn("voice-mute", cx)? && drawn("voice-end", cx)?, "the pill lacks its controls");
