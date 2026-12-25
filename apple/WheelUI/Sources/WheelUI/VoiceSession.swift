@@ -75,9 +75,8 @@ public final class VoiceSession {
     @ObservationIgnored private var lastHeard = 0
     /// wheeld streams the voice agent's words (`voice_said`); without it the last reply is spoken at turn end.
     @ObservationIgnored private var streamed = false
-    /// A spoken turn was sent and its finished reply has not been said, and whether that turn ended.
+    /// A spoken turn was sent and its finished reply has not been said.
     @ObservationIgnored private var owed = false
-    @ObservationIgnored private var ended = false
     /// The voiced agent's turn the words below belong to.
     @ObservationIgnored private var saidTurn: UInt64 = 0
     /// Words of `saidTurn` not yet known to end a sentence.
@@ -117,7 +116,6 @@ public final class VoiceSession {
         self.streamed = streamed
         readingFull = false
         owed = false
-        ended = false
         quiet()
         transport?.claim()
     }
@@ -191,7 +189,6 @@ public final class VoiceSession {
         guard stage == .on, let said, said.owner == agent, said.id > lastHeard else { return }
         lastHeard = said.id
         owed = true
-        ended = false
         transport?.send(said.owner, said.text)
         engine.sent()
     }
@@ -199,20 +196,18 @@ public final class VoiceSession {
     /// An agent's turn ended: its last reply is spoken when voice mode talks to that agent and the
     /// server streams no voice agent's words.
     public func turnEnded(agent name: String, reply: String) {
-        guard stage == .on, name == agent else { return }
-        ended = true
-        guard !streamed else { return }
+        guard stage == .on, !streamed, name == agent else { return }
         owed = false
         engine.speak(reply) { _ in }
     }
 
     /// `voice_gone`: the voice agent ended, so finished replies are read from here, starting with
-    /// the one it never got to (`reply`, the agent's last).
-    public func voiceGone(agent name: String, reply: String) {
+    /// the one it never got to (`reply`, the agent's last) unless the agent is still `busy`.
+    public func voiceGone(agent name: String, reply: String, busy: Bool) {
         guard stage == .on, streamed, name == agent else { return }
         streamed = false
         readingFull = true
-        guard owed, ended else { return }
+        guard owed, !busy else { return }
         owed = false
         quiet()
         engine.speak(reply) { _ in }
@@ -226,7 +221,7 @@ public final class VoiceSession {
     /// `voice_said`: a chunk of what the voice agent says for `name`'s turn `turn`. Each sentence is
     /// spoken once it is finished, in order; `done` finishes what is left. Words of a newer turn drop
     /// what an older one still had queued.
-    public func voiceSaid(agent name: String, turn: UInt64, text: String, done: Bool) {
+    public func voiceSaid(agent name: String, turn: UInt64, text: String, done: Bool, busy: Bool = false) {
         guard stage == .on, streamed, name == agent, turn > cutThrough, turn >= saidTurn else { return }
         if turn > saidTurn {
             saidTurn = turn
@@ -237,8 +232,8 @@ public final class VoiceSession {
         let (found, rest) = Self.sentences(in: partial, finished: done)
         partial = rest
         sentences += found
-        // What it says once the turn has ended is the finished reply.
-        if done && ended { owed = false }
+        // What it says once the agent is idle is the finished reply.
+        if done && !busy { owed = false }
         speakNext()
     }
 

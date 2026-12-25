@@ -818,6 +818,10 @@ final class PhoneModel {
         trying = nil
     }
 
+    private func busy(_ agent: String) -> Bool {
+        if case .busy = chats[agent]?.state { true } else { false }
+    }
+
     private func handle(_ msg: ServerMsg) {
         if links.received(msg) { return }
         if remoteRelay.handle(msg) { return }
@@ -949,7 +953,7 @@ final class PhoneModel {
         case let .agent(agent, event):
             chats[agent]?.apply(event)
             switch event.event {
-            case let .turnEnd(_, reason) where reason == "end_turn":
+            case let .turnEnd(_, reason) where reason != "cancelled":
                 if let chat = chats[agent] { voice.turnEnded(agent: agent, reply: chat.transcript.lastReply) }
             case let .card(card):
                 voice.cardShown(agent: agent, title: card.title)
@@ -964,10 +968,10 @@ final class PhoneModel {
         case let .lease(key, owner):
             voice.lease(key: key, owner: owner)
         case let .voiceSaid(agent, turn, text, done):
-            voice.voiceSaid(agent: agent, turn: turn, text: text, done: done)
+            voice.voiceSaid(agent: agent, turn: turn, text: text, done: done, busy: busy(agent))
         case let .voiceGone(agent):
             Log.info("voice: the voice agent for \(agent) ended")
-            voice.voiceGone(agent: agent, reply: chats[agent]?.transcript.lastReply ?? "")
+            voice.voiceGone(agent: agent, reply: chats[agent]?.transcript.lastReply ?? "", busy: busy(agent))
         case let .agentQueued(req, _, _), let .agentTyped(req, _):
             agentReqs[req] = nil
             unqueued[req] = nil

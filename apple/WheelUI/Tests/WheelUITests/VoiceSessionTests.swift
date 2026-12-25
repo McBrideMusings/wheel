@@ -112,11 +112,11 @@ import Testing
         session.claimed(owner: "c1")
         session.heard(Voice.Said(owner: "w5", text: "run the tests", id: 1))
         session.turnEnded(agent: "w5", reply: "They pass.")
-        session.voiceGone(agent: "w9", reply: "not mine")
-        session.voiceGone(agent: "w5", reply: "They pass.")
+        session.voiceGone(agent: "w9", reply: "not mine", busy: false)
+        session.voiceGone(agent: "w5", reply: "They pass.", busy: false)
         #expect(engine.log == ["start w5", "sent", "speak They pass."])
         #expect(session.word(.listening, phase: .listening) == "Listening · reading full replies")
-        session.voiceGone(agent: "w5", reply: "They pass.")
+        session.voiceGone(agent: "w5", reply: "They pass.", busy: false)
         session.turnEnded(agent: "w5", reply: "Next.")
         #expect(engine.log.suffix(2) == ["speak They pass.", "speak Next."])
     }
@@ -127,8 +127,20 @@ import Testing
         session.heard(Voice.Said(owner: "w5", text: "run the tests", id: 1))
         session.turnEnded(agent: "w5", reply: "They pass.")
         session.voiceSaid(agent: "w5", turn: 1, text: "All green.", done: true)
-        session.voiceGone(agent: "w5", reply: "They pass.")
+        session.voiceGone(agent: "w5", reply: "They pass.", busy: false)
         #expect(engine.log == ["start w5", "sent", "speak All green."])
+    }
+
+    @Test func aVoiceAgentThatDiesWhileTheAgentWorksReadsNothingUntilTheTurnEnds() {
+        let (session, engine, _) = opened(streamed: true)
+        session.claimed(owner: "c1")
+        session.heard(Voice.Said(owner: "w5", text: "run the tests", id: 1))
+        session.voiceSaid(agent: "w5", turn: 1, text: "On it.", done: true, busy: true)
+        session.voiceGone(agent: "w5", reply: "Running them.", busy: true)
+        #expect(engine.log == ["start w5", "sent", "speak On it."])
+        engine.finish()
+        session.turnEnded(agent: "w5", reply: "Running them. They pass.")
+        #expect(engine.log.last == "speak Running them. They pass.")
     }
 
     @Test func streamedWordsAreSpokenASentenceAtATimeInOrder() {
