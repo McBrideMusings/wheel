@@ -6610,6 +6610,56 @@ async fn voice_said(ws: &mut Ws, turn: u64) -> (String, u64, Vec<u64>, bool) {
     }
 }
 
+/// Each client's call holds a lease of its own: two connections keep a call each, on two agents or
+/// one, and a connection moving its call to a new lease keeps it when it gives the old one up.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_client_keeps_its_own_voice_call() {
+    let url = start_daemon().await;
+    let (_, pane) = space(&url, "/tmp").await;
+    let agent = start_agent(&url, &pane, None).await;
+    let mut phone = connect(&url).await;
+    let mut mac = connect(&url).await;
+    let mut watch = connect(&url).await;
+    attach(&mut watch, &agent, 50).await;
+    let claim = |req, key: &str| ClientMsg::LeaseClaim { req: Some(req), key: key.into(), token: None };
+    let release = |req, key: &str| ClientMsg::LeaseRelease { req: Some(req), key: key.into() };
+    let voice = |req, agent: &str| ClientMsg::AgentVoice { req: Some(req), agent: Some(agent.into()) };
+
+    send(&mut phone, claim(1, "voice.phone")).await;
+    while !matches!(recv(&mut phone).await, ServerMsg::LeaseClaimed { req: 1, .. }) {}
+    op_result(&mut phone, 2, voice(2, &agent)).await.unwrap();
+    let phones = voice_pid(&mut watch, 3).await;
+
+    send(&mut mac, claim(4, "voice.mac")).await;
+    while !matches!(recv(&mut mac).await, ServerMsg::LeaseClaimed { req: 4, .. }) {}
+    op_result(&mut mac, 5, voice(5, &agent)).await.unwrap();
+    let macs = voice_pid(&mut watch, 6).await;
+    assert_ne!(phones, macs, "each call has a voice agent");
+    assert!(alive(phones), "the Mac's call does not end the phone's");
+
+    // The Mac moves its call to a new lease on the same connection, names it, then gives the old one up.
+    send(&mut mac, claim(7, "voice.mac-2")).await;
+    while !matches!(recv(&mut mac).await, ServerMsg::LeaseClaimed { req: 7, .. }) {}
+    op_result(&mut mac, 70, voice(70, &agent)).await.unwrap();
+    let macs = voice_pid(&mut watch, 71).await;
+    op_result(&mut mac, 8, release(8, "voice.mac")).await.unwrap();
+    assert!(alive(macs), "giving the old lease up leaves the moved call");
+
+    // Another move whose new call is never named: the old lease takes its call with it.
+    send(&mut mac, claim(72, "voice.mac-3")).await;
+    while !matches!(recv(&mut mac).await, ServerMsg::LeaseClaimed { req: 72, .. }) {}
+    op_result(&mut mac, 9, release(9, "voice.mac-2")).await.unwrap();
+    assert!(ended(macs).await, "a released lease ends the call named under it");
+    assert!(alive(phones), "the phone's call goes on");
+    let (named, _) = status_voice(&mut watch, 10).await;
+    assert_eq!(named, Some(agent.clone()));
+    let text = reply(&mut watch, &agent, "show voice").await;
+    assert!(text.starts_with("voice: Voice mode is on"), "the line stays while a call talks to the agent: {text:?}");
+
+    drop(phone);
+    assert!(ended(phones).await);
+}
+
 /// `agent_voice` (ADR-0055, ADR-0059): refused without the `voice` lease and for pi;
 /// with it, a named Claude agent gets a Haiku voice agent with no tools whose speech streams to the
 /// holder before the voiced agent's turn ends and never enters its transcript, while each turn of

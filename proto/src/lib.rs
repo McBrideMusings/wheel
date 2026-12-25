@@ -1204,7 +1204,7 @@ pub enum ClientMsg {
     /// Name the agent voice mode talks to (an agent or an agent pane), or none to clear it. wheeld then
     /// runs a voice agent that speaks for it, streamed to this connection as `voice_said`, and each turn
     /// of the agent carries the voice line as hidden context (ADR-0055, ADR-0059). Refused unless this
-    /// connection holds the `voice` lease, and for an agent whose harness has no voice mode; cleared
+    /// connection holds a `voice` lease, and for an agent whose harness has no voice mode; cleared
     /// when the lease leaves this connection or the agent ends. Replies `ok`.
     AgentVoice {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2921,7 +2921,7 @@ pub enum ServerMsg {
         /// `lease` event, or connected after it, reads who holds what.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         leases: std::collections::BTreeMap<String, String>,
-        /// The agent voice mode talks to (`agent_voice`), whose turns carry the voice line.
+        /// The agent the latest voice call talks to (`agent_voice`), whose turns carry the voice line.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         voice: Option<String>,
         /// The voice agent speaking for `voice` while it runs (ADR-0059).
@@ -3204,7 +3204,7 @@ pub enum ServerMsg {
         owner: Option<String>,
     },
     /// What the voice agent says for the voiced agent `agent` (ADR-0059), sent as it streams to the
-    /// connection that holds the `voice` lease: `text` is a chunk to append, spoken for the voiced
+    /// connection that named the agent: `text` is a chunk to append, spoken for the voiced
     /// agent's turn `turn`, and `ms` the milliseconds since the person's message of that turn was
     /// sent. `done` (with no text) ends what it says for one feed: a message, a step of the turn or its reply;
     /// a feed it says nothing about sends no event at all. `reply`: the

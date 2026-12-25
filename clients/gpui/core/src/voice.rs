@@ -812,6 +812,8 @@ pub struct Session {
     pub holder: Option<String>,
     /// The secret the lease was claimed with, to take it back with after a dropped link.
     pub token: String,
+    /// The lease key this call holds.
+    pub key: String,
     /// The link dropped and the lease has not been asked for again.
     pub lost: bool,
     /// The claim awaited is that taking back.

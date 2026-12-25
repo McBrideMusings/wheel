@@ -51,7 +51,13 @@ public final class VoiceSession {
     /// The full layer, or the pill that floats over the panes.
     public enum Layout: Equatable, Sendable { case layer, pill }
 
-    public static let leaseKey = "voice"
+    /// The lease key of the open call.
+    public private(set) var leaseKey = "voice"
+
+    /// A key no other client's call takes, when the server holds one per call (`voice_per_client`).
+    public static func key(by ops: Set<String>) -> String {
+        ops.contains("voice_per_client") ? "voice.\(UUID().uuidString.lowercased())" : "voice"
+    }
     public static let movedAway = "Voice mode moved to another device."
 
     public private(set) var stage: Stage = .off
@@ -102,9 +108,10 @@ public final class VoiceSession {
     public static func streams(by ops: Set<String>) -> Bool { ops.contains("voice_said") }
 
     /// The button on the composer: claim the lease, then listen. `streamed`: the server sends `voice_said`.
-    public func open(agent: String, title: String, subtitle: String, heard: Int, streamed: Bool) {
+    public func open(agent: String, title: String, subtitle: String, heard: Int, streamed: Bool, key: String = "voice") {
         guard stage == .off, transport != nil else { return }
         stage = .claiming
+        leaseKey = key
         layout = .layer
         self.agent = agent
         self.title = title
@@ -142,7 +149,7 @@ public final class VoiceSession {
 
     /// `lease` for any key: another owner for ours ends voice mode here at once.
     public func lease(key: String, owner: String?) {
-        guard key == Self.leaseKey, stage == .on, let mine, owner != mine else { return }
+        guard key == leaseKey, stage == .on, let mine, owner != mine else { return }
         finish(notice: Self.movedAway, releasing: false)
     }
 

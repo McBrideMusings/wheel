@@ -961,7 +961,7 @@ final class PhoneModel {
                 break
             }
         case let .leaseClaimed(req, key, owner):
-            if req == voiceClaimReq, key == VoiceSession.leaseKey {
+            if req == voiceClaimReq, key == voice.leaseKey {
                 voiceClaimReq = nil
                 voice.claimed(owner: owner)
             }
@@ -1658,7 +1658,8 @@ final class PhoneModel {
                    title: AgentInfo.title(of: chat.name),
                    subtitle: [space, harness].compactMap { $0 }.joined(separator: " · "),
                    heard: Voice.shared.said?.id ?? 0,
-                   streamed: VoiceSession.streams(by: serverOffer.ops))
+                   streamed: VoiceSession.streams(by: serverOffer.ops),
+                   key: VoiceSession.key(by: serverOffer.ops))
         Log.info("voice mode: opening for \(chat.name)")
     }
 
@@ -1702,11 +1703,11 @@ final class PhoneModel {
                 guard case .connected = connection, let client else { voice.refused("Not connected to the Mac."); return }
                 let req = client.req()
                 voiceClaimReq = req
-                client.send(.leaseClaim(req: req, key: VoiceSession.leaseKey))
+                client.send(.leaseClaim(req: req, key: voice.leaseKey))
             },
             release: { [weak self] in
-                guard let client = self?.client else { return }
-                client.send(.leaseRelease(req: client.req(), key: VoiceSession.leaseKey))
+                guard let self, let client else { return }
+                client.send(.leaseRelease(req: client.req(), key: voice.leaseKey))
             },
             name: { [weak self] agent in
                 guard let self, let client else { return }

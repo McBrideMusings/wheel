@@ -172,10 +172,12 @@ impl Client {
         let sent = self.speech.voice.said.as_ref().map_or(0, |s| s.id);
         let streamed = self.server_has("voice_said");
         let token = uuid::Uuid::new_v4().to_string();
-        let session = Session { agent: agent.to_owned(), pane: pane.to_owned(), claim_req: Some(req), token: token.clone(), sent, streamed, ..Default::default() };
+        // A key of this call's own, so no other call takes it, another window's on this socket included.
+        let key = if self.server_has("voice_per_client") { format!("voice.{token}") } else { "voice".to_owned() };
+        let session = Session { agent: agent.to_owned(), pane: pane.to_owned(), claim_req: Some(req), token: token.clone(), key: key.clone(), sent, streamed, ..Default::default() };
         speech::send(Cmd::VoiceStart(session.owner(self.window_id())));
         self.voice = Some(session);
-        self.send(&ClientMsg::LeaseClaim { req: Some(req), key: "voice".into(), token: Some(token) });
+        self.send(&ClientMsg::LeaseClaim { req: Some(req), key, token: Some(token) });
         self.log(format!("voice: open for {agent} in {pane}"));
     }
 
@@ -229,9 +231,9 @@ impl Client {
     }
 
     fn release_voice_lease(&self, s: &Session) {
-        if s.holder.is_some() {
-            self.send(&ClientMsg::AgentVoice { req: None, agent: None });
-            self.send(&ClientMsg::LeaseRelease { req: None, key: "voice".into() });
+        // A claim still out is given back too: it arrives first. wheeld ends the call with its key.
+        if s.holder.is_some() || s.claim_req.is_some() {
+            self.send(&ClientMsg::LeaseRelease { req: None, key: s.key.clone() });
         }
     }
 
@@ -298,7 +300,8 @@ impl Client {
         let Some(s) = self.voice.as_mut() else { return };
         let Some(token) = s.reclaim(req) else { return };
         s.streamed = streamed;
-        self.send(&ClientMsg::LeaseReclaim { req: Some(req), key: "voice".into(), token });
+        let key = s.key.clone();
+        self.send(&ClientMsg::LeaseReclaim { req: Some(req), key, token });
         self.log("voice: link back; taking the call back".into());
     }
 
@@ -313,7 +316,7 @@ impl Client {
     /// The `voice` lease changed hands: another client taking it ends voice mode here.
     pub(super) fn on_lease(&mut self, key: &str, owner: Option<&str>) {
         let Some(s) = self.voice.as_mut() else { return };
-        if key != "voice" || s.holder.is_none() || s.holder.as_deref() == owner {
+        if key != s.key || s.holder.is_none() || s.holder.as_deref() == owner {
             return;
         }
         // The lease is gone already: nothing to release.
