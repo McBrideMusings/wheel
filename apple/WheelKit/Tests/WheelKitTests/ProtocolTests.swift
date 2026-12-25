@@ -48,6 +48,8 @@ struct ProtocolTests {
         #expect(agent == "w5" && turn == 3 && text == "On it." && !done)
         guard case let .voiceSaid(_, _, ended, last) = try ServerMsg.decode(#"{"ev":"voice_said","agent":"w5","turn":3,"ms":900,"done":true}"#) else { Issue.record("not voice_said done"); return }
         #expect(ended.isEmpty && last)
+        guard case let .voiceGone(gone) = try ServerMsg.decode(#"{"ev":"voice_gone","agent":"w5"}"#) else { Issue.record("not voice_gone"); return }
+        #expect(gone == "w5")
         let card = try ServerMsg.decode(#"{"ev":"agent","agent":"w5","event":{"kind":"card","card":{"type":"artifact","id":"a1","name":"Diff","scope":"project"}}}"#)
         guard case let .agent(_, stamped) = card else { Issue.record("not agent"); return }
         #expect(stamped.event == .card(.artifact(id: "a1", artifact: ArtifactRef(scope: .project, name: "Diff"), space: nil)))

@@ -107,6 +107,30 @@ import Testing
         #expect(engine.log == ["start w5", "speak Done."])
     }
 
+    @Test func aDeadVoiceAgentHandsTheOwedReplyAndLaterOnesToTheReader() {
+        let (session, engine, _) = opened(streamed: true)
+        session.claimed(owner: "c1")
+        session.heard(Voice.Said(owner: "w5", text: "run the tests", id: 1))
+        session.turnEnded(agent: "w5", reply: "They pass.")
+        session.voiceGone(agent: "w9", reply: "not mine")
+        session.voiceGone(agent: "w5", reply: "They pass.")
+        #expect(engine.log == ["start w5", "sent", "speak They pass."])
+        #expect(session.word(.listening, phase: .listening) == "Listening · reading full replies")
+        session.voiceGone(agent: "w5", reply: "They pass.")
+        session.turnEnded(agent: "w5", reply: "Next.")
+        #expect(engine.log.suffix(2) == ["speak They pass.", "speak Next."])
+    }
+
+    @Test func aDeadVoiceAgentRepeatsNothingItAlreadySaid() {
+        let (session, engine, _) = opened(streamed: true)
+        session.claimed(owner: "c1")
+        session.heard(Voice.Said(owner: "w5", text: "run the tests", id: 1))
+        session.turnEnded(agent: "w5", reply: "They pass.")
+        session.voiceSaid(agent: "w5", turn: 1, text: "All green.", done: true)
+        session.voiceGone(agent: "w5", reply: "They pass.")
+        #expect(engine.log == ["start w5", "sent", "speak All green."])
+    }
+
     @Test func streamedWordsAreSpokenASentenceAtATimeInOrder() {
         let (session, engine, _) = opened(streamed: true)
         session.claimed(owner: "c1")

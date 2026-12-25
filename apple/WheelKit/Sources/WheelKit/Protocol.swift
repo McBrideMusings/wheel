@@ -1605,6 +1605,8 @@ public enum ServerMsg: Sendable {
     /// What the voice agent says for the voiced agent `agent` (ADR-0059), to the holder of the `voice` lease:
     /// `text` is a chunk to append for its turn `turn`; `done` (with no text) ends one feed of that turn.
     case voiceSaid(agent: String, turn: UInt64, text: String, done: Bool)
+    /// The voice agent speaking for `agent` ended on its own: nothing more of it is coming.
+    case voiceGone(agent: String)
     case ok(req: UInt64)
     /// A request failed; `term` names the terminal when it was a terminal op.
     case error(req: UInt64?, term: String?, message: String)
@@ -1680,6 +1682,8 @@ extension ServerMsg: Decodable {
             self = .leaseClaimed(req: try c.decode(UInt64.self, forKey: .req), key: try c.decode(String.self, forKey: .key), owner: try c.decode(String.self, forKey: .owner))
         case "lease":
             self = .lease(key: try c.decode(String.self, forKey: .key), owner: try c.decodeIfPresent(String.self, forKey: .owner))
+        case "voice_gone":
+            self = .voiceGone(agent: try c.decode(String.self, forKey: .agent))
         case "voice_said":
             self = .voiceSaid(agent: try c.decode(String.self, forKey: .agent), turn: try c.decode(UInt64.self, forKey: .turn),
                               text: try c.decodeIfPresent(String.self, forKey: .text) ?? "",

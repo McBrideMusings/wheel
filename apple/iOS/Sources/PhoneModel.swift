@@ -965,6 +965,9 @@ final class PhoneModel {
             voice.lease(key: key, owner: owner)
         case let .voiceSaid(agent, turn, text, done):
             voice.voiceSaid(agent: agent, turn: turn, text: text, done: done)
+        case let .voiceGone(agent):
+            Log.info("voice: the voice agent for \(agent) ended")
+            voice.voiceGone(agent: agent, reply: chats[agent]?.transcript.lastReply ?? "")
         case let .agentQueued(req, _, _), let .agentTyped(req, _):
             agentReqs[req] = nil
             unqueued[req] = nil

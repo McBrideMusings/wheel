@@ -63,6 +63,8 @@ public final class VoiceSession {
     public private(set) var subtitle = ""
     /// Why voice mode closed on its own, or was refused; shown by the composer until the next open.
     public private(set) var notice: String?
+    /// The voice agent's process ended: finished replies are read out in full instead.
+    public private(set) var readingFull = false
     /// The card the agent showed since voice opened, as the chip above the orb.
     public private(set) var card: String?
 
@@ -73,6 +75,9 @@ public final class VoiceSession {
     @ObservationIgnored private var lastHeard = 0
     /// wheeld streams the voice agent's words (`voice_said`); without it the last reply is spoken at turn end.
     @ObservationIgnored private var streamed = false
+    /// A spoken turn was sent and its finished reply has not been said, and whether that turn ended.
+    @ObservationIgnored private var owed = false
+    @ObservationIgnored private var ended = false
     /// The voiced agent's turn the words below belong to.
     @ObservationIgnored private var saidTurn: UInt64 = 0
     /// Words of `saidTurn` not yet known to end a sentence.
@@ -110,6 +115,9 @@ public final class VoiceSession {
         mine = nil
         lastHeard = heard
         self.streamed = streamed
+        readingFull = false
+        owed = false
+        ended = false
         quiet()
         transport?.claim()
     }
@@ -182,6 +190,8 @@ public final class VoiceSession {
     public func heard(_ said: Voice.Said?) {
         guard stage == .on, let said, said.owner == agent, said.id > lastHeard else { return }
         lastHeard = said.id
+        owed = true
+        ended = false
         transport?.send(said.owner, said.text)
         engine.sent()
     }
@@ -189,8 +199,28 @@ public final class VoiceSession {
     /// An agent's turn ended: its last reply is spoken when voice mode talks to that agent and the
     /// server streams no voice agent's words.
     public func turnEnded(agent name: String, reply: String) {
-        guard stage == .on, !streamed, name == agent else { return }
+        guard stage == .on, name == agent else { return }
+        ended = true
+        guard !streamed else { return }
+        owed = false
         engine.speak(reply) { _ in }
+    }
+
+    /// `voice_gone`: the voice agent ended, so finished replies are read from here, starting with
+    /// the one it never got to (`reply`, the agent's last).
+    public func voiceGone(agent name: String, reply: String) {
+        guard stage == .on, streamed, name == agent else { return }
+        streamed = false
+        readingFull = true
+        guard owed, ended else { return }
+        owed = false
+        quiet()
+        engine.speak(reply) { _ in }
+    }
+
+    /// The word under the orb, naming the fallback while it listens.
+    public func word(_ face: VoiceFace, phase: Voice.Phase) -> String {
+        readingFull && face == .listening && phase == .listening ? "Listening · reading full replies" : face.word(phase: phase)
     }
 
     /// `voice_said`: a chunk of what the voice agent says for `name`'s turn `turn`. Each sentence is
@@ -207,6 +237,8 @@ public final class VoiceSession {
         let (found, rest) = Self.sentences(in: partial, finished: done)
         partial = rest
         sentences += found
+        // What it says once the turn has ended is the finished reply.
+        if done && ended { owed = false }
         speakNext()
     }
 
