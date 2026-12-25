@@ -18,6 +18,7 @@ use objc2_core_location::CLLocationCoordinate2D;
 use objc2_foundation::{NSPoint, NSProcessInfo, NSRect, NSSize, NSString};
 use objc2_map_kit::{MKAnnotation, MKCoordinateRegion, MKCoordinateSpan, MKMapView, MKPointAnnotation};
 use objc2_quartz_core::CAShapeLayer;
+use wheel_proto::FeedEvent;
 use wheel_webkit::WKWebView;
 use serde_json::{Map, Value, json};
 use std::{
@@ -27,7 +28,7 @@ use std::{
     ptr::NonNull,
     rc::Rc,
 };
-use wheel_gpui_core::native::{BrowserEvent, EmbedPicture, Embedded, Frame, Host, Mouse, MouseKind, PictureSource, Pixels, StreamTouch};
+use wheel_gpui_core::native::{BrowserEvent, EmbedPicture, Embedded, FeedFrame, Frame, Host, Mouse, MouseKind, PictureSource, Pixels, StreamTouch};
 
 /// A page's `ui.Map` in its slot: where it was asked to look (latitude, longitude, span), whether
 /// it has looked there yet, and the markers it shows.
@@ -258,6 +259,7 @@ impl PaneHost {
             maps: RefCell::default(),
             streams: RefCell::default(),
             looks: RefCell::default(),
+            feeds: RefCell::default(),
         });
         // A press lands on a native view before GPUI sees it, so the GPUI view hears of it here
         // and closes what a press away closes (its popovers), as a Swift popover closes on one.

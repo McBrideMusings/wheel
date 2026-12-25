@@ -1,6 +1,6 @@
 //! The panes this window feeds to a watcher (ADR-0083): one picture after another, sent to wheeld
 //! over HTTP, while wheeld says someone watches.
-use super::{Client, now_ms};
+use super::{Client, settings::now_ms};
 use gpui::Context;
 use std::{
     collections::HashMap,
