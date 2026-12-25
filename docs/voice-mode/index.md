@@ -123,4 +123,4 @@ Design canvas: https://claude.ai/artifact/XfjmQGaLfjHkYHJ2338FcF (Mobile page, V
 
 ## Timing
 
-The app log (category `speech`) holds one line per live preview, `voice: live words N ms after the audio`, and two per sent turn, `out N ms after the person stopped` and `wheeld accepted the turn N ms after the person stopped`.
+The app log (category `speech`) holds one line per live preview, `voice: live words N ms after the audio`, one per finished phrase, `voice: phrase words N ms after it ended`, and two per sent turn, `out N ms after the person stopped` and `wheeld accepted the turn N ms after the person stopped`.

@@ -38,8 +38,8 @@ pub enum Cmd {
     VoiceInterrupt,
     /// Whether the voiced agent is working.
     VoiceWorking(bool),
-    /// The window sent the turn the person said.
-    VoiceSent,
+    /// The window sent the turn the person said; `reached` is false when no link to wheeld took it.
+    VoiceSent { reached: bool },
     /// Whether wheeld took that turn.
     VoiceAccepted(bool),
     /// Whether wheeld's voice agent is up.
@@ -229,8 +229,8 @@ impl Speech {
                 self.run_voice(effects);
             }
             Cmd::VoiceWorking(on) => self.voice.set_working(on),
-            Cmd::VoiceSent => {
-                self.sending = self.stopped.take();
+            Cmd::VoiceSent { reached } => {
+                self.sending = self.stopped.take().filter(|_| reached);
                 let effects = self.voice.sent();
                 self.run_voice(effects);
             }
@@ -359,12 +359,16 @@ impl Speech {
             Event::Partial { session, text } => return self.voice.partial(session, text),
             Event::TurnEnded { session } => self.voice.turn_ended(session),
             Event::Said { session, result, ms, seconds, stopped } => {
-                self.stopped = Some(stopped);
                 match &result {
                     Ok(text) => log(format!("voice: heard {} character(s) from {seconds:.1} s of audio, transcribed in {ms} ms, out {} ms after the person stopped", text.trim().chars().count(), stopped.elapsed().as_millis())),
                     Err(why) => log(format!("voice: could not transcribe: {why}")),
                 }
+                let said = self.voice.said_count();
                 let effects = self.voice.transcribed(session, result);
+                // Only a turn to send is timed, not a command, a filler or a noise.
+                if self.voice.said_count() != said {
+                    self.stopped = Some(stopped);
+                }
                 self.run_voice(effects);
             }
             Event::SpeechBuffer { speech, buffer } => {

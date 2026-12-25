@@ -196,7 +196,7 @@ impl Client {
             s.send_req = req;
             s.owed = req.is_some();
         }
-        speech::send(Cmd::VoiceSent);
+        speech::send(Cmd::VoiceSent { reached: req.is_some() });
         match req {
             Some(req) => {
                 self.spoken_reqs.insert(req, (agent.to_owned(), text));

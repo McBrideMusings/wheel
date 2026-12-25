@@ -244,7 +244,9 @@ impl State {
                 self.turn.silent = 0;
                 self.turn.unseen = 0;
                 send(Event::Partial { session, text: self.turn.words.clone() });
-                log_live_words(at, phrase.len());
+                // Counted from the phrase's last sound, `PHRASE_PAUSE` before the VAD reported it.
+                let since = at.elapsed() + Duration::from_secs_f32(PHRASE_PAUSE + after as f32 / RATE as f32);
+                crate::applog::info("speech", &format!("voice: phrase words {} ms after it ended, from {:.1} s", since.as_millis(), phrase.len() as f32 / RATE as f32));
             }
             if !speaking && self.turn.open {
                 self.turn.silent += window.len();

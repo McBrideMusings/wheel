@@ -758,6 +758,11 @@ impl Voice {
         still(self) == still(other)
     }
 
+    /// How many turns to send have been heard.
+    pub fn said_count(&self) -> u64 {
+        self.said_count
+    }
+
     /// Whether a reply waits for the person's turn to be sent.
     pub fn reply_waiting(&self) -> bool {
         self.waiting.is_some()
