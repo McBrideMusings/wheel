@@ -124,3 +124,4 @@ if step empty; then
   ack empty
 fi
 ios_ui_finish panes
+finish

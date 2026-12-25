@@ -74,6 +74,9 @@ pub trait Host {
     fn reload(&self, pane: &str) -> bool;
     /// `render_pane` `id` when `pane`'s slot holds a WKWebView, answered with a frame; false when it holds none.
     fn render(&self, id: u64, pane: &str, full: bool) -> bool;
+    /// Count `pane`'s web view visible for `seconds`, as a recording does, for a check of the hidden
+    /// app; false when the slot holds none.
+    fn hold(&self, pane: &str, seconds: f64) -> bool;
     /// The pictures of plugin pane `pane`'s shown embed slots (`<pane>#<node>`: a web page, a map, a
     /// video stream), handed to `done` once every one is drawn; a slot that drew nothing is left out.
     fn embed_pictures(&self, pane: &str, done: Box<dyn FnOnce(Vec<EmbedPicture>)>);
@@ -421,6 +424,10 @@ impl Native {
     /// false when it holds none.
     pub fn render(&self, id: u64, pane: &str, full: bool) -> bool {
         self.host().is_some_and(|h| h.render(id, pane, full))
+    }
+    /// [`Host::hold`]; false without a host.
+    pub fn hold(&self, pane: &str, seconds: f64) -> bool {
+        self.host().is_some_and(|h| h.hold(pane, seconds))
     }
     /// Plugin pane `pane`'s embed slot pictures ([`Host::embed_pictures`]); none without a host.
     pub fn embed_pictures(&self, pane: &str, done: Box<dyn FnOnce(Vec<EmbedPicture>)>) {

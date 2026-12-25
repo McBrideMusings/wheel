@@ -24,3 +24,4 @@ plog . || true
 check "the phone dialled the node's /ws with no code" grep -q "pairing with tailnet node wss://$NODE/ws" "$PLOG"
 check "the node paired the phone" grep -q "paired with wss://$NODE/ws" "$PLOG"
 ios_ui_finish addtailnet
+finish

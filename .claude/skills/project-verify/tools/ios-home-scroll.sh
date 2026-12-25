@@ -14,3 +14,4 @@ start_daemon --state-file "$SCR/spaces.json"
 for i in $(seq -w 1 20); do mkdir -p "$SCR/sp$i"; w space new --dir "$SCR/sp$i" >/dev/null; done
 ios_ui_start HomeUITests/testHomeKeepsScroll
 ios_ui_finish home
+finish

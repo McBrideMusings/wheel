@@ -27,6 +27,9 @@ final class WebPane: NSObject, WKNavigationDelegate {
         self.path = path
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: store)
+        // A page's video plays in the page, and its sound starts without a tap.
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
         let pages = PageSchemeHandler(pane: pane, daemon: daemon)
         config.setURLSchemeHandler(pages, forURLScheme: WebPanes.scheme)
         view = WKWebView(frame: .zero, configuration: config)

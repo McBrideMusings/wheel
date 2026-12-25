@@ -78,6 +78,16 @@ impl Client {
                 let (id, result) = self.eval_for_debug(pane, js);
                 return Answer::Eval(id, result);
             }
+            // Count the pane's page visible for `seconds`, so a hidden app's page runs as one on screen.
+            "/web/hold" => {
+                let (Some(pane), Some(seconds)) = (q("pane"), q("seconds").and_then(|s| s.parse::<f64>().ok())) else { return refuse(BAD, "pane=<id> and seconds=<n> are required") };
+                self.open_waiting_view(&pane);
+                if !self.native.hold(&pane, seconds) {
+                    return refuse(MISSING, &format!("pane {pane} has no web view"));
+                }
+                self.log(format!("debug: web hold on {pane} for {seconds} s"));
+                return ok(serde_json::json!({}));
+            }
             "/key" => {
                 let Some(keys) = q("keys") else { return refuse(BAD, "keys=<chord> is required") };
                 let Some(chord) = crate::keymap::KeyChord::parse(&keys) else { return refuse(BAD, "keys must be a chord such as shift+cmd+d or escape") };

@@ -55,3 +55,4 @@ if step unticked; then
 fi
 cp "$SYNC/tree.txt" "$SHOTS/marks-tree.txt" 2>/dev/null
 ios_ui_finish marks
+finish
