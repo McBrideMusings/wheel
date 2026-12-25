@@ -1603,8 +1603,8 @@ public enum ServerMsg: Sendable {
     /// The lease `key` changed hands: its holder's connection id, or nil once released or closed.
     case lease(key: String, owner: String?)
     /// What the voice agent says for the voiced agent `agent` (ADR-0059), to the holder of the `voice` lease:
-    /// `text` is a chunk to append for its turn `turn`; `done` (with no text) ends one feed of that turn.
-    case voiceSaid(agent: String, turn: UInt64, text: String, done: Bool)
+    /// `text` is a chunk to append for its turn `turn`; `done` (with no text) ends one feed of that turn, and `reply` says that feed is the finished reply.
+    case voiceSaid(agent: String, turn: UInt64, text: String, done: Bool, reply: Bool)
     /// The voice agent speaking for `agent` ended on its own: nothing more of it is coming.
     case voiceGone(agent: String)
     case ok(req: UInt64)
@@ -1620,7 +1620,7 @@ public enum ServerMsg: Sendable {
 
 extension ServerMsg: Decodable {
     private enum K: String, CodingKey {
-        case ev, buttons, file, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, plugins, bookmarks, views, presets
+        case ev, buttons, file, req, stream, socket, notice, title, fields, kind, version, log_path, uptime_secs, `protocol`, compat, ops, quiet_ops, terms, perms, id, pid, replay_bytes, data, mime, code, turn, state, events, entries, paths, event, agent, perm, choice, message, spaces, clients, pane, term, config, options, url, space, settings, now, board, conversations, more, commands, artifacts, context, footer, view, conversation, agents, shell_integration, login_path, logs, host, dirs, listen, addresses, port, fingerprint, problem, token, expires_ms, devices, device, credential, tools, result, contents, name, address, paired, command, window, to, status, space_status, sessions, path, error, roots, scope, cwd, builtins, edited, homes, checked, found, start, lines, action, arg, procs, login, full, level, text, brief, given, files, truncated, chunk, source, modules, feed, params, value, patch, stale, plugin, plugin_pane, origin, session, artifact, width, height, tasks, key, owner, server, done, reply, plugins, bookmarks, views, presets
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -1685,9 +1685,11 @@ extension ServerMsg: Decodable {
         case "voice_gone":
             self = .voiceGone(agent: try c.decode(String.self, forKey: .agent))
         case "voice_said":
+            let text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+            let done = try c.decodeIfPresent(Bool.self, forKey: .done) ?? false
+            let reply = try c.decodeIfPresent(Bool.self, forKey: .reply) ?? false
             self = .voiceSaid(agent: try c.decode(String.self, forKey: .agent), turn: try c.decode(UInt64.self, forKey: .turn),
-                              text: try c.decodeIfPresent(String.self, forKey: .text) ?? "",
-                              done: try c.decodeIfPresent(Bool.self, forKey: .done) ?? false)
+                              text: text, done: done, reply: reply)
         case "stopping":
             self = .stopping
         case "agent_title":

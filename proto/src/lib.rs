@@ -3207,7 +3207,8 @@ pub enum ServerMsg {
     /// connection that holds the `voice` lease: `text` is a chunk to append, spoken for the voiced
     /// agent's turn `turn`, and `ms` the milliseconds since the person's message of that turn was
     /// sent. `done` (with no text) ends what it says for one feed: a message, a step of the turn or its reply;
-    /// a feed it says nothing about sends no event at all. Never part of the
+    /// a feed it says nothing about sends no event at all. `reply`: the
+    /// feed is the voiced agent's finished reply, not the acknowledgement of the person's message. Never part of the
     /// voiced agent's transcript.
     VoiceSaid {
         agent: String,
@@ -3217,6 +3218,8 @@ pub enum ServerMsg {
         ms: u64,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         done: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reply: bool,
     },
     /// The voice agent speaking for `agent` ended on its own, sent to the connection that holds
     /// the `voice` lease: nothing more of it is coming.

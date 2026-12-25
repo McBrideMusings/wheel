@@ -126,9 +126,19 @@ import Testing
         session.claimed(owner: "c1")
         session.heard(Voice.Said(owner: "w5", text: "run the tests", id: 1))
         session.turnEnded(agent: "w5", reply: "They pass.")
-        session.voiceSaid(agent: "w5", turn: 1, text: "All green.", done: true)
+        session.voiceSaid(agent: "w5", turn: 1, text: "All green.", done: true, reply: true)
         session.voiceGone(agent: "w5", reply: "They pass.", busy: false)
         #expect(engine.log == ["start w5", "sent", "speak All green."])
+    }
+
+    @Test func anAcknowledgementThatEndsAfterTheTurnLeavesTheReplyOwed() {
+        let (session, engine, _) = opened(streamed: true)
+        session.claimed(owner: "c1")
+        session.heard(Voice.Said(owner: "w5", text: "what branch", id: 1))
+        session.turnEnded(agent: "w5", reply: "Main.")
+        session.voiceSaid(agent: "w5", turn: 1, text: "Checking.", done: true)
+        session.voiceGone(agent: "w5", reply: "Main.", busy: false)
+        #expect(engine.log.last == "speak Main.")
     }
 
     @Test func aVoiceAgentThatDiesWhileTheAgentWorksReadsNothingUntilTheTurnEnds() {

@@ -368,11 +368,11 @@ impl Client {
     }
 
     /// `voice_said`: what the voice agent says for this window's voiced agent, spoken as it streams.
-    pub(super) fn on_voice_said(&mut self, agent: &str, turn: u64, text: &str, done: bool) {
+    pub(super) fn on_voice_said(&mut self, agent: &str, turn: u64, text: &str, done: bool, reply: bool) {
         if self.voice.as_ref().is_none_or(|s| s.agent != agent || s.holder.is_none()) {
             return;
         }
-        let finished = done && !self.transcripts.get(agent).is_some_and(Transcript::busy);
+        let finished = done && reply && !self.transcripts.get(agent).is_some_and(Transcript::busy);
         if let Some(s) = self.voice.as_mut().filter(|_| finished) {
             s.owed = false;
         }

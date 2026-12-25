@@ -63,7 +63,7 @@ public final class VoiceSession {
     public private(set) var subtitle = ""
     /// Why voice mode closed on its own, or was refused; shown by the composer until the next open.
     public private(set) var notice: String?
-    /// The voice agent's process ended: finished replies are read out in full instead.
+    /// No voice agent (it ended, or never started): finished replies are read out in full instead.
     public private(set) var readingFull = false
     /// The card the agent showed since voice opened, as the chip above the orb.
     public private(set) var card: String?
@@ -221,7 +221,7 @@ public final class VoiceSession {
     /// `voice_said`: a chunk of what the voice agent says for `name`'s turn `turn`. Each sentence is
     /// spoken once it is finished, in order; `done` finishes what is left. Words of a newer turn drop
     /// what an older one still had queued.
-    public func voiceSaid(agent name: String, turn: UInt64, text: String, done: Bool, busy: Bool = false) {
+    public func voiceSaid(agent name: String, turn: UInt64, text: String, done: Bool, reply: Bool = false, busy: Bool = false) {
         guard stage == .on, streamed, name == agent, turn > cutThrough, turn >= saidTurn else { return }
         if turn > saidTurn {
             saidTurn = turn
@@ -232,8 +232,8 @@ public final class VoiceSession {
         let (found, rest) = Self.sentences(in: partial, finished: done)
         partial = rest
         sentences += found
-        // What it says once the agent is idle is the finished reply.
-        if done && !busy { owed = false }
+        // A reply line that ends while the agent is busy again is not the one owed.
+        if done && reply && !busy { owed = false }
         speakNext()
     }
 

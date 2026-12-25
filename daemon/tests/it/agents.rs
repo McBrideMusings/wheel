@@ -6595,14 +6595,14 @@ async fn queue_turn(ws: &mut Ws, req: u64, agent: &str, text: &str) -> u64 {
 
 /// Everything the voice agent says for `turn` up to its next `done`, the `ms` of its last chunk,
 /// and every turn it spoke for before.
-async fn voice_said(ws: &mut Ws, turn: u64) -> (String, u64, Vec<u64>) {
+async fn voice_said(ws: &mut Ws, turn: u64) -> (String, u64, Vec<u64>, bool) {
     let (mut text, mut before) = (String::new(), Vec::new());
     loop {
-        if let ServerMsg::VoiceSaid { turn: t, text: chunk, ms, done, .. } = recv(ws).await {
+        if let ServerMsg::VoiceSaid { turn: t, text: chunk, ms, done, reply, .. } = recv(ws).await {
             if t != turn {
                 before.push(t);
             } else if done {
-                return (text, ms, before);
+                return (text, ms, before, reply);
             } else {
                 text.push_str(&chunk);
             }
@@ -6656,11 +6656,13 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     // Case 1: the voice agent acknowledges the message while the voiced agent is still silent,
     // then speaks the gist of its reply once the turn ends.
     let turn = queue_turn(&mut chat, 208, &agent, "hold first 3000 then answer").await;
-    let (ack, ack_ms, _) = voice_said(&mut phone, turn).await;
+    let (ack, ack_ms, _, is_reply) = voice_said(&mut phone, turn).await;
+    assert!(!is_reply, "an acknowledgement is not the reply");
     let acked_at = wheel_proto::unix_ms_now();
     assert_eq!(ack, "Voice says: hold first 3000 then answer.");
     assert!(ack_ms < 2500, "acknowledged {ack_ms} ms after sending");
-    let (gist, gist_ms, _) = voice_said(&mut phone, turn).await;
+    let (gist, gist_ms, _, is_reply) = voice_said(&mut phone, turn).await;
+    assert!(is_reply, "the line about the finished reply says so");
     assert_eq!(gist, "Voice says: echo: hold first 3000 then answer.");
     assert!(gist_ms >= 3000, "the gist comes after the reply, {gist_ms} ms after sending");
 
@@ -6680,16 +6682,16 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     let slow = queue_turn(&mut chat, 210, &agent, "slow voice one").await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let next = queue_turn(&mut chat, 211, &agent, "second message").await;
-    let (said, _, before) = voice_said(&mut phone, next).await;
+    let (said, _, before, _) = voice_said(&mut phone, next).await;
     assert_eq!(said, "Voice says: second message.");
     assert!(!before.contains(&slow), "nothing was said for the interrupted message: {before:?}");
 
     // Nothing is said partway through a turn: after the acknowledgement, the gist of the reply is
     // the next thing said, though the turn wrote text and ran a tool call first.
     let narrated = queue_turn(&mut chat, 300, &agent, "narrate").await;
-    let (ack, _, _) = voice_said(&mut phone, narrated).await;
+    let (ack, _, _, _) = voice_said(&mut phone, narrated).await;
     assert_eq!(ack, "Voice says: narrate.");
-    let (gist, gist_ms, _) = voice_said(&mut phone, narrated).await;
+    let (gist, gist_ms, _, _) = voice_said(&mut phone, narrated).await;
     // The fake voice agent says the reply's first line: text from before the tool call is kept.
     assert_eq!(gist, "Voice says: Looking at the parser.");
     assert!(gist_ms >= 3000, "the gist comes after the reply, {gist_ms} ms after sending");
@@ -6699,9 +6701,9 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     let old = queue_turn(&mut chat, 302, &agent, "narrate twice").await;
     voice_said(&mut phone, old).await;
     let next = queue_turn(&mut chat, 303, &agent, "plain message").await;
-    let (ack, _, before) = voice_said(&mut phone, next).await;
+    let (ack, _, before, _) = voice_said(&mut phone, next).await;
     assert_eq!(ack, "Voice says: plain message.");
-    let (gist, _, after) = voice_said(&mut phone, next).await;
+    let (gist, _, after, _) = voice_said(&mut phone, next).await;
     assert_eq!(gist, "Voice says: echo: plain message.");
     assert!(!before.contains(&old) && !after.contains(&old), "nothing more was said for the old turn: {before:?} {after:?}");
 
@@ -6780,10 +6782,10 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
     // Case 1: the voice agent speaks the message while the voiced agent is silent, then the gist
     // of its reply, which is the whole prompt echoed: the voice line rides beside the message.
     let turn = queue_turn(&mut chat, 4, &agent, "hold first 3000 then answer").await;
-    let (ack, ack_ms, _) = voice_said(&mut phone, turn).await;
+    let (ack, ack_ms, _, _) = voice_said(&mut phone, turn).await;
     assert_eq!(ack, "Voice says: hold first 3000 then answer.");
     assert!(ack_ms < 2500, "acknowledged {ack_ms} ms after sending");
-    let (gist, gist_ms, _) = voice_said(&mut phone, turn).await;
+    let (gist, gist_ms, _, _) = voice_said(&mut phone, turn).await;
     assert_eq!(gist, "Voice says: echo: hold first 3000 then answer.");
     assert!(gist_ms >= 3000, "the gist comes after the reply, {gist_ms} ms after sending");
     let told = reply(&mut chat, &agent, "show voice").await;

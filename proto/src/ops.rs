@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn each_listed_event_is_a_server_msg_and_status_lists_it_after_the_ops() {
         let name = |msg: crate::ServerMsg| serde_json::to_value(&msg).unwrap()["ev"].as_str().unwrap().to_owned();
-        let said = name(crate::ServerMsg::VoiceSaid { agent: "a".into(), turn: 1, text: "Hi.".into(), ms: 5, done: false });
+        let said = name(crate::ServerMsg::VoiceSaid { agent: "a".into(), turn: 1, text: "Hi.".into(), ms: 5, done: false, reply: false });
         let gone = name(crate::ServerMsg::VoiceGone { agent: "a".into() });
         assert_eq!(EVENTS, [said.as_str(), gone.as_str()]);
         let listed: Vec<&str> = offered().collect();
