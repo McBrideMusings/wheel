@@ -207,6 +207,8 @@ pub struct VoiceAudio {
     /// The working sound's own player, on the same engine so the microphone does not hear it.
     ticks: Retained<AVAudioPlayerNode>,
     ticking: bool,
+    /// Nothing is to be heard (the check's runs).
+    silent: bool,
     synthesizer: Retained<AVSpeechSynthesizer>,
     speech_format: Retained<AVAudioFormat>,
     uses_mic: bool,
@@ -301,6 +303,7 @@ impl VoiceAudio {
                 player,
                 ticks,
                 ticking: false,
+                silent,
                 synthesizer: AVSpeechSynthesizer::new(),
                 speech_format,
                 uses_mic: file.is_none(),
@@ -417,6 +420,17 @@ impl VoiceAudio {
     }
 
     /// Stop speaking at once; buffers of what was being said are dropped.
+    /// The speech at a fifth of its volume, or back at full.
+    pub fn duck(&self, on: bool) {
+        let volume = match (self.silent, on) {
+            (true, _) => 0.,
+            (false, true) => 0.2,
+            (false, false) => 1.,
+        };
+        // SAFETY: on the main thread.
+        unsafe { self.player.setVolume(volume) }
+    }
+
     pub fn silence(&mut self) {
         self.current.store(0, Ordering::Relaxed);
         self.queued = 0;
