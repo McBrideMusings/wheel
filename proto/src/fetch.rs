@@ -371,7 +371,8 @@ struct Peer {
 struct Idle {
     peer: Peer,
     sender: Sender,
-    since: std::time::Instant,
+    /// Wall time: an `Instant` stands still while a Mac sleeps, and the connection does not survive it.
+    since: std::time::SystemTime,
 }
 
 fn page_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
@@ -384,7 +385,7 @@ fn page_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
 
 fn idle() -> std::sync::MutexGuard<'static, Vec<Idle>> {
     let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-    idle.retain(|i| !i.sender.is_closed() && i.since.elapsed() < IDLE_FOR);
+    idle.retain(|i| !i.sender.is_closed() && i.since.elapsed().is_ok_and(|age| age < IDLE_FOR));
     idle
 }
 
@@ -399,7 +400,13 @@ fn keep(peer: Peer, sender: Sender) {
     if idle.len() >= IDLE_CAP {
         idle.remove(0);
     }
-    idle.push(Idle { peer, sender, since: std::time::Instant::now() });
+    idle.push(Idle { peer, sender, since: std::time::SystemTime::now() });
+    drop(idle);
+    // Closed on time, not at the next request: each holds one of wheeld's places.
+    tokio::spawn(async {
+        tokio::time::sleep(IDLE_FOR).await;
+        drop(self::idle());
+    });
 }
 
 /// Send `request` on a kept connection to `peer`, or a new one, and hand back the reply and the
