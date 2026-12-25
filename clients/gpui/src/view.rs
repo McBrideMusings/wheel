@@ -2558,7 +2558,7 @@ impl Client {
         if let Some(leaf) = &focused
             && !k.modifiers.platform
             && !k.modifiers.control
-            && (self.address_key(&leaf.id, &k.key) || self.files_path_key(&leaf.id, &k.key) || (leaf.kind == "empty" && self.picker_field_key(&leaf.id, &k.key, k.key_char.as_deref())))
+            && (self.address_key(&leaf.id, &k.key) || self.files_path_key(&leaf.id, &k.key) || (leaf.kind == "empty" && self.picker_field_key(&leaf.id, &k.key)))
         {
             return true;
         }
@@ -2791,7 +2791,7 @@ impl Client {
     }
     /// A key typed while empty pane `pane` has focus. Returns false when it has no picker or its
     /// field does not have the keys.
-    fn picker_field_key(&mut self, pane: &str, key: &str, text: Option<&str>) -> bool {
+    fn picker_field_key(&mut self, pane: &str, key: &str) -> bool {
         let count = self.picker_hits(pane).len();
         let at_rest = self.picker_at_rest(pane);
         let Some(picker) = self.pane_pickers.get_mut(pane).filter(|p| p.field_focused) else { return false };
@@ -2811,17 +2811,8 @@ impl Client {
                     self.picker_open(pane, &item);
                 }
             }
-            "backspace" => {
-                let mut query = picker.query.clone();
-                query.pop();
-                picker.type_text(&query);
-            }
-            _ => {
-                if let Some(t) = text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control)) {
-                    let query = format!("{}{t}", picker.query);
-                    picker.type_text(&query);
-                }
-            }
+            // The field's input edits the query; no other key reaches the pane under it.
+            _ => {}
         }
         true
     }
@@ -3915,8 +3906,12 @@ stages.mark("chrome");
             root = root.child(card);
         }
         crate::crash_guard::clear();
-        self.sync_focus(window, cx);
-        self.note_files_focus(window, cx);
+        // After this draw: an input hears that it got the focus, and starts its caret, only once
+        // the effects of the update that made it have run, and a focus set here would beat them.
+        cx.defer_in(window, |this, window, cx| {
+            this.sync_focus(window, cx);
+            this.note_files_focus(window, cx);
+        });
         // A pane no longer drawn takes its body and what that body recorded with it.
         let bodies = self.bodies.end_frame();
         let live = |scope: &str| scope == scoped::SHELL || bodies.contains(scope);

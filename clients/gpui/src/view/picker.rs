@@ -67,19 +67,15 @@ impl Client {
         }
         buttons = buttons.child(recorded(pane, "picker-buttons", &self.controls));
 
-        let caret = || div().w(px(1.)).h(px(16.)).bg(rgb(crate::racks::ACCENT));
-        let mut text = div().flex_1().min_w(px(0.)).flex().items_center().overflow_hidden().whitespace_nowrap();
-        if typing {
-            text = text.child(div().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(picker.query.clone()));
-            if keyed {
-                text = text.child(caret());
-            }
+        // The focused pane's search is the shared input; any other shows its query as text.
+        let id = super::fields::FieldId::PickerSearch(pane.to_owned());
+        let shown_text = if typing {
+            div().text_color(rgb(crate::racks::TEXT_PRIMARY)).child(picker.query.clone())
         } else {
-            if keyed {
-                text = text.child(caret()).child(div().w(px(6.)));
-            }
-            text = text.child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).text_ellipsis().overflow_hidden().child(pane_picker::PLACEHOLDER));
-        }
+            div().text_color(rgb(crate::racks::TEXT_TERTIARY)).text_ellipsis().child(pane_picker::PLACEHOLDER)
+        };
+        let text = div().flex_1().min_w(px(0.)).flex().items_center().overflow_hidden().whitespace_nowrap()
+            .child(if self.fields.contains_key(&id) { self.field_element(&id, &picker.query) } else { shown_text.into_any_element() });
         let field_pane = pane.to_owned();
         let field = div().id(gpui::ElementId::Name(format!("picker-field-{pane}").into())).relative().h(px(FIELD_H)).w(px(column)).px_3().flex().items_center().gap_2().rounded_md()
             .bg(rgb(crate::racks::SURFACE_CONTROL)).border_1().border_color(rgb(if keyed { crate::racks::ACCENT } else { crate::racks::LINE_DIVIDER })).cursor_text()

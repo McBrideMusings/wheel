@@ -1,6 +1,6 @@
 //! The client's one-line text fields: the browser's address, the space, window and session names,
 //! the command palette's, conversations' and settings' searches, the
-//! processes filter and a setting's value. Each is a gpui-component `InputState`, as the composer
+//! processes filter, an empty pane's picker search and a setting's value. Each is a gpui-component `InputState`, as the composer
 //! is, so each has a caret, a selection, ⌘C, ⌘X, ⌘V, ⌘A and undo. The client keeps each field's
 //! text where it kept it before (`Rename.draft`, `CommandPalette.query`, …): an edit in the input
 //! copies into it, and a text the client sets (a debug route, a reset) goes into the input on the
@@ -20,6 +20,7 @@ pub enum FieldId {
     ConversationSearch,
     ProcessFilter,
     SidebarFilter,
+    PickerSearch(String),
     SettingsSearch(Topic),
     SettingsFilter,
     SettingValue(SettingField),
@@ -52,6 +53,9 @@ pub(super) struct Field {
     pub(super) input: gpui::Entity<InputState>,
     placeholder: String,
     synced: String,
+    /// The input heard that it got the focus, which is what starts its caret blinking.
+    #[cfg(test)]
+    pub(super) heard_focus: bool,
 }
 
 impl Client {
@@ -90,6 +94,13 @@ impl Client {
         }
         if let Some((pane, draft)) = &self.files.path_edit {
             open.push((FieldId::FilesPath(pane.clone()), draft.clone(), "Folder on this machine".into()));
+        }
+        // Last, and only while nothing over the panes reads keys: every field above takes them first.
+        if !self.paused() && !self.typing_elsewhere() && self.menu.is_none() && self.pane_menu.is_none()
+            && let Some(pane) = self.focus.current.as_ref()
+            && let Some(picker) = self.pane_pickers.get(pane).filter(|p| p.field_focused)
+        {
+            open.push((FieldId::PickerSearch(pane.clone()), picker.query.clone(), crate::pane_picker::PLACEHOLDER.into()));
         }
         open
     }
@@ -141,6 +152,11 @@ impl Client {
             }
             FieldId::ProcessFilter => self.procs.filter = text,
             FieldId::SidebarFilter => self.filter_sidebar(text),
+            FieldId::PickerSearch(pane) => {
+                if let Some(picker) = self.pane_pickers.get_mut(pane) {
+                    picker.type_text(&text);
+                }
+            }
             FieldId::SettingsFilter => {
                 self.settings_query = text;
                 self.settings_edit = Some(SettingsEdit::Filter);
@@ -181,6 +197,12 @@ impl Client {
                     let input = cx.new(|cx| InputState::new(window, cx));
                     let field = id.clone();
                     cx.subscribe_in(&input, window, move |this: &mut Self, input, event: &InputEvent, _, cx| {
+                        #[cfg(test)]
+                        if let InputEvent::Focus = event
+                            && let Some(f) = this.fields.get_mut(&field)
+                        {
+                            f.heard_focus = true;
+                        }
                         if let InputEvent::Change = event {
                             let value = input.read(cx).value().to_string();
                             if let Some(f) = this.fields.get_mut(&field) {
@@ -191,6 +213,11 @@ impl Client {
                         }
                     })
                     .detach();
+                    // A web page or terminal view holding the keyboard would keep it, and the
+                    // field's ⌘A and ⌘V with it.
+                    if !settings {
+                        self.native.focus("");
+                    }
                     (input, String::new(), String::new())
                 }
             };
@@ -198,13 +225,13 @@ impl Client {
                 input.update(cx, |state, cx| state.set_placeholder(placeholder.clone(), window, cx));
             }
             let pushed = text != synced;
-            self.fields.insert(id, Field { input: input.clone(), placeholder, synced: text.clone() });
+            #[cfg(test)]
+            let heard_focus = self.fields.get(&id).is_some_and(|f| f.heard_focus);
+            self.fields.insert(id, Field { input: input.clone(), placeholder, synced: text.clone(), #[cfg(test)] heard_focus });
             if pushed && input.read(cx).value() != text.as_str() {
-                // Text goes in by `insert`, which leaves the caret after it.
-                input.update(cx, |state, cx| {
-                    state.set_value("", window, cx);
-                    state.insert(text, window, cx);
-                });
+                // `set_value` leaves the caret after the text and keeps it out of the undo history,
+                // so ⌘Z never takes back the name or address the field opened with.
+                input.update(cx, |state, cx| state.set_value(text, window, cx));
             }
         }
     }
