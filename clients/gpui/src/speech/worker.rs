@@ -9,7 +9,7 @@ use sherpa_rs::silero_vad::{SileroVad, SileroVadConfig};
 use sherpa_rs::transducer::{TransducerConfig, TransducerRecognizer};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const RATE: u32 = 16_000;
 /// The threads one transcription uses: on this Mac two beat one and four (`docs/voice-mode/index.md` §5.9).
@@ -41,7 +41,8 @@ pub enum Job {
     VoiceBegin { session: u64, root: PathBuf, model: Model },
     /// Let go of a loaded speech-to-text model, whose folder is going.
     Unload,
-    VoiceAudio { session: u64, samples: Vec<f32> },
+    /// `at` is when the last of `samples` was captured, so time spent waiting for this thread counts.
+    VoiceAudio { session: u64, samples: Vec<f32>, at: Instant },
     /// Drop a turn half heard (mute).
     VoiceReset,
     VoiceEnd,
@@ -149,9 +150,9 @@ fn run(jobs: Receiver<Job>, events: UnboundedSender<Msg>) {
                 });
                 send(Event::VoiceReady { session, result });
             }
-            Job::VoiceAudio { session, samples } => {
+            Job::VoiceAudio { session, samples, at } => {
                 if state.session == Some(session) {
-                    state.hear(session, samples, &send);
+                    state.hear(session, samples, at, &send);
                 }
             }
             Job::VoiceReset => {
@@ -210,11 +211,13 @@ impl State {
     }
 
     /// Feed the VAD. A start of speech, the turn's words so far and each finished turn go back.
-    fn hear(&mut self, session: u64, samples: Vec<f32>, send: &impl Fn(Event)) {
+    fn hear(&mut self, session: u64, samples: Vec<f32>, at: Instant, send: &impl Fn(Event)) {
         self.partial.extend(samples);
         let whole = self.partial.len() / VAD_WINDOW * VAD_WINDOW;
         let windows: Vec<f32> = self.partial.drain(..whole).collect();
-        for window in windows.chunks(VAD_WINDOW) {
+        for (i, window) in windows.chunks(VAD_WINDOW).enumerate() {
+            // Audio captured after this window.
+            let after = windows.len() - (i + 1) * VAD_WINDOW + self.partial.len();
             let Some((_, vad)) = self.vad.as_mut() else { return };
             vad.accept_waveform(window.to_vec());
             self.kept.extend_from_slice(window);
@@ -241,6 +244,7 @@ impl State {
                 self.turn.silent = 0;
                 self.turn.unseen = 0;
                 send(Event::Partial { session, text: self.turn.words.clone() });
+                log_live_words(at, phrase.len());
             }
             if !speaking && self.turn.open {
                 self.turn.silent += window.len();
@@ -251,7 +255,10 @@ impl State {
                         Some(_) => Ok(turn.words),
                         None => Err("the speech model is not loaded".into()),
                     };
-                    send(Event::Said { session, result, ms: turn.ms, seconds: turn.seconds });
+                    // The VAD reports a phrase `PHRASE_PAUSE` into the silence; `silent` counts on.
+                    let quiet = PHRASE_PAUSE + (turn.silent + after) as f32 / RATE as f32;
+                    let stopped = at.checked_sub(Duration::from_secs_f32(quiet)).unwrap_or(at);
+                    send(Event::Said { session, result, ms: turn.ms, seconds: turn.seconds, stopped });
                 }
             }
             if !self.speaking && self.kept.len() > KEPT {
@@ -271,9 +278,15 @@ impl State {
                     crate::applog::info("speech", &format!("voice: live words paused for this turn, a look at {:.1} s took {} ms", self.kept.len() as f32 / RATE as f32, took.as_millis()));
                 }
                 send(Event::Partial { session, text: self.turn.join(&text) });
+                log_live_words(at, self.kept.len());
             }
         }
     }
+}
+
+/// One line per live preview: how long after its audio was captured the words were out.
+fn log_live_words(at: Instant, samples: usize) {
+    crate::applog::info("speech", &format!("voice: live words {} ms after the audio, from {:.1} s", at.elapsed().as_millis(), samples as f32 / RATE as f32));
 }
 
 /// The turn the VAD found at `start` for `len` samples, from what was kept (`kept[0]` being sample
@@ -346,7 +359,7 @@ mod tests {
         audio.resize(audio.len() + 2 * RATE as usize, 0.);
         let ended = std::cell::Cell::new(0);
         for buffer in audio.chunks(1600) {
-            state.hear(1, buffer.to_vec(), &|event| {
+            state.hear(1, buffer.to_vec(), Instant::now(), &|event| {
                 if matches!(event, Event::TurnEnded { .. }) {
                     ended.set(ended.get() + 1);
                 }

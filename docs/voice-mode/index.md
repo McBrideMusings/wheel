@@ -120,3 +120,7 @@ The round button at the right end of the composer's lower row is voice mode whil
 4. The part shared by every agent view: the orb, captions, the pill, and the approval card.
 
 Design canvas: https://claude.ai/artifact/XfjmQGaLfjHkYHJ2338FcF (Mobile page, Voice mode row).
+
+## Timing
+
+The app log (category `speech`) holds one line per live preview, `voice: live words N ms after the audio`, and two per sent turn, `out N ms after the person stopped` and `wheeld accepted the turn N ms after the person stopped`.
