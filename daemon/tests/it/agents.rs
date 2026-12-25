@@ -6435,7 +6435,7 @@ async fn one_client_holds_voice_and_a_claim_elsewhere_takes_it() {
     };
     assert!(ops.iter().any(|o| o == "lease_claim") && ops.iter().any(|o| o == "lease_release"), "{ops:?}");
 
-    send(&mut phone, ClientMsg::LeaseClaim { req: Some(101), key: "voice".into() }).await;
+    send(&mut phone, ClientMsg::LeaseClaim { req: Some(101), key: "voice".into(), token: None }).await;
     let phone_id = loop {
         if let ServerMsg::LeaseClaimed { req: 101, key, owner } = recv(&mut phone).await {
             assert_eq!(key, "voice");
@@ -6444,8 +6444,8 @@ async fn one_client_holds_voice_and_a_claim_elsewhere_takes_it() {
     };
     assert_eq!(next_lease(&mut mac, "voice").await, Some(phone_id.clone()));
 
-    send(&mut mac, ClientMsg::LeaseClaim { req: Some(102), key: "other".into() }).await;
-    send(&mut mac, ClientMsg::LeaseClaim { req: Some(103), key: "voice".into() }).await;
+    send(&mut mac, ClientMsg::LeaseClaim { req: Some(102), key: "other".into(), token: None }).await;
+    send(&mut mac, ClientMsg::LeaseClaim { req: Some(103), key: "voice".into(), token: Some("mac-call".into()) }).await;
     let mac_id = loop {
         if let ServerMsg::LeaseClaimed { req: 103, owner, .. } = recv(&mut mac).await {
             break owner;
@@ -6473,7 +6473,7 @@ async fn one_client_holds_voice_and_a_claim_elsewhere_takes_it() {
     };
     assert_eq!(leases.get("voice"), Some(&mac_id), "{leases:?}");
 
-    send(&mut phone, ClientMsg::LeaseClaim { req: Some(108), key: "Voice Mode!".into() }).await;
+    send(&mut phone, ClientMsg::LeaseClaim { req: Some(108), key: "Voice Mode!".into(), token: None }).await;
     loop {
         if let ServerMsg::Error { req: Some(108), message, .. } = recv(&mut phone).await {
             assert!(message.contains("lease key"), "{message:?}");
@@ -6500,10 +6500,34 @@ async fn one_client_holds_voice_and_a_claim_elsewhere_takes_it() {
     }
     assert!(freed.contains_key("voice") && freed.contains_key("other"), "closing frees every key it held");
 
-    send(&mut phone, ClientMsg::LeaseClaim { req: Some(105), key: "voice".into() }).await;
+    send(&mut phone, ClientMsg::LeaseClaim { req: Some(105), key: "voice".into(), token: None }).await;
     send(&mut phone, ClientMsg::LeaseRelease { req: Some(106), key: "voice".into() }).await;
     loop {
         if let ServerMsg::Ok { req: 106 } = recv(&mut phone).await {
+            break;
+        }
+    }
+
+    // A dropped client takes the lease back only while nobody else has it.
+    let mut back = connect(&url).await;
+    send(&mut back, ClientMsg::LeaseReclaim { req: Some(109), key: "voice".into(), token: "mac-call".into() }).await;
+    loop {
+        if let ServerMsg::LeaseClaimed { req: 109, .. } = recv(&mut back).await {
+            break;
+        }
+    }
+    let mut late = connect(&url).await;
+    send(&mut late, ClientMsg::LeaseReclaim { req: Some(110), key: "voice".into(), token: "other-call".into() }).await;
+    loop {
+        if let ServerMsg::Error { req: Some(110), message, .. } = recv(&mut late).await {
+            assert!(message.contains("another connection holds"), "{message:?}");
+            break;
+        }
+    }
+    // The old connection, not yet seen to have closed, does not keep it from its own client.
+    send(&mut late, ClientMsg::LeaseReclaim { req: Some(111), key: "voice".into(), token: "mac-call".into() }).await;
+    loop {
+        if let ServerMsg::LeaseClaimed { req: 111, .. } = recv(&mut late).await {
             break;
         }
     }
@@ -6571,14 +6595,14 @@ async fn queue_turn(ws: &mut Ws, req: u64, agent: &str, text: &str) -> u64 {
 
 /// Everything the voice agent says for `turn` up to its next `done`, the `ms` of its last chunk,
 /// and every turn it spoke for before.
-async fn voice_said(ws: &mut Ws, turn: u64) -> (String, u64, Vec<u64>) {
+async fn voice_said(ws: &mut Ws, turn: u64) -> (String, u64, Vec<u64>, bool) {
     let (mut text, mut before) = (String::new(), Vec::new());
     loop {
-        if let ServerMsg::VoiceSaid { turn: t, text: chunk, ms, done, .. } = recv(ws).await {
+        if let ServerMsg::VoiceSaid { turn: t, text: chunk, ms, done, reply, .. } = recv(ws).await {
             if t != turn {
                 before.push(t);
             } else if done {
-                return (text, ms, before);
+                return (text, ms, before, reply);
             } else {
                 text.push_str(&chunk);
             }
@@ -6586,7 +6610,57 @@ async fn voice_said(ws: &mut Ws, turn: u64) -> (String, u64, Vec<u64>) {
     }
 }
 
-/// `agent_voice` (ADR-0055, ADR-0059): refused without the `voice` lease and for Codex and pi;
+/// Each client's call holds a lease of its own: two connections keep a call each, on two agents or
+/// one, and a connection moving its call to a new lease keeps it when it gives the old one up.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_client_keeps_its_own_voice_call() {
+    let url = start_daemon().await;
+    let (_, pane) = space(&url, "/tmp").await;
+    let agent = start_agent(&url, &pane, None).await;
+    let mut phone = connect(&url).await;
+    let mut mac = connect(&url).await;
+    let mut watch = connect(&url).await;
+    attach(&mut watch, &agent, 50).await;
+    let claim = |req, key: &str| ClientMsg::LeaseClaim { req: Some(req), key: key.into(), token: None };
+    let release = |req, key: &str| ClientMsg::LeaseRelease { req: Some(req), key: key.into() };
+    let voice = |req, agent: &str| ClientMsg::AgentVoice { req: Some(req), agent: Some(agent.into()) };
+
+    send(&mut phone, claim(1, "voice.phone")).await;
+    while !matches!(recv(&mut phone).await, ServerMsg::LeaseClaimed { req: 1, .. }) {}
+    op_result(&mut phone, 2, voice(2, &agent)).await.unwrap();
+    let phones = voice_pid(&mut watch, 3).await;
+
+    send(&mut mac, claim(4, "voice.mac")).await;
+    while !matches!(recv(&mut mac).await, ServerMsg::LeaseClaimed { req: 4, .. }) {}
+    op_result(&mut mac, 5, voice(5, &agent)).await.unwrap();
+    let macs = voice_pid(&mut watch, 6).await;
+    assert_ne!(phones, macs, "each call has a voice agent");
+    assert!(alive(phones), "the Mac's call does not end the phone's");
+
+    // The Mac moves its call to a new lease on the same connection, names it, then gives the old one up.
+    send(&mut mac, claim(7, "voice.mac-2")).await;
+    while !matches!(recv(&mut mac).await, ServerMsg::LeaseClaimed { req: 7, .. }) {}
+    op_result(&mut mac, 70, voice(70, &agent)).await.unwrap();
+    let macs = voice_pid(&mut watch, 71).await;
+    op_result(&mut mac, 8, release(8, "voice.mac")).await.unwrap();
+    assert!(alive(macs), "giving the old lease up leaves the moved call");
+
+    // Another move whose new call is never named: the old lease takes its call with it.
+    send(&mut mac, claim(72, "voice.mac-3")).await;
+    while !matches!(recv(&mut mac).await, ServerMsg::LeaseClaimed { req: 72, .. }) {}
+    op_result(&mut mac, 9, release(9, "voice.mac-2")).await.unwrap();
+    assert!(ended(macs).await, "a released lease ends the call named under it");
+    assert!(alive(phones), "the phone's call goes on");
+    let (named, _) = status_voice(&mut watch, 10).await;
+    assert_eq!(named, Some(agent.clone()));
+    let text = reply(&mut watch, &agent, "show voice").await;
+    assert!(text.starts_with("voice: Voice mode is on"), "the line stays while a call talks to the agent: {text:?}");
+
+    drop(phone);
+    assert!(ended(phones).await);
+}
+
+/// `agent_voice` (ADR-0055, ADR-0059): refused without the `voice` lease and for pi;
 /// with it, a named Claude agent gets a Haiku voice agent with no tools whose speech streams to the
 /// holder before the voiced agent's turn ends and never enters its transcript, while each turn of
 /// the voiced agent carries the card-only voice line. Another client taking the lease, the holder's
@@ -6607,7 +6681,7 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     assert!(refused.as_ref().is_err_and(|m| m.contains("does not hold the voice lease")), "{refused:?}");
     assert_eq!(reply(&mut chat, &agent, "show voice").await.lines().next(), Some("voice: -"));
 
-    send(&mut phone, ClientMsg::LeaseClaim { req: Some(202), key: "voice".into() }).await;
+    send(&mut phone, ClientMsg::LeaseClaim { req: Some(202), key: "voice".into(), token: None }).await;
     while !matches!(recv(&mut phone).await, ServerMsg::LeaseClaimed { req: 202, .. }) {}
     let refused = op_result(&mut phone, 204, voice(204, Some(&pi))).await;
     assert_eq!(refused, Err("pi has no voice mode".into()));
@@ -6632,11 +6706,13 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     // Case 1: the voice agent acknowledges the message while the voiced agent is still silent,
     // then speaks the gist of its reply once the turn ends.
     let turn = queue_turn(&mut chat, 208, &agent, "hold first 3000 then answer").await;
-    let (ack, ack_ms, _) = voice_said(&mut phone, turn).await;
+    let (ack, ack_ms, _, is_reply) = voice_said(&mut phone, turn).await;
+    assert!(!is_reply, "an acknowledgement is not the reply");
     let acked_at = wheel_proto::unix_ms_now();
     assert_eq!(ack, "Voice says: hold first 3000 then answer.");
     assert!(ack_ms < 2500, "acknowledged {ack_ms} ms after sending");
-    let (gist, gist_ms, _) = voice_said(&mut phone, turn).await;
+    let (gist, gist_ms, _, is_reply) = voice_said(&mut phone, turn).await;
+    assert!(is_reply, "the line about the finished reply says so");
     assert_eq!(gist, "Voice says: echo: hold first 3000 then answer.");
     assert!(gist_ms >= 3000, "the gist comes after the reply, {gist_ms} ms after sending");
 
@@ -6656,16 +6732,16 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     let slow = queue_turn(&mut chat, 210, &agent, "slow voice one").await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let next = queue_turn(&mut chat, 211, &agent, "second message").await;
-    let (said, _, before) = voice_said(&mut phone, next).await;
+    let (said, _, before, _) = voice_said(&mut phone, next).await;
     assert_eq!(said, "Voice says: second message.");
     assert!(!before.contains(&slow), "nothing was said for the interrupted message: {before:?}");
 
     // Nothing is said partway through a turn: after the acknowledgement, the gist of the reply is
     // the next thing said, though the turn wrote text and ran a tool call first.
     let narrated = queue_turn(&mut chat, 300, &agent, "narrate").await;
-    let (ack, _, _) = voice_said(&mut phone, narrated).await;
+    let (ack, _, _, _) = voice_said(&mut phone, narrated).await;
     assert_eq!(ack, "Voice says: narrate.");
-    let (gist, gist_ms, _) = voice_said(&mut phone, narrated).await;
+    let (gist, gist_ms, _, _) = voice_said(&mut phone, narrated).await;
     // The fake voice agent says the reply's first line: text from before the tool call is kept.
     assert_eq!(gist, "Voice says: Looking at the parser.");
     assert!(gist_ms >= 3000, "the gist comes after the reply, {gist_ms} ms after sending");
@@ -6675,15 +6751,15 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     let old = queue_turn(&mut chat, 302, &agent, "narrate twice").await;
     voice_said(&mut phone, old).await;
     let next = queue_turn(&mut chat, 303, &agent, "plain message").await;
-    let (ack, _, before) = voice_said(&mut phone, next).await;
+    let (ack, _, before, _) = voice_said(&mut phone, next).await;
     assert_eq!(ack, "Voice says: plain message.");
-    let (gist, _, after) = voice_said(&mut phone, next).await;
+    let (gist, _, after, _) = voice_said(&mut phone, next).await;
     assert_eq!(gist, "Voice says: echo: plain message.");
     assert!(!before.contains(&old) && !after.contains(&old), "nothing more was said for the old turn: {before:?} {after:?}");
 
     // Case 4: the Mac takes voice over, which ends the phone's voice agent.
     let pid = voice_pid(&mut chat, 212).await;
-    send(&mut mac, ClientMsg::LeaseClaim { req: Some(213), key: "voice".into() }).await;
+    send(&mut mac, ClientMsg::LeaseClaim { req: Some(213), key: "voice".into(), token: None }).await;
     while !matches!(recv(&mut mac).await, ServerMsg::LeaseClaimed { req: 213, .. }) {}
     assert_eq!(status_voice(&mut chat, 214).await, (None, None));
     assert!(ended(pid).await, "a takeover ends the voice agent");
@@ -6715,7 +6791,7 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     assert!(ended(pid).await, "closing the connection ends the voice agent");
 
     // Naming none ends it.
-    send(&mut phone, ClientMsg::LeaseClaim { req: Some(261), key: "voice".into() }).await;
+    send(&mut phone, ClientMsg::LeaseClaim { req: Some(261), key: "voice".into(), token: None }).await;
     while !matches!(recv(&mut phone).await, ServerMsg::LeaseClaimed { req: 261, .. }) {}
     op_result(&mut phone, 262, voice(262, Some(&agent))).await.unwrap();
     let pid = voice_pid(&mut chat, 263).await;
@@ -6739,8 +6815,10 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
     let mut chat = connect(&url).await;
     attach(&mut chat, &agent, 50).await;
     let voice = |req, agent: Option<&str>| ClientMsg::AgentVoice { req: Some(req), agent: agent.map(String::from) };
-    send(&mut phone, ClientMsg::LeaseClaim { req: Some(1), key: "voice".into() }).await;
+    send(&mut phone, ClientMsg::LeaseClaim { req: Some(1), key: "voice".into(), token: None }).await;
     while !matches!(recv(&mut phone).await, ServerMsg::LeaseClaimed { req: 1, .. }) {}
+
+    assert_eq!(reply(&mut chat, &agent, "show voice").await.lines().next(), Some("voice: - | echo: show voice"));
 
     // Case 2: status names a Codex voice agent on gpt-6.1-terra. The fake refuses its thread
     // unless it is ephemeral, read-only and never asks.
@@ -6752,14 +6830,24 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
     assert!(alive(info.pid), "the voice agent's process runs");
 
     // Case 1: the voice agent speaks the message while the voiced agent is silent, then the gist
-    // of its reply, which is the whole prompt echoed: the voiced Codex agent got no voice line.
+    // of its reply, which is the whole prompt echoed: the voice line rides beside the message.
     let turn = queue_turn(&mut chat, 4, &agent, "hold first 3000 then answer").await;
-    let (ack, ack_ms, _) = voice_said(&mut phone, turn).await;
+    let (ack, ack_ms, _, _) = voice_said(&mut phone, turn).await;
     assert_eq!(ack, "Voice says: hold first 3000 then answer.");
     assert!(ack_ms < 2500, "acknowledged {ack_ms} ms after sending");
-    let (gist, gist_ms, _) = voice_said(&mut phone, turn).await;
+    let (gist, gist_ms, _, _) = voice_said(&mut phone, turn).await;
     assert_eq!(gist, "Voice says: echo: hold first 3000 then answer.");
     assert!(gist_ms >= 3000, "the gist comes after the reply, {gist_ms} ms after sending");
+    let told = reply(&mut chat, &agent, "show voice").await;
+    assert!(told.contains("voice: Voice mode is on: the") && !told.contains("(heard)"), "{told:?}");
+    let heard = |req| ClientMsg::AgentVoiceHeard { req: Some(req), agent: agent.clone(), heard: "One.".into() };
+    let refused = op_result(&mut chat, 301, heard(301)).await;
+    assert!(refused.as_ref().is_err_and(|m| m.contains("voice lease")), "{refused:?}");
+    op_result(&mut phone, 302, heard(302)).await.unwrap();
+    let told = reply(&mut chat, &agent, "show voice").await;
+    assert!(told.contains("(heard)"), "{told:?}");
+    let told = reply(&mut chat, &agent, "show voice").await;
+    assert!(!told.contains("(heard)"), "told once: {told:?}");
 
     op_result(&mut phone, 5, voice(5, None)).await.unwrap();
     assert!(ended(info.pid).await, "naming none ends the voice agent");
@@ -6782,7 +6870,7 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
     let (url, _, _daemon) = start_daemon_with(&format!("{fake} --no-terra"), None).await;
     let agent = codex_agent(&url).await;
     let mut phone = connect(&url).await;
-    send(&mut phone, ClientMsg::LeaseClaim { req: Some(6), key: "voice".into() }).await;
+    send(&mut phone, ClientMsg::LeaseClaim { req: Some(6), key: "voice".into(), token: None }).await;
     while !matches!(recv(&mut phone).await, ServerMsg::LeaseClaimed { req: 6, .. }) {}
     let refused = op_result(&mut phone, 7, voice(7, Some(&agent))).await;
     assert_eq!(
@@ -6790,6 +6878,31 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
         Err(r#"the agent does not know the model gpt-6.1-terra; it offers ["fake-codex", "fake-codex-mini"]"#.into())
     );
     assert_eq!(status_voice(&mut phone, 8).await, (None, None), "a refusal starts no voice agent");
+}
+
+/// A message steered into a turn that began before voice mode carries the voice line, and the
+/// line is gone from the first message after voice mode names none (ADR-0055).
+#[tokio::test]
+async fn a_steered_codex_message_carries_the_voice_line_only_while_voiced() {
+    let url = start_daemon().await;
+    let agent = codex_agent(&url).await;
+    let mut phone = connect(&url).await;
+    let mut chat = connect(&url).await;
+    attach(&mut chat, &agent, 1).await;
+    queue(&mut chat, &agent, "work slowly 30", 2).await;
+    until_turn_start(&mut chat, 1).await;
+    send(&mut phone, ClientMsg::LeaseClaim { req: Some(3), key: "voice".into(), token: None }).await;
+    while !matches!(recv(&mut phone).await, ServerMsg::LeaseClaimed { req: 3, .. }) {}
+    op_result(&mut phone, 4, ClientMsg::AgentVoice { req: Some(4), agent: Some(agent.clone()) }).await.unwrap();
+    queue(&mut chat, &agent, "show voice", 5).await;
+    let now = ClientMsg::AgentSendNow { req: Some(7), agent: agent.clone(), turn: 2 };
+    assert_eq!(ok_or_error(&mut chat, now, 7).await, ServerMsg::Ok { req: 7 });
+    let said = said_in(&events_until_ended(&mut chat, &[1, 2]).await);
+    assert!(said.contains("voice: Voice mode is on: the"), "{said:?}");
+
+    op_result(&mut phone, 6, ClientMsg::AgentVoice { req: Some(6), agent: None }).await.unwrap();
+    let told = reply(&mut chat, &agent, "show voice").await;
+    assert!(told.contains("voice: -"), "{told:?}");
 }
 
 /// What `agent_card` answered: Ok, or the error's message.

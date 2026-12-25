@@ -282,7 +282,7 @@ impl VoiceAudio {
                         let level = rms(&heard);
                         peak.fetch_max(level.to_bits(), Ordering::Relaxed);
                         let _ = events.unbounded_send(Msg::Event(Event::InputLevel(level)));
-                        let _ = worker.send(Job::VoiceAudio { session, samples: heard });
+                        let _ = worker.send(Job::VoiceAudio { session, samples: heard, at: std::time::Instant::now() });
                     }
                 });
                 input.installTapOnBus_bufferSize_format_block(0, 4096, Some(&format), RcBlock::as_ptr(&tap));
@@ -491,7 +491,7 @@ fn feed(heard: Vec<f32>, session: u64, stop: Arc<AtomicBool>, muted: Arc<AtomicB
                 let chunk = chunks.next().unwrap_or_else(|| silence.clone());
                 if !muted.load(Ordering::Relaxed) {
                     let _ = events.unbounded_send(Msg::Event(Event::InputLevel(rms(&chunk))));
-                    if worker.send(Job::VoiceAudio { session, samples: chunk }).is_err() {
+                    if worker.send(Job::VoiceAudio { session, samples: chunk, at: std::time::Instant::now() }).is_err() {
                         break;
                     }
                 }

@@ -114,6 +114,40 @@ pub fn hold(view: &WKWebView, ready: Box<dyn FnOnce(Hold)>) {
     }
 }
 
+/// Move a long-held view as what is on screen changes: a hold lends a view only when it begins,
+/// so a feed calls this as its pane is shown or hidden. Lent while nothing shows it, given back
+/// once its slot is shown again.
+pub fn settle(view: &WKWebView) {
+    let key = view as *const WKWebView as usize;
+    let Some((lent, scale)) = HELD.with_borrow_mut(|held| {
+        let before = held.get_mut(&key)?;
+        let shown_again = before.lent.as_ref().is_some_and(|l| l.home.window().is_some_and(|w| w.isVisible()) && !l.home.isHiddenOrHasHiddenAncestor());
+        Some((shown_again.then(|| before.lent.take()).flatten(), before.scale))
+    }) else {
+        return;
+    };
+    if let Some(lent) = lent {
+        give_back(view, lent);
+        set_scale(view, scale);
+        log(view, "given back to its pane");
+        return;
+    }
+    let lent_already = HELD.with_borrow(|held| held.get(&key).is_some_and(|b| b.lent.is_some()));
+    if lent_already || on_screen(view) {
+        return;
+    }
+    let Some(lent) = lend(view) else { return };
+    HELD.with_borrow_mut(|held| {
+        if let Some(before) = held.get_mut(&key) {
+            before.lent = Some(lent);
+        }
+    });
+    if view.window().is_some_and(|w| w.screen().is_none()) {
+        set_scale(view, densest_screen());
+    }
+    log(view, "moved to a holding window");
+}
+
 /// The web view a picture lent away from `home` (a pane slot) while it is held.
 pub fn lent_from(home: &NSView) -> Option<Retained<WKWebView>> {
     HELD.with_borrow(|held| held.values().find(|b| b.lent.as_ref().is_some_and(|l| std::ptr::eq(&*l.home, home))).map(|b| b.view.clone()))

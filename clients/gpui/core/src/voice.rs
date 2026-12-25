@@ -127,6 +127,15 @@ pub enum Delivery {
     Failed,
 }
 
+/// A reply stopped part way: what its agent is told.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cut {
+    pub owner: Owner,
+    /// The last full sentence read, empty when none was.
+    pub heard: String,
+    pub id: u64,
+}
+
 /// What the app's audio side does for a change of state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
@@ -172,6 +181,22 @@ pub struct Voice {
     confirmed: bool,
     /// A sound began over the reply and its words are not yet known.
     pub over: bool,
+    /// How many times the person has asked to be shown what was read.
+    pub show: u64,
+    /// The last reply stopped before all of it was read, to tell the agent.
+    pub cut: Option<Cut>,
+    /// The last full sentence read of the reply being read.
+    heard_aloud: String,
+    /// The sentences of a whole reply still to read after the one playing.
+    reading: std::collections::VecDeque<String>,
+    /// "Say that again" is playing: stopping it loses nothing not already noted.
+    replaying: bool,
+    /// Words of a streamed reply were read since the person last asked something.
+    answering: bool,
+    /// What was last read aloud, for "say that again": a streamed turn's sentences so far.
+    last: String,
+    /// The streamed turn `last` holds sentences of.
+    last_turn: u64,
     /// The streamed turn that sound began over.
     over_turn: u64,
     /// A reply that came while the person was mid-turn, spoken once that turn is sent.
@@ -305,6 +330,12 @@ impl Voice {
 
     /// wheeld answered the request for the voice agent.
     pub fn set_line(&mut self, line: Line) {
+        // A voice agent after a lost one: a restarted agent numbers its turns afresh.
+        if line == Line::Ready && self.line == Line::Failed {
+            self.stream.turn = 0;
+            self.stream.cut_through = 0;
+            self.stream.begun = false;
+        }
         self.line = line;
         if line == Line::Failed {
             self.stream.end();
@@ -387,8 +418,18 @@ impl Voice {
             if text.is_empty() {
                 continue;
             }
+            if !self.stream.begun || self.last_turn != self.stream.turn {
+                self.last.clear();
+                self.heard_aloud.clear();
+                self.last_turn = self.stream.turn;
+            } else {
+                self.last.push(' ');
+            }
+            self.last.push_str(&text);
             self.stream.speaking = true;
             self.stream.begun = true;
+            self.replaying = false;
+            self.answering = true;
             self.answered();
             self.caption = Some(text.clone());
             self.phase = Phase::Speaking;
@@ -418,6 +459,16 @@ impl Voice {
         }
         self.stream.speaking = false;
         self.answered();
+        self.last = text.clone();
+        self.heard_aloud.clear();
+        self.replaying = false;
+        let (found, rest) = sentences(&text, true);
+        self.reading = found.into_iter().chain([rest]).filter(|s| !s.trim().is_empty()).collect();
+        let first = self.reading.pop_front().unwrap_or(text);
+        self.read(first)
+    }
+
+    fn read(&mut self, text: String) -> Vec<Effect> {
         self.caption = Some(text.clone());
         self.phase = Phase::Speaking;
         self.speech += 1;
@@ -433,12 +484,26 @@ impl Voice {
         self.level = 0.;
         self.stream.speaking = false;
         self.confirmed = true;
-        let effects = self.speak_next();
-        // The reply ended while a sound over it is still being heard.
-        if effects.is_empty() && self.over {
-            self.phase = Phase::Hearing;
+        if !std::mem::take(&mut self.replaying) {
+            self.heard_aloud = self.caption.clone().unwrap_or_default();
         }
-        effects
+        if let Some(next) = self.reading.pop_front() {
+            return self.read(next);
+        }
+        let effects = self.speak_next();
+        if !effects.is_empty() {
+            return effects;
+        }
+        // The reply ended while a sound over it is still being heard.
+        if self.over {
+            self.phase = Phase::Hearing;
+            return effects;
+        }
+        // A reply that came while "say that again" was said follows the one read again.
+        match self.waiting.take() {
+            Some(reply) => self.speak(&reply),
+            None => effects,
+        }
     }
 
     /// A press on the orb, or speech while it speaks: silence at once, and listen. The unspoken
@@ -448,7 +513,9 @@ impl Voice {
         if self.phase != Phase::Speaking {
             return vec![];
         }
+        self.note_cut();
         self.stream.cut();
+        self.reading.clear();
         self.confirmed = true;
         self.speech += 1;
         self.phase = Phase::Listening;
@@ -494,6 +561,9 @@ impl Voice {
         self.over = false;
         self.heard.clear();
         let text = result.map(|t| t.trim().to_owned()).unwrap_or_default();
+        if let Some(effects) = self.command(&text) {
+            return [vec![Effect::Duck(false)], effects].concat();
+        }
         let owner = self.owner.clone().filter(|_| !wheel_chat::voice::is_filler(&text, true));
         let Some(owner) = owner else {
             let mut effects = vec![Effect::Duck(false)];
@@ -507,8 +577,12 @@ impl Voice {
             return effects;
         };
         let mut effects = vec![];
+        if self.phase == Phase::Speaking || self.stream.turn == self.over_turn {
+            self.note_cut();
+        }
         if self.phase == Phase::Speaking {
             self.speech += 1;
+            self.reading.clear();
             effects.push(Effect::Silence);
         }
         effects.push(Effect::Duck(false));
@@ -520,10 +594,99 @@ impl Voice {
         }
         self.confirmed = true;
         self.answered();
+        self.answering = false;
         self.said_count += 1;
         self.said = Some(Said { owner, text, id: self.said_count });
         self.phase = Phase::Thinking;
         effects
+    }
+
+    /// The reply is about to be stopped: note it when some of it has not been read.
+    fn note_cut(&mut self) {
+        let s = &self.stream;
+        let playing = self.phase == Phase::Speaking && (!self.replaying || !self.reading.is_empty());
+        let queued = !s.sentences.is_empty() || (!s.done && (s.begun || !s.partial.trim().is_empty()));
+        if !playing && !queued {
+            return;
+        }
+        // Words of a turn nothing has been read of: what was heard belongs to the one before.
+        let fresh = self.phase != Phase::Speaking && (!s.begun || s.turn != self.last_turn);
+        let heard = if fresh { String::new() } else { self.heard_aloud.clone() };
+        self.cut(heard);
+    }
+
+    fn cut(&mut self, heard: String) {
+        if let Some(owner) = self.owner.clone() {
+            let id = self.cut.as_ref().map_or(1, |c| c.id + 1);
+            self.cut = Some(Cut { owner, heard, id });
+        }
+    }
+
+    /// Act on a turn that is only a command, in the app; none for a turn to send, which "say that
+    /// again" is too while nothing has been read.
+    fn command(&mut self, text: &str) -> Option<Vec<Effect>> {
+        use wheel_chat::voice::Command;
+        let command = wheel_chat::voice::command(text)?;
+        if command == Command::Repeat && self.last.is_empty() {
+            return None;
+        }
+        let mut effects = vec![];
+        if command == Command::Hold {
+            self.note_cut();
+            // A reply that waited is read none of; one still being worked on is dropped too.
+            if self.waiting.is_some() {
+                self.cut(String::new());
+            } else if self.working && self.answering && self.phase != Phase::Speaking {
+                self.cut(self.heard_aloud.clone());
+            }
+        }
+        if command != Command::Show && self.phase == Phase::Speaking {
+            self.speech += 1;
+            effects.push(Effect::Silence);
+        }
+        // A sound that ended no turn leaves the phase where the reply had it.
+        if command != Command::Show || self.phase != Phase::Speaking {
+            self.phase = Phase::Listening;
+        }
+        self.level = 0.;
+        match command {
+            Command::Hold => {
+                // Not read now, and there for "say that again".
+                let unread = self.stream.sentences.iter().map(|s| crate::spoken::from(s)).collect::<Vec<_>>().join(" ");
+                if !unread.is_empty() {
+                    if self.stream.begun && self.last_turn == self.stream.turn {
+                        self.last = format!("{} {unread}", self.last);
+                    } else {
+                        self.last = unread;
+                    }
+                }
+                self.stream.cut();
+                self.reading.clear();
+                self.confirmed = true;
+                if let Some(reply) = self.waiting.take() {
+                    self.last = crate::spoken::from(&reply);
+                }
+            }
+            Command::Repeat => {
+                self.stream.speaking = false;
+                self.reading.clear();
+                self.replaying = true;
+                self.caption = Some(self.last.clone());
+                self.phase = Phase::Speaking;
+                self.speech += 1;
+                effects.push(Effect::Speak { text: self.last.clone(), speech: self.speech });
+            }
+            Command::Show => {
+                self.show += 1;
+                if self.phase == Phase::Listening {
+                    effects.extend(match self.waiting.take() {
+                        Some(reply) => self.speak(&reply),
+                        None => self.speak_next(),
+                    });
+                }
+            }
+        }
+        Some(effects)
     }
 
     /// The words of the turn being spoken in `session`; true when what shows changed.
@@ -554,8 +717,12 @@ impl Voice {
             return vec![];
         }
         let Some(owner) = self.owner.clone() else { return vec![] };
+        if let Some(effects) = result.as_ref().ok().and_then(|t| self.command(t)) {
+            return effects;
+        }
         match result.map(|t| t.trim().to_owned()) {
             Ok(text) if !wheel_chat::voice::is_filler(&text, false) => {
+                self.answering = false;
                 self.said_count += 1;
                 self.said = Some(Said { owner, text, id: self.said_count });
                 self.phase = Phase::Thinking;
@@ -597,6 +764,11 @@ impl Voice {
         still(self) == still(other)
     }
 
+    /// How many turns to send have been heard.
+    pub fn said_count(&self) -> u64 {
+        self.said_count
+    }
+
     /// Whether a reply waits for the person's turn to be sent.
     pub fn reply_waiting(&self) -> bool {
         self.waiting.is_some()
@@ -605,6 +777,11 @@ impl Voice {
     fn reset(&mut self) {
         self.waiting = None;
         self.over = false;
+        self.last.clear();
+        self.heard_aloud.clear();
+        self.reading.clear();
+        self.replaying = false;
+        self.answering = false;
         self.working = false;
         self.confirmed = false;
         self.line = Line::default();
@@ -633,10 +810,22 @@ pub struct Session {
     pub claim_req: Option<u64>,
     /// This connection's id as the `voice` lease names its holder, once claimed.
     pub holder: Option<String>,
+    /// The secret the lease was claimed with, to take it back with after a dropped link.
+    pub token: String,
+    /// The lease key this call holds.
+    pub key: String,
+    /// The link dropped and the lease has not been asked for again.
+    pub lost: bool,
+    /// The claim awaited is that taking back.
+    pub reclaiming: bool,
     /// What the app's voice was last told of the agent working.
     pub working: bool,
     /// The last spoken turn already sent, so the same turn is never sent twice.
     pub sent: u64,
+    /// The last stopped reply already told.
+    pub told: u64,
+    /// The last "show me that" already acted on.
+    pub shown: u64,
     /// A spoken turn was sent and nothing has yet been said after the agent finished it.
     pub owed: bool,
     /// The `agent_voice` and the last spoken turn's `agent_send`, until wheeld answers each.
@@ -648,6 +837,27 @@ pub struct Session {
 }
 
 impl Session {
+    /// The link to wheeld dropped, and the lease and both requests with it.
+    pub fn link_down(&mut self) {
+        // Anything asked of the lease, answered or not, is asked again.
+        self.lost |= self.holder.take().is_some() | self.claim_req.take().is_some();
+        self.line_req = None;
+        self.send_req = None;
+        // wheeld drops the voice agent with the connection, so replies are read out from here.
+        self.streamed = false;
+    }
+
+    /// The link is back: take the lease back with request `req`; the token to name, or none when
+    /// nothing was lost.
+    pub fn reclaim(&mut self, req: u64) -> Option<String> {
+        if !std::mem::take(&mut self.lost) {
+            return None;
+        }
+        self.claim_req = Some(req);
+        self.reclaiming = true;
+        Some(self.token.clone())
+    }
+
     pub fn owner(&self, window: &str) -> Owner {
         Owner { window: window.to_owned(), agent: self.agent.clone() }
     }
@@ -656,6 +866,22 @@ impl Session {
     /// without stopping it.
     pub fn moved_away(&self, window: &str, voice: &Voice) -> bool {
         voice.owner.as_ref().is_some_and(|o| *o != self.owner(window))
+    }
+
+    /// What this session's agent has not yet been told was heard of a reply the person stopped.
+    pub fn take_cut(&mut self, window: &str, voice: &Voice) -> Option<String> {
+        let cut = voice.cut.as_ref().filter(|c| c.owner == self.owner(window) && c.id > self.told)?;
+        self.told = cut.id;
+        Some(cut.heard.clone())
+    }
+
+    /// Whether the person asked, since last time, to be shown what this session's agent wrote.
+    pub fn take_show(&mut self, window: &str, voice: &Voice) -> bool {
+        let asked = voice.show > self.shown && voice.owner.as_ref().is_some_and(|o| *o == self.owner(window));
+        if asked {
+            self.shown = voice.show;
+        }
+        asked
     }
 
     /// A turn the person said to this session that it has not sent yet, once.
@@ -965,6 +1191,134 @@ mod tests {
         v.turn_ended(1);
         v.transcribed(1, Ok("what about lint".into()));
         assert_eq!(v.sent(), speak("All tests passed.", 2));
+    }
+
+    fn say(v: &mut Voice, text: &str) -> Vec<Effect> {
+        v.heard_start(1);
+        v.turn_ended(1);
+        v.transcribed(1, Ok(text.into()))
+    }
+
+    #[test]
+    fn hold_on_over_a_reply_stops_it_and_sends_nothing() {
+        let mut v = listening();
+        v.voice_said(1, "One. Two. ", true);
+        assert_eq!(say(&mut v, "Hold on."), vec![Effect::Duck(false), Effect::Silence]);
+        assert_eq!((v.phase, v.said.clone()), (Phase::Listening, None));
+        assert_eq!(v.voice_said(1, "Three. ", true), vec![], "the rest of that turn stays unread");
+    }
+
+    #[test]
+    fn say_that_again_reads_what_was_read_and_goes_on() {
+        let mut v = listening();
+        v.voice_said(1, "One. Two. Three. ", true);
+        v.spoke(1);
+        v.heard_start(1);
+        v.turn_ended(1);
+        assert_eq!(v.transcribed(1, Ok("Say that again".into())), [vec![Effect::Duck(false), Effect::Silence], speak("One. Two.", 4)].concat());
+        assert_eq!(v.said, None);
+        assert_eq!(v.spoke(4), speak("Three.", 5), "then the rest");
+    }
+
+    #[test]
+    fn hold_on_drops_sentences_that_had_not_started() {
+        let mut v = listening();
+        v.heard_start(1);
+        assert_eq!(v.voice_said(2, "Running the tests.", true), vec![]);
+        v.turn_ended(1);
+        v.transcribed(1, Ok("hold on".into()));
+        assert_eq!(v.sent(), vec![], "not read after the next send");
+        assert_eq!(say(&mut v, "say that again"), speak("Running the tests.", 1));
+    }
+
+    #[test]
+    fn a_reply_that_came_during_say_that_again_follows_it() {
+        let mut v = listening();
+        v.speak("Done.");
+        v.spoke(1);
+        v.heard_start(1);
+        assert_eq!(v.speak("All tests pass."), vec![]);
+        v.turn_ended(1);
+        assert_eq!(v.transcribed(1, Ok("say that again".into())), speak("Done.", 2));
+        assert_eq!(v.spoke(2), speak("All tests pass.", 3));
+    }
+
+    #[test]
+    fn with_nothing_read_say_that_again_is_a_message() {
+        let mut v = listening();
+        say(&mut v, "say that again");
+        assert_eq!(v.said.map(|s| s.text), Some("say that again".to_owned()));
+    }
+
+    #[test]
+    fn show_me_that_asks_for_the_pane_once_and_sends_nothing() {
+        let mut v = listening();
+        v.speak("Done.");
+        v.spoke(1);
+        assert_eq!(say(&mut v, "Show me that."), vec![]);
+        assert_eq!((v.phase, v.said.clone()), (Phase::Listening, None));
+        let mut s = Session { agent: "a1".into(), pane: "p1".into(), ..Default::default() };
+        v.owner = Some(s.owner("w"));
+        assert!(s.take_show("w", &v));
+        assert!(!s.take_show("w", &v));
+    }
+
+    #[test]
+    fn a_stopped_reply_tells_what_was_heard_and_a_finished_one_does_not() {
+        let mut v = listening();
+        v.voice_said(1, "One. Two. Three. ", true);
+        v.spoke(1);
+        v.interrupt();
+        assert_eq!(v.cut.as_ref().map(|c| c.heard.as_str()), Some("One."));
+        let mut s = Session { agent: "a1".into(), pane: "p1".into(), ..Default::default() };
+        v.owner = Some(s.owner("w"));
+        if let Some(c) = v.cut.as_mut() {
+            c.owner = s.owner("w");
+        }
+        assert_eq!(s.take_cut("w", &v).as_deref(), Some("One."));
+        assert_eq!(s.take_cut("w", &v), None);
+
+        let mut v = listening();
+        v.speak("Done.");
+        v.spoke(1);
+        say(&mut v, "hold on");
+        assert_eq!(v.cut, None, "all of it was read");
+
+        say(&mut v, "say that again");
+        v.interrupt();
+        assert_eq!(v.cut, None, "nor when it is stopped while read again");
+
+        let mut v = listening();
+        v.speak("One. Two. Three.");
+        v.spoke(1);
+        v.interrupt();
+        assert_eq!(v.cut.as_ref().map(|c| c.heard.as_str()), Some("One."));
+
+        let mut v = listening();
+        v.voice_said(1, "Before. ", true);
+        v.spoke(1);
+        v.voice_said(2, "Half a sen", false);
+        say(&mut v, "hold on");
+        assert_eq!(v.cut.as_ref().map(|c| c.heard.as_str()), Some(""), "nothing of the new turn was read");
+    }
+
+    #[test]
+    fn a_dropped_link_takes_the_lease_back_and_hears_the_new_voice_agent() {
+        let mut s = Session { holder: Some("peer1".into()), token: "secret".into(), streamed: true, ..Default::default() };
+        s.link_down();
+        s.link_down();
+        assert_eq!((s.holder.as_deref(), s.streamed), (None, false));
+        assert_eq!(s.reclaim(7).as_deref(), Some("secret"));
+        assert_eq!((s.claim_req, s.reclaim(8)), (Some(7), None));
+        s.link_down();
+        assert_eq!(s.reclaim(9).as_deref(), Some("secret"), "a link that drops again before the answer asks the same");
+
+        let mut v = listening();
+        v.voice_said(5, "Before. ", true);
+        v.spoke(1);
+        v.lost();
+        v.set_line(Line::Ready);
+        assert_eq!(v.voice_said(1, "After. ", true), speak("After.", 2));
     }
 
     #[test]

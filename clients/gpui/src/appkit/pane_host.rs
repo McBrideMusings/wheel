@@ -18,6 +18,7 @@ use objc2_core_location::CLLocationCoordinate2D;
 use objc2_foundation::{NSPoint, NSProcessInfo, NSRect, NSSize, NSString};
 use objc2_map_kit::{MKAnnotation, MKCoordinateRegion, MKCoordinateSpan, MKMapView, MKPointAnnotation};
 use objc2_quartz_core::CAShapeLayer;
+use wheel_proto::FeedEvent;
 use wheel_webkit::WKWebView;
 use serde_json::{Map, Value, json};
 use std::{
@@ -27,7 +28,7 @@ use std::{
     ptr::NonNull,
     rc::Rc,
 };
-use wheel_gpui_core::native::{BrowserEvent, EmbedPicture, Embedded, Frame, Host, Mouse, MouseKind, PictureSource, Pixels, StreamTouch};
+use wheel_gpui_core::native::{BrowserEvent, EmbedPicture, Embedded, FeedFrame, Frame, Host, Mouse, MouseKind, PictureSource, Pixels, StreamTouch};
 
 /// A page's `ui.Map` in its slot: where it was asked to look (latitude, longitude, span), whether
 /// it has looked there yet, and the markers it shows.
@@ -233,6 +234,8 @@ pub struct PaneHost {
     streams: RefCell<HashMap<String, Rc<StreamEmbed>>>,
     /// The Files panes' Quick Look views, by slot key, with the file each shows.
     looks: RefCell<HashMap<String, (Retained<NSView>, Embedded)>>,
+    /// The panes a live feed pictures.
+    feeds: RefCell<HashMap<String, super::pane_feed::Fed>>,
 }
 
 impl PaneHost {
@@ -256,6 +259,7 @@ impl PaneHost {
             maps: RefCell::default(),
             streams: RefCell::default(),
             looks: RefCell::default(),
+            feeds: RefCell::default(),
         });
         // A press lands on a native view before GPUI sees it, so the GPUI view hears of it here
         // and closes what a press away closes (its popovers), as a Swift popover closes on one.
@@ -381,6 +385,9 @@ impl Host for PaneHost {
             content.setFrame(bounds);
         }
         slot.cut(&self.cuts(&slot));
+        if let Some(fed) = self.feeds.borrow().get(pane) {
+            fed.settle();
+        }
         if let Some(map) = self.maps.borrow_mut().get_mut(pane) {
             map.look();
         }
@@ -739,6 +746,29 @@ impl Host for PaneHost {
             }
         }
         finish(None);
+    }
+
+    fn feed_begin(&self, pane: &str) -> Result<(), String> {
+        let view = self.slots.borrow().get(pane).and_then(|s| Self::web_view(s)).ok_or("this window has not shown the pane's page yet")?;
+        self.feeds.borrow_mut().insert(pane.to_owned(), super::pane_feed::Fed::begin(view));
+        Ok(())
+    }
+
+    fn feed_frame(&self, pane: &str, done: Box<dyn FnOnce(Result<FeedFrame, String>)>) {
+        let current = self.slots.borrow().get(pane).and_then(|s| Self::web_view(s));
+        match self.feeds.borrow().get(pane) {
+            Some(fed) if current.is_some_and(|v| fed.shows(&v)) => fed.frame(self.keys.clone(), done),
+            _ => done(Err("the pane's page went away".into())),
+        }
+    }
+
+    fn feed_input(&self, pane: &str, events: &[FeedEvent]) -> Result<(), String> {
+        self.feeds.borrow_mut().get_mut(pane).ok_or("the pane is not being fed")?.input(events)
+    }
+
+    fn feed_end(&self, pane: &str) {
+        let fed = self.feeds.borrow_mut().remove(pane);
+        drop(fed);
     }
 
     fn render(&self, id: u64, pane: &str, full: bool) -> bool {

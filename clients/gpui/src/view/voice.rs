@@ -53,10 +53,24 @@ impl Client {
                 self.log(format!("voice: moved away from {}", s.agent));
                 return true;
             }
-            if let Some(text) = s.take_said(&window, voice) {
-                let agent = s.agent.clone();
+            let show = s.take_show(&window, voice).then(|| s.pane.clone());
+            let cut = s.take_cut(&window, voice);
+            let said = s.take_said(&window, voice);
+            let agent = s.agent.clone();
+            // Before the turn that stopped it is sent, so that turn carries it.
+            if let Some(heard) = cut
+                && self.server_has("agent_voice_heard")
+            {
+                let req = self.req();
+                self.send(&ClientMsg::AgentVoiceHeard { req: Some(req), agent: agent.clone(), heard });
+            }
+            if let Some(text) = said {
                 self.log(format!("voice: said {} chars to {agent}", text.chars().count()));
                 self.say(&agent, text);
+            }
+            if let Some(pane) = show {
+                self.log(format!("voice: asked to show {pane}"));
+                self.reveal_pane(&pane);
             }
         }
         !level_only || self.voice.is_some()
@@ -157,10 +171,13 @@ impl Client {
         let req = self.req();
         let sent = self.speech.voice.said.as_ref().map_or(0, |s| s.id);
         let streamed = self.server_has("voice_said");
-        let session = Session { agent: agent.to_owned(), pane: pane.to_owned(), claim_req: Some(req), sent, streamed, ..Default::default() };
+        let token = uuid::Uuid::new_v4().to_string();
+        // A key of this call's own, so no other call takes it, another window's on this socket included.
+        let key = if self.server_has("voice_per_client") { format!("voice.{token}") } else { "voice".to_owned() };
+        let session = Session { agent: agent.to_owned(), pane: pane.to_owned(), claim_req: Some(req), token: token.clone(), key: key.clone(), sent, streamed, ..Default::default() };
         speech::send(Cmd::VoiceStart(session.owner(self.window_id())));
         self.voice = Some(session);
-        self.send(&ClientMsg::LeaseClaim { req: Some(req), key: "voice".into() });
+        self.send(&ClientMsg::LeaseClaim { req: Some(req), key, token: Some(token) });
         self.log(format!("voice: open for {agent} in {pane}"));
     }
 
@@ -182,7 +199,7 @@ impl Client {
             s.send_req = req;
             s.owed = req.is_some();
         }
-        speech::send(Cmd::VoiceSent);
+        speech::send(Cmd::VoiceSent { reached: req.is_some() });
         match req {
             Some(req) => {
                 self.spoken_reqs.insert(req, (agent.to_owned(), text));
@@ -214,9 +231,9 @@ impl Client {
     }
 
     fn release_voice_lease(&self, s: &Session) {
-        if s.holder.is_some() {
-            self.send(&ClientMsg::AgentVoice { req: None, agent: None });
-            self.send(&ClientMsg::LeaseRelease { req: None, key: "voice".into() });
+        // A claim still out is given back too: it arrives first. wheeld ends the call with its key.
+        if s.holder.is_some() || s.claim_req.is_some() {
+            self.send(&ClientMsg::LeaseRelease { req: None, key: s.key.clone() });
         }
     }
 
@@ -224,6 +241,7 @@ impl Client {
     pub(super) fn on_lease_claimed(&mut self, req: u64, owner: &str) {
         let Some(s) = self.voice.as_mut().filter(|s| s.claim_req == Some(req)) else { return };
         s.claim_req = None;
+        s.reclaiming = false;
         s.holder = Some(owner.to_owned());
         let agent = s.agent.clone();
         let line_req = self.req();
@@ -267,24 +285,38 @@ impl Client {
             self.composer_errors.insert(agent, "The connection dropped; this may not have been sent.".into());
         }
         let Some(s) = self.voice.as_mut() else { return };
-        s.line_req = None;
-        s.send_req = None;
-        // wheeld drops the voice agent with the connection, so replies are read out from here.
-        s.streamed = false;
+        s.link_down();
         speech::send(Cmd::VoiceLost);
+    }
+
+    /// The first `status` of a new connection: voice mode takes its lease back, unless another
+    /// client took the call meanwhile. A `wheeld` that cannot say so is left alone.
+    pub(super) fn voice_link_up(&mut self) {
+        if !self.server_has("lease_reclaim") {
+            return;
+        }
+        let req = self.req();
+        let streamed = self.server_has("voice_said");
+        let Some(s) = self.voice.as_mut() else { return };
+        let Some(token) = s.reclaim(req) else { return };
+        s.streamed = streamed;
+        let key = s.key.clone();
+        self.send(&ClientMsg::LeaseReclaim { req: Some(req), key, token });
+        self.log("voice: link back; taking the call back".into());
     }
 
     /// wheeld refused the claim: voice mode closes and says why under the composer.
     pub(super) fn on_lease_refused(&mut self, req: u64, message: &str) {
-        let Some(agent) = self.voice.as_ref().filter(|s| s.claim_req == Some(req)).map(|s| s.agent.clone()) else { return };
+        let Some((agent, reclaiming)) = self.voice.as_ref().filter(|s| s.claim_req == Some(req)).map(|s| (s.agent.clone(), s.reclaiming)) else { return };
         self.close_voice();
-        self.composer_errors.insert(agent, format!("Voice mode could not start: {message}"));
+        let why = if reclaiming { "Voice mode moved to another device.".to_owned() } else { format!("Voice mode could not start: {message}") };
+        self.composer_errors.insert(agent, why);
     }
 
     /// The `voice` lease changed hands: another client taking it ends voice mode here.
     pub(super) fn on_lease(&mut self, key: &str, owner: Option<&str>) {
         let Some(s) = self.voice.as_mut() else { return };
-        if key != "voice" || s.holder.is_none() || s.holder.as_deref() == owner {
+        if key != s.key || s.holder.is_none() || s.holder.as_deref() == owner {
             return;
         }
         // The lease is gone already: nothing to release.
@@ -339,11 +371,11 @@ impl Client {
     }
 
     /// `voice_said`: what the voice agent says for this window's voiced agent, spoken as it streams.
-    pub(super) fn on_voice_said(&mut self, agent: &str, turn: u64, text: &str, done: bool) {
+    pub(super) fn on_voice_said(&mut self, agent: &str, turn: u64, text: &str, done: bool, reply: bool) {
         if self.voice.as_ref().is_none_or(|s| s.agent != agent || s.holder.is_none()) {
             return;
         }
-        let finished = done && !self.transcripts.get(agent).is_some_and(Transcript::busy);
+        let finished = done && reply && !self.transcripts.get(agent).is_some_and(Transcript::busy);
         if let Some(s) = self.voice.as_mut().filter(|_| finished) {
             s.owed = false;
         }

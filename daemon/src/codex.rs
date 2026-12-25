@@ -161,6 +161,19 @@ fn sandbox_option(current: &str) -> ConfigOption {
     )
 }
 
+/// The turn's hidden context: the voice line while voice mode talks to this agent (ADR-0055), and
+/// an empty set otherwise, which drops it. Also what it took of a stopped reply, to put back if the
+/// turn is refused.
+fn voice_context(voice: &crate::driver::VoiceContext) -> (Value, Option<String>) {
+    let Some((line, heard)) = voice.take_turn() else { return (json!({}), None) };
+    let entry = |value: &str| json!({"kind": "application", "value": value});
+    let mut context = json!({"wheel_voice": entry(line)});
+    if let Some(heard) = &heard {
+        context["wheel_heard"] = entry(&crate::driver::heard_note(heard));
+    }
+    (context, heard)
+}
+
 /// Start `codex app-server` for `launch`.
 pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
     let Process {
@@ -308,12 +321,21 @@ struct Driver {
     pad_text: bool,
     /// Messages sent with `turn/steer` that Codex has not taken in, by the id they were sent
     /// under, with their turn.
-    steered: HashMap<String, u64>,
+    /// Steered messages Codex has not taken in: their turn, and the note of a stopped reply sent along.
+    steered: HashMap<String, (u64, Option<String>)>,
     /// The conversation as the model last saw it.
     usage: Option<ContextUse>,
 }
 
 impl Driver {
+    /// A steered message goes back to the queue, and what it told of a stopped reply with it.
+    fn refuse_steer(&mut self, id: &str, turn: u64) {
+        if let Some((_, Some(heard))) = self.steered.remove(id) {
+            self.launch.voice.restore_heard(heard);
+        }
+        self.emit(DriverEvent::SteerRefused { turn });
+    }
+
     async fn run(
         mut self,
         stdout: BufReader<tokio::process::ChildStdout>,
@@ -412,6 +434,7 @@ impl Driver {
                 let mut params = json!({
                     "threadId": thread,
                     "input": [{"type": "text", "text": text, "text_elements": []}],
+                    "additionalContext": voice_context(&self.launch.voice).0,
                 });
                 if !self.model.is_empty() {
                     params["model"] = json!(self.model);
@@ -430,7 +453,8 @@ impl Driver {
                 };
                 // The id comes back on the `userMessage` item when Codex takes the message in.
                 let id = format!("wheel-steer-{turn}");
-                self.steered.insert(id.clone(), turn);
+                let (context, heard) = voice_context(&self.launch.voice);
+                self.steered.insert(id.clone(), (turn, heard));
                 self.request(
                     Pending::Steer { turn, id: id.clone() },
                     "turn/steer",
@@ -439,6 +463,7 @@ impl Driver {
                         "expectedTurnId": running,
                         "clientUserMessageId": id,
                         "input": [{"type": "text", "text": text, "text_elements": []}],
+                        "additionalContext": context,
                     }),
                 )
                 .await
@@ -682,8 +707,7 @@ impl Driver {
                 }
                 Pending::Steer { turn, id } => {
                     tracing::warn!(pid = self.pid, turn, error = %said, "agent steer refused");
-                    self.steered.remove(&id);
-                    self.emit(DriverEvent::SteerRefused { turn });
+                    self.refuse_steer(&id, turn);
                     Ok(())
                 }
             };
@@ -963,7 +987,7 @@ impl Driver {
             Some("userMessage") => {
                 self.taken_in = true;
                 // A steered message comes back under the id it was sent with.
-                let turn = item["clientId"].as_str().and_then(|id| self.steered.remove(id));
+                let turn = item["clientId"].as_str().and_then(|id| self.steered.remove(id)).map(|(turn, _)| turn);
                 if let Some(turn) = turn {
                     self.emit(DriverEvent::Steered { turn });
                 }
@@ -1075,9 +1099,9 @@ impl Driver {
         if std::mem::take(&mut self.interrupted) || turn["status"] == "interrupted" {
             // An interrupted turn discards what was steered into it unread, so it goes back to the
             // queue; after a turn that completed, Codex may still run it as a turn of its own.
-            for (_, turn) in std::mem::take(&mut self.steered) {
+            for (id, (turn, _)) in self.steered.clone() {
                 tracing::info!(pid = self.pid, turn, "steered message dropped with the interrupted turn; queued again");
-                self.emit(DriverEvent::SteerRefused { turn });
+                self.refuse_steer(&id, turn);
             }
             if self.taken_in {
                 self.emit(DriverEvent::TurnEnd {

@@ -193,12 +193,12 @@ pub struct AppState {
     pub(crate) agent_timing: Mutex<AgentTiming>,
     /// The connection holding each named lease: `voice` (`crate::leases`).
     pub(crate) leases: crate::leases::Leases,
-    /// The agent voice mode talks to, the connection that named it, which holds `voice`
-    /// (`agent_voice`), and the voice agent speaking for it; cleared when that lease leaves the
-    /// connection.
-    pub(crate) voiced: Mutex<Option<crate::leases::Voiced>>,
-    /// Counts `agent_voice` calls, so a voice agent still starting yields to a later call.
+    /// Each connection's voice call (`agent_voice`); cleared when the connection has no voice lease.
+    pub(crate) voiced: Mutex<HashMap<SocketAddr, crate::leases::Voiced>>,
+    /// Numbers `agent_voice` calls, and each connection's latest, so a voice agent still starting
+    /// yields to a later call.
     pub(crate) voice_calls: std::sync::atomic::AtomicU64,
+    pub(crate) voice_latest: Mutex<HashMap<SocketAddr, u64>>,
     /// One queue per event hook, so each runs its events in order (`crate::hooks`).
     pub(crate) hook_runs: crate::hooks::Runs,
     /// A pane agent's failed build or test command, as (agent, command), for the event hooks
@@ -320,6 +320,8 @@ pub struct AppState {
     pub(crate) me: Weak<AppState>,
     /// The connections that offered to draw panes, and the draws waiting on them.
     pub(crate) renderers: crate::render::Renderers,
+    /// The connections that can send a pane's feed, and the feeds being watched.
+    pub(crate) feeds: crate::pane_feed::Feeds,
     /// wheeld's own drawing of panes, with no client (ADR-0076).
     pub(crate) headless: crate::headless::Headless,
     /// The token each render of a web page holds, with the one pane it opens.
@@ -518,8 +520,9 @@ impl AppState {
             agent_added: watch::channel(()).0,
             agent_timing: Mutex::new(AgentTiming::default()),
             leases: Default::default(),
-            voiced: Mutex::new(None),
+            voiced: Default::default(),
             voice_calls: Default::default(),
+            voice_latest: Default::default(),
             hook_runs: Default::default(),
             build_failures: broadcast::channel(64).0,
             agent_events: broadcast::channel(256).0,
@@ -569,6 +572,7 @@ impl AppState {
             streams: Default::default(),
             me: me.clone(),
             renderers: Default::default(),
+            feeds: Default::default(),
             headless: Default::default(),
             local_address: Default::default(),
             render_tokens: Default::default(),
@@ -1342,7 +1346,7 @@ impl AppState {
             .unwrap_or_default();
         self.identify(&mut host);
         let requests = self.requests.lock().unwrap().clone();
-        let (voice, voice_agent) = match self.voiced.lock().unwrap().as_ref() {
+        let (voice, voice_agent) = match self.voiced.lock().unwrap().values().max_by_key(|v| v.call) {
             Some(v) => (Some(v.agent.name.clone()), v.voice.info()),
             None => (None, None),
         };
@@ -1525,6 +1529,7 @@ pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
         .merge(crate::web::router(state.clone()))
         .merge(crate::uploads::router(state.clone()))
         .merge(crate::render::router(state.clone()))
+        .merge(crate::pane_feed::router(state.clone()))
         .merge(crate::term_stream::router(state.clone()))
         .merge(crate::files::router(state.clone()))
         .merge(crate::store_feed::router(state.clone()));
@@ -1891,6 +1896,7 @@ async fn connection(
         ended.push(task);
     }
     state.renderers.gone(peer);
+    state.feeds.gone(peer);
     state.mac_apps.gone(peer);
     let left = state.views.gone(peer);
     state.panes_shown(&left);
@@ -2444,9 +2450,16 @@ async fn handle(
             });
             None
         }
-        ClientMsg::LeaseClaim { req, key } => match state.lease_claim(&key, peer) {
+        ClientMsg::LeaseClaim { req, key, token } => match state.lease_claim(&key, peer, token) {
             Ok(owner) => {
                 tracing::info!(%peer, key, "lease claim");
+                req.map(|req| ServerMsg::LeaseClaimed { req, key, owner })
+            }
+            Err(message) => Some(failed(req, message)),
+        },
+        ClientMsg::LeaseReclaim { req, key, token } => match state.lease_reclaim(&key, &token, peer) {
+            Ok(owner) => {
+                tracing::info!(%peer, key, "lease reclaim");
                 req.map(|req| ServerMsg::LeaseClaimed { req, key, owner })
             }
             Err(message) => Some(failed(req, message)),
@@ -2458,10 +2471,14 @@ async fn handle(
             }
             Err(message) => Some(failed(req, message)),
         },
+        ClientMsg::AgentVoiceHeard { req, agent, heard } => match state.voice_heard(&agent, heard, peer) {
+            Ok(()) => req.map(|req| ServerMsg::Ok { req }),
+            Err(message) => Some(failed(req, message)),
+        },
         ClientMsg::AgentVoice { req, agent } => {
             // On a task of its own: a voice agent can take seconds to be ready. Numbered here, so
             // calls are ordered as they arrived.
-            let call = state.voice_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let call = state.voice_call(peer);
             let state = state.clone();
             let out = out.clone();
             tokio::spawn(async move {
@@ -3262,6 +3279,22 @@ async fn handle(
                 Caller::Local => (None, side.as_str().to_string()),
             };
             state.renderers.offer(peer, out.clone(), device, side, name);
+            None
+        }
+        ClientMsg::FeedOffer {} => {
+            let device = match caller {
+                Caller::Device(id) => Some(id.clone()),
+                Caller::Local => None,
+            };
+            state.feeds.offer(peer, out.clone(), device);
+            None
+        }
+        ClientMsg::FeedEnded { id, message } => {
+            state.feeds.ended(peer, id, &message);
+            None
+        }
+        ClientMsg::FeedInputDone { id, input, error } => {
+            state.feeds.input_done(peer, id, input, error);
             None
         }
         ClientMsg::Inspected { id, text } => {

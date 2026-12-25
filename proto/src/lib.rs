@@ -428,6 +428,10 @@ pub struct PluginPaneInfo {
     pub title: String,
     /// The script, relative to the package's folder; empty for a pane that names a `page`.
     pub script: String,
+    /// The `<plugin>.<feed>` whose document fills an agent pane's footer or the usage strip
+    /// with items, for a pane that names no script and no page (ADR-0035).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<String>,
     /// The web page the pane shows (ADR-0080), a path the plugin's backend serves, or a file of
     /// the package's folder when it has none. A client opens it at `/artifacts/<pane>/<page>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1178,6 +1182,18 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         key: String,
+        /// A secret of the claimer's choosing, which `lease_reclaim` names after a dropped link.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+    },
+    /// `lease_claim` that never takes a lease from another: it succeeds only when `key` is free, or
+    /// still held by a connection that claimed it with `token`, as this client's dropped one did.
+    /// Replies `lease_claimed`, else fails.
+    LeaseReclaim {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        key: String,
+        token: String,
     },
     /// Give up the lease named `key`. Fails when this connection does not hold it.
     LeaseRelease {
@@ -1188,13 +1204,24 @@ pub enum ClientMsg {
     /// Name the agent voice mode talks to (an agent or an agent pane), or none to clear it. wheeld then
     /// runs a voice agent that speaks for it, streamed to this connection as `voice_said`, and each turn
     /// of the agent carries the voice line as hidden context (ADR-0055, ADR-0059). Refused unless this
-    /// connection holds the `voice` lease, and for an agent whose harness has no voice mode; cleared
+    /// connection holds a `voice` lease, and for an agent whose harness has no voice mode; cleared
     /// when the lease leaves this connection or the agent ends. Replies `ok`.
     AgentVoice {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         req: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
+    },
+    /// The person stopped what was being read to them about `agent`'s answer before it was all
+    /// read; `heard` is the last full sentence read, empty when none was. The voiced agent's next turn
+    /// carries it as hidden context, once (ADR-0055). Refused unless this connection holds the
+    /// `voice` lease and named `agent`. Replies `ok`.
+    AgentVoiceHeard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        agent: String,
+        #[serde(default)]
+        heard: String,
     },
     /// Stop an agent's current turn. Queued messages are left alone: taking one back is
     /// `agent_unsend`.
@@ -1973,6 +2000,18 @@ pub enum ClientMsg {
     /// The answer to `render_pane` `id` when this client cannot draw the pane: it does not show it,
     /// or the drawing failed. `message` says which.
     RenderRefused { id: u64, message: String },
+    /// This connection can send a live feed of a pane it shows and apply input to it, so the
+    /// daemon may send it `feed_start`. Sent once after connecting.
+    FeedOffer {},
+    /// Feed `id` is over: the client cannot send it, or the person stopped it. `message` says why.
+    FeedEnded { id: u64, message: String },
+    /// The answer to `feed_input` number `input` of feed `id`; `error` when the events were not applied.
+    FeedInputDone {
+        id: u64,
+        input: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// This connection is the Mac app, which owns the windows (ADR-0014): the daemon may send it
     /// `window_request`. Sent once after connecting; it lasts until the connection closes.
     WindowOffer {},
@@ -2882,7 +2921,7 @@ pub enum ServerMsg {
         /// `lease` event, or connected after it, reads who holds what.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         leases: std::collections::BTreeMap<String, String>,
-        /// The agent voice mode talks to (`agent_voice`), whose turns carry the voice line.
+        /// The agent the latest voice call talks to (`agent_voice`), whose turns carry the voice line.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         voice: Option<String>,
         /// The voice agent speaking for `voice` while it runs (ADR-0059).
@@ -3165,10 +3204,11 @@ pub enum ServerMsg {
         owner: Option<String>,
     },
     /// What the voice agent says for the voiced agent `agent` (ADR-0059), sent as it streams to the
-    /// connection that holds the `voice` lease: `text` is a chunk to append, spoken for the voiced
+    /// connection that named the agent: `text` is a chunk to append, spoken for the voiced
     /// agent's turn `turn`, and `ms` the milliseconds since the person's message of that turn was
     /// sent. `done` (with no text) ends what it says for one feed: a message, a step of the turn or its reply;
-    /// a feed it says nothing about sends no event at all. Never part of the
+    /// a feed it says nothing about sends no event at all. `reply`: the
+    /// feed is the voiced agent's finished reply, not the acknowledgement of the person's message. Never part of the
     /// voiced agent's transcript.
     VoiceSaid {
         agent: String,
@@ -3178,6 +3218,8 @@ pub enum ServerMsg {
         ms: u64,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         done: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reply: bool,
     },
     /// The voice agent speaking for `agent` ended on its own, sent to the connection that holds
     /// the `voice` lease: nothing more of it is coming.
@@ -3593,7 +3635,7 @@ pub enum ServerMsg {
         /// they differ per pane and are left out here.
         given: String,
         files: Vec<GuidanceFile>,
-        /// What each turn of a Claude agent carries, hidden, while voice mode talks to it (ADR-0055).
+        /// What each turn of a Claude or Codex agent carries, hidden, while voice mode talks to it (ADR-0055).
         #[serde(default)]
         voice_line: String,
         /// The brief of the voice agent that speaks for it then (ADR-0059).
@@ -3795,6 +3837,17 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         arg: Option<String>,
     },
+    /// Sent to one connection that sent `feed_offer`: someone is watching `pane`. Send its
+    /// pictures as `PUT /feed-picture/<id>` until `feed_stop`, or answer `feed_ended`.
+    FeedStart { id: u64, pane: String },
+    /// Nobody watches feed `id` any more: stop sending it.
+    FeedStop { id: u64 },
+    /// Apply `events` to the pane of feed `id`, in order, and answer `feed_input_done`.
+    FeedInput {
+        id: u64,
+        input: u64,
+        events: Vec<FeedEvent>,
+    },
     /// `pane_inspect` `eval` or `dom` finished: `text` is the result.
     Inspected {
         req: u64,
@@ -3964,9 +4017,80 @@ impl ServerMsg {
             | ServerMsg::ArtifactGone { .. }
             | ServerMsg::WindowRequest { .. }
             | ServerMsg::InspectPane { .. }
+            | ServerMsg::FeedStart { .. }
+            | ServerMsg::FeedStop { .. }
+            | ServerMsg::FeedInput { .. }
             | ServerMsg::RenderPane { .. } => None,
         }
     }
+}
+
+/// The bytes a terminal receives when the named key is pressed.
+pub fn key_bytes(name: &str) -> Option<Vec<u8>> {
+    let lower = name.to_lowercase();
+    let fixed: Option<&[u8]> = match lower.as_str() {
+        "enter" | "return" => Some(b"\r"),
+        "tab" => Some(b"\t"),
+        "esc" | "escape" => Some(b"\x1b"),
+        "space" => Some(b" "),
+        "backspace" => Some(b"\x7f"),
+        "delete" | "del" => Some(b"\x1b[3~"),
+        "up" | "arrowup" => Some(b"\x1b[A"),
+        "down" | "arrowdown" => Some(b"\x1b[B"),
+        "right" | "arrowright" => Some(b"\x1b[C"),
+        "left" | "arrowleft" => Some(b"\x1b[D"),
+        "home" => Some(b"\x1b[H"),
+        "end" => Some(b"\x1b[F"),
+        "pageup" | "pgup" => Some(b"\x1b[5~"),
+        "pagedown" | "pgdn" => Some(b"\x1b[6~"),
+        "f1" => Some(b"\x1bOP"),
+        "f2" => Some(b"\x1bOQ"),
+        "f3" => Some(b"\x1bOR"),
+        "f4" => Some(b"\x1bOS"),
+        "f5" => Some(b"\x1b[15~"),
+        "f6" => Some(b"\x1b[17~"),
+        "f7" => Some(b"\x1b[18~"),
+        "f8" => Some(b"\x1b[19~"),
+        "f9" => Some(b"\x1b[20~"),
+        "f10" => Some(b"\x1b[21~"),
+        "f11" => Some(b"\x1b[23~"),
+        "f12" => Some(b"\x1b[24~"),
+        _ => None,
+    };
+    if let Some(bytes) = fixed {
+        return Some(bytes.to_vec());
+    }
+    if let Some(letter) = lower.strip_prefix("ctrl-").or_else(|| lower.strip_prefix("ctrl+")).and_then(|l| {
+        let mut chars = l.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) if c.is_ascii_lowercase() => Some(c),
+            _ => None,
+        }
+    }) {
+        return Some(vec![letter as u8 - b'a' + 1]);
+    }
+    (name.chars().count() == 1).then(|| name.as_bytes().to_vec())
+}
+
+/// One click, move or key a feed's watcher sends to the watched pane. Points are in the feed's
+/// picture pixels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FeedEvent {
+    /// `move`, `down`, `up`, `click` or `key`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
+    /// `left`, `right` or `middle`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// For `key`: `down` or `up`; absent for a press and release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press: Option<String>,
 }
 
 /// A button its sender put on a toast.
@@ -5224,6 +5348,9 @@ pub struct AgentFooter {
     /// built-in items; none while no command is set (ADR-0035).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footer_zone: Option<ZoneText>,
+    /// The items document of the plugin pane `chat.footer.artifact` names, as its feed gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<String>,
     /// What the `[chat.header]` command printed, drawn right of the pane's title; none while no
     /// command is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5239,6 +5366,9 @@ pub struct StripText {
     /// The last non-empty line the command printed, ANSI escapes kept; when it printed nothing
     /// and failed, could not start or ran too long, why, so the row says it.
     pub line: String,
+    /// The items document of the plugin pane `strip.artifact` names, in place of a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<String>,
     /// The command's exit status; none when it did not start, ran too long or was killed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit: Option<i32>,

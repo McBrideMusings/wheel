@@ -212,7 +212,7 @@ impl Client {
         Ok(self.cut_rect([rect.x, rect.y, rect.w, rect.h], window)?.0)
     }
     /// `rect` (window points) of the window's last frame, in the frame's own pixels, and how many of them a point is.
-    fn cut_rect(&self, rect: [f32; 4], window: &Window) -> Result<(image::RgbaImage, f32), String> {
+    pub(super) fn cut_rect(&self, rect: [f32; 4], window: &Window) -> Result<(image::RgbaImage, f32), String> {
         let frame = window.render_to_image().map_err(|e| format!("the window could not be drawn ({e})"))?;
         let scale = frame.width() as f32 / f32::from(window.viewport_size().width).max(1.);
         let (x, y) = ((rect[0] * scale).round().max(0.) as u32, (rect[1] * scale).round().max(0.) as u32);
@@ -233,6 +233,10 @@ impl Client {
     }
     /// The header's Record: start filming `pane`, or stop and copy the movie.
     pub fn toggle_recording(&mut self, pane: &str) {
+        // On a fed pane the same button stops the watching, and films nothing.
+        if self.fed(pane) {
+            return self.end_feed(pane, "stopped at the pane");
+        }
         self.pane_images.record_toggles.push(pane.to_owned());
     }
     /// Film `pane` until it is stopped: a frame about every 100 ms, from whatever draws it.
@@ -378,7 +382,7 @@ impl Client {
             self.pane_images.until = Some(now_ms() + NOTICE_MS);
         }
         // The Record button pulses while any pane films, so the window draws again every 120 ms.
-        if !self.pane_images.recordings.is_empty() {
+        if !self.pane_images.recordings.is_empty() || self.any_fed() {
             self.redraw_in(120, cx);
         }
         if let Some(until) = self.pane_images.until {
@@ -441,7 +445,7 @@ fn encode(image: image::RgbaImage) -> Result<Vec<u8>, String> {
 
 /// `page`, a cut of the window at `at` (window points, `scale` pixels a point), with each embed's
 /// picture drawn over the parts of its slot not cut out: GPUI's frame has only empty slots there.
-fn draw_embeds(mut page: image::RgbaImage, at: [f64; 4], scale: f32, pictures: Vec<EmbedPicture>) -> image::RgbaImage {
+pub(super) fn draw_embeds(mut page: image::RgbaImage, at: [f64; 4], scale: f32, pictures: Vec<EmbedPicture>) -> image::RgbaImage {
     let s = f64::from(scale);
     for picture in pictures {
         let Some(pixels) = (picture.source)() else { continue };

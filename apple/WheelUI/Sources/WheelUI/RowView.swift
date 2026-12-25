@@ -237,9 +237,40 @@ struct UserMessage: View {
                 label.backgroundColor = Color.accentColor.opacity(0.2)
                 label.foregroundColor = .primary
                 out += label
+            case let .link(url):
+                var label = AttributedString("\u{a0}\(LinkPreviews.shared.label(url))\u{2009}")
+                label.link = URL(string: url)
+                label.backgroundColor = Color.accentColor.opacity(0.2)
+                label.foregroundColor = .primary
+                out += label
             }
         }
         return out
+    }
+
+    /// `pieces` as the bubble draws them: `chipText`, with each link's icon before its name.
+    private func chipLine(_ pieces: [MessagePiece]) -> Text {
+        pieces.reduce(Text(verbatim: "")) { line, piece in
+            guard case let .link(url) = piece else { return Text("\(line)\(Text(chipText([piece])))") }
+            let icon = LinkPreviews.shared.icons[url].map { Image(platform: $0.fitted(14)) } ?? Image(systemName: "globe")
+            return Text("\(line)\(icon)\(Text(chipText([piece])))")
+        }
+    }
+
+    /// What a selection of `chipLine` reads: a link's chip takes its icon's place and its label,
+    /// and copies as the link.
+    private func chipProse(_ pieces: [MessagePiece]) -> RenderedProse {
+        var text = ""
+        var copies: [RenderedProse.Copy] = []
+        for piece in pieces {
+            var shown = String(chipText([piece]).characters)
+            if case let .link(url) = piece {
+                shown = "\u{FFFC}" + shown
+                copies.append(.init(range: text.utf16.count ..< text.utf16.count + shown.utf16.count, text: url))
+            }
+            text += shown
+        }
+        return RenderedProse(text: text, copies: copies)
     }
 
     /// A tap on a chip: show its pane, or say it is closed.
@@ -264,12 +295,12 @@ struct UserMessage: View {
             if !words.isEmpty || paths.isEmpty {
                 if let pieces = messagePieces(text: words) {
                     // The pane references the person picked draw as chips, each opening its pane.
-                    let drawn = chipText(pieces)
-                    Text(drawn)
+                    chipLine(pieces)
                         .font(look.body)
                         .lineSpacing(look.lineSpacing(for: look.size))
                 .environment(\.openURL, OpenURLAction { url in openChip(url, pieces) })
-                        .selectableText(.plain(String(drawn.characters)), source: words, id: row.id, chat: chat, style: look.bodyProse)
+                        .selectableText(chipProse(pieces), source: words, id: row.id, chat: chat, style: look.bodyProse)
+                        .onAppear { for case let .link(url) in pieces { LinkPreviews.shared.load(url) } }
                         .popover(item: $closedChip) { _ in
                             Text("This pane is closed.").font(look.body).padding(10).presentationCompactAdaptation(.popover)
                         }
