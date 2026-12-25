@@ -8,7 +8,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
-use wheel_gpui_core::native::FeedFrame;
+use wheel_gpui_core::{layout::Rect, native::FeedFrame};
 use wheel_proto::{ClientMsg, ServerMsg};
 
 /// The shortest time from one picture to the next: at most 15 a second.
@@ -19,6 +19,8 @@ const REST: u32 = 9;
 const QUALITY: u8 = 90;
 /// The target that is the whole window rather than one pane.
 pub(super) const APP: &str = "app";
+const STOP_W: f32 = 140.;
+const STOP_H: f32 = 28.;
 
 #[derive(Default)]
 pub(super) struct PaneFeeds {
@@ -42,21 +44,25 @@ impl Client {
         !self.pane_feeds.live.is_empty()
     }
 
+    /// Where the button that stops the watching of the whole window lies: in the strip under the
+    /// grid, and cut out of any native view that reaches it.
+    pub(super) fn window_feed_stop_rect(&self) -> Option<(Rect, f64)> {
+        let (w, h) = self.win.viewport;
+        self.fed(APP).then(|| (Rect { x: (w - STOP_W) / 2., y: h - STOP_H - 4., w: STOP_W, h: STOP_H }, f64::from(STOP_H / 2.)))
+    }
+
     /// While the whole window is watched: the button that stops it.
-    pub(super) fn window_feed_stop(&self, w: f32, h: f32, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        const WIDE: f32 = 140.;
-        if !self.fed(APP) {
-            return None;
-        }
-        Some(div().absolute().left(px((w - WIDE) / 2.)).top(px(h - 40.)).w(px(WIDE))
-            .child(div().id("stop-window-feed").relative().h(px(28.)).flex().items_center().justify_center().rounded(px(14.)).cursor_pointer()
-                .bg(rgb(crate::racks::SURFACE_RAISED)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY))
-                .child("Stop Watching")
-                .child(recorded(APP, "stop-feed", &self.controls))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.end_feed(APP, "stopped at the window");
-                    cx.notify();
-                })))
+    pub(super) fn window_feed_stop(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (at, _) = self.window_feed_stop_rect()?;
+        Some(div().id("stop-window-feed").absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).h(px(at.h)).occlude()
+            .flex().items_center().justify_center().rounded(px(STOP_H / 2.)).cursor_pointer()
+            .bg(rgb(crate::racks::SURFACE_RAISED)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY))
+            .child("Stop Watching")
+            .child(recorded(APP, "stop-feed", &self.controls))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.end_feed(APP, "stopped at the window");
+                cx.notify();
+            }))
             .into_any_element())
     }
 

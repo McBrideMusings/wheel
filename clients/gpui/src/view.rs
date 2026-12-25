@@ -1564,7 +1564,7 @@ impl Client {
         let bar = self.edge_bar().map(|r| (r, 0.));
         let more = self.sidebar_more_rect().map(|r| (r, f64::from(MORE_MENU_RADIUS)));
         let picker = self.picker_card.as_ref().map(|c| (c.2, f64::from(PICKER_RADIUS)));
-        chip.into_iter().chain(list).chain(bar).chain(self.toast_frames.borrow().iter().copied()).chain(more).chain(picker).collect()
+        chip.into_iter().chain(list).chain(bar).chain(self.toast_frames.borrow().iter().copied()).chain(more).chain(picker).chain(self.window_feed_stop_rect()).collect()
     }
     /// The corner radius of each of `holes` (window rects): the overlay's or popped card's it was
     /// cut for; any other hole is square.
@@ -3893,7 +3893,7 @@ stages.mark("chrome");
         if let Some(pill) = self.voice_float(w, h, cx) {
             root = root.child(pill);
         }
-        if let Some(stop) = self.window_feed_stop(w, h, cx) {
+        if let Some(stop) = self.window_feed_stop(cx) {
             root = root.child(stop);
         }
         root = root.child(self.toast_stack(w, h, window, cx));
