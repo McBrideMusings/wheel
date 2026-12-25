@@ -89,3 +89,4 @@ if step none; then
   ack none
 fi
 ios_ui_finish pin
+finish

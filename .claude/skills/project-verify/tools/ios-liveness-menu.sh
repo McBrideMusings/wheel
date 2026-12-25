@@ -25,3 +25,4 @@ if step freeze; then
 fi
 
 ios_ui_finish menu
+finish

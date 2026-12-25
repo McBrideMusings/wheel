@@ -42,3 +42,21 @@ test("an SPS with no reorder limit gets one, once", () => {
   assert.equal(hex(fixed), "27640032ac56804c0149e6a807844235");
   assert.equal(hex(lowLatencySPS(fixed)), hex(fixed));
 });
+
+test("a web view with no live video decodes none", async () => {
+  let decoders = 0;
+  const body = [frame(1, [1, 0, 0, 0, 1, 0x67, 0x64, 0, 0x32]), null];
+  const worker = { Uint8Array, DataView, TextDecoder, AbortController, performance, setTimeout: () => 0, clearTimeout,
+    WorkerGlobalScope: function () {}, postMessage: () => {}, VideoDecoder: class { constructor() { decoders++; } configure() {} },
+    fetch: async () => ({ ok: true, body: { getReader: () => ({ read: async () => {
+      const next = body.shift();
+      return next ? { done: false, value: new Uint8Array(next) } : { done: true };
+    } }) } }) };
+  worker.globalThis = worker;
+  runInNewContext(readFileSync(new URL("../src/page_stream.js", import.meta.url), "utf8"), worker);
+  worker.onmessage({ data: { open: "stream", video: true } });
+  worker.onmessage({ data: { run: true } });
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(body.length, 0, "the stream was read");
+  assert.equal(decoders, 0);
+});

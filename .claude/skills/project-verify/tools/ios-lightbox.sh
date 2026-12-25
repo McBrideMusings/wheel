@@ -35,3 +35,4 @@ for name in drawn open zoomed closed; do
   fi
 done
 ios_ui_finish lightbox
+finish

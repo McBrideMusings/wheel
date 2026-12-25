@@ -38,3 +38,4 @@ if step ready; then
 fi
 cp "$SYNC/tree.txt" "$SHOTS/chart-tree.txt" 2>/dev/null
 ios_ui_finish chart
+finish
