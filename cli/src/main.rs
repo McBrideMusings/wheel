@@ -1573,8 +1573,8 @@ enum PaneCommand {
     /// screen-recording permission and no window focus is needed. The picture
     /// is the page alone, without the pane's header. While it records, the page counts as visible
     /// at its screen's pixel density, whether or not a window shows it, so its animations run.
-    /// Fails when no client is connected, when no window has the pane open, when the pane is not a
-    /// browser pane, or when every frame came out one solid colour.
+    /// The pane needs no window showing it (see `eval`). Fails when no client is connected, when
+    /// the pane is not a browser pane, or when every frame came out one solid colour.
     Record {
         pane: String,
         /// The .mp4 file to write; a relative path is taken from this shell's directory.
@@ -1595,7 +1595,11 @@ enum PaneCommand {
     ///
     /// The script is evaluated as an expression or statements; the value of the last expression is
     /// the result. A thrown error prints its message and exits non-zero. Fails when the pane is
-    /// not a browser pane or no client shows it.
+    /// not a browser pane.
+    ///
+    /// No window has to show the pane, here or for `dom`, `record`, `observe`, `click`, `type`,
+    /// `set`, `key`, `scroll`, `where` and `page`: the Mac app runs them in the page a window
+    /// holds, and with none loads the pane's page at its home in a window nobody sees.
     Eval {
         pane: String,
         script: String,

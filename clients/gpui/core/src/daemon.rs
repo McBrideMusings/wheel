@@ -408,6 +408,9 @@ pub enum Event {
     /// wheeld's `render_pane` `id` that no window draws now: this subscriber draws `pane` alone,
     /// in a window nobody sees, and answers it (`rendered` or `render_refused` with this `id`).
     DrawAlone { id: u64, pane: String, full: bool },
+    /// wheeld's `inspect_pane` `id`: this subscriber runs `action` on `pane` in whichever of the
+    /// app's windows holds its page, or in a page nobody sees, and answers it.
+    Inspect { id: u64, pane: String, action: String, arg: Option<String> },
 }
 
 /// A window's events, held from `Up` until the `status` that follows it (or the link going down)
@@ -920,6 +923,7 @@ fn session(endpoint: &Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os:
                     for (n, message) in hub.router.incoming(message, &t) {
                         hub.tell(n, Event::Message(Box::new(message)));
                     }
+                    tell_owed(hub);
                     if let Err(ended) = owed(hub, &mut ws, &mut unsent) {
                         return ended;
                     }
@@ -1063,6 +1067,31 @@ pub(crate) mod tests {
             }
         });
         (port, tokens)
+    }
+    #[test]
+    fn an_inspect_from_wheeld_reaches_a_window_as_an_event() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (at, file) = endpoint(listener.local_addr().unwrap().port(), "t");
+        std::thread::spawn(move || {
+            let mut ws = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+            ws.read().unwrap();
+            ws.send(Message::text(status_frame(COMPAT))).unwrap();
+            while let Ok(frame) = ws.read() {
+                if frame.to_text().is_ok_and(|t| t.contains("render_offer")) {
+                    ws.send(Message::text(json!({"ev":"inspect_pane","id":7,"pane":"p1","action":"observe"}).to_string())).unwrap();
+                }
+            }
+        });
+        let (_connection, out, mut events) = open(at);
+        while !matches!(next(&mut events), Event::Up(_)) {}
+        out.send(crate::daemon::frame(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac })).unwrap();
+        loop {
+            if let Event::Inspect { id, pane, action, .. } = next(&mut events) {
+                assert_eq!((id, pane.as_str(), action.as_str()), (7, "p1", "observe"));
+                break;
+            }
+        }
+        let _ = std::fs::remove_file(file);
     }
     fn open(endpoint: Endpoint) -> (Connection, Outbox, fmpsc::UnboundedReceiver<Event>) {
         let connection = Connection::open(endpoint);

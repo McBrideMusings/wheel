@@ -348,16 +348,22 @@ impl Router {
                 self.back.push(crate::daemon::frame(&wheel_proto::ClientMsg::WindowAnswer { id: *id, data: None, error: Some(error) }));
                 return vec![];
             }
-            ServerMsg::RenderPane { id, .. } | ServerMsg::InspectPane { id, .. } => {
+            // Exactly one window acts: asking each would click twice where two hold the page. The
+            // window holding the page may be another one, so nothing is waited on here: whichever
+            // runs it answers wheeld, and a window leaving refuses nothing.
+            ServerMsg::InspectPane { id, pane, action, arg } => {
+                let Some(n) = self.held.render_offered.iter().copied().find(|n| self.subscribers.get(n).is_some_and(|events| !events.is_closed())) else {
+                    return vec![];
+                };
+                self.tells.push((n, Event::Inspect { id: *id, pane: pane.clone(), action: action.clone(), arg: arg.clone() }));
+                return vec![];
+            }
+            ServerMsg::RenderPane { id, pane, full } => {
                 let asked: BTreeSet<u32> = self.held.render_offered.iter().copied().filter(|n| self.subscribers.contains_key(n)).collect();
                 if asked.is_empty() {
                     return vec![];
                 }
-                let alone = match &message {
-                    ServerMsg::RenderPane { pane, full, .. } => Some((pane.clone(), *full)),
-                    _ => None,
-                };
-                self.held.renders.insert(*id, Render { left: asked.clone(), alone });
+                self.held.renders.insert(*id, Render { left: asked.clone(), alone: Some((pane.clone(), *full)) });
                 return to(asked.into_iter().collect(), message);
             }
             ServerMsg::FeedStart { id, pane } => {
@@ -586,12 +592,22 @@ mod tests {
         assert_eq!(r.outgoing(1, r#"{"op":"render_refused","id":4,"message":"the view has no size"}"#), Outgoing::Hold);
         assert_eq!(sent(r.outgoing(2, r#"{"op":"render_refused","id":4,"message":"the view has no size"}"#))["id"], 4);
         assert!(r.take_tells().is_empty());
-        // A browser's inspect that no window shows is refused: only a live browser answers it.
+    }
+
+    #[test]
+    fn an_inspect_goes_to_one_window_and_any_windows_refusal_answers_it() {
+        let (mut r, _rx) = router(2);
+        sent(r.outgoing(1, r#"{"op":"render_offer","kind":"mac"}"#));
+        sent(r.outgoing(2, r#"{"op":"render_offer","kind":"mac"}"#));
         let (m, raw) = msg(json!({"ev":"inspect_pane","id":5,"pane":"p","action":"eval","arg":"1"}));
-        assert_eq!(r.incoming(m, &raw).len(), 2);
-        assert_eq!(r.outgoing(1, r#"{"op":"render_refused","id":5,"message":"not shown"}"#), Outgoing::Hold);
-        assert_eq!(sent(r.outgoing(2, r#"{"op":"render_refused","id":5,"message":"not shown"}"#))["message"], "not shown");
-        assert!(r.take_tells().is_empty());
+        assert!(r.incoming(m, &raw).is_empty());
+        let tells = r.take_tells();
+        assert!(matches!(tells.as_slice(), [(1, Event::Inspect { id: 5, pane, action, .. })] if pane == "p" && action == "eval"), "{tells:?}");
+        // A window leaving refuses nothing: the command may be running in another.
+        assert!(r.leave(1).is_empty());
+        // The page is window 2's: its refusal is wheeld's answer though window 1 was asked.
+        assert_eq!(sent(r.outgoing(2, r#"{"op":"render_refused","id":5,"message":"boom"}"#))["message"], "boom");
+        assert!(r.held.renders.is_empty());
     }
 
     #[test]

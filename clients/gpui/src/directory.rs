@@ -432,7 +432,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
             }
             Event::Refused { op } => log(format!("server {key}: refused `{op}`")),
             // Only a window that offered to render is handed one.
-            Event::DrawAlone { .. } => {}
+            Event::DrawAlone { .. } | Event::Inspect { .. } => {}
             Event::Message(message) => {
                 relay_message(entry, &message, &mut handed);
                 if let ServerMsg::Status { host, .. } = message.as_ref() {

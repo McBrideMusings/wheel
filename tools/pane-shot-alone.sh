@@ -1,5 +1,5 @@
 #!/bin/bash
-# Check `wheel pane shot` of panes no window draws. A throwaway wheeld holds three spaces: A, the one
+# Check `wheel pane shot` and the page commands on panes no window draws. A throwaway wheeld holds three spaces: A, the one
 # the hidden GPUI app's window shows, with a terminal; B, which no window shows, with a project
 # plugin pane (whose two WebViews never open a page: a missing artifact and a refused address), a
 # plugin pane whose WebView shows a local http page, an artifact web pane, a browser
@@ -20,6 +20,12 @@
 #   6. shoots space C's one pane, a plugin pane whose Column holds a line of text above a WebView
 #      with no `height` on a page of one colour (0,128,192): that colour must run from under the
 #      text to the pane's bottom edge, over three quarters of a pane more than 500 points tall.
+#   7. drives two more browser panes in B with `pane eval|where|dom|observe|click|type|key|scroll|
+#      record`, one in B's grid and one moved to the tray, while no window shows them, and reads B's
+#      plugin pane with `observe`: one unseen page per pane answers every command, its timers run,
+#      a click lands once, and the views and terminal sizes stay as they were;
+#   8. after the window has shown B, clicks again: the window's own page answers and the unseen
+#      one is closed.
 # SHOTS=<dir> keeps the PNGs.
 #
 #   tools/pane-shot-alone.sh [path to a Wheel*.app holding Contents/MacOS/Wheel]
@@ -105,6 +111,15 @@ w pane background "$TRAY_B" > /dev/null
 w term send "$TRAY_B" 'echo tray-$((6*7))' --enter > /dev/null 2>&1 || true
 w term send "$POP_B" 'echo popped-$((6*7))' --enter > /dev/null 2>&1 || true
 w term send "$TERM_A" 'echo shown-$((6*7))' --enter > /dev/null 2>&1 || true
+cat > "$T/b/form.html" <<'HTML'
+<!doctype html><title>form</title><input aria-label="Name" id="f"><button onclick="window.n = (window.n || 0) + 1">Go</button>
+<div style="height: 3000px"></div><script>setInterval(() => window.ticks = (window.ticks || 0) + 1, 50)</script>
+HTML
+FORM_B=$(w pane split "$WEBVIEW_B" right)
+w pane kind "$FORM_B" browser --page "file://$T/b/form.html" > /dev/null
+TRAY_FORM_B=$(w pane split "$FORM_B" down)
+w pane kind "$TRAY_FORM_B" browser --page "file://$T/b/form.html" > /dev/null
+w pane background "$TRAY_FORM_B" > /dev/null
 echo "space C $SPACE_C: plugin with a filling WebView $FILL_C; space A $SPACE_A: terminal $TERM_A; space B $SPACE_B: plugin $PLUGIN_B, plugin with a WebView $WEBVIEW_B, tray terminal $TRAY_B, web $WEB_B, browser $BROWSER_B, agent $AGENT_B, popped terminal $POP_B"
 w pane ls
 
@@ -172,6 +187,43 @@ for pane in "$PLUGIN_B" "$WEBVIEW_B" "$FILL_C" "$TRAY_B" "$WEB_B" "$BROWSER_B" "
 done
 grep -q "pane $TERM_A: shot .* drawn alone" "$T/client.log" && fail "2 the shown terminal was drawn alone" || pass "2 the shown terminal came from the window's own frame"
 
+# 7. The page commands on panes no window shows.
+element() { # pane role
+  w pane observe "$1" 2>/dev/null | python3 -c 'import json,sys
+print(next((e["id"] for e in json.load(sys.stdin)["elements"] if e["role"] == sys.argv[1]), ""))' "$2"
+}
+says() { # name want pane-command...
+  local name=$1 want=$2; shift 2
+  local got; got=$(w pane "$@" 2>&1)
+  case "$got" in *"$want"*) pass "7 $name";; *) fail "7 $name: wanted $want, got $got";; esac
+}
+for pane in "$FORM_B" "$TRAY_FORM_B"; do
+  says "$pane eval" '"form"' eval "$pane" 'document.title'
+  says "$pane reads visible" '"visible"' eval "$pane" 'document.visibilityState'
+  says "$pane where" "form.html" where "$pane"
+  says "$pane dom" "<button" dom "$pane" button
+  BEFORE=$(w pane eval "$pane" 'window.ticks'); sleep 0.5; AFTER=$(w pane eval "$pane" 'window.ticks')
+  [ "${AFTER:-0}" -gt "${BEFORE:-0}" ] 2>/dev/null && pass "7 $pane timers run ($BEFORE to $AFTER)" || fail "7 $pane timers stopped ($BEFORE to $AFTER)"
+  BUTTON=$(element "$pane" button)
+  says "$pane click" "clicked" click "$pane" "$BUTTON"
+  says "$pane the click landed once" "1" eval "$pane" 'window.n'
+  FIELD=$(element "$pane" textbox)
+  [ -n "$FIELD" ] || FIELD=$(element "$pane" field)
+  says "$pane type" "typed" type "$pane" "$FIELD" abc
+  says "$pane the field holds the text" '"abc"' eval "$pane" 'document.getElementById("f").value'
+  says "$pane key" "pressed" key "$pane" Backspace --element "$(element "$pane" textbox)"
+  says "$pane scroll" "scrolled" scroll "$pane" 0,200
+  says "$pane record" "$SHOTS" record "$pane" "$SHOTS/record-$pane.mp4" --seconds 1
+done
+says "$PLUGIN_B observes its plugin's view" "ALONE PLUGIN MARKER" observe "$PLUGIN_B"
+[ "$BEFORE_VIEWS" = "$(views)" ] && pass "7 the views are unchanged" || fail "7 the views changed"
+[ "$BEFORE_SIZES" = "$(sizes)" ] && pass "7 no terminal changed size" || fail "7 a terminal changed size"
+curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["log"]))' > "$T/client.log"
+for pane in "$FORM_B" "$TRAY_FORM_B" "$PLUGIN_B"; do
+  opened=$(grep -c "pane $pane: kept-$pane drawn alone" "$T/client.log")
+  [ "$opened" = 1 ] && pass "7 one unseen page answered every command of $pane" || fail "7 $pane had $opened unseen pages"
+done
+
 # 4. The window visits B and comes back: B's web view stays open, hidden behind A, and a shot of it
 # is that view's own render, not a new view's.
 curl -s -X POST -H "$AUTH" "http://127.0.0.1:$DEBUG/focus?space=$SPACE_B" > /dev/null
@@ -199,6 +251,14 @@ for _ in $(seq 1 100); do views | grep -q "space $SPACE_A " && break; sleep 0.2;
 shoot "$WEB_B" hidden-web
 curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["log"]))' > "$T/client.log"
 [ "$(grep -c "pane $WEB_B: shot .* drawn alone, " "$T/client.log")" = 1 ] && pass "4 the hidden web view drew its own page, not a page drawn alone" || fail "4 $WEB_B was drawn alone again"
+
+# 8. B's views are open now, hidden behind A: they answer, and the unseen page goes.
+says_8() { local got; got=$(w pane "$@" 2>&1); echo "$got"; }
+BUTTON=$(element "$FORM_B" button)
+says_8 click "$FORM_B" "$BUTTON" | grep -q clicked && pass "8 click on the hidden window's page" || fail "8 click on the hidden window's page"
+[ "$(w pane eval "$FORM_B" 'window.n')" = 1 ] && pass "8 the window's own page answered (one click, not the unseen page's two)" || fail "8 the click did not reach the window's own page"
+curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["log"]))' > "$T/client.log"
+grep -q "pane $FORM_B: its unseen page is closed" "$T/client.log" && pass "8 the unseen page closed" || fail "8 the unseen page stayed open"
 
 # 5. The WebView's page is in the shot: its background and the canvas its animation frame painted.
 if [ -f "$SHOTS/unshown-plugin-webview.png" ]; then

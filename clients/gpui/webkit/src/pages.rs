@@ -1521,21 +1521,28 @@ impl Pages {
                 }
                 None => answer(refused("composite pictures are not on this device".into())),
             },
-            "observe" => evaluate_text(&view, &drive("observe()"), move |r| {
-                answer(match r {
-                    Ok(Some(json)) => text(json),
-                    Ok(None) => refused("the page returned no snapshot".into()),
-                    Err(message) => refused(message),
-                });
-            }),
+            // Held visible while it is read or driven, so a page no window shows lays out and runs.
+            "observe" => {
+                let seen = view.clone();
+                self.held(&view, move |hold| evaluate_text(&seen, &drive("observe()"), move |r| {
+                    answer(match r {
+                        Ok(Some(json)) => text(json),
+                        Ok(None) => refused("the page returned no snapshot".into()),
+                        Err(message) => refused(message),
+                    });
+                    drop(hold);
+                }));
+            }
             "click" | "type" | "set" | "key" | "scroll" => {
                 let request: Value = arg.and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
-                platform::act(action, request, view, Box::new(move |r| {
+                let (action, driven) = (action.to_owned(), view.clone());
+                self.held(&view, move |hold| platform::act(&action, request, driven, Box::new(move |r| {
                     answer(match r {
                         Ok(detail) => text(detail),
                         Err(message) => refused(message),
-                    })
-                }));
+                    });
+                    drop(hold);
+                })));
             }
             other => answer(refused(format!("unknown inspect op {other}"))),
         }

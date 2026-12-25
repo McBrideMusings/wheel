@@ -4,7 +4,7 @@
 //! terminal, web and browser pane. An agent pane draws its transcript, an empty pane offers
 //! what it can become; only a kind this build does not know is drawn as unimplemented.
 mod alone;
-pub use alone::draw_alone;
+pub use alone::{draw_alone, inspect};
 mod card_rows;
 mod body;
 pub(crate) use wheel_plugin_view::{scoped, timing};
@@ -955,7 +955,7 @@ impl Client {
                             return false;
                         }
                         // A parked client shows no pane and draws no frame: wheeld hears so at once.
-                        ServerMsg::RenderPane { id, .. } | ServerMsg::InspectPane { id, .. } if self.parked => {
+                        ServerMsg::RenderPane { id, .. } if self.parked => {
                             self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
                             return false;
                         }
@@ -978,19 +978,6 @@ impl Client {
                                     self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
                                 }
                             } else if !(drawn && self.render_opened_for_wheeld(*id, pane)) {
-                                self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
-                            }
-                            return false;
-                        }
-                        // `wheel pane eval|dom|shot --selector|record|observe|click|type|set|key|scroll` on a browser pane's page, or `open` to send it to a page; `observe|click|type|set|scroll` on a plugin pane's view.
-                        ServerMsg::InspectPane { id, pane, action, arg } => {
-                            self.open_waiting_view(pane);
-                            if self.opened.get(pane).map(String::as_str) == Some("browser") {
-                                self.native.inspect(*id, pane, action, arg.as_deref());
-                            } else if self.plugins.contains_key(pane) {
-                                // A plugin pane is read and driven from its view tree (`wheel_luau::drive`), run where the window has a context.
-                                self.plugin_inspects.push((*id, pane.clone(), action.clone(), arg.clone()));
-                            } else {
                                 self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
                             }
                             return false;
@@ -1195,8 +1182,8 @@ impl Client {
             }
             // The sidebar draws it from the directory's record.
             Event::Failed(_) => false,
-            // `crate::deliver_to` hands it to `crate::shot` before any client hears it.
-            Event::DrawAlone { .. } => false,
+            // `crate::deliver_to` takes both before any client hears them (`alone.rs`).
+            Event::DrawAlone { .. } | Event::Inspect { .. } => false,
             Event::Refused { op } => {
                 // A feature sent an op without asking `server_has`: the connection held it back and
                 // answers its request with an error. The notice makes the missing gate seen.
@@ -1934,9 +1921,10 @@ impl Client {
                 self.open_reqs.insert(req, (pane.clone(), text.clone()));
                 self.send(&ClientMsg::PaneBrowserOpen { req: Some(req), pane, text, on: None });
             }
-            // The browser a person uses reports its console; a page drawn alone for a shot does not.
+            // The browser a person uses reports its console, as does a page kept for `wheel pane`'s
+            // commands, the pane's only one; a page drawn alone for a shot does not.
             Frame::Event(BrowserEvent::Console { pane, reset, entries }) => {
-                if self.solo.is_none() {
+                if self.solo.as_ref().is_none_or(|s| s.kept) {
                     self.send(&ClientMsg::PaneConsole { req: None, pane, reset, entries });
                 }
             }
@@ -1961,21 +1949,25 @@ impl Client {
             // What waits on a page's load (a pane drawn alone for a shot) reads it from the host's status; the frame wakes it.
             Frame::Event(BrowserEvent::Loaded { .. }) => {}
             Frame::Answer(Answer::Rendered { id, png }) => {
+                self.ran(id);
                 if !self.pane_images.answered_png(id, Ok(png.clone())) {
                     self.answer_render(id, Ok(png));
                 }
             }
             Frame::Answer(Answer::Inspected { id, text }) => {
+                self.ran(id);
                 if !self.pane_images.answered_text(id, Ok(text.clone())) {
                     self.send(&ClientMsg::Inspected { id, text });
                 }
             }
             Frame::Answer(Answer::Recorded { id, movie, frames, millis }) => {
+                self.ran(id);
                 if self.link == Link::Up {
                     self.out.put_render(id, Some((frames, millis)), movie);
                 }
             }
             Frame::Answer(Answer::Refused { id, message }) => {
+                self.ran(id);
                 if !self.pane_images.answered_text(id, Err(message.clone())) && !self.pane_images.answered_png(id, Err(message.clone())) {
                     self.send(&ClientMsg::RenderRefused { id, message });
                 }

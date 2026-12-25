@@ -888,7 +888,11 @@ fn deliver_to(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view:
         view::draw_alone(cx, via.clone(), id, pane, full);
         return Ok(false);
     }
-    // A window nobody sees, drawing one pane for a shot, follows no request to show something.
+    if let daemon::Event::Inspect { id, pane, action, arg } = event {
+        view::inspect(cx, via.clone(), id, pane, action, arg);
+        return Ok(false);
+    }
+    // A window nobody sees, drawing one pane, follows no request to show something.
     if let daemon::Event::Message(message) = &event
         && matches!(message.as_ref(), ServerMsg::SpaceFocused { .. })
         && via.read(cx).is_solo()
@@ -959,7 +963,6 @@ fn deliver_to(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view:
     let (layout, plugins_due) = via.update(cx, |client, cx| {
         let layout = client.on_event(event);
         client.apply_interface_type(cx);
-        client.run_plugin_inspects(cx);
         if let Some(text) = client.terms.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
