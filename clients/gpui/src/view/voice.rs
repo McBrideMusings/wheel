@@ -247,7 +247,12 @@ impl Client {
                 let why = why.to_owned();
                 self.log(format!("voice: no voice agent: {why}"));
             }
-            speech::send(Cmd::VoiceLine(if refused.is_none() { Line::Ready } else { Line::Failed }));
+            if refused.is_none() {
+                speech::send(Cmd::VoiceLine(Line::Ready));
+            } else {
+                s.streamed = false;
+                speech::send(Cmd::VoiceLine(Line::Failed));
+            }
         } else if s.send_req == Some(req) {
             s.send_req = None;
             speech::send(Cmd::VoiceAccepted(refused.is_none()));
@@ -264,6 +269,8 @@ impl Client {
         let Some(s) = self.voice.as_mut() else { return };
         s.line_req = None;
         s.send_req = None;
+        // wheeld drops the voice agent with the connection, so replies are read out from here.
+        s.streamed = false;
         speech::send(Cmd::VoiceLost);
     }
 
@@ -295,6 +302,18 @@ impl Client {
         }
         let text = self.transcripts.get(agent).and_then(Transcript::last_reply).unwrap_or_default();
         speech::send(Cmd::VoiceSpeak(text));
+    }
+
+    /// The voice agent's process ended: finished replies are read out instead, starting with the
+    /// one it never got to.
+    pub(super) fn on_voice_gone(&mut self, agent: &str) {
+        let Some(s) = self.voice.as_mut().filter(|s| s.agent == agent && s.holder.is_some()) else { return };
+        s.streamed = false;
+        self.log(format!("voice: the voice agent for {agent} ended"));
+        speech::send(Cmd::VoiceLine(Line::Failed));
+        if self.speech.voice.phase == Phase::Thinking && !self.transcripts.get(agent).is_some_and(Transcript::busy) {
+            self.voice_turn_ended(agent);
+        }
     }
 
     /// Tell the app's voice when the voiced agent starts or stops working. One waiting on a

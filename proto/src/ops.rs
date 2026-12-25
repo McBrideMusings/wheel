@@ -65,7 +65,7 @@ pub fn ops() -> &'static [&'static str] {
 
 /// The events a client checks the server for before relying on them, as serde writes them in `ev`.
 /// `status` lists them after the ops, so a client reads both from one list (ADR-0050).
-pub const EVENTS: &[&str] = &["voice_said"];
+pub const EVENTS: &[&str] = &["voice_said", "voice_gone"];
 
 /// The ops that are traffic, not a person's action: keystrokes, resizes, polls, subscriptions,
 /// reads a pane makes on its own, reports programs send. A client logs a request of one only when

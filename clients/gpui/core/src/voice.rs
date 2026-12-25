@@ -100,7 +100,7 @@ pub enum Line {
     #[default]
     Starting,
     Ready,
-    /// wheeld refused to start it: the microphone works, nothing is spoken.
+    /// There is none (refused, or its process ended): finished replies are read out instead.
     Failed,
 }
 
@@ -284,7 +284,10 @@ impl Voice {
     /// wheeld answered the request for the voice agent.
     pub fn set_line(&mut self, line: Line) {
         self.line = line;
-        self.stop_waiting_if_silent();
+        if line == Line::Failed {
+            // A half-come sentence of a voice agent that is gone is never finished.
+            self.stream.partial.clear();
+        }
     }
 
     /// The link to wheeld dropped, taking the lease and the voice agent with it. Whether an
@@ -296,13 +299,6 @@ impl Voice {
             if self.phase == Phase::Thinking {
                 self.phase = Phase::Listening;
             }
-        }
-    }
-
-    /// With no voice agent nothing will be spoken, so a delivered turn has nothing to wait for.
-    fn stop_waiting_if_silent(&mut self) {
-        if self.line == Line::Failed && self.delivery == Delivery::Sent && self.phase == Phase::Thinking {
-            self.phase = Phase::Listening;
         }
     }
 
@@ -323,7 +319,6 @@ impl Voice {
         if !ok && self.phase == Phase::Thinking {
             self.phase = Phase::Listening;
         }
-        self.stop_waiting_if_silent();
     }
 
     /// `voice_said`: a chunk of what the voice agent says for the voiced agent's turn `turn`. Each
@@ -636,13 +631,12 @@ pub fn look(v: &Voice) -> Look {
     }
     match v.phase {
         Phase::Listening if v.delivery == Delivery::Failed => Look { color: crate::racks::STOPPED, word: "Not sent" },
-        Phase::Listening if v.delivery == Delivery::Sent && v.line == Line::Failed => Look { color: crate::racks::ACCENT, word: "Sent · no spoken replies" },
         Phase::Listening | Phase::Hearing => Look {
             color: crate::racks::ACCENT,
             word: match v.line {
                 Line::Starting => "Listening · voice starting",
                 Line::Ready => "Listening",
-                Line::Failed => "Listening · no spoken replies",
+                Line::Failed => "Listening · reading full replies",
             },
         },
         Phase::Transcribing => Look { color: crate::racks::TEXT_SECONDARY, word: "Transcribing…" },
@@ -1008,7 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn with_no_voice_agent_or_no_link_the_bar_does_not_wait_for_speech() {
+    fn with_no_voice_agent_the_reply_is_still_waited_for_and_read() {
         let mut v = listening();
         v.set_line(Line::Failed);
         v.heard_start(1);
@@ -1016,7 +1010,10 @@ mod tests {
         v.transcribed(1, Ok("run the tests".into()));
         v.sent();
         v.accepted(true);
-        assert_eq!((v.phase, look(&v).word), (Phase::Listening, "Sent · no spoken replies"));
+        assert_eq!(look(&v).word, "Sent");
+        assert_eq!(v.speak("All passed."), vec![Effect::Speak { text: "All passed.".into(), speech: 1 }]);
+        v.spoke(1);
+        assert_eq!(look(&v).word, "Listening · reading full replies");
 
         let mut v = listening();
         v.set_line(Line::Ready);
@@ -1025,7 +1022,7 @@ mod tests {
         v.transcribed(1, Ok("run the tests".into()));
         v.sent();
         v.lost();
-        assert_eq!((v.phase, look(&v).word), (Phase::Listening, "Listening · no spoken replies"));
+        assert_eq!((v.phase, look(&v).word), (Phase::Listening, "Listening · reading full replies"));
     }
 
     #[test]

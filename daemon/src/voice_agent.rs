@@ -276,22 +276,24 @@ async fn run(
                 }
                 Some(DriverEvent::Exited { error }) => {
                     tracing::warn!(%agent, error = ?error, "the voice agent's process ended");
-                    return;
+                    break;
                 }
                 Some(_) => {}
-                None => return,
+                None => break,
             },
         }
         if speaking.is_none() {
             if let Some(feed) = queue.pop_front() {
                 if voice.input.prompt(feed.prompt()).is_err() {
-                    return;
+                    break;
                 }
                 let now = Instant::now();
                 speaking = Some(Speaking { turn: feed.turn, kind: feed.kind, since: feed.since, fed: now, first: None, chars: 0, blank: String::new(), dropped: false });
             }
         }
     }
+    // Only the process ending leaves the loop; dropping the voice agent aborts this task instead.
+    let _ = out.send(ServerMsg::VoiceGone { agent }).await;
 }
 
 #[cfg(test)]
