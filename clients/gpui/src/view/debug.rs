@@ -126,6 +126,12 @@ impl Client {
                 let Ok(op) = serde_json::from_str::<Value>(&request.body) else { return refuse(BAD, "the body must be a JSON native op") };
                 return ok(self.native.call(op));
             }
+            // A file on this Mac attached to the agent's next message, as a drop attaches it.
+            "/agent/attach" => {
+                let (Some(agent), Some(file)) = (q("agent"), q("path")) else { return refuse(BAD, "agent= and path= are required") };
+                self.attach_paths(&agent, &[std::path::PathBuf::from(file)], cx);
+                None
+            }
             "/agent" | "/agent/draft" | "/agent/focus" => {
                 let Some(agent) = q("agent") else { return refuse(BAD, "agent=<name> is required") };
                 let Some(pane) = self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.agent.as_deref() == Some(agent.as_str())).map(|l| l.id.clone()) else {

@@ -38,8 +38,8 @@ pub enum Cmd {
     VoiceInterrupt,
     /// Whether the voiced agent is working.
     VoiceWorking(bool),
-    /// The window sent the turn the person said.
-    VoiceSent,
+    /// The window sent the turn the person said; `reached` is false when no link to wheeld took it.
+    VoiceSent { reached: bool },
     /// Whether wheeld took that turn.
     VoiceAccepted(bool),
     /// Whether wheeld's voice agent is up.
@@ -85,7 +85,8 @@ pub enum Event {
     /// The words of the turn still being spoken.
     Partial { session: u64, text: String },
     TurnEnded { session: u64 },
-    Said { session: u64, result: Result<String, String>, ms: u128, seconds: f32 },
+    /// `stopped` is when the person's speech ended.
+    Said { session: u64, result: Result<String, String>, ms: u128, seconds: f32, stopped: Instant },
     /// A buffer of speech `speech` the synthesizer wrote, to play on the main thread.
     SpeechBuffer { speech: u64, buffer: audio::SendBuffer },
     BufferPlayed { speech: u64 },
@@ -154,13 +155,16 @@ pub struct Speech {
     downloading: Option<(Purpose, Arc<AtomicBool>)>,
     preview: Option<audio::Preview>,
     epoch: Instant,
+    /// When the person stopped saying the turn last heard, and the turn sent last.
+    stopped: Option<Instant>,
+    sending: Option<Instant>,
 }
 
 impl Speech {
     fn new(tx: UnboundedSender<Msg>) -> Self {
         let worker = worker::Worker::start(tx.clone());
         let manage = Manage { chosen: speech_models::chosen(&speech_models::root()), ..Default::default() };
-        Speech { dictation: Dictation::default(), voice: Voice::default(), manage, tx, worker, mic: None, voice_audio: None, downloading: None, preview: None, epoch: Instant::now() }
+        Speech { dictation: Dictation::default(), voice: Voice::default(), manage, tx, worker, mic: None, voice_audio: None, downloading: None, preview: None, epoch: Instant::now(), stopped: None, sending: None }
     }
 
     /// Take one message; true when what windows show changed.
@@ -225,11 +229,17 @@ impl Speech {
                 self.run_voice(effects);
             }
             Cmd::VoiceWorking(on) => self.voice.set_working(on),
-            Cmd::VoiceSent => {
+            Cmd::VoiceSent { reached } => {
+                self.sending = self.stopped.take().filter(|_| reached);
                 let effects = self.voice.sent();
                 self.run_voice(effects);
             }
-            Cmd::VoiceAccepted(ok) => self.voice.accepted(ok),
+            Cmd::VoiceAccepted(ok) => {
+                if let Some(stopped) = self.sending.take() {
+                    log(format!("voice: wheeld {} the turn {} ms after the person stopped", if ok { "accepted" } else { "refused" }, stopped.elapsed().as_millis()));
+                }
+                self.voice.accepted(ok);
+            }
             Cmd::VoiceLine(line) => self.voice.set_line(line),
             Cmd::VoiceLost => self.voice.lost(),
             Cmd::VoiceIdle => self.voice.idle(),
@@ -348,12 +358,17 @@ impl Speech {
             }
             Event::Partial { session, text } => return self.voice.partial(session, text),
             Event::TurnEnded { session } => self.voice.turn_ended(session),
-            Event::Said { session, result, ms, seconds } => {
+            Event::Said { session, result, ms, seconds, stopped } => {
                 match &result {
-                    Ok(text) => log(format!("voice: heard {} character(s) from {seconds:.1} s of audio, transcribed in {ms} ms", text.trim().chars().count())),
+                    Ok(text) => log(format!("voice: heard {} character(s) from {seconds:.1} s of audio, transcribed in {ms} ms, out {} ms after the person stopped", text.trim().chars().count(), stopped.elapsed().as_millis())),
                     Err(why) => log(format!("voice: could not transcribe: {why}")),
                 }
+                let said = self.voice.said_count();
                 let effects = self.voice.transcribed(session, result);
+                // Only a turn to send is timed, not a command, a filler or a noise.
+                if self.voice.said_count() != said {
+                    self.stopped = Some(stopped);
+                }
                 self.run_voice(effects);
             }
             Event::SpeechBuffer { speech, buffer } => {
@@ -605,8 +620,8 @@ mod tests {
                     looks += 1;
                 }
                 Some(Event::TurnEnded { session: 7 }) => ended = true,
-                Some(Event::Said { session: 7, result, ms, seconds }) => {
-                    eprintln!("voice heard {result:?} from {seconds:.1} s in {ms} ms");
+                Some(Event::Said { session: 7, result, ms, seconds, stopped }) => {
+                    eprintln!("voice heard {result:?} from {seconds:.1} s in {ms} ms, {} ms after the clip went quiet", stopped.elapsed().as_millis());
                     said = result.ok();
                 }
                 _ => {}

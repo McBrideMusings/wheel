@@ -115,7 +115,11 @@ public struct Composer: View {
         self.focusRequest = focusRequest
     }
 
+    #if os(iOS)
+    @State private var focused = false
+    #else
     @FocusState private var focused: Bool
+    #endif
 
     @State private var highlighted = 0
     /// Whether the arrow keys chose the highlighted row. Return sends the draft as typed until
@@ -161,6 +165,19 @@ public struct Composer: View {
                         #endif
                         .allowsHitTesting(false)
                 }
+                #if os(iOS)
+                LinkTextView(text: $draft, focused: $focused,
+                             heights: Self.fieldHeight...120, key: take)
+                    .onChange(of: focused) { _, now in
+                        UILog.info("composer: keyboard \(now ? "up" : "down")")
+                        if now { onFocus() }
+                    }
+                    .onChange(of: focusRequest) { focused = true }
+                    .onChange(of: draft) {
+                        highlighted = 0
+                        chosen = false
+                    }
+                #else
                 TextEditor(text: $draft)
                     .font(ChatFont.body)
                     .scrollContentBackground(.hidden)
@@ -178,49 +195,15 @@ public struct Composer: View {
                         highlighted = 0
                         chosen = false
                     }
-                    .onKeyPress(.downArrow, phases: [.down, .repeat]) { _ in
-                        let count = matches.count
-                        guard count > 0 else { return .ignored }
-                        highlighted = (min(highlighted, count - 1) + 1) % count
-                        chosen = true
-                        return .handled
-                    }
-                    .onKeyPress(.upArrow, phases: [.down, .repeat]) { _ in
-                        let count = matches.count
-                        guard count > 0 else {
-                            return enabled && draftIsEmpty && takeBack() ? .handled : .ignored
-                        }
-                        highlighted = (min(highlighted, count - 1) + count - 1) % count
-                        chosen = true
-                        return .handled
-                    }
-                    .onKeyPress(.tab, phases: .down) { _ in acceptHighlighted() }
-                    .onKeyPress(.escape, phases: .down) { _ in
-                        if !matches.isEmpty {
-                            dismissedDraft = draft
-                            return .handled
-                        }
-                        if permissionKey?(.deny) == true { return .handled }
-                        guard enabled else { return .ignored }
-                        if draftIsEmpty, takeBack() { return .handled }
-                        guard busy else { return .ignored }
-                        stop()
-                        return .handled
-                    }
+                    .onKeyPress(.downArrow, phases: [.down, .repeat]) { _ in take(.down) ? .handled : .ignored }
+                    .onKeyPress(.upArrow, phases: [.down, .repeat]) { _ in take(.up) ? .handled : .ignored }
+                    .onKeyPress(.tab, phases: .down) { _ in take(.tab) ? .handled : .ignored }
+                    .onKeyPress(.escape, phases: .down) { _ in take(.escape) ? .handled : .ignored }
                     .onKeyPress(.return, phases: .down) { press in
-                        if press.modifiers.contains(.shift) { return .ignored }
-                        if press.modifiers.isEmpty, draft.allSatisfy(\.isWhitespace), attachments.isEmpty, permissionKey?(.allow) == true {
-                            return .handled
-                        }
-                        if chosen, acceptHighlighted() == .handled { return .handled }
-                        if press.modifiers.contains(.control), busy {
-                            guard hasContent, attachmentsReady else { return .handled }
-                            sendNow()
-                            return .handled
-                        }
-                        submit()
-                        return .handled
+                        take(press.modifiers.contains(.shift) ? .shiftEnter : press.modifiers.contains(.control) ? .controlEnter : .enter)
+                            ? .handled : .ignored
                     }
+                #endif
             }
             // Row 2 (HANDOFF.md §4.6): + · model pill · spacer · meter · mic · action button. Every control keeps its place:
             // the model pill sits left of the spacer at its own width, and the action button's slot stays when it hides.
@@ -350,6 +333,47 @@ public struct Composer: View {
     }
 
     private var canSend: Bool { enabled && hasContent && attachmentsReady }
+
+    /// A hardware key in the composer's text; false leaves it to the text.
+    private func take(_ key: ComposerKey) -> Bool {
+        let count = matches.count
+        switch key {
+        case .down:
+            guard count > 0 else { return false }
+            highlighted = (min(highlighted, count - 1) + 1) % count
+            chosen = true
+            return true
+        case .up:
+            guard count > 0 else { return enabled && draftIsEmpty && takeBack() }
+            highlighted = (min(highlighted, count - 1) + count - 1) % count
+            chosen = true
+            return true
+        case .tab:
+            return acceptHighlighted() == .handled
+        case .escape:
+            if count > 0 {
+                dismissedDraft = draft
+                return true
+            }
+            if permissionKey?(.deny) == true { return true }
+            guard enabled else { return false }
+            if draftIsEmpty, takeBack() { return true }
+            guard busy else { return false }
+            stop()
+            return true
+        case .shiftEnter:
+            return false
+        case .enter, .controlEnter, .commandEnter:
+            if key == .enter, draft.allSatisfy(\.isWhitespace), attachments.isEmpty, permissionKey?(.allow) == true { return true }
+            if chosen, acceptHighlighted() == .handled { return true }
+            if key == .controlEnter, busy {
+                if hasContent, attachmentsReady { sendNow() }
+                return true
+            }
+            submit()
+            return true
+        }
+    }
 
     /// The one send path for Return and the button.
     private func submit() {
@@ -535,21 +559,73 @@ public struct ComposerAttachment: Identifiable, Equatable, Sendable {
     }
 }
 
-/// The attachments above the composer's text, in a row that scrolls sideways: a thumbnail or
-/// icon, the name, its size or progress, and a button that takes it out. A failed one shows why
-/// in red, and a tap on it tries again.
+/// The attachments above the composer's text, wrapping onto new rows and scrolling past three: a
+/// picture as a square, its name and size on a long press; any other file, and a failed one, as its
+/// icon, name, size or progress. Each has a button that takes it out; a tap on a failed one tries
+/// again.
 private struct AttachmentChips: View {
     let attachments: [ComposerAttachment]
     let remove: (ComposerAttachment.ID) -> Void
     let retry: (ComposerAttachment.ID) -> Void
+    @State private var height: CGFloat = 64
+
+    private static let side: CGFloat = 64
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                ForEach(attachments) { item in chip(item) }
+        ScrollView {
+            FlowLayout(spacing: 6, rowSpacing: 6) {
+                ForEach(attachments) { item in
+                    if item.thumbnail != nil, !failed(item) { picture(item) } else { chip(item) }
+                }
+            }
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+        }
+        // Past three rows, half of the next shows, so a person sees there is more to scroll to.
+        .frame(height: height > Self.side * 3 + 12 ? Self.side * 3.5 + 18 : height)
+        .scrollIndicators(.never)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func failed(_ item: ComposerAttachment) -> Bool {
+        if case .failed = item.state { true } else { false }
+    }
+
+    private func picture(_ item: ComposerAttachment) -> some View {
+        ZStack(alignment: .topTrailing) {
+            ZStack {
+                if let data = item.thumbnail, let image = PlatformImage(data: data) {
+                    Image(platform: image).resizable().scaledToFill()
+                }
+                progress(item)
+            }
+            .frame(width: Self.side, height: Self.side)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contextMenu {
+                Text("\(item.name) · \(item.detail)")
+                Button("Remove", systemImage: "xmark", role: .destructive) { remove(item.id) }
+            }
+            Button("Remove \(item.name)", systemImage: "xmark") { remove(item.id) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .font(ChatFont.meta)
+                .frame(width: 20, height: 20)
+                .background(Racks.Tone.surfaceCard.color, in: Circle())
+                .padding(3)
+        }
+        .help("\(item.name) · \(item.detail)")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(item.name), \(item.detail)")
+    }
+
+    @ViewBuilder private func progress(_ item: ComposerAttachment) -> some View {
+        if case let .uploading(fraction) = item.state {
+            Color.black.opacity(0.35)
+            if let fraction {
+                ProgressView(value: fraction).progressViewStyle(.circular).tint(.white).controlSize(.small)
+            } else {
+                ProgressView().tint(.white).controlSize(.small)
             }
         }
-        .scrollIndicators(.never)
     }
 
     private func chip(_ item: ComposerAttachment) -> some View {
@@ -561,14 +637,7 @@ private struct AttachmentChips: View {
                 } else {
                     Image(systemName: "doc").foregroundStyle(.secondary)
                 }
-                if case let .uploading(fraction) = item.state {
-                    Color.black.opacity(0.35)
-                    if let fraction {
-                        ProgressView(value: fraction).progressViewStyle(.circular).tint(.white).controlSize(.small)
-                    } else {
-                        ProgressView().tint(.white).controlSize(.small)
-                    }
-                }
+                progress(item)
             }
             .frame(width: 32, height: 32)
             .background(Color.primary.opacity(0.08))

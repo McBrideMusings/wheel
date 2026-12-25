@@ -197,7 +197,7 @@ final class PhoneModel {
     /// Voice mode over one agent pane (`docs/voice-mode/index.md`); the lease and agent calls it makes go through `voiceTransport`.
     let voice = VoiceSession()
     @ObservationIgnored private var voiceClaimReq: UInt64?
-    @ObservationIgnored private var voiceNameReqs: Set<UInt64> = []
+    @ObservationIgnored private var voiceNameReq: UInt64?
     /// The pane voice mode was opened in, where the pill's orb returns to.
     @ObservationIgnored private var voicePane: String?
     /// The files each agent pane's composer holds for its next message, keyed by pane id.
@@ -818,6 +818,10 @@ final class PhoneModel {
         trying = nil
     }
 
+    private func busy(_ agent: String) -> Bool {
+        if case .busy = chats[agent]?.state { true } else { false }
+    }
+
     private func handle(_ msg: ServerMsg) {
         if links.received(msg) { return }
         if remoteRelay.handle(msg) { return }
@@ -949,7 +953,7 @@ final class PhoneModel {
         case let .agent(agent, event):
             chats[agent]?.apply(event)
             switch event.event {
-            case let .turnEnd(_, reason) where reason == "end_turn":
+            case let .turnEnd(_, reason) where reason != "cancelled":
                 if let chat = chats[agent] { voice.turnEnded(agent: agent, reply: chat.transcript.lastReply) }
             case let .card(card):
                 voice.cardShown(agent: agent, title: card.title)
@@ -957,14 +961,17 @@ final class PhoneModel {
                 break
             }
         case let .leaseClaimed(req, key, owner):
-            if req == voiceClaimReq, key == VoiceSession.leaseKey {
+            if req == voiceClaimReq, key == voice.leaseKey {
                 voiceClaimReq = nil
                 voice.claimed(owner: owner)
             }
         case let .lease(key, owner):
             voice.lease(key: key, owner: owner)
-        case let .voiceSaid(agent, turn, text, done):
-            voice.voiceSaid(agent: agent, turn: turn, text: text, done: done)
+        case let .voiceSaid(agent, turn, text, done, reply):
+            voice.voiceSaid(agent: agent, turn: turn, text: text, done: done, reply: reply, busy: busy(agent))
+        case let .voiceGone(agent):
+            Log.info("voice: the voice agent for \(agent) ended")
+            voice.voiceGone(agent: agent, reply: chats[agent]?.transcript.lastReply ?? "", busy: busy(agent))
         case let .agentQueued(req, _, _), let .agentTyped(req, _):
             agentReqs[req] = nil
             unqueued[req] = nil
@@ -1034,7 +1041,7 @@ final class PhoneModel {
         case let .ok(req):
             for files in filesPanes.values { files.rootAnswered(req: req, error: nil) }
             if let task = taskStopAsks.removeValue(forKey: req) { Log.info("task stop \(task): taken") }
-            voiceNameReqs.remove(req)
+            if req == voiceNameReq { voiceNameReq = nil }
             consoleAnswered(req)
             menuReqs.remove(req)
             spaceReqs.remove(req)
@@ -1085,7 +1092,11 @@ final class PhoneModel {
                 voiceClaimReq = nil
                 voice.refused(message)
             }
-            if let req, voiceNameReqs.remove(req) != nil { voice.end(message) }
+            if let req, req == voiceNameReq, let agent = voice.agent {
+                voiceNameReq = nil
+                Log.info("voice: no voice agent for \(agent): \(message)")
+                voice.voiceGone(agent: agent, reply: chats[agent]?.transcript.lastReply ?? "", busy: busy(agent))
+            }
             if let req { taskOutputAsks[req] = nil }
             if let req, let task = taskStopAsks.removeValue(forKey: req) {
                 taskStopRefusals[task] = message
@@ -1647,7 +1658,8 @@ final class PhoneModel {
                    title: AgentInfo.title(of: chat.name),
                    subtitle: [space, harness].compactMap { $0 }.joined(separator: " · "),
                    heard: Voice.shared.said?.id ?? 0,
-                   streamed: VoiceSession.streams(by: serverOffer.ops))
+                   streamed: VoiceSession.streams(by: serverOffer.ops),
+                   key: VoiceSession.key(by: serverOffer.ops))
         Log.info("voice mode: opening for \(chat.name)")
     }
 
@@ -1691,17 +1703,17 @@ final class PhoneModel {
                 guard case .connected = connection, let client else { voice.refused("Not connected to the Mac."); return }
                 let req = client.req()
                 voiceClaimReq = req
-                client.send(.leaseClaim(req: req, key: VoiceSession.leaseKey))
+                client.send(.leaseClaim(req: req, key: voice.leaseKey))
             },
             release: { [weak self] in
-                guard let client = self?.client else { return }
-                client.send(.leaseRelease(req: client.req(), key: VoiceSession.leaseKey))
+                guard let self, let client else { return }
+                client.send(.leaseRelease(req: client.req(), key: voice.leaseKey))
             },
             name: { [weak self] agent in
                 guard let self, let client else { return }
                 let req = client.req()
-                // Only a refusal to name an agent is news; clearing one cannot fail the person's way.
-                if agent != nil { voiceNameReqs.insert(req) }
+                // Only a refusal of the latest naming is news; clearing one cannot fail the person's way.
+                voiceNameReq = agent == nil ? nil : req
                 client.send(.agentVoice(req: req, agent: agent))
             },
             send: { [weak self] agent, text in

@@ -171,7 +171,7 @@ impl Client {
         let mut column = div().flex().flex_col().gap_1();
         for part in split_attachments(text) {
             column = match part {
-                Part::Text(words) => column.child(self.history_pieces(&words, |piece| texts.inline("user", &self.linked_text(agent, piece), crate::racks::TEXT_PRIMARY), cx)
+                Part::Text(words) => column.child(self.history_pieces(agent, &words, texts, cx)
                     .unwrap_or_else(|| texts.inline("user", &self.linked_text(agent, &words), crate::racks::TEXT_PRIMARY))),
                 Part::Picture(path) => column.child(image_el(&path, "", texts)),
             };

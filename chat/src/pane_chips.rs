@@ -50,14 +50,16 @@ impl From<PaneChip> for PaneRef {
 pub enum MessagePiece {
     Text { text: String },
     Pane { chip: PaneChip },
+    Link { url: String },
 }
 
 /// A sent message as the chat draws it: the reference blocks at its end are dropped, and each
 /// `[pane <server>/<pane>]` tag they belong to becomes its pane's chip. None when the message holds
-/// no block, so a tag typed by hand stays text.
+/// no block and no web link, so a tag typed by hand stays text. A link inside backticks or a code
+/// fence stays text.
 #[uniffi::export]
 pub fn message_pieces(text: String) -> Option<Vec<MessagePiece>> {
-    if !text.contains(TAG) {
+    if !text.contains(TAG) && crate::links::find(&text).is_empty() {
         return None;
     }
     let lines: Vec<&str> = text.split('\n').collect();
@@ -77,9 +79,6 @@ pub fn message_pieces(text: String) -> Option<Vec<MessagePiece>> {
                 i += 1;
             }
         }
-    }
-    if refs.is_empty() {
-        return None;
     }
     let body = body.join("\n");
     let mut rest = body.trim_end();
@@ -107,7 +106,31 @@ pub fn message_pieces(text: String) -> Option<Vec<MessagePiece>> {
             pieces.push(MessagePiece::Pane { chip: r.clone().into() });
         }
     }
-    Some(pieces)
+    let pieces = link_pieces(pieces);
+    pieces.iter().any(|p| !matches!(p, MessagePiece::Text { .. })).then_some(pieces)
+}
+
+/// Each text piece cut at its web links, skipping those in code.
+fn link_pieces(pieces: Vec<MessagePiece>) -> Vec<MessagePiece> {
+    let mut out = vec![];
+    for piece in pieces {
+        let MessagePiece::Text { text } = piece else {
+            out.push(piece);
+            continue;
+        };
+        let mut at = 0;
+        for range in crate::links::outside_code(&text) {
+            if range.start > at {
+                out.push(MessagePiece::Text { text: text[at..range.start].to_owned() });
+            }
+            out.push(MessagePiece::Link { url: text[range.clone()].to_owned() });
+            at = range.end;
+        }
+        if at < text.len() {
+            out.push(MessagePiece::Text { text: text[at..].to_owned() });
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -127,6 +150,14 @@ mod tests {
             Some(vec![MessagePiece::Text { text: "see ".into() }, MessagePiece::Pane { chip: r().into() }, MessagePiece::Text { text: " now".into() }])
         );
         assert_eq!(message_pieces("plain [pane dev/p1] text".into()), None);
+    }
+
+    #[test]
+    fn a_sent_link_is_its_chip_except_in_code() {
+        assert_eq!(
+            message_pieces("see https://a.com/x now `https://b.com`".into()),
+            Some(vec![MessagePiece::Text { text: "see ".into() }, MessagePiece::Link { url: "https://a.com/x".into() }, MessagePiece::Text { text: " now `https://b.com`".into() }])
+        );
     }
 
     #[test]

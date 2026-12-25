@@ -309,7 +309,7 @@ pub struct Agent {
     permissions: Mutex<AgentPermissions>,
     /// Set while voice mode talks to this agent: each turn carries the voice line (ADR-0055). Every
     /// process this agent starts reads the same flag, so a restart or another conversation keeps it.
-    voice: Arc<AtomicBool>,
+    voice: Arc<crate::driver::VoiceContext>,
 }
 
 /// What an agent calls with the command when a build or test it ran fails.
@@ -1882,7 +1882,12 @@ impl Agent {
 
     /// Turn the voice line on or off for this agent's next turns.
     pub fn set_voice(&self, on: bool) {
-        self.voice.store(on, Ordering::SeqCst);
+        self.voice.set(on);
+    }
+
+    /// What the person heard of a reply they stopped, told with the next turn.
+    pub fn set_voice_heard(&self, heard: String) {
+        self.voice.set_heard(heard);
     }
 
     /// The pid of the agent process this agent runs now, if one has started.
