@@ -39,6 +39,7 @@ pub mod procs;
 pub mod design;
 pub mod icons;
 pub mod racks;
+pub mod read_ahead;
 pub mod route;
 pub mod restart;
 pub mod running;

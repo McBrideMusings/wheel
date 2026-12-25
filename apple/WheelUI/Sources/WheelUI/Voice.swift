@@ -292,7 +292,7 @@ public final class Voice {
         }
         guard self.owner == owner, phase != .off else { return }
         if overSpeech {
-            if SpokenFiller.isFiller(text, whileSpeaking: true) {
+            if SpokenText.isFiller(text, whileSpeaking: true) {
                 audio?.duck(false)
                 // The speech ended while the sound was judged: nothing is heard now.
                 if phase == .hearing { phase = .listening }
@@ -306,7 +306,7 @@ public final class Voice {
                 heardTurn(text, owner: owner)
             }
         } else if phase == .transcribing {
-            if SpokenFiller.isFiller(text, whileSpeaking: false) {
+            if SpokenText.isFiller(text, whileSpeaking: false) {
                 UILog.info("voice: dropped \(text.count) character(s) of filler from \(seconds) s")
                 phase = .listening
             } else {

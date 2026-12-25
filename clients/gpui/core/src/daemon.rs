@@ -194,7 +194,7 @@ pub fn fetch(ws: &str, pin: Option<&str>, token: &str, ask: &wheel_proto::fetch:
 /// A web page's request on the wheeld whose `/ws` URL is `ws`, secured as its socket is.
 pub fn send(ws: &str, pin: Option<&str>, token: &str, request: wheel_proto::fetch::PageRequest, stopped: &wheel_proto::fetch::Stopped, on: impl FnMut(wheel_proto::fetch::Streamed)) -> Result<(), String> {
     let config = tls(pin, ws.starts_with("wss://")).map_err(|e| e.to_string())?;
-    wheel_proto::fetch::send_blocking(ws, config, token, request, stopped, on)
+    wheel_proto::fetch::send_blocking(ws, pin, config, token, request, stopped, on)
 }
 
 /// The socket, connected and blocking (the connection thread makes it non-blocking and sleeps in
