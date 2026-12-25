@@ -3281,12 +3281,16 @@ async fn handle(
             state.renderers.offer(peer, out.clone(), device, side, name);
             None
         }
-        ClientMsg::FeedOffer {} => {
+        offer @ (ClientMsg::FeedOffer {} | ClientMsg::FeedOfferPhone {}) => {
             let device = match caller {
                 Caller::Device(id) => Some(id.clone()),
                 Caller::Local => None,
             };
-            state.feeds.offer(peer, out.clone(), device);
+            let side = match offer {
+                ClientMsg::FeedOfferPhone {} => crate::render::Side::Phone,
+                _ => crate::render::Side::Mac,
+            };
+            state.feeds.offer(side, peer, out.clone(), device);
             None
         }
         ClientMsg::FeedEnded { id, message } => {

@@ -275,7 +275,7 @@ impl AppState {
     ) -> Result<InspectOutcome, String> {
         self.inspectable_pane(pane, op)?;
         let target = match (op, path) {
-            ("eval" | "dom" | "observe" | "click" | "type" | "set" | "key" | "scroll", _) => None,
+            ("eval" | "eval_frame" | "dom" | "observe" | "click" | "type" | "set" | "key" | "scroll", _) => None,
             ("where", _) => None,
             ("open", _) => {
                 if arg.as_deref().is_none_or(str::is_empty) {
@@ -306,6 +306,9 @@ impl AppState {
         };
         if op == "eval" && arg.as_deref().is_none_or(str::is_empty) {
             return Err("eval needs a script".into());
+        }
+        if op == "eval_frame" && !arg.as_deref().is_some_and(is_frame_script) {
+            return Err("eval_frame needs a frame address and a script".into());
         }
         // A typing act's `arg` holds the text typed, which may be a password: only the op is logged.
         if matches!(op, "type" | "set" | "key" | "click" | "scroll") {
@@ -586,6 +589,12 @@ impl AppState {
     pub fn mac_attached(&self) -> bool {
         self.renderers.offered.lock().unwrap().iter().any(|o| o.side == Side::Mac)
     }
+}
+
+/// Whether `arg` is `eval_frame`'s `{"frame": <address start>, "script": <JavaScript>}`.
+fn is_frame_script(arg: &str) -> bool {
+    let value: serde_json::Value = serde_json::from_str(arg).unwrap_or_default();
+    ["frame", "script"].iter().all(|key| value[*key].as_str().is_some_and(|s| !s.is_empty()))
 }
 
 /// The longest a recording may run.

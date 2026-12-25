@@ -170,3 +170,81 @@ async fn a_watched_pane_is_pictured_by_its_client_and_takes_input() {
     }
     assert!(stopped, "no feed_stop");
 }
+
+#[tokio::test]
+async fn the_mac_and_the_iphone_each_send_their_own_copy() {
+    let dir = std::env::temp_dir().join(format!("wheel-feed-phone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let state = wheeld::AppState::new("/dev/null".into(), TOKEN.into(), dir.clone(), env!("CARGO_BIN_EXE_wheeld").into());
+    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
+    let _daemon = common::Daemon::new(serving, state);
+    let url = format!("ws://{addr}/ws?token={TOKEN}");
+
+    let mut mac = tokio_tungstenite::connect_async(&url).await.unwrap().0;
+    let mut phone = tokio_tungstenite::connect_async(&url).await.unwrap().0;
+    let create = ClientMsg::SpaceCreate { req: Some(1), cwd: None, name: None, focus: false, pane: None, session: None };
+    send(&mut mac, create).await;
+    let space = loop {
+        if let ServerMsg::Created { req: 1, id, .. } = recv(&mut mac).await {
+            break id;
+        }
+    };
+    send(&mut mac, ClientMsg::Status { req: Some(3) }).await;
+    let spaces = loop {
+        if let ServerMsg::Status { req: Some(3), spaces, .. } = recv(&mut mac).await {
+            break spaces;
+        }
+    };
+    let pane = wheeld::spaces::first_pane(&spaces.iter().find(|s| s.id == space).unwrap().root).to_string();
+
+    // A phone that offers is no Mac.
+    send(&mut phone, ClientMsg::FeedOfferPhone {}).await;
+    send(&mut phone, ClientMsg::Status { req: Some(2) }).await;
+    while !matches!(recv(&mut phone).await, ServerMsg::Status { .. }) {}
+    let mut no_mac = request(&addr, "GET", &format!("/feed/{pane}/feed"), "").await;
+    assert!(status(&mut no_mac).await.contains("409"));
+
+    send(&mut mac, ClientMsg::FeedOffer {}).await;
+    send(&mut mac, ClientMsg::Status { req: Some(4) }).await;
+    while !matches!(recv(&mut mac).await, ServerMsg::Status { req: Some(4), .. }) {}
+
+    // Both watched at once, each fed by its own client.
+    let mut on_phone = request(&addr, "GET", &format!("/feed/{pane}/phone/feed"), "").await;
+    let phone_id = loop {
+        if let ServerMsg::FeedStart { id, .. } = recv(&mut phone).await {
+            break id;
+        }
+    };
+    let mut on_mac = request(&addr, "GET", &format!("/feed/{pane}/feed"), "").await;
+    let mac_id = loop {
+        if let ServerMsg::FeedStart { id, .. } = recv(&mut mac).await {
+            break id;
+        }
+    };
+    assert_ne!(phone_id, mac_id);
+    let phone_picture: &[u8] = b"\xff\xd8the phone's";
+    let mac_picture: &[u8] = b"\xff\xd8the mac's";
+    assert_eq!(common::put(&url, TOKEN, &format!("/feed-picture/{phone_id}?time=1"), phone_picture).await.0, 204);
+    assert_eq!(common::put(&url, TOKEN, &format!("/feed-picture/{mac_id}?time=2"), mac_picture).await.0, 204);
+    let (mut seen_phone, mut seen_mac) = (String::new(), String::new());
+    read_until(&mut on_phone, &mut seen_phone, "the phone's").await;
+    read_until(&mut on_mac, &mut seen_mac, "the mac's").await;
+    assert!(!seen_phone.contains("the mac's") && !seen_mac.contains("the phone's"));
+
+    // The iPhone is watched only, and the whole window is the Mac's.
+    let mut input = request(&addr, "POST", &format!("/feed/{pane}/phone/input"), r#"[{"type":"click","x":1,"y":1}]"#).await;
+    assert!(status(&mut input).await.contains("403"));
+    let mut app = request(&addr, "GET", "/feed/app/phone/feed", "").await;
+    assert!(status(&mut app).await.contains("404"));
+
+    drop(on_phone);
+    loop {
+        if let ServerMsg::FeedStop { id } = recv(&mut phone).await {
+            assert_eq!(id, phone_id);
+            break;
+        }
+    }
+}

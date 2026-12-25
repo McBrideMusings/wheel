@@ -1556,8 +1556,9 @@ enum PaneCommand {
     ///
     /// `GET <address>/feed` streams JPEG pictures of the pane for as long as it is read, each
     /// labelled with the time, the pointer and the held keys; `POST <address>/input` sends it
-    /// clicks and keys. Both take the token as `Authorization: Bearer`. The Mac app that shows
-    /// the pane sends the pictures, only while someone reads them. This machine's wheeld only.
+    /// clicks and keys. Both take the token as `Authorization: Bearer`. The app that shows the
+    /// pane sends the pictures, only while someone reads them: the Mac app, or with `--on phone`
+    /// the iPhone app, which takes no input. This machine's wheeld only.
     Feed {
         /// The pane; left out with --app.
         #[arg(required_unless_present = "app", conflicts_with = "app")]
@@ -1565,6 +1566,10 @@ enum PaneCommand {
         /// The app's whole window, watched only.
         #[arg(long)]
         app: bool,
+        /// Whose copy of the pane: the Mac app's (default) or the iPhone's, which is watched
+        /// only.
+        #[arg(long, value_parser = ["mac", "phone"], conflicts_with = "app")]
+        on: Option<String>,
     },
     /// Record a browser pane to an MP4 movie and print the absolute path, frames written and
     /// duration.
@@ -1603,6 +1608,10 @@ enum PaneCommand {
         /// with "the phone is not attached" while the app is suspended.
         #[arg(long, value_parser = ["mac", "phone"])]
         on: Option<String>,
+        /// Run it inside the frame of the page whose address starts with this, such as a game
+        /// shown in an iframe from another origin, rather than in the page itself.
+        #[arg(long)]
+        frame: Option<String>,
     },
     /// List a browser pane's controls for an agent to drive, as one JSON object: `snapshot` (n),
     /// `width`, `height`, `elements` `[{id, role, label, frame, offscreen, checked, value}]` and the
@@ -2534,7 +2543,7 @@ fn refusal(reply: &serde_json::Value) -> Option<Fail> {
 }
 
 /// `wheel pane feed`: the pane's feed address on this machine's wheeld and its token file.
-async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBuf>, pane: Option<&str>) -> Result<(), Fail> {
+async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBuf>, pane: Option<&str>, phone: bool) -> Result<(), Fail> {
     if server.is_some_and(|s| !servers::is_local(s)) {
         return Err(Fail::Other("run `wheel pane feed` on the pane's own machine".into()));
     }
@@ -2552,7 +2561,8 @@ async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBu
     let pane = pane.unwrap_or("app");
     let base = url.replacen("ws://", "http://", 1);
     let base = base.strip_suffix("/ws").unwrap_or(&base);
-    println!("{base}/feed/{pane}\n{}", token_file.display());
+    let side = if phone { "/phone" } else { "" };
+    println!("{base}/feed/{pane}{side}\n{}", token_file.display());
     Ok(())
 }
 
@@ -7905,13 +7915,17 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                 }
             }
         }
-        PaneCommand::Eval { pane, script, on } => {
+        PaneCommand::Eval { pane, script, on, frame } => {
             let req = conn.req();
+            let (action, arg) = match frame {
+                Some(frame) => ("eval_frame", serde_json::json!({"frame": frame, "script": script}).to_string()),
+                None => ("eval", script),
+            };
             let msg = ClientMsg::PaneInspect {
                 req: Some(req),
                 pane,
-                action: "eval".into(),
-                arg: Some(script),
+                action: action.into(),
+                arg: Some(arg),
                 path: None,
                 on,
             };
@@ -8249,8 +8263,9 @@ async fn run() -> ExitCode {
     if let Command::Pane(PaneCommand::Statusline { pane }) = command {
         return statusline(&cli.url, cli.token_file, pane).await;
     }
-    if let Command::Pane(PaneCommand::Feed { pane, app: _ }) = &command {
-        return match feed_address(&cli.url, cli.server.as_deref(), cli.token_file, pane.as_deref()).await {
+    if let Command::Pane(PaneCommand::Feed { pane, app: _, on }) = &command {
+        let phone = on.as_deref() == Some("phone");
+        return match feed_address(&cli.url, cli.server.as_deref(), cli.token_file, pane.as_deref(), phone).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(fail) => {
                 eprintln!("wheel: {fail}");

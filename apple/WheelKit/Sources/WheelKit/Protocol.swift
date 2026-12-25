@@ -256,6 +256,10 @@ public enum ClientMsg: Sendable, Equatable {
     /// The answer to `renderPane` `id` when this client cannot draw the pane. `RenderRefusal.notShown`
     /// says the client does not show it; anything else is read as a failure to draw.
     case renderRefused(id: UInt64, message: String)
+    /// This connection can send a live feed of a browser pane it shows (ADR-0083).
+    case feedOfferPhone
+    /// Feed `id` is over: it cannot be sent, or the person stopped it.
+    case feedEnded(id: UInt64, message: String)
 
     /// The frame's JSON text.
     public func json() throws -> String {
@@ -537,6 +541,10 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "inspected", "id": id, "text": text]
         case let .renderRefused(id, message):
             o = ["op": "render_refused", "id": id, "message": message]
+        case .feedOfferPhone:
+            o = ["op": "feed_offer_phone"]
+        case let .feedEnded(id, message):
+            o = ["op": "feed_ended", "id": id, "message": message]
         }
         return o
     }
@@ -1591,6 +1599,10 @@ public enum ServerMsg: Sendable {
     /// Draw `pane` as a PNG and answer with its bytes through `Renders`, or `renderRefused`, naming
     /// `id`. Sent only to a connection that sent `renderOffer`.
     case renderPane(id: UInt64, pane: String, full: Bool)
+    /// Someone watches `pane`: send its pictures as feed `id`. Sent only after `feedOfferPhone`.
+    case feedStart(id: UInt64, pane: String)
+    /// Nobody watches feed `id` any more.
+    case feedStop(id: UInt64)
     /// Run `op` (`eval`, `dom`, `shot`, `record` or `open`) on browser pane `pane` with `arg` and answer with
     /// `inspected` (`eval`, `dom`, and `open` with no text), the PNG (`shot`) or movie (`record`) through `Renders`, or `renderRefused`, naming `id`.
     /// `by` names who ran it when the request said (an agent pane's agent, else the pane's id).
@@ -1824,6 +1836,8 @@ extension ServerMsg: Decodable {
             case "space_move": self = .windowRequest(id: try c.decode(UInt64.self, forKey: .id), command: .spaceMove(space: try text(.space), to: try text(.to)))
             default: self = .unknown("window_request \(command)")
             }
+        case "feed_start": self = .feedStart(id: try c.decode(UInt64.self, forKey: .id), pane: try c.decode(String.self, forKey: .pane))
+        case "feed_stop": self = .feedStop(id: try c.decode(UInt64.self, forKey: .id))
         case "inspect_pane": self = .inspectPane(id: try c.decode(UInt64.self, forKey: .id), pane: try c.decode(String.self, forKey: .pane), op: try c.decode(String.self, forKey: .action), arg: try c.decodeIfPresent(String.self, forKey: .arg))
         case "render_pane": self = .renderPane(id: try c.decode(UInt64.self, forKey: .id), pane: try c.decode(String.self, forKey: .pane), full: try c.decodeIfPresent(Bool.self, forKey: .full) ?? false)
         case "ok": self = .ok(req: try c.decode(UInt64.self, forKey: .req))

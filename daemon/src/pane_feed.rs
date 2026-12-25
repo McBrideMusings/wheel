@@ -2,6 +2,7 @@
 //! the time, the pointer and the held buttons and keys, and a request that sends it clicks and
 //! keys. wheeld draws nothing and keeps no picture but the newest: the client that shows the pane
 //! sends them (`PUT /feed-picture/<id>`) while someone watches, and stops when nobody does.
+//! `/feed/<pane>` is the Mac's copy of the pane; `/feed/<pane>/phone` the iPhone's, watched only.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -19,6 +20,7 @@ use axum::{Extension, Json, Router};
 use tokio::sync::{mpsc, oneshot, watch};
 use wheel_proto::{FeedEvent, PaneKind, ServerMsg};
 
+use crate::render::Side;
 use crate::server::{AppState, Caller, Listener};
 
 /// The largest picture taken from a client.
@@ -46,6 +48,7 @@ enum Latest {
 struct Feed {
     id: u64,
     pane: String,
+    side: Side,
     peer: SocketAddr,
     /// The paired device sending the pictures; None for a local client.
     device: Option<String>,
@@ -70,6 +73,7 @@ impl Feed {
 }
 
 struct Offer {
+    side: Side,
     peer: SocketAddr,
     out: mpsc::Sender<ServerMsg>,
     device: Option<String>,
@@ -81,15 +85,15 @@ pub(crate) struct Feeds {
     next: AtomicU64,
     /// In connection order; the last is the newest.
     offered: Mutex<Vec<Offer>>,
-    /// The feed of each watched pane.
-    live: Mutex<HashMap<String, Arc<Feed>>>,
+    /// The feed of each watched pane, one per side.
+    live: Mutex<HashMap<(String, Side), Arc<Feed>>>,
 }
 
 impl Feeds {
-    pub(crate) fn offer(&self, peer: SocketAddr, out: mpsc::Sender<ServerMsg>, device: Option<String>) {
+    pub(crate) fn offer(&self, side: Side, peer: SocketAddr, out: mpsc::Sender<ServerMsg>, device: Option<String>) {
         let mut offered = self.offered.lock().unwrap();
         offered.retain(|o| o.peer != peer);
-        offered.push(Offer { peer, out, device });
+        offered.push(Offer { side, peer, out, device });
     }
 
     /// A connection closed: it sends no feed any more.
@@ -135,8 +139,9 @@ impl Drop for Watch {
         if self.feed.watchers.fetch_sub(1, Ordering::SeqCst) > 1 {
             return;
         }
-        if live.get(&self.feed.pane).is_some_and(|f| f.id == self.feed.id) {
-            live.remove(&self.feed.pane);
+        let key = (self.feed.pane.clone(), self.feed.side);
+        if live.get(&key).is_some_and(|f| f.id == self.feed.id) {
+            live.remove(&key);
         }
         self.feed.end("nobody is watching");
         let (out, id) = (self.feed.out.clone(), self.feed.id);
@@ -148,7 +153,7 @@ impl Drop for Watch {
 }
 
 /// Join the pane's feed, or start one with the newest client that can send it.
-async fn join(state: &Arc<AppState>, pane: &str) -> Result<(Watch, watch::Receiver<Latest>), String> {
+async fn join(state: &Arc<AppState>, pane: &str, side: Side) -> Result<(Watch, watch::Receiver<Latest>), String> {
     let candidates: Vec<_> = state
         .feeds
         .offered
@@ -156,6 +161,7 @@ async fn join(state: &Arc<AppState>, pane: &str) -> Result<(Watch, watch::Receiv
         .unwrap()
         .iter()
         .rev()
+        .filter(|o| o.side == side)
         .map(|o| (o.peer, o.out.clone(), o.device.clone()))
         .collect();
     let mut refusals = Vec::new();
@@ -163,8 +169,9 @@ async fn join(state: &Arc<AppState>, pane: &str) -> Result<(Watch, watch::Receiv
     loop {
         let (watching, started) = {
             let mut live = state.feeds.live.lock().unwrap();
+            let key = (pane.to_string(), side);
             let current = live
-                .get(pane)
+                .get(&key)
                 .filter(|f| !matches!(*f.latest.borrow(), Latest::Ended(_)))
                 .cloned();
             let (feed, started) = match current {
@@ -174,6 +181,7 @@ async fn join(state: &Arc<AppState>, pane: &str) -> Result<(Watch, watch::Receiv
                     let feed = Arc::new(Feed {
                         id: state.feeds.next.fetch_add(1, Ordering::SeqCst) + 1,
                         pane: pane.to_string(),
+                        side,
                         peer,
                         device,
                         out,
@@ -181,7 +189,7 @@ async fn join(state: &Arc<AppState>, pane: &str) -> Result<(Watch, watch::Receiv
                         watchers: AtomicU64::new(0),
                         inputs: Default::default(),
                     });
-                    live.insert(pane.to_string(), feed.clone());
+                    live.insert(key, feed.clone());
                     (feed, true)
                 }
             };
@@ -210,7 +218,11 @@ async fn join(state: &Arc<AppState>, pane: &str) -> Result<(Watch, watch::Receiv
         }
     }
     Err(if refusals.is_empty() {
-        format!("no client is connected that can send pane {pane} (is the Mac app running?)")
+        let app = match side {
+            Side::Mac => "the Mac app running",
+            Side::Phone => "Wheel open on the iPhone",
+        };
+        format!("no client is connected that can send pane {pane} (is {app}?)")
     } else {
         format!("cannot watch pane {pane}: {}", refusals.join("; "))
     })
@@ -220,6 +232,8 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/feed/{pane}/feed", get(watch_pane))
         .route("/feed/{pane}/input", post(input))
+        .route("/feed/{pane}/phone/feed", get(watch_phone))
+        .route("/feed/{pane}/phone/input", post(phone_input))
         .route(
             "/feed-picture/{id}",
             put(put_picture).layer(DefaultBodyLimit::max(MAX_PICTURE)),
@@ -239,15 +253,42 @@ async fn watch_pane(
     UrlPath(pane): UrlPath<String>,
     headers: HeaderMap,
 ) -> Response {
+    watch_side(state, listener, pane, headers, Side::Mac).await
+}
+
+async fn watch_phone(
+    State(state): State<Arc<AppState>>,
+    Extension(listener): Extension<Listener>,
+    UrlPath(pane): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    watch_side(state, listener, pane, headers, Side::Phone).await
+}
+
+async fn phone_input(
+    State(state): State<Arc<AppState>>,
+    Extension(listener): Extension<Listener>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(refused) = admit(&state, &headers, listener) {
+        return *refused;
+    }
+    (StatusCode::FORBIDDEN, "the iPhone takes no input from a feed").into_response()
+}
+
+async fn watch_side(state: Arc<AppState>, listener: Listener, pane: String, headers: HeaderMap, side: Side) -> Response {
     let device = match admit(&state, &headers, listener) {
         Ok(Caller::Local) => None,
         Ok(Caller::Device(id)) => Some(id),
         Err(refused) => return *refused,
     };
+    if pane == APP && side == Side::Phone {
+        return (StatusCode::NOT_FOUND, "the whole window is the Mac's only").into_response();
+    }
     if pane != APP && !state.pane_exists(&pane) {
         return (StatusCode::NOT_FOUND, format!("no such pane {pane}")).into_response();
     }
-    let (watching, mut latest) = match join(&state, &pane).await {
+    let (watching, mut latest) = match join(&state, &pane, side).await {
         Ok(joined) => joined,
         Err(why) => return (StatusCode::CONFLICT, why).into_response(),
     };
@@ -396,7 +437,7 @@ async fn input(
         Some(Err(_)) => Some(state.pane_term(&source)),
         None => None,
     };
-    let Some(feed) = state.feeds.live.lock().unwrap().get(&pane).cloned() else {
+    let Some(feed) = state.feeds.live.lock().unwrap().get(&(pane.clone(), Side::Mac)).cloned() else {
         return (StatusCode::CONFLICT, "nothing is watching this pane").into_response();
     };
     if let Some(term) = terminal {

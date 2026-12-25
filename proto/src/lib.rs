@@ -2003,6 +2003,10 @@ pub enum ClientMsg {
     /// This connection can send a live feed of a pane it shows and apply input to it, so the
     /// daemon may send it `feed_start`. Sent once after connecting.
     FeedOffer {},
+    /// `feed_offer` from the iPhone app: it sends its own copy of a pane, to the watchers of
+    /// `/feed/<pane>/phone`, and takes no input. An op of its own, so a phone never offers to a
+    /// `wheeld` that would take it for the Mac.
+    FeedOfferPhone {},
     /// Feed `id` is over: the client cannot send it, or the person stopped it. `message` says why.
     FeedEnded { id: u64, message: String },
     /// The answer to `feed_input` number `input` of feed `id`; `error` when the events were not applied.

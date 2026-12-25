@@ -58,6 +58,14 @@ const SOUND: &str = "_isPlayingAudio";
 /// The message handler `PageSoundScript` posts to.
 const SOUND_LEVEL: &str = "wheelSound";
 
+/// The message handler `PageFrames.script` posts to.
+const FRAMES: &str = "wheelFrame";
+
+/// The script WheelUI's `PageFrames.script` holds, read out of that Swift raw string.
+fn frames_script() -> String {
+    swift_raw_string(include_str!("../../../../apple/WheelUI/Sources/WheelUI/PageFrames.swift"), "script = #\"\"\"\n")
+}
+
 /// The script WheelUI's `PageSoundScript.script` holds, read out of that Swift raw string, so the
 /// phone's pages and these say the same.
 fn sound_script() -> String {
@@ -164,6 +172,8 @@ struct Page {
     status: Option<isize>,
     /// The page's visible text after the last load.
     text: Option<String>,
+    /// A browser page's frames for `eval_frame`, oldest first, one per address.
+    subframes: Vec<(String, Retained<WKFrameInfo>)>,
 }
 
 /// The browser and web pages of one window, by pane id.
@@ -277,6 +287,8 @@ define_class!(
                 if let Some(height) = body.downcast_ref::<NSNumber>().map(NSNumber::as_f64) {
                     p.emit(json!({"event": "embed_size", "pane": self.ivars().pane, "height": height}));
                 }
+            } else if name == FRAMES {
+                p.frame_heard(&self.ivars().pane, message);
             } else if name == SOUND_LEVEL {
                 // A popup shares its opener's handlers; only the pane's own view speaks for the pane.
                 let from = unsafe { message.webView() };
@@ -402,6 +414,21 @@ pub(crate) fn evaluate(view: &WKWebView, script: &str, done: impl FnOnce(Result<
         done(outcome);
     });
     unsafe { view.evaluateJavaScript_completionHandler(&NSString::from_str(script), Some(&block)) };
+}
+
+/// `script` evaluated in `frame` of `view`'s page, as [`evaluate`].
+fn evaluate_in(view: &WKWebView, frame: &WKFrameInfo, script: &str, done: impl FnOnce(Result<Option<Retained<AnyObject>>, String>) + 'static) {
+    let done = once(done);
+    let block = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+        // SAFETY: WebKit hands the block its result and error, each nil or alive for the call.
+        let outcome = match unsafe { error.as_ref() } {
+            Some(error) => Err(script_message(error)),
+            None => Ok(unsafe { Retained::retain(value) }),
+        };
+        done(outcome);
+    });
+    let world = unsafe { WKContentWorld::pageWorld(main_thread()) };
+    unsafe { view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&NSString::from_str(script), Some(frame), &world, Some(&block)) };
 }
 
 /// `call` run on the page's drive object (`drive.js`): `observe()`, `target(id)`, `focus(id, replace)`, `scroll(id, dx, dy)`.
@@ -625,6 +652,13 @@ impl Pages {
             unsafe {
                 controller.addUserScript(&script);
                 controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &NSString::from_str(CONSOLE));
+                controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &NSString::from_str(FRAMES));
+                controller.addUserScript(&WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    WKUserScript::alloc(mtm),
+                    &NSString::from_str(&frames_script()),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    false,
+                ));
             }
         }
         let view = platform::pane_view(&configuration);
@@ -658,7 +692,7 @@ impl Pages {
         });
         self.pages
             .borrow_mut()
-            .insert(pane.to_owned(), Page { view, delegate, browser: model, artifact: None, embedded: false, url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None });
+            .insert(pane.to_owned(), Page { view, delegate, browser: model, artifact: None, embedded: false, url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
         if browser {
             self.go(pane, url);
         } else if let (Some(view), Some(target)) = (self.view(pane), url_of(url)) {
@@ -694,7 +728,7 @@ impl Pages {
         slot.addSubview(&view);
         self.pages
             .borrow_mut()
-            .insert(key.to_owned(), Page { view, delegate, browser: None, artifact: None, embedded: true, url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None });
+            .insert(key.to_owned(), Page { view, delegate, browser: None, artifact: None, embedded: true, url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
         if let (Some(view), Some(target)) = (self.view(key), url_of(url)) {
             unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(&target))) };
         }
@@ -751,7 +785,7 @@ impl Pages {
         let url = artifact_page::page_url(id, path);
         self.pages.borrow_mut().insert(
             pane.to_owned(),
-            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), path: path.clone(), store, scheme }), embedded: false, url: url.clone(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None },
+            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), path: path.clone(), store, scheme }), embedded: false, url: url.clone(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] },
         );
         self.load_page(pane);
     }
@@ -783,6 +817,7 @@ impl Pages {
                     page.view.removeObserver_forKeyPath(&page.delegate, &NSString::from_str(key));
                 }
                 page.view.configuration().userContentController().removeScriptMessageHandlerForName(&NSString::from_str(CONSOLE));
+                page.view.configuration().userContentController().removeScriptMessageHandlerForName(&NSString::from_str(FRAMES));
                 page.view.setUIDelegate(None);
             }
             if let Some(scheme) = page.browser.as_ref().and_then(|b| b.loopback.as_ref()) {
@@ -1296,6 +1331,28 @@ impl Pages {
         }
     }
 
+    /// A frame of `pane`'s page said it is there: `new` as its document starts, `shown` when Back
+    /// restored it. The main frame's `new` drops the last page's frames.
+    fn frame_heard(&self, pane: &str, message: &WKScriptMessage) {
+        let (from, frame) = unsafe { (message.webView(), message.frameInfo()) };
+        // A popup shares its opener's handlers; only the pane's own view speaks for the pane.
+        if from.is_none() || from != self.view(pane) {
+            return;
+        }
+        let new = unsafe { message.body() }.downcast_ref::<NSString>().is_some_and(|s| s.to_string() == "new");
+        let address = unsafe { frame.request().URL() }.and_then(|u| u.absoluteString()).map(|u| loopback::mac_page(&u.to_string()));
+        let mut pages = self.pages.borrow_mut();
+        let Some(page) = pages.get_mut(pane) else { return };
+        if unsafe { frame.isMainFrame() } {
+            if new {
+                page.subframes.clear();
+            }
+        } else if let Some(address) = address {
+            page.subframes.retain(|(seen, _)| *seen != address);
+            page.subframes.push((address, frame));
+        }
+    }
+
     /// One message from the console script: `reset` for a page load, else a console entry.
     fn console(&self, pane: &str, body: &AnyObject) {
         let Some(text) = json_text(Some(body)) else { return };
@@ -1362,6 +1419,7 @@ impl Pages {
                     controller.removeAllUserScripts();
                     controller.addUserScript(&script(&console_script(), true));
                     controller.addUserScript(&script(&sound_script(), true));
+                    controller.addUserScript(&script(&frames_script(), true));
                     if let Some(cookies) = cookies {
                         controller.addUserScript(&script(&cookie_jar::script(&cookies), false));
                     }
@@ -1425,6 +1483,24 @@ impl Pages {
         let refused = move |message: String| Answer::Refused { id, message };
         let (Some(view), true) = (self.view(pane), action == "eval" || self.is_browser(pane)) else { return answer(refused("not shown".into())) };
         match action {
+            "eval_frame" => {
+                let fields: Value = serde_json::from_str(arg.unwrap_or_default()).unwrap_or_default();
+                let (Some(wanted), Some(script)) = (fields["frame"].as_str(), fields["script"].as_str()) else {
+                    return answer(refused("eval_frame needs a frame address and a script".into()));
+                };
+                let found = self.pages.borrow().get(pane).map(|p| p.subframes.clone()).unwrap_or_default();
+                let Some((_, frame)) = found.iter().rfind(|(address, _)| address.starts_with(wanted)) else {
+                    let seen: Vec<&str> = found.iter().map(|(address, _)| address.as_str()).collect();
+                    let seen = if seen.is_empty() { "none".to_owned() } else { seen.join(", ") };
+                    return answer(refused(format!("no frame's address starts with {wanted}; the page's frames: {seen}")));
+                };
+                evaluate_in(&view, frame, script, move |r| {
+                    answer(match r {
+                        Ok(value) => json_text(value.as_deref()).map_or_else(|| refused("the result is not JSON".into()), text),
+                        Err(message) => refused(message),
+                    });
+                });
+            }
             "where" => {
                 let pages = self.pages.borrow();
                 let (url, title) = pages.get(pane).map(|p| (p.url.clone(), p.browser.as_ref().map(|b| b.title.clone()).unwrap_or_default())).unwrap_or_default();

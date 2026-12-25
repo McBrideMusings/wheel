@@ -172,6 +172,9 @@ final class PhoneModel {
     private var cardPages: [String: WebPane] = [:]
     /// The phone's own browser of each browser pane in the layout.
     private(set) var browsers: [String: PhoneBrowser] = [:]
+    /// The feed being sent of each watched browser pane, and the task sending it (`PaneFeed.swift`).
+    var fed: [String: UInt64] = [:]
+    @ObservationIgnored var feedTasks: [String: Task<Void, Never>] = [:]
     /// The script, state and feeds of each plugin pane in the layout (ADR-0041), kept across swipes and layout changes.
     private(set) var pluginPanes: [String: PluginPaneLink] = [:]
     /// What plugin panes on this phone's other servers read of this one (docs/plugin-runtime.md, Other servers).
@@ -290,7 +293,7 @@ final class PhoneModel {
     private var dirReqs: [UInt64: String] = [:]
     /// A pairing being tried; it is saved to the Keychain only once the daemon answers.
     private var trying: Pairing?
-    private var client: DaemonClient?
+    var client: DaemonClient?
     /// Bumped for each connection, so a late callback from a replaced one is ignored.
     private var generation = 0
     /// Why the last pairing was not kept.
@@ -383,7 +386,7 @@ final class PhoneModel {
     }
 
     /// The client that answers the daemon's renders with their bytes, with this device's current credential.
-    private func renders() -> Renders? {
+    func renders() -> Renders? {
         daemonHTTP().map { Renders(client: $0.client, daemon: $0.url, token: $0.token) }
     }
 
@@ -651,6 +654,7 @@ final class PhoneModel {
     func disconnect() { close() }
 
     private func close() {
+        stopFeeds()
         generation += 1
         client?.stop()
         client = nil
@@ -986,6 +990,10 @@ final class PhoneModel {
             webPanes[pane]?.reload()
             cardPages[pane]?.reload()
             browsers[pane]?.reload()
+        case let .feedStart(id, pane):
+            startFeed(id, pane: pane)
+        case let .feedStop(id):
+            stopFeed(id: id)
         case let .inspectPane(id, pane, op, arg):
             guard let browser = browsers[pane] else {
                 client?.send(.renderRefused(id: id, message: RenderRefusal.notShown))
@@ -1164,6 +1172,7 @@ final class PhoneModel {
     /// no offer.
     private func offerBrowsers() {
         client?.send(.renderOffer)
+        if serverOffer.has("feed_offer_phone") { client?.send(.feedOfferPhone) }
     }
 
     /// Whether pane `pane`'s page makes sound where it is not on screen: on home, or while another pane's page shows.
@@ -1180,6 +1189,7 @@ final class PhoneModel {
     private func syncBrowsers() {
         let wanted = BrowserPanes.urls(spaces)
         for pane in browsers.keys where wanted[pane] == nil {
+            endFeed(pane, why: "the pane closed or changed kind")
             browsers[pane]?.close()
             browsers[pane] = nil
             consoleOutbox[pane] = nil
