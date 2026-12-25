@@ -131,6 +131,19 @@ async fn a_watched_pane_is_pictured_by_its_client_and_takes_input() {
     send(&mut app, ClientMsg::FeedInputDone { id, req, error: None }).await;
     assert!(status(&mut click).await.contains("204"));
 
+    // A terminal's keys are written by wheeld: the app is not asked.
+    let kind = wheel_proto::NewPaneKind::Terminal;
+    let set = ClientMsg::PaneSetKind { req: Some(5), pane: pane.clone(), kind, files: None, home: None, artifact: None, scope: None, url: None, plugin: None };
+    send(&mut app, set).await;
+    send(&mut app, ClientMsg::Status { req: Some(6) }).await;
+    while !matches!(recv(&mut app).await, ServerMsg::Status { req: Some(6), .. }) {}
+    let mut typed = request(&addr, "POST", &format!("/feed/{pane}/input"), r#"[{"type":"key","key":"a"}]"#).await;
+    assert!(status(&mut typed).await.contains("204"));
+    let mut clicked = request(&addr, "POST", &format!("/feed/{pane}/input"), r#"[{"type":"click","x":1,"y":1}]"#).await;
+    assert!(status(&mut clicked).await.contains("409"));
+    let mut window = request(&addr, "POST", "/feed/app/input", r#"[{"type":"key","key":"a"}]"#).await;
+    assert!(status(&mut window).await.contains("403"));
+
     // The person stops it: the stream ends, and the client's next picture is told so.
     send(&mut app, ClientMsg::FeedEnded { id, message: "stopped".into() }).await;
     read_until(&mut watcher, &mut seen, "--wheel-feed--").await;

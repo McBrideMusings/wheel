@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use tokio::sync::{mpsc, oneshot, watch};
-use wheel_proto::{FeedEvent, ServerMsg};
+use wheel_proto::{FeedEvent, PaneKind, ServerMsg};
 
 use crate::server::{AppState, Caller, Listener};
 
@@ -32,6 +32,8 @@ const PANE_CHECK: Duration = Duration::from_secs(1);
 /// The most events one input request carries.
 const MAX_EVENTS: usize = 256;
 const BOUNDARY: &str = "wheel-feed";
+/// The target that is the app's whole window rather than one pane.
+const APP: &str = "app";
 
 #[derive(Clone)]
 enum Latest {
@@ -242,7 +244,7 @@ async fn watch_pane(
         Ok(Caller::Device(id)) => Some(id),
         Err(refused) => return *refused,
     };
-    if !state.pane_exists(&pane) {
+    if pane != APP && !state.pane_exists(&pane) {
         return (StatusCode::NOT_FOUND, format!("no such pane {pane}")).into_response();
     }
     let (watching, mut latest) = match join(&state, &pane).await {
@@ -254,7 +256,7 @@ async fn watch_pane(
         let (watching, mut latest, device) = held?;
         loop {
             let changed = tokio::time::timeout(PANE_CHECK, latest.changed()).await;
-            if !watching.state.pane_exists(&watching.feed.pane) {
+            if watching.feed.pane != APP && !watching.state.pane_exists(&watching.feed.pane) {
                 watching.feed.end("the pane closed");
             }
             // A device no longer paired is sent nothing more; the feed goes on for the others.
@@ -342,6 +344,23 @@ async fn put_picture(
     }
 }
 
+/// What `events` type into a terminal. A terminal hears no key being released and no modifier by
+/// itself, so a chord is named whole (`ctrl+c`).
+fn terminal_bytes(events: &[FeedEvent]) -> Result<Vec<u8>, &'static str> {
+    let mut bytes = Vec::new();
+    for event in events {
+        if event.kind != "key" {
+            return Err("a terminal takes keys only");
+        }
+        if event.press.as_deref() == Some("up") {
+            continue;
+        }
+        let key = event.key.as_deref().and_then(wheel_proto::key_bytes);
+        bytes.extend(key.ok_or("not a key a terminal takes (name a chord whole, as ctrl+c)")?);
+    }
+    Ok(bytes)
+}
+
 /// `POST /feed/<pane>/input`: clicks and keys for a pane being watched. Nothing is typed into an
 /// agent's chat this way (ADR-0054), and what was typed is never logged.
 async fn input(
@@ -354,18 +373,45 @@ async fn input(
     if let Err(refused) = admit(&state, &headers, listener) {
         return *refused;
     }
-    if !state.pane_exists(&pane) {
-        return (StatusCode::NOT_FOUND, format!("no such pane {pane}")).into_response();
+    if pane == APP {
+        return (StatusCode::FORBIDDEN, "the whole window is watched only; send input to one pane's feed").into_response();
     }
-    if state.is_agent_pane(&pane) {
+    // A mirror takes what the pane it shows would.
+    let (source, agent) = {
+        let spaces = state.spaces.lock().unwrap();
+        match wheel_proto::shown_pane(&spaces.spaces, &pane) {
+            Some((source, kind)) => (source.to_string(), matches!(kind, PaneKind::Agent { .. })),
+            None => return (StatusCode::NOT_FOUND, format!("no such pane {pane}")).into_response(),
+        }
+    };
+    if agent {
         return (StatusCode::FORBIDDEN, "an agent's chat takes no input from a feed").into_response();
     }
     if events.is_empty() || events.len() > MAX_EVENTS {
         return (StatusCode::BAD_REQUEST, format!("send 1 to {MAX_EVENTS} events")).into_response();
     }
+    // A terminal's keys are written by wheeld itself, never through the app's keyboard.
+    let terminal = match state.terminal_agent(&pane) {
+        Some(Ok(_)) => return (StatusCode::FORBIDDEN, "a coding agent is running in this terminal").into_response(),
+        Some(Err(_)) => Some(state.pane_term(&source)),
+        None => None,
+    };
     let Some(feed) = state.feeds.live.lock().unwrap().get(&pane).cloned() else {
         return (StatusCode::CONFLICT, "nothing is watching this pane").into_response();
     };
+    if let Some(term) = terminal {
+        let Some(term) = term else {
+            return (StatusCode::CONFLICT, "the pane's terminal is gone").into_response();
+        };
+        tracing::info!(pane, id = feed.id, events = events.len(), "feed input to a terminal");
+        return match terminal_bytes(&events) {
+            Err(why) => (StatusCode::CONFLICT, why).into_response(),
+            Ok(bytes) => match term.write(bytes) {
+                Ok(()) => StatusCode::NO_CONTENT.into_response(),
+                Err(error) => (StatusCode::CONFLICT, error.to_string()).into_response(),
+            },
+        };
+    }
     let req = state.feeds.next.fetch_add(1, Ordering::SeqCst) + 1;
     let (tx, rx) = oneshot::channel();
     feed.inputs.lock().unwrap().insert(req, tx);
@@ -380,5 +426,22 @@ async fn input(
         Some(None) => StatusCode::NO_CONTENT.into_response(),
         Some(Some(error)) => (StatusCode::CONFLICT, error).into_response(),
         None => (StatusCode::GATEWAY_TIMEOUT, "the app did not say it applied the input").into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(key: &str, press: Option<&str>) -> FeedEvent {
+        FeedEvent { kind: "key".into(), x: 0., y: 0., button: None, key: Some(key.into()), press: press.map(Into::into) }
+    }
+
+    #[test]
+    fn a_terminal_is_typed_a_keys_bytes_once() {
+        let events = [key("l", Some("down")), key("l", Some("up")), key("Enter", None), key("ArrowUp", None), key("ctrl+c", None)];
+        assert_eq!(terminal_bytes(&events).unwrap(), b"l\r\x1b[A\x03");
+        assert!(terminal_bytes(&[key("Shift", Some("down"))]).is_err());
+        assert!(terminal_bytes(&[FeedEvent { kind: "click".into(), ..key("a", None) }]).is_err());
     }
 }

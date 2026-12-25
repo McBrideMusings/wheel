@@ -3989,6 +3989,53 @@ impl ServerMsg {
     }
 }
 
+/// The bytes a terminal receives when the named key is pressed.
+pub fn key_bytes(name: &str) -> Option<Vec<u8>> {
+    let lower = name.to_lowercase();
+    let fixed: Option<&[u8]> = match lower.as_str() {
+        "enter" | "return" => Some(b"\r"),
+        "tab" => Some(b"\t"),
+        "esc" | "escape" => Some(b"\x1b"),
+        "space" => Some(b" "),
+        "backspace" => Some(b"\x7f"),
+        "delete" | "del" => Some(b"\x1b[3~"),
+        "up" | "arrowup" => Some(b"\x1b[A"),
+        "down" | "arrowdown" => Some(b"\x1b[B"),
+        "right" | "arrowright" => Some(b"\x1b[C"),
+        "left" | "arrowleft" => Some(b"\x1b[D"),
+        "home" => Some(b"\x1b[H"),
+        "end" => Some(b"\x1b[F"),
+        "pageup" | "pgup" => Some(b"\x1b[5~"),
+        "pagedown" | "pgdn" => Some(b"\x1b[6~"),
+        "f1" => Some(b"\x1bOP"),
+        "f2" => Some(b"\x1bOQ"),
+        "f3" => Some(b"\x1bOR"),
+        "f4" => Some(b"\x1bOS"),
+        "f5" => Some(b"\x1b[15~"),
+        "f6" => Some(b"\x1b[17~"),
+        "f7" => Some(b"\x1b[18~"),
+        "f8" => Some(b"\x1b[19~"),
+        "f9" => Some(b"\x1b[20~"),
+        "f10" => Some(b"\x1b[21~"),
+        "f11" => Some(b"\x1b[23~"),
+        "f12" => Some(b"\x1b[24~"),
+        _ => None,
+    };
+    if let Some(bytes) = fixed {
+        return Some(bytes.to_vec());
+    }
+    if let Some(letter) = lower.strip_prefix("ctrl-").or_else(|| lower.strip_prefix("ctrl+")).and_then(|l| {
+        let mut chars = l.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) if c.is_ascii_lowercase() => Some(c),
+            _ => None,
+        }
+    }) {
+        return Some(vec![letter as u8 - b'a' + 1]);
+    }
+    (name.chars().count() == 1).then(|| name.as_bytes().to_vec())
+}
+
 /// One click, move or key a feed's watcher sends to the watched pane. Points are in the feed's
 /// picture pixels.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

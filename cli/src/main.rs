@@ -1558,7 +1558,14 @@ enum PaneCommand {
     /// labelled with the time, the pointer and the held keys; `POST <address>/input` sends it
     /// clicks and keys. Both take the token as `Authorization: Bearer`. The Mac app that shows
     /// the pane sends the pictures, only while someone reads them. This machine's wheeld only.
-    Feed { pane: String },
+    Feed {
+        /// The pane; left out with --app.
+        #[arg(required_unless_present = "app", conflicts_with = "app")]
+        pane: Option<String>,
+        /// The app's whole window, watched only.
+        #[arg(long)]
+        app: bool,
+    },
     /// Record a browser pane to an MP4 movie and print the absolute path, frames written and
     /// duration.
     ///
@@ -2072,54 +2079,7 @@ fn install(status: bool, dir: Option<PathBuf>) -> Result<(), Fail> {
 
 /// The bytes a terminal receives when the named key is pressed.
 fn parse_key(name: &str) -> Result<Vec<u8>, String> {
-    let lower = name.to_lowercase();
-    let fixed: Option<&[u8]> = match lower.as_str() {
-        "enter" | "return" => Some(b"\r"),
-        "tab" => Some(b"\t"),
-        "esc" | "escape" => Some(b"\x1b"),
-        "space" => Some(b" "),
-        "backspace" => Some(b"\x7f"),
-        "delete" | "del" => Some(b"\x1b[3~"),
-        "up" => Some(b"\x1b[A"),
-        "down" => Some(b"\x1b[B"),
-        "right" => Some(b"\x1b[C"),
-        "left" => Some(b"\x1b[D"),
-        "home" => Some(b"\x1b[H"),
-        "end" => Some(b"\x1b[F"),
-        "pageup" | "pgup" => Some(b"\x1b[5~"),
-        "pagedown" | "pgdn" => Some(b"\x1b[6~"),
-        "f1" => Some(b"\x1bOP"),
-        "f2" => Some(b"\x1bOQ"),
-        "f3" => Some(b"\x1bOR"),
-        "f4" => Some(b"\x1bOS"),
-        "f5" => Some(b"\x1b[15~"),
-        "f6" => Some(b"\x1b[17~"),
-        "f7" => Some(b"\x1b[18~"),
-        "f8" => Some(b"\x1b[19~"),
-        "f9" => Some(b"\x1b[20~"),
-        "f10" => Some(b"\x1b[21~"),
-        "f11" => Some(b"\x1b[23~"),
-        "f12" => Some(b"\x1b[24~"),
-        _ => None,
-    };
-    if let Some(bytes) = fixed {
-        return Ok(bytes.to_vec());
-    }
-    if let Some(letter) = lower.strip_prefix("ctrl-").and_then(|l| {
-        let mut chars = l.chars();
-        match (chars.next(), chars.next()) {
-            (Some(c), None) if c.is_ascii_lowercase() => Some(c),
-            _ => None,
-        }
-    }) {
-        return Ok(vec![letter as u8 - b'a' + 1]);
-    }
-    if name.chars().count() == 1 {
-        return Ok(name.as_bytes().to_vec());
-    }
-    Err(format!(
-        "{name:?} is not a key name; see `wheel term send --help`"
-    ))
+    wheel_proto::key_bytes(name).ok_or_else(|| format!("{name:?} is not a key name; see `wheel term send --help`"))
 }
 
 fn parse_timeout(s: &str) -> Result<f64, String> {
@@ -2577,7 +2537,7 @@ fn refusal(reply: &serde_json::Value) -> Option<Fail> {
 /// finds out what the server is, the reports are hooks that decode only an acknowledgement, and
 /// `restart` is how a wheeld at another level gets to this one.
 /// `wheel pane feed`: the pane's feed address on this machine's wheeld and its token file.
-async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBuf>, pane: &str) -> Result<(), Fail> {
+async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBuf>, pane: Option<&str>) -> Result<(), Fail> {
     if server.is_some_and(|s| !servers::is_local(s)) {
         return Err(Fail::Other("run `wheel pane feed` on the pane's own machine".into()));
     }
@@ -2587,9 +2547,12 @@ async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBu
             .map(|dir| dir.join("token"))
             .map_err(|_| Fail::Connect("HOME is not set; pass --token-file".into()))?,
     };
-    let mut conn = Conn::open(url, Some(token_file.clone())).await?;
-    let req = conn.req();
-    conn.call(ClientMsg::PaneInfo { req: Some(req), pane: pane.to_string() }, req).await?;
+    if let Some(pane) = pane {
+        let mut conn = Conn::open(url, Some(token_file.clone())).await?;
+        let req = conn.req();
+        conn.call(ClientMsg::PaneInfo { req: Some(req), pane: pane.to_string() }, req).await?;
+    }
+    let pane = pane.unwrap_or("app");
     let base = url.replacen("ws://", "http://", 1);
     let base = base.strip_suffix("/ws").unwrap_or(&base);
     println!("{base}/feed/{pane}\n{}", token_file.display());
@@ -8279,8 +8242,8 @@ async fn run() -> ExitCode {
     if let Command::Pane(PaneCommand::Statusline { pane }) = command {
         return statusline(&cli.url, cli.token_file, pane).await;
     }
-    if let Command::Pane(PaneCommand::Feed { pane }) = &command {
-        return match feed_address(&cli.url, cli.server.as_deref(), cli.token_file, pane).await {
+    if let Command::Pane(PaneCommand::Feed { pane, app: _ }) = &command {
+        return match feed_address(&cli.url, cli.server.as_deref(), cli.token_file, pane.as_deref()).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(fail) => {
                 eprintln!("wheel: {fail}");
