@@ -88,6 +88,8 @@ struct LinkTextView: UIViewRepresentable {
     var heights: ClosedRange<CGFloat>
     /// True when the composer took the key.
     var key: (ComposerKey) -> Bool
+    /// Takes the pictures a paste brings; nil leaves a paste to the text.
+    var attach: (([ComposerDrop]) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -109,6 +111,7 @@ struct LinkTextView: UIViewRepresentable {
     func updateUIView(_ view: KeyTextView, context: Context) {
         context.coordinator.parent = self
         view.take = key
+        view.attach = attach
         // Read what a chip draws from, so an arriving title or icon runs this again.
         let state = context.coordinator.chips().map(LinkPreviews.shared.drawn).joined()
         if context.coordinator.plainText() != text {
@@ -252,6 +255,36 @@ struct LinkTextView: UIViewRepresentable {
 /// its link.
 final class KeyTextView: UITextView {
     var take: (ComposerKey) -> Bool = { _ in false }
+    var attach: (([ComposerDrop]) -> Void)?
+
+    /// The text view alone offers no Paste for a pasteboard holding only a picture.
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), attach != nil, UIPasteboard.general.hasImages { return true }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        UILog.info("composer: paste, images \(UIPasteboard.general.hasImages), types \(UIPasteboard.general.types.joined(separator: ","))")
+        guard let attach, UIPasteboard.general.hasImages else { return super.paste(sender) }
+        let items = UIPasteboard.general.itemProviders
+        let pictures = items.filter { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+        // Before any text loads, so each picture has its chip, and holds Send, from this moment.
+        attach(pictures.map { .pasted($0) })
+        // The words copied along with a picture, on its own item or another.
+        let worded = items.filter { $0.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) }
+        UILog.info("composer: pasted \(pictures.count) pictures, \(worded.count) texts")
+        guard !worded.isEmpty else { return }
+        Task { @MainActor in
+            var words: [String] = []
+            for item in worded {
+                let text: String? = await withCheckedContinuation { done in
+                    _ = item.loadObject(ofClass: String.self) { text, _ in done.resume(returning: text) }
+                }
+                if let text { words.append(text) }
+            }
+            insertText(words.joined(separator: "\n"))
+        }
+    }
 
     override var keyCommands: [UIKeyCommand]? {
         // While an input method composes, these keys are its own.
