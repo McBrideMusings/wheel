@@ -24,6 +24,13 @@ public final class LinkPreviews {
         linkLabel(name: titles[url] ?? linkHost(url: url))
     }
 
+    /// `text` with each link as what its chip reads, for a title no chip can be drawn in.
+    public func named(_ text: String) -> String {
+        linksIn(text: text).reduce(text) { out, url in
+            out.range(of: url).map { out.replacingCharacters(in: $0, with: label(url)) } ?? out
+        }
+    }
+
     /// What `url`'s chip draws from: a change means it is drawn again.
     func drawn(_ url: String) -> String {
         "\(url)|\(label(url))|\(icons[url] != nil)"
