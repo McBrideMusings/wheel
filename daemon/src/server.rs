@@ -2456,6 +2456,13 @@ async fn handle(
             }
             Err(message) => Some(failed(req, message)),
         },
+        ClientMsg::LeaseReclaim { req, key, was } => match state.lease_reclaim(&key, &was, peer) {
+            Ok(owner) => {
+                tracing::info!(%peer, key, was, "lease reclaim");
+                req.map(|req| ServerMsg::LeaseClaimed { req, key, owner })
+            }
+            Err(message) => Some(failed(req, message)),
+        },
         ClientMsg::LeaseRelease { req, key } => match state.lease_release(&key, peer) {
             Ok(()) => {
                 tracing::info!(%peer, key, "lease release");

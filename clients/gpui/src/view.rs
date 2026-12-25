@@ -861,6 +861,7 @@ impl Client {
                         self.rebuild_keymap();
                         self.on_settings_status(message.as_ref());
                         self.note_server_source();
+                        self.voice_link_up();
                     }
                     // A `status` reply carries every status; a `spaces` broadcast carries none.
                     let fresh = matches!(message.as_ref(), ServerMsg::Status { .. });

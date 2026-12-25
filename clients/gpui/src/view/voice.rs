@@ -238,6 +238,7 @@ impl Client {
     pub(super) fn on_lease_claimed(&mut self, req: u64, owner: &str) {
         let Some(s) = self.voice.as_mut().filter(|s| s.claim_req == Some(req)) else { return };
         s.claim_req = None;
+        s.reclaiming = false;
         s.holder = Some(owner.to_owned());
         let agent = s.agent.clone();
         let line_req = self.req();
@@ -281,18 +282,31 @@ impl Client {
             self.composer_errors.insert(agent, "The connection dropped; this may not have been sent.".into());
         }
         let Some(s) = self.voice.as_mut() else { return };
-        s.line_req = None;
-        s.send_req = None;
-        // wheeld drops the voice agent with the connection, so replies are read out from here.
-        s.streamed = false;
+        s.link_down();
         speech::send(Cmd::VoiceLost);
+    }
+
+    /// The first `status` of a new connection: voice mode takes its lease back, unless another
+    /// client took the call meanwhile. A `wheeld` that cannot say so is left alone.
+    pub(super) fn voice_link_up(&mut self) {
+        if !self.server_has("lease_reclaim") {
+            return;
+        }
+        let req = self.req();
+        let streamed = self.server_has("voice_said");
+        let Some(s) = self.voice.as_mut() else { return };
+        let Some(was) = s.reclaim(req) else { return };
+        s.streamed = streamed;
+        self.send(&ClientMsg::LeaseReclaim { req: Some(req), key: "voice".into(), was });
+        self.log("voice: link back; taking the call back".into());
     }
 
     /// wheeld refused the claim: voice mode closes and says why under the composer.
     pub(super) fn on_lease_refused(&mut self, req: u64, message: &str) {
-        let Some(agent) = self.voice.as_ref().filter(|s| s.claim_req == Some(req)).map(|s| s.agent.clone()) else { return };
+        let Some((agent, reclaiming)) = self.voice.as_ref().filter(|s| s.claim_req == Some(req)).map(|s| (s.agent.clone(), s.reclaiming)) else { return };
         self.close_voice();
-        self.composer_errors.insert(agent, format!("Voice mode could not start: {message}"));
+        let why = if reclaiming { "Voice mode moved to another device.".to_owned() } else { format!("Voice mode could not start: {message}") };
+        self.composer_errors.insert(agent, why);
     }
 
     /// The `voice` lease changed hands: another client taking it ends voice mode here.

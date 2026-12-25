@@ -6507,6 +6507,30 @@ async fn one_client_holds_voice_and_a_claim_elsewhere_takes_it() {
             break;
         }
     }
+
+    // A dropped client takes the lease back only while nobody else has it.
+    let mut back = connect(&url).await;
+    send(&mut back, ClientMsg::LeaseReclaim { req: Some(109), key: "voice".into(), was: mac_id.clone() }).await;
+    let back_id = loop {
+        if let ServerMsg::LeaseClaimed { req: 109, owner, .. } = recv(&mut back).await {
+            break owner;
+        }
+    };
+    let mut late = connect(&url).await;
+    send(&mut late, ClientMsg::LeaseReclaim { req: Some(110), key: "voice".into(), was: mac_id.clone() }).await;
+    loop {
+        if let ServerMsg::Error { req: Some(110), message, .. } = recv(&mut late).await {
+            assert!(message.contains("another connection holds"), "{message:?}");
+            break;
+        }
+    }
+    // The old connection, not yet seen to have closed, does not keep it from its own client.
+    send(&mut late, ClientMsg::LeaseReclaim { req: Some(111), key: "voice".into(), was: back_id }).await;
+    loop {
+        if let ServerMsg::LeaseClaimed { req: 111, .. } = recv(&mut late).await {
+            break;
+        }
+    }
 }
 
 /// What an op answered: Ok, or the error's message.

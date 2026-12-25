@@ -330,6 +330,12 @@ impl Voice {
 
     /// wheeld answered the request for the voice agent.
     pub fn set_line(&mut self, line: Line) {
+        // A voice agent after a lost one: a restarted agent numbers its turns afresh.
+        if line == Line::Ready && self.line == Line::Failed {
+            self.stream.turn = 0;
+            self.stream.cut_through = 0;
+            self.stream.begun = false;
+        }
         self.line = line;
         if line == Line::Failed {
             self.stream.end();
@@ -804,6 +810,11 @@ pub struct Session {
     pub claim_req: Option<u64>,
     /// This connection's id as the `voice` lease names its holder, once claimed.
     pub holder: Option<String>,
+    /// The link dropped: the id the lease was held under, to take it back with; empty when the
+    /// claim was never answered.
+    pub was: Option<String>,
+    /// The claim awaited is that taking back.
+    pub reclaiming: bool,
     /// What the app's voice was last told of the agent working.
     pub working: bool,
     /// The last spoken turn already sent, so the same turn is never sent twice.
@@ -823,6 +834,26 @@ pub struct Session {
 }
 
 impl Session {
+    /// The link to wheeld dropped, and the lease and both requests with it.
+    pub fn link_down(&mut self) {
+        let held = self.holder.take().or_else(|| self.claim_req.take().map(|_| String::new()));
+        self.was = held.or(self.was.take());
+        self.claim_req = None;
+        self.line_req = None;
+        self.send_req = None;
+        // wheeld drops the voice agent with the connection, so replies are read out from here.
+        self.streamed = false;
+    }
+
+    /// The link is back: take the lease back with request `req`; the id to name, or none when
+    /// nothing was lost.
+    pub fn reclaim(&mut self, req: u64) -> Option<String> {
+        let was = self.was.take()?;
+        self.claim_req = Some(req);
+        self.reclaiming = true;
+        Some(was)
+    }
+
     pub fn owner(&self, window: &str) -> Owner {
         Owner { window: window.to_owned(), agent: self.agent.clone() }
     }
@@ -1265,6 +1296,25 @@ mod tests {
         v.voice_said(2, "Half a sen", false);
         say(&mut v, "hold on");
         assert_eq!(v.cut.as_ref().map(|c| c.heard.as_str()), Some(""), "nothing of the new turn was read");
+    }
+
+    #[test]
+    fn a_dropped_link_takes_the_lease_back_and_hears_the_new_voice_agent() {
+        let mut s = Session { holder: Some("peer1".into()), streamed: true, ..Default::default() };
+        s.link_down();
+        s.link_down();
+        assert_eq!((s.holder.as_deref(), s.streamed), (None, false));
+        assert_eq!(s.reclaim(7).as_deref(), Some("peer1"));
+        assert_eq!((s.claim_req, s.reclaim(8)), (Some(7), None));
+        s.link_down();
+        assert_eq!(s.reclaim(9).as_deref(), Some(""), "unanswered, it asks only for a free lease");
+
+        let mut v = listening();
+        v.voice_said(5, "Before. ", true);
+        v.spoke(1);
+        v.lost();
+        v.set_line(Line::Ready);
+        assert_eq!(v.voice_said(1, "After. ", true), speak("After.", 2));
     }
 
     #[test]

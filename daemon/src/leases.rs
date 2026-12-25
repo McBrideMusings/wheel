@@ -43,6 +43,25 @@ impl Leases {
         Ok(owner)
     }
 
+    /// [`Leases::claim`], refused when a connection other than `peer` and the one named `was` holds it.
+    pub(crate) fn reclaim(
+        &self,
+        key: &str,
+        was: &str,
+        peer: SocketAddr,
+        announce: impl Fn(&str, Option<String>),
+    ) -> Result<String, String> {
+        check_key(key)?;
+        let mut held = self.held.lock().unwrap();
+        if held.get(key).is_some_and(|p| *p != peer && p.to_string() != was) {
+            return Err(format!("another connection holds the {key} lease"));
+        }
+        held.insert(key.to_owned(), peer);
+        let owner = peer.to_string();
+        announce(key, Some(owner.clone()));
+        Ok(owner)
+    }
+
     /// `peer` gives `key` up, announced; refused when it does not hold it.
     pub(crate) fn release(
         &self,
@@ -96,6 +115,12 @@ impl crate::server::AppState {
     pub(crate) fn lease_claim(&self, key: &str, peer: SocketAddr) -> Result<String, String> {
         self.leases
             .claim(key, peer, |k, o| self.lease_changed(k, o))
+    }
+
+    /// `lease_reclaim`: take `key` back unless another connection took it.
+    pub(crate) fn lease_reclaim(&self, key: &str, was: &str, peer: SocketAddr) -> Result<String, String> {
+        self.leases
+            .reclaim(key, was, peer, |k, o| self.lease_changed(k, o))
     }
 
     /// `peer` gives `key` up, and every connection is told.
