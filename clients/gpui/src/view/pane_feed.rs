@@ -1,9 +1,10 @@
 //! The panes this window feeds to a watcher (ADR-0083): one picture after another, sent to wheeld
-//! over HTTP, while wheeld says someone watches.
-use super::{Client, settings::now_ms};
-use gpui::Context;
+//! over HTTP, while wheeld says someone watches. A browser or web pane's pictures are its page's
+//! own; any other pane's, and the whole window's, are cut from a drawing of the window.
+use super::{Client, pane_image::draw_embeds, recorded, settings::now_ms};
+use gpui::{AsyncWindowContext, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px, rgb};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
@@ -16,11 +17,15 @@ const INTERVAL: Duration = Duration::from_millis(66);
 /// holds the main thread at most a tenth of the time.
 const REST: u32 = 9;
 const QUALITY: u8 = 90;
+/// The target that is the whole window rather than one pane.
+pub(super) const APP: &str = "app";
 
 #[derive(Default)]
 pub(super) struct PaneFeeds {
     /// The feed of each fed pane.
     live: HashMap<String, u64>,
+    /// The fed panes whose pictures are cut from the window: they are watched only.
+    drawn: HashSet<String>,
     /// Feeds asked for, started where the window has a context.
     starts: Vec<(u64, String)>,
     /// This connection was told the window can send feeds.
@@ -35,6 +40,24 @@ impl Client {
 
     pub(super) fn any_fed(&self) -> bool {
         !self.pane_feeds.live.is_empty()
+    }
+
+    /// While the whole window is watched: the button that stops it.
+    pub(super) fn window_feed_stop(&self, w: f32, h: f32, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        const WIDE: f32 = 140.;
+        if !self.fed(APP) {
+            return None;
+        }
+        Some(div().absolute().left(px((w - WIDE) / 2.)).top(px(h - 40.)).w(px(WIDE))
+            .child(div().id("stop-window-feed").relative().h(px(28.)).flex().items_center().justify_center().rounded(px(14.)).cursor_pointer()
+                .bg(rgb(crate::racks::SURFACE_RAISED)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY))
+                .child("Stop Watching")
+                .child(recorded(APP, "stop-feed", &self.controls))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.end_feed(APP, "stopped at the window");
+                    cx.notify();
+                })))
+            .into_any_element())
     }
 
     /// Once a connection, tell a wheeld that knows feeds that this window can send them.
@@ -55,6 +78,7 @@ impl Client {
             }
             ServerMsg::FeedInput { id, req, events } => {
                 let applied = match self.pane_of_feed(*id) {
+                    Some(pane) if self.pane_feeds.drawn.contains(&pane) => Err("this feed can only be watched".into()),
                     Some(pane) => self.native.feed_input(&pane, events),
                     None => Err("the pane is not being fed".into()),
                 };
@@ -71,7 +95,9 @@ impl Client {
 
     fn forget_feed(&mut self, pane: &str) {
         if self.pane_feeds.live.remove(pane).is_some() {
-            self.native.feed_end(pane);
+            if !self.pane_feeds.drawn.remove(pane) {
+                self.native.feed_end(pane);
+            }
             self.log(format!("pane {pane}: feed ended"));
         }
     }
@@ -105,49 +131,73 @@ impl Client {
         }
     }
 
+    pub(crate) fn has_feed_starts(&self) -> bool {
+        !self.pane_feeds.starts.is_empty()
+    }
+
     /// Start the feeds wheeld asked for.
-    pub(crate) fn run_pane_feeds(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn run_pane_feeds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for (id, pane) in std::mem::take(&mut self.pane_feeds.starts) {
-            if let Err(message) = self.begin_feed(&pane) {
-                self.send(&ClientMsg::FeedEnded { id, message });
-                continue;
-            }
+            let drawn = match self.begin_feed(&pane) {
+                Ok(drawn) => drawn,
+                Err(message) => {
+                    self.send(&ClientMsg::FeedEnded { id, message });
+                    continue;
+                }
+            };
             self.log(format!("pane {pane}: feed started"));
             self.pane_feeds.live.insert(pane.clone(), id);
-            self.send_pictures(id, pane, cx);
+            if drawn {
+                self.pane_feeds.drawn.insert(pane.clone());
+            }
+            self.send_pictures(id, pane, window, cx);
         }
     }
 
-    fn begin_feed(&mut self, pane: &str) -> Result<(), String> {
+    /// Whether the feed of `pane` is cut from the window's drawing.
+    fn begin_feed(&mut self, pane: &str) -> Result<bool, String> {
         if self.parked {
             return Err("not shown".into());
         }
-        self.open_waiting_view(pane);
-        match self.opened.get(pane).map(String::as_str) {
-            Some("browser" | "web") => self.native.feed_begin(pane),
-            Some(kind) => Err(format!("only browser and web panes can be fed, and this is a {kind} pane")),
-            None => Err("not shown".into()),
+        if pane == APP {
+            return Ok(true);
         }
+        self.open_waiting_view(pane);
+        if matches!(self.opened.get(pane).map(String::as_str), Some("browser" | "web")) {
+            return self.native.feed_begin(pane).map(|()| false);
+        }
+        if !self.scene().0.iter().any(|p| p.leaf.id == pane) {
+            return Err("not shown".into());
+        }
+        Ok(true)
     }
 
-    fn send_pictures(&mut self, id: u64, pane: String, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+    fn send_pictures(&mut self, id: u64, pane: String, window: &mut Window, cx: &mut Context<Self>) {
+        let drawn = self.pane_feeds.drawn.contains(&pane);
+        cx.spawn_in(window, async move |this, cx| {
             let mut last = None;
             loop {
                 let started = Instant::now();
-                let (send, receive) = futures::channel::oneshot::channel();
-                let asked = this.update(cx, |this, _| {
-                    let live = this.pane_feeds.live.get(&pane) == Some(&id);
-                    if live {
-                        this.native.feed_frame(&pane, Box::new(move |frame| { let _ = send.send(frame); }));
-                    }
-                    live
-                });
-                if !asked.unwrap_or(false) {
+                if !this.update(cx, |this, _| this.pane_feeds.live.get(&pane) == Some(&id)).unwrap_or(false) {
                     return;
                 }
-                let frame = match receive.await.unwrap_or_else(|_| Err("the page returned no picture".into())) {
-                    Ok(frame) => frame,
+                let frame = if drawn {
+                    let Some(frame) = drawn_frame(&this, &pane, cx).await else { return };
+                    frame
+                } else {
+                    let (send, receive) = futures::channel::oneshot::channel();
+                    if this.update(cx, |this, _| this.native.feed_frame(&pane, Box::new(move |frame| { let _ = send.send(frame); }))).is_err() {
+                        return;
+                    }
+                    receive.await.unwrap_or_else(|_| Err("the page returned no picture".into())).map(Some)
+                };
+                let frame = match frame {
+                    Ok(Some(frame)) => frame,
+                    // Off screen: the pictures wait until it is shown again.
+                    Ok(None) => {
+                        cx.background_executor().timer(INTERVAL).await;
+                        continue;
+                    }
                     Err(why) => {
                         let _ = this.update(cx, |this, _| this.end_own_feed(id, &pane, &why));
                         return;
@@ -178,6 +228,91 @@ impl Client {
             }
         })
         .detach();
+    }
+}
+
+/// A picture of a pane, or of the whole window, cut from a drawing of the window made now, with
+/// the native views GPUI's frame leaves empty drawn in. None when the client is gone; Ok(None)
+/// while the pane is not on screen. The pointer is labelled while the window is active and the
+/// pointer is inside the picture; no keys or buttons are.
+async fn drawn_frame(this: &WeakEntity<Client>, target: &str, cx: &mut AsyncWindowContext) -> Option<Result<Option<FeedFrame>, String>> {
+    let shown = this.update(cx, |this, _| {
+        let panes: Vec<String> = this.scene().0.into_iter().map(|p| p.leaf.id).filter(|id| target == APP || id == target).collect();
+        (target == APP || !panes.is_empty()).then_some(panes)
+    }).ok()?;
+    let Some(panes) = shown else { return Some(Ok(None)) };
+    let started = Instant::now();
+    cx.update(|window, cx| wheel_views::terminal::draw_whole(window, cx)).ok()?;
+    let cut = this.update_in(cx, |this, window, _| {
+        let rect = if target == APP {
+            let size = window.viewport_size();
+            [0., 0., f32::from(size.width), f32::from(size.height)]
+        } else {
+            let rect = this.scene().0.into_iter().find(|p| p.leaf.id == target).map(|p| p.rect).ok_or("the pane is not shown")?;
+            [rect.x, rect.y, rect.w, rect.h]
+        };
+        let (frame, scale) = this.cut_rect(rect, window)?;
+        let mouse = window.mouse_position();
+        let (x, y) = (f32::from(mouse.x) - rect[0], f32::from(mouse.y) - rect[1]);
+        let inside = window.is_window_active() && x >= 0. && y >= 0. && x < rect[2] && y < rect[3];
+        Ok::<_, String>((frame, rect.map(f64::from), scale, inside.then(|| ((x * scale) as _, (y * scale) as _))))
+    }).ok()?;
+    let cost = started.elapsed();
+    let (mut frame, at, scale, pointer) = match cut {
+        Ok(cut) => cut,
+        Err(why) => return Some(Err(why)),
+    };
+    for pane in panes {
+        let (send, receive) = futures::channel::oneshot::channel();
+        let page = this.update(cx, |this, _| {
+            this.native.embed_pictures(&pane, Box::new(move |pictures| { let _ = send.send(pictures); }));
+            // A single fed pane holds no page of its own: those are fed from the page itself.
+            let placed = this.native_on_screen(&pane).then(|| this.placed.get(&pane)).flatten().map(|(rect, _, holes, _)| (*rect, holes.clone()));
+            placed.map(|(rect, holes)| (rect, holes, this.render_native_owned(&pane, false)))
+        }).ok()?;
+        let pictures = receive.await.unwrap_or_default();
+        let page = match page {
+            Some((rect, holes, png)) => png.await.ok().and_then(Result::ok).map(|png| (rect, holes, png)),
+            None => None,
+        };
+        if pictures.is_empty() && page.is_none() {
+            continue;
+        }
+        // Off the main thread: each picture is decoded or converted and resized here.
+        frame = cx.background_executor().spawn(async move {
+            if let Some((rect, holes, png)) = page
+                && let Ok(shot) = image::load_from_memory(&png)
+            {
+                draw_page(&mut frame, &shot.to_rgba8(), rect, &holes, at, f64::from(scale));
+            }
+            draw_embeds(frame, at, scale, pictures)
+        }).await;
+    }
+    let (width, height) = (frame.width(), frame.height());
+    let mut bgra = frame.into_raw();
+    bgra.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    Some(Ok(Some(FeedFrame { bgra, width: width as _, height: height as _, pointer, buttons: vec![], keys: vec![], cost })))
+}
+
+/// `shot`, a page's own picture, over `frame` (the window at `at`, `scale` pixels a point) where
+/// the page lies (`rect`), except in the `holes` the window draws over it. All in window points.
+fn draw_page(frame: &mut image::RgbaImage, shot: &image::RgbaImage, rect: [f64; 4], holes: &[[f64; 4]], at: [f64; 4], scale: f64) {
+    let (w, h) = ((rect[2] * scale).round() as u32, (rect[3] * scale).round() as u32);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let shot = image::imageops::resize(shot, w, h, image::imageops::FilterType::Triangle);
+    let (left, top) = (((rect[0] - at[0]) * scale).round() as i64, ((rect[1] - at[1]) * scale).round() as i64);
+    for (x, y, pixel) in shot.enumerate_pixels() {
+        let (fx, fy) = (left + i64::from(x), top + i64::from(y));
+        if fx < 0 || fy < 0 || fx >= i64::from(frame.width()) || fy >= i64::from(frame.height()) {
+            continue;
+        }
+        let (px, py) = (at[0] + (fx as f64 + 0.5) / scale, at[1] + (fy as f64 + 0.5) / scale);
+        if holes.iter().any(|hole| px >= hole[0] && py >= hole[1] && px < hole[0] + hole[2] && py < hole[1] + hole[3]) {
+            continue;
+        }
+        frame.put_pixel(fx as u32, fy as u32, *pixel);
     }
 }
 
@@ -223,6 +358,15 @@ mod tests {
         assert!(jpeg.starts_with(&[0xff, 0xd8]));
         assert!(picture(frame(&["a", "&"]), 8, Some(hash)).unwrap().is_none());
         assert!(picture(frame(&[]), 9, Some(hash)).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_page_is_drawn_where_it_lies_and_not_over_what_covers_it() {
+        let mut frame = image::RgbaImage::from_pixel(4, 2, image::Rgba([0, 0, 0, 255]));
+        let shot = image::RgbaImage::from_pixel(2, 2, image::Rgba([9, 9, 9, 255]));
+        draw_page(&mut frame, &shot, [11., 20., 2., 2.], &[[12., 20., 1., 1.]], [10., 20., 4., 2.], 1.);
+        let lit: Vec<(u32, u32)> = frame.enumerate_pixels().filter(|(_, _, p)| p.0[0] == 9).map(|(x, y, _)| (x, y)).collect();
+        assert_eq!(lit, [(1, 0), (1, 1), (2, 1)]);
     }
 
     #[test]

@@ -212,7 +212,7 @@ impl Client {
         Ok(self.cut_rect([rect.x, rect.y, rect.w, rect.h], window)?.0)
     }
     /// `rect` (window points) of the window's last frame, in the frame's own pixels, and how many of them a point is.
-    fn cut_rect(&self, rect: [f32; 4], window: &Window) -> Result<(image::RgbaImage, f32), String> {
+    pub(super) fn cut_rect(&self, rect: [f32; 4], window: &Window) -> Result<(image::RgbaImage, f32), String> {
         let frame = window.render_to_image().map_err(|e| format!("the window could not be drawn ({e})"))?;
         let scale = frame.width() as f32 / f32::from(window.viewport_size().width).max(1.);
         let (x, y) = ((rect[0] * scale).round().max(0.) as u32, (rect[1] * scale).round().max(0.) as u32);
@@ -445,7 +445,7 @@ fn encode(image: image::RgbaImage) -> Result<Vec<u8>, String> {
 
 /// `page`, a cut of the window at `at` (window points, `scale` pixels a point), with each embed's
 /// picture drawn over the parts of its slot not cut out: GPUI's frame has only empty slots there.
-fn draw_embeds(mut page: image::RgbaImage, at: [f64; 4], scale: f32, pictures: Vec<EmbedPicture>) -> image::RgbaImage {
+pub(super) fn draw_embeds(mut page: image::RgbaImage, at: [f64; 4], scale: f32, pictures: Vec<EmbedPicture>) -> image::RgbaImage {
     let s = f64::from(scale);
     for picture in pictures {
         let Some(pixels) = (picture.source)() else { continue };

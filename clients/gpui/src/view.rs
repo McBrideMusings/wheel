@@ -3893,6 +3893,9 @@ stages.mark("chrome");
         if let Some(pill) = self.voice_float(w, h, cx) {
             root = root.child(pill);
         }
+        if let Some(stop) = self.window_feed_stop(w, h, cx) {
+            root = root.child(stop);
+        }
         root = root.child(self.toast_stack(w, h, window, cx));
         if let Some(card) = link_card {
             root = root.child(card);
