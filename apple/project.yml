@@ -111,6 +111,7 @@ targets:
         DEVELOPMENT_TEAM: ${IOS_DEVELOPMENT_TEAM}
     scheme:
       testTargets:
+        - WheelPhoneTests
         - WheelPhoneUITests
   # A session's Live Activity on the Lock Screen and in the Dynamic Island (wheel-zpa4.2.9); wheeld
   # starts, updates and ends it by push, and its Deny and Allow perform in the app.
@@ -136,6 +137,25 @@ targets:
         IPHONEOS_DEPLOYMENT_TARGET: "26.0"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ${IOS_DEVELOPMENT_TEAM}
+  # Checks that need a real view tree on iOS but no wheeld, run inside the app.
+  WheelPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - iOS/Tests
+    dependencies:
+      - target: WheelPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.piercemakes.wheel.phone.tests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ${IOS_DEVELOPMENT_TEAM}
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Wheel.app/Wheel"
+        BUNDLE_LOADER: "$(TEST_HOST)"
   # Drives the phone with real taps where a launch variable cannot reach: home, the pages and their
   # sheets. Each `.claude/skills/project-verify/tools/ios-*.sh` (`ios-home.sh` first) runs it against
   # its own wheeld, passing the pairing code and a shots folder as TEST_RUNNER_ variables.
