@@ -707,7 +707,7 @@ fn supervise(first: Endpoint, reread: fn(&Endpoint, bool) -> Result<Endpoint>, o
     let mut refused: Option<String> = None;
     loop {
         // A remote whose attempt never came up tries its next address on the next round.
-        let mut advance = false;
+        let advance;
         hub.tries = failures;
         let spent = refused.as_deref() == Some(endpoint.token.as_str());
         match if paused || spent { None } else { Some(session(&endpoint, outgoing, woken, &mut hub)) } {

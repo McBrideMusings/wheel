@@ -37,8 +37,8 @@ if [ -n "${SHOTS:-}" ]; then
   mkdir -p "$SHOTS"
   app_post "/settings?action=open" >/dev/null
   app_post "/settings?action=tab&tab=connections" >/dev/null
-  sleep 1
-  app_post "/window/snapshot?which=settings&path=$SHOTS/settings-pair-again.png" >/dev/null
+  # The first draw after opening makes the Settings window; the next pictures it.
+  for _ in 1 2; do sleep 1; app_post "/window/snapshot?of=settings&path=$SHOTS/settings-pair-again.png" >/dev/null; done
   app_post "/settings?action=close" >/dev/null
   app_post "/window/snapshot?path=$SHOTS/window-pair-again.png" >/dev/null
 fi
