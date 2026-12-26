@@ -104,6 +104,36 @@ pub(crate) enum Listener {
     Tailnet(u64),
 }
 
+/// How long a connection from another machine may take to send one whole request head, the wait
+/// between two requests included. A socket a route upgraded and a response still streaming are
+/// past their head, so neither is cut.
+pub(crate) const HEAD_WAIT: Duration = Duration::from_secs(10);
+
+/// Serve `app` on `listener` as `axum::serve` does, closing a connection that has not sent a whole
+/// request head within [`HEAD_WAIT`], so one that says nothing does not keep its place among the
+/// connections the listener allows. `peer` makes what the routes read as the connection's
+/// `ConnectInfo`.
+pub(crate) async fn serve_heads_in_time<L, C>(mut listener: L, app: Router, peer: impl Fn(L::Addr) -> C)
+where
+    L: axum::serve::Listener,
+    C: Clone + Send + Sync + 'static,
+{
+    loop {
+        let (io, addr) = listener.accept().await;
+        let routes = app.clone().layer(axum::Extension(axum::extract::ConnectInfo(peer(addr))));
+        tokio::spawn(async move {
+            // hyper's own HTTP/1 server: hyper-util's protocol detection waits for a connection's
+            // first bytes with no limit, before any head timer runs.
+            let mut http = hyper::server::conn::http1::Builder::new();
+            http.timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(HEAD_WAIT);
+            let service = hyper_util::service::TowerToHyperService::new(routes);
+            if let Err(e) = http.serve_connection(hyper_util::rt::TokioIo::new(io), service).with_upgrades().await {
+                tracing::debug!(error = %e, "a connection ended with an error");
+            }
+        });
+    }
+}
+
 /// The listener a request came in on, which every listener's router sets.
 pub(crate) fn listener_of(parts: &axum::http::request::Parts) -> Result<Listener, StatusCode> {
     parts.extensions.get::<Listener>().copied().ok_or(StatusCode::INTERNAL_SERVER_ERROR)

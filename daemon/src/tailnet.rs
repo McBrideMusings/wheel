@@ -416,12 +416,6 @@ impl axum::serve::Listener for TailnetListener {
     }
 }
 
-impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, TailnetListener>> for Peer {
-    fn connect_info(stream: axum::serve::IncomingStream<'_, TailnetListener>) -> Self {
-        stream.remote_addr().clone()
-    }
-}
-
 /// Answer 403 to a caller that was not let in, and give the routes the address and caller of one
 /// that was.
 async fn gate(
@@ -529,11 +523,7 @@ async fn serve(state: Arc<AppState>, node: &Node, api: LocalApi, domain: String,
     let (ready, incoming) = mpsc::channel(16);
     let app = crate::server::app(state.clone(), crate::server::Listener::Tailnet(0))
         .layer(axum::middleware::from_fn(gate));
-    let routes = tokio::spawn(async move {
-        if let Err(e) = axum::serve(TailnetListener { ready: incoming }, app.into_make_service_with_connect_info::<Peer>()).await {
-            tracing::error!(error = %e, "the tailnet listener stopped");
-        }
-    });
+    let routes = tokio::spawn(crate::server::serve_heads_in_time(TailnetListener { ready: incoming }, app, |peer| peer));
     let door = Door { state: state.clone(), api, certificate: certificate.clone(), ready, cut: stop.clone() };
     let ending = stop.clone();
     tokio::spawn(async move {

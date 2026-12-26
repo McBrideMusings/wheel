@@ -370,12 +370,6 @@ impl axum::serve::Listener for TlsListener {
 #[derive(Clone, Copy)]
 struct Peer(SocketAddr);
 
-impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, TlsListener>> for Peer {
-    fn connect_info(stream: axum::serve::IncomingStream<'_, TlsListener>) -> Self {
-        Peer(*stream.remote_addr())
-    }
-}
-
 async fn as_socket_addr(
     axum::extract::ConnectInfo(Peer(peer)): axum::extract::ConnectInfo<Peer>,
     mut request: axum::extract::Request,
@@ -479,12 +473,7 @@ pub async fn start(state: &Arc<AppState>, listen: &str, dir: &Path) -> anyhow::R
             throttle,
         ));
     let tls = TlsListener::new(listener, acceptor)?;
-    tokio::spawn(async move {
-        let served = axum::serve(tls, app.into_make_service_with_connect_info::<Peer>()).await;
-        if let Err(e) = served {
-            tracing::error!(error = %e, "the remote listener stopped");
-        }
-    });
+    tokio::spawn(crate::server::serve_heads_in_time(tls, app, Peer));
     Ok(bound)
 }
 
