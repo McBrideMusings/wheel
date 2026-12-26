@@ -205,10 +205,24 @@ final class ServerList {
         leaveHome("space \(space) on \(model.serverName)")
     }
 
+    /// What home runs once a space or session it asked `model` for is on screen: leave for it, unless
+    /// the person has since switched servers, or left home and come back.
+    func opening(_ what: String, of model: PhoneModel) -> () -> Void {
+        let visit = homeVisit
+        return { [weak self, weak model] in
+            guard let self, let model, shown === model, homeVisit == visit else { return }
+            leaveHome("\(what) on \(model.serverName)")
+        }
+    }
+
+    /// How many times the person has come back home.
+    @ObservationIgnored private var homeVisit = 0
+
     /// Back to home from a space's pages.
     func goHome() {
         guard !home else { return }
         home = true
+        homeVisit += 1
         Log.info("home: shown")
     }
 

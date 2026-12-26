@@ -22,7 +22,7 @@ final class ChatR3UITests: XCTestCase {
 
         // The header: a 44pt round back button, the left-aligned tile and name, and the pill with the panes stack and •••.
         let back = app.buttons["page back"], header = app.pageTitle
-        let ring = app.buttons["context ring"], stack = app.buttons["panes button"], more = app.buttons["Space menu"]
+        let ring = app.buttons["context ring"], stack = app.buttons["panes button"], more = app.paneMenu
         XCTAssertTrue(header.waitForExistence(timeout: 20), "the chat has its header")
         XCTAssertTrue(back.exists && stack.exists && more.exists, "back, the panes stack and ••• are in the header")
         XCTAssertEqual(back.frame.width, 44, accuracy: 0.5, "the back button is 44 wide")
@@ -42,20 +42,23 @@ final class ChatR3UITests: XCTestCase {
         XCTAssertTrue(voice.waitForExistence(timeout: 10), "an empty, idle composer's action button is Voice")
         XCTAssertFalse(send.exists || stop.exists, "no Send or Stop while idle and empty")
         let plus = app.buttons["Attach"], model = app.buttons["model menu"], mic = app.buttons["dictate"]
-        XCTAssertTrue(plus.exists && model.exists && ring.exists && mic.exists, "row 2 holds +, the model pill, the ring and the mic")
+        // Nobody is writing: one row, +, the placeholder, the mic and the action button.
+        XCTAssertTrue(plus.exists && mic.exists, "the closed composer holds + and the mic")
+        XCTAssertFalse(model.exists || ring.exists, "the closed composer has no model pill or ring")
+        XCTAssertLessThan(abs(plus.frame.midY - field.frame.midY), 4, "+ shares the field's line")
+        XCTAssertLessThan(abs(mic.frame.midY - field.frame.midY), 4, "the mic shares the field's line")
         XCTAssertFalse(app.buttons["hide keyboard"].exists, "row 2 has no hide-keyboard button")
         shot("idle-empty")
-        // The name is the pane's menu and ⋯ the space's.
-        header.tap()
-        XCTAssertTrue(app.buttons["Voice mode"].waitForExistence(timeout: 5), "the pane's menu leads with the chat's items")
-        XCTAssertTrue(app.buttons["Pane info"].exists, "and holds the pane's")
-        XCTAssertFalse(app.buttons["Split Right"].exists, "New Pane under the space menu makes panes")
-        shot("pane-menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
+        // The name is plain text; ⋯ holds the pane's actions and the space's.
+        XCTAssertFalse(app.buttons["page title"].exists, "the name is no button")
         more.tap()
         XCTAssertTrue(app.buttons["Rename Space"].waitForExistence(timeout: 5), "⋯ holds the space's actions")
-        XCTAssertFalse(app.buttons["Pane info"].exists, "and none of the pane's")
-        shot("space-menu")
+        XCTAssertTrue(app.buttons["Pane info"].exists, "and the pane's")
+        // The composer's own voice button behind the menu is labelled "Voice mode" too, so only a tappable one counts.
+        for title in ["Voice mode", "Pin", "Settings"] {
+            XCTAssertFalse(app.buttons.matching(identifier: title).allElementsBoundByIndex.contains { $0.isHittable }, "the menu has no \(title)")
+        }
+        shot("pane-menu")
         app.buttons["Rename Space"].tap()
         let rename = app.alerts["Rename space"]
         let asked = rename.waitForExistence(timeout: 5)
@@ -63,12 +66,17 @@ final class ChatR3UITests: XCTestCase {
         XCTAssertTrue(asked, "Rename Space asks for the name")
         rename.buttons["Cancel"].tap()
         XCTAssertTrue(waitGone(rename), "Cancel closes the question")
+        // A tap in the field opens the composer: the model pill and the ring join, under the field.
+        field.tap()
+        XCTAssertTrue(model.waitForExistence(timeout: 5) && ring.exists, "the open composer holds the model pill and the ring")
         // An element's frame is its hit area, which reaches past the 40pt circle it draws, so the order is by centres.
         XCTAssertLessThan(plus.frame.midX, model.frame.midX, "+ then the model pill")
         XCTAssertLessThan(model.frame.midX, ring.frame.midX, "the model pill then the ring")
         XCTAssertLessThan(ring.frame.midX, mic.frame.midX, "the ring then the mic")
         XCTAssertGreaterThanOrEqual(voice.frame.midX - mic.frame.midX, 40, "the mic then the action button, a circle apart")
         XCTAssertGreaterThan(model.frame.minY, field.frame.maxY - 1, "row 2 sits under the field")
+        XCTAssertGreaterThanOrEqual(app.keyboards.firstMatch.frame.minY - voice.frame.maxY, 16, "the box's 8 pt inset, then a gap over the keyboard")
+        shot("composer-open")
         let actionSlot = voice.frame
         // The model pill opens the agent's settings sheet (R12 restyles it).
         model.tap()
@@ -134,7 +142,9 @@ final class ChatR3UITests: XCTestCase {
         XCTAssertTrue(tool.waitForExistence(timeout: 10), "the turn's calls are one tool row")
         XCTAssertGreaterThanOrEqual(tool.frame.height, 36, "a tool row is 36 tall")
 
-        // The ring opens the usage card, and the title pill the panes list.
+        // The ring opens the usage card, and the panes stack the panes list.
+        field.tap()
+        XCTAssertTrue(ring.waitForExistence(timeout: 5), "the open composer shows the ring")
         ring.tap()
         XCTAssertTrue(app.descendants(matching: .any)["agent-card"].waitForExistence(timeout: 5), "the ring opens the usage card")
         shot("usage")

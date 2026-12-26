@@ -15,8 +15,6 @@ struct SpaceCarousel: View {
     @State private var panesOpen = false
     /// The plugin view drawn over the whole window (ADR-0064), by address; none shows the space.
     @State private var viewShown: String?
-    /// The session overview, over the pages.
-    @State private var overviewOpen = false
     /// The gear's Settings while it is open, a new sheet each time, so its opening page is its own.
     @State private var settingsShown: SettingsOpening?
     /// The on-screen keyboard is up over a text field.
@@ -32,82 +30,42 @@ struct SpaceCarousel: View {
             let landscape = geo.size.width > geo.size.height
             let pages = self.pages
             let panes = pages.panes
-            let spacesMode = showsPages
             // While a browser page is on screen the pages run from the screen's top to its foot; any other page is laid
-            // out inside the safe area. A pinned pane's sheet ends the pages above it instead.
+            // out inside the safe area.
             let browser = shownBrowser(pages: pages)
-            let bleed = browser != nil && model.activeSpace.flatMap { model.sheet(in: $0.id) } == nil
+            let bleed = browser != nil
             let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top)
             // A plugin page runs under the home indicator, so a bar its script pins to the foot (`safeAreaInset`) can fill that
-            // strip; a pinned pane's sheet ends the pages above it, and with one showing the pages stop short of the indicator.
-            let pluginFoot = !bleed && model.activeSpace.flatMap { model.sheet(in: $0.id) } == nil && panes.contains { model.pluginPanes[$0.id] != nil }
+            // strip.
+            let pluginFoot = !bleed && panes.contains { model.pluginPanes[$0.id] != nil }
             let pagesBleed: Edge.Set = bleed ? .vertical : pluginFoot ? .bottom : []
             VStack(spacing: 0) {
-                // The sheet lies over the pages, so moving it moves none. Its header never leaves the screen, so while a
-                // pane is pinned the pages end above it and it covers no control.
-                ZStack(alignment: .bottom) {
-                    VStack(spacing: 0) {
-                        if panesOpen {
-                            PageHeader(title: "Panes", subtitle: model.activeSpace?.name ?? "", kind: nil, back: {
-                                Log.info("panes list: back")
-                                panesOpen = false
-                            }) {
-                                newPaneMenu
+                VStack(spacing: 0) {
+                    if panes.isEmpty && pages.tray.isEmpty {
+                        PageHeader(title: model.activeSpace?.name ?? "No space", subtitle: model.serverName, back: goHome)
+                        ContentUnavailableView(connectionText, systemImage: "rectangle.on.rectangle")
+                            .accessibilityIdentifier("no panes")
+                            .frame(maxHeight: .infinity)
+                    } else {
+                        TabView(selection: $page) {
+                            ForEach(panes, id: \.id) { pane in
+                                paneView(pane, frame)
+                                    // Each page of the pager keeps its own safe area, so each gives it up.
+                                    .ignoresSafeArea(.container, edges: bleed ? .vertical : model.pluginPanes[pane.id] != nil && pluginFoot ? .bottom : [])
+                                    .tag(Optional(pane.id))
                             }
-                            ViewStrip(views: spaceViews, shown: nil) { viewShown = $0.address }
-                            PanesList(model: model, panes: panes, shown: shownPane(pages: pages)) { id in
-                                Log.info("panes list: open \(id)")
-                                panesOpen = false
-                                if let space = model.activeSpace { model.focus(space: space.id, pane: id) }
-                            } done: {
-                                panesOpen = false
+                            if !pages.tray.isEmpty {
+                                BackgroundedPage(model: model, tray: pages.tray, open: $openTray, keptTop: frame.keptTop, back: goHome) { paneView($0, frame) }
+                                    .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
+                                    .tag(Optional(Pages.trayID))
                             }
-                        } else if panes.isEmpty && pages.tray.isEmpty {
-                            PageHeader(title: model.activeSpace?.name ?? "No space", subtitle: model.serverName, back: goHome)
-                            ContentUnavailableView(pinnedIDs.isEmpty ? connectionText : "Every pane is pinned", systemImage: "rectangle.on.rectangle")
-                                .accessibilityIdentifier("no panes")
-                                .frame(maxHeight: .infinity)
-                        } else {
-                            TabView(selection: $page) {
-                                ForEach(panes, id: \.id) { pane in
-                                    paneView(pane, frame)
-                                        // Each page of the pager keeps its own safe area, so each gives it up.
-                                        .ignoresSafeArea(.container, edges: bleed ? .vertical : model.pluginPanes[pane.id] != nil && pluginFoot ? .bottom : [])
-                                        .tag(Optional(pane.id))
-                                }
-                                if !pages.tray.isEmpty {
-                                    BackgroundedPage(model: model, tray: pages.tray, open: $openTray, back: goHome) { paneView($0, frame) }
-                                        // The backgrounded panes' list is a page like any other; a pane open in it frames itself.
-                                        .padding(.top, openTray == nil ? frame.keptTop : 0)
-                                        .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
-                                        .tag(Optional(Pages.trayID))
-                                }
-                            }
-                            .tabViewStyle(.page(indexDisplayMode: .never))
-                            .ignoresSafeArea(.container, edges: pagesBleed)
-                            .background { pagesProbe(pages: pages) }
                         }
-                    }
-                    // Voice mode shrunk floats over whichever pane is showing.
-                    .overlay(alignment: .top) {
-                        if model.voice.stage != .off, model.voice.layout == .pill { VoicePill(model: model).padding(.top, 6 + frame.keptTop) }
-                    }
-                    // Over the pages, so it pushes nothing when it comes or goes.
-                    .overlay(alignment: .top) {
-                        if case .unreachable = model.connection, !panes.isEmpty || !pages.tray.isEmpty {
-                            // Below the page's header: it stays as long as the server is gone, and back and the title stay in reach.
-                            UnreachableNotice(server: model.serverName).padding(.horizontal, 12)
-                                .padding(.top, Racks.Chat.headerControl + 2 * Racks.Space.gap + 6 + frame.keptTop)
-                        } else if model.showsServerBehind {
-                            ServerBehindNotice(model: model).padding(.horizontal, 12).padding(.top, 6 + frame.keptTop)
-                        }
-                    }
-                    .padding(.bottom, !panesOpen && spacesMode && model.activeSpace.flatMap { model.sheet(in: $0.id) } != nil ? PinSheetView<EmptyView>.headerHeight : 0)
-                    if !panesOpen, spacesMode, let space = model.activeSpace, let sheet = model.sheet(in: space.id),
-                       let pane = space.allPanes.first(where: { $0.id == sheet.pane }) {
-                        PinSheetView(model: model, space: space, sheet: sheet, pane: pane) { kindView($0, page: false) }
+                        .tabViewStyle(.page(indexDisplayMode: .never))
+                        .ignoresSafeArea(.container, edges: pagesBleed)
+                        .background { pagesProbe(pages: pages) }
                     }
                 }
+                .modifier(notices(keptTop: frame.keptTop, hasPanes: !panes.isEmpty || !pages.tray.isEmpty))
             }
             .ignoresSafeArea(.container, edges: pagesBleed)
             // Over the pager, not in it: the pager blurs what lies under the status bar.
@@ -116,29 +74,38 @@ struct SpaceCarousel: View {
                     WatchedFrame(foot: bleed ? geo.safeAreaInsets.bottom : 0) { model.endFeed(browser.pane, why: "stopped on the iPhone") }
                 }
             }
-            .overlay {
+            .allowsHitTesting(!panesOpen)
+            .accessibilityHidden(panesOpen)
+            .onChange(of: trayIDs) { _, ids in trayChanged(ids) }
+            .onChange(of: shownPageName(pages: pages), initial: true) { _, name in Log.info("page name: \(name ?? "none")") }
+            .onChange(of: panesOpen) { _, open in Log.info("panes list \(open ? "open" : "closed"): \(panes.count) panes") }
+            .modifier(KeyboardWatch(up: $keyboardUp))
+            .onChange(of: panesOpen ? nil : shownPane(pages: pages), initial: true) { _, shown in
+                // After this update's other changes, the page change's closing of the keyboard among them.
+                Task { @MainActor in keysPane = shown }
+            }
+        }
+        .overlay {
+            ZStack {
+                if panesOpen {
+                    panesList
+                        .modifier(notices(keptTop: 0, hasPanes: !pages.panes.isEmpty || !pages.tray.isEmpty))
+                        .background(Racks.Tone.bgPane.color.ignoresSafeArea())
+                        .pageTransition(.trailing)
+                }
+            }
+            .animation(PageMotion.arrive, value: panesOpen)
+        }
+        .overlay {
+            ZStack {
                 if let view = spaceViews.first(where: { $0.address == viewShown }), let space = model.activeSpace {
                     ViewWindow(model: model, space: space.id, views: spaceViews, shown: view,
                                open: { viewShown = $0.address }, close: { viewShown = nil })
                         .background(Racks.Tone.bgPane.color.ignoresSafeArea())
+                        .pageTransition(.bottom)
                 }
             }
-            .overlay {
-                if overviewOpen {
-                    SessionOverview(model: model, servers: servers, openSettings: { settingsShown = SettingsOpening(route: nil) }) {
-                        overviewOpen = false
-                    }
-                }
-            }
-            .onChange(of: trayIDs) { _, ids in trayChanged(ids) }
-            .onChange(of: pinnedIDs) { old, new in pinsChanged(from: old, to: new) }
-            .onChange(of: shownPageName(pages: pages), initial: true) { _, name in Log.info("page name: \(name ?? "none")") }
-            .onChange(of: panesOpen) { _, open in Log.info("panes list \(open ? "open" : "closed"): \(panes.count) panes") }
-            .modifier(KeyboardWatch(up: $keyboardUp))
-            .onChange(of: panesOpen || overviewOpen ? nil : shownPane(pages: pages), initial: true) { _, shown in
-                // After this update's other changes, the page change's closing of the keyboard among them.
-                Task { @MainActor in keysPane = shown }
-            }
+            .animation(PageMotion.arrive, value: viewShown == nil)
         }
         .onChange(of: model.activeSpace?.id) { _, _ in panesOpen = false }
         .onChange(of: model.activeSpace?.focus, initial: true) { _, focus in follow(focus) }
@@ -175,14 +142,38 @@ struct SpaceCarousel: View {
         }
     }
 
+    /// The space's panes, then its agents, over the page.
+    private var panesList: some View {
+        let pages = self.pages
+        let panes = pages.panes
+        return VStack(spacing: 0) {
+            PageHeader(title: "Panes", subtitle: model.activeSpace?.name ?? "", kind: nil, back: {
+                Log.info("panes list: back")
+                panesOpen = false
+            }) {
+                newPaneMenu
+            }
+            ViewStrip(views: spaceViews, shown: nil) { viewShown = $0.address }
+            PanesList(model: model, panes: panes, shown: shownPane(pages: pages)) { id in
+                Log.info("panes list: open \(id)")
+                panesOpen = false
+                if let space = model.activeSpace { model.focus(space: space.id, pane: id) }
+            } done: {
+                panesOpen = false
+            }
+        }
+    }
+
+    /// The voice pill and the server's notices, over the top of what `keptTop` leaves.
+    private func notices(keptTop: CGFloat, hasPanes: Bool) -> SpaceNotices {
+        SpaceNotices(model: model, keptTop: keptTop, hasPanes: hasPanes)
+    }
+
     /// The daemon moved focus (the Mac, the CLI, or a tile in the agent sheet), or the phone changed
     /// space: the page follows. A backgrounded pane is on the last page, open in place.
     private func follow(_ focus: String?) {
         guard let focus else { return }
-        if pinnedIDs.contains(focus) {
-            // A pinned pane is the sheet's, never a page: the sheet shows it and the page stays.
-            model.showPinned(focus)
-        } else if model.activeSpace?.site(of: focus) == .backgrounded {
+        if model.activeSpace?.site(of: focus) == .backgrounded {
             if openTray != focus { openTray = focus }
             if page != Pages.trayID { page = Pages.trayID }
         } else if page != focus {
@@ -212,9 +203,7 @@ struct SpaceCarousel: View {
         if isBrowser(pane) {
             let source = model.mirror(pane.id)?.source ?? pane.id
             BrowserPage(model: model, pane: source, top: frame.bleed ? frame.top : 0, pageTyping: keyboardUp) {
-                pageHeader(pane, title: browserTitle(pane.id, source: source), button: { name in
-                    AnyView(BrowserName(model: model, pane: pane.id, kind: pane.kind, source: source, name: name))
-                })
+                pageHeader(pane, title: browserTitle(pane.id, source: source), browserSource: source)
             }
         } else if case .agent = pane.kind, model.mirror(pane.id) == nil {
             kindView(pane)
@@ -235,18 +224,21 @@ struct SpaceCarousel: View {
 
     /// The browser the page on screen draws, if it draws one.
     private func shownBrowser(pages: Pages) -> PhoneBrowser? {
-        guard !panesOpen, let id = shownPane(pages: pages),
+        guard let id = shownPane(pages: pages),
               let pane = (pages.panes + pages.tray).first(where: { $0.id == id }), isBrowser(pane) else { return nil }
         return model.browsers[model.mirror(id)?.source ?? id]
     }
 
-    /// The standard header of `pane`'s page. The name opens the pane's menu, or what `button` makes of it; the ⋯ is the space's menu.
-    private func pageHeader(_ pane: (id: String, kind: PaneKind), title: String, button: ((PageName) -> AnyView)? = nil) -> some View {
-        PageHeader(title: title, subtitle: model.pageSubtitle, kind: pane.kind, button: button ?? { name in
-            AnyView(PaneMenu(model: model, pane: pane.id, kind: pane.kind) { EmptyView() } label: { name })
-        }, back: back(from: pane.id), closes: true) {
+    /// The standard header of `pane`'s page: the name, then the panes stack and the pane's ⋯. A browser's ⋯ opens its
+    /// panel, over `browserSource`'s browser.
+    private func pageHeader(_ pane: (id: String, kind: PaneKind), title: String, browserSource: String? = nil) -> some View {
+        PageHeader(title: title, subtitle: model.pageSubtitle, kind: pane.kind, back: back(from: pane.id), closes: true) {
             StackPill(stack: stack(shown: pane)) {
-                SpaceMenu(model: model, openOverview: openOverview) { settingsShown = SettingsOpening(route: nil) }
+                if let browserSource {
+                    BrowserMenu(model: model, pane: pane.id, kind: pane.kind, source: browserSource)
+                } else {
+                    HeaderMenu(model: model, pane: pane.id, kind: pane.kind)
+                }
             }
         }
     }
@@ -256,11 +248,6 @@ struct SpaceCarousel: View {
         if let name = model.mirror(pane)?.title ?? model.activeSpace?.paneNames[pane] { return name }
         let site = model.browsers[source]?.site ?? ""
         return site.isEmpty ? "Browser" : site
-    }
-
-    private func openOverview() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        overviewOpen = true
     }
 
     /// The panes list's round +: a pane of the chosen kind beside the shown one.
@@ -295,11 +282,12 @@ struct SpaceCarousel: View {
 
     private func openPanes() {
         Log.info("page header: panes")
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         panesOpen = true
     }
 
-    /// The page a pane of this kind draws. In the pin sheet (`page` false) an agent leaves out the page's ⋯: the sheet's header holds the pinned pane's menu.
-    @ViewBuilder private func kindView(_ pane: (id: String, kind: PaneKind), page: Bool = true) -> some View {
+    /// The page a pane of this kind draws.
+    @ViewBuilder private func kindView(_ pane: (id: String, kind: PaneKind)) -> some View {
         if case let .terminal(term, _) = pane.kind, model.mirror(pane.id) != nil {
             // A mirror can sit in its source's space, beside the source's page, so it draws a surface of its own.
             TerminalEmbed(model: model, host: pane.id, term: term).id(term)
@@ -308,10 +296,10 @@ struct SpaceCarousel: View {
             TerminalPageSurface(model: model, term: term)
                 // The surface draws its own opaque background, so the tint goes over it.
                 .overlay(SwipeArea.tint.allowsHitTesting(false))
+                .overlay(alignment: .topTrailing) { ViewSwitchButton(model: model, pane: pane.id) }
         } else if case let .agent(agent, harness, _) = pane.kind, let chat = model.chats[agent] {
             AgentPane(model: model, pane: pane.id, agent: agent, harness: harness, chat: chat,
-                      back: back(from: pane.id), stack: page ? stack(shown: pane) : nil, settings: page ? { settingsShown = SettingsOpening(route: nil) } : nil,
-                      overview: page ? { openOverview() } : nil)
+                      back: back(from: pane.id), stack: stack(shown: pane))
                 .modifier(ChatPaneType())
                 // Behind the page, so what scrolls sideways on its own fill (a code block) stays untinted.
                 .background(SwipeArea.tint)
@@ -324,12 +312,7 @@ struct SpaceCarousel: View {
         } else if case .unknown("settings", _) = pane.kind {
             SettingsView(servers: servers, inPane: true)
         } else if case .empty = pane.kind {
-            PanePickerView(model: model, pane: pane.id, shown: page && keysPane == pane.id).id(pane.id)
-        } else if case .browser = pane.kind {
-            // Only the pin sheet draws a browser through here, and its header's globe button opens the browser's panel.
-            // A mirror draws its source's browser: wheeld knows only the source as a browser pane.
-            let source = model.mirror(pane.id)?.source ?? pane.id
-            BrowserPage(model: model, pane: source, top: 0, pageTyping: false) { EmptyView() }
+            PanePickerView(model: model, pane: pane.id, shown: keysPane == pane.id).id(pane.id)
         } else {
             PanePlaceholder(id: pane.id, kind: pane.kind)
         }
@@ -344,7 +327,7 @@ struct SpaceCarousel: View {
     }
 
     /// The shown space's pages.
-    private var pages: Pages { Pages(model.activeSpace, pinned: pinnedIDs) }
+    private var pages: Pages { Pages(model.activeSpace) }
 
     private var trayIDs: [String] { pages.tray.map(\.id) }
 
@@ -354,22 +337,6 @@ struct SpaceCarousel: View {
         guard let space = model.activeSpace, let shown = ids.contains(page ?? "") ? page : ids.first else { return nil }
         if shown == Pages.trayID { return openTray.map { model.pageName($0, in: space) } }
         return model.pageName(shown, in: space)
-    }
-
-    /// The shown space's pinned panes, drawn in the sheet and left out of the pages.
-    private var pinnedIDs: [String] { model.activeSpace.map { model.pins.pinned(in: $0.id) } ?? [] }
-
-    /// The page on screen was pinned: its neighbour takes its place, the next page else the one before, the backgrounded
-    /// panes' page included. With no page on screen (every pane was pinned), the first page there is now.
-    private func pinsChanged(from old: [String], to new: [String]) {
-        let now = Pages(model.activeSpace, pinned: new).pageIDs
-        guard page == nil || !now.contains(page ?? "") else { return }
-        let was = Pages(model.activeSpace, pinned: old).pageIDs
-        guard let page, let i = was.firstIndex(of: page) else {
-            self.page = now.first
-            return
-        }
-        self.page = (was[(i + 1)...] + was[..<i].reversed()).first(where: now.contains) ?? now.first
     }
 
     /// The pane open in place left the tray, or the tray emptied: back to the list, or to the grid.
@@ -425,13 +392,11 @@ struct SpaceCarousel: View {
     }
 
     /// Checks drive the app through launch environment: `WHEEL_START_PAGE=<n>` focuses the n-th
-    /// pane (1-based; `tray` for the last page, with `WHEEL_TRAY_OPEN=<pane>` opening that backgrounded pane in it) as a swipe would, `WHEEL_MENU=<item>,…` runs pane-menu items on the current page (`PaneMenu.drive`), `WHEEL_SETTINGS=1` opens the phone's Settings (`speech` on Speech and voice), `WHEEL_SET=<global|project>:<key>=<value>` writes a setting as a field's Return does (a blank value clears it), `WHEEL_NEW_SPACE=<1|search:<text>|browse:<path>[,<path>]|create:<path>>` opens the New Space sheet and drives it (`NewSpaceSheet.drive`) and `WHEEL_START_ORIENTATION=landscape` rotates (`WHEEL_START_SPACE` is home's); `WHEEL_TYPE`, `WHEEL_SEND` and `WHEEL_ANSWER` are below.
+    /// pane (1-based; `tray` for the last page, with `WHEEL_TRAY_OPEN=<pane>` opening that backgrounded pane in it) as a swipe would, `WHEEL_MENU=<item>,…` runs pane-menu items on the current page (`PaneMenuDrive.drive`), `WHEEL_SETTINGS=1` opens the phone's Settings (`speech` on Speech and voice), `WHEEL_SET=<global|project>:<key>=<value>` writes a setting as a field's Return does (a blank value clears it), `WHEEL_NEW_SPACE=<1|search:<text>|browse:<path>|create:<path>>` drives the folder sheet (`FolderSheet.drive`) and `WHEEL_START_ORIENTATION=landscape` rotates (`WHEEL_START_SPACE` is home's); `WHEEL_TYPE`, `WHEEL_SEND` and `WHEEL_ANSWER` are below.
     private func driveFromEnvironment() async {
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
         try? await Task.sleep(for: .seconds(2))
-        // `WHEEL_OVERVIEW=1` opens the session overview.
-        if env["WHEEL_OVERVIEW"] != nil { openOverview() }
         if env["WHEEL_START_ORIENTATION"] == "landscape",
            let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
             Log.info("rotate to landscape")
@@ -586,26 +551,17 @@ struct SpaceCarousel: View {
     }
 }
 
-/// A header's icon, name and second line; a capsule with a chevron when it is the pane's button.
+/// A header's icon, name and second line.
 struct PageName: View {
     let title: String
     let subtitle: String
     let kind: PaneKind?
-    let pressable: Bool
 
     var body: some View {
-        let row = HStack(spacing: Racks.Space.gapSmall) {
+        HStack(spacing: Racks.Space.gapSmall) {
             if let kind { PaneIcon(kind: kind) }
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 4) {
-                    Text(title).racksFont(.headerTitle)
-                    if pressable {
-                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-                            .foregroundStyle(Racks.Tone.textSecondary.color)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .foregroundStyle(Racks.Tone.textPrimary.color)
+                Text(title).racksFont(.headerTitle).foregroundStyle(Racks.Tone.textPrimary.color)
                 if !subtitle.isEmpty {
                     Text(subtitle).racksFont(.headerSubtitle).foregroundStyle(Racks.Tone.textSecondary.color)
                 }
@@ -615,19 +571,15 @@ struct PageName: View {
         }
         .padding(.horizontal, Racks.Space.gap)
         .frame(maxWidth: .infinity, minHeight: Racks.Chat.headerControl, alignment: .leading)
-        .contentShape(Capsule())
-        if pressable { row.racksControl(Capsule()) } else { row }
     }
 }
 
-/// The one header a page that is not an agent chat draws, laid out as the chat's (HANDOFF.md §4.2): a round back or close button,
-/// the pane's icon with its name over a second line, both left-aligned plain text, and the pill it is given.
+/// The one header a page draws (HANDOFF.md §4.2): a round back or close button, the pane's icon with its name over a second
+/// line, both left-aligned plain text, and the pill it is given.
 struct PageHeader<Menu: View>: View {
     let title: String
     let subtitle: String
     var kind: PaneKind?
-    /// Makes the name the button holding the pane's controls; nil on a page that shows no pane.
-    var button: ((PageName) -> AnyView)?
     let back: (() -> Void)?
     /// A pane's page draws the button as an ✕, a list's as a chevron.
     var closes = false
@@ -644,11 +596,9 @@ struct PageHeader<Menu: View>: View {
             .disabled(back == nil)
             .accessibilityLabel(closes ? "Close page" : "Back")
             .accessibilityIdentifier("page back")
-            Group {
-                let name = PageName(title: title, subtitle: subtitle, kind: kind, pressable: button != nil)
-                if let button { button(name) } else { name.accessibilityElement(children: .combine) }
-            }
-            .accessibilityIdentifier("page title")
+            PageName(title: title, subtitle: subtitle, kind: kind)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("page title")
             menu()
         }
         .padding(.horizontal, Racks.Chat.headerSide)
@@ -658,18 +608,9 @@ struct PageHeader<Menu: View>: View {
 
 }
 
-/// The round ⋯ the overview's header draws.
-struct PageMore: View {
-    var body: some View {
-        Image(systemName: "ellipsis").font(.system(size: Racks.Chat.moreIcon, weight: .semibold))
-            .frame(width: Racks.Chat.headerControl, height: Racks.Chat.headerControl)
-            .racksControl(Circle())
-    }
-}
-
 extension PageHeader where Menu == EmptyView {
     init(title: String, subtitle: String, back: @escaping () -> Void) {
-        self.init(title: title, subtitle: subtitle, kind: nil, button: nil, back: back) { EmptyView() }
+        self.init(title: title, subtitle: subtitle, kind: nil, back: back) { EmptyView() }
     }
 }
 
@@ -874,16 +815,13 @@ struct TerminalEmbed: View {
     let model: PhoneModel
     @StateObject private var terminal: PhoneTerminal
 
-    var keys = true
-
-    init(model: PhoneModel, host: String, term: String, keys: Bool = true) {
-        self.keys = keys
+    init(model: PhoneModel, host: String, term: String) {
         self.model = model
         _terminal = StateObject(wrappedValue: model.embedTerminal(host: host, term: term))
     }
 
     var body: some View {
-        TerminalPage(model: model, terminal: terminal, termState: terminal.view, keys: keys)
+        TerminalPage(model: model, terminal: terminal, termState: terminal.view)
             .onAppear { model.embedShown(terminal) }
             .onDisappear { model.embedHidden(terminal) }
     }
@@ -932,12 +870,10 @@ private struct Pages {
     let popped: [(id: String, kind: PaneKind)]
     let tray: [(id: String, kind: PaneKind)]
 
-    /// The pages of `space`, less the `pinned` panes the sheet draws.
-    init(_ space: SpaceInfo?, pinned: [String] = []) {
-        let leaving = Set(pinned)
-        grid = (space?.root.readingOrder ?? []).filter { !leaving.contains($0.id) }
-        popped = (space?.popped.flatMap(\.readingOrder) ?? []).filter { !leaving.contains($0.id) }
-        tray = (space?.backgrounded.flatMap(\.panes) ?? []).filter { !leaving.contains($0.id) }
+    init(_ space: SpaceInfo?) {
+        grid = space?.root.readingOrder ?? []
+        popped = space?.popped.flatMap(\.readingOrder) ?? []
+        tray = space?.backgrounded.flatMap(\.panes) ?? []
     }
 
     var panes: [(id: String, kind: PaneKind)] { grid + popped }
@@ -965,19 +901,32 @@ private struct BackgroundedPage<Content: View>: View {
     let model: PhoneModel
     let tray: [(id: String, kind: PaneKind)]
     @Binding var open: String?
+    let keptTop: CGFloat
     /// The list's header back: home.
     let back: () -> Void
     @ViewBuilder let content: ((id: String, kind: PaneKind)) -> Content
 
     var body: some View {
-        if let id = open, let pane = tray.first(where: { $0.id == id }) {
-            content(pane)
-        } else {
-            VStack(spacing: 0) {
-                PageHeader(title: "Backgrounded panes", subtitle: model.activeSpace?.name ?? "", back: back)
-                list
+        let pane = open.flatMap { id in tray.first { $0.id == id } }
+        ZStack {
+            if let pane {
+                content(pane)
+                    .background(Racks.Tone.bgPane.color.ignoresSafeArea())
+                    .id(pane.id)
+                    .pageTransition(.trailing)
+            } else {
+                VStack(spacing: 0) {
+                    PageHeader(title: "Backgrounded panes", subtitle: model.activeSpace?.name ?? "", back: back)
+                    list
+                }
+                // The list is a page like any other; a pane open in it frames itself.
+                .padding(.top, keptTop)
+                .transition(PageMotion.coveredPage)
+                .zIndex(0)
             }
         }
+        .clipped()
+        .animation(PageMotion.arrive, value: pane?.id)
     }
 
     private var list: some View {
@@ -995,6 +944,31 @@ private struct BackgroundedPage<Content: View>: View {
         }
         .listStyle(.plain)
         .accessibilityIdentifier("tray list")
+    }
+}
+
+/// What floats over a space's page and its panes list, pushing nothing when it comes or goes.
+private struct SpaceNotices: ViewModifier {
+    let model: PhoneModel
+    let keptTop: CGFloat
+    let hasPanes: Bool
+
+    func body(content: Content) -> some View {
+        content
+            // Voice mode shrunk floats over whichever pane is showing.
+            .overlay(alignment: .top) {
+                if model.voice.stage != .off, model.voice.layout == .pill { VoicePill(model: model).padding(.top, 6 + keptTop) }
+            }
+            // Over the pages, so it pushes nothing when it comes or goes.
+            .overlay(alignment: .top) {
+                if case .unreachable = model.connection, hasPanes {
+                    // Below the page's header: it stays as long as the server is gone, and back and the title stay in reach.
+                    UnreachableNotice(server: model.serverName).padding(.horizontal, 12)
+                        .padding(.top, Racks.Chat.headerControl + 2 * Racks.Space.gap + 6 + keptTop)
+                } else if model.showsServerBehind {
+                    ServerBehindNotice(model: model).padding(.horizontal, 12).padding(.top, 6 + keptTop)
+                }
+            }
     }
 }
 

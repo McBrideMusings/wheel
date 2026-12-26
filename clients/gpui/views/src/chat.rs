@@ -166,6 +166,8 @@ pub struct Texts<'a> {
     /// The column is too thin for the parts of a card side by side (`metrics::narrow`).
     pub narrow: bool,
     pub wraps: &'a Wraps,
+    /// What to draw over each link tag of the text `styled` makes next, in order.
+    pub overlays: Vec<gpui::AnyElement>,
     /// The layout of the text `styled` made last.
     pub last_layout: Option<TextLayout>,
     /// SF Symbols drawn so far, and the platform's raster for them.
@@ -268,7 +270,7 @@ impl Texts<'_> {
                     .size_0(),
                 )
             })
-            .child(timed(format!("{}-{}-{block}", self.agent, self.row), text, styled))
+            .child(timed(format!("{}-{}-{block}", self.agent, self.row), text, styled, std::mem::take(&mut self.overlays)))
             .when(!placed.is_empty(), |d| {
                 let formulas: Vec<_> = placed.into_iter().zip(fitted).collect();
                 d.child(
@@ -315,13 +317,15 @@ impl Texts<'_> {
     }
 }
 
-/// `styled`, saying this Mac's time under the pointer on each timestamp written in `text`.
-fn timed(id: String, text: &str, styled: StyledText) -> gpui::AnyElement {
+/// `styled`, saying this Mac's time under the pointer on each timestamp written in `text`, and
+/// drawing `overlays` over its link tags.
+fn timed(id: String, text: &str, styled: StyledText, overlays: Vec<gpui::AnyElement>) -> gpui::AnyElement {
     let times = hover_times(text);
-    if times.is_empty() {
+    if times.is_empty() && overlays.is_empty() {
         return styled.into_any_element();
     }
-    Timed { id, text: text.to_owned(), styled, times }.into_any_element()
+    let over = wheel_gpui_core::link_chips::ranges(text).into_iter().zip(overlays).collect();
+    Timed { id, text: text.to_owned(), styled, times, over }.into_any_element()
 }
 
 /// A text with a hover area of its own over each timestamp: one tooltip for the whole text would
@@ -331,6 +335,7 @@ struct Timed {
     text: String,
     styled: StyledText,
     times: Vec<(Range<usize>, String)>,
+    over: Vec<(Range<usize>, gpui::AnyElement)>,
 }
 
 impl gpui::IntoElement for Timed {
@@ -372,6 +377,14 @@ impl gpui::Element for Timed {
                 el.prepaint_as_root(area.origin, area.size.map(gpui::AvailableSpace::Definite), window, cx);
                 areas.push(el);
             }
+        }
+        for (range, chip) in self.over.drain(..) {
+            let Some(area) = line_spans(&layout, &self.text, &range).into_iter().next() else { continue };
+            let height = px(20.);
+            let mut el = div().w(area.size.width).h(height).child(chip).into_any_element();
+            let origin = gpui::point(area.origin.x, area.origin.y + (area.size.height - height) / 2.);
+            el.prepaint_as_root(origin, gpui::size(area.size.width, height).map(gpui::AvailableSpace::Definite), window, cx);
+            areas.push(el);
         }
         areas
     }

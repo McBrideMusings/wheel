@@ -24,6 +24,13 @@ public final class LinkPreviews {
         linkLabel(name: titles[url] ?? linkHost(url: url))
     }
 
+    /// `text` with each link as what its chip reads, for a title no chip can be drawn in.
+    public func named(_ text: String) -> String {
+        linksIn(text: text).reduce(text) { out, url in
+            out.range(of: url).map { out.replacingCharacters(in: $0, with: label(url)) } ?? out
+        }
+    }
+
     /// What `url`'s chip draws from: a change means it is drawn again.
     func drawn(_ url: String) -> String {
         "\(url)|\(label(url))|\(icons[url] != nil)"
@@ -119,10 +126,19 @@ struct LinkTextView: UIViewRepresentable {
         } else if state != context.coordinator.drawn {
             context.coordinator.refresh(state)
         }
-        if focused, !view.isFirstResponder {
-            Task { @MainActor in view.becomeFirstResponder() }
-        } else if !focused, view.isFirstResponder {
-            Task { @MainActor in view.resignFirstResponder() }
+        // Act on a change asked for, never on the value: an update during a resign still reads true and would take the keyboard back.
+        let coordinator = context.coordinator
+        if focused != coordinator.focused {
+            coordinator.focused = focused
+            let wanted = focused
+            Task { @MainActor in
+                if !wanted {
+                    view.resignFirstResponder()
+                } else if !view.becomeFirstResponder() {
+                    coordinator.focused = false
+                    coordinator.parent.focused = false
+                }
+            }
         }
     }
 
@@ -136,6 +152,8 @@ struct LinkTextView: UIViewRepresentable {
         var parent: LinkTextView
         weak var view: KeyTextView?
         var drawn = ""
+        /// Where the view last knew focus to be, from the binding or from UIKit.
+        var focused = false
         /// The links that draw as chips; a link typed by hand is not one.
         private var chipped: Set<String> = []
 
@@ -233,7 +251,8 @@ struct LinkTextView: UIViewRepresentable {
             textView.textStorage.enumerateAttribute(.chipLink, in: NSRange(location: 0, length: textView.textStorage.length)) { link, range, _ in
                 if link != nil { shown += range.length }
             }
-            if pending != shown { show(now, chipping: false) }
+            // After the event: UIKit moves the caret again once a paste has told its delegate.
+            if pending != shown { Task { @MainActor in self.show(self.plainText(), chipping: false) } }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
@@ -242,10 +261,12 @@ struct LinkTextView: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
+            focused = true
             if !parent.focused { parent.focused = true }
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            focused = false
             if parent.focused { parent.focused = false }
         }
     }
