@@ -43,6 +43,12 @@ struct AgentPane: View {
             .environment(\.chatCards, ChatCard.cards(model))
             .environment(\.chatAgentRows, ChatCard.agentRows(model))
             .environment(\.openToolCall) { toolRow = ToolRowID(id: $0) }
+            // Room for the floating view switch, so the first row can scroll clear of it.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if stack != nil, model.mirror(pane) == nil, model.kind(ofPane: pane).flatMap(model.otherView) != nil {
+                    Color.clear.frame(height: Racks.Chat.headerControl + Racks.Space.gap)
+                }
+            }
             // While the keyboard is up, a tap or a drag on the conversation hides it (design §8.1). A layer over the
             // transcript takes them: the list's own scroll and its rows never see a touch in the empty space under a short
             // conversation. The pager is an ancestor, so its sideways swipe still changes page through the layer.
