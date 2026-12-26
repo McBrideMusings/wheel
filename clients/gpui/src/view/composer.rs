@@ -561,7 +561,7 @@ impl Client {
             "listed": rows.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
             "highlighted": (!rows.is_empty()).then_some(at),
             "mention": self.mention_matches(agent).map(|(rows, at)| json!({"listed": rows.iter().map(|c| format!("{}/{}", c.server_id, c.pane)).collect::<Vec<_>>(), "highlighted": (!rows.is_empty()).then_some(at)})),
-            "chips": self.drafts.get(agent).map(|d| crate::pane_mention::chips(d).into_iter().map(|r| d[r].replace(crate::pane_mention::NBSP, " ")).collect::<Vec<_>>()).unwrap_or_default(),
+            "chips": self.drafts.get(agent).map(|d| self.pane_chips.sent(d)).unwrap_or_default(),
             "queued": t.map(|t| t.queued_turns().to_vec()).unwrap_or_default(),
             "unanswered": t.and_then(Transcript::unanswered_turn),
             "sending_now": self.sending_now_for(agent),

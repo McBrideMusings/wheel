@@ -1673,7 +1673,7 @@ impl Client {
                 }
             }
         }
-        (!parts.is_empty()).then(|| self.link_chips.expand(&wheel_gpui_core::markdown::without_room(&parts.join("\n"))))
+        (!parts.is_empty()).then(|| self.pane_chips.expand(&self.link_chips.expand(&wheel_gpui_core::markdown::without_room(&parts.join("\n")))))
     }
     /// What the last frame drew for `agent`'s transcript, text by text.
     pub fn drawn_texts(&self, agent: &str) -> Vec<Drawn> {
