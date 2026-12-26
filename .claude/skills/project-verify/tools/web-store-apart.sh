@@ -48,10 +48,10 @@ check "the app pairs with the second wheeld" poll 20 test -s "$CRED"
 app_post "/servers/window?server=$B_ID" >/dev/null
 
 # read_back <w|b> <pane>: the cookie and the stored value the pane's page holds.
-read_back() { "$1" pane eval "$2" 'return document.cookie + "|" + localStorage.getItem("who")'; }
-holds() { [ "$(read_back "$1" "$2")" = "$3" ]; }
-on_site() { "$1" pane eval "$2" 'return location.port' | grep -qx "$SPORT"; }
-sign_in() { "$1" pane eval "$2" "document.cookie = 'who=$3'; localStorage.setItem('who', '$3'); return 1"; }
+read_back() { "$1" pane eval "$2" 'document.cookie + "|" + localStorage.getItem("who")'; }
+holds() { [ "$(read_back "$1" "$2")" = "\"$3\"" ]; }
+on_site() { "$1" pane eval "$2" 'location.port' | grep -qx "\"$SPORT\""; }
+sign_in() { "$1" pane eval "$2" "document.cookie = 'who=$3'; localStorage.setItem('who', '$3'); 1"; }
 
 check "the local wheeld's pane shows the site" poll 30 on_site w "$PA"
 check "the paired wheeld's pane shows the site" poll 30 on_site b "$PB"
@@ -62,6 +62,6 @@ sign_in b "$PB" b >/dev/null
 check "the paired wheeld's pane holds its own" holds b "$PB" 'who=b|b'
 check "the local wheeld still reads only its own" holds w "$PA" 'who=a|a'
 # A build that keeps its storage under the account's home gets nothing of this run left in it.
-w pane eval "$PA" "localStorage.removeItem('who'); return 1" >/dev/null
-b pane eval "$PB" "localStorage.removeItem('who'); return 1" >/dev/null
+w pane eval "$PA" "localStorage.removeItem('who'); 1" >/dev/null
+b pane eval "$PB" "localStorage.removeItem('who'); 1" >/dev/null
 finish
