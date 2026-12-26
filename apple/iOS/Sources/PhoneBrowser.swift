@@ -720,7 +720,9 @@ private final class CookieMessages: NSObject, WKScriptMessageHandler {
     weak var browser: PhoneBrowser?
     init(_ browser: PhoneBrowser) { self.browser = browser }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let line = message.body as? String else { return }
+        guard let line = message.body as? String,
+              LoopbackCookies.takesScriptCookie(mainFrame: message.frameInfo.isMainFrame, originScheme: message.frameInfo.securityOrigin.protocol)
+        else { return }
         MainActor.assumeIsolated { browser?.pageSetCookie(line) }
     }
 }
