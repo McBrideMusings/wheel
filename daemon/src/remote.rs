@@ -382,11 +382,22 @@ async fn as_socket_addr(
 }
 
 /// The wrong tokens each peer address has presented lately. A peer that reaches [`MAX_FAILURES`]
-/// inside [`FAILURE_WINDOW`] is refused outright, a correct token included, until the oldest of
-/// them ages out.
+/// inside [`FAILURE_WINDOW`] has every request refused that does not carry a device's credential,
+/// until the oldest of them ages out. A credential is 256 random bits, so letting a correct one
+/// through tells a guesser nothing it can use, and another machine using this address cannot lock
+/// the device out; a pairing token is short, so pairing waits out the block.
 #[derive(Default)]
 struct Throttle {
     failures: Mutex<HashMap<IpAddr, Vec<Instant>>>,
+}
+
+/// `app` behind the wrong-token limit, for a listener that other machines reach. Its routes must
+/// see the peer's address as `ConnectInfo<SocketAddr>`.
+pub(crate) fn limited(app: axum::Router, state: &Arc<AppState>) -> axum::Router {
+    app.layer(axum::middleware::from_fn_with_state(
+        (Arc::new(Throttle::default()), state.clone()),
+        throttle,
+    ))
 }
 
 impl Throttle {
@@ -418,8 +429,8 @@ impl Throttle {
 /// Refuse a blocked peer with 429, and count each 401 earned by a request that presented a token. Covers
 /// every route on the remote listener: the socket, pairing and the pane pages.
 async fn throttle(
-    axum::extract::State(throttle): axum::extract::State<Arc<Throttle>>,
-    axum::extract::ConnectInfo(Peer(peer)): axum::extract::ConnectInfo<Peer>,
+    axum::extract::State((throttle, state)): axum::extract::State<(Arc<Throttle>, Arc<AppState>)>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
@@ -432,7 +443,15 @@ async fn throttle(
             q.split('&')
                 .any(|kv| kv.starts_with("token=") || kv.starts_with("pair="))
         });
-    if throttle.blocked(ip, Instant::now()) {
+    let refused = throttle.blocked(ip, Instant::now()) && {
+        let query = request.uri().query().unwrap_or_default();
+        ![crate::uploads::bearer(request.headers()), crate::web::cookie_token(request.headers())]
+            .into_iter()
+            .flatten()
+            .chain(query.split('&').filter_map(|kv| kv.strip_prefix("token=")))
+            .any(|token| state.devices.issued(token))
+    };
+    if refused {
         tracing::warn!(%peer, "remote request refused: too many wrong tokens");
         return axum::response::IntoResponse::into_response(
             axum::http::StatusCode::TOO_MANY_REQUESTS,
@@ -466,12 +485,8 @@ pub async fn start(state: &Arc<AppState>, listen: &str, dir: &Path) -> anyhow::R
         fingerprint: fingerprint.clone(),
     });
     tracing::info!(%listen, %bound, %fingerprint, "wheeld remote listening");
-    let app = crate::server::app(state.clone(), crate::server::Listener::Remote)
-        .layer(axum::middleware::from_fn(as_socket_addr))
-        .layer(axum::middleware::from_fn_with_state(
-            Arc::new(Throttle::default()),
-            throttle,
-        ));
+    let app = crate::server::app(state.clone(), crate::server::Listener::Remote);
+    let app = limited(app, state).layer(axum::middleware::from_fn(as_socket_addr));
     let tls = TlsListener::new(listener, acceptor)?;
     tokio::spawn(crate::server::serve_heads_in_time(tls, app, Peer));
     Ok(bound)

@@ -521,8 +521,8 @@ async fn serve(state: Arc<AppState>, node: &Node, api: LocalApi, domain: String,
         }
     })?;
     let (ready, incoming) = mpsc::channel(16);
-    let app = crate::server::app(state.clone(), crate::server::Listener::Tailnet(0))
-        .layer(axum::middleware::from_fn(gate));
+    let app = crate::server::app(state.clone(), crate::server::Listener::Tailnet(0));
+    let app = crate::remote::limited(app, &state).layer(axum::middleware::from_fn(gate));
     let routes = tokio::spawn(crate::server::serve_heads_in_time(TailnetListener { ready: incoming }, app, |peer| peer));
     let door = Door { state: state.clone(), api, certificate: certificate.clone(), ready, cut: stop.clone() };
     let ending = stop.clone();

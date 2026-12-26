@@ -548,6 +548,14 @@ async fn a_peer_presenting_wrong_tokens_is_refused_even_with_a_right_one() {
         .unwrap()
         .to_string();
 
+    let earlier = local_call(local, token, r#"{"op":"pairing_issue","req":2}"#, "pairing").await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut phone = remote_ws(remote, &fingerprint, &format!("pair={earlier}&name=Phone")).await.unwrap();
+    let credential = next_event(&mut phone, "paired").await.unwrap()["credential"].as_str().unwrap().to_string();
+    drop(phone);
+
     for _ in 0..5 {
         let refused = remote_ws(remote, &fingerprint, "token=wrong")
             .await
@@ -558,6 +566,12 @@ async fn a_peer_presenting_wrong_tokens_is_refused_even_with_a_right_one() {
         .await
         .unwrap_err();
     assert!(blocked.to_string().contains("429"), "{blocked}");
+    let wrong = remote_ws(remote, &fingerprint, "token=wrong").await.unwrap_err();
+    assert!(wrong.to_string().contains("429"), "{wrong}");
+    // The paired phone shares the blocked address and is still let in.
+    let mut phone = remote_ws(remote, &fingerprint, &format!("token={credential}")).await.unwrap();
+    phone.send(Message::text(r#"{"op":"status","req":3}"#)).await.unwrap();
+    next_event(&mut phone, "status").await.unwrap();
     drop(daemon);
 }
 
