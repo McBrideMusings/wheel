@@ -1449,7 +1449,7 @@ fn is_folder(root: &Path, name: &str, path: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn cookie_token(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn cookie_token(headers: &HeaderMap) -> Option<&str> {
     headers
         .get_all(header::COOKIE)
         .iter()

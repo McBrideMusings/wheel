@@ -1747,18 +1747,9 @@ fn renderer_reads(located: &Located) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// A webhook is an `http://` or `https://` URL with a host and no whitespace.
+/// A webhook is an `https://` URL, or an `http://` one on this machine.
 fn webhook_url(url: &str) -> Result<(), String> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .ok_or_else(|| format!("webhook {url:?} is not an http:// or https:// URL"))?;
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = host.rsplit('@').next().unwrap_or("");
-    if host.is_empty() || url.contains(char::is_whitespace) {
-        return Err(format!("webhook {url:?} has no host, or holds a space"));
-    }
-    Ok(())
+    crate::outbound::check(url, "https", "http").map_err(|why| format!("webhook {why}"))
 }
 
 /// One file of a post, checked: the name it takes inside the post's folder and the file it is

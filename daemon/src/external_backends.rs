@@ -1,7 +1,7 @@
 //! `[[external_backend]]` entries (ADR-0041): a backend the person runs themselves, which wheeld
 //! connects to and never starts, stops or restarts. One entry is `id` (the plugin whose feeds and
-//! actions it serves, `<id>.<name>`), `connect` (`unix:///abs/path.sock` or `ws://host:port/path`)
-//! and `token` (sent over `ws://` as `Authorization: Bearer <token>`; a `ws://` entry needs one).
+//! actions it serves, `<id>.<name>`), `connect` (`unix:///abs/path.sock`, `wss://host:port/path`, or `ws://` on this
+//! machine) and `token` (sent over the WebSocket as `Authorization: Bearer <token>`; such an entry needs one).
 //! Entries come from this machine's `wheel.toml` and the space's own, and a project entry replaces
 //! the machine's with the same `id`. Every read goes to the files, so an edit is in force at the
 //! next read.
@@ -89,16 +89,17 @@ fn parse_connect(connect: Option<&str>, token: Option<&str>) -> Result<Connect, 
         }
         return Ok(Connect::Unix(PathBuf::from(path)));
     }
-    if connect.starts_with("ws://") {
+    if connect.starts_with("ws://") || connect.starts_with("wss://") {
         let Some(token) = token else {
             return Err(format!("connect {connect:?} is a ws:// URL and the entry has no token"));
         };
+        crate::outbound::check(connect, "wss", "ws").map_err(|why| format!("connect {why}"))?;
         return Ok(Connect::Ws {
             url: connect.to_string(),
             token: token.to_string(),
         });
     }
-    Err(format!("connect {connect:?} is neither unix:///path nor ws://host:port/path"))
+    Err(format!("connect {connect:?} is neither unix:///path nor wss://host:port/path"))
 }
 
 /// A package's `[backend] connect`: only `unix:///abs/path.sock`, which has no token to carry.
@@ -196,6 +197,15 @@ mod tests {
     }
 
     #[test]
+    fn a_websocket_backend_is_dialled_over_tls_or_on_this_machine() {
+        let ws = |url: &str| parse_connect(Some(url), Some("t"));
+        assert_eq!(ws("wss://backend.example/rpc"), Ok(Connect::Ws { url: "wss://backend.example/rpc".into(), token: "t".into() }));
+        assert!(ws("ws://127.0.0.1:9/x").is_ok());
+        assert!(ws("ws://backend.example/rpc").unwrap_err().contains("in the clear"));
+        assert!(parse_connect(Some("wss://backend.example/rpc"), None).unwrap_err().contains("no token"));
+    }
+
+    #[test]
     fn entries_parse_and_a_project_entry_replaces_the_machines() {
         let dir = crate::test_support::scratch();
         let machine = write(
@@ -235,7 +245,7 @@ mod tests {
         assert!(refused(Some("unix://rel.sock"), None).contains("absolute path"));
         assert!(refused(Some("unix:///a.sock"), Some("t")).contains("only over ws://"));
         assert!(refused(Some("http://h/"), None).contains("neither"));
-        assert!(refused(Some("wss://h/"), Some("t")).contains("neither"));
+        assert!(refused(Some("ftp://h/"), Some("t")).contains("neither"));
         assert!(refused(None, None).contains("no connect"));
     }
 

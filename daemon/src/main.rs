@@ -102,6 +102,20 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
 }
 
+/// The addresses `--listen` names. The local listener is plaintext and takes the token file's
+/// token, so it is offered to this machine only.
+async fn loopback(listen: &str) -> anyhow::Result<Vec<std::net::SocketAddr>> {
+    let found: Vec<_> = tokio::net::lookup_host(listen)
+        .await
+        .map_err(|e| anyhow::anyhow!("--listen {listen}: {e}"))?
+        .collect();
+    anyhow::ensure!(
+        !found.is_empty() && found.iter().all(|a| a.ip().is_loopback()),
+        "--listen {listen} is not a loopback address; to offer Wheel to other machines set remote.listen in wheel.toml"
+    );
+    Ok(found)
+}
+
 /// Read the client token, creating a random one readable only by this user if none exists.
 fn load_token(path: &Path) -> anyhow::Result<String> {
     if let Ok(token) = std::fs::read_to_string(path) {
@@ -111,7 +125,10 @@ fn load_token(path: &Path) -> anyhow::Result<String> {
             "{} is readable by other users (mode {mode:o}); chmod 600 it",
             path.display()
         );
-        return Ok(token.trim().to_string());
+        let token = token.trim().to_string();
+        // An empty token would let a request with `?token=` in.
+        anyhow::ensure!(!token.is_empty(), "{} is empty; delete it and wheeld writes a new token", path.display());
+        return Ok(token);
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -258,6 +275,7 @@ impl Local {
     const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
     async fn connect(listen: &str, token_file: &Path) -> anyhow::Result<Local> {
+        loopback(listen).await?;
         let token = std::fs::read_to_string(token_file)
             .map_err(|e| anyhow::anyhow!("read token from {}: {e}", token_file.display()))?;
         let url = format!("ws://{listen}/ws?token={}", token.trim());
@@ -504,7 +522,7 @@ async fn start(
     // tokio installs this one at the first child process; registered now so the sweep below sees it.
     let _sigchld = signal(SignalKind::child())?;
     wheeld::signals::on_alternate_stack();
-    let listener = tokio::net::TcpListener::bind(&args.listen).await?;
+    let listener = tokio::net::TcpListener::bind(&loopback(&args.listen).await?[..]).await?;
     let listener_addr = listener.local_addr()?;
     tracing::info!(listen = %args.listen, instance = %args.instance, log = %log_path.display(), token_file = %token_path.display(), "wheeld listening");
     tracing::info!(support = %support.display(), "instance directory");
@@ -639,6 +657,28 @@ async fn start(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn the_local_listener_takes_only_a_loopback_address() {
+        for listen in ["127.0.0.1:7420", "[::1]:7420"] {
+            assert!(super::loopback(listen).await.is_ok(), "{listen}");
+        }
+        for listen in ["0.0.0.0:7420", "[::]:7420", "192.168.1.5:7420"] {
+            let refused = super::loopback(listen).await.unwrap_err().to_string();
+            assert!(refused.contains("remote.listen"), "{listen}: {refused}");
+        }
+    }
+
+    #[test]
+    fn an_empty_token_file_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("wheeld-empty-token-{}", std::process::id()));
+        std::fs::write(&path, " \n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let refused = super::load_token(&path).unwrap_err().to_string();
+        std::fs::remove_file(&path).unwrap();
+        assert!(refused.contains("is empty"), "{refused}");
+    }
+
     #[test]
     fn the_open_file_limit_rises_from_launchds_256() {
         let mut lim = libc::rlimit {

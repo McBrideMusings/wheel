@@ -14,11 +14,14 @@ struct PanePickerView: View {
     @State private var choosingFolder = false
     @FocusState private var focused: Bool
 
-    private static let side: CGFloat = 9
-    private static let gap: CGFloat = 8
-    private static let buttonsHeight: CGFloat = 76
-    private static let rowHeight: CGFloat = 46
-    private static let radius: CGFloat = 10
+    private static let side = Racks.Space.listSide
+    private static let gap = Racks.Space.gapLarge
+    private static let buttonsHeight: CGFloat = 88
+    private static let folderHeight: CGFloat = 56
+    private static let fieldHeight: CGFloat = 52
+    private static let rowHeight: CGFloat = 60
+    private static let rowTile: CGFloat = 32
+    private static let radius: CGFloat = 14
     private static let end = "picker end"
 
     /// ↩ drawn as a character, not the emoji iOS picks for it.
@@ -66,19 +69,27 @@ struct PanePickerView: View {
         .sheet(isPresented: $choosingFolder) { NewSpaceSheet(model: model) { model.setDir(ofPane: pane, to: $0) } }
     }
 
-    /// The folder the pane opens in; a tap chooses another.
+    /// The folder the pane opens in, its name over its parent; a tap chooses another.
     private var folderLine: some View {
         Button { choosingFolder = true } label: {
-            HStack(spacing: 6) {
-                Text(Self.tilde(model.dir(ofPane: pane))).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "chevron.down").font(.caption2)
+            let path = Self.tilde(model.dir(ofPane: pane)) as NSString
+            HStack(spacing: Racks.Space.gapLarge) {
+                Image(systemName: "folder").foregroundStyle(Racks.Tone.textSecondary.color).frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(path.lastPathComponent).fontWeight(.medium).lineLimit(1)
+                    if !path.deletingLastPathComponent.isEmpty {
+                        Text(path.deletingLastPathComponent).font(.caption).foregroundStyle(Racks.Tone.textSecondary.color)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: Racks.Space.gapSmall)
+                Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(Racks.Tone.textSecondary.color)
             }
-            .font(.subheadline)
             .foregroundStyle(Racks.Tone.textPrimary.color)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
+            .padding(.horizontal, Racks.Space.cardPadding)
+            .frame(maxWidth: .infinity, minHeight: Self.folderHeight)
             .background(Racks.Tone.surfaceControl.color, in: RoundedRectangle(cornerRadius: Self.radius))
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!model.serverOffer.has("pane_set_dir"))
@@ -150,14 +161,13 @@ struct PanePickerView: View {
         if !items.isEmpty {
             HStack(spacing: 8) {
                 Text(title)
-                Text("\(items.count)")
                 Spacer()
             }
-            .font(.subheadline)
+            .font(.subheadline.weight(.semibold))
             .foregroundStyle(Racks.Tone.textSecondary.color)
             .padding(.horizontal, 14)
-            .padding(.top, 14)
-            .padding(.bottom, 6)
+            .padding(.top, 28)
+            .padding(.bottom, 10)
             .accessibilityElement(children: .combine)
             rows(items.reversed().map { PanePicker.Hit(item: $0) }, best: nil)
         }
@@ -172,8 +182,8 @@ struct PanePickerView: View {
                 bottomTrailingRadius: hit.id == hits.last?.id ? Self.radius : 0,
                 topTrailingRadius: hit.id == hits.first?.id ? Self.radius : 0)
             Button { open(hit.item) } label: {
-                HStack(spacing: 12) {
-                    tile(hit.item).image(size: 20).accessibilityHidden(true)
+                HStack(spacing: 14) {
+                    tile(hit.item).image(size: Self.rowTile).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(lit(hit.item.name, hit.nameMatch)).lineLimit(1)
                         if hit.item.hasTitle {
@@ -181,7 +191,8 @@ struct PanePickerView: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    Text(word(hit.item.kind)).font(.footnote).foregroundStyle(Racks.Tone.textSecondary.color)
+                    // At rest the group header says the kind; a ranked list has no headers.
+                    Text(picker.typing ? word(hit.item.kind) : "").font(.footnote).foregroundStyle(Racks.Tone.textSecondary.color)
                     Text(hit.id == best ? Self.asText("↩") : "").font(.footnote).foregroundStyle(Racks.Tone.textSecondary.color)
                         .frame(width: 14)
                 }
@@ -190,7 +201,10 @@ struct PanePickerView: View {
                 .frame(minHeight: Self.rowHeight)
                 .background(Racks.Tone.surfaceCard.color, in: shape)
                 .overlay(alignment: .top) {
-                    if hit.id != hits.first?.id { Racks.Tone.lineHairline.color.frame(height: 1) }
+                    if hit.id != hits.first?.id {
+                        // Starts under the name, past the tile.
+                        Racks.Tone.lineHairline.color.frame(height: 1).padding(.leading, 14 + Self.rowTile + 14)
+                    }
                 }
                 .overlay { if hit.id == best { shape.strokeBorder(Racks.Tone.accent.color) } }
                 .contentShape(Rectangle())
@@ -293,7 +307,7 @@ struct PanePickerView: View {
                 .accessibilityIdentifier("picker count")
         }
         .padding(.horizontal, 14)
-        .frame(height: Racks.Space.hitTarget)
+        .frame(height: Self.fieldHeight)
         .background(Racks.Tone.surfaceControl.color, in: RoundedRectangle(cornerRadius: Self.radius))
         .overlay(RoundedRectangle(cornerRadius: Self.radius)
             .strokeBorder((focused ? Racks.Tone.accent : Racks.Tone.lineDivider).color))

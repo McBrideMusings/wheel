@@ -279,7 +279,8 @@ define_class!(
                 }
             } else if name == SOUND_LEVEL {
                 // A popup shares its opener's handlers; only the pane's own view speaks for the pane.
-                let from = unsafe { message.webView() };
+                // The binding offers `webView` on macOS only; iOS has the same property.
+                let from: Option<Retained<WKWebView>> = unsafe { objc2::msg_send![message, webView] };
                 if from.is_some() && from == p.view(&self.ivars().pane) {
                     p.sound_level(&self.ivars().pane, &body);
                 }
