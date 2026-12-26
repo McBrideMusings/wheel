@@ -1682,7 +1682,7 @@ impl Client {
                 }
             }
         }
-        (!parts.is_empty()).then(|| wheel_gpui_core::markdown::without_room(&parts.join("\n")))
+        (!parts.is_empty()).then(|| self.link_chips.expand(&wheel_gpui_core::markdown::without_room(&parts.join("\n"))))
     }
     /// What the last frame drew for `agent`'s transcript, text by text.
     pub fn drawn_texts(&self, agent: &str) -> Vec<Drawn> {
@@ -2940,7 +2940,7 @@ impl Client {
             for p in &layer.leaves {
                 // A grid view sliding past the grid's edge, or under the zoomed pane, has those parts cut out too.
                 let (cuts, gone) = if n == 0 { (self.grid_cuts(&p.leaf.id, area, &layer.leaves), crate::motion::apart(p.rect, area)) } else { (vec![], false) };
-                let ring = self.ring_cuts(&p.leaf.id, p.rect);
+                let ring = self.ring_cuts().into_iter().chain(self.frame_cuts(&p.leaf.id, p.rect));
                 let holes: Vec<[f64; 4]> = over.iter().copied().chain(cuts.into_iter().chain(ring).map(at)).collect();
                 if self.quarantine.isolates_pane(&p.leaf.id) {
                     continue;
@@ -3393,7 +3393,7 @@ impl Client {
         let body = timing::timed(key, None, body.into_any_element());
         let focused = self.focus.current.as_ref() == Some(&p.leaf.id);
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::PANE_BG)).rounded(px(crate::racks::desktop::PANE_RADIUS)).overflow_hidden()
-            .border_1().border_color(rgb(if self.fed(&p.leaf.id) { crate::racks::STOPPED } else if focused { crate::racks::ACCENT } else { crate::racks::PANE_BORDER }))
+            .border_1().border_color(rgb(if self.fed(&p.leaf.id) { crate::racks::STOPPED } else if focused { self.focus_colour() } else { crate::racks::PANE_BORDER }))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = p.leaf.id.clone();
                 // A press in an agent pane's transcript band starts a pointer selection.
@@ -3462,7 +3462,7 @@ impl Client {
                     let failed = self.plugin_error(&p.leaf).is_some();
                     let title = div().relative().min_w(px(0.)).overflow_hidden().whitespace_nowrap().flex_initial();
                     let title = {
-                    let named = p.leaf.name.as_ref().or(p.leaf.title.as_ref());
+                    let named = p.leaf.name.clone().or_else(|| p.leaf.title.as_deref().map(|t| self.link_chips.named(t)));
                     if let Some(rn) = self.rename.as_ref().filter(|rn| rn.pane.as_deref() == Some(p.leaf.id.as_str())) {
                         // The input has no width of its own.
                         let field = div().w(px(220.)).max_w_full().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
@@ -3481,7 +3481,7 @@ impl Client {
                     }));
                     title.child(match (p.leaf.kind.as_str(), self.browsers.get(&p.leaf.id)) {
                         _ if p.leaf.mirror.is_some() => p.leaf.mirror.as_ref().map(|m| m.title.clone()).unwrap_or_default(),
-                        _ if named.is_some() => format!("{} · {}", named.unwrap(), p.leaf.id),
+                        _ if named.is_some() => format!("{} · {}", named.unwrap_or_default(), p.leaf.id),
                         ("browser", Some(state)) => format!("{} · {}", browser::title(state), p.leaf.id),
                         ("plugin", _) => format!("{} · {}", p.leaf.label, p.leaf.id),
                         ("empty", _) => format!("{} · {}", crate::tray::NEW_PANE, p.leaf.id),
@@ -4175,7 +4175,7 @@ impl Client {
         let (space, dir) = self.agent_place(agent).map(|p| (p.0, p.2)).unzip();
         let (dir, look) = (dir.unwrap_or_default(), self.chat_type_in(space));
         let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
-        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, pictures: &self.pictures, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, last_layout: None, narrow: self.reply_narrow(agent), wraps: &self.wraps, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, pictures: &self.pictures, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, overlays: vec![], last_layout: None, narrow: self.reply_narrow(agent), wraps: &self.wraps, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
         // What the shared chat library laid this row out into: on its own, the first row of a
         // work line, and/or the last of a turn that ends with an edits card. A row folded into an
         // earlier line draws nothing.

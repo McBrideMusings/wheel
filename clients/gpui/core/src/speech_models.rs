@@ -93,8 +93,24 @@ pub const SILERO_VAD: Model = Model {
     }],
 };
 
+/// Whether they sound finished once they pause: Pipecat's Smart Turn (BSD-2).
+pub const SMART_TURN: Model = Model {
+    name: "Smart Turn v3.2",
+    source: "huggingface.co/pipecat-ai/smart-turn-v3",
+    folder: "smart-turn",
+    files: &[File {
+        name: "smart-turn-v3.2-gpu.onnx",
+        url: "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-gpu.onnx",
+        bytes: 32_411_198,
+        sha256: "ab8dc64b88713f90b571c15b714bd1330e6c883cad8763dacf65c9376dc539be",
+    }],
+};
+
+/// What voice mode needs beside the chosen speech-to-text model.
+pub const VOICE_ONLY: [Model; 2] = [SILERO_VAD, SMART_TURN];
+
 /// Every model Settings › Speech lists, in its order.
-pub const ALL: [Model; 3] = [PARAKEET, PARAKEET_V2, SILERO_VAD];
+pub const ALL: [Model; 4] = [PARAKEET, PARAKEET_V2, SILERO_VAD, SMART_TURN];
 
 /// The catalogue's model kept in `folder`.
 pub fn named(folder: &str) -> Option<Model> {
@@ -242,7 +258,7 @@ mod tests {
     fn v2_is_pinned_and_the_choice_persists_and_remove_frees_the_folder() {
         assert_eq!(PARAKEET_V2.bytes(), 661_288_526);
         assert!(PARAKEET_V2.files.iter().all(|f| f.url.ends_with(f.name) && f.url.contains("parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/") && f.sha256.len() == 64));
-        assert_eq!(ALL.map(|m| m.folder), ["parakeet", "parakeet-v2", "silero-vad"]);
+        assert_eq!(ALL.map(|m| m.folder), ["parakeet", "parakeet-v2", "silero-vad", "smart-turn"]);
         let root = scratch("choice");
         assert_eq!(chosen(&root), PARAKEET);
         choose(&root, &PARAKEET_V2).unwrap();

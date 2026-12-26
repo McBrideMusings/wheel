@@ -24,6 +24,25 @@ pub fn ring(from: Rect, to: Rect, t: f32) -> (Rect, f32) {
     (lerp(from, to, (e / RING_LANDS).min(1.)), opacity)
 }
 
+/// How long a newly focused pane's border takes to turn from the accent to white, in seconds.
+pub const FLASH: f32 = 0.7;
+/// The share of the flash the border holds the accent before fading.
+const FLASH_HELD: f32 = 0.3;
+
+/// How much of the accent the focused border shows `t` of the way through the flash (0 to 1).
+pub fn flash(t: f32) -> f32 {
+    let faded = ((t - FLASH_HELD) / (1. - FLASH_HELD)).clamp(0., 1.);
+    1. - faded * faded * (3. - 2. * faded)
+}
+
+/// The colour `t` of the way from `from` to `to`, both `0xRRGGBB`.
+pub fn mix(from: u32, to: u32, t: f32) -> u32 {
+    [16, 8, 0].iter().fold(0, |out, shift| {
+        let (a, b) = (((from >> shift) & 0xff) as f32, ((to >> shift) & 0xff) as f32);
+        out | (((a + (b - a) * t.clamp(0., 1.)).round() as u32) << shift)
+    })
+}
+
 /// `WHEEL_SLOW_ANIMATIONS=<n>` multiplies every grid animation's length by `n`; unset, empty, zero
 /// or not a number means 1.
 pub fn slowdown(raw: Option<&str>) -> f32 {
@@ -173,6 +192,13 @@ pub fn faded(pane: &str, zoomed: Option<&str>, unzoomed: Option<&str>, progress:
 mod tests {
     use super::*;
     use crate::layout::Leaf;
+    #[test]
+    fn a_focus_flash_holds_the_accent_then_ends_white() {
+        assert_eq!((super::flash(0.), super::flash(0.3), super::flash(1.), super::flash(4.)), (1., 1., 0., 0.));
+        assert_eq!(super::mix(0xffffff, 0x000000, 0.), 0xffffff);
+        assert_eq!(super::mix(0xf2f3f5, 0x3b82f6, 1.), 0x3b82f6);
+    }
+
 
     fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect { x, y, w, h }
