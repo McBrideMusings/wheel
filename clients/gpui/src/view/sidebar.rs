@@ -1156,6 +1156,10 @@ impl Client {
     /// A pane's name for the chip that follows the pointer (AppModel.paneLabel).
     pub fn pane_label(&self, leaf: &Leaf) -> String {
         let (word, capitalize) = Self::pane_label_source(leaf);
+        // A title the agent took from a message reads its links as their chips do.
+        if leaf.name.is_none() && leaf.title.is_some() {
+            return self.link_chips.named(word);
+        }
         let mut c = word.chars();
         match c.next() {
             Some(first) if capitalize => first.to_uppercase().collect::<String>() + c.as_str(),
@@ -2025,7 +2029,7 @@ impl Client {
     fn sidebar_tab(&self, tab: &crate::directory::Tab, host: &str, rect: Rect, bar: Rect, active: bool, cx: &App) -> gpui::Div {
         use crate::racks;
         let tile = racks::desktop::SIDEBAR_TILE;
-        let front = tab.tiles.first().copied().unwrap_or_else(|| header::Tile::Glyph(crate::tab_icons::own("terminal")));
+        let front = tab.tiles.first().copied().unwrap_or_else(|| header::Tile::Glyph(header::EMPTY));
         let behind = sidebar::stack(tab.tiles.len(), tile);
         let layers = behind.len();
         let mark = div().relative().w(px(tile)).h(px(tile)).flex_none()

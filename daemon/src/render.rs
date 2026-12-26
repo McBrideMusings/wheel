@@ -17,14 +17,14 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::put;
-use axum::{Extension, Router};
+use axum::Router;
 use tokio::sync::{mpsc, oneshot};
 use wheel_proto::{ServerMsg, UPLOAD_MAX_BYTES};
 
-use crate::server::{AppState, Caller, Listener};
+use crate::server::{Admitted, AppState, Caller};
 
 /// How long one client has to draw a pane before the daemon asks the next.
 const RENDER_WAIT: Duration = Duration::from_secs(15);
@@ -211,16 +211,11 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
 
 async fn put_render(
     State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
+    Admitted(caller): Admitted,
     UrlPath(id): UrlPath<u64>,
     Query(query): Query<HashMap<String, String>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let caller = match state.admit("render", &headers, crate::uploads::bearer(&headers), listener) {
-        Ok(caller) => caller,
-        Err(status) => return status.into_response(),
-    };
     let device = match &caller {
         Caller::Local => None,
         Caller::Device(id) => Some(id.as_str()),

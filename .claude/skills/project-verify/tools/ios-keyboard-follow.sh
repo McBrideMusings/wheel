@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# § iOS keyboard: hidden by a drag or a tap on the conversation, the composer does not take it back. Touches go in
+# through idb (brew idb-companion, pip fb-idb) and are judged by phone.log. Needs WHEEL_IOS_DERIVED_DATA: a simulator
+# build of WheelPhone. IDB_DEVELOPER_DIR overrides DEVELOPER_DIR for idb_companion where its touches need it.
+# Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+SIM=~/.local/share/kennel/vault/skills/swarm/tool/sim
+BUNDLE=com.piercemakes.wheel.phone
+APP="$(ls -d "${WHEEL_IOS_DERIVED_DATA:-}"/Build/Products/*-iphonesimulator/Wheel.app 2>/dev/null | head -1)"
+[ -d "$APP" ] || { echo "set WHEEL_IOS_DERIVED_DATA to a simulator build of WheelPhone" >&2; exit 2; }
+CPID=""; UDID=""
+kbd_cleanup() { [ -n "$CPID" ] && kill "$CPID" 2>/dev/null; [ -n "$UDID" ] && "$SIM" release >/dev/null 2>&1; cleanup; }
+trap kbd_cleanup EXIT
+
+PORT="$(pick_port)"; RPORT="$(PORT=$((PORT + 1)); while ! port_free "$PORT"; do PORT=$((PORT + 1)); done; echo "$PORT")"
+use_fake_agent
+printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
+start_daemon --state-file "$SCR/spaces.json"
+mkdir -p "$SCR/proj"
+S="$(w space new --dir "$SCR/proj")"
+P="$(w space ls | jq -r --arg s "$S" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
+w pane start "$P" agent >/dev/null
+
+UDID="$("$SIM" acquire)"
+xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1
+xcrun simctl install "$UDID" "$APP"
+# A simulator that thinks a hardware keyboard is attached keeps the on-screen one away.
+xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
+xcrun simctl spawn "$UDID" defaults write com.apple.Preferences AutomaticMinimizationEnabled -bool false
+SIMCTL_CHILD_WHEEL_PAIR_JSON="$(w remote pair --address 127.0.0.1)" SIMCTL_CHILD_WHEEL_FORGET_SERVERS=1 \
+  SIMCTL_CHILD_WHEEL_START_SPACE=proj SIMCTL_CHILD_WHEEL_NOTIFICATIONS=off xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+PLOG="$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)/Documents/phone.log"
+check "the phone opens the space" poll 40 grep -q "home: start space proj" "$PLOG"
+sleep 5
+
+SOCK="/tmp/wheel-kbd-idb-$$.sock"
+DEVELOPER_DIR="${IDB_DEVELOPER_DIR:-$(xcode-select -p)}" idb_companion --udid "$UDID" --grpc-domain-sock "$SOCK" >"$SCR/companion.log" 2>&1 &
+CPID=$!
+sleep 4
+I() { idb --companion "$SOCK" "$@"; }
+count() { grep -c -- "$1" "$PLOG"; }
+
+# Points on the pool's 402x874 iPhone: the composer with the keyboard down, and the conversation above it.
+for gesture in drag tap; do
+  shown="$(count 'keyboard up, top')"
+  I ui tap 150 725
+  check "the keyboard is up before the $gesture" poll 20 bash -c "[ \$(grep -c 'keyboard up, top' '$PLOG') -gt $shown ]"
+  sleep 2
+  ups="$(count 'composer: keyboard up')"
+  if [ "$gesture" = drag ]; then I ui swipe --duration 1 200 250 200 420; else I ui tap 200 250; fi
+  check "the $gesture hides the keyboard" poll 20 grep -q "transcript $gesture: keyboard hidden" "$PLOG"
+  sleep 3
+  eq "the composer leaves it hidden after the $gesture" "$(count 'composer: keyboard up')" "$ups"
+done
+finish

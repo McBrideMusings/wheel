@@ -55,7 +55,7 @@ pub(crate) enum Accepts {
     Directory,
     /// An address to listen on, `host:port` with a numeric host, or nothing for off.
     Listen,
-    /// An `http://` or `https://` URL with a host, or nothing for off.
+    /// An `https://` URL, or an `http://` one on this machine, or nothing for off.
     PushUrl,
     /// A whole number of seconds, at least 1.
     Seconds,
@@ -384,17 +384,12 @@ fn listen(value: &str) -> Result<String, String> {
 /// Where the daemon pushes its log lines: a Loki push endpoint, or empty for not at all.
 fn push_url(value: &str) -> Result<String, String> {
     let value = value.trim();
-    let host = value
-        .strip_prefix("http://")
-        .or_else(|| value.strip_prefix("https://"))
-        .map(|rest| rest.split(['/', '?']).next().unwrap_or(""));
-    match (value.is_empty(), host) {
-        (true, _) => Ok(String::new()),
-        (false, Some(h)) if !h.is_empty() => Ok(value.to_string()),
-        _ => Err(format!(
-            "{value:?} is not a push URL: give an http:// or https:// URL with a host, such as http://10.0.0.5:3100/loki/api/v1/push, or nothing"
-        )),
+    if value.is_empty() {
+        return Ok(String::new());
     }
+    crate::outbound::check(value, "https", "http")
+        .map(|()| value.to_string())
+        .map_err(|why| format!("{why}; give a URL such as https://logs.example/loki/api/v1/push, or nothing"))
 }
 
 /// A whole number of seconds, at least 1.
@@ -2044,6 +2039,16 @@ mod tests {
             let e = Accepts::Page.take(bad).unwrap_err();
             assert!(e.contains("http://"), "{bad:?}: {e}");
         }
+    }
+
+    /// `logs.push_url` and `push.apns.server` send over TLS, or in the clear to this machine only.
+    #[test]
+    fn a_push_url_in_the_clear_is_for_this_machine_only() {
+        for good in ["", "https://logs.example/loki/api/v1/push", "http://127.0.0.1:3100/loki/api/v1/push"] {
+            assert_eq!(Accepts::PushUrl.take(good).unwrap(), good);
+        }
+        let refused = Accepts::PushUrl.take("http://10.0.0.5:3100/loki/api/v1/push").unwrap_err();
+        assert!(refused.contains("in the clear") && refused.contains("https://"), "{refused}");
     }
 
     /// A key wheel does not have is refused, and the refusal names the ones it does.

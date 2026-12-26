@@ -31,7 +31,7 @@
 # and a failure on one does not keep it from the next), read from ~/.claude/.env when not already
 # set; with none, every step says so and does nothing. An unreachable host never fails the step: it
 # prints the host as behind and exits 0 (a host that answers and then fails a step fails it), so the Mac's deploy and restart that call this still
-# succeed. WHEEL_LINUX_INSTANCE (default wheel), WHEEL_LINUX_LISTEN (default 127.0.0.1:7420) and
+# succeed. WHEEL_LINUX_INSTANCE (default wheel), WHEEL_LINUX_LISTEN (default 127.0.0.1:7420; wheeld takes a loopback address only) and
 # WHEEL_LINUX_ARGS (more wheeld arguments) let a check run a throwaway instance beside the real one;
 # WHEEL_LINUX_REEXEC=1 makes restart re-execute a wheeld whose source is unchanged.
 # Output also goes to ~/Library/Logs/wheel/deploy-linux.log.

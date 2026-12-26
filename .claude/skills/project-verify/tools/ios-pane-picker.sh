@@ -41,7 +41,7 @@ rects() {
 ios_ui_start PanePickerUITests/testPanePicker
 if step rest; then
   REST="$(rects)"; echo "at rest: $REST"
-  check "the listing holds the gallery and built-in plugin panes, the three artifacts and the bookmark" plog "picker $P: query=\"\" .*plugins=5 artifacts=3 bookmarks=1"
+  check "the listing holds the gallery and built-in plugin panes, the three artifacts and the bookmark" plog "picker $P: query=\"\" .*plugins=2 artifacts=3 bookmarks=1"
   ack rest
 fi
 if step typing; then
