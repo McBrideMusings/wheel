@@ -28,6 +28,10 @@ use std::time::Instant;
 pub enum Cmd {
     /// The microphone in `agent`'s composer, pressed in `window`.
     DictationToggle { agent: String, window: String },
+    /// The dictate chord went down over `agent` (or a terminal, `term:<pane>`), and was let go.
+    DictationStart { agent: String, window: String },
+    DictationStop { agent: String, window: String },
+    DictationDismiss { agent: String },
     DictationDownload,
     DictationCancel,
     /// Load Parakeet ahead of the first press, when it is on the Mac.
@@ -61,6 +65,10 @@ pub enum Cmd {
     ModelChoose(&'static str),
     /// Settings › Speech: speak a sample reply in voice mode's voice.
     VoicePreview,
+    /// Settings › Speech was opened: read the installed voices again.
+    VoicesList,
+    /// Settings › Speech: speak in this voice (an identifier from the list).
+    VoiceChoose(String),
 }
 
 /// What a download is for.
@@ -165,7 +173,7 @@ pub struct Speech {
 impl Speech {
     fn new(tx: UnboundedSender<Msg>) -> Self {
         let worker = worker::Worker::start(tx.clone());
-        let manage = Manage { chosen: speech_models::chosen(&speech_models::root()), ..Default::default() };
+        let manage = Manage { chosen: speech_models::chosen(&speech_models::root()), voice_id: speech_settings::voice(&speech_models::root()), ..Default::default() };
         Speech { dictation: Dictation::default(), voice: Voice::default(), manage, tx, worker, mic: None, voice_audio: None, downloading: None, preview: None, epoch: Instant::now(), stopped: None, sending: None }
     }
 
@@ -189,6 +197,15 @@ impl Speech {
                 let effects = self.dictation.toggle(&agent, &window, stt.on_disk(&root));
                 self.run_dictation(effects);
             }
+            Cmd::DictationStart { agent, window } => {
+                let effects = self.dictation.start(&agent, &window, stt.on_disk(&root));
+                self.run_dictation(effects);
+            }
+            Cmd::DictationStop { agent, window } => {
+                let effects = self.dictation.stop(&agent, &window);
+                self.run_dictation(effects);
+            }
+            Cmd::DictationDismiss { agent } => self.dictation.dismiss(&agent),
             Cmd::DictationDownload => {
                 let effects = self.dictation.download();
                 self.run_dictation(effects);
@@ -265,13 +282,30 @@ impl Speech {
                 let effects = self.manage.remove(speech_models::named(folder).expect("checked above"), &self.dictation, &self.voice);
                 self.run_manage(effects);
             }
+            Cmd::VoicesList => {
+                (self.manage.voices, self.manage.language, self.manage.default_voice) = audio::installed_voices();
+                log(format!("settings: {} voices for {}, picked {:?}", self.manage.voices.len(), self.manage.language, self.manage.picked_voice().map(|v| &v.id)));
+            }
+            Cmd::VoiceChoose(id) => {
+                if !self.manage.voices.iter().any(|v| v.id == id) {
+                    log(format!("settings: no voice {id}"));
+                    return false;
+                }
+                match speech_settings::choose_voice(&root, &id) {
+                    Ok(()) => {
+                        log(format!("settings: voice {id}"));
+                        self.manage.voice_id = Some(id);
+                    }
+                    Err(why) => self.manage.problem = Some(why),
+                }
+            }
             Cmd::VoicePreview => {
                 if self.voice.phase != voice::Phase::Off {
                     log("voice preview refused: voice mode is on".into());
                     return false;
                 }
                 log("voice preview: speaking the sample reply".into());
-                self.preview.get_or_insert_with(audio::Preview::new).speak(speech_settings::SAMPLE_REPLY);
+                self.preview.get_or_insert_with(audio::Preview::new).speak(speech_settings::SAMPLE_REPLY, self.manage.voice_id.as_deref());
                 return false;
             }
             Cmd::ModelCancel => {
@@ -440,7 +474,7 @@ impl Speech {
                 voice::Effect::Speak { text, speech } => {
                     log(format!("voice: speaking {} character(s)", text.chars().count()));
                     if let Some(audio) = self.voice_audio.as_mut() {
-                        audio.speak(&text, speech, &self.tx);
+                        audio.speak(&text, self.manage.voice_id.as_deref(), speech, &self.tx);
                     }
                 }
                 voice::Effect::Silence => {

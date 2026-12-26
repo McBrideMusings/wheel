@@ -11,7 +11,8 @@
 #            (the shared sample reply: cards, step boxes, chips, in a full pane, in the column of chat.limit_width, beside another
 #            pane, and there with its code block's wrap button on), subagents and
 #            subagents-limited (the line above the composer, the corner list beside a limited conversation), subagents-done and
-#            subagents-done-limited (both once every one has finished), working, request
+#            subagents-done-limited (both once every one has finished), working, request,
+#            pane-chip (a sent message and the draft under it, each naming a pane)
 #
 # Runs its own daemon and the GPUI app from `python3 clients/gpui/tools/build.py` (project-verify's mac-lib.sh),
 # never touching the person's Wheel. PNGs go to $WHEEL_SHOTS, default
@@ -22,7 +23,7 @@ source "$VERIFY_TOOLS/lib.sh"
 SHOTS="${WHEEL_SHOTS:-/private/tmp/claude/wheel/shots}"
 mkdir -p "$SHOTS"
 
-ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:sidebar-sessions window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:markdown chat:tags chat:tags-limited chat:tags-narrow chat:tags-wrapped chat:subagents chat:subagents-limited chat:subagents-done chat:subagents-done-limited chat:working chat:request"
+ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:sidebar-sessions window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:markdown chat:tags chat:tags-limited chat:tags-narrow chat:tags-wrapped chat:subagents chat:subagents-limited chat:subagents-done chat:subagents-done-limited chat:working chat:request chat:pane-chip"
 want=()
 if [ $# -eq 0 ]; then want=($ALL); else
   for a in "$@"; do
@@ -70,6 +71,8 @@ setup() {
       [ "$state" = chat:tags-limited ] && printf '[chat]\nlimit_width = true\n' > "$d/wheel.toml"
       s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent --message "$(cat "$(dirname "${BASH_SOURCE[0]}")/tags-reply.md")" >/dev/null
       if [ "$state" = chat:tags-narrow ] || [ "$state" = chat:tags-wrapped ]; then w pane split "$p" right >/dev/null; w pane split "$p" right >/dev/null; fi; FOCUS="$s" ;;
+    chat:pane-chip) s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
+      p2="$(w pane split "$p" right)"; w pane start "$p2" terminal >/dev/null; w pane rename "$p2" Beads >/dev/null; FOCUS="$s" ;;
     chat:subagents|chat:subagents-limited|chat:subagents-done|chat:subagents-done-limited)
       [[ "$state" = *-limited ]] && printf '[chat]\nlimit_width = true\n' > "$d/wheel.toml"
       s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent --message "start background$([[ "$state" = *-done* ]] && echo ", end background")" >/dev/null; FOCUS="$s" ;;
@@ -99,6 +102,18 @@ for state in "${want[@]}"; do
     chat:subagents|chat:subagents-limited|chat:subagents-done|chat:subagents-done-limited) app_post "/window/size?w=1360&h=800" >/dev/null ;;
   esac
   sleep 2
+  # Picked from the `@` list and typed on, sent once, then left in the composer.
+  if [ "$state" = chat:pane-chip ]; then
+    a="$(w space ls | jq -r --arg s "$FOCUS" '[.spaces[] | select(.id==$s) | .root | .. | objects | .agent? // empty] | first')"
+    app_post "/agent/focus?agent=$a" >/dev/null
+    for send in yes no; do
+      curl -sf -X POST -H "Authorization: Bearer $(TOKEN)" --data-binary 'Can the @Beads' "http://127.0.0.1:$DEBUG_PORT/agent/draft?agent=$a" >/dev/null
+      sleep 1; app_key tab >/dev/null; sleep 1
+      app_post "/type?text=plugin%20add%20labels%20to%20a%20bead%3F" >/dev/null; sleep 1
+      if [ "$send" = yes ]; then app_key enter >/dev/null; sleep 2; fi
+    done
+    app_get /state | jq -c '[.. | objects | select(has("chips")) | .chips] | unique' >&2
+  fi
   # The wrap button of the reply's code block, pressed where the app says it is.
   if [ "$state" = chat:tags-wrapped ]; then
     at="$(st '.code_wraps[-1].at | "x=\(.[0])&y=\(.[1])"')"

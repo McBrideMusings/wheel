@@ -9,7 +9,7 @@ pub const NBSP: char = '\u{a0}';
 /// What every chip tag starts with.
 pub const OPEN: &str = "[pane\u{a0}";
 
-/// The short tag that stands for `r` in a draft: `[pane <server>/<pane>]`, no-break spaces inside.
+/// The short tag that stands for `r` in a sent message: `[pane <server>/<pane>]`, no-break spaces inside.
 pub fn chip_tag(r: &PaneRef) -> String {
     let word = |s: &str| s.chars().map(|c| if c.is_whitespace() || matches!(c, '[' | ']') { '-' } else { c }).collect::<String>();
     let server = if r.server_name.trim().is_empty() { word(&r.server_id) } else { word(&r.server_name) };
