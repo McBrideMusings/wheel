@@ -12,6 +12,9 @@ struct PhoneApp: App {
     init() {
         Log.start()
         UILog.sink = { Log.info($0) }
+        #if DEBUG
+        FirstResponderLog.watch()
+        #endif
     }
 
     var body: some Scene {

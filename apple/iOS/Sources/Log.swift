@@ -96,3 +96,22 @@ final class LogFile: @unchecked Sendable {
         return pattern.stringByReplacingMatches(in: message, range: NSRange(message.startIndex..., in: message), withTemplate: "<url>")
     }
 }
+
+#if DEBUG
+/// For UI tests: each Darwin notification `wheel.debug.first-responder` logs the class that holds the keyboard.
+@MainActor enum FirstResponderLog {
+    static func watch() {
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+            Task { @MainActor in
+                if !UIApplication.shared.sendAction(#selector(UIResponder.logAsFirstResponder), to: nil, from: nil, for: nil) {
+                    Log.info("first responder: none")
+                }
+            }
+        }, "wheel.debug.first-responder" as CFString, nil, .deliverImmediately)
+    }
+}
+
+private extension UIResponder {
+    @objc func logAsFirstResponder() { Log.info("first responder: \(type(of: self))") }
+}
+#endif
