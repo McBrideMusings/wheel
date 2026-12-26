@@ -389,6 +389,7 @@ impl Client {
         }
         self.terms.marked = None;
         self.terms.blink_from = Some(Instant::now());
+        self.dismiss_terminal_dictation(pane);
         let Some(model) = self.terms.panes.get(pane).and_then(|p| self.terms.models.get_mut(&p.term)) else { return };
         model.scroll(None);
         model.input(text.as_bytes());
@@ -400,6 +401,25 @@ impl Client {
             return false;
         }
         self.term_text(pane, text);
+        true
+    }
+
+    /// What terminal pane `pane` last drew.
+    pub fn terminal_text(&self, pane: &str) -> Option<String> {
+        self.terms.panes.get(pane).and_then(|p| self.terms.texts.get(&p.term)).cloned()
+    }
+
+    /// Dictated words, pasted at the cursor as one line, so nothing runs until the person presses
+    /// Return.
+    pub(super) fn term_paste_line(&mut self, pane: &str, text: &str) -> bool {
+        if self.paused() {
+            return false;
+        }
+        let Some(model) = self.terms.panes.get(pane).and_then(|p| self.terms.models.get_mut(&p.term)) else { return false };
+        model.scroll(None);
+        let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let bytes = model.encode_paste(&line);
+        model.input(&bytes);
         true
     }
 
@@ -422,6 +442,7 @@ impl Client {
         let m = k.modifiers;
         let Some(term) = self.terms.panes.get(pane).map(|p| p.term.clone()) else { return false };
         self.terms.blink_from = Some(Instant::now());
+        self.dismiss_terminal_dictation(pane);
         if m.platform && !m.control && !m.alt {
             let resize = |this: &mut Self, size: Option<f64>| {
                 if let Some(p) = this.terms.panes.get_mut(pane) {
@@ -484,6 +505,24 @@ impl Client {
         model.scroll(None);
         model.input(&bytes);
         true
+    }
+
+    /// Over a terminal's last lines while dictation works for it: the model prompt, else the note.
+    fn terminal_dictation(&self, owner: &str, height: f32, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let dictation = &self.speech.dictation;
+        let content = if dictation.prompt_for(owner) {
+            // As tall as its words: a terminal is often narrower than a composer.
+            composer::dictation_prompt(owner, dictation, &self.speech.manage.chosen, &self.controls, cx).h_auto()
+        } else {
+            let note = self.dictation_note(owner)?;
+            div().px_2().py_1().rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
+                .text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(note)
+        };
+        // No taller than the terminal: a longer prompt scrolls, from its buttons at the top.
+        Some(div().id(gpui::ElementId::Name(format!("dictation-over-{owner}").into())).absolute().bottom_1().left_1().right_1()
+            .max_h(px(height - 8.)).overflow_y_scroll()
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .child(content))
     }
 
     /// Terminal pane or embed `id`'s body, `height` tall: the model's viewport drawn cell by cell,
@@ -556,6 +595,7 @@ impl Client {
             }))
             .child(paint);
         let key = format!("term:{id}");
+        let el = el.children(self.terminal_dictation(&key, height, cx));
         let over = self.file_drag.as_ref().is_some_and(|(k, _)| *k == key);
         composer::drop_target(Some(&key), over, |client, key, paths, _, _| {
             if let Some(pane) = key.strip_prefix("term:") {
