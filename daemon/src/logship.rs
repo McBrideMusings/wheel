@@ -407,7 +407,7 @@ impl Logship {
                         let mut shipping = self.shipping.lock().unwrap();
                         shipping.last_ok_ms = Some(now_ms());
                         if let Some(was) = shipping.error.take() {
-                            tracing::info!(target: OWN_TARGET, %url, previous_error = %was, "log lines reach the store again");
+                            tracing::info!(target: OWN_TARGET, url = %crate::outbound::without_userinfo(url), previous_error = %was, "log lines reach the store again");
                         }
                         shipping.wait_until = None;
                         shipping.backoff = Duration::ZERO;
@@ -435,7 +435,7 @@ impl Logship {
             .unwrap_or((shipping.backoff * 2).max(retry))
             .min(MAX_BACKOFF);
         if shipping.error.as_deref() != Some(why.as_str()) {
-            tracing::warn!(target: OWN_TARGET, %url, error = %why, retry_in_s = backoff.as_secs(), "cannot ship log lines");
+            tracing::warn!(target: OWN_TARGET, url = %crate::outbound::without_userinfo(url), error = %why, retry_in_s = backoff.as_secs(), "cannot ship log lines");
         }
         shipping.error = Some(why);
         shipping.backoff = backoff;

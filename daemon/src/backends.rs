@@ -1483,8 +1483,8 @@ async fn serve_external(
                 }
                 Err(_) => return Ended::failed("its token cannot be sent in a header".to_string()),
             }
-            match tokio::time::timeout_at(deadline, tokio_tungstenite::connect_async(request)).await {
-                Ok(Ok((ws, _))) => {
+            match tokio::time::timeout_at(deadline, dial_ws(request)).await {
+                Ok(Ok(ws)) => {
                     let (ours, theirs) = tokio::io::duplex(1 << 16);
                     let bridge = AbortOnDrop(tokio::spawn(ws_bridge(ws, ours)));
                     let (read, write) = tokio::io::split(theirs);
@@ -1529,6 +1529,32 @@ fn handler_for(backend: &Backend, hub: &Arc<Hub>, spec: &Spec) -> Handler {
         folder: spec.dir.clone(),
         state: spec.state.clone(),
     }
+}
+
+/// A WebSocket's bytes, in the clear or under TLS.
+trait WsIo: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> WsIo for T {}
+
+/// Open `request`'s WebSocket: `wss://` over TLS with ordinary certificate checks, `ws://` in the
+/// clear (an entry's address is checked to be this machine's before it gets here).
+async fn dial_ws(
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+) -> Result<tokio_tungstenite::WebSocketStream<Box<dyn WsIo>>, String> {
+    let secure = request.uri().scheme_str() == Some("wss");
+    let host = request.uri().host().unwrap_or_default().trim_matches(['[', ']']).to_string();
+    let port = request.uri().port_u16().unwrap_or(if secure { 443 } else { 80 });
+    let tcp = tokio::net::TcpStream::connect((host.as_str(), port)).await.map_err(|e| e.to_string())?;
+    let io: Box<dyn WsIo> = match secure {
+        false => Box::new(tcp),
+        true => {
+            let config = wheel_proto::tls::public().map_err(|e| e.to_string())?;
+            let name = rustls_pki_types::ServerName::try_from(host).map_err(|e| e.to_string())?;
+            let tls = tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp).await;
+            Box::new(tls.map_err(|e| e.to_string())?)
+        }
+    };
+    let (ws, _) = tokio_tungstenite::client_async(request, io).await.map_err(|e| e.to_string())?;
+    Ok(ws)
 }
 
 /// `initialize` a connection wheeld did not start, then keep it until either side closes it.
