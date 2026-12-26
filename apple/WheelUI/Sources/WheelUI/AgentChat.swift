@@ -122,23 +122,16 @@ public final class AgentChat: ObservableObject {
     /// Whether the transcript is scrolled up away from the newest message: `pinned` turned around and published, so the
     /// scroll-to-bottom button follows it while a scroll, which moves `pinned` often, redraws nothing else.
     @Published public private(set) var awayFromEnd = false
-    /// A person's scroll of the transcript is under way (dragging, or coasting after it).
-    public var userScrolling = false
-    /// When a scroll-wheel event or a scrolling key last reached this transcript. A notched mouse
-    /// wheel and the keys report no scroll phase, so this is how the view tells its move from layout settling.
-    public var wheelAt = Date.distantPast
     /// Counts the End key (and a Down that lands at the end): the view re-pins and goes to its last
     /// item by instruction, since a scroll view's own end shifts while rows near it are measured.
     @Published public var endRequest = 0
-    /// The platform's scroll-wheel and key monitor that stamps `wheelAt`, held while the view is on screen.
-    public var wheelMonitor: Any?
     /// How far the transcript's view sits above its end, in points, for the state query.
     public var fromEnd: CGFloat = 0
-    /// The items the transcript's list has built on screen, by id. Not published.
-    public var shownItems = Set<Int>()
-    /// The item at the top of the view when the transcript left the screen scrolled away from its
-    /// end; it scrolls back there when it returns. Not published.
-    public var returnTo: Int?
+    /// Where the transcript was when it left the screen scrolled away from its end; it goes back
+    /// there when it returns. Not published.
+    var returnTo: TranscriptPlace?
+    /// The height each row of the transcript was last drawn at. Not published.
+    var rowHeights: [TranscriptEntry: CGFloat] = [:]
     /// Where the transcript's scroll view sits in its window, top-left origin, so the debug
     /// endpoint can find that scroll view and move it the way a person's scroll does.
     public var frameInWindow: CGRect = .zero

@@ -1329,6 +1329,7 @@ impl Client {
         match &self.link {
             Link::Up => {}
             Link::Down(_) if self.server_restart().blocks() => return notice("Server is restarting", None),
+            Link::Down(reason) if reason == crate::daemon::PAIR_AGAIN => return notice(reason, None),
             Link::Down(reason) => return notice(&format!("wheeld unreachable: {reason}. Retrying every 2 seconds."), Some("Settings live in the daemon; they show here once it answers.")),
             Link::Incompatible { .. } => return self.server_box(cx),
             Link::Connecting => return notice("Connecting to wheeld…", Some("Settings live in the daemon; they show here once it answers.")),
@@ -2347,12 +2348,12 @@ impl Client {
     fn connections_page(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let groups = crate::directory::groups();
         let listed = crate::servers::load(&crate::servers::default_file());
-        let mut rows = div().flex().flex_col().child(self.connection_row("local", "This Mac", "laptopcomputer", "This Mac's own wheeld", groups.iter().find(|g| g.key == "local").map(|g| (g.up, g.restart.blocks())), true, cx));
+        let mut rows = div().flex().flex_col().child(self.connection_row("local", "This Mac", "laptopcomputer", "This Mac's own wheeld", groups.iter().find(|g| g.key == "local").map(|g| (g.up, g.restart.blocks(), g.unpaired)), true, cx));
         for host in listed {
             let group = groups.iter().find(|g| g.key == host.id);
             let icon = group.map(|g| g.icon()).unwrap_or("server.rack");
             let address = host.answered.clone().or_else(|| host.addresses.first().map(|a| a.url.clone())).unwrap_or_default();
-            let state = host.enabled.then(|| group.map(|g| (g.up, g.restart.blocks())).unwrap_or((false, false)));
+            let state = host.enabled.then(|| group.map(|g| (g.up, g.restart.blocks(), g.unpaired)).unwrap_or((false, false, false)));
             rows = rows.child(self.connection_row(&host.id, &host.label, icon, &address, state, host.enabled, cx));
         }
         div().flex().flex_col().gap_3()
@@ -2362,12 +2363,13 @@ impl Client {
 
     /// One server: its mark, name and address, its state in words, and icon buttons to reconnect,
     /// turn it off or on, and remove it. This Mac's own wheeld has none of the three.
-    fn connection_row(&mut self, key: &str, name: &str, icon: &'static str, address: &str, state: Option<(bool, bool)>, enabled: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn connection_row(&mut self, key: &str, name: &str, icon: &'static str, address: &str, state: Option<(bool, bool, bool)>, enabled: bool, cx: &mut Context<Self>) -> gpui::Div {
         let (words, color) = match state {
             None => ("Off", DIM),
-            Some((true, _)) => ("Connected", GREEN),
-            Some((false, true)) => ("Restarting", ORANGE),
-            Some((false, false)) => ("Not connected", RED),
+            Some((true, ..)) => ("Connected", GREEN),
+            Some((false, true, _)) => ("Restarting", ORANGE),
+            Some((false, false, true)) => ("Pair again", RED),
+            Some((false, false, false)) => ("Not connected", RED),
         };
         let local = key == "local";
         let icon_button = |this: &Self, id: String, symbol: &'static str, tip: &'static str, on: Box<dyn Fn(&mut Client)>, cx: &mut Context<Self>| {

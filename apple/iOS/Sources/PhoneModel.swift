@@ -660,6 +660,7 @@ final class PhoneModel {
                     saved = kept
                     pairing = trying
                     refusedHost = false
+                    Task { [client = self.client] in await client?.presentCredential() }
                     Log.info("paired with \(trying.url.absoluteString) (server \(trying.server ?? "unnamed"))")
                     onPaired?(self)
                 } else {

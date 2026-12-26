@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Query, State};
 use axum::http::{HeaderValue, StatusCode};
@@ -18,7 +18,7 @@ use wheel_proto::hosts::{query_value, FILE_PATH_HEADER};
 use wheel_proto::ServerMsg;
 
 use crate::dirs::expand_home;
-use crate::server::{AppState, Listener};
+use crate::server::{AppState, Caller, Listener};
 
 /// How many bytes of a file are looked at, so a log of gigabytes costs the same as a note.
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
@@ -361,32 +361,61 @@ fn named(state: &AppState, query: &HashMap<String, String>, must_exist: bool) ->
 /// playback, so each one keeps the link alive, and one left alone stops working soon.
 const LINK_IDLE: Duration = Duration::from_secs(10 * 60);
 
-/// The files signed links serve, by link id, with the time each was last asked for.
-static LINKS: Mutex<BTreeMap<String, (PathBuf, std::time::Instant)>> = Mutex::new(BTreeMap::new());
+/// The longest a signed link lasts, however often it is asked for: longer than any one video.
+const LINK_MAX: Duration = Duration::from_secs(12 * 60 * 60);
 
-/// A new link id for `file`, dropping every link that has gone idle.
-fn sign(file: PathBuf) -> String {
+/// What a signed link serves, and to whom.
+struct Link {
+    file: PathBuf,
+    /// The listener that signed it; the link works on that kind only.
+    listener: Listener,
+    /// The paired device that asked for it, whose revoking ends it.
+    device: Option<String>,
+    made: Instant,
+    asked: Instant,
+}
+
+impl Link {
+    fn over(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.asked) >= LINK_IDLE || now.saturating_duration_since(self.made) >= LINK_MAX
+    }
+}
+
+/// The signed links, by link id.
+static LINKS: Mutex<BTreeMap<String, Link>> = Mutex::new(BTreeMap::new());
+
+/// A new link id for `file`, asked for on `listener` by `caller`, dropping every link that is over.
+fn sign(file: PathBuf, listener: Listener, caller: &Caller, now: Instant) -> String {
     let mut raw = [0u8; 16];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut raw))
         .expect("the system's random source is readable");
     let id: String = raw.iter().map(|b| format!("{b:02x}")).collect();
     let mut links = LINKS.lock().unwrap();
-    links.retain(|_, (_, last)| last.elapsed() < LINK_IDLE);
-    links.insert(id.clone(), (file, std::time::Instant::now()));
+    links.retain(|_, link| !link.over(now));
+    let device = match caller {
+        Caller::Device(id) => Some(id.clone()),
+        Caller::Local => None,
+    };
+    links.insert(id.clone(), Link { file, listener, device, made: now, asked: now });
     id
 }
 
-/// The file link `id` serves, when it has not gone idle; asking keeps it alive.
-fn signed(id: &str) -> Option<PathBuf> {
+/// The file link `id` serves on `listener`: none when it is over, was signed on another kind of
+/// listener, or its device is no longer `paired`. Asking keeps it from going idle.
+fn signed(id: &str, listener: Listener, now: Instant, paired: impl Fn(&str) -> bool) -> Option<PathBuf> {
     let mut links = LINKS.lock().unwrap();
-    let (file, last) = links.get_mut(id)?;
-    if last.elapsed() >= LINK_IDLE {
+    let link = links.get_mut(id)?;
+    if link.over(now) || link.device.as_deref().is_some_and(|device| !paired(device)) {
         links.remove(id);
         return None;
     }
-    *last = std::time::Instant::now();
-    Some(file.clone())
+    // A tailnet connection's number differs on every request; its kind is what counts.
+    if std::mem::discriminant(&link.listener) != std::mem::discriminant(&listener) {
+        return None;
+    }
+    link.asked = now;
+    Some(link.file.clone())
 }
 
 /// The largest file `PUT /file` takes: an editor saves text of at most 10 MB (ADR-0068), and a
@@ -398,8 +427,8 @@ const PUT_MOST: usize = 64 * 1024 * 1024;
 /// the socket as a bearer token; with `any=1`, any file, and `PUT /file?path=…` writes one back
 /// (a copy opened in another app, ADR-0068). Ranges and `If-None-Match` work as for any file.
 /// `POST /file/link?…` signs a link to the file the same query names, `/file/link/<id>/<name>`,
-/// which serves it with no token until it goes unasked for [`LINK_IDLE`]: a player streams
-/// from it.
+/// which serves it with no token, on the same kind of listener only, until it goes unasked for
+/// [`LINK_IDLE`], reaches [`LINK_MAX`] or its device is revoked: a player streams from it.
 pub(crate) fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route(
@@ -442,13 +471,14 @@ async fn post_link(
     Query(query): Query<HashMap<String, String>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    if let Err(status) = state.admit("file link", &headers, crate::uploads::bearer(&headers), listener) {
-        return status.into_response();
-    }
+    let caller = match state.admit("file link", &headers, crate::uploads::bearer(&headers), listener) {
+        Ok(caller) => caller,
+        Err(status) => return status.into_response(),
+    };
     match named(&state, &query, true) {
         Ok(file) => {
             let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let id = sign(file.clone());
+            let id = sign(file.clone(), listener, &caller, Instant::now());
             tracing::info!(file = %file.display(), "file link signed");
             format!("/file/link/{id}/{}", query_value(&name)).into_response()
         }
@@ -460,11 +490,18 @@ async fn post_link(
 }
 
 async fn get_link(
+    State(state): State<Arc<AppState>>,
+    axum::Extension(listener): axum::Extension<Listener>,
     axum::extract::Path((id, _name)): axum::extract::Path<(String, String)>,
     req: axum::extract::Request,
 ) -> Response {
-    let Some(file) = signed(&id) else {
-        return (StatusCode::NOT_FOUND, "no such link, or it went unused too long").into_response();
+    let paired = |device: &str| {
+        // Bound before the check, so a revoke between the two still cuts this connection.
+        state.links.bind(listener, device);
+        state.devices.name(device).is_some()
+    };
+    let Some(file) = signed(&id, listener, Instant::now(), paired) else {
+        return (StatusCode::NOT_FOUND, "no such link, or it is over").into_response();
     };
     let headers = req.headers().clone();
     crate::web::serve_file("file link", &file, &headers, req).await
@@ -535,12 +572,39 @@ mod tests {
 
     #[test]
     fn a_signed_link_serves_its_file_and_an_idle_one_is_dropped() {
-        let id = sign(PathBuf::from("/tmp/a.mp4"));
-        assert_eq!(signed(&id), Some(PathBuf::from("/tmp/a.mp4")));
-        assert_eq!(signed("nope"), None);
-        LINKS.lock().unwrap().get_mut(&id).unwrap().1 = std::time::Instant::now() - LINK_IDLE;
-        assert_eq!(signed(&id), None);
+        let (start, file) = (Instant::now(), PathBuf::from("/tmp/a.mp4"));
+        let id = sign(file.clone(), Listener::Local, &Caller::Local, start);
+        let ask = |id: &str, at| signed(id, Listener::Local, at, |_| true);
+        assert_eq!(ask(&id, start), Some(file));
+        assert_eq!(ask("nope", start), None);
+        assert_eq!(ask(&id, start + LINK_IDLE), None);
         assert!(!LINKS.lock().unwrap().contains_key(&id), "an idle link is dropped when asked");
+    }
+
+    #[test]
+    fn a_link_asked_for_all_along_still_ends_at_its_longest_life() {
+        let start = Instant::now();
+        let id = sign(PathBuf::from("/tmp/a.mp4"), Listener::Local, &Caller::Local, start);
+        let ask = |at| signed(&id, Listener::Local, at, |_| true);
+        let step = LINK_IDLE - Duration::from_secs(1);
+        let mut at = start;
+        while at + step < start + LINK_MAX {
+            at += step;
+            assert!(ask(at).is_some(), "{:?} in", at - start);
+        }
+        assert_eq!(ask(start + LINK_MAX), None);
+    }
+
+    #[test]
+    fn a_link_works_on_its_kind_of_listener_only_and_ends_with_its_device() {
+        let start = Instant::now();
+        let device = Caller::Device("d7".into());
+        let id = sign(PathBuf::from("/tmp/a.mp4"), Listener::Tailnet(1), &device, start);
+        for other in [Listener::Local, Listener::Remote(0)] {
+            assert_eq!(signed(&id, other, start, |_| true), None);
+        }
+        assert!(signed(&id, Listener::Tailnet(2), start, |d| d == "d7").is_some(), "another connection of the kind");
+        assert_eq!(signed(&id, Listener::Tailnet(1), start, |_| false), None);
     }
 
     #[test]

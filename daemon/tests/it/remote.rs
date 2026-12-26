@@ -2019,3 +2019,220 @@ async fn revoking_a_device_ends_its_request_that_is_still_arriving() {
     assert!(!path.exists());
     drop(daemon);
 }
+
+/// A wheeld with a remote listener on a scratch folder, its token and its certificate's fingerprint.
+struct Listening {
+    dir: Scratch,
+    daemon: Option<Daemon>,
+    local: u16,
+    remote: u16,
+    token: String,
+    fingerprint: String,
+}
+
+impl Listening {
+    async fn new(name: &str) -> Listening {
+        let dir = Scratch(std::env::temp_dir().join(format!("wheeld-{name}-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&dir.0);
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let (local, remote) = (free_port(), free_port());
+        std::fs::write(dir.0.join("wheel.toml"), format!("[remote]\nlisten = \"127.0.0.1:{remote}\"\n")).unwrap();
+        let daemon = Some(start(&dir.0, local));
+        let token = std::fs::read_to_string(dir.0.join("token")).unwrap().trim().to_string();
+        let fingerprint = remote_info(local, &token).await["fingerprint"].as_str().unwrap().to_string();
+        Listening { dir, daemon, local, remote, token, fingerprint }
+    }
+
+    /// The pairing connection, just after its `paired` frame, and that frame.
+    async fn pair(&self, name: &str) -> (Remote, serde_json::Value) {
+        let token = local_call(self.local, &self.token, r#"{"op":"pairing_issue","req":1}"#, "pairing").await["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut ws = remote_ws(self.remote, &self.fingerprint, &format!("pair={token}&name={name}")).await.unwrap();
+        let paired = next_event(&mut ws, "paired").await.unwrap();
+        (ws, paired)
+    }
+
+    async fn device_names(&self) -> Vec<String> {
+        let devices = local_call(self.local, &self.token, r#"{"op":"device_list","req":1}"#, "devices").await;
+        devices["devices"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    fn saved(&self) -> Vec<serde_json::Value> {
+        serde_json::from_str(&std::fs::read_to_string(self.dir.0.join("devices.json")).unwrap()).unwrap()
+    }
+
+    /// Stop wheeld, `edit` what it saved about each device, and start it again.
+    fn restart_with(&mut self, edit: impl Fn(&mut serde_json::Value)) {
+        self.daemon = None;
+        let mut devices = self.saved();
+        devices.iter_mut().for_each(edit);
+        std::fs::write(self.dir.0.join("devices.json"), serde_json::to_string(&devices).unwrap()).unwrap();
+        self.daemon = Some(start(&self.dir.0, self.local));
+    }
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+#[tokio::test]
+async fn a_credential_unused_for_30_days_is_refused_and_its_device_is_removed() {
+    let mut wheeld = Listening::new("unused").await;
+    let mut keys = Vec::new();
+    for name in ["Stale", "Recent", "Undated"] {
+        let (mut ws, paired) = wheeld.pair(name).await;
+        let key = paired["credential"].as_str().unwrap().to_string();
+        let _ = ws.close(None).await;
+        remote_status(wheeld.remote, &wheeld.fingerprint, &key).await.expect("just paired");
+        keys.push(key);
+    }
+    let day = 24 * 60 * 60 * 1000;
+    wheeld.restart_with(|d| match d["name"].as_str().unwrap() {
+        "Stale" => d["last_seen_ms"] = (unix_ms() - 31 * day).into(),
+        "Recent" => d["last_seen_ms"] = (unix_ms() - 29 * day).into(),
+        _ => {
+            d.as_object_mut().unwrap().remove("last_seen_ms");
+        }
+    });
+    assert_eq!(wheeld.device_names().await, ["Recent", "Undated"]);
+    let status = |key: String| {
+        let wheeld = &wheeld;
+        async move { remote_status(wheeld.remote, &wheeld.fingerprint, &key).await }
+    };
+    let refused = status(keys[0].clone()).await.expect_err("31 days unused");
+    assert!(refused.to_string().contains("401"), "{refused:#}");
+    status(keys[1].clone()).await.expect("29 days unused");
+    status(keys[2].clone()).await.expect("no recorded use");
+}
+
+#[tokio::test]
+async fn a_pairing_the_device_never_presented_its_credential_for_leaves_no_device() {
+    let mut wheeld = Listening::new("pending").await;
+    // Lost drops with the paired frame on its way. Read takes the frame and goes on using the
+    // pairing connection, which says nothing about whether it kept the credential.
+    drop(wheeld.pair("Lost").await);
+    let (mut ws, _) = wheeld.pair("Read").await;
+    ws.send(Message::text(r#"{"op":"status","req":1}"#)).await.unwrap();
+    next_event(&mut ws, "status").await.unwrap();
+    let _ = ws.close(None).await;
+    let (_, paired) = wheeld.pair("Kept").await;
+    let kept = paired["credential"].as_str().unwrap().to_string();
+    remote_status(wheeld.remote, &wheeld.fingerprint, &kept).await.expect("the received credential works");
+    let pending = |name: &str| wheeld.saved().iter().find(|d| d["name"] == name).unwrap().get("pending_until_ms").is_some();
+    assert!(pending("Lost") && pending("Read") && !pending("Kept"));
+    wheeld.restart_with(|d| {
+        if d.get("pending_until_ms").is_some() {
+            d["pending_until_ms"] = (unix_ms() - 1).into();
+        }
+    });
+    assert_eq!(wheeld.device_names().await, ["Kept"]);
+    remote_status(wheeld.remote, &wheeld.fingerprint, &kept).await.expect("still works");
+}
+
+#[tokio::test]
+async fn a_signed_link_works_on_the_listener_that_signed_it_and_ends_with_its_device() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let wheeld = Listening::new("link").await;
+    let clip = wheeld.dir.0.join("clip.mp4");
+    std::fs::write(&clip, "frames").unwrap();
+    let (mut ws, paired) = wheeld.pair("Phone").await;
+    let key = paired["credential"].as_str().unwrap().to_string();
+    ws.send(Message::text(r#"{"op":"status","req":1}"#)).await.unwrap();
+    next_event(&mut ws, "status").await.unwrap();
+
+    // One request over the remote listener's TLS or the local one's TCP: the whole response.
+    let http = |remote: bool, method: &'static str, path: String, bearer: String| {
+        let wheeld = &wheeld;
+        async move {
+            let auth = if bearer.is_empty() { String::new() } else { format!("Authorization: Bearer {bearer}\r\n") };
+            let request = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n{auth}Content-Length: 0\r\nConnection: close\r\n\r\n");
+            let port = if remote { wheeld.remote } else { wheeld.local };
+            let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let mut io: Box<dyn wheel_proto::fetch::Io> = if remote {
+                let config = wheel_proto::tls::pinned(&wheeld.fingerprint).unwrap();
+                Box::new(TlsConnector::from(Arc::new(config)).connect(ServerName::try_from("localhost").unwrap(), tcp).await.unwrap())
+            } else {
+                Box::new(tcp)
+            };
+            io.write_all(request.as_bytes()).await.unwrap();
+            let mut raw = Vec::new();
+            let _ = io.read_to_end(&mut raw).await;
+            String::from_utf8_lossy(&raw).into_owned()
+        }
+    };
+    let ask = format!("/file/link?path={}&any=1", wheeld.dir.0.join("clip.mp4").display());
+    let sign = |remote: bool, bearer: String| {
+        let (http, ask) = (&http, ask.clone());
+        async move {
+            let response = http(remote, "POST", ask, bearer).await;
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+            response.split("\r\n\r\n").nth(1).unwrap().to_string()
+        }
+    };
+    let local = sign(false, wheeld.token.clone()).await;
+    let remote = sign(true, key.clone()).await;
+    for (link, own) in [(&local, false), (&remote, true)] {
+        let other = http(!own, "GET", link.clone(), String::new()).await;
+        assert!(other.starts_with("HTTP/1.1 404"), "signed on remote={own}: {other}");
+        let served = http(own, "GET", link.clone(), String::new()).await;
+        assert!(served.starts_with("HTTP/1.1 200") && served.ends_with("frames"), "signed on remote={own}: {served}");
+    }
+
+    let id = wheeld.saved()[0]["id"].as_str().unwrap().to_string();
+    local_call(wheeld.local, &wheeld.token, &format!(r#"{{"op":"device_revoke","req":1,"id":"{id}"}}"#), "ok").await;
+    let revoked = http(true, "GET", remote, String::new()).await;
+    assert!(revoked.starts_with("HTTP/1.1 404"), "{revoked}");
+    assert!(http(false, "GET", local, String::new()).await.starts_with("HTTP/1.1 200"), "the machine's own link stays");
+}
+
+#[tokio::test]
+async fn revoking_a_device_ends_its_link_download_in_progress() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let wheeld = Listening::new("link-cut").await;
+    // Far more than the socket buffers hold, so most of it is unsent when the device is revoked.
+    let size = 256 * 1024 * 1024;
+    let clip = wheeld.dir.0.join("clip.mp4");
+    std::fs::File::create(&clip).unwrap().set_len(size).unwrap();
+    let (mut ws, paired) = wheeld.pair("Phone").await;
+    let key = paired["credential"].as_str().unwrap().to_string();
+    ws.send(Message::text(r#"{"op":"status","req":1}"#)).await.unwrap();
+    next_event(&mut ws, "status").await.unwrap();
+
+    let connect = || async {
+        let config = wheel_proto::tls::pinned(&wheeld.fingerprint).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", wheeld.remote)).await.unwrap();
+        TlsConnector::from(Arc::new(config)).connect(ServerName::try_from("localhost").unwrap(), tcp).await.unwrap()
+    };
+    let mut sign = connect().await;
+    let request = format!(
+        "POST /file/link?path={}&any=1 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {key}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        clip.display()
+    );
+    sign.write_all(request.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    let _ = sign.read_to_end(&mut raw).await;
+    let link = String::from_utf8_lossy(&raw).split("\r\n\r\n").nth(1).unwrap().to_string();
+
+    // A player's connection: it sends the link and no credential.
+    let mut download = connect().await;
+    let request = format!("GET {link} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    download.write_all(request.as_bytes()).await.unwrap();
+    let mut first = [0u8; 1024];
+    download.read_exact(&mut first).await.unwrap();
+    assert!(first.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&first));
+
+    let id = wheeld.saved()[0]["id"].as_str().unwrap().to_string();
+    local_call(wheeld.local, &wheeld.token, &format!(r#"{{"op":"device_revoke","req":1,"id":"{id}"}}"#), "ok").await;
+    let rest = tokio::time::timeout(Duration::from_secs(30), async {
+        let (mut got, mut chunk) = (first.len() as u64, vec![0u8; 64 * 1024]);
+        while let Ok(n @ 1..) = download.read(&mut chunk).await {
+            got += n as u64;
+        }
+        got
+    })
+    .await
+    .expect("the revoked device's download was still open after 30 s");
+    assert!(rest < size, "the whole file arrived after the revoke: {rest} bytes");
+}

@@ -41,6 +41,8 @@ pub struct Group {
     pub update: Option<bool>,
     /// A try to open the link has failed since it was last up.
     pub failed: bool,
+    /// The server refused this app's credential, which only pairing again replaces.
+    pub unpaired: bool,
     /// The (wheeld, app) compatibility levels while they differ.
     pub behind: Option<(u32, u32)>,
     /// The `host.source` it reported: the code its wheeld runs.
@@ -385,7 +387,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
         }
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
-    let group = Group { key, id: String::new(), name, color: None, platform: String::new(), icon: String::new(), up: false, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
+    let group = Group { key, id: String::new(), name, color: None, platform: String::new(), icon: String::new(), up: false, restart: Default::default(), asked: None, update: None, failed: false, unpaired: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
     ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: pump }));
     crate::refresh_windows(cx);
 }
@@ -407,6 +409,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 entry.group.up = true;
                 entry.group.restart.up(now_ms());
                 entry.group.failed = false;
+                entry.group.unpaired = false;
                 entry.group.behind = None;
                 entry.redialled_by = None;
                 // wheeld forgot every subscription with the old socket.
@@ -419,6 +422,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     log(format!("server {key}: down: {reason}"));
                 }
                 entry.group.lose_link();
+                entry.group.unpaired = reason == crate::daemon::PAIR_AGAIN;
                 entry.group.behind = None;
                 entry.group.restart.down();
                 lose_relays(entry, &mut handed);
@@ -1063,7 +1067,7 @@ mod relay_tests {
     fn server_b() -> std::sync::mpsc::Receiver<String> {
         clear();
         let (out, sent) = Outbox::detached();
-        let group = Group { key: "b".into(), id: "b".into(), name: "mac".into(), color: None, platform: String::new(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
+        let group = Group { key: "b".into(), id: "b".into(), name: "mac".into(), color: None, platform: String::new(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, unpaired: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
         let endpoint = Endpoint::remote("wss://b/ws", "b", "t", "");
         ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
         sent

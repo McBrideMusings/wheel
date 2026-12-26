@@ -2965,6 +2965,7 @@ mod tests {
         let (output_ping, _) = mpsc::unbounded_channel();
         let agent = Agent {
             name: "w1".into(),
+            models_file: None,
             inner: Mutex::new(Inner {
                 events: VecDeque::new(),
                 event_bytes: 0,

@@ -78,7 +78,7 @@ fn dragging_a_session_heading_reorders_it_on_the_machine_that_holds_it(cx: &mut 
     let mut rig = rig(cx);
     let endpoint = crate::daemon::Endpoint::new("ws://127.0.0.1:2/ws", &std::env::temp_dir().join(format!("wheel-composer-test-{}/token", std::process::id()))).unwrap();
     crate::directory::clear();
-    let away = Group { key: "b".into(), id: "b".into(), name: "dev".into(), color: None, platform: String::new(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(),
+    let away = Group { key: "b".into(), id: "b".into(), name: "dev".into(), color: None, platform: String::new(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, unpaired: false, behind: None, source: String::new(),
         sessions: vec![("b1".into(), "projects".into()), ("b2".into(), "game".into())], tabs: vec![("b1".into(), vec![]), ("b2".into(), vec![])] };
     crate::directory::seed(away, endpoint, vec![]);
     let mut asked = crate::directory::capture_asks();

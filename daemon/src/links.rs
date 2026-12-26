@@ -39,6 +39,11 @@ impl Links {
         }
     }
 
+    /// Every device with a connection open.
+    pub(crate) fn devices(&self) -> Vec<String> {
+        self.open.lock().unwrap().values().flat_map(|(_, devices)| devices.clone()).collect()
+    }
+
     /// Cut every connection `device` authenticated on; how many there were.
     pub(crate) fn cut(&self, device: &str) -> usize {
         let open = self.open.lock().unwrap();

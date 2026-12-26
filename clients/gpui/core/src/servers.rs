@@ -384,6 +384,11 @@ fn add_tailnet(file: &std::path::Path, url: &str, device_name: &str, only_listed
 /// removal may have overtaken).
 fn keep_paired(file: &std::path::Path, mut ws: crate::daemon::Socket, mut address: Address, only_listed: bool) -> Result<Server> {
     let url = address.url.clone();
+    let listener = match address.route {
+        Route::Tailnet => Route::tailnet_socket(&url).with_context(|| format!("{url} is not a tailnet address"))?,
+        _ => url.clone(),
+    };
+    let pin = Some(address.fingerprint.clone()).filter(|f| !f.is_empty());
     if let Some(stream) = match ws.get_ref() {
         tungstenite::stream::MaybeTlsStream::Rustls(s) => Some(&s.sock),
         tungstenite::stream::MaybeTlsStream::Plain(s) => Some(s),
@@ -418,7 +423,7 @@ fn keep_paired(file: &std::path::Path, mut ws: crate::daemon::Socket, mut addres
     let route = address.route;
     let orphan = |why: String| match route {
         Route::Tailnet => anyhow::anyhow!("{why}; add the address again"),
-        _ => anyhow::anyhow!("{why}; the server lists this app as {device}: run `wheel remote revoke {device}` there"),
+        _ => anyhow::anyhow!("{why}; pair again (the server drops the unused device {device} within 5 minutes)"),
     };
     if id.is_empty() {
         return Err(orphan(format!("the wheeld at {url} reports no id; restart it to update, then pair again")));
@@ -465,6 +470,14 @@ fn keep_paired(file: &std::path::Path, mut ws: crate::daemon::Socket, mut addres
             credential_delete(&store, &key);
         }
         return Err(orphan(format!("{why:#}")));
+    }
+    // wheeld keeps the device only once it presents its credential. A failure here is not the
+    // pairing's: the app's own connection presents it too.
+    match socket(&format!("{listener}?token={credential}"), pin.as_deref()) {
+        Ok(mut presented) => {
+            let _ = presented.close(None);
+        }
+        Err(why) => crate::applog::warn(crate::applog::area::NET, &format!("presenting the new credential to server {id}: {why:#}")),
     }
     Ok(server)
 }

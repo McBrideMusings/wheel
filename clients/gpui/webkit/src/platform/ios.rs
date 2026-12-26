@@ -4,15 +4,15 @@ use crate::main_thread;
 use crate::pages::Pages;
 use block2::RcBlock;
 use objc2::{
-    AnyThread as _, MainThreadOnly, Message as _, extern_class, extern_methods,
+    AnyThread as _, MainThreadOnly, Message as _, extern_class, extern_methods, msg_send,
     rc::{Allocated, Retained},
     runtime::{AnyObject, NSObject, ProtocolObject},
 };
 use objc2_foundation::{NSDictionary, NSError, NSRect, NSString, NSURL, NSURLRequest};
 use objc2_ui_kit::{UIApplication, UIColor, UIGraphicsImageRenderer, UIGraphicsImageRendererContext, UIImage, UIResponder, UIScrollView, UIView};
 use objc2_web_kit::{
-    WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationDelegate, WKSnapshotConfiguration, WKUIDelegate,
-    WKWebViewConfiguration,
+    WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationDelegate, WKScriptMessage, WKSnapshotConfiguration,
+    WKUIDelegate, WKWebViewConfiguration,
 };
 use serde_json::Value;
 use std::{ptr::NonNull, rc::Weak};
@@ -122,6 +122,16 @@ impl WKWebView {
         #[unsafe(method_family = none)]
         pub unsafe fn evaluateJavaScript_completionHandler(&self, java_script_string: &NSString, completion_handler: Option<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>);
 
+        #[unsafe(method(evaluateJavaScript:inFrame:inContentWorld:completionHandler:))]
+        #[unsafe(method_family = none)]
+        pub unsafe fn evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+            &self,
+            java_script_string: &NSString,
+            frame: Option<&WKFrameInfo>,
+            content_world: &WKContentWorld,
+            completion_handler: Option<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>,
+        );
+
         #[unsafe(method(callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:))]
         #[unsafe(method_family = none)]
         pub unsafe fn callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
@@ -137,6 +147,18 @@ impl WKWebView {
         #[unsafe(method_family = none)]
         pub unsafe fn takeSnapshotWithConfiguration_completionHandler(&self, snapshot_configuration: Option<&WKSnapshotConfiguration>, completion_handler: &block2::DynBlock<dyn Fn(*mut UIImage, *mut NSError)>);
     );
+}
+
+/// `WKScriptMessage.webView`, which objc2-web-kit declares for macOS only.
+#[allow(non_snake_case)]
+pub trait MessageView {
+    unsafe fn webView(&self) -> Option<Retained<WKWebView>>;
+}
+
+impl MessageView for WKScriptMessage {
+    unsafe fn webView(&self) -> Option<Retained<WKWebView>> {
+        unsafe { msg_send![self, webView] }
+    }
 }
 
 pub type Slot = UIView;
