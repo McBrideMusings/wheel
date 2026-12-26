@@ -39,7 +39,7 @@ const GENERIC_STEMS: &[&str] = &["__main__", "main", "index", "app", "run", "lau
 /// Folders a script sits in that say nothing about the program either.
 const GENERIC_DIRS: &[&str] = &["bin", "dist", "lib", "src", "build", "out", "cli"];
 /// Entries that name a shell: a shell is the terminal itself, never a tile.
-const NEVER_MATCHED: &[&str] = &["bash", "zsh", "fish", "nushell", "shell-curl", "settings"];
+const NEVER_MATCHED: &[&str] = &["bash", "zsh", "fish", "nushell", "shell-curl", "settings", "empty"];
 
 /// The tile for the program a terminal runs; none at a shell prompt or for a program the
 /// catalogue does not know.
@@ -147,12 +147,12 @@ mod tests {
     }
 
     #[test]
-    fn every_entry_has_a_mark_and_the_catalogue_holds_all_173() {
-        assert_eq!(GLYPHS.len(), 173);
+    fn every_entry_has_a_mark_and_the_catalogue_holds_all_174() {
+        assert_eq!(GLYPHS.len(), 174);
         let mut ids: Vec<&str> = GLYPHS.iter().map(|g| g.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 173, "ids are unique");
+        assert_eq!(ids.len(), 174, "ids are unique");
         for g in GLYPHS {
             match g.art {
                 Art::Symbol(s) => assert!(!s.is_empty(), "{}", g.id),

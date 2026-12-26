@@ -57,6 +57,7 @@ compare: build
 	python3 tools/compare.py
 
 # The GPUI iPhone app: wheel-ios (ios/) as a static library, linked by the UIKit host in ios/host.
+# The simulator build is signed ad hoc: an unsigned app has no application identifier, and the Keychain refuses it (-34018).
 # IOS_ENV, when set, launches it with those variables (`IOS_ENV="WHEEL_IOS_SCREEN=text_input"`).
 SIM ?= booted
 IOS_TARGET ?= aarch64-apple-ios-sim
@@ -66,7 +67,7 @@ ios-sim:
 	xcodegen generate --spec ios/host/project.yml
 	xcodebuild -quiet -project ios/host/WheelGPUI.xcodeproj -scheme WheelGPUI -sdk iphonesimulator -configuration Debug \
 		-derivedDataPath target/ios/build WHEEL_IOS_LIB_DIR=$(CURDIR)/target/$(IOS_TARGET)/debug ARCHS=arm64 \
-		CODE_SIGNING_ALLOWED=NO build
+		CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual build
 	xcrun simctl install $(SIM) $(IOS_APP)
 ifneq ($(IOS_ENV),)
 	env $(foreach kv,$(IOS_ENV),SIMCTL_CHILD_$(kv)) xcrun simctl launch --terminate-running-process $(SIM) com.piercemakes.wheel.gpui

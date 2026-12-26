@@ -52,13 +52,17 @@ public enum BrowserConsole {
     })();
     """#
 
+    /// The longest console line kept. The script cuts its own lines to this, and a page can post
+    /// to the handler itself, so the cut is made again here.
+    public static let longestLine = 4096
+
     /// One message from the script: `reset` for a page load, else a console entry.
     public static func decode(_ body: Any) -> (reset: Bool, entry: ConsoleEntry?)? {
         guard let body = body as? [String: Any] else { return nil }
         if body["reset"] as? Bool == true { return (true, nil) }
         guard let level = body["level"] as? String, let text = body["text"] as? String,
               let time = (body["time"] as? NSNumber)?.uint64Value else { return nil }
-        return (false, ConsoleEntry(time: time, level: level, text: text,
+        return (false, ConsoleEntry(time: time, level: level, text: String(text.prefix(longestLine)),
                                     url: body["url"] as? String, line: (body["line"] as? NSNumber)?.uint32Value))
     }
 }

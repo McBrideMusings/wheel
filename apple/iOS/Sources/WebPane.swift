@@ -35,6 +35,7 @@ final class WebPane: NSObject, WKNavigationDelegate {
         view = WKWebView(frame: .zero, configuration: config)
         super.init()
         view.navigationDelegate = self
+        view.addGestureRecognizer(PageSwipeHold())
         pages.onDocument = { [weak self] code in self?.status = code }
         sound = PageSound(view) { [weak self] playing in
             guard let self, sounding != playing else { return }

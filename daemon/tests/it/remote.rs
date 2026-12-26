@@ -548,6 +548,14 @@ async fn a_peer_presenting_wrong_tokens_is_refused_even_with_a_right_one() {
         .unwrap()
         .to_string();
 
+    let earlier = local_call(local, token, r#"{"op":"pairing_issue","req":2}"#, "pairing").await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut phone = remote_ws(remote, &fingerprint, &format!("pair={earlier}&name=Phone")).await.unwrap();
+    let credential = next_event(&mut phone, "paired").await.unwrap()["credential"].as_str().unwrap().to_string();
+    drop(phone);
+
     for _ in 0..5 {
         let refused = remote_ws(remote, &fingerprint, "token=wrong")
             .await
@@ -558,6 +566,12 @@ async fn a_peer_presenting_wrong_tokens_is_refused_even_with_a_right_one() {
         .await
         .unwrap_err();
     assert!(blocked.to_string().contains("429"), "{blocked}");
+    let wrong = remote_ws(remote, &fingerprint, "token=wrong").await.unwrap_err();
+    assert!(wrong.to_string().contains("429"), "{wrong}");
+    // The paired phone shares the blocked address and is still let in.
+    let mut phone = remote_ws(remote, &fingerprint, &format!("token={credential}")).await.unwrap();
+    phone.send(Message::text(r#"{"op":"status","req":3}"#)).await.unwrap();
+    next_event(&mut phone, "status").await.unwrap();
     drop(daemon);
 }
 
@@ -1898,4 +1912,110 @@ async fn a_paired_mac_draws_mac_shots_and_only_a_phone_offer_counts_as_a_phone()
         tokio::time::timeout(Duration::from_millis(200), next_event(&mut phone, "render_pane")).await.is_err(),
         "the phone was asked for a Mac shot"
     );
+}
+
+/// A connection that finishes its handshake and sends no request head, or only part of one, is
+/// closed within wheeld's limit for a head; a paired device's quiet socket stays open past it.
+#[tokio::test]
+async fn a_connection_that_sends_no_request_is_closed_and_a_paired_socket_is_not() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = Scratch(std::env::temp_dir().join(format!("wheeld-remote-head-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let (local, remote) = (free_port(), free_port());
+    std::fs::write(dir.0.join("wheel.toml"), format!("[remote]\nlisten = \"127.0.0.1:{remote}\"\n")).unwrap();
+    let daemon = start(&dir.0, local);
+    let token = std::fs::read_to_string(dir.0.join("token")).unwrap();
+    let token = token.trim();
+    let fingerprint = remote_info(local, token).await["fingerprint"].as_str().unwrap().to_string();
+
+    let pair = local_call(local, token, r#"{"op":"pairing_issue","req":1}"#, "pairing").await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut paired = remote_ws(remote, &fingerprint, &format!("pair={pair}&name=Quiet")).await.unwrap();
+    next_event(&mut paired, "paired").await.unwrap();
+
+    let connect = || async {
+        let config = wheel_proto::tls::pinned(&fingerprint).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", remote)).await.unwrap();
+        TlsConnector::from(Arc::new(config)).connect(ServerName::try_from("localhost").unwrap(), tcp).await.unwrap()
+    };
+    let mut silent = connect().await;
+    let mut partial = connect().await;
+    partial.write_all(b"GET /ws HTTP/1.1\r\nHost: localhost\r\n").await.unwrap();
+    let began = Instant::now();
+    let mut byte = [0u8; 1];
+    // wheeld's limit is 10 s; neither may outlive it by more than the margin.
+    for (name, held) in [("silent", &mut silent), ("partial head", &mut partial)] {
+        let ended = tokio::time::timeout(Duration::from_secs(16), async {
+            // A 408 may precede the close: read to the end.
+            loop {
+                match held.read(&mut byte).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+        })
+        .await;
+        assert!(ended.is_ok(), "the {name} connection was still open after {:?}", began.elapsed());
+    }
+    assert!(began.elapsed() >= Duration::from_secs(8), "closed after only {:?}", began.elapsed());
+
+    // The paired socket said nothing for the whole of that and still answers.
+    paired.send(Message::text(r#"{"op":"status","req":7}"#)).await.unwrap();
+    next_event(&mut paired, "status").await.unwrap();
+    drop(daemon);
+}
+
+/// Revoking a device cuts a connection of its that is not the socket: here a request whose body
+/// is still arriving, which no handler is watching.
+#[tokio::test]
+async fn revoking_a_device_ends_its_request_that_is_still_arriving() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = Scratch(std::env::temp_dir().join(format!("wheeld-remote-cut-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let (local, remote) = (free_port(), free_port());
+    std::fs::write(dir.0.join("wheel.toml"), format!("[remote]\nlisten = \"127.0.0.1:{remote}\"\n")).unwrap();
+    let daemon = start(&dir.0, local);
+    let token = std::fs::read_to_string(dir.0.join("token")).unwrap();
+    let token = token.trim();
+    let fingerprint = remote_info(local, token).await["fingerprint"].as_str().unwrap().to_string();
+    let pair = local_call(local, token, r#"{"op":"pairing_issue","req":1}"#, "pairing").await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut phone = remote_ws(remote, &fingerprint, &format!("pair={pair}&name=Phone")).await.unwrap();
+    let paired = next_event(&mut phone, "paired").await.unwrap();
+    let (device, credential) = (paired["device"].as_str().unwrap(), paired["credential"].as_str().unwrap());
+    drop(phone);
+
+    let config = wheel_proto::tls::pinned(&fingerprint).unwrap();
+    let tcp = TcpStream::connect(("127.0.0.1", remote)).await.unwrap();
+    let mut upload =
+        TlsConnector::from(Arc::new(config)).connect(ServerName::try_from("localhost").unwrap(), tcp).await.unwrap();
+    let path = dir.0.join("never-written");
+    let head = format!(
+        "PUT /file?path={} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {credential}\r\nContent-Length: 1000\r\n\r\npart",
+        path.display()
+    );
+    upload.write_all(head.as_bytes()).await.unwrap();
+    let mut byte = [0u8; 1];
+    let early = tokio::time::timeout(Duration::from_millis(700), upload.read(&mut byte)).await;
+    assert!(early.is_err(), "wheeld answered before the body arrived: {early:?}");
+
+    local_call(local, token, &format!(r#"{{"op":"device_revoke","req":2,"id":"{device}"}}"#), "ok").await;
+    let ended = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match upload.read(&mut byte).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the revoked device's upload was still open after 3 s");
+    assert!(!path.exists());
+    drop(daemon);
 }

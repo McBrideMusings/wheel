@@ -37,9 +37,18 @@ impl Client {
             && self.speech.dictation.heard.as_ref().map(|h| h.id) != Some(heard.id)
             && heard.window == self.dictation_key()
         {
-            let draft = self.draft(&heard.owner);
             self.log(format!("dictation: {} chars into {}", heard.text.chars().count(), heard.owner));
-            self.set_draft(&heard.owner, crate::dictation::dictated(&draft, &heard.text));
+            match heard.owner.strip_prefix("term:") {
+                Some(pane) => {
+                    if !self.term_paste_line(pane, &heard.text) {
+                        self.log(format!("dictation: terminal pane {pane} took no text"));
+                    }
+                }
+                None => {
+                    let draft = self.draft(&heard.owner);
+                    self.set_draft(&heard.owner, crate::dictation::dictated(&draft, &heard.text));
+                }
+            }
         }
         // Only the level moved: a window not showing the orb draws nothing new.
         let level_only = self.speech.dictation == *dictation && self.speech.voice.same_but_level(voice) && self.speech.manage == *manage;
@@ -107,32 +116,66 @@ impl Client {
         format!("{}@{}", self.window_id(), self.server())
     }
 
-    /// The modifiers changed: holding ⌥ alone in a composer dictates into it until let go
-    /// (`composer::TalkHold`, HANDOFF.md §7.3).
-    pub fn talk_modifiers(&mut self, m: &gpui::Modifiers, cx: &mut Context<Self>) {
-        let alone = m.alt && !m.platform && !m.control && !m.shift && !m.function;
-        let agent = self.typing_agent().map(|(a, _)| a).filter(|a| !self.speech.dictation.busy_for(a) && !self.speech.dictation.recording_for(a));
-        let step = self.talk_hold.modifiers(m.alt, alone, agent.as_deref());
-        self.talk_step(step, cx);
+    /// Where the dictate chord puts words now: the terminal with the keyboard, as `term:<pane>`,
+    /// else the agent whose composer has it.
+    pub(super) fn dictation_target(&self) -> Option<String> {
+        // An embed is a terminal while it has a term; a pane only while it shows one, since
+        // switching it to chat leaves its entry in `terms.panes`.
+        let terminal = self.keyboard_target().filter(|t| match t.contains('#') {
+            true => self.terms.panes.contains_key(t),
+            false => self.focused_leaf().is_some_and(|l| l.id == *t && l.kind == "terminal" && l.term.is_some()),
+        });
+        match terminal {
+            Some(pane) => Some(format!("term:{pane}")),
+            None => self.typing_agent().map(|(agent, _)| agent),
+        }
     }
 
-    fn talk_step(&mut self, step: crate::composer::Hold, cx: &mut Context<Self>) {
-        use crate::composer::{Hold, TALK_HOLD_MS};
-        match step {
-            Hold::Arm(id) => {
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(std::time::Duration::from_millis(TALK_HOLD_MS)).await;
-                    let _ = this.update(cx, |this, cx| {
-                        let step = this.talk_hold.fired(id);
-                        this.talk_step(step, cx);
-                    });
-                }).detach();
-            }
-            Hold::Start(agent) | Hold::Stop(agent) => {
-                self.toggle_dictation(&agent);
-                cx.notify();
-            }
-            Hold::Nothing => {}
+    /// The dictate chord went down: record until it is let go.
+    pub(super) fn talk_press(&mut self, k: &gpui::Keystroke) {
+        let Some(owner) = self.dictation_target() else { return };
+        let m = k.modifiers;
+        if !self.talk_hold.press(&owner, &k.key, [m.control, m.alt, m.shift, m.platform]) {
+            return;
+        }
+        self.press(format!("dictate hold {owner}"));
+        speech::send(Cmd::DictationStart { agent: owner, window: self.dictation_key() });
+    }
+
+    pub fn talk_key_up(&mut self, k: &gpui::Keystroke) {
+        let ended = self.talk_hold.key_up(&k.key);
+        self.talk_end(ended);
+    }
+
+    pub fn talk_modifiers(&mut self, m: &gpui::Modifiers) {
+        let ended = self.talk_hold.modifiers([m.control, m.alt, m.shift, m.platform]);
+        self.talk_end(ended);
+    }
+
+    /// The window stopped being active, so no release will reach it.
+    pub fn talk_release(&mut self) {
+        let ended = self.talk_hold.release();
+        self.talk_end(ended);
+    }
+
+    fn talk_end(&mut self, ended: Option<String>) {
+        let Some(owner) = ended else { return };
+        self.press(format!("dictate release {owner}"));
+        speech::send(Cmd::DictationStop { agent: owner, window: self.dictation_key() });
+    }
+
+    /// Run from the palette, which holds nothing: start, or stop what is recording.
+    pub(super) fn toggle_dictation_here(&mut self) {
+        if let Some(owner) = self.dictation_target() {
+            self.toggle_dictation(&owner);
+        }
+    }
+
+    /// Something was typed into terminal `pane`: a dictation failure drawn over it has been seen.
+    pub(super) fn dismiss_terminal_dictation(&mut self, pane: &str) {
+        let owner = &self.speech.dictation.problem_owner;
+        if owner.as_deref().and_then(|o| o.strip_prefix("term:")) == Some(pane) {
+            speech::send(Cmd::DictationDismiss { agent: format!("term:{pane}") });
         }
     }
 
@@ -149,6 +192,7 @@ impl Client {
     /// The window is closing or leaving this wheeld: a recording started here stops, since
     /// nothing would show it.
     pub(super) fn drop_dictation(&mut self) {
+        self.talk_hold.release();
         let d = &self.speech.dictation;
         if d.window.as_deref() == Some(self.dictation_key().as_str()) &&d.phase == crate::dictation::Phase::Recording {
             speech::send(Cmd::DictationCancel);
@@ -379,7 +423,7 @@ impl Client {
         if let Some(s) = self.voice.as_mut().filter(|_| finished) {
             s.owed = false;
         }
-        speech::send(Cmd::VoiceSaid { turn, text: text.to_owned(), done });
+        speech::send(Cmd::VoiceSaid { turn, text: text.to_owned(), done, reply });
     }
 
     pub(super) fn voice_action(&mut self, action: &str) {
@@ -449,11 +493,11 @@ impl Client {
     /// dictation's prompt has.
     pub(super) fn voice_prompt(&self, agent: &str, cx: &mut Context<Self>) -> gpui::Div {
         let v = &self.speech.voice;
-        let models = [self.speech.manage.chosen, crate::speech_models::SILERO_VAD].iter().map(|m| m.described()).collect::<Vec<_>>().join(" and ");
+        let models = voice_models(self.speech.manage.chosen);
         let text = if v.phase == Phase::Downloading {
             format!("Downloading the speech models, {}%", (v.progress * 100.).floor() as u32)
         } else {
-            format!("Voice mode turns your speech into text on this Mac, and hears when you stop, with two models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", crate::speech_models::root().display())
+            format!("Voice mode turns your speech into text on this Mac, and hears when you finish, with models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", crate::speech_models::root().display())
         };
         div().flex_none().h(px(composer::DICTATION_PROMPT)).mt_1().px_2().py_1().rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
             .flex().gap_2().text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
@@ -518,10 +562,10 @@ impl Client {
             None => text.text_ellipsis().children(note.map(|(n, color)| div().text_color(rgb(color)).overflow_hidden().text_ellipsis().child(n))),
         };
         // With no prompt above it, the pill offers the download itself; the prompt's words are its tip.
-        let models = [self.speech.manage.chosen, crate::speech_models::SILERO_VAD].iter().map(|m| m.described()).collect::<Vec<_>>().join(" and ");
+        let models = voice_models(self.speech.manage.chosen);
         let download = (v.phase == Phase::Asking && !prompted).then(|| div().id(gpui::ElementId::Name(format!("voice-download-{agent}").into())).relative().flex_none().h(px(30.)).px_3().rounded_full()
             .flex().items_center().cursor_pointer().bg(rgb(crate::racks::SURFACE_SELECTED)).text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).child("Download")
-            .tooltip(crate::tooltip::tip(&format!("Voice mode turns your speech into text on this Mac, and hears when you stop, with two models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", crate::speech_models::root().display())))
+            .tooltip(crate::tooltip::tip(&format!("Voice mode turns your speech into text on this Mac, and hears when you finish, with models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", crate::speech_models::root().display())))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.voice_action("download");
@@ -565,6 +609,13 @@ fn meter_bars(level: f32) -> [f32; BARS] {
     const SHAPE: [f32; BARS] = [0.35, 0.7, 1., 0.55, 0.85, 0.4, 0.65];
     let level = level.clamp(0., 1.);
     SHAPE.map(|s| s * level)
+}
+
+/// What voice mode downloads, as one English list.
+fn voice_models(chosen: crate::speech_models::Model) -> String {
+    let mut names = [chosen].into_iter().chain(crate::speech_models::VOICE_ONLY).map(|m| m.described()).collect::<Vec<_>>();
+    let last = names.pop().unwrap_or_default();
+    if names.is_empty() { last } else { format!("{} and {last}", names.join(", ")) }
 }
 
 #[cfg(test)]

@@ -1824,6 +1824,16 @@ pub enum ClientMsg {
         pane: String,
         on: bool,
     },
+    /// Pin a pane, or with `on` false unpin it. A client keeps the page of a pinned web, browser
+    /// or plugin pane loaded while no window shows it, a backgrounded pane's included; the page
+    /// is hidden, so it runs on only while it plays sound. Saved with the pane, kept when it moves
+    /// or changes kind.
+    PanePin {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+        on: bool,
+    },
     /// Name a pane. Every client is told through the layout broadcast; the name is saved with the
     /// pane. An empty name clears it, and the pane reads its title or its kind again.
     PaneRename {
@@ -2003,6 +2013,10 @@ pub enum ClientMsg {
     /// This connection can send a live feed of a pane it shows and apply input to it, so the
     /// daemon may send it `feed_start`. Sent once after connecting.
     FeedOffer {},
+    /// `feed_offer` from the iPhone app: it sends its own copy of a pane, to the watchers of
+    /// `/feed/<pane>/phone`, and takes no input. An op of its own, so a phone never offers to a
+    /// `wheeld` that would take it for the Mac.
+    FeedOfferPhone {},
     /// Feed `id` is over: the client cannot send it, or the person stopped it. `message` says why.
     FeedEnded { id: u64, message: String },
     /// The answer to `feed_input` number `input` of feed `id`; `error` when the events were not applied.
@@ -5138,6 +5152,10 @@ pub enum Node {
         /// moves or changes kind.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         quiet: bool,
+        /// A client keeps the pane's page loaded while no window shows it (`pane_pin`). Saved
+        /// with the pane, kept when it moves or changes kind.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pinned: bool,
         /// The directory the pane is in, whatever its kind: a terminal's live shell directory, the
         /// directory an agent runs in, the folder an artifact or plugin pane was opened from, the
         /// folder a Files pane shows; a browser or empty pane holds the one it inherited. The

@@ -365,6 +365,7 @@ struct PaneModifiers: ViewModifier {
                     view = attach(DragGesture(minimumDistance: distance, coordinateSpace: .global)
                         .onChanged { drag in if has("onChanged") { tree.raise(node, "\(base).onChanged", paneDragValue(drag)) } }
                         .onEnded { drag in if has("onEnded") { tree.raise(node, "\(base).onEnded", paneDragValue(drag)) } })
+                    view = AnyView(view.holdsPageSwipes())
                 case "LongPressGesture" where paneHasClosure(spec, ["onEnded"]):
                     let seconds = spec.dictionaryValue?["minimumDuration"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil } ?? 0.5
                     let reach = spec.dictionaryValue?["maximumDistance"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil } ?? 10

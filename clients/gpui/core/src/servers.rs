@@ -86,7 +86,39 @@ fn place() -> Place {
             false
         }
     };
-    place_for(home.as_deref(), account_home().as_deref(), bundled)
+    let place = place_for(home.as_deref(), account_home().as_deref(), bundled);
+    #[cfg(target_os = "ios")]
+    let place = on_phone(place);
+    place
+}
+
+/// The iPhone keeps credentials in its Keychain, which no backup copies off the device; a file
+/// left by a build that kept them there is moved in once and deleted.
+#[cfg(target_os = "ios")]
+fn on_phone(place: Place) -> Place {
+    static MOVED: std::sync::Once = std::sync::Once::new();
+    if let Store::File(file) = &place.store {
+        MOVED.call_once(|| {
+            if let Err(e) = move_credentials(file, |id, credential| keychain::set_generic_password(KEYCHAIN_SERVICE, id, credential.as_bytes()).map_err(|e| e.to_string())) {
+                eprintln!("wheel-gpui: {e:#}");
+            }
+        });
+    }
+    Place { store: Store::Keychain, dir: place.dir }
+}
+
+/// Give every credential in `file` to `keep`, then delete the file. A credential `keep` refuses
+/// leaves the file as it was, so nothing is lost and the next launch tries again.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+fn move_credentials(file: &std::path::Path, keep: impl Fn(&str, &str) -> std::result::Result<(), String>) -> Result<()> {
+    let map = read_map(file)?;
+    for (id, credential) in &map {
+        keep(id, credential).map_err(|why| anyhow::anyhow!("moving {id}'s credential out of {}: {why}", file.display()))?;
+    }
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| format!("deleting {}", file.display())),
+        _ => Ok(()),
+    }
 }
 
 fn store() -> Store {
@@ -113,10 +145,28 @@ fn write_map(file: &std::path::Path, map: &std::collections::BTreeMap<String, St
     std::fs::rename(&tmp, file).with_context(|| format!("writing {}", file.display()))
 }
 
-/// The Keychain's generic passwords. Only macOS has one, and `place_for` names it only for a bundled app.
+/// The Keychain's generic passwords: the Mac's for a bundled app (`place_for`), and the iPhone's.
 #[cfg(target_os = "macos")]
 use security_framework::passwords as keychain;
-#[cfg(not(target_os = "macos"))]
+/// The iPhone's items stay on the device (no backup or iCloud copy holds them) and can be read
+/// once the phone has been unlocked since it started, so a reconnect in the background works.
+#[cfg(target_os = "ios")]
+mod keychain {
+    use security_framework::access_control::{ProtectionMode, SecAccessControl};
+    use security_framework::passwords::{self, PasswordOptions};
+    pub use security_framework::base::Error;
+    pub use security_framework::passwords::{delete_generic_password, get_generic_password};
+
+    pub fn set_generic_password(service: &str, account: &str, password: &[u8]) -> Result<(), Error> {
+        // An item made before has its own protection class, which an update keeps: start clean.
+        let _ = delete_generic_password(service, account);
+        let mut options = PasswordOptions::new_generic_password(service, account);
+        options.set_access_control(SecAccessControl::create_with_protection(Some(ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly), 0)?);
+        options.set_access_synchronized(Some(false));
+        passwords::set_generic_password_options(password, options)
+    }
+}
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod keychain {
     #[derive(Debug)]
     pub struct Error;
@@ -566,6 +616,29 @@ mod tests {
     fn server(urls: &[&str], answered: Option<&str>) -> Server {
         let addresses = urls.iter().map(|u| Address { route: Route::of(u).unwrap(), url: (*u).into(), fingerprint: String::new(), device: String::new() }).collect();
         Server { id: "a-1".into(), label: "dev".into(), addresses, answered: answered.map(Into::into), enabled: true }
+    }
+
+    #[test]
+    fn credentials_in_a_file_move_to_the_keychain_and_the_file_goes() {
+        let dir = std::env::temp_dir().join(format!("wheel-move-credentials-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(CREDENTIAL_FILE);
+        let held: std::collections::BTreeMap<String, String> = [("a".to_owned(), "one".to_owned()), ("b".to_owned(), "two".to_owned())].into();
+        write_map(&file, &held).unwrap();
+        // A Keychain that refuses leaves the file whole.
+        assert!(move_credentials(&file, |id, _| if id == "b" { Err("locked".into()) } else { Ok(()) }).is_err());
+        assert_eq!(read_map(&file).unwrap(), held);
+        let kept = std::cell::RefCell::new(Vec::new());
+        move_credentials(&file, |id, credential| {
+            kept.borrow_mut().push((id.to_owned(), credential.to_owned()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(kept.into_inner(), [("a".to_owned(), "one".to_owned()), ("b".to_owned(), "two".to_owned())]);
+        assert!(!file.exists());
+        // No file is a fresh install: nothing to move.
+        move_credentials(&file, |_, _| panic!("nothing to keep")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

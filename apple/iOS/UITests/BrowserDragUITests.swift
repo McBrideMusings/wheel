@@ -24,7 +24,7 @@ final class BrowserDragUITests: XCTestCase {
         app.launch()
         app.openSpace()
         expectPages("[grid] grid")
-        let title = app.buttons["page title"]
+        let title = app.pageTitle
         XCTAssertTrue(title.waitForExistence(timeout: 20), "the browser's header shows")
         sync("loaded")
 
@@ -53,6 +53,17 @@ final class BrowserDragUITests: XCTestCase {
         expectPages("[grid] grid")
         sync("agent-swipe")
 
+        // The browser is the first page: a drag right along its header leaves the space.
+        let left = app.coordinate(withNormalizedOffset: .zero)
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "the header is out")
+        let height = title.frame.midY
+        left.withOffset(CGVector(dx: title.frame.minX + 12, dy: height))
+            .press(forDuration: 0.05, thenDragTo: left.withOffset(CGVector(dx: title.frame.minX + 320, dy: height)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(app.descendants(matching: .any)["pages"].waitForNonExistence(timeout: 10), "a header swipe right on the first page goes home")
+        app.openSpace()
+        expectPages("[grid] grid")
+
         // A swipe up on the header tucks it, and a tap on the label brings it back.
         let label = app.buttons["browser-show-header"]
         XCTAssertTrue(title.waitForExistence(timeout: 10), "the header is out")
@@ -65,8 +76,8 @@ final class BrowserDragUITests: XCTestCase {
         label.tap()
         XCTAssertTrue(title.waitForExistence(timeout: 5), "a tap on the label brings the header back")
 
-        // A tap on the name opens the panel; its bookmark takes the phone to a tall page.
-        title.tap()
+        // A tap on the ⋯ opens the panel; its bookmark takes the phone to a tall page.
+        app.paneMenu.tap()
         XCTAssertTrue(app.textFields["browser-address"].waitForExistence(timeout: 5), "the panel shows the address")
         for id in ["browser-back", "browser-forward", "browser-reload", "browser-home", "browser-open-external"] {
             XCTAssertTrue(app.buttons[id].exists, "the panel shows \(id)")
@@ -84,20 +95,6 @@ final class BrowserDragUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5), "a scroll up brings it back")
         sync("scrolled-up")
         shot("header")
-
-        // Pinned, the browser loses the page header: the sheet's button opens the same panel.
-        app.paneMenu.tap()
-        let pin = app.buttons["Pin"]
-        XCTAssertTrue(pin.waitForExistence(timeout: 5), "the pane menu offers Pin")
-        pin.tap()
-        let controls = app.buttons["pin sheet browser"]
-        XCTAssertTrue(controls.waitForExistence(timeout: 10), "the sheet's header has the browser's button")
-        XCTAssertFalse(label.exists, "no header label in the sheet")
-        shot("pinned")
-        controls.tap()
-        XCTAssertTrue(app.textFields["browser-address"].waitForExistence(timeout: 5), "the sheet's button opens the panel")
-        shot("pinned-panel")
-        sync("pinned")
     }
 
     private func shot(_ name: String) {

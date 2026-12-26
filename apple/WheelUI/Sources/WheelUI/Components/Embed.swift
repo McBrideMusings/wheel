@@ -130,7 +130,11 @@ struct EmbeddedWebView: NSViewRepresentable {
 struct EmbeddedWebView: UIViewRepresentable {
     let url: URL
     func makeCoordinator() -> EmbeddedWebLoader { EmbeddedWebLoader() }
-    func makeUIView(context: Context) -> WKWebView { context.coordinator.make(url) }
+    func makeUIView(context: Context) -> WKWebView {
+        let web = context.coordinator.make(url)
+        web.addGestureRecognizer(PageSwipeHold())
+        return web
+    }
     func updateUIView(_ web: WKWebView, context: Context) { context.coordinator.load(url, in: web) }
 }
 #endif

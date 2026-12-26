@@ -12,7 +12,7 @@ pub(super) struct Rig {
 }
 
 fn leaf(id: &str, kind: &str, agent: Option<&str>) -> Leaf {
-    Leaf { id: id.into(), kind: kind.into(), label: id.into(), term: None, url: None, scope: None, agent: agent.map(str::to_owned), harness: agent.map(|_| "claude".to_owned()), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None }
+    Leaf { id: id.into(), kind: kind.into(), label: id.into(), term: None, url: None, scope: None, agent: agent.map(str::to_owned), harness: agent.map(|_| "claude".to_owned()), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, pinned: false, program: None, files: None, page: None }
 }
 
 /// A client window over a space holding one agent pane, focused, as wheeld left it connected.
@@ -476,6 +476,19 @@ fn mention(rig: &mut Rig) -> Vec<String> {
     rig.window.update(&mut rig.cx, |c, _, _| c.mention_matches("a1").map(|(rows, _)| rows.into_iter().map(|r| format!("{}/{}", r.server_id, r.pane)).collect()).unwrap_or_default()).unwrap()
 }
 
+/// The draft with each pane chip as its sent tag, to read.
+fn chipped(rig: &mut Rig) -> String {
+    let mut draft = rig.draft();
+    rig.window.update(&mut rig.cx, |c, _, _| {
+        for range in crate::link_chips::ranges(&draft).into_iter().rev() {
+            if let Some(r) = c.pane_chips.get(&draft[range.clone()]) {
+                draft.replace_range(range, &crate::pane_mention::chip_tag(&r).replace(crate::pane_mention::NBSP, " "));
+            }
+        }
+    }).unwrap();
+    draft
+}
+
 #[gpui::test]
 fn an_at_lists_panes_across_servers_and_tab_makes_a_chip_that_sends_its_block_once(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
@@ -485,8 +498,8 @@ fn an_at_lists_panes_across_servers_and_tab_makes_a_chip_that_sends_its_block_on
     rig.typed("build dev");
     assert_eq!(mention(&mut rig), ["dev-id/p9"]);
     rig.keys("tab");
-    assert_eq!(rig.draft(), "[pane\u{a0}dev/p9] ");
-    rig.typed("and again [pane\u{a0}dev/p9] ok");
+    assert_eq!(chipped(&mut rig), "[pane dev/p9] ");
+    rig.typed("and again [pane dev/p9] ok");
     rig.keys("enter");
     let sent = rig.messages().join("");
     assert!(sent.contains("[pane dev/p9] and again [pane dev/p9] ok"), "{sent}");
@@ -500,7 +513,7 @@ fn return_on_the_pane_list_takes_the_highlighted_pane_and_sends_nothing(cx: &mut
     with_servers(&mut rig);
     rig.typed("@");
     rig.keys("down enter");
-    assert_eq!(rig.draft(), "[pane\u{a0}mac/p2] ");
+    assert_eq!(chipped(&mut rig), "[pane mac/p2] ");
     assert!(rig.messages().is_empty(), "nothing was sent");
 }
 
@@ -542,9 +555,9 @@ fn a_pasted_reference_block_collapses_to_a_chip(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(block)));
     rig.cx.dispatch_action(crate::main_menu::Paste);
     rig.cx.update(|window, cx| window.draw(cx).clear());
-    assert_eq!(rig.draft(), "look:\n[pane\u{a0}dev/p9] ");
+    assert_eq!(chipped(&mut rig), "look:\n[pane dev/p9] ");
     rig.typed("x");
-    assert_eq!(rig.draft(), "look:\n[pane\u{a0}dev/p9] x", "the caret is after the chip");
+    assert_eq!(chipped(&mut rig), "look:\n[pane dev/p9] x", "the caret is after the chip");
     rig.keys("enter");
     let sent = rig.messages().join("");
     assert!(sent.contains("term read p9"), "{sent}");

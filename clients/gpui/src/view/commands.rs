@@ -115,7 +115,7 @@ impl Client {
             self.rebuild_keymap();
         }
     }
-    fn focused_leaf(&self) -> Option<Leaf> {
+    pub(super) fn focused_leaf(&self) -> Option<Leaf> {
         self.scene().0.into_iter().find(|p| Some(&p.leaf.id) == self.focus.current.as_ref()).map(|p| p.leaf)
     }
     fn many_panes(&self) -> bool {
@@ -140,6 +140,7 @@ impl Client {
             "new-space" | "new-session" => up,
             "close-pane" => if routing { self.space().is_some() } else { self.focused_leaf().is_some() },
             "close-space" => self.space().is_some(),
+            "dictate" => self.dictation_target().is_some(),
             "split-right" | "split-down" | "pane-terminal" | "pane-browser" | "pane-artifact" => has_pane(),
             "focus-previous" | "focus-next" | "focus-left" | "focus-right" | "focus-up" | "focus-down"
             | "resize-left" | "resize-right" | "resize-up" | "resize-down" => self.many_panes(),
@@ -157,9 +158,10 @@ impl Client {
             other if header_item(other).is_some() => {
                 let Some(leaf) = self.focused_leaf() else { return false };
                 let control = crate::pane_header::Control::ALL.into_iter().find(|c| crate::actions::header_actions(*c).contains(&other));
-                let applies = control.map_or(other.starts_with("browser-") && leaf.kind == "browser", |c| c.applies(crate::pane_header::kind_name(&leaf.kind)));
+                let applies = control.map_or(other.starts_with("browser-") && leaf.kind == "browser", |c| c.applies(crate::pane_header::leaf_kind(&leaf)));
                 let state = || self.browser_state(&leaf.id);
                 applies && match other {
+                    "pin-pane" => self.server_has("pane_pin"),
                     "browser-back" => state().is_some_and(|s| s.can_go_back),
                     "browser-forward" => state().is_some_and(|s| s.can_go_forward),
                     _ => true,
@@ -205,7 +207,11 @@ impl Client {
         // action and, unless the action moved the keyboard, gives the pane its keyboard back.
         let held = self.native.status()["held_before_key"].as_str().filter(|h| !h.is_empty()).map(str::to_owned);
         let before = (self.focus.current.clone(), self.space_id.clone());
-        self.run_action(&id, cx);
+        if id == "dictate" {
+            self.talk_press(k);
+        } else {
+            self.run_action(&id, cx);
+        }
         if let Some(held) = held
             && (self.focus.current.clone(), self.space_id.clone()) == before
             && !matches!(id.as_str(), "close-pane" | "close-space")
@@ -229,6 +235,7 @@ impl Client {
         }
         let focused = self.focus.current.clone();
         match id {
+            "dictate" => self.toggle_dictation_here(),
             "open-folder" => {
                 self.open_new_space_palette();
                 self.command_palette_typed("~/");
@@ -1216,6 +1223,7 @@ pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, wid
 fn header_item(action: &str) -> Option<&'static str> {
     Some(match action {
         "duplicate-pane" => "duplicate",
+        "pin-pane" => "pin",
         "pop-out-pane" => "pop",
         "background-pane" => "background",
         "copy-pane-image" => "screenshot",
@@ -1235,7 +1243,7 @@ mod palette_name_tests {
 
     #[test]
     fn a_pane_is_called_what_its_header_shows() {
-        let mut leaf = Leaf { id: "p1".into(), kind: "agent".into(), label: "p1".into(), term: None, url: None, scope: None, agent: Some("w20".into()), harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None };
+        let mut leaf = Leaf { id: "p1".into(), kind: "agent".into(), label: "p1".into(), term: None, url: None, scope: None, agent: Some("w20".into()), harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, pinned: false, program: None, files: None, page: None };
         assert_eq!(palette_name(&leaf, None), "W20");
         leaf.title = Some("Fix search".into());
         assert_eq!(palette_name(&leaf, None), "Fix search");

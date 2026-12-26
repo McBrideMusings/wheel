@@ -320,6 +320,7 @@ fn rebuild(node: &mut Node, strategy: Placement, split_id: &str, new_id: &str) -
         name: None,
         title: None,
         quiet: false,
+        pinned: false,
         cwd: None,
         kind: PaneKind::empty(),
     });
@@ -409,6 +410,7 @@ pub fn split(node: &mut Node, pane: &str, dir: Dir, split_id: &str, new_id: &str
         name: None,
         title: None,
         quiet: false,
+        pinned: false,
         cwd: None,
         kind: PaneKind::empty(),
     };
@@ -602,6 +604,7 @@ fn leaf_placeholder() -> Node {
         name: None,
         title: None,
         quiet: false,
+        pinned: false,
         cwd: None,
         kind: PaneKind::empty(),
     }
@@ -650,6 +653,7 @@ pub(crate) fn take_leaf(
                     name: None,
                     title: None,
                     quiet: false,
+                    pinned: false,
                     cwd: None,
                     kind: PaneKind::empty(),
                 },
@@ -974,6 +978,8 @@ impl AppState {
     /// moved, an agent's conversation came over from a terminal. The recent list is left alone; a
     /// space nobody renamed follows its first pane's folder.
     pub(crate) fn put_pane_cwd(&self, pane: &str, dir: &str) {
+        let real = real_dir(dir);
+        let dir = real.as_str();
         let mut spaces = self.spaces.lock().unwrap();
         if let Some(Node::Pane { cwd, .. }) = spaces
             .spaces
@@ -997,6 +1003,8 @@ impl AppState {
     /// Open `pane` in `dir`: store it, put it at the top of the recent list, and, when the pane is
     /// the first of a space nobody renamed, name the space after the folder.
     pub(crate) fn set_pane_cwd(&self, pane: &str, dir: &str) {
+        let real = real_dir(dir);
+        let dir = real.as_str();
         let mut spaces = self.spaces.lock().unwrap();
         if let Some(Node::Pane { cwd, .. }) = spaces
             .spaces
@@ -1366,6 +1374,7 @@ impl AppState {
                 name: None,
                 title: None,
                 quiet: false,
+                pinned: false,
                 cwd: Some(cwd.clone()),
                 kind: PaneKind::empty(),
             },
@@ -1608,6 +1617,21 @@ impl AppState {
         Ok(())
     }
 
+    /// Pin `pane`, so a client keeps its page loaded while no window shows it (`pane_pin`).
+    pub fn pane_pin(&self, pane: &str, on: bool) -> Result<(), String> {
+        let mut spaces = self.spaces.lock().unwrap();
+        let Some(Node::Pane { pinned, .. }) = spaces.spaces.iter_mut().find_map(|s| space_leaf_mut(s, pane)) else {
+            return Err(format!("no pane {pane}"));
+        };
+        if *pinned == on {
+            return Ok(());
+        }
+        *pinned = on;
+        tracing::info!(%pane, pinned = on, "pane pin");
+        self.changed(&mut spaces);
+        Ok(())
+    }
+
     /// Whether `pane` sends no push of its own (`pane_push`).
     pub(crate) fn pane_quiet(&self, pane: &str) -> bool {
         let spaces = self.spaces.lock().unwrap();
@@ -1834,6 +1858,7 @@ impl AppState {
                 name: None,
                 title: None,
                 quiet: false,
+                pinned: false,
                 cwd: inherited,
                 kind: PaneKind::empty(),
             };
@@ -3351,7 +3376,10 @@ impl AppState {
         for space in &mut loaded.spaces {
             for tree in space.trees_mut() {
                 each_leaf_mut(tree, &mut |leaf| {
-                    if let Node::Pane { title, kind, .. } = leaf {
+                    if let Node::Pane { cwd, title, kind, .. } = leaf {
+                        if let Some(dir) = cwd {
+                            *dir = real_dir(dir);
+                        }
                         *title = match kind {
                             PaneKind::Terminal { term, .. } => carried_titles.get(term).cloned().flatten(),
                             _ => None,
@@ -3369,6 +3397,12 @@ impl AppState {
         tracing::info!(rows = recent.len(), "space recent restored");
         let mut recent = recent;
         recent.retain(|r| !crate::checkout::is_linked_worktree(Path::new(&r.dir)));
+        // Newest first, so the row kept for a folder saved under two spellings is its latest.
+        let mut seen = std::collections::HashSet::new();
+        recent.retain_mut(|r| {
+            r.dir = real_dir(&r.dir);
+            seen.insert(r.dir.clone())
+        });
         *self.recent.lock().unwrap() = recent;
         let (mut respawned, mut agents) = (0, 0);
         let mut resumed_conversations = std::collections::HashSet::new();
@@ -4219,6 +4253,7 @@ mod tests {
             name: None,
             title: None,
             quiet: false,
+            pinned: false,
             cwd: None,
             kind: PaneKind::empty(),
         }

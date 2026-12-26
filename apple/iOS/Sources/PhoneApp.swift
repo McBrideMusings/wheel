@@ -12,7 +12,13 @@ struct PhoneApp: App {
     init() {
         Log.start()
         UILog.sink = { Log.info($0) }
+        #if DEBUG
+        FirstResponderLog.watch()
+        #endif
     }
+
+    /// How far right a swipe from a space's first page has it.
+    @State private var homeDrag: CGFloat = 0
 
     var body: some Scene {
         WindowGroup {
@@ -31,13 +37,18 @@ struct PhoneApp: App {
                             .allowsHitTesting(open == nil)
                         if let model = open {
                             // A server's own pages: pane ids repeat between servers, so no page state carries over.
-                            SpaceCarousel(model: model, servers: servers)
+                            SpaceCarousel(model: model, servers: servers, homeDrag: $homeDrag)
                                 .id(ObjectIdentifier(model))
                                 .background(Racks.Tone.bgPane.color.ignoresSafeArea())
+                                .offset(x: homeDrag)
+                                .pageTransition(.trailing)
                         }
                     }
+                    .animation(PageMotion.arrive, value: open == nil)
                 }
             }
+            .modifier(CloseAlert())
+            .modifier(ReduceMotionLog())
             .modifier(InterfaceFont(type: servers.shown?.interfaceType ?? InterfaceType()))
             // Voice mode's turns and its audio's own stops reach the shown server's session wherever the pane is.
             .onChange(of: Voice.shared.said) { _, said in servers.shown?.voice.heard(said) }

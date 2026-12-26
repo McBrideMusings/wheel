@@ -34,6 +34,7 @@ struct VoiceLayer: View {
         .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
             if drag.translation.width < -60, abs(drag.translation.height) < abs(drag.translation.width) { shrink("swipe") }
         })
+        .holdsPageSwipes()
         .accessibilityIdentifier("voice layer")
     }
 

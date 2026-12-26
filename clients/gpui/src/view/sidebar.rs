@@ -1156,6 +1156,10 @@ impl Client {
     /// A pane's name for the chip that follows the pointer (AppModel.paneLabel).
     pub fn pane_label(&self, leaf: &Leaf) -> String {
         let (word, capitalize) = Self::pane_label_source(leaf);
+        // A title the agent took from a message reads its links as their chips do.
+        if leaf.name.is_none() && leaf.title.is_some() {
+            return self.link_chips.named(word);
+        }
         let mut c = word.chars();
         match c.next() {
             Some(first) if capitalize => first.to_uppercase().collect::<String>() + c.as_str(),
@@ -2025,7 +2029,7 @@ impl Client {
     fn sidebar_tab(&self, tab: &crate::directory::Tab, host: &str, rect: Rect, bar: Rect, active: bool, cx: &App) -> gpui::Div {
         use crate::racks;
         let tile = racks::desktop::SIDEBAR_TILE;
-        let front = tab.tiles.first().copied().unwrap_or_else(|| header::Tile::Glyph(crate::tab_icons::own("terminal")));
+        let front = tab.tiles.first().copied().unwrap_or_else(|| header::Tile::Glyph(header::EMPTY));
         let behind = sidebar::stack(tab.tiles.len(), tile);
         let layers = behind.len();
         let mark = div().relative().w(px(tile)).h(px(tile)).flex_none()
@@ -2038,7 +2042,7 @@ impl Client {
                 div().absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).h(px(at.h)).rounded(px(5.)).bg(rgb(colour)).opacity(if pane == 1 { 0.65 } else { 0.4 })
             }))
             .child(div().absolute().left_0().top_0().child(self.pane_tile(front, tile, 6., 8., cx)))
-            .children(tab.status.as_ref().and_then(|st| self.sidebar_dot(st, &tab.id)).map(|dot| div().absolute().top(px(-4.)).right(px(-4.)).child(dot)));
+            .children(tab.status.as_ref().and_then(|st| self.tile_mark(st, format!("sidebar-dot-{}", tab.id))).map(|dot| div().absolute().top(px(-4.)).right(px(-4.)).child(dot)));
         div().absolute().left(px(rect.x - bar.x)).top(px(rect.y - bar.y)).w(px(rect.w)).h(px(rect.h)).pl(px(9.)).pr(px(3.)).rounded_full().flex().items_center().gap(px(8.))
             .cursor_pointer()
             .border_1().border_color(rgb(if active { racks::PANE_BORDER_FOCUSED } else { racks::WINDOW_BG }))
@@ -2061,21 +2065,21 @@ impl Client {
         self.win.sidebar_filter.as_ref().is_none_or(|f| f.query.trim().is_empty()) && self.win.sidebar_collapsed.contains(key)
     }
 
-    /// A status mark on a tab's tile: needs-you orange, working the turning arc, done
-    /// green, stopped red; idle draws none. A rank the person hid draws none.
-    fn sidebar_dot(&self, st: &PaneStatus, space: &str) -> Option<gpui::AnyElement> {
+    /// A status mark on a tile's corner, a tab's or a pane header's: needs-you orange, working
+    /// the turning arc, done green, stopped red; idle draws none. A rank the person hid draws none.
+    pub(super) fn tile_mark(&self, st: &PaneStatus, id: String) -> Option<gpui::AnyElement> {
         use crate::racks;
         if !self.status_dots.contains(status::rank(st)) {
             return None;
         }
-        let ring = |colour: u32| div().w(px(9.)).h(px(9.)).rounded_full().bg(rgb(colour));
-        match st {
-            PaneStatus::Working { .. } => status::dot(st, &self.status_dots, gpui::ElementId::Name(format!("sidebar-dot-{space}").into())),
-            PaneStatus::NeedsYou { .. } => Some(ring(racks::NEEDS_YOU).into_any_element()),
-            PaneStatus::Done => Some(ring(racks::DONE).into_any_element()),
-            PaneStatus::Stopped { .. } => Some(ring(racks::STOPPED).into_any_element()),
-            PaneStatus::Idle => None,
-        }
+        let colour = match st {
+            PaneStatus::Working { .. } => return status::dot(st, &self.status_dots, gpui::ElementId::Name(id.into())),
+            PaneStatus::NeedsYou { .. } => racks::NEEDS_YOU,
+            PaneStatus::Done => racks::DONE,
+            PaneStatus::Stopped { .. } => racks::STOPPED,
+            PaneStatus::Idle => return None,
+        };
+        Some(div().id(gpui::ElementId::Name(id.into())).tooltip(crate::tooltip::tip(&status::label(st))).w(px(9.)).h(px(9.)).rounded_full().bg(rgb(colour)).into_any_element())
     }
     /// The outline round this window while a space drag aims at its body.
     pub fn space_drop_outline(&self) -> Option<gpui::Div> {
