@@ -73,7 +73,7 @@ final class PhoneModel {
     /// The name a page of `space` goes by: a mirror's title, the name the pane was given, else its kind's.
     func pageName(_ pane: String, in space: SpaceInfo) -> String {
         let kind = space.allPanes.first { $0.id == pane }?.kind
-        return mirror(pane)?.title ?? space.paneNames[pane] ?? kind.flatMap { PhoneCommands.paneName($0, status: nil) } ?? kind?.name ?? pane
+        return mirror(pane)?.title ?? space.paneNames[pane].map(LinkPreviews.shared.named) ?? kind.flatMap { PhoneCommands.paneName($0, status: nil) } ?? kind?.name ?? pane
     }
 
     /// The panes pinned in each space, drawn as a sheet over the carousel in place of a page. Saved per paired Mac,

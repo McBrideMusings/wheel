@@ -15,6 +15,7 @@ struct HomeView: View {
     /// The machine whose page is shown.
     @State private var page: ObjectIdentifier?
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
     /// Home shows each machine's agents instead of its sessions: the eye toggles it.
     @State private var agentMode = false
     /// The request whose sheet is open.
@@ -36,28 +37,17 @@ struct HomeView: View {
             if searching {
                 searchField.padding(.horizontal, Racks.Space.listSide).padding(.bottom, Racks.Space.gapLarge)
             }
-            if servers.servers.count > 1 { chipStrip }
-            // One machine per page: swiping pages between machines, and each page scrolls on its own.
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    ForEach(servers.servers) { server in
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 0) { page(server) }
-                                .frame(maxWidth: .infinity)
-                                .padding(.horizontal, Racks.Space.listSide)
-                                .padding(.bottom, Self.barHeight + Self.barFade)
-                        }
-                        .scrollDismissesKeyboard(.immediately)
-                        .containerRelativeFrame(.horizontal)
-                        .id(ObjectIdentifier(server))
-                        .accessibilityIdentifier("machine page \(server.serverName)")
-                    }
+            // The pages stay mounted under the search, so closing it returns to the same machine and scroll position.
+            ZStack {
+                VStack(spacing: 0) {
+                    if servers.servers.count > 1 { chipStrip }
+                    pages
                 }
-                .scrollTargetLayout()
+                .opacity(searching ? 0 : 1)
+                .allowsHitTesting(!searching)
+                .accessibilityHidden(searching)
+                if searching { results }
             }
-            .scrollTargetBehavior(.paging)
-            .scrollIndicators(.hidden)
-            .scrollPosition(id: $page)
         }
         .onAppear { if page == nil { page = ObjectIdentifier(servers.servers.first ?? servers.adding) } }
         .accessibilityElement(children: .contain)
@@ -130,6 +120,84 @@ struct HomeView: View {
         .task { await driveFromEnvironment() }
     }
 
+    /// One machine per page: swiping pages between machines, and each page scrolls on its own.
+    private var pages: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                ForEach(servers.servers) { server in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) { page(server, query: nil) }
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, Racks.Space.listSide)
+                            .padding(.bottom, Self.barHeight + Self.barFade)
+                    }
+                    .scrollDismissesKeyboard(.immediately)
+                    .containerRelativeFrame(.horizontal)
+                    .id(ObjectIdentifier(server))
+                    .accessibilityIdentifier("machine page \(server.serverName)")
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollIndicators(.hidden)
+        .scrollPosition(id: $page)
+    }
+
+    /// While search is open: the matches of every machine in one list, each under its machine's name.
+    private var results: some View {
+        let shown = servers.servers.filter { query.isEmpty || hasMatch($0) }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(shown) { server in
+                    if agentMode {
+                        VStack(alignment: .leading, spacing: 0) {
+                            hostHeader(server)
+                            page(server, query: query)
+                        }
+                    } else {
+                        host(server, query: query)
+                    }
+                }
+                if shown.isEmpty, !query.isEmpty {
+                    Text("No matches for “\(query)”").racksFont(.caption)
+                        .foregroundStyle(Racks.Tone.textTertiary.color)
+                        .frame(maxWidth: .infinity).padding(.vertical, 24)
+                        .accessibilityIdentifier("no matches")
+                }
+            }
+            .padding(.horizontal, Racks.Space.listSide)
+            .padding(.bottom, Self.barHeight + Self.barFade)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .accessibilityIdentifier("search results")
+    }
+
+    // MARK: Search
+
+    /// What the list is narrowed to, empty while search is closed.
+    private var query: String { searching ? search.trimmingCharacters(in: .whitespaces) : "" }
+
+    /// Whether the machine is named by the query or has anything the shown view would list for it.
+    private func hasMatch(_ server: PhoneModel) -> Bool {
+        if SpaceSearch.matches(query, [server.serverName]) { return true }
+        if agentMode { return server.agentRows(scope: .all).contains { matches($0, of: server, query: query) } }
+        return server.sessions.contains { shows($0, of: server, query: query) }
+    }
+
+    /// A session is listed when the query names it or its machine, spaces or none, or finds one of its spaces.
+    private func shows(_ session: SessionInfo, of server: PhoneModel, query: String) -> Bool {
+        SpaceSearch.matches(query, [session.name, server.serverName]) || !listed(session, of: server, query: query).isEmpty
+    }
+
+    /// An agent is found by its title, program, space, session, machine or folder.
+    private func matches(_ row: AgentRow, of server: PhoneModel, query: String) -> Bool {
+        let title = row.space.paneNames[row.pane] ?? server.chats[row.agent]?.title ?? ""
+        let session = server.sessions.first { $0.spaces.contains(row.space.id) }?.name ?? ""
+        return SpaceSearch.matches(query, [title, row.agent, row.harness, row.space.name, session, server.serverName,
+                                           SpaceSearch.folder(row.space.dir(of: row.pane))])
+    }
+
     /// The first server whose last space or session op wheeld refused.
     private var refused: PhoneModel? { servers.servers.first { $0.spaceError != nil } }
     private var lostPane: PhoneModel? { servers.servers.first { $0.menuError != nil } }
@@ -171,10 +239,10 @@ struct HomeView: View {
     // MARK: Hosts and sessions
 
     /// A machine's page: its sessions and spaces, or its agents.
-    @ViewBuilder private func page(_ server: PhoneModel) -> some View {
+    @ViewBuilder private func page(_ server: PhoneModel, query: String?) -> some View {
         if agentMode {
             VStack(alignment: .leading, spacing: 0) {
-                MachineAgentsView(model: server, open: { row in
+                MachineAgentsView(model: server, include: { matches($0, of: server, query: query ?? "") }, open: { row in
                     Log.info("home agents: open \(row.agent) in \(row.space.id)/\(row.pane)")
                     server.focus(space: row.space.id, pane: row.pane)
                     servers.show(server)
@@ -187,36 +255,17 @@ struct HomeView: View {
             .padding(.top, 8)
             .transition(.opacity.combined(with: .offset(y: -8)))
         } else {
-            host(server)
+            host(server, query: query)
                 .transition(.opacity)
         }
     }
 
-    private func host(_ server: PhoneModel) -> some View {
+    private func host(_ server: PhoneModel, query: String?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Racks.Space.gapLarge) {
-                Image(systemName: ServerMark.symbol(host: server.host))
-                    .font(.system(size: 22))
-                    .foregroundStyle(Racks.Tone.textSecondary.color)
-                    .frame(width: 34)
-                Text(server.serverName).racksFont(.hostName)
-                    .foregroundStyle(Racks.Tone.textPrimary.color)
-                    .lineLimit(1)
-                if !server.isConnected {
-                    Text(connectionText(server)).racksFont(.caption)
-                        .foregroundStyle(Racks.Tone.textTertiary.color)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                hostMenu(server)
-            }
-            .frame(minHeight: Racks.Space.hitTarget)
-            .padding(.top, 20)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("host \(server.serverName)")
+            hostHeader(server)
             if server.showsServerBehind { ServerBehindNotice(model: server).padding(.bottom, Racks.Space.gap) }
-            ForEach(server.sessions) { session in
-                sessionSection(session, of: server)
+            ForEach(server.sessions.filter { shows($0, of: server, query: query ?? "") }) { session in
+                sessionSection(session, of: server, query: query)
             }
             if server.isConnected, server.sessions.isEmpty {
                 Text("No sessions").racksFont(.caption)
@@ -225,6 +274,29 @@ struct HomeView: View {
             }
         }
         .opacity(server.isConnected ? 1 : 0.5)
+    }
+
+    private func hostHeader(_ server: PhoneModel) -> some View {
+        HStack(spacing: Racks.Space.gapLarge) {
+            Image(systemName: ServerMark.symbol(host: server.host))
+                .font(.system(size: 22))
+                .foregroundStyle(Racks.Tone.textSecondary.color)
+                .frame(width: 34)
+            Text(server.serverName).racksFont(.hostName)
+                .foregroundStyle(Racks.Tone.textPrimary.color)
+                .lineLimit(1)
+            if !server.isConnected {
+                Text(connectionText(server)).racksFont(.caption)
+                    .foregroundStyle(Racks.Tone.textTertiary.color)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            hostMenu(server)
+        }
+        .frame(minHeight: Racks.Space.hitTarget)
+        .padding(.top, 20)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("host \(server.serverName)")
     }
 
     private func hostMenu(_ server: PhoneModel) -> some View {
@@ -248,10 +320,11 @@ struct HomeView: View {
         .accessibilityIdentifier("host menu \(server.serverName)")
     }
 
-    private func sessionSection(_ session: SessionInfo, of server: PhoneModel) -> some View {
+    private func sessionSection(_ session: SessionInfo, of server: PhoneModel, query: String?) -> some View {
         let key = "\(ObjectIdentifier(server).hashValue)/\(session.id)"
-        let folded = collapsed.contains(key) && !searching
-        let spaces = listed(session, of: server)
+        // A search shows every match, so nothing folds during one.
+        let folded = collapsed.contains(key) && query == nil
+        let spaces = listed(session, of: server, query: query ?? "")
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 // A folded session hides the row that would show it.
@@ -286,6 +359,7 @@ struct HomeView: View {
                 }
                 .accessibilityLabel(folded ? "Expand \(session.name)" : "Collapse \(session.name)")
                 .accessibilityIdentifier("collapse \(session.name)")
+                .disabled(query != nil)
             }
             .buttonStyle(.plain)
             .foregroundStyle(Racks.Tone.textSecondary.color)
@@ -294,7 +368,7 @@ struct HomeView: View {
             if !folded {
                 VStack(spacing: 0) {
                     if spaces.isEmpty {
-                        Text(searching && !search.isEmpty ? "No space matches “\(search)”" : "No spaces")
+                        Text("No spaces")
                             .racksFont(.caption)
                             .foregroundStyle(Racks.Tone.textTertiary.color)
                             .frame(maxWidth: .infinity, minHeight: Racks.Space.homeRow)
@@ -316,12 +390,13 @@ struct HomeView: View {
         .accessibilityIdentifier("session \(session.name)")
     }
 
-    /// The session's spaces in its order, narrowed by the search.
-    private func listed(_ session: SessionInfo, of server: PhoneModel) -> [SpaceInfo] {
+    /// The session's spaces in its order, narrowed by the search: a space is found by its name, its session's, its
+    /// machine's or a folder one of its panes is in.
+    private func listed(_ session: SessionInfo, of server: PhoneModel, query: String) -> [SpaceInfo] {
         let spaces = session.spaces.compactMap { id in server.spaces.first { $0.id == id } }
-        let query = search.trimmingCharacters(in: .whitespaces)
-        guard searching, !query.isEmpty else { return spaces }
-        return spaces.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        return spaces.filter { space in
+            SpaceSearch.matches(query, [space.name, session.name, server.serverName] + space.paneDirs.values.map(SpaceSearch.folder))
+        }
     }
 
     // MARK: Rows
@@ -369,7 +444,9 @@ struct HomeView: View {
 
     private var searchField: some View {
         CapsuleField {
-            TextField("Search spaces", text: $search)
+            TextField("Search", text: $search)
+                .focused($searchFocused)
+                .onAppear { searchFocused = true }
                 .accessibilityIdentifier("home search field")
         }
     }

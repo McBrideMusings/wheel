@@ -25,6 +25,8 @@ ios_ui_start() {
   local test="$1" kv; shift
   UDID="$("$SIM" acquire)"
   xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1
+  # A script that sets the simulator up before the app launches defines ios_before_test.
+  if declare -F ios_before_test >/dev/null; then ios_before_test; fi
   local code xrun; code="$(w remote pair --address 127.0.0.1)"
   xrun="$(ls "$DD"/Build/Products/*.xctestrun | head -1)"
   local envs=(TEST_RUNNER_WHEEL_PAIR_JSON="$code" TEST_RUNNER_WHEEL_FORGET_SERVERS=1 TEST_RUNNER_WHEEL_SYNC_DIR="$SYNC" TEST_RUNNER_WHEEL_SHOTS="$SHOTS")
