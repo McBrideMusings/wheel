@@ -1251,6 +1251,9 @@ impl Client {
         let old_root = self.space().map(|s| s.root.clone());
         self.spaces = layout.spaces;
         self.awaiting_layout = false;
+        if self.parked {
+            self.close_unkept_views();
+        }
         self.sync_card_agents();
         self.sessions = layout.sessions;
         let dragged = std::mem::take(&mut self.overrides);
@@ -2899,6 +2902,19 @@ impl Client {
             self.open_native_view(&leaf);
         }
     }
+    /// Close the view of a pane that left, switched to a kind with no page view, or was
+    /// backgrounded and is not pinned. A parked client draws no frame, so its layouts call this too.
+    fn close_unkept_views(&mut self) {
+        let pages: HashSet<String> = self.spaces.iter().flat_map(|s| s.all().filter(|l| l.pinned).chain(s.shown())).chain(self.solo_leaf()).filter(|l| self.native_view_kind(l).is_some()).map(|l| l.id.clone()).collect();
+        for id in self.opened.keys().cloned().collect::<Vec<_>>() {
+            if !self.awaiting_layout && !pages.contains(&id) {
+                self.native.close(&id);
+                self.opened.remove(&id);
+                self.placed.remove(&id);
+                self.browsers.remove(&id);
+            }
+        }
+    }
     /// Give every web pane and every terminal pane (with a daemon terminal) its own native view,
     /// put each on its pane's body, hide the views of panes in other spaces, and close the views
     /// of panes no space has any more.
@@ -3002,17 +3018,8 @@ impl Client {
             self.native.place(&id, rect, true, &[], 1.);
             self.placed.insert(id, (rect, true, vec![], 1.));
         }
+        self.close_unkept_views();
         let alive: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).map(|l| l.id.as_str()).collect();
-        // A pane that left, or that switched to a kind with no page view, closes its view.
-        let pages: HashSet<String> = self.spaces.iter().flat_map(|s| s.shown()).chain(self.solo_leaf()).filter(|l| self.native_view_kind(l).is_some()).chain(&pinned).map(|l| l.id.clone()).collect();
-        for id in self.opened.keys().cloned().collect::<Vec<_>>() {
-            if !self.awaiting_layout && !pages.contains(&id) {
-                self.native.close(&id);
-                self.opened.remove(&id);
-                self.placed.remove(&id);
-                self.browsers.remove(&id);
-            }
-        }
         if self.address_edit.as_ref().is_some_and(|(pane, _)| !alive.contains(pane.as_str())) {
             self.address_edit = None;
         }

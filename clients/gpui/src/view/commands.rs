@@ -160,6 +160,7 @@ impl Client {
                 let applies = control.map_or(other.starts_with("browser-") && leaf.kind == "browser", |c| c.applies(crate::pane_header::leaf_kind(&leaf)));
                 let state = || self.browser_state(&leaf.id);
                 applies && match other {
+                    "pin-pane" => self.server_has("pane_pin"),
                     "browser-back" => state().is_some_and(|s| s.can_go_back),
                     "browser-forward" => state().is_some_and(|s| s.can_go_forward),
                     _ => true,

@@ -1,5 +1,5 @@
-//! Which window holds the page of each pinned pane (`pane_pin`). A pinned page loads with no
-//! window showing it, and only in one window, so its sound never plays twice.
+//! Which window holds the page of each pinned pane (`pane_pin`). Only one window loads a pinned
+//! page with no window showing it. A window that shows the pane makes its own view, as for any pane.
 use std::collections::{BTreeMap, BTreeSet};
 
 /// By window, the pinned panes it holds a page for, each as (server, pane).
