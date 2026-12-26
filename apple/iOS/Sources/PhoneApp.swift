@@ -14,6 +14,9 @@ struct PhoneApp: App {
         UILog.sink = { Log.info($0) }
     }
 
+    /// How far right a swipe from a space's first page has it.
+    @State private var homeDrag: CGFloat = 0
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -31,9 +34,10 @@ struct PhoneApp: App {
                             .allowsHitTesting(open == nil)
                         if let model = open {
                             // A server's own pages: pane ids repeat between servers, so no page state carries over.
-                            SpaceCarousel(model: model, servers: servers)
+                            SpaceCarousel(model: model, servers: servers, homeDrag: $homeDrag)
                                 .id(ObjectIdentifier(model))
                                 .background(Racks.Tone.bgPane.color.ignoresSafeArea())
+                                .offset(x: homeDrag)
                                 .pageTransition(.trailing)
                         }
                     }

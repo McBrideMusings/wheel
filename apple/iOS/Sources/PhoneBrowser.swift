@@ -38,8 +38,6 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
     @ObservationIgnored private var sound: PageSound?
     /// Whether the page makes sound now.
     private(set) var sounding = false
-    /// Keeps every drag that starts on the page for the page: the pane pager waits for it to fail.
-    @ObservationIgnored private let pagerBlock = PagerBlock()
     /// Whether the web view has a page behind and ahead of this one.
     private(set) var canGoBack = false
     private(set) var canGoForward = false
@@ -81,7 +79,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         // The scroll view must start a page below the status bar, or WebKit reads it as scrolled and takes the bar's
         // height off `innerHeight` a second time.
         view.scrollView.contentInsetAdjustmentBehavior = .always
-        view.addGestureRecognizer(pagerBlock)
+        view.addGestureRecognizer(PageSwipeHold())
         // A page that moves itself (history.pushState) changes the URL with no navigation.
         watches.append(view.observe(\.url, options: [.new]) { [weak self] web, _ in
             MainActor.assumeIsolated { self?.landed(web.url) }
@@ -424,9 +422,7 @@ struct BrowserPage<Header: View>: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                     .contentShape(Rectangle())
                     // A page that cannot scroll has no other way to put the header away.
-                    .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { drag in
-                        if -drag.translation.height > abs(drag.translation.width) { browser.setCollapsed(true, by: "swipe") }
-                    })
+                    .gesture(SwipeUp { browser.setCollapsed(true, by: "swipe") })
                     .padding(.top, top)
                     .background(Racks.Tone.bgPane.color)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -691,26 +687,31 @@ private struct BrowserContent: View {
     }
 }
 
-/// A drag recogniser on the web view that every scroll view around it (the pane pager) must wait
-/// to fail. It recognises any drag on the page and never fails one, so a sideways drag stays with
-/// the page; it cancels no touches and runs beside the page's own gestures.
-private final class PagerBlock: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
-    init() {
-        super.init(target: nil, action: nil)
-        cancelsTouchesInView = false
-        delaysTouchesBegan = false
-        delaysTouchesEnded = false
-        delegate = self
+/// A swipe up that only ever starts upward. A SwiftUI `DragGesture` starts in any direction and takes
+/// a sideways drag along the header from the pane pager.
+private struct SwipeUp: UIGestureRecognizerRepresentable {
+    let action: () -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: nil)
+            return -velocity.y > abs(velocity.x)
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     }
 
-    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
     }
 
-    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        guard let page = view, let scroller = other.view as? UIScrollView else { return false }
-        // The web view's own scroll view is inside it; only one around it is the pager.
-        return !scroller.isDescendant(of: page) && page.isDescendant(of: scroller)
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        if pan.state == .ended { action() }
     }
 }
 

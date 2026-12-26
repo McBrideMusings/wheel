@@ -53,6 +53,17 @@ final class BrowserDragUITests: XCTestCase {
         expectPages("[grid] grid")
         sync("agent-swipe")
 
+        // The browser is the first page: a drag right along its header leaves the space.
+        let left = app.coordinate(withNormalizedOffset: .zero)
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "the header is out")
+        let height = title.frame.midY
+        left.withOffset(CGVector(dx: title.frame.minX + 12, dy: height))
+            .press(forDuration: 0.05, thenDragTo: left.withOffset(CGVector(dx: title.frame.minX + 320, dy: height)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(app.descendants(matching: .any)["pages"].waitForNonExistence(timeout: 10), "a header swipe right on the first page goes home")
+        app.openSpace()
+        expectPages("[grid] grid")
+
         // A swipe up on the header tucks it, and a tap on the label brings it back.
         let label = app.buttons["browser-show-header"]
         XCTAssertTrue(title.waitForExistence(timeout: 10), "the header is out")

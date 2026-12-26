@@ -26,6 +26,18 @@ final class CarouselUITests: XCTestCase {
         // Grid panes in reading order, then the popped window's: two grid pages, two popped pages with rings, then the tray page.
         expectPages("[grid] grid popped popped tray")
         shot("grid-page")
+        // Right from the first page: a short slow drag springs back, a long one goes home.
+        let pager = app.descendants(matching: .any)["pages"]
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.4))
+        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.4)),
+                   withVelocity: .slow, thenHoldForDuration: 0.3)
+        expectPages("[grid] grid popped popped tray")
+        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.4)),
+                   withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(pager.waitForNonExistence(timeout: 10), "a swipe right from the first page goes home")
+        shot("swiped-home")
+        app.openSpace()
+        expectPages("[grid] grid popped popped tray")
         sync("page-1")
         for (n, want) in ["grid [grid] popped popped tray", "grid grid [popped] popped tray", "grid grid popped [popped] tray"].enumerated() {
             swipeLeft()

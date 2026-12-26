@@ -439,6 +439,7 @@ private struct CanvasStage: View {
                                 }
                             }
                     )
+                    .holdsPageSwipes()
                     .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { v in
                         if let h = lastTap, !h.doubleAction.isEmpty {
                             var ctxt = h.doubleContext

@@ -93,7 +93,7 @@ if step tucked; then
 fi
 if step panel; then
   check "phone.log has the label's tap" plog "browser pane $P1 bars shown by tap"
-  check "the panel got the pane's one bookmark" poll 20 plog "browser pane $P1: 1 bookmarks"
+  check "the panel got the pane's one bookmark" poll 20 plog "pane $P1: 1 bookmarks"
   ack panel
 fi
 if step tall; then
