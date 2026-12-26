@@ -3490,7 +3490,8 @@ impl Client {
                     }
                     };
                     let tile = self.pane_tile(header::tile(&p.leaf), crate::racks::desktop::PANE_TILE, 4., 6., cx);
-                    let handle = self.pane_handle(&p.leaf.id, &self.pane_label(&p.leaf), tile, title, (r.x, r.y), cx);
+                    let mark = p.leaf.status.as_ref().and_then(|s| self.tile_mark(s, format!("pane-dot-{}", p.leaf.id)));
+                    let handle = self.pane_handle(&p.leaf.id, &self.pane_label(&p.leaf), tile, mark, title, (r.x, r.y), cx);
                     if failed { handle.flex_none().max_w(px(r.w * 0.6)) } else { handle.flex_initial() }
                 })
                 // The `[chat.header]` command's line, right of the title, giving way before the title does.
@@ -3518,9 +3519,7 @@ impl Client {
                     div().id(gpui::ElementId::Name(format!("plugin-error-{}", p.leaf.id).into())).relative().ml_2().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis()
                         .text_color(rgb(crate::racks::STOPPED)).tooltip(crate::tooltip::tip(&error)).child(error).child(recorded(&p.leaf.id, "plugin-error", &self.controls))
                 }))
-                .child(self.header_buttons(&p.leaf.id, self.header_level_for(&p.leaf, r.w), cx))
-                .child(div().ml(px(2.)).w(px(12.)).h(px(12.)).flex_none().children(p.leaf.status.as_ref().and_then(|s| status::dot(s, &self.status_dots, gpui::ElementId::Name(format!("pane-dot-{}", p.leaf.id).into()))))
-                    .child(recorded(&p.leaf.id, "status-dot", &self.controls))))
+                .child(self.header_buttons(&p.leaf.id, self.header_level_for(&p.leaf, r.w), cx)))
             .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || p.leaf.kind == "files" { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
             .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
             .children(self.view_float(&p.leaf, r.w, cx))

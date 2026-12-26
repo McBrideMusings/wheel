@@ -35,12 +35,11 @@ const BUTTON: f32 = 22.0;
 const BUTTON_GAP: f32 = 0.0;
 const GLYPH: f32 = 13.0;
 /// The title line's padding at each end (D-Main: 10 pt before the tile, 6 pt after the last
-/// button), and the status dot with its gap after the buttons.
+/// button).
 pub const HEADER_LEAD: f32 = 10.0;
 /// The handle's padding around the tile and title; the header's lead gives it up, so the tile stays put.
 pub const HANDLE_PAD: f32 = 4.0;
 const HEADER_PAD: f32 = 6.0;
-const DOT: f32 = 14.0;
 /// The title's ideal width: a header that would squeeze it below this drops controls instead.
 const TITLE_MIN: f32 = 64.0;
 
@@ -545,7 +544,7 @@ impl Client {
     }
     /// The level of a header `width` points wide over `leaf`.
     pub(super) fn header_level_for(&self, leaf: &Leaf, width: f32) -> u8 {
-        self.header_layout.borrow().level(pane_header::leaf_kind(leaf), width - 2. * HEADER_PAD - DOT, TITLE_MIN, self.pinned_control(&leaf.id), buttons_width)
+        self.header_layout.borrow().level(pane_header::leaf_kind(leaf), width - 2. * HEADER_PAD, TITLE_MIN, self.pinned_control(&leaf.id), buttons_width)
     }
     /// The buttons `pane`'s header draws at `level`, left to right: the controls its kind's layout
     /// puts in the bar, the pane menu, then Close.
@@ -577,7 +576,7 @@ impl Client {
     }
     /// The handle: the tile and title, the only part of a header that drags its pane. Under the
     /// pointer it fills as a pill and the tile gives way to a move glyph.
-    pub(super) fn pane_handle(&self, pane: &str, label: &str, tile: gpui::Div, title: gpui::AnyElement, origin: (f32, f32), cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn pane_handle(&self, pane: &str, label: &str, tile: gpui::Div, mark: Option<gpui::AnyElement>, title: gpui::AnyElement, origin: (f32, f32), cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let group = gpui::SharedString::from(format!("pane-handle-{pane}"));
         let glyph = div().absolute().inset_0().flex().items_center().justify_center().invisible().group_hover(group.clone(), |s| s.visible())
             .children(self.symbol("arrow.up.and.down.and.arrow.left.and.right", 11., crate::racks::PANE_CHROME_ICON));
@@ -589,7 +588,10 @@ impl Client {
             (handle.cursor_grab().hover(|s| s.bg(rgb(crate::racks::SURFACE_CONTROL))), div().relative().child(tile.group_hover(group, |s| s.invisible())).child(glyph).into_any_element())
         };
         handle
-            .child(div().relative().flex_none().child(tile))
+            // The status mark sits on the tile's corner, as on a sidebar tab, and stays while the handle is hovered.
+            .child(div().relative().flex_none().child(tile).children(mark.map(|mark| {
+                div().absolute().top(px(-3.)).right(px(-3.)).child(mark).child(recorded(&pane, "status-dot", &self.controls))
+            })))
             .child(title)
             .child(recorded(&pane, "pane-handle", &self.controls))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
@@ -628,9 +630,9 @@ impl Client {
         let (leaves, _) = self.scene();
         let placed = leaves.iter().find(|p| p.leaf.id == pane)?;
         let r = placed.rect;
-        // The buttons end at the header's padding and the status dot, before the pane's right edge.
+        // The buttons end at the header's padding, before the pane's right edge.
         let buttons = self.header_buttons_at(pane, self.header_level_for(&placed.leaf, r.w));
-        let right = r.x + r.w - HEADER_PAD - DOT;
+        let right = r.x + r.w - HEADER_PAD;
         let left = right - buttons_width(buttons.len());
         Some(Value::Object(buttons.iter().enumerate().map(|(i, b)| {
             let x = left + i as f32 * (BUTTON + BUTTON_GAP);

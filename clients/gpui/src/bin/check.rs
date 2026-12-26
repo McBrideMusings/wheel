@@ -2503,6 +2503,7 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
     // Swift client's words for each.
     let any: gpui::AnyWindowHandle = window.into();
     let mut tips = serde_json::Map::new();
+    let idle_label = wheel_gpui::status::label(&wheel_proto::PaneStatus::Idle);
     let (status_label, context_help, model_help) = window.update(cx, |c, _, _| {
         let t = c.transcripts.get(&agent_name);
         (c.pane_status(&agent_pane).map(|s| wheel_gpui::status::label(&s)),
@@ -2510,6 +2511,11 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
          t.and_then(|t| t.config.iter().find(|o| o.id == "model")).map(wheel_gpui::footer::control_help))
     })?;
     for (what, owner, control, want) in [("context", agent_name.as_str(), "context", context_help), ("model", agent_name.as_str(), "model", model_help), ("dot", agent_pane.as_str(), "status-dot", status_label)] {
+        // An idle pane's tile carries no mark, so there is nothing to hover.
+        if what == "dot" && want.as_deref() == Some(idle_label.as_str()) {
+            ensure!(window.update(cx, |c, _, _| c.control_bounds(owner, control))?.is_none(), "an idle pane drew a status mark");
+            continue;
+        }
         let b = window.update(cx, |c, _, _| c.control_bounds(owner, control))?.ok_or_else(|| anyhow::anyhow!("{control} was not drawn for a hover"))?;
         let position = gpui::point(gpui::px(b.0 + b.2 / 2.), gpui::px(b.1 + b.3 / 2.));
         wheel_gpui::tooltip::take_shown();
