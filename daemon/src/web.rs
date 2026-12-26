@@ -911,6 +911,31 @@ fn page_for(
     })
 }
 
+/// A page-facing request let in from its head alone: the pane, the name its handler logs under and
+/// the pane's page. An extractor ahead of the body's runs first, so a refused request's body is
+/// never read.
+struct PageCall {
+    pane: String,
+    via: String,
+    page: Arc<crate::page::Page>,
+}
+
+impl axum::extract::FromRequestParts<Arc<AppState>> for PageCall {
+    type Rejection = (StatusCode, String);
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &Arc<AppState>,
+    ) -> Result<Self, Self::Rejection> {
+        let listener = crate::server::listener_of(parts).map_err(|status| (status, String::new()))?;
+        let path = parts.uri.path().strip_prefix("/artifacts/").unwrap_or_default();
+        let pane = path.split('/').next().unwrap_or_default().to_string();
+        let via = format!("artifacts {path}");
+        let page = page_for(state, listener, &pane, &via, &parts.headers)?;
+        Ok(Self { pane, via, page })
+    }
+}
+
 /// `GET /artifacts/<pane>/.wheel/agents`: the agents whose program is found on this machine.
 async fn page_agents(
     State(state): State<Arc<AppState>>,
@@ -929,15 +954,9 @@ async fn page_agents(
 /// right of its own (`page_agent.rs`). The reply names the pane.
 async fn page_agent(
     State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
-    UrlPath(pane): UrlPath<String>,
-    headers: HeaderMap,
+    PageCall { pane, via, .. }: PageCall,
     body: axum::body::Bytes,
 ) -> Response {
-    let via = format!("artifacts {pane}/.wheel/agent");
-    if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
-        return r.into_response();
-    }
     if body.len() > crate::page::MAX_VALUE {
         return (StatusCode::PAYLOAD_TOO_LARGE, "the request is over 1 MiB").into_response();
     }
@@ -978,19 +997,11 @@ async fn page_file(
 /// `PUT /artifacts/<pane>/.wheel/state/<key>`: store the request body, which must be JSON, as the
 /// page's value for `key`.
 async fn page_state(
-    State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
+    PageCall { via, page, .. }: PageCall,
     UrlPath(params): UrlPath<HashMap<String, String>>,
-    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let pane = params.get("pane").map(String::as_str).unwrap_or_default();
     let key = params.get("key").map(String::as_str).unwrap_or_default();
-    let via = format!("artifacts {pane}/.wheel/state/{key}");
-    let page = match page_for(&state, listener, pane, &via, &headers) {
-        Ok(page) => page,
-        Err(r) => return r.into_response(),
-    };
     if let Err(why) = plain_name("a state key", key) {
         tracing::warn!(via, %why, "page state refused");
         return (StatusCode::BAD_REQUEST, why).into_response();
@@ -1022,15 +1033,9 @@ async fn page_state(
 /// says what each delivery the artifact's entry asks for did (see `submit.rs`).
 async fn page_submit(
     State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
-    UrlPath(pane): UrlPath<String>,
-    headers: HeaderMap,
+    PageCall { pane, via, .. }: PageCall,
     body: axum::body::Bytes,
 ) -> Response {
-    let via = format!("artifacts {pane}/.wheel/submit");
-    if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
-        return r.into_response();
-    }
     if body.len() > crate::page::MAX_VALUE {
         return (StatusCode::PAYLOAD_TOO_LARGE, "the value is over 1 MiB").into_response();
     }
@@ -1068,15 +1073,9 @@ struct ReviewFlag {
 /// `bad` (`{id, verdict, note?}`). The daemon journals it as `kind=review.flag`.
 async fn page_review_flag(
     State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
-    UrlPath(pane): UrlPath<String>,
-    headers: HeaderMap,
+    PageCall { pane, via, .. }: PageCall,
     body: axum::body::Bytes,
 ) -> Response {
-    let via = format!("artifacts {pane}/.wheel/review-flag");
-    if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
-        return r.into_response();
-    }
     // A project's artifact, or any page an agent writes, could otherwise pass its own verdicts
     // off as the person's: only the machine's usage-review page may flag.
     let shown = state.page_artifact(&pane);
@@ -1125,15 +1124,9 @@ async fn page_review_flag(
 /// directory (`{command, cwd, env}`). The reply says it started (`page_run.rs`).
 async fn page_run(
     State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
-    UrlPath(pane): UrlPath<String>,
-    headers: HeaderMap,
+    PageCall { pane, via, .. }: PageCall,
     body: axum::body::Bytes,
 ) -> Response {
-    let via = format!("artifacts {pane}/.wheel/run");
-    if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
-        return r.into_response();
-    }
     if body.len() > crate::page::MAX_VALUE {
         return (StatusCode::PAYLOAD_TOO_LARGE, "the request is over 1 MiB").into_response();
     }
@@ -1161,15 +1154,9 @@ async fn page_run(
 /// script and opens only in the page's own pane.
 async fn page_open(
     State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
-    UrlPath(pane): UrlPath<String>,
-    headers: HeaderMap,
+    PageCall { pane, via, .. }: PageCall,
     body: axum::body::Bytes,
 ) -> Response {
-    let via = format!("artifacts {pane}/.wheel/open");
-    if let Err(r) = page_for(&state, listener, &pane, &via, &headers) {
-        return r.into_response();
-    }
     if body.len() > crate::page::MAX_VALUE {
         return (StatusCode::PAYLOAD_TOO_LARGE, "the request is over 1 MiB").into_response();
     }

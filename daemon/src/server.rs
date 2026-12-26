@@ -104,6 +104,28 @@ pub(crate) enum Listener {
     Tailnet(u64),
 }
 
+/// The listener a request came in on, which every listener's router sets.
+pub(crate) fn listener_of(parts: &axum::http::request::Parts) -> Result<Listener, StatusCode> {
+    parts.extensions.get::<Listener>().copied().ok_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// The caller of a request, let in from its head alone (no `Origin`, and the bearer token): an
+/// extractor ahead of the body's runs first, so a refused request's body is never read.
+pub(crate) struct Admitted(pub(crate) Caller);
+
+impl axum::extract::FromRequestParts<Arc<AppState>> for Admitted {
+    type Rejection = StatusCode;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &Arc<AppState>,
+    ) -> Result<Self, StatusCode> {
+        let listener = listener_of(parts)?;
+        let via = parts.uri.path().trim_start_matches('/').split('/').next().unwrap_or_default();
+        state.admit(via, &parts.headers, crate::uploads::bearer(&parts.headers), listener).map(Admitted)
+    }
+}
+
 /// Who a request was admitted as.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Caller {

@@ -974,6 +974,8 @@ impl AppState {
     /// moved, an agent's conversation came over from a terminal. The recent list is left alone; a
     /// space nobody renamed follows its first pane's folder.
     pub(crate) fn put_pane_cwd(&self, pane: &str, dir: &str) {
+        let real = real_dir(dir);
+        let dir = real.as_str();
         let mut spaces = self.spaces.lock().unwrap();
         if let Some(Node::Pane { cwd, .. }) = spaces
             .spaces
@@ -997,6 +999,8 @@ impl AppState {
     /// Open `pane` in `dir`: store it, put it at the top of the recent list, and, when the pane is
     /// the first of a space nobody renamed, name the space after the folder.
     pub(crate) fn set_pane_cwd(&self, pane: &str, dir: &str) {
+        let real = real_dir(dir);
+        let dir = real.as_str();
         let mut spaces = self.spaces.lock().unwrap();
         if let Some(Node::Pane { cwd, .. }) = spaces
             .spaces
@@ -3351,7 +3355,10 @@ impl AppState {
         for space in &mut loaded.spaces {
             for tree in space.trees_mut() {
                 each_leaf_mut(tree, &mut |leaf| {
-                    if let Node::Pane { title, kind, .. } = leaf {
+                    if let Node::Pane { cwd, title, kind, .. } = leaf {
+                        if let Some(dir) = cwd {
+                            *dir = real_dir(dir);
+                        }
                         *title = match kind {
                             PaneKind::Terminal { term, .. } => carried_titles.get(term).cloned().flatten(),
                             _ => None,
@@ -3369,6 +3376,12 @@ impl AppState {
         tracing::info!(rows = recent.len(), "space recent restored");
         let mut recent = recent;
         recent.retain(|r| !crate::checkout::is_linked_worktree(Path::new(&r.dir)));
+        // Newest first, so the row kept for a folder saved under two spellings is its latest.
+        let mut seen = std::collections::HashSet::new();
+        recent.retain_mut(|r| {
+            r.dir = real_dir(&r.dir);
+            seen.insert(r.dir.clone())
+        });
         *self.recent.lock().unwrap() = recent;
         let (mut respawned, mut agents) = (0, 0);
         let mut resumed_conversations = std::collections::HashSet::new();

@@ -32,14 +32,14 @@ extension XCUIApplication {
     /// its neighbours' headers in the tree, so the one on screen is the hittable one.
     var panesOpener: XCUIElement {
         let all = buttons.matching(NSPredicate(format: "identifier == 'panes button'"))
-        return all.allElementsBoundByIndex.first { $0.isHittable } ?? all.firstMatch
+        return onScreen(all)
     }
 
     /// The shown page's ⋯: the pane's and its space's actions. The pager keeps its neighbours' headers in the tree,
     /// so the one on screen is the hittable one.
     var paneMenu: XCUIElement {
         let all = buttons.matching(NSPredicate(format: "label == 'Pane menu'"))
-        return all.allElementsBoundByIndex.first { $0.isHittable } ?? all.firstMatch
+        return onScreen(all)
     }
 
     /// Relaunches on the pairing the Keychain kept: no code, and nothing forgotten.
@@ -48,5 +48,14 @@ extension XCUIApplication {
         launchEnvironment["WHEEL_PAIR_JSON"] = nil
         launchEnvironment["WHEEL_FORGET_SERVERS"] = nil
         launch()
+    }
+
+    /// The hittable one among `all`. A header still sliding in has no point to hit, and asking
+    /// XCTest whether it is hittable fails the test, so only those on screen are asked.
+    private func onScreen(_ all: XCUIElementQuery) -> XCUIElement {
+        let screen = windows.firstMatch.frame
+        return all.allElementsBoundByIndex.first {
+            screen.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) && $0.isHittable
+        } ?? all.firstMatch
     }
 }

@@ -1,6 +1,6 @@
 //! A pasted link in the Mac composer: the draft holds a short tag, the input paints the link's
 //! chip over it, and the message the agent receives holds the link itself.
-use std::{collections::HashMap, ops::Range};
+use std::{cell::RefCell, collections::HashMap, ops::Range};
 use wheel_chat::links;
 
 /// Opens and closes a tag; neither draws.
@@ -10,7 +10,8 @@ const SAME: char = '\u{2062}';
 /// The tags made so far and the link each stands for, with the titles already fetched.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LinkChips {
-    tags: HashMap<String, String>,
+    // A sent message makes its tags while it draws.
+    tags: RefCell<HashMap<String, String>>,
     titles: HashMap<String, String>,
 }
 
@@ -35,8 +36,17 @@ pub fn ranges(draft: &str) -> Vec<Range<usize>> {
 
 impl LinkChips {
     /// The link a tag stands for.
-    pub fn url(&self, tag: &str) -> Option<&str> {
-        self.tags.get(tag).map(String::as_str)
+    pub fn url(&self, tag: &str) -> Option<String> {
+        self.tags.borrow().get(tag).cloned()
+    }
+
+    /// `text` with each link as what its chip reads, for a title no chip can be drawn in.
+    pub fn named(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        for range in links::outside_code(text).collect::<Vec<_>>().into_iter().rev() {
+            out.replace_range(range.clone(), &self.label(&text[range]));
+        }
+        out
     }
 
     /// What a chip for `url` reads: its page's title, else its host.
@@ -46,18 +56,19 @@ impl LinkChips {
 
     /// The tag for `url`: its title, else its host, after room for the icon. No space in it can
     /// break a line.
-    pub fn tag(&mut self, url: &str) -> String {
+    pub fn tag(&self, url: &str) -> String {
         let name = self.label(url);
         let mut tag = format!("{EDGE}\u{2003}\u{a0}{}\u{a0}{EDGE}", name.replace(' ', "\u{a0}"));
-        while self.tags.get(&tag).is_some_and(|u| u != url) {
+        let mut tags = self.tags.borrow_mut();
+        while tags.get(&tag).is_some_and(|u| u != url) {
             tag.push(SAME);
         }
-        self.tags.insert(tag.clone(), url.to_owned());
+        tags.insert(tag.clone(), url.to_owned());
         tag
     }
 
     /// `text` with the links that touch `within` as tags; none when there is no link there.
-    pub fn collapse(&mut self, text: &str, within: Range<usize>) -> Option<String> {
+    pub fn collapse(&self, text: &str, within: Range<usize>) -> Option<String> {
         let found: Vec<Range<usize>> = links::outside_code(text).filter(|r| r.start < within.end && r.end > within.start).collect();
         if found.is_empty() {
             return None;
@@ -78,10 +89,10 @@ impl LinkChips {
     }
 
     /// The tags in `draft` that no longer read as their link's title, each with the tag that does.
-    pub fn retitled(&mut self, draft: &str) -> Vec<(Range<usize>, String)> {
+    pub fn retitled(&self, draft: &str) -> Vec<(Range<usize>, String)> {
         let mut out = vec![];
         for range in ranges(draft) {
-            let Some(url) = self.url(&draft[range.clone()]).map(str::to_owned) else { continue };
+            let Some(url) = self.url(&draft[range.clone()]) else { continue };
             let tag = self.tag(&url);
             if tag != draft[range.clone()] {
                 out.push((range, tag));
@@ -97,7 +108,7 @@ impl LinkChips {
         for range in ranges(draft) {
             let Some(url) = self.url(&draft[range.clone()]) else { continue };
             out.push_str(&draft[from..range.start]);
-            let spaced = links::link_between(out.clone(), url.to_owned(), draft[range.end..].to_owned());
+            let spaced = links::link_between(out.clone(), url, draft[range.end..].to_owned());
             out.push_str(&spaced);
             from = range.end;
         }
@@ -146,14 +157,19 @@ mod tests {
 
     #[test]
     fn typing_after_a_link_and_links_in_code_stay_text() {
-        let mut chips = LinkChips::default();
+        let chips = LinkChips::default();
         assert_eq!(chips.collapse("https://a.com/x and", inserted("https://a.com/x an", "https://a.com/x and")), None);
         assert_eq!(chips.collapse("`https://a.com`", 0..15), None);
     }
 
     #[test]
+    fn a_title_reads_each_link_as_its_chip() {
+        assert_eq!(LinkChips::default().named("see https://www.a.com/x/y now"), "see a.com now");
+    }
+
+    #[test]
     fn two_links_that_read_the_same_keep_their_own_address() {
-        let mut chips = LinkChips::default();
+        let chips = LinkChips::default();
         let text = "https://a.com/1 https://a.com/2";
         let drafted = chips.collapse(text, 0..text.len()).unwrap();
         assert_eq!(chips.expand(&drafted), text);
