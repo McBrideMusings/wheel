@@ -1721,8 +1721,6 @@ impl Pages {
     }
 }
 
-/// A page opens a window only from a click or a key the person pressed, never on its own, so a
-/// script cannot keep sending the system browser pages (`links.open = os`).
 fn use_store(configuration: &WKWebViewConfiguration, id: &str) {
     // Falling back to the default store would share it with every wheeld.
     let id = NSUUID::from_string(&NSString::from_str(id)).expect("a store id is a UUID");
@@ -1737,6 +1735,8 @@ fn keep_apart(configuration: &WKWebViewConfiguration, server: Option<&str>) {
     }
 }
 
+/// A page opens a window only from a click or a key the person pressed, never on its own, so a
+/// script cannot keep sending the system browser pages (`links.open = os`).
 fn no_popups_unasked(configuration: &WKWebViewConfiguration) {
     unsafe { configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false) };
 }

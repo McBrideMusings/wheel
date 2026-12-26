@@ -45,6 +45,15 @@ public enum WebPanes {
         return uuid((server.map { ["server", $0] } ?? []) + parts)
     }
 
+    /// The id a client keys the web storage of the wheeld it is dialling by. While a code is
+    /// `trying`, only that pairing names it: `saved` can still be the server that refused this
+    /// client. Once kept, it is the kept host's key.
+    public static func server(trying: Pairing?, saved: SavedHost?, dialing: Pairing) -> String {
+        if trying == nil, let saved { return saved.key }
+        let pairing = trying ?? dialing
+        return pairing.server ?? pairing.url.absoluteString
+    }
+
     /// The data store the paired wheeld `server`'s browser panes and embedded web pages keep their
     /// cookies and site data in.
     public static func siteStore(server: String) -> UUID {

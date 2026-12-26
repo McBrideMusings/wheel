@@ -143,4 +143,25 @@ struct WebPanesTests {
         reaper.wanted(again)
         #expect(reaper.start(shown: []).contains(again) == false)
     }
+
+    @Test func aCodeBeingTriedNamesItsOwnServerNeverTheOneThatRefused() {
+        func pairing(_ address: String, server: String?) -> Pairing {
+            Pairing(url: URL(string: address)!, token: "t", certSha256: "c", server: server)
+        }
+        func key(trying: Pairing?, saved: SavedHost?, dialing: Pairing) -> String {
+            WebPanes.server(trying: trying, saved: saved, dialing: dialing)
+        }
+        let first = pairing("https://a.example:1", server: "aaaa")
+        let other = pairing("https://b.example:1", server: "bbbb")
+        let saved = SavedHost(first)
+        #expect(key(trying: other, saved: saved, dialing: other) == "bbbb")
+        #expect(key(trying: first, saved: saved, dialing: first) == "aaaa", "the same server keeps its store")
+        let unnamed = pairing("https://b.example:1", server: nil)
+        #expect(key(trying: unnamed, saved: saved, dialing: unnamed) == "https://b.example:1")
+        // Once kept, the host's key, whatever address is being dialled.
+        let moved = pairing("https://a.lan:1", server: nil)
+        #expect(key(trying: nil, saved: saved, dialing: moved) == "aaaa")
+        let kept = [saved].keeping(pairing("https://a.example:1", server: nil))
+        #expect(kept.map(\.key) == ["aaaa"], "a code without an id, tried at a kept address, is that host once kept")
+    }
 }

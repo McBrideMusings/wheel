@@ -465,6 +465,8 @@ final class PhoneModel {
     /// The server's name for people: its `server.name`, else the host its pairing reaches.
     var serverName: String {
         if let name = host?.name, !name.isEmpty { return name }
+        // A refused host keeps its name after `forget`, while another server's code is tried.
+        if let saved, let name = UserDefaults.standard.dictionary(forKey: Self.hostKey(saved))?["name"] as? String, !name.isEmpty { return name }
         return saved?.label ?? trying?.url.host() ?? "Server"
     }
 
@@ -516,6 +518,9 @@ final class PhoneModel {
 
     private func attempt(_ pairing: Pairing) {
         close()
+        // A code for another server, tried on a refused server's screen: nothing of that server's
+        // layout or pages may be left for the new one to read or drive.
+        if let saved, WebPanes.server(trying: pairing, saved: saved, dialing: pairing) != saved.key { forget() }
         certificateMismatch = false
         credentialRefused = false
         pairProblem = nil
@@ -533,9 +538,18 @@ final class PhoneModel {
         saved = nil
         pairing = nil
         refusedHost = false
+        trying = nil
+        pageDaemon.url = nil
+        pageDaemon.token = nil
+        pageDaemon.pairing = nil
+        forget()
+        Log.info("unpaired")
+    }
+
+    /// Drop everything read from the wheeld this model held, its pages included.
+    private func forget() {
         host = nil
         identitySeen = nil
-        trying = nil
         spaces = []
         sessions = []
         view = SessionView()
@@ -554,9 +568,11 @@ final class PhoneModel {
         terminalLooks = [:]
         shownTerm = nil
         shownPane = nil
-        pageDaemon.url = nil
-        pageDaemon.token = nil
-        pageDaemon.pairing = nil
+        for web in cardPages.values { web.close() }
+        cardPages = [:]
+        artifactEmbeds = nil
+        views = [:]
+        syncViewLinks()
         syncWebPanes()
         syncBrowsers()
         syncPluginPanes()
@@ -578,7 +594,6 @@ final class PhoneModel {
         settings = []
         settingsLoaded = false
         settingRefusals = [:]
-        Log.info("unpaired")
     }
 
     /// Drop the connection and keep the pairing: another model holds this server now.
@@ -599,7 +614,7 @@ final class PhoneModel {
         pageDaemon.url = p.url
         pageDaemon.token = p.token
         pageDaemon.pairing = p
-        pageDaemon.server = storeServer(p)
+        keyStores(p)
         // A pairing code's token is good once: the daemon spends it and answers with this device's
         // own credential (`.paired`), which every later connection presents.
         let endpoint = DaemonEndpoint(url: p.url, token: DaemonEndpoint.token(p.token), pairingAs: trying == nil ? nil : UIDevice.current.name)
@@ -661,6 +676,7 @@ final class PhoneModel {
                 if status == errSecSuccess, let kept {
                     saved = kept
                     pairing = trying
+                    keyStores(trying)
                     refusedHost = false
                     Log.info("paired with \(trying.url.absoluteString) (server \(trying.server ?? "unnamed"))")
                     onPaired?(self)
@@ -704,10 +720,10 @@ final class PhoneModel {
         client.start()
     }
 
-    /// What this phone keys a wheeld's web storage by: the id the kept host or the pairing holds,
-    /// never what a later `status` claims, which could name another server.
-    private func storeServer(_ p: Pairing) -> String {
-        saved?.key ?? p.server ?? p.url.absoluteString
+    /// Key the web storage by the wheeld being dialled (`WebPanes.server`). Called again whenever
+    /// `trying` or `saved` changes what that is.
+    private func keyStores(_ dialing: Pairing) {
+        pageDaemon.server = WebPanes.server(trying: trying, saved: saved, dialing: dialing)
     }
 
     /// Where this wheeld's embedded web pages keep cookies and site data.
@@ -720,6 +736,7 @@ final class PhoneModel {
             if PairingStore.keep(held) == errSecSuccess {
                 saved = held
                 pairing?.server = id
+                if let pairing { keyStores(pairing) }
                 Log.info("host \(held.label) is server \(id)")
             }
         }
@@ -838,7 +855,7 @@ final class PhoneModel {
             client?.endpoint = DaemonEndpoint(url: code.url, token: DaemonEndpoint.token(credential))
             pageDaemon.token = credential
             pageDaemon.pairing = credentialed
-            pageDaemon.server = storeServer(credentialed)
+            keyStores(credentialed)
             Log.info("device \(device) paired; holding its credential")
         case let .spaces(spaces, sessions):
             layoutArrived(spaces, sessions: sessions)

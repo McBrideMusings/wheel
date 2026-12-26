@@ -70,7 +70,8 @@ pub trait Host {
     fn facts(&self) -> (serde_json::Map<String, Value>, Option<[f64; 4]>);
     /// Show a browser on `url` (`browser`), else a web pane on the plain URL `url`, in `pane`'s
     /// slot. Opening a browser again makes `url` its home; a web pane again on another URL loads it.
-    /// `remote` says wheeld runs on another machine, so a file page names a path this Mac lacks.
+    /// `server` is the paired wheeld the pane is on, None for this machine's: its cookies and site
+    /// data are kept apart, and a file page names a path this Mac lacks.
     fn open_page(&self, pane: &str, browser: bool, url: &str, server: Option<&str>);
     /// Start the web content process before the first page needs it (a page's first view otherwise waits for the process to launch).
     fn warm_web(&self);
@@ -436,9 +437,10 @@ impl Native {
             h.warm_web();
         }
     }
-    /// Show a browser pane on `url` (ADR-0005), made by the window's host. `remote` says wheeld
-    /// runs on another machine, so a file page names a path this Mac does not have. Opening it
-    /// again makes `url` the pane's home.
+    /// Show a browser pane on `url` (ADR-0005), made by the window's host. `server` is the paired
+    /// wheeld the pane is on, None for this machine's: its cookies and site data are kept apart,
+    /// and a file page names a path this Mac does not have. Opening it again makes `url` the
+    /// pane's home.
     pub fn open_browser(&self, pane: &str, url: &str, server: Option<&str>) {
         self.call(json!({"op":"open","pane":pane,"kind":"browser","url":url,"server":server,"slot":self.slot(pane)}));
     }
