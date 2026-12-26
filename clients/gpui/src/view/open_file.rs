@@ -202,9 +202,27 @@ impl Opened {
     }
 }
 
-/// Where the copy of `absolute`, a file on wheeld `server`'s machine, goes on this Mac.
-pub(super) fn cache_path(home: &str, server: &str, absolute: &str) -> String {
-    format!("{}/{}/{}", copies_root(home), server.replace('/', "_"), absolute.trim_start_matches('/'))
+/// Where the copy of `absolute`, a file on wheeld `server`'s machine, goes on this Mac. Both
+/// names come from that wheeld, so the copy is placed by their plain components only: one that
+/// would climb out of the copies folder (`..`) is refused before anything is created.
+pub(super) fn cache_path(home: &str, server: &str, absolute: &str) -> Result<String, String> {
+    use std::path::Component;
+    let plain = |name: &str| -> Option<Vec<String>> {
+        std::path::Path::new(name)
+            .components()
+            .filter(|part| !matches!(part, Component::RootDir | Component::CurDir))
+            .map(|part| match part {
+                Component::Normal(part) => part.to_str().map(str::to_owned),
+                _ => None,
+            })
+            .collect()
+    };
+    let refused = || format!("{absolute} on server {server} is not a path a copy can be kept under");
+    let (folder, file) = (plain(server).ok_or_else(refused)?, plain(absolute).ok_or_else(refused)?);
+    if folder.len() != 1 || file.is_empty() {
+        return Err(refused());
+    }
+    Ok(format!("{}/{}/{}", copies_root(home), folder[0], file.join("/")))
 }
 
 /// The notice for a copy whose save its host refused, with the two ways out of it, and why the
@@ -351,7 +369,10 @@ impl Client {
     pub(super) fn copy_to_mac(&mut self, held: FileAt, then: impl FnOnce(&mut Self, Result<(String, bool), String>, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
         let home = std::env::var("HOME").unwrap_or_default();
         let server = self.endpoint.server().to_owned();
-        let local = cache_path(&home, &server, &held.absolute());
+        let local = match cache_path(&home, &server, &held.absolute()) {
+            Ok(local) => local,
+            Err(why) => return then(self, Err(why), cx),
+        };
         self.watch_copies(&home, cx);
         let (busy, keep, refused, had) = with_copies(|copies| {
             let copy = copies.entry(local.clone()).or_insert_with(|| Copy { server: server.clone(), ..Default::default() });
@@ -644,7 +665,22 @@ mod tests {
 
     #[test]
     fn a_copy_lands_under_its_server_at_its_absolute_path() {
-        assert_eq!(cache_path("/Users/me", "abc", "/home/pierce/a b.txt"), "/Users/me/Library/Caches/Wheel/remote/abc/home/pierce/a b.txt");
+        let root = "/Users/me/Library/Caches/Wheel/remote";
+        assert_eq!(cache_path("/Users/me", "abc", "/home/pierce/a b.txt").unwrap(), format!("{root}/abc/home/pierce/a b.txt"));
+        assert_eq!(cache_path("/Users/me", "abc", "/home//pierce/./a.txt").unwrap(), format!("{root}/abc/home/pierce/a.txt"));
+        // A wheeld cannot name a place outside the copies folder, by the file or by its own id.
+        for (server, file) in [
+            ("abc", "/x/../../../../../LaunchAgents/evil.plist"),
+            ("abc", "/home/../a"),
+            ("abc", "/"),
+            ("abc", ""),
+            ("..", "/home/a"),
+            ("a/b", "/home/a"),
+            ("../../LaunchAgents", "/evil.plist"),
+            ("", "/home/a"),
+        ] {
+            assert!(cache_path("/Users/me", server, file).is_err(), "{server:?} {file:?}");
+        }
         let held = FileAt::Pane { pane: "p1".into(), root: "/srv/proj/".into(), path: "src/a.rs".into() };
         assert_eq!(held.absolute(), "/srv/proj/src/a.rs");
         assert_eq!(held.put_target(), "/file?path=%2Fsrv%2Fproj%2Fsrc%2Fa.rs");
