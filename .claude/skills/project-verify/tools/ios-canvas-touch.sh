@@ -86,6 +86,11 @@ if step outside; then
   ok "case 4: a sideways drag on the rows changed pane"
   ack outside
 fi
+if step drag-view; then
+  sleep 0.5
+  num "case 4: the drags on the view with a drag gesture reached it, and neither left the page" x ">" 0
+  ack drag-view
+fi
 if step holding; then
   held() { [ "$(st d)" = 6 ]; }
   check "case 5: the held finger sent a down" poll 40 held

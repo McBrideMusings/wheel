@@ -584,7 +584,7 @@ final class CanvasTouchState {
 /// Reads every finger on a drawn Canvas. SwiftUI hands it only the touches that begin on the stage, from the hosting
 /// view it puts every gesture on, so the scroll views that would take the touch (the page, the pane pager) are below
 /// that view, not around it: each one's recognisers wait for this one to fail, and it never fails a touch. It cancels
-/// no touches and prevents no other recogniser. The browser page's `PagerBlock` applies the same wait from a UIKit view.
+/// no touches and prevents no other recogniser. `PageSwipeHold` keeps a drag from the pager alone, for every other view that takes one.
 final class CanvasTouchRecognizer: UIGestureRecognizer {
     var touchesState: CanvasTouchState?
     var send: (CanvasPointerEvent) -> Void = { _ in }

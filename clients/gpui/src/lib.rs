@@ -279,11 +279,18 @@ pub fn create_window(
         windows::with(|r| r.focused = Some(registered.clone()));
     }
     let client = window.shown(cx)?;
+    let held = window;
     window.update(cx, |_, window, cx| {
         // The focused window is the one that became key last (NSApp.keyWindow in the Swift app).
         // The window's first client lives as long as the window does.
         let id = registered.clone();
-        cx.observe_window_activation(window, move |_, window, _| {
+        cx.observe_window_activation(window, move |_, window, cx| {
+            // A dictate chord held as the person switches away is never let go here.
+            if !window.is_window_active()
+                && let Ok(client) = held.shown(cx)
+            {
+                cx.defer(move |cx| client.update(cx, |c, _| c.talk_release()));
+            }
             if window.is_window_active() {
                 windows::with(|r| {
                     if r.get(&id).is_some() {

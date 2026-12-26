@@ -237,7 +237,7 @@ Same language, tokens and parts as iOS: the colours, tool rows, permission card,
 
 ### 7.3 Desktop shortcuts shown
 
-⌘⏎ Allow · ⌘⌫ Deny · ⏎ send · ⌘. stop · hold ⌥ to talk · ⌘0 orchestrator · ⌘1–9 spaces · ⌘N new session · ⌘T new tab.
+⌘⏎ Allow · ⌘⌫ Deny · ⏎ send · ⌘. stop · hold ⌘E to talk · ⌘0 orchestrator · ⌘1–9 spaces · ⌘N new session · ⌘T new tab.
 
 ### 7.4 Extra desktop tokens
 

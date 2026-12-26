@@ -134,6 +134,7 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
         view.isOpaque = false
         view.backgroundColor = .clear
         view.scrollView.backgroundColor = .clear
+        view.addGestureRecognizer(PageSwipeHold())
         #endif
         web = view
         loads += 1

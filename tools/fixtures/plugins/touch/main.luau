@@ -1,17 +1,21 @@
 -- The touch fixture: a heading, a 300 pt Canvas that counts its pointer events, and rows enough to scroll the page.
 -- State keys are short because the phone's log keeps 300 characters of it: d down, g drag, u up, c cancelled up,
--- w wheel (wx, wy its summed deltas), m magnify (mag the last scale, b pinches begun, e pinches ended),
+-- x drags ended on the "drag me" view, w wheel (wx, wy its summed deltas), m magnify (mag the last scale, b pinches begun, e pinches ended),
 -- out the events whose point lay outside the canvas, seq the last kinds in order.
 local HEIGHT = 300
 local LETTER = { down = "d", drag = "g", up = "u", wheel = "w", magnify = "m", move = "v" }
 
 return {
     init = function(p)
-        return p or { d = 0, g = 0, u = 0, c = 0, w = 0, wx = 0, wy = 0, m = 0, mag = 1, b = 0, e = 0, out = 0, seq = "", width = 0 }
+        return p or { d = 0, g = 0, u = 0, c = 0, w = 0, wx = 0, wy = 0, m = 0, mag = 1, b = 0, e = 0, out = 0, seq = "", width = 0, x = 0 }
     end,
     update = function(s, msg)
         if msg.type == "size" then
             s.width = msg.width
+            return
+        end
+        if msg.type == "dragged" then
+            s.x += 1
             return
         end
         if msg.type ~= "pointer" then return end
@@ -52,7 +56,18 @@ return {
             end,
             modifiers = { { onGeometryChange = { type = "size" } } },
         })
-        for i = 1, 60 do table.insert(rows, ui.Text("row " .. i)) end
+        for i = 1, 60 do
+            table.insert(rows, ui.Text("row " .. i))
+            -- A scene Canvas, which pans its camera under a finger.
+            if i == 9 then
+                table.insert(rows, ui.Canvas{ key = "scene", height = 40, bounds = { 0, 0, 400, 40 },
+                    ops = { { op = "rect", r = { { 0, 0, 400, 40 } }, fill = "accentFill" } } })
+            end
+            -- A view with a drag gesture of its own, low enough to stay clear of the drags on the rows.
+            if i == 12 then
+                table.insert(rows, ui.Text{ text = "drag me", modifiers = { { gesture = { DragGesture = { onEnded = { type = "dragged" } } } } } })
+            end
+        end
         return ui.Column(rows)
     end,
 }

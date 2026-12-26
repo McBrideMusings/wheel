@@ -73,6 +73,21 @@ final class CanvasTouchUITests: XCTestCase {
         expectPages("[grid] grid")
         sync("outside")
 
+        // A sideways drag on a view with a drag gesture stays with the view.
+        let handle = app.staticTexts["drag me"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 5), "the draggable view shows")
+        flick(from: CGPoint(x: handle.frame.midX, y: handle.frame.midY), to: CGPoint(x: handle.frame.midX + 220, y: handle.frame.midY))
+        holdPages("[grid] grid")
+        flick(from: CGPoint(x: handle.frame.midX, y: handle.frame.midY), to: CGPoint(x: handle.frame.midX - 20, y: handle.frame.midY))
+        holdPages("[grid] grid")
+        sync("drag-view")
+
+        // So does one on a scene Canvas, the 40 pt under row 9.
+        let above = app.staticTexts["row 9"]
+        XCTAssertTrue(above.waitForExistence(timeout: 5), "the row over the scene shows")
+        flick(from: CGPoint(x: c.x - 100, y: above.frame.maxY + 28), to: CGPoint(x: c.x + 120, y: above.frame.maxY + 28))
+        holdPages("[grid] grid")
+
         // Case 5: the script takes the app off screen while a finger rests on the Canvas, so iOS cancels the touch.
         mark("holding")
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: c.x, dy: c.y)).press(forDuration: 6)
@@ -179,7 +194,8 @@ final class CanvasTouchUITests: XCTestCase {
         guard let dir = env["WHEEL_SYNC_DIR"] else { return }
         mark(step)
         let ack = "\(dir)/ack-\(step)"
-        let deadline = Date().addingTimeInterval(60)
+        // The script reads phone.log off the simulator for each check, which takes minutes on a loaded Mac.
+        let deadline = Date().addingTimeInterval(300)
         while !FileManager.default.fileExists(atPath: ack) && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: ack), "the script acknowledged \(step)")
     }

@@ -202,6 +202,8 @@ final class PhoneStreamView: UIView {
         let right = UITapGestureRecognizer(target: self, action: #selector(rightTapped(_:)))
         right.numberOfTouchesRequired = 2
         addGestureRecognizer(right)
+        // Off with the rest while the stream takes no input.
+        addGestureRecognizer(PageSwipeHold())
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
