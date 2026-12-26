@@ -158,6 +158,9 @@ final class PhoneModel {
     /// What to show once the daemon's answer names the space, pane or session an op made.
     private enum ShowWhenMade { case space, pane, session }
     private var showWhenMade: [UInt64: ShowWhenMade] = [:]
+    /// Home's closure per request, and the made one's until the layout holding it is on screen.
+    private var openWhenMade: [UInt64: () -> Void] = [:]
+    private var openOnceShown: (id: String, open: () -> Void)?
     /// What each `pane_split` request puts in its new pane once it is made, by request id.
     private var startWhenMade: [UInt64: (String) -> Void] = [:]
     /// A clicked link's line for a Files pane the layout does not hold yet, by pane id.
@@ -608,6 +611,8 @@ final class PhoneModel {
         pendingShow = (nil, nil)
         pendingSession = nil
         pendingPane = nil
+        openWhenMade = [:]
+        openOnceShown = nil
         reportedView = nil
         for terminal in Array(terminals.values) + embeds { closeStream(terminal) }
         terminals = [:]
@@ -1077,6 +1082,10 @@ final class PhoneModel {
                 if let space = spaces.first(where: { $0.allPanes.contains { $0.id == id } }) { focus(space: space.id, pane: id) } else { pendingPane = id }
             case nil: break
             }
+            if let open = openWhenMade.removeValue(forKey: req) {
+                openOnceShown = (id, open)
+                openIfShown()
+            }
         case let .error(req, _, message):
             if let req, let pane = bookmarkReqs.removeValue(forKey: req) {
                 bookmarks[pane] = []
@@ -1109,7 +1118,7 @@ final class PhoneModel {
                 settingRefusals[field] = message
                 Log.info("setting \(field.key) refused: \(message)")
             }
-            if let req { startWhenMade[req] = nil; showWhenMade[req] = nil }
+            if let req { startWhenMade[req] = nil; showWhenMade[req] = nil; openWhenMade[req] = nil }
             if let req, let asked = historyReqs.removeValue(forKey: req) {
                 // A refusal (a harness wheeld cannot read without loading) leaves Resume usable.
                 Log.info("pane \(asked.pane) earlier \(asked.id) refused: \(message)")
@@ -1481,6 +1490,7 @@ final class PhoneModel {
             pendingSession = nil
             selectSession(session)
         }
+        openIfShown()
         // A pinned pane that closed leaves its space's pins.
         let kept = pins.kept(in: self.spaces)
         if kept != pins {
@@ -1810,6 +1820,13 @@ final class PhoneModel {
         showTerm()
     }
 
+    /// `.created` can arrive before the layout that holds what was made, so home waits for both.
+    private func openIfShown() {
+        guard let made = openOnceShown, view.space == made.id || view.session == made.id else { return }
+        openOnceShown = nil
+        made.open()
+    }
+
     /// Show `session`: the space this phone last showed in it, else its first; nothing is sent but `view`.
     func selectSession(_ session: String) {
         guard sessions.contains(where: { $0.id == session }) else {
@@ -1863,11 +1880,12 @@ final class PhoneModel {
     }
 
     /// A new space in the shown session, starting in the folder of the pane on screen; home on that wheeld when no pane is shown.
-    func newSpace() {
+    func newSpace(open: @escaping () -> Void) {
         let dir = activeSpace.map { $0.dir(of: $0.focus) }.flatMap { $0.isEmpty ? nil : $0 }
         Log.info("new space at \(dir ?? "home")")
         let session = view.session
-        spaceOp(showing: .space) { .spaceCreate(req: $0, cwd: dir, focus: false, session: session) }
+        let req = spaceOp(showing: .space) { .spaceCreate(req: $0, cwd: dir, focus: false, session: session) }
+        if let req { openWhenMade[req] = open }
     }
 
     /// The folder empty pane `pane` opens in, as wheeld holds it.
@@ -1890,8 +1908,9 @@ final class PhoneModel {
     var spaceError: String?
     private var spaceReqs: Set<UInt64> = []
 
-    private func spaceOp(showing: ShowWhenMade? = nil, _ make: (UInt64) -> ClientMsg) {
-        guard let client else { return }
+    @discardableResult
+    private func spaceOp(showing: ShowWhenMade? = nil, _ make: (UInt64) -> ClientMsg) -> UInt64? {
+        guard let client else { return nil }
         spaceError = nil
         let req = client.req()
         spaceReqs.insert(req)
@@ -1899,6 +1918,7 @@ final class PhoneModel {
         let msg = make(req)
         Log.info("space op: \((try? msg.json()) ?? "?")")
         client.send(msg)
+        return req
     }
 
     func renameSpace(_ space: String, to name: String) {
@@ -1912,9 +1932,10 @@ final class PhoneModel {
         spaceOp(showing: .pane) { .paneSplit(req: $0, pane: pane, dir: .right, focus: false) }
     }
     /// A new session holding one tab with an empty pane, at the shown space's folder (home when none), shown once it is made.
-    func newSession(named name: String) {
+    func newSession(named name: String, open: @escaping () -> Void) {
         let dir = activeSpace.map(\.dir).flatMap { $0.isEmpty ? nil : $0 } ?? "~"
-        spaceOp(showing: .session) { .sessionNew(req: $0, name: name.trimmingCharacters(in: .whitespaces), dir: dir) }
+        let req = spaceOp(showing: .session) { .sessionNew(req: $0, name: name.trimmingCharacters(in: .whitespaces), dir: dir) }
+        if let req { openWhenMade[req] = open }
     }
 
     // MARK: New Space folders
