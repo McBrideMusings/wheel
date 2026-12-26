@@ -244,8 +244,8 @@ fn after_keys(view: Retained<WKWebView>, keys: usize, send: impl FnOnce(&WKWebVi
             return done(Err(e));
         }
         evaluate_apart(&view, "return await window.wheelKeys;", move |heard| {
-            done(match heard.as_deref() {
-                Ok(Some("unheard")) => Err("the keys were sent, but the page did not say it took them within 5 s".into()),
+            done(match heard {
+                Ok(Some(how)) if how == "unheard" => Err("the keys were sent, but the page did not say it took them within 5 s".into()),
                 // A key that loads another page ends the script with the page it was listening in.
                 _ => Ok(()),
             })
