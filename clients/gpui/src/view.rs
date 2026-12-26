@@ -2881,7 +2881,7 @@ impl Client {
         crate::crash_guard::mark_pane(&leaf.id);
         let opening = std::time::Instant::now();
         match leaf.kind.as_str() {
-            "browser" => self.native.open_browser(&leaf.id, leaf.url.as_deref().unwrap_or("about:blank"), self.daemon_is_remote()),
+            "browser" => self.native.open_browser(&leaf.id, leaf.url.as_deref().unwrap_or("about:blank"), self.endpoint.remote.as_ref().map(|r| r.id.as_str())),
             _ => {
                 let Some(page) = leaf.served_page() else { return };
                 let space = self.space_of(&leaf.id);

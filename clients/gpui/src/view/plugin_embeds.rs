@@ -919,7 +919,7 @@ impl Client {
                         }
                     }
                     "WebView" => match web_choice(n.string("url").unwrap_or(""), n.string("artifact").unwrap_or("")) {
-                        WebChoice::Url(url) => Embedded::Web { url },
+                        WebChoice::Url(url) => Embedded::Web { url, server: self.endpoint.remote.as_ref().map(|r| r.id.clone()) },
                         WebChoice::Artifact(name) => match host.native.embeds.get(&n.id).and_then(|e| e.artifact.as_ref()).filter(|a| a.name == name && a.error.is_none()) {
                             Some(ArtifactEmbed { id: Some(id), scope: Some(scope), .. }) => {
                                 Embedded::Artifact { id: id.clone(), name, scope: scope.name().into(), cwd: cwd.into(), daemon: self.endpoint.daemon(), fits: fits_content(n) }

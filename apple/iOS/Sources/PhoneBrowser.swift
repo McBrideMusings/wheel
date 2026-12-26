@@ -13,6 +13,8 @@ import WheelUI
 @Observable
 final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
     let pane: String
+    /// The wheeld whose data store the web view was made with.
+    @ObservationIgnored let server: String?
     @ObservationIgnored let view: WKWebView
     /// The page the web view is on, as the Mac names it.
     private(set) var page: String = "" {
@@ -56,9 +58,10 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
     init(pane: String, home: String, daemon: PageDaemon, console: @escaping (Bool, [ConsoleEntry]) -> Void) {
         self.pane = pane
         self.home = home
+        server = daemon.server
         let config = WKWebViewConfiguration()
-        // The phone's own browser storage, shared by every browser pane it draws.
-        config.websiteDataStore = .default()
+        // The phone's own browser storage, shared by every browser pane of this wheeld it draws.
+        config.websiteDataStore = daemon.siteStore
         // A video sent to the full-screen player as its pane comes on screen plays with no picture: let it play in the page.
         config.allowsInlineMediaPlayback = true
         let handler = PageSchemeHandler(pane: pane, daemon: daemon, loopback: true)

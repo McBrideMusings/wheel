@@ -15,7 +15,7 @@ public enum WebPanes {
 
     /// Every pane in the layout that shows a page wheeld serves, a web pane's artifact or a plugin
     /// pane's page, by pane id.
-    public static func panes(_ spaces: [SpaceInfo]) -> [String: Served] {
+    public static func panes(_ spaces: [SpaceInfo], server: String?) -> [String: Served] {
         var out: [String: Served] = [:]
         for space in spaces {
             for pane in space.allPanes {
@@ -27,7 +27,7 @@ public enum WebPanes {
                 } else {
                     continue
                 }
-                out[pane.id] = Served(artifact: shown.artifact, path: shown.path, store: store(cwd: space.dir(of: pane.id), artifact: shown.artifact))
+                out[pane.id] = Served(artifact: shown.artifact, path: shown.path, store: store(server: server, cwd: space.dir(of: pane.id), artifact: shown.artifact))
             }
         }
         return out
@@ -36,12 +36,23 @@ public enum WebPanes {
     /// The browser storage an artifact's page keeps: one per artifact, the same on every launch,
     /// so a page's `localStorage` outlives its pane and the app. A project artifact's name belongs
     /// to the directory its pane is in, so two projects with a `site` each get their own; a machine
-    /// artifact is the same artifact in every space, so it gets one. The id is the first 16 bytes
-    /// of a SHA-256 of those parts, marked as an RFC 9562 version 8 UUID.
-    public static func store(cwd: String, artifact: ArtifactRef) -> UUID {
+    /// artifact is the same artifact in every space, so it gets one. Each paired wheeld `server` has
+    /// its own of both, so none reads another's by naming it; nil is the Mac's local wheeld.
+    public static func store(server: String?, cwd: String, artifact: ArtifactRef) -> UUID {
         let parts = artifact.scope == .machine
             ? ["machine", artifact.name]
             : ["project", cwd, artifact.name]
+        return uuid((server.map { ["server", $0] } ?? []) + parts)
+    }
+
+    /// The data store the paired wheeld `server`'s browser panes and embedded web pages keep their
+    /// cookies and site data in.
+    public static func siteStore(server: String) -> UUID {
+        uuid(["site", server])
+    }
+
+    /// The first 16 bytes of a SHA-256 of `parts`, marked as an RFC 9562 version 8 UUID.
+    private static func uuid(_ parts: [String]) -> UUID {
         let bytes = SHA256.hash(data: Data(parts.joined(separator: "\n").utf8)).prefix(16).enumerated().map { index, byte -> UInt8 in
             switch index {
             case 6: (byte & 0x0F) | 0x80

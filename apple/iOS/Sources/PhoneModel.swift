@@ -3,6 +3,7 @@ import GhosttyTerminal
 import Observation
 import Security
 import SwiftUI
+import WebKit
 import UIKit
 import WheelKit
 import WheelUI
@@ -598,6 +599,7 @@ final class PhoneModel {
         pageDaemon.url = p.url
         pageDaemon.token = p.token
         pageDaemon.pairing = p
+        pageDaemon.server = storeServer(p)
         // A pairing code's token is good once: the daemon spends it and answers with this device's
         // own credential (`.paired`), which every later connection presents.
         let endpoint = DaemonEndpoint(url: p.url, token: DaemonEndpoint.token(p.token), pairingAs: trying == nil ? nil : UIDevice.current.name)
@@ -702,9 +704,18 @@ final class PhoneModel {
         client.start()
     }
 
+    /// What this phone keys a wheeld's web storage by: the id the kept host or the pairing holds,
+    /// never what a later `status` claims, which could name another server.
+    private func storeServer(_ p: Pairing) -> String {
+        saved?.key ?? p.server ?? p.url.absoluteString
+    }
+
+    /// Where this wheeld's embedded web pages keep cookies and site data.
+    var siteStore: WKWebsiteDataStore { pageDaemon.siteStore }
+
     /// Keep who the wheeld says it is, and record its id with a host kept before it said one.
     private func named(_ host: HostAccess) {
-        if let id = host.id, !id.isEmpty, var held = saved, held.server != id {
+        if let id = host.id, !id.isEmpty, var held = saved, held.server == nil {
             held.server = id
             if PairingStore.keep(held) == errSecSuccess {
                 saved = held
@@ -827,6 +838,7 @@ final class PhoneModel {
             client?.endpoint = DaemonEndpoint(url: code.url, token: DaemonEndpoint.token(credential))
             pageDaemon.token = credential
             pageDaemon.pairing = credentialed
+            pageDaemon.server = storeServer(credentialed)
             Log.info("device \(device) paired; holding its credential")
         case let .spaces(spaces, sessions):
             layoutArrived(spaces, sessions: sessions)
@@ -1138,9 +1150,10 @@ final class PhoneModel {
             Log.info("browser pane \(pane) left the layout")
         }
         for (pane, url) in wanted {
-            if let browser = browsers[pane] {
+            if let browser = browsers[pane], browser.server == pageDaemon.server {
                 browser.homeIs(url)
             } else {
+                browsers[pane]?.close()
                 browsers[pane] = PhoneBrowser(pane: pane, home: url, daemon: pageDaemon, console: { [weak self] reset, entries in
                     self?.relayConsole(pane, reset: reset, entries: entries)
                 })
@@ -1244,10 +1257,14 @@ final class PhoneModel {
     /// The page of artifact card `id`, which wheeld serves as it serves a web pane's: opened and loaded when its card
     /// comes on screen.
     func cardPage(_ id: String, artifact: ArtifactRef, space: String?) -> WebPane? {
-        if let web = cardPages[id] { return web }
-        guard let url = WebPanes.pageURL(pane: id) else { return nil }
         let cwd = spaces.first { $0.id == space }?.dir ?? ""
-        let web = WebPane(pane: id, artifact: artifact, store: WebPanes.store(cwd: cwd, artifact: artifact), daemon: pageDaemon)
+        let store = WebPanes.store(server: pageDaemon.server, cwd: cwd, artifact: artifact)
+        if let web = cardPages[id] {
+            if web.store == store { return web }
+            web.close()
+        }
+        guard let url = WebPanes.pageURL(pane: id) else { return nil }
+        let web = WebPane(pane: id, artifact: artifact, store: store, daemon: pageDaemon)
         cardPages[id] = web
         web.load(url)
         return web
@@ -1261,8 +1278,8 @@ final class PhoneModel {
 
     /// Keeps one `WebPane` per pane that shows a page wheeld serves, loading each new one.
     private func syncWebPanes() {
-        let wanted = WebPanes.panes(spaces)
-        for (pane, web) in webPanes where wanted[pane]?.artifact != web.artifact || wanted[pane]?.path != web.path {
+        let wanted = WebPanes.panes(spaces, server: pageDaemon.server)
+        for (pane, web) in webPanes where wanted[pane]?.artifact != web.artifact || wanted[pane]?.path != web.path || wanted[pane]?.store != web.store {
             web.close()
             webPanes[pane] = nil
             Log.info("web pane \(pane) left the layout")

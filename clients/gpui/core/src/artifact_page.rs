@@ -17,8 +17,23 @@ pub fn page_url(pane: &str, path: &str) -> String {
 /// every launch. A project artifact belongs to its space's directory; a machine artifact is one in
 /// every space. The first 16 bytes of a SHA-256 of those parts, marked as a version 8 UUID — the
 /// id `WebPanes.store` gives, so no page loses its storage.
-pub fn store_id(cwd: &str, machine: bool, name: &str) -> String {
+pub fn store_id(server: Option<&str>, cwd: &str, machine: bool, name: &str) -> String {
     let text = if machine { format!("machine\n{name}") } else { format!("project\n{cwd}\n{name}") };
+    // No wheeld may name its way into another's storage, so a paired one's id leads.
+    uuid_of(&match server {
+        Some(server) => format!("server\n{server}\n{text}"),
+        None => text,
+    })
+}
+
+/// The data store a paired wheeld's browser panes and embedded web pages keep their cookies and
+/// site data in; the local wheeld's are in WebKit's default store. `WebPanes.siteStore` in WheelKit
+/// gives the same id.
+pub fn site_store_id(server: &str) -> String {
+    uuid_of(&format!("site\n{server}"))
+}
+
+fn uuid_of(text: &str) -> String {
     let mut b: [u8; 16] = Sha256::digest(text.as_bytes())[..16].try_into().unwrap();
     b[6] = (b[6] & 0x0F) | 0x80;
     b[8] = (b[8] & 0x3F) | 0x80;
@@ -89,7 +104,20 @@ mod tests {
             ("", true, "turn-feed", "BBCCCDC1-14B5-8D22-BC43-350AA821D4F7"),
             ("", false, "x", "04D2FA0D-1980-872C-8490-C17B9030A043"),
         ] {
-            assert_eq!(store_id(cwd, machine, name), id, "{cwd} {machine} {name}");
+            assert_eq!(store_id(None, cwd, machine, name), id, "{cwd} {machine} {name}");
+        }
+    }
+
+    #[test]
+    fn each_wheeld_keeps_its_own_storage() {
+        // The same vectors as WheelKit's `WebPanesTests`.
+        assert_eq!(site_store_id("aaaa"), "16A76F8A-A9F8-8B2B-8835-C0CF6AF09B8F");
+        assert_eq!(store_id(Some("aaaa"), "/work/a", false, "site"), "DF6F4012-57B6-8D59-BBD4-DC73282FD1FB");
+        assert_ne!(site_store_id("aaaa"), site_store_id("bbbb"));
+        for machine in [false, true] {
+            let own = store_id(Some("aaaa"), "/work/a", machine, "site");
+            assert_ne!(own, store_id(Some("bbbb"), "/work/a", machine, "site"));
+            assert_ne!(own, store_id(None, "/work/a", machine, "site"));
         }
     }
 

@@ -13,6 +13,8 @@ final class WebPane: NSObject, WKNavigationDelegate {
     /// Where the page opens under `/artifacts/<pane>/`; empty for an artifact.
     let path: String
     let view: WKWebView
+    /// The data store the view was made with.
+    let store: UUID
     @ObservationIgnored private var url: URL?
     @ObservationIgnored private var status: Int?
     @ObservationIgnored private var sound: PageSound?
@@ -25,6 +27,7 @@ final class WebPane: NSObject, WKNavigationDelegate {
         self.daemon = daemon
         self.artifact = artifact
         self.path = path
+        self.store = store
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: store)
         // A page's video plays in the page, and its sound starts without a tap.
