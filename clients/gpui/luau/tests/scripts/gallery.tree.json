@@ -30829,7 +30829,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "bar"
+                                    "text" : "bar, stacked"
                                   }
                                 ],
                                 "component" : "Column",
@@ -30853,23 +30853,63 @@
                                 "children" : [
                                   {
                                     "component" : "Chart",
-                                    "data" : [
-                                      {
-                                        "series" : "a",
-                                        "x" : "Mon",
-                                        "y" : 3
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "color" : {
+                                        "field" : "s"
                                       },
-                                      {
-                                        "series" : "a",
-                                        "x" : "Tue",
-                                        "y" : 5
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
                                       },
-                                      {
-                                        "series" : "a",
-                                        "x" : "Wed",
-                                        "y" : 2
+                                      "y" : {
+                                        "field" : "n",
+                                        "type" : "quantitative"
                                       }
-                                    ],
+                                    },
                                     "mark" : "bar"
                                   }
                                 ],
@@ -30944,27 +30984,67 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "bar"
+                                "text" : "bar, stacked"
                               },
                               {
                                 "component" : "Chart",
-                                "data" : [
-                                  {
-                                    "series" : "a",
-                                    "x" : "Mon",
-                                    "y" : 3
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "color" : {
+                                    "field" : "s"
                                   },
-                                  {
-                                    "series" : "a",
-                                    "x" : "Tue",
-                                    "y" : 5
+                                  "x" : {
+                                    "field" : "d",
+                                    "sort" : false
                                   },
-                                  {
-                                    "series" : "a",
-                                    "x" : "Wed",
-                                    "y" : 2
+                                  "y" : {
+                                    "field" : "n",
+                                    "type" : "quantitative"
                                   }
-                                ],
+                                },
                                 "mark" : "bar"
                               }
                             ],
@@ -31076,7 +31156,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "line"
+                                    "text" : "bar, sideways"
                                   }
                                 ],
                                 "component" : "Column",
@@ -31100,24 +31180,64 @@
                                 "children" : [
                                   {
                                     "component" : "Chart",
-                                    "data" : [
-                                      {
-                                        "series" : "a",
-                                        "x" : "Mon",
-                                        "y" : 3
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "color" : {
+                                        "field" : "s"
                                       },
-                                      {
-                                        "series" : "a",
-                                        "x" : "Tue",
-                                        "y" : 5
+                                      "x" : {
+                                        "field" : "n",
+                                        "type" : "quantitative"
                                       },
-                                      {
-                                        "series" : "a",
-                                        "x" : "Wed",
-                                        "y" : 2
+                                      "y" : {
+                                        "field" : "d",
+                                        "sort" : false
                                       }
-                                    ],
-                                    "mark" : "line"
+                                    },
+                                    "mark" : "bar"
                                   }
                                 ],
                                 "component" : "Column",
@@ -31166,28 +31286,3754 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "line"
+                                "text" : "bar, sideways"
                               },
                               {
                                 "component" : "Chart",
-                                "data" : [
-                                  {
-                                    "series" : "a",
-                                    "x" : "Mon",
-                                    "y" : 3
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "color" : {
+                                    "field" : "s"
                                   },
-                                  {
-                                    "series" : "a",
-                                    "x" : "Tue",
-                                    "y" : 5
+                                  "x" : {
+                                    "field" : "n",
+                                    "type" : "quantitative"
                                   },
+                                  "y" : {
+                                    "field" : "d",
+                                    "sort" : false
+                                  }
+                                },
+                                "mark" : "bar"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
                                   {
-                                    "series" : "a",
-                                    "x" : "Wed",
-                                    "y" : 2
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
                                   }
                                 ],
-                                "mark" : "line"
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "bar, side by side"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "color" : {
+                                        "field" : "s"
+                                      },
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "xOffset" : {
+                                        "field" : "s"
+                                      },
+                                      "y" : {
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : "bar"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "bar, side by side"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "color" : {
+                                    "field" : "s"
+                                  },
+                                  "x" : {
+                                    "field" : "d",
+                                    "sort" : false
+                                  },
+                                  "xOffset" : {
+                                    "field" : "s"
+                                  },
+                                  "y" : {
+                                    "field" : "n",
+                                    "type" : "quantitative"
+                                  }
+                                },
+                                "mark" : "bar"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "bar, 100%"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "color" : {
+                                        "field" : "s"
+                                      },
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "y" : {
+                                        "field" : "n",
+                                        "stack" : "normalize",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : "bar"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "bar, 100%"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "color" : {
+                                    "field" : "s"
+                                  },
+                                  "x" : {
+                                    "field" : "d",
+                                    "sort" : false
+                                  },
+                                  "y" : {
+                                    "field" : "n",
+                                    "stack" : "normalize",
+                                    "type" : "quantitative"
+                                  }
+                                },
+                                "mark" : "bar"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "line with points"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "color" : {
+                                        "field" : "s"
+                                      },
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "y" : {
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : {
+                                      "point" : true,
+                                      "type" : "line"
+                                    }
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "line with points"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "color" : {
+                                    "field" : "s"
+                                  },
+                                  "x" : {
+                                    "field" : "d",
+                                    "sort" : false
+                                  },
+                                  "y" : {
+                                    "field" : "n",
+                                    "type" : "quantitative"
+                                  }
+                                },
+                                "mark" : {
+                                  "point" : true,
+                                  "type" : "line"
+                                }
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "area"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "color" : {
+                                        "field" : "s"
+                                      },
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "y" : {
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : "area"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "area"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "color" : {
+                                    "field" : "s"
+                                  },
+                                  "x" : {
+                                    "field" : "d",
+                                    "sort" : false
+                                  },
+                                  "y" : {
+                                    "field" : "n",
+                                    "type" : "quantitative"
+                                  }
+                                },
+                                "mark" : "area"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "point"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "color" : {
+                                        "field" : "s"
+                                      },
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "y" : {
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : "point"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "point"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "color" : {
+                                    "field" : "s"
+                                  },
+                                  "x" : {
+                                    "field" : "d",
+                                    "sort" : false
+                                  },
+                                  "y" : {
+                                    "field" : "n",
+                                    "type" : "quantitative"
+                                  }
+                                },
+                                "mark" : "point"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "layer: bar and limit line"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "layer" : [
+                                      {
+                                        "encoding" : {
+                                          "x" : {
+                                            "field" : "d",
+                                            "sort" : false
+                                          },
+                                          "y" : {
+                                            "aggregate" : "sum",
+                                            "field" : "n",
+                                            "type" : "quantitative"
+                                          }
+                                        },
+                                        "mark" : "bar"
+                                      },
+                                      {
+                                        "encoding" : {
+                                          "y" : {
+                                            "datum" : 8
+                                          }
+                                        },
+                                        "mark" : "rule"
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "layer: bar and limit line"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "layer" : [
+                                  {
+                                    "encoding" : {
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "y" : {
+                                        "aggregate" : "sum",
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : "bar"
+                                  },
+                                  {
+                                    "encoding" : {
+                                      "y" : {
+                                        "datum" : 8
+                                      }
+                                    },
+                                    "mark" : "rule"
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "text"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "layer" : [
+                                      {
+                                        "encoding" : {
+                                          "x" : {
+                                            "field" : "d",
+                                            "sort" : false
+                                          },
+                                          "y" : {
+                                            "aggregate" : "sum",
+                                            "field" : "n",
+                                            "type" : "quantitative"
+                                          }
+                                        },
+                                        "mark" : "bar"
+                                      },
+                                      {
+                                        "encoding" : {
+                                          "text" : {
+                                            "aggregate" : "sum",
+                                            "field" : "n",
+                                            "type" : "quantitative"
+                                          },
+                                          "x" : {
+                                            "field" : "d",
+                                            "sort" : false
+                                          },
+                                          "y" : {
+                                            "aggregate" : "sum",
+                                            "field" : "n",
+                                            "type" : "quantitative"
+                                          }
+                                        },
+                                        "mark" : "text"
+                                      }
+                                    ]
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "text"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "layer" : [
+                                  {
+                                    "encoding" : {
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "y" : {
+                                        "aggregate" : "sum",
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : "bar"
+                                  },
+                                  {
+                                    "encoding" : {
+                                      "text" : {
+                                        "aggregate" : "sum",
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      },
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "y" : {
+                                        "aggregate" : "sum",
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : "text"
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "arc"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "color" : {
+                                        "field" : "s"
+                                      },
+                                      "theta" : {
+                                        "aggregate" : "sum",
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : "arc"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "arc"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "color" : {
+                                    "field" : "s"
+                                  },
+                                  "theta" : {
+                                    "aggregate" : "sum",
+                                    "field" : "n",
+                                    "type" : "quantitative"
+                                  }
+                                },
+                                "mark" : "arc"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "arc, donut"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "color" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "theta" : {
+                                        "aggregate" : "sum",
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : {
+                                      "innerRadius" : 30,
+                                      "type" : "arc"
+                                    }
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "arc, donut"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "color" : {
+                                    "field" : "d",
+                                    "sort" : false
+                                  },
+                                  "theta" : {
+                                    "aggregate" : "sum",
+                                    "field" : "n",
+                                    "type" : "quantitative"
+                                  }
+                                },
+                                "mark" : {
+                                  "innerRadius" : 30,
+                                  "type" : "arc"
+                                }
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "rect (heatmap)"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "color" : {
+                                        "aggregate" : "sum",
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      },
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "y" : {
+                                        "field" : "s"
+                                      }
+                                    },
+                                    "mark" : "rect"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "rect (heatmap)"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "color" : {
+                                    "aggregate" : "sum",
+                                    "field" : "n",
+                                    "type" : "quantitative"
+                                  },
+                                  "x" : {
+                                    "field" : "d",
+                                    "sort" : false
+                                  },
+                                  "y" : {
+                                    "field" : "s"
+                                  }
+                                },
+                                "mark" : "rect"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "boxplot"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "y" : {
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : "boxplot"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "boxplot"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "x" : {
+                                    "field" : "d",
+                                    "sort" : false
+                                  },
+                                  "y" : {
+                                    "field" : "n",
+                                    "type" : "quantitative"
+                                  }
+                                },
+                                "mark" : "boxplot"
+                              }
+                            ],
+                            "component" : "Column",
+                            "modifiers" : [
+                              {
+                                "padding" : {
+                                  "vertical" : 8
+                                }
+                              },
+                              {
+                                "frame" : {
+                                  "alignment" : "leading",
+                                  "maxWidth" : "infinity"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      }
+                    ],
+                    "component" : "ViewThatFits",
+                    "in" : "horizontal"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "fontWeight" : "semibold"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : ""
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 130
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Text",
+                                    "modifiers" : [
+                                      {
+                                        "font" : {
+                                          "size" : 12
+                                        }
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      },
+                                      {
+                                        "foregroundStyle" : "secondary"
+                                      }
+                                    ],
+                                    "text" : "errorbar"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "width" : 230
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "align" : "start",
+                                "children" : [
+                                  {
+                                    "component" : "Chart",
+                                    "data" : {
+                                      "values" : [
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Mon",
+                                          "n" : 1,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 6,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Tue",
+                                          "n" : 2,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 2,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Wed",
+                                          "n" : 3,
+                                          "s" : "red"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "green"
+                                        },
+                                        {
+                                          "d" : "Thu",
+                                          "n" : 4,
+                                          "s" : "red"
+                                        }
+                                      ]
+                                    },
+                                    "encoding" : {
+                                      "x" : {
+                                        "field" : "d",
+                                        "sort" : false
+                                      },
+                                      "y" : {
+                                        "field" : "n",
+                                        "type" : "quantitative"
+                                      }
+                                    },
+                                    "mark" : "errorbar"
+                                  }
+                                ],
+                                "component" : "Column",
+                                "modifiers" : [
+                                  {
+                                    "frame" : {
+                                      "alignment" : "leading",
+                                      "maxWidth" : "infinity"
+                                    }
+                                  },
+                                  {
+                                    "padding" : {
+                                      "trailing" : 12,
+                                      "vertical" : 8
+                                    }
+                                  }
+                                ]
+                              }
+                            ],
+                            "component" : "Row",
+                            "justify" : "start"
+                          },
+                          {
+                            "component" : "Divider"
+                          }
+                        ],
+                        "component" : "Column"
+                      },
+                      {
+                        "children" : [
+                          {
+                            "align" : "start",
+                            "children" : [
+                              {
+                                "component" : "Text",
+                                "modifiers" : [
+                                  {
+                                    "font" : {
+                                      "size" : 12
+                                    }
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  },
+                                  {
+                                    "foregroundStyle" : "secondary"
+                                  }
+                                ],
+                                "text" : "errorbar"
+                              },
+                              {
+                                "component" : "Chart",
+                                "data" : {
+                                  "values" : [
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Mon",
+                                      "n" : 1,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 6,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Tue",
+                                      "n" : 2,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 2,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Wed",
+                                      "n" : 3,
+                                      "s" : "red"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "green"
+                                    },
+                                    {
+                                      "d" : "Thu",
+                                      "n" : 4,
+                                      "s" : "red"
+                                    }
+                                  ]
+                                },
+                                "encoding" : {
+                                  "x" : {
+                                    "field" : "d",
+                                    "sort" : false
+                                  },
+                                  "y" : {
+                                    "field" : "n",
+                                    "type" : "quantitative"
+                                  }
+                                },
+                                "mark" : "errorbar"
                               }
                             ],
                             "component" : "Column",
@@ -40339,7 +44185,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; MagnifyGesture {onChanged, onEnded}: raised with magnification (the scale since the pinch began, 1 at the start) and startLocation, from a trackpad pinch or two fingers; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
+                                    "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset. On the phone a drag that starts on a view with a DragGesture never changes pane; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; MagnifyGesture {onChanged, onEnded}: raised with magnification (the scale since the pinch began, 1 at the start) and startLocation, from a trackpad pinch or two fingers; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
                                   }
                                 ],
                                 "component" : "Column",
@@ -40632,7 +44478,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; MagnifyGesture {onChanged, onEnded}: raised with magnification (the scale since the pinch began, 1 at the start) and startLocation, from a trackpad pinch or two fingers; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
+                                "text" : "each takes one gesture, as SwiftUI's: DragGesture {minimumDistance, onChanged, onEnded}: both closures raised with location, startLocation, translation and velocity, in the view's own points, and nothing is moved for the script, which moves the view with offset. On the phone a drag that starts on a view with a DragGesture never changes pane; LongPressGesture {minimumDuration, maximumDistance, onEnded}: raised once the press has been held; MagnifyGesture {onChanged, onEnded}: raised with magnification (the scale since the pinch began, 1 at the start) and startLocation, from a trackpad pinch or two fingers; RotateGesture {onChanged, onEnded}: raised with rotation in degrees from the trackpad (the Mac has no rotation event, so it never fires there); SpatialTapGesture is in the tap row"
                               },
                               {
                                 "align" : "start",

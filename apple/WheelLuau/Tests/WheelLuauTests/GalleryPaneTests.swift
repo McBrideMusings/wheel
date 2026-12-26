@@ -44,15 +44,20 @@ import WheelKit
         }
     }
 
-    /// A vertical List or a Table with no frame makes the view fill the pane (ViewTree.fillsPane),
-    /// and a page that fills never scrolls past its first screen.
+    /// A vertical List or a Table with no frame, under no parent of a set height, makes the view fill the
+    /// pane (ViewTree.fillsPane), and a page that fills never scrolls past its first screen.
     @Test func theGalleryScrollsAsAWhole() throws {
-        for (id, f) in try Self.components() {
+        let all = try Self.components()
+        func frames(_ f: [String: JSONValue]) -> [[String: JSONValue]] {
+            guard case let .array(mods)? = f["modifiers"] else { return [] }
+            return mods.compactMap { if case let .object(m) = $0, case let .object(frame)? = m["frame"] { frame } else { nil } }
+        }
+        let bounded = all.filter { frames($0.value).contains { $0["height"] != nil } }.keys
+        for (id, f) in all {
             let scrollsItself = f["component"] == .string("Table")
                 || (f["component"] == .string("List") && f["direction"] != .string("horizontal"))
-            guard scrollsItself else { continue }
-            guard case let .array(mods)? = f["modifiers"] else { Issue.record("\(id) has no modifiers"); continue }
-            #expect(mods.contains { if case let .object(m) = $0 { m["frame"] != nil } else { false } }, "\(id) has no frame")
+            guard scrollsItself, frames(f).isEmpty else { continue }
+            #expect(bounded.contains { id.hasPrefix($0 + ".") || id.hasPrefix($0 + "@") }, "\(id) has no frame")
         }
     }
 
