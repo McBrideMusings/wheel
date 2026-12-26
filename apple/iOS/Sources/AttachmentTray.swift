@@ -50,23 +50,44 @@ final class AttachmentTray {
 
     /// Add a file the person picked, already in the form it is sent in.
     func add(_ data: Data, name: String, isImage: Bool) {
+        fill(expect(name), data, name: name, isImage: isImage)
+    }
+
+    /// A chip for a file whose bytes are still being read; Send waits for it.
+    func expect(_ name: String) -> UUID {
         let id = UUID()
+        items.append(Item(chip: ComposerAttachment(id: id, name: name, detail: "reading", thumbnail: nil, state: .uploading(nil)), data: nil))
+        return id
+    }
+
+    /// The bytes of the chip `expect` made; nothing when the person has taken it out since.
+    func fill(_ id: UUID, _ data: Data, name: String, isImage: Bool) {
+        guard items.contains(where: { $0.chip.id == id }) else { return }
         let thumbnail = isImage ? Self.thumbnail(data) : nil
         Log.info("attach \(name): \(data.count) bytes\(isImage ? ", image" : "")")
+        var refused: String?
         if data.count > Uploads.maxBytes {
-            items.append(Item(chip: ComposerAttachment(id: id, name: name, detail: Self.size(data.count), thumbnail: thumbnail,
-                                                       state: .failed("over \(Uploads.maxBytes >> 20) MB")), data: nil))
+            refused = "over \(Uploads.maxBytes >> 20) MB"
             Log.info("upload \(name) refused here: \(data.count) bytes is over \(Uploads.maxBytes >> 20) MB")
-            return
-        }
-        if held + data.count > Self.maxHeld {
-            items.append(Item(chip: ComposerAttachment(id: id, name: name, detail: Self.size(data.count), thumbnail: thumbnail,
-                                                       state: .failed("send or remove the others first")), data: nil))
+        } else if held + data.count > Self.maxHeld {
+            refused = "send or remove the others first"
             Log.info("upload \(name) held back: \(held) bytes already waiting")
-            return
         }
-        items.append(Item(chip: ComposerAttachment(id: id, name: name, detail: "waiting", thumbnail: thumbnail, state: .uploading(nil)), data: data))
+        update(id) {
+            $0.chip = ComposerAttachment(id: id, name: name, detail: refused == nil ? "waiting" : Self.size(data.count), thumbnail: thumbnail,
+                                         state: refused.map { .failed($0) } ?? .uploading(nil))
+            $0.data = refused == nil ? data : nil
+        }
         next()
+    }
+
+    /// The chip `expect` made, when its bytes never came.
+    func lost(_ id: UUID, name: String, why: String) {
+        Log.info("attach \(name) failed: \(why)")
+        update(id) {
+            $0.chip.detail = ""
+            $0.chip.state = .failed(why)
+        }
     }
 
     /// A file too large to read in, shown failed without its bytes ever loaded.
@@ -256,6 +277,36 @@ enum AttachmentMedia {
             return
         }
         tray.add(jpeg, name: "Photo-\(stamp()).jpg", isImage: true)
+    }
+
+    /// Pictures pasted into the composer, which carry no name: each gets its chip at once, in their
+    /// order, and its bytes when the clipboard hands them over.
+    static func addPasted(_ drops: [ComposerDrop], to tray: AttachmentTray) {
+        let stamp = stamp()
+        for (n, drop) in drops.enumerated() {
+            switch drop {
+            case let .file(url): addFile(url, to: tray)
+            case let .pasted(item):
+                let base = drops.count == 1 ? "Pasted-\(stamp)" : "Pasted-\(stamp)-\(n + 1)"
+                // The item lists its kinds best first. A GIF keeps its motion; a kind an agent cannot
+                // read is converted on the way in.
+                let types = item.registeredTypeIdentifiers.compactMap { UTType($0) }.filter { $0.conforms(to: .image) }
+                guard let type = types.first(where: { $0 == .gif }) ?? types.first(where: kept.contains) ?? types.first else {
+                    tray.addUnreadable(name: base, why: "the clipboard gave no image")
+                    continue
+                }
+                let name = "\(base).\(type.preferredFilenameExtension ?? "png")"
+                let id = tray.expect(name)
+                _ = item.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
+                    let why = error?.localizedDescription ?? "the clipboard gave no image"
+                    Task { @MainActor in
+                        guard let data else { return tray.lost(id, name: name, why: why) }
+                        let ready = prepared(data, name: name, type: type)
+                        tray.fill(id, ready.data, name: ready.name, isImage: ready.isImage)
+                    }
+                }
+            }
+        }
     }
 
     /// A name for a picked photo, which carries none of its own.

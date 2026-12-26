@@ -189,7 +189,7 @@ impl Client {
     pub(super) fn run_session_menu(&mut self, id: &str, host: String, session: String) {
         if host != self.server() {
             if matches!(id, "up" | "down") {
-                crate::directory::ask(crate::directory::Ask::Reorder { server: host, session, up: id == "up" });
+                self.step_session(host, session, id == "up");
                 return;
             }
             // The rest needs the session's tabs here: the window switches to it, then runs the item.
@@ -199,11 +199,7 @@ impl Client {
             return;
         }
         match id {
-            "up" | "down" => {
-                let Some(i) = self.sessions.iter().position(|s| s.id == session) else { return };
-                let index = if id == "up" { i.saturating_sub(1) } else { i + 1 };
-                self.send_layout(|req| ClientMsg::SessionReorder { req: Some(req), session, index });
-            }
+            "up" | "down" => self.step_session(host, session, id == "up"),
             "new-tab" => {
                 self.close_title_menu();
                 let dir = self.focused_dir();
