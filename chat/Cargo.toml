@@ -12,8 +12,7 @@ name = "chat-lines"
 path = "src/bin/chat-lines.rs"
 
 [dependencies]
-# Reads the colours of a command's line, and the times a usage reading gives.
-anstyle-parse = "1.0"
+# Reads the times a usage reading gives.
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true

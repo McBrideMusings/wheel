@@ -1,13 +1,13 @@
 //! What an agent pane's footer and the usage strip are drawn from (ADR-0035): a list of items.
 //! Wheel builds the default lists in [`crate::status_line`]; a plugin's feed prints the same
-//! shape as `{"items": [...]}`. Each app draws them with its own controls.
+//! shape as `{"items": [...]}`. The Mac client draws them.
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 /// What pressing an item does.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ItemPress {
     /// Open a web address.
@@ -25,7 +25,7 @@ pub enum ItemPress {
     RefreshUsage,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemAlign {
     Leading,
@@ -34,7 +34,7 @@ pub enum ItemAlign {
 
 /// What one item draws. A colour is `primary`, `secondary`, `green`, `orange`, `red`, `blue` or
 /// `#rrggbb`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ItemBody {
     Text {
@@ -79,7 +79,7 @@ pub enum ItemBody {
     Divider,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     /// Names the item to the state query and to a press from a check.
     #[serde(default)]
@@ -171,7 +171,6 @@ struct Document {
 
 /// The items of a plugin's document. One that does not parse draws as one item saying why, so
 /// the person sees it where the items would be.
-#[uniffi::export]
 pub fn parse_items(json: &str) -> Vec<Item> {
     match serde_json::from_str::<Document>(json) {
         Ok(mut document) => {

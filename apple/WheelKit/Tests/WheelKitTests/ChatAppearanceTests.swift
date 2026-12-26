@@ -76,7 +76,7 @@ import Testing
 }
 
 @Suite struct AgentHomeTests {
-    @Test func theFooterShowsTheDirectoryRelativeToTheHomeFolder() {
+    @Test func theDirectoryIsShownRelativeToTheHomeFolder() {
         let mine = NSHomeDirectory()
         #expect(AgentFooter(directory: mine + "/Projects/wheel").shownDirectory == "~/Projects/wheel")
         #expect(AgentFooter(directory: mine).shownDirectory == "~")

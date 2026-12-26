@@ -580,12 +580,10 @@ struct ProtocolTests {
         #expect(RunningTask.End(status: .stopped, endedMs: 1).label == "Stopped")
     }
 
-    @Test func decodesTheFooterAndReadsItsBackgroundTasks() throws {
+    @Test func decodesTheFooterAndItsRunningTasks() throws {
         let json = #"{"ev":"agent_footer","agent":"w3","footer":{"directory":"/p","branch":"main","added":3,"removed":1,"tasks":[{"id":"bash-1","kind":"shell","name":"Build","command":"make","call":"c1","started_ms":1000,"output_path":"/t/b.output","tail":["a","b"],"output_bytes":4,"last_output_ms":2000,"percent":42},{"id":"a1","kind":"agent","name":"Explore: find","started_ms":1000,"tool_uses":2,"last_tool":"Bash","tokens":26666},{"id":"a2","kind":"agent","name":"review","started_ms":1000}]}}"#
         guard case let .agentFooter(agent, footer) = try ServerMsg.decode(json) else { Issue.record("wrong case"); return }
         #expect(agent == "w3")
-        #expect(footer.branch == "main")
-        #expect(footer.backgroundText == "1 shell · 2 agents")
         let shell = footer.tasks[0]
         #expect(shell.call == "c1" && shell.tail == ["a", "b"] && shell.latest == "b")
         #expect(footer.tasks[1].latest == "2 tool calls · last: Bash · 26.7k tokens")
@@ -602,10 +600,9 @@ struct ProtocolTests {
         let agents = try JSONDecoder().decode([RunningTask].self, from: Data(#"[{"id":"a","kind":"agent"},{"id":"b","kind":"agent","phases":["Assess"]},{"id":"c","kind":"agent","steps":[]}]"#.utf8))
         #expect(agents.map(\.isSubagent) == [true, false, false])
         #expect(RunningTask.clock(2412) == "40:12" && RunningTask.clock(3725) == "1:02:05")
-        #expect(AgentFooter(directory: "/p").backgroundText == nil)
         guard case let .agentFooter(_, bare) = try ServerMsg.decode(#"{"ev":"agent_footer","agent":"w3","footer":{"directory":"/p"}}"#) else { Issue.record("wrong case"); return }
-        #expect(bare.tasks.isEmpty && bare.branch == nil && bare.home == nil)
-        // The home the agent runs with arrives on the footer, and the footer's home item shows it.
+        #expect(bare.tasks.isEmpty && bare.home == nil)
+        // The home the agent runs with arrives on the footer, and the directory is shown against it.
         let mine = NSHomeDirectory()
         guard case let .agentFooter(_, homed) = try ServerMsg.decode(#"{"ev":"agent_footer","agent":"w3","footer":{"directory":"/p","home":"\#(mine)/.claude-work"}}"#) else { Issue.record("wrong case"); return }
         #expect(homed.home == mine + "/.claude-work")
