@@ -1,6 +1,6 @@
 //! The AppKit half of the web host: synthetic mouse and key events, PNG encoding through NSImage,
 //! the system opener, the transparent page background and the GPU-process watchdog.
-use crate::pages::{Pages, drive, evaluate_text, literal};
+use crate::pages::{Pages, drive, evaluate_apart, evaluate_text, literal};
 use crate::main_thread;
 use block2::RcBlock;
 use dispatch2::{DispatchObject as _, DispatchQueue, DispatchRetained, DispatchSource, DispatchTime, _dispatch_source_type_timer};
@@ -190,28 +190,32 @@ pub fn act(action: &str, request: Value, view: Retained<WKWebView>, done: Box<dy
         ("type" | "set", Some(id)) => {
             let replace = action == "set";
             evaluate_text(&view.clone(), &drive(&format!("focus({}, {replace})", literal(&id))), move |r| {
-                done(drive_reply(r).and_then(|v| {
-                    if v["focused"] != true {
-                        return Err(format!("{id} took no focus; it is not a field"));
-                    }
-                    if replace && text.is_empty() {
-                        press(&view, "Backspace")?;
-                    }
-                    for ch in text.chars() {
-                        type_char(&view, ch)?;
-                    }
-                    Ok(reply(format!("{} {} characters", if replace { "set" } else { "typed" }, text.chars().count())))
-                }))
+                match drive_reply(r) {
+                    Err(e) => return done(Err(e)),
+                    Ok(v) if v["focused"] != true => return done(Err(format!("{id} took no focus; it is not a field"))),
+                    Ok(_) => {}
+                }
+                let clear = replace && text.is_empty();
+                let detail = reply(format!("{} {} characters", if replace { "set" } else { "typed" }, text.chars().count()));
+                let keys = if clear { 1 } else { text.chars().count() };
+                let send = move |view: &WKWebView| if clear { press(view, "Backspace") } else { text.chars().try_for_each(|ch| type_char(view, ch)) };
+                after_keys(view, keys, send, Box::new(move |r| done(r.map(|()| detail))));
             });
         }
         ("key", id) => {
             let Some(key) = request["key"].as_str().map(str::to_owned) else { return done(Err("key needs a key".into())) };
-            let send = move |view: &WKWebView| press(view, &key).map(|()| reply("pressed".into()));
+            let detail = reply("pressed".into());
+            let press_it = move |view: Retained<WKWebView>, done: Box<dyn FnOnce(Result<String, String>)>| {
+                after_keys(view, 1, move |view| press(view, &key), Box::new(move |r| done(r.map(|()| detail))));
+            };
             match id {
                 Some(id) => evaluate_text(&view.clone(), &drive(&format!("focus({}, false)", literal(&id))), move |r| {
-                    done(drive_reply(r).and_then(|_| send(&view)))
+                    match drive_reply(r) {
+                        Ok(_) => press_it(view, done),
+                        Err(e) => done(Err(e)),
+                    }
                 }),
-                None => done(send(&view)),
+                None => press_it(view, done),
             }
         }
         (_, id) => {
@@ -222,6 +226,31 @@ pub fn act(action: &str, request: Value, view: Retained<WKWebView>, done: Box<dy
             });
         }
     }
+}
+
+/// Run `send`, which gives `view` `keys` key presses, and call `done` once the page has heard each one
+/// released. AppKit's calls return before WebKit has handed the page the keys, so an answer sent then
+/// lets the next command read a field half typed.
+fn after_keys(view: Retained<WKWebView>, keys: usize, send: impl FnOnce(&WKWebView) -> Result<(), String> + 'static, done: Box<dyn FnOnce(Result<(), String>)>) {
+    if keys == 0 {
+        return done(send(&view));
+    }
+    // The 5 s only ends a wait on a page that keeps the releases to itself.
+    let listen = format!(
+        "window.wheelKeys = new Promise(done => {{ let left = {keys}; const end = how => {{ removeEventListener('keyup', heard, true); done(how); }}; const heard = e => {{ if (e.isTrusted && !--left) end('taken'); }}; addEventListener('keyup', heard, true); setTimeout(end, 5000, 'unheard'); }});"
+    );
+    evaluate_apart(&view.clone(), &listen, move |listening| {
+        if let Err(e) = listening.and_then(|_| send(&view)) {
+            return done(Err(e));
+        }
+        evaluate_apart(&view, "return await window.wheelKeys;", move |heard| {
+            done(match heard.as_deref() {
+                Ok(Some("unheard")) => Err("the keys were sent, but the page did not say it took them within 5 s".into()),
+                // A key that loads another page ends the script with the page it was listening in.
+                _ => Ok(()),
+            })
+        });
+    });
 }
 
 /// A left click at viewport point `(x, y)`: move, press, release, as AppKit events to the web view.
