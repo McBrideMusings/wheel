@@ -2186,3 +2186,53 @@ async fn a_signed_link_works_on_the_listener_that_signed_it_and_ends_with_its_de
     assert!(revoked.starts_with("HTTP/1.1 404"), "{revoked}");
     assert!(http(false, "GET", local, String::new()).await.starts_with("HTTP/1.1 200"), "the machine's own link stays");
 }
+
+#[tokio::test]
+async fn revoking_a_device_ends_its_link_download_in_progress() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let wheeld = Listening::new("link-cut").await;
+    // Far more than the socket buffers hold, so most of it is unsent when the device is revoked.
+    let size = 256 * 1024 * 1024;
+    let clip = wheeld.dir.0.join("clip.mp4");
+    std::fs::File::create(&clip).unwrap().set_len(size).unwrap();
+    let (mut ws, paired) = wheeld.pair("Phone").await;
+    let key = paired["credential"].as_str().unwrap().to_string();
+    ws.send(Message::text(r#"{"op":"status","req":1}"#)).await.unwrap();
+    next_event(&mut ws, "status").await.unwrap();
+
+    let connect = || async {
+        let config = wheel_proto::tls::pinned(&wheeld.fingerprint).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", wheeld.remote)).await.unwrap();
+        TlsConnector::from(Arc::new(config)).connect(ServerName::try_from("localhost").unwrap(), tcp).await.unwrap()
+    };
+    let mut sign = connect().await;
+    let request = format!(
+        "POST /file/link?path={}&any=1 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {key}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        clip.display()
+    );
+    sign.write_all(request.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    let _ = sign.read_to_end(&mut raw).await;
+    let link = String::from_utf8_lossy(&raw).split("\r\n\r\n").nth(1).unwrap().to_string();
+
+    // A player's connection: it sends the link and no credential.
+    let mut download = connect().await;
+    let request = format!("GET {link} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    download.write_all(request.as_bytes()).await.unwrap();
+    let mut first = [0u8; 1024];
+    download.read_exact(&mut first).await.unwrap();
+    assert!(first.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&first));
+
+    let id = wheeld.saved()[0]["id"].as_str().unwrap().to_string();
+    local_call(wheeld.local, &wheeld.token, &format!(r#"{{"op":"device_revoke","req":1,"id":"{id}"}}"#), "ok").await;
+    let rest = tokio::time::timeout(Duration::from_secs(30), async {
+        let (mut got, mut chunk) = (first.len() as u64, vec![0u8; 64 * 1024]);
+        while let Ok(n @ 1..) = download.read(&mut chunk).await {
+            got += n as u64;
+        }
+        got
+    })
+    .await
+    .expect("the revoked device's download was still open after 30 s");
+    assert!(rest < size, "the whole file arrived after the revoke: {rest} bytes");
+}

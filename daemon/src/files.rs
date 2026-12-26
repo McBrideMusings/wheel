@@ -495,7 +495,12 @@ async fn get_link(
     axum::extract::Path((id, _name)): axum::extract::Path<(String, String)>,
     req: axum::extract::Request,
 ) -> Response {
-    let Some(file) = signed(&id, listener, Instant::now(), |device| state.devices.name(device).is_some()) else {
+    let paired = |device: &str| {
+        // Bound before the check, so a revoke between the two still cuts this connection.
+        state.links.bind(listener, device);
+        state.devices.name(device).is_some()
+    };
+    let Some(file) = signed(&id, listener, Instant::now(), paired) else {
         return (StatusCode::NOT_FOUND, "no such link, or it is over").into_response();
     };
     let headers = req.headers().clone();
