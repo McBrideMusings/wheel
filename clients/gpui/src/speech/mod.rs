@@ -28,6 +28,10 @@ use std::time::Instant;
 pub enum Cmd {
     /// The microphone in `agent`'s composer, pressed in `window`.
     DictationToggle { agent: String, window: String },
+    /// The dictate chord went down over `agent` (or a terminal, `term:<pane>`), and was let go.
+    DictationStart { agent: String, window: String },
+    DictationStop { agent: String, window: String },
+    DictationDismiss { agent: String },
     DictationDownload,
     DictationCancel,
     /// Load Parakeet ahead of the first press, when it is on the Mac.
@@ -189,6 +193,15 @@ impl Speech {
                 let effects = self.dictation.toggle(&agent, &window, stt.on_disk(&root));
                 self.run_dictation(effects);
             }
+            Cmd::DictationStart { agent, window } => {
+                let effects = self.dictation.start(&agent, &window, stt.on_disk(&root));
+                self.run_dictation(effects);
+            }
+            Cmd::DictationStop { agent, window } => {
+                let effects = self.dictation.stop(&agent, &window);
+                self.run_dictation(effects);
+            }
+            Cmd::DictationDismiss { agent } => self.dictation.dismiss(&agent),
             Cmd::DictationDownload => {
                 let effects = self.dictation.download();
                 self.run_dictation(effects);

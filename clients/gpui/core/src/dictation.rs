@@ -99,6 +99,31 @@ impl Dictation {
         }
     }
 
+    /// The dictate chord went down over `owner`: what a press does, unless one already records or
+    /// transcribes, which a held chord never ends.
+    pub fn start(&mut self, owner: &str, window: &str, on_disk: bool) -> Vec<Effect> {
+        match self.phase {
+            Phase::Idle | Phase::Asking => self.toggle(owner, window, on_disk),
+            _ => vec![],
+        }
+    }
+
+    /// The chord was let go: transcribe what `owner` recorded, if it is the one recording.
+    pub fn stop(&mut self, owner: &str, window: &str) -> Vec<Effect> {
+        if !self.recording_for(owner) {
+            return vec![];
+        }
+        self.toggle(owner, window, true)
+    }
+
+    /// `owner`'s failure has been seen.
+    pub fn dismiss(&mut self, owner: &str) {
+        if self.problem_owner.as_deref() == Some(owner) {
+            self.problem = None;
+            self.problem_owner = None;
+        }
+    }
+
     /// Download what the prompt named.
     pub fn download(&mut self) -> Vec<Effect> {
         if self.phase != Phase::Asking {
@@ -283,6 +308,17 @@ mod tests {
         assert_eq!(d.failed(1, "Wheel may not use the microphone."), vec![Effect::Discard]);
         assert_eq!((d.phase.clone(), d.problem_owner.as_deref()), (Phase::Idle, Some("a1")));
         assert_eq!(d.failed(1, "again"), vec![], "a failure after the take ended changes nothing");
+    }
+
+    #[test]
+    fn a_held_chord_records_from_press_to_release() {
+        let mut d = Dictation::default();
+        assert!(d.stop("a1", "w").is_empty(), "nothing to stop");
+        assert!(!d.start("a1", "w", true).is_empty());
+        assert!(d.start("a1", "w", true).is_empty(), "a second press never ends a recording");
+        assert!(d.stop("term:p1", "w").is_empty(), "another owner's release ends nothing");
+        assert!(matches!(d.stop("a1", "w")[..], [Effect::Finish { .. }]));
+        assert_eq!(d.phase, Phase::Transcribing);
     }
 
     #[test]

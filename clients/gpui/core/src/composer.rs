@@ -473,10 +473,8 @@ impl Look {
     }
 }
 
-/// The composer's placeholder (HANDOFF.md §4.6): the space's `chat.composer.placeholder` when it
-/// sets one, else "Queue for after this turn…" while the agent is `busy`, else "Reply to
-/// <session> or hold ⌥ to talk", naming the `key` held to talk where there is one (the phone
-/// holds the round button).
+/// The empty composer's text: the space's `chat.composer.placeholder`, else "Reply to <session> or
+/// hold ⌘E to talk", naming the `key` held to talk while one is bound.
 pub fn placeholder(set: &str, session: &str, busy: bool, key: Option<&str>) -> String {
     if !set.is_empty() {
         set.to_owned()
@@ -485,92 +483,53 @@ pub fn placeholder(set: &str, session: &str, busy: bool, key: Option<&str>) -> S
     } else {
         match key {
             Some(key) => format!("Reply to {session} or hold {key} to talk"),
-            None => format!("Reply to {session} or hold to talk"),
+            None => format!("Reply to {session}"),
         }
     }
 }
 
-/// How long ⌥ is held alone before it starts dictation, so ⌥ as a typing modifier never does.
-pub const TALK_HOLD_MS: u64 = 300;
-
-/// Holding ⌥ alone in an agent's composer to talk (HANDOFF.md §7.3): held `TALK_HOLD_MS` with
-/// no key pressed, it starts dictating into that agent's draft; let go, it stops and the words go
-/// into the draft. A key pressed before then means ⌥ was a typing modifier and talks nothing.
+/// The dictate chord while it is held: the microphone records into `owner` until the chord's key
+/// or one of its modifiers is let go.
 #[derive(Debug, Default)]
 pub struct TalkHold {
-    state: HoldState,
-    next: u64,
+    held: Option<Held>,
 }
 
-#[derive(Debug, Default)]
-enum HoldState {
-    #[default]
-    Idle,
-    /// ⌥ is down alone and timer `id` runs for this agent.
-    Armed(String, u64),
-    Talking(String),
-    /// ⌥ is still down but served as a typing modifier; nothing talks until it is let go.
-    Spent,
-}
-
-/// What a step of `TalkHold` asks the client to do.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Hold {
-    /// Start the hold timer with this id; `fired` takes it.
-    Arm(u64),
-    /// Start dictating into this agent's draft.
-    Start(String),
-    /// Stop dictating into this agent's draft.
-    Stop(String),
-    Nothing,
+#[derive(Debug)]
+struct Held {
+    owner: String,
+    key: String,
+    /// ⌃, ⌥, ⇧, ⌘ as the chord holds them.
+    modifiers: [bool; 4],
 }
 
 impl TalkHold {
-    /// The modifiers changed: `option` is ⌥ down, `alone` is ⌥ down with no other modifier,
-    /// `agent` the agent whose composer has the keyboard.
-    pub fn modifiers(&mut self, option: bool, alone: bool, agent: Option<&str>) -> Hold {
-        let after = if option { HoldState::Spent } else { HoldState::Idle };
-        match (std::mem::take(&mut self.state), alone, agent) {
-            (HoldState::Idle, true, Some(agent)) => {
-                self.next += 1;
-                self.state = HoldState::Armed(agent.to_owned(), self.next);
-                Hold::Arm(self.next)
-            }
-            (HoldState::Talking(agent), false, _) => {
-                self.state = after;
-                Hold::Stop(agent)
-            }
-            (HoldState::Armed(..), false, _) => {
-                self.state = after;
-                Hold::Nothing
-            }
-            (HoldState::Spent, _, _) if option => {
-                self.state = HoldState::Spent;
-                Hold::Nothing
-            }
-            (state @ (HoldState::Armed(..) | HoldState::Talking(_)), true, _) => {
-                self.state = state;
-                Hold::Nothing
-            }
-            _ => Hold::Nothing,
+    /// The chord went down over `owner`. False while it is already held (key repeat).
+    pub fn press(&mut self, owner: &str, key: &str, modifiers: [bool; 4]) -> bool {
+        if self.held.is_some() {
+            return false;
         }
+        self.held = Some(Held { owner: owner.to_owned(), key: key.to_owned(), modifiers });
+        true
     }
-    /// A key went down: before talking starts, ⌥ was a typing modifier.
-    pub fn key(&mut self) {
-        if matches!(self.state, HoldState::Armed(..)) {
-            self.state = HoldState::Spent;
+    /// A key went up: whose recording ends, when it is the chord's key.
+    pub fn key_up(&mut self, key: &str) -> Option<String> {
+        if self.held.as_ref()?.key != key {
+            return None;
         }
+        self.release()
     }
-    /// Hold timer `id` ran out.
-    pub fn fired(&mut self, id: u64) -> Hold {
-        match &self.state {
-            HoldState::Armed(agent, n) if *n == id => {
-                let agent = agent.clone();
-                self.state = HoldState::Talking(agent.clone());
-                Hold::Start(agent)
-            }
-            _ => Hold::Nothing,
+    /// The modifiers changed to `down`. macOS sends no key up for a key let go under ⌘, so letting
+    /// go of a modifier of the chord ends it too.
+    pub fn modifiers(&mut self, down: [bool; 4]) -> Option<String> {
+        if self.held.as_ref()?.modifiers.iter().zip(down).all(|(held, down)| !held || down) {
+            return None;
         }
+        self.release()
+    }
+    /// End the hold whatever is down: the window stopped being the active one.
+    pub fn release(&mut self) -> Option<String> {
+        self.held.take().map(|h| h.owner)
     }
 }
 
@@ -585,51 +544,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn holding_option_alone_talks_until_it_is_let_go() {
+    fn the_dictate_chord_records_until_its_key_or_a_modifier_is_let_go() {
+        const CMD: [bool; 4] = [false, false, false, true];
+        const NONE: [bool; 4] = [false; 4];
         let mut hold = TalkHold::default();
-        assert_eq!(hold.modifiers(true, true, Some("a1")), Hold::Arm(1));
-        assert_eq!(hold.fired(1), Hold::Start("a1".into()));
-        hold.key();
-        assert_eq!(hold.modifiers(false, false, Some("a1")), Hold::Stop("a1".into()), "a key while talking does not end it");
-        // Option as a typing modifier: a key before the timer, so the timer starts nothing.
-        assert_eq!(hold.modifiers(true, true, Some("a1")), Hold::Arm(2));
-        hold.key();
-        assert_eq!(hold.fired(2), Hold::Nothing);
-        assert_eq!(hold.modifiers(false, false, Some("a1")), Hold::Nothing);
-        // Let go before the timer: the old timer starts nothing.
-        assert_eq!(hold.modifiers(true, true, Some("a1")), Hold::Arm(3));
-        assert_eq!(hold.modifiers(false, false, Some("a1")), Hold::Nothing);
-        assert_eq!(hold.fired(3), Hold::Nothing);
-        assert_eq!(hold.modifiers(true, true, None), Hold::Nothing, "no composer has the keyboard");
-        assert_eq!(hold.modifiers(false, false, None), Hold::Nothing);
-    }
-
-    #[test]
-    fn option_used_in_a_chord_talks_nothing_until_it_is_let_go() {
-        let mut hold = TalkHold::default();
-        // ⌥, ⇧ down, K, ⇧ up: ⌥ is alone again but was a typing modifier.
-        assert_eq!(hold.modifiers(true, true, Some("a1")), Hold::Arm(1));
-        assert_eq!(hold.modifiers(true, false, Some("a1")), Hold::Nothing);
-        hold.key();
-        assert_eq!(hold.modifiers(true, true, Some("a1")), Hold::Nothing);
-        assert_eq!(hold.fired(1), Hold::Nothing);
-        // ⌥, K, ⇧ tapped: still nothing while ⌥ stays down.
-        assert_eq!(hold.modifiers(false, false, Some("a1")), Hold::Nothing);
-        assert_eq!(hold.modifiers(true, true, Some("a1")), Hold::Arm(2));
-        hold.key();
-        assert_eq!(hold.modifiers(true, false, Some("a1")), Hold::Nothing);
-        assert_eq!(hold.modifiers(true, true, Some("a1")), Hold::Nothing);
-        // Let go, then a clean hold talks.
-        assert_eq!(hold.modifiers(false, false, Some("a1")), Hold::Nothing);
-        assert_eq!(hold.modifiers(true, true, Some("a1")), Hold::Arm(3));
-        assert_eq!(hold.fired(3), Hold::Start("a1".into()));
+        assert!(hold.press("a1", "e", CMD));
+        assert!(!hold.press("a1", "e", CMD), "a key repeat starts nothing");
+        assert_eq!(hold.key_up("k"), None);
+        assert_eq!(hold.modifiers([false, false, true, true]), None, "another modifier going down changes nothing");
+        assert_eq!(hold.key_up("e"), Some("a1".into()));
+        assert_eq!(hold.modifiers(NONE), None, "it ends once");
+        assert!(hold.press("term:p2", "e", CMD));
+        assert_eq!(hold.modifiers(NONE), Some("term:p2".into()));
+        assert!(hold.press("a1", "f5", NONE), "a chord with no modifier");
+        assert_eq!(hold.modifiers(NONE), None);
+        assert_eq!(hold.release(), Some("a1".into()));
     }
 
     #[test]
     fn the_placeholder_names_the_session_until_a_turn_runs() {
-        assert_eq!(placeholder("", "ios-redesign", false, Some("⌥")), "Reply to ios-redesign or hold ⌥ to talk");
-        assert_eq!(placeholder("", "ios-redesign", false, None), "Reply to ios-redesign or hold to talk");
-        assert_eq!(placeholder("", "ios-redesign", true, Some("⌥")), "Queue for after this turn…");
+        assert_eq!(placeholder("", "ios-redesign", false, Some("⌘E")), "Reply to ios-redesign or hold ⌘E to talk");
+        assert_eq!(placeholder("", "ios-redesign", false, None), "Reply to ios-redesign");
+        assert_eq!(placeholder("", "ios-redesign", true, Some("⌘E")), "Queue for after this turn…");
         assert_eq!(placeholder("Ask away", "ios-redesign", true, None), "Ask away", "the space's setting wins");
     }
 
