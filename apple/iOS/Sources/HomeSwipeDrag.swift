@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import WheelKit
+import WheelUI
 
 /// A space's first page dragged to the right takes the whole space with it, off home, which lies
 /// under it. The pane pager's own drag drives it, so whatever keeps a drag from the pager (a pane
@@ -24,6 +25,7 @@ import WheelKit
         pager = scroll
         // A space of one page still drags.
         scroll.alwaysBounceHorizontal = true
+        scroll.addGestureRecognizer(PageSwipeHold.overMarkedViews())
         scroll.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
         Log.info("home swipe: on \(type(of: scroll)), offset \(Int(scroll.contentOffset.x)) of \(Int(scroll.contentSize.width))")
     }
