@@ -134,7 +134,8 @@ final class PanesListUITests: XCTestCase {
         // tile switches the phone to that space and its pane.
         app.pageBack.tap()
         XCTAssertTrue(app.buttons["home agents"].waitForExistence(timeout: 5), "back goes home")
-        app.buttons["home agents"].tap()
+        // At the centre, as a finger goes: just after a page closes, `tap()` can aim at the frame's corner, outside the round button.
+        app.buttons["home agents"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["agentrow \(alpha)"].waitForExistence(timeout: 5), "the agents view lists the other space's agent")
         app.buttons["agentrow \(alpha)"].tap()
         XCTAssertTrue(waitUntil { self.app.pageTitle.label.contains("alpha") }, "the page names alpha, have '\(app.pageTitle.label)'")
