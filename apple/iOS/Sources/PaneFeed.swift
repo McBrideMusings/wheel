@@ -90,8 +90,9 @@ extension PhoneBrowser {
     /// Whether the page is in front of the person now.
     var onScreen: Bool {
         guard UIApplication.shared.applicationState == .active, let window = view.window, !view.isHidden else { return false }
-        let shown = view.convert(view.bounds, to: nil).intersection(window.bounds)
-        return !shown.isNull && shown.width > view.bounds.width / 2
+        // Nothing over it: the panes list, a sheet or a menu would hide the red frame and Stop Watching.
+        let middle = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+        return window.hitTest(middle, with: nil)?.isDescendant(of: view) == true
     }
 
     /// The page as it is now, at two pixels a point, with the finger's place in it.

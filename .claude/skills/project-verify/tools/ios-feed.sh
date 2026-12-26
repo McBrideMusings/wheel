@@ -40,6 +40,7 @@ window.seen = [];
 addEventListener('pointerdown', function (e) { hit = [e.clientX, e.clientY]; dot.style.display = 'block'; dot.style.left = (e.clientX - 6) + 'px'; dot.style.top = (e.clientY - 6) + 'px' });
 </script>
 EOF
+echo '<!doctype html>moved' >"$SITE/other.html"
 python3 -m http.server "$SPORT" --bind 127.0.0.1 --directory "$SITE" >"$SCR/site.log" 2>&1 &
 SITE_PID=$!
 WATCH_PID=""
@@ -118,11 +119,21 @@ EOF
   HEARD="$(game 'seen.join()')"
   echo "the page heard $HEARD"
   check "the page heard the finger" sh -c "echo '$HEARD' | grep -q pointerdown"
+  SIZE="$(wc -c <"$SCR/feed.bin")"; sleep 2
+  check "pictures keep coming while the page is in front" [ "$(wc -c <"$SCR/feed.bin")" -gt "$SIZE" ]
   ack pressed
+fi
+if step covered; then
+  SIZE="$(wc -c <"$SCR/feed.bin")"; sleep 3
+  eq "no picture is sent while the panes list covers the page" "$(wc -c <"$SCR/feed.bin")" "$SIZE"
+  ack covered
 fi
 if step stopped; then
   check "Stop Watching ends the stream" poll 20 sh -c "! kill -0 $WATCH_PID 2>/dev/null"
   check "phone.log says who stopped it" plog "ended: stopped on the iPhone"
+  game 'location.replace("other.html")' >/dev/null
+  sleep 2
+  check "a frame that moved on is not read under its old address" sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane eval '$P1' 1 --on phone --frame 'http://127.0.0.1:$SPORT/game.html' 2>&1 | grep -q 'moved to another address'"
   ack stopped
 fi
 ios_ui_finish feed

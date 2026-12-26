@@ -48,6 +48,11 @@ public final class PageFrames {
             let seen = named.map(\.0).joined(separator: ", ")
             return .refused("no frame's address starts with \(wanted); the page's frames: \(seen.isEmpty ? "none" : seen)")
         }
+        // A frame that moved on keeps its handle, so ask the document where it is now.
+        guard case let .success(href) = await BrowserInspect.eval(web, "location.href", in: found.1),
+              let now = (try? JSONDecoder().decode(String.self, from: Data(href.utf8))).flatMap(URL.init(string:)).map(address),
+              now.hasPrefix(wanted)
+        else { return .refused("the frame at \(found.0) has moved to another address") }
         switch await BrowserInspect.eval(web, script, in: found.1) {
         case let .success(text): return .text(text)
         case let .failure(refusal): return .refused(refusal.message)

@@ -1490,15 +1490,24 @@ impl Pages {
                     return answer(refused("eval_frame needs a frame address and a script".into()));
                 };
                 let found = self.pages.borrow().get(pane).map(|p| p.subframes.clone()).unwrap_or_default();
-                let Some((_, frame)) = found.iter().rfind(|(address, _)| address.starts_with(wanted)) else {
+                let Some((named, frame)) = found.iter().rfind(|(address, _)| address.starts_with(wanted)) else {
                     let seen: Vec<&str> = found.iter().map(|(address, _)| address.as_str()).collect();
                     let seen = if seen.is_empty() { "none".to_owned() } else { seen.join(", ") };
                     return answer(refused(format!("no frame's address starts with {wanted}; the page's frames: {seen}")));
                 };
-                evaluate_in(&view, frame, script, move |r| {
-                    answer(match r {
-                        Ok(value) => json_text(value.as_deref()).map_or_else(|| refused("the result is not JSON".into()), text),
-                        Err(message) => refused(message),
+                let (wanted, script, named) = (wanted.to_owned(), script.to_owned(), named.clone());
+                let (page, inner) = (view.clone(), frame.clone());
+                // A frame that moved on keeps its handle, so ask the document where it is now.
+                evaluate_in(&view, frame, "location.href", move |r| {
+                    let now = r.ok().flatten().and_then(|v| v.downcast::<NSString>().ok()).map(|s| loopback::mac_page(&s.to_string()));
+                    if !now.is_some_and(|now| now.starts_with(&wanted)) {
+                        return answer(refused(format!("the frame at {named} has moved to another address")));
+                    }
+                    evaluate_in(&page, &inner, &script, move |r| {
+                        answer(match r {
+                            Ok(value) => json_text(value.as_deref()).map_or_else(|| refused("the result is not JSON".into()), text),
+                            Err(message) => refused(message),
+                        });
                     });
                 });
             }

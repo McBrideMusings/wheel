@@ -618,6 +618,8 @@ final class PhoneModel {
             // A retry of a server that stopped answering reads as unreachable until it answers.
             if case .unreachable = connection, case .connecting = state {} else { connection = state }
             if state != .connected {
+                // wheeld ends a feed with its connection, and may hand the same id out again.
+                stopFeeds()
                 for terminal in terminals.values { terminal.attached = false }
                 // A read in flight is lost with the connection; the next layout makes the stores
                 // again, and each divider asks once more.
