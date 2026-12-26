@@ -97,6 +97,8 @@ final class TranscriptScroller: NSObject, UICollectionViewDelegate, ChatLayoutDe
         chat.pinned = returning == nil
     }
 
+    func entry(at path: IndexPath) -> TranscriptEntry? { source.itemIdentifier(for: path) }
+
     /// The view goes off screen, or to another chat: scrolled back, the chat keeps where it was.
     func leave() {
         chat.returnTo = returning ?? (chat.pinned ? nil : visible().first)
@@ -320,19 +322,20 @@ final class TranscriptCell: UICollectionViewCell {
     }
 
     func drew(_ height: CGFloat, of row: TranscriptEntry) {
-        guard row == entry, height != drawn else { return }
+        guard row == entry else { return }
         drawn = height
-        if abs(height - bounds.height) > 0.5 { invalidateIntrinsicContentSize() }
+        // Later: the report arrives inside a layout pass, and UIKit drops a resize asked for there.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let drawn, abs(drawn - bounds.height) > 0.5 else { return }
+            invalidateIntrinsicContentSize()
+        }
     }
 
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let fitted = attributes.copy() as! UICollectionViewLayoutAttributes
-        let measured = contentView.systemLayoutSizeFitting(
-            CGSize(width: attributes.size.width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height
-        fitted.size.height = drawn ?? measured
+        // Until the row has drawn, a fitting pass sees only part of it (a reply measures as its
+        // padding alone), so it keeps the height the layout already holds for it.
+        if let drawn { fitted.size.height = drawn }
         return fitted
     }
 }
