@@ -14,7 +14,7 @@ Targets: the Wheel iOS app (SwiftUI) and the macOS app (sections 7–8). The pho
 ```
 Home (hosts → spaces → sessions)
  ├─ tap a session row ──────────► Pane (inside its space)
- │                                 └─ pane pill switches panes in that space
+ │                                 └─ panes button lists that space's panes and agents
  ├─ eye button ─────────────────► Agents view (needs you / working / done)
  ├─ orchestrator button ────────► Orchestrator (its own chat + panes it shows you)
  ├─ search / ≡ pill ────────────► Search / command palette
@@ -22,7 +22,7 @@ Home (hosts → spaces → sessions)
 ```
 
 - No tab bar and no mode menu. Home is the hub; everything else is pushed from it or opened as a sheet.
-- **Inside a space**, panes are pages in a horizontal carousel. The **pane pill** at the bottom shows them and switches between them. Swiping also switches.
+- **Inside a space**, panes are pages in a horizontal carousel; swiping moves between them. The header's **panes button** lists them (4.1). Backgrounded panes share the last page.
 - **Sheets** (R10–R13) open over the pane they belong to and use detents.
 - **Voice** is not a separate screen. It's an overlay mode of the current agent chat (R6).
 
@@ -32,23 +32,21 @@ Home (hosts → spaces → sessions)
 |---|---|---|
 | R1 | `R-Home.dc.html` | Home. Each host (Studio, MacBook Pro) is a header with icon, name and `•••`. Under it, each space is a grey section header with ⊕ (new pane) and ⌄ (collapse), followed by a pill card of session rows: agent tile, title, chevron. Row status: orange dot on the tile = needs you; blue dot = new output; `•••` before the chevron = working. Bottom bar, left to right: settings, orchestrator, [search · palette] pill, eye (orange dot when anything needs you). |
 | R2 | `R-Agents.dc.html` | Agents view, opened from the eye. Sections Needs you / Working / Done. The first needs-you permission is expanded with the command, Deny and Allow, so it can be answered in one tap. Other needs-you rows have inline Reply or Review. |
-| R3 | `R-Chat.dc.html` | Agent chat. Header: back · centred pill (session title / space · harness) · pill with overview button + `•••`. Transcript: plain 17pt text with no bubbles for the agent, and faded **tool rows** (icon + grey text + ›). Status line ("Waiting on you") over the rows of running tasks. The permission card sits **above the composer**, not in the transcript. Two-row composer. Pane pill at the bottom. |
-| R4 | `R-Terminal.dc.html` | Terminal pane: Ghostty view, layout mini-map at top right, pane pill. |
-| R5 | `R-Overview.dc.html` | Session overview: one page per space of the session. Pane cards with labels; the current pane has a white ring. Host switcher pill, space name and page dots. |
-| R6 | `R-Voice.dc.html` | Voice mode as an **overlay on the chat**. The transcript stays visible, and your speech appears as a dashed live bubble. Voice approvals show as tool rows ("✓ Approved by voice · git push"). The composer is replaced by a large mic (listening ring), then + · model pill · read-aloud toggle · white ✕ (end). The pane pill stays, so you can look at other panes while talking. |
+| R3 | `R-Chat.dc.html` | Agent chat. Header (4.2): ✕ · the pane's icon and name over `space · session · machine` · pill with the panes button + `•••`. Transcript: plain 17pt text with no bubbles for the agent, and faded **tool rows** (icon + grey text + ›). A floating button at top right shows the conversation in the terminal. Status line ("Waiting on you") over the rows of running tasks. The permission card sits **above the composer**, not in the transcript. Composer (4.6). |
+| R4 | `R-Terminal.dc.html` | Terminal pane: the header (4.2) over the Ghostty view. On an agent's terminal, a floating button at top right shows it as a chat. |
+| R6 | `R-Voice.dc.html` | Voice mode as an **overlay on the chat**. At the top, the agent's name and context and a panes button (badged with the number of waiting requests); in the middle, the voice orb, its state and, while it speaks, the caption (tap to interrupt); at the bottom, + · "Type instead…" · mute · red ✕ (end). The panes button, "Type instead…" or a swipe left shrinks it to a pill over the panes, which keeps listening and speaking. |
 | R7 | `R-Palette.dc.html` | Command palette: a rounded sheet with a search field. The selected row is highlighted in navy, with ⌘ shortcuts. |
-| R8 | `R-Browser.dc.html` | Browser pane. The page is full screen. A floating top bar holds home · capsule [‹ › url] · `•••` (reload, open on Mac, share, console). The floating pane pill is at the bottom. |
-| R9 | `R-Artifact.dc.html` | Artifact pane. Same chrome as R8; the capsule shows the document title instead of a URL. The document is full screen. |
+| R8 | `R-Browser.dc.html` | Browser pane: the header (4.2) over the page (4.10). `•••` opens a panel: address field, back, forward, reload, Home, Open in Default Browser, bookmarks, then the pane's and space's items. |
+| R9 | `R-Artifact.dc.html` | Artifact pane: the header (4.2) over the document. |
 | R10 | `R-Tasks.dc.html` | Background tasks sheet. Running (stop button, live timer, progress line) and Finished (Completed or Failed with exit code, chevron to detail). |
 | R11 | `R-Tool.dc.html` | Tool-call detail sheet (e.g. Bash). Status badge, time, exit code and folder. Description, Command block, Output block (copy buttons; "Running…" while live), and "Rerun in a terminal pane". |
 | R12 | `R-Model.dc.html` | Model sheet: the model list for the **session's own harness**, then Effort and Permission mode rows. The harness is chosen when the agent is created, never in this sheet. |
 | R13 | `R-Usage.dc.html` | Usage sheet, opened from the composer's context ring. Context % with a split bar (system + tools, memory + CLAUDE.md, messages), Compact now / New session. Plan limits (5-hour window, weekly, per-model) with reset times. |
-| R14 | `R-Orchestrator.dc.html` | Orchestrator chat. Agent state appears as faded tool rows (icon + text, no dots, no colour coding). An inline preview card shows a pane from another space. Suggested replies are small chips above the composer. The pane pill lists the orchestrator chat plus the panes it's showing you. |
+| R14 | `R-Orchestrator.dc.html` | Orchestrator chat. Agent state appears as faded tool rows (icon + text, no dots, no colour coding). An inline preview card shows a pane from another space. Suggested replies are small chips above the composer. |
 | R15 | `R-Orch-Mirror.dc.html` | A pane shown by the orchestrator (e.g. the render-fix agent from game-port). Header says "shown by Orchestrator · space" and has an **Open ↗** button to go to the real space. The composer replies to that agent directly. |
-| R16 | `R-Slash.dc.html` | Typing `/` in the composer. A menu above the composer lists Skills (from the session's harness on the Mac) and Commands; the first match is highlighted. The pane pill hides while the keyboard is up. |
+| R16 | `R-Slash.dc.html` | Typing `/` in the composer. A menu above the composer lists Skills (from the session's harness on the Mac) and Commands; the first match is highlighted. |
 | R17 | `R-Files.dc.html` | Files pane, tree. Folders open in place, open file highlighted. No git status: the mockup's filter and M/A letters are not built. |
 | R18 | `R-Editor.dc.html` | Files pane, editor. File name and folder in the header; the path chip goes back to the tree. Line numbers and syntax colours. No diff: the mockup's `+42 −18` chip and gutter bars are not built. |
-| — | `PanePill.dc.html` | Shared pane pill component (see 4.1). |
 
 ## 3. Design tokens (dark)
 
@@ -60,9 +58,8 @@ Typography: use **SF Pro** (the mockups use Inter as a stand-in) and **SF Mono**
 |---|---|---|
 | `bg.list` | `#0A0D12` | Home, Agents view, voice backdrop |
 | `bg.pane` | `#0E111A` | Chat, terminal, panes, editor |
-| `bg.overview` | `#000000` | Space overview |
 | `surface.card` | `#1E2025` | Row cards, permission card, composer |
-| `surface.control` | `#1A1D23` | Header pills, round buttons, pane pill |
+| `surface.control` | `#1A1D23` | Header pills and round buttons |
 | `surface.bar` | `#16191E` | Home bottom-bar buttons |
 | `surface.raised` | `#2A2D33` | Buttons inside cards (Deny, +, mic) |
 | `surface.selected` | `#2E3138` | Selected item in a pill or segmented control |
@@ -116,7 +113,7 @@ Light mode is not designed yet. Keep every colour behind a token so a light set 
 - Card padding 14; gaps 8 / 10 / 12.
 - Row heights: home 52, agents view 66–70, tool row 36, tree row 40.
 - Agent tile: 33–34 square with 9 corner radius. Lettermark for now (CC / CX / π); use real harness icons.
-- Hit targets: at least 44. Where a visual is smaller (pane pill items are 40×28), extend the hit area with `contentShape`.
+- Hit targets: at least 44. Where a visual is smaller, extend the hit area with `contentShape`.
 
 ### Radii
 
@@ -124,18 +121,15 @@ Row cards 26 · composer 26 · permission card 24 · sheets 34 (top) · preview 
 
 ## 4. Components
 
-### 4.1 Pane pill (shared, fixed position)
+### 4.1 Panes button and list
 
-- 36 tall capsule: `surface.control` with a hairline border. Items are 40×28, and the selected item has a `surface.selected` fill. A separate 36 round **+** sits to its right (opens the overview).
-- **The same size and position on every pane screen**: centred horizontally, bottom-aligned at the same offset (30 from the bottom of the frame in the mockups). Nothing else may push it sideways; back/forward and other controls live in the top bar.
-- Variant `floating`: translucent fill `rgba(26,29,35,0.88)` with a shadow, used over full-screen pages (R8, R9).
-- Item icons by pane kind: agent (harness lettermark/icon), terminal `>_`, browser globe, artifact doc, plugin node graph, files folder-with-code, orchestrator hub. An orange 6pt dot on an item = that pane needs you.
-- Inputs: the space's pane list, the active pane, floating on or off. In the orchestrator, the first item is the orchestrator chat and the rest are panes it is showing you.
-- Hidden while the keyboard is up (R16).
+- **Button:** in the header's pill. The shown pane's tile in front and one sliver behind it per other pane of the space, three at most. An orange dot = another pane needs you.
+- **List:** takes the page's place. PANES: each pane's icon, name and detail line, a check on the shown one, an orange dot on a waiting one. AGENTS: the space's agents, most in need first, with the backgrounded ones behind "Show <n> backgrounded".
+- **List header:** back · "Panes" over the space name · round **+**, a menu that makes an agent, terminal, browser or empty pane beside the shown one.
 
 ### 4.2 Header
 
-44 round back button · flexible centred pill (title / subtitle; tap = switcher) · right pill (overview button, opens the space overview R5; `•••`). All controls use `surface.control` with a hairline border.
+44 round button (✕ on a pane's page, a chevron on a list) · the pane's icon with its name over a second line, left-aligned plain text, not a button · pill with the panes button + `•••` (the pane's items, then the space's). The buttons and pill use `surface.control` with a hairline border; a `line.separator` hairline runs under the header.
 
 ### 4.3 Session row card (home)
 
@@ -170,11 +164,12 @@ A small line under the last message: "Waiting on you" in orange. Under it, while
 
 `surface.sheet`, top corners 34, grabber, round ✕ at top left, centred 18pt title, divider. Use `.presentationDetents`.
 
-### 4.10 Floating page chrome (browser and artifact)
+### 4.10 Browser chrome and floating controls
 
-- **Top:** round home button · capsule [‹ › url-or-title] · round `•••`. All translucent with a shadow.
-- **Bottom:** the floating pane pill only.
-- The page scrolls under both.
+- The browser page sits under the header (4.2). Scrolling down puts the header away and leaves a floating label with the site's name under the status bar; a tap on it brings the header back. The header steps aside while a field on the page has the keyboard.
+- Floating controls (that label, the chat/terminal button) are translucent: `surface.control` at 88% over a blur, a `surface.raised` hairline and a shadow.
+
+---
 
 ## 5. Behaviour notes
 
@@ -182,21 +177,20 @@ A small line under the last message: "Waiting on you" in orange. Under it, while
   - an orange dot on the session tile (home)
   - an orange dot on the eye button
   - the needs-you section in the Agents view
-  - an orange dot on the pane pill item
+  - an orange dot on the header's panes button and on the pane's row in the panes list
   - a notification / Live Activity (designed earlier, not in this set)
 
   There is no in-pane toast.
 - **Voice approvals:** inferred from speech. Each one is echoed as a tool row in the transcript.
-- **Orchestrator:** one long-running chat across all spaces and hosts. It can add panes from any space to its own pane pill (R15), and remove them. "Open ↗" jumps to the real space.
+- **Orchestrator:** one long-running chat across all spaces and hosts. It can add panes from any space beside its chat (R15), and remove them. "Open ↗" jumps to the real space.
 - **Model sheet:** shows only the current harness's models. Changes apply on the next turn.
 - **Slash menu:** lists come from the session's harness on the Mac.
 
 ## 6. Open decisions
 
 1. Whether the editor (R18) is fully editable on the phone, or read and review first with small edits. It's drawn read-first.
-2. Whether + on the pane pill opens the overview (drawn) or a "new pane" menu.
-3. Light mode token set.
-4. Real harness icons for the tiles in place of lettermarks.
+2. Light mode token set.
+3. Real harness icons for the tiles in place of lettermarks.
 
 
 ---
@@ -212,7 +206,7 @@ Same language, tokens and parts as iOS: the colours, tool rows, permission card,
   - **host/space pill** (globe icon, space name, host underneath), which opens the switcher (D3)
   - **session tab pill** (agent tile, title, `•••`)
   - on the right, round 32pt buttons: **eye** (agents popover; orange dot when anything needs you), **⌘** (command palette), **+** (new tab/session)
-- **Panes are tiled** in splits, never a carousel, so there's no pane pill on desktop.
+- **Panes are tiled** in splits, never a carousel.
 - **Each pane:**
   - background `#0D1015`, 1px border `#1C1F25` (focused `#2A3245`), radius 10, 8pt gaps
   - 30pt title line: 16pt tile + title, then faint (`#4A4E57`) split right / split down / duplicate / maximize / close icons
