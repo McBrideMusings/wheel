@@ -240,13 +240,23 @@ final class TranscriptScroller: NSObject, UICollectionViewDelegate, ChatLayoutDe
     /// How far the view moves when the row at `path` goes from `old` to `height` tall.
     private func shift(from old: UICollectionViewLayoutAttributes, to height: CGFloat) -> CGFloat {
         let entry = source.itemIdentifier(for: old.indexPath)
+        let first = entry.map { chat.rowHeights[$0] == nil } ?? false
         if let entry { chat.rowHeights[entry] = height }
         let change = height - old.size.height
-        // At the end, `settle` follows it; a row starting below the view's top moves nothing above it.
-        guard !chat.pinned || scrolling, old.frame.minY < top else { return 0 }
+        // At the end, `settle` follows it.
+        guard !chat.pinned || scrolling else { return 0 }
+        // A row getting its first height, above rows already whole, moves none of them, wherever the
+        // view's top is: a quick scroll brings in several such rows at once.
+        if first, let read = lowestWholeRow(), old.indexPath < read { return change }
+        // A row starting below the view's top moves nothing above it.
+        guard old.frame.minY < top else { return 0 }
         // A row crossing the top that was already on screen keeps its top, and `settle` holds its text.
         if old.frame.maxY > top, let entry, shown.contains(entry) { return 0 }
         return change
+    }
+
+    private func lowestWholeRow() -> IndexPath? {
+        view.visibleCells.compactMap { ($0 as? TranscriptCell)?.isWhole == true ? view.indexPath(for: $0) : nil }.max()
     }
 
     func sizeForItem(_ chatLayout: CollectionViewChatLayout, at indexPath: IndexPath) -> ItemSize {
@@ -315,6 +325,9 @@ final class TranscriptCell: UICollectionViewCell {
     override func invalidateIntrinsicContentSize() {
         UIView.performWithoutAnimation { super.invalidateIntrinsicContentSize() }
     }
+
+    /// The cell is as tall as what its row drew.
+    var isWhole: Bool { drawn.map { abs($0 - bounds.height) <= 0.5 } ?? false }
 
     func show(_ new: TranscriptEntry) {
         if new != entry { drawn = nil }
