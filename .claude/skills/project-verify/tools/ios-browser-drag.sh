@@ -93,7 +93,7 @@ if step tucked; then
 fi
 if step panel; then
   check "phone.log has the label's tap" plog "browser pane $P1 bars shown by tap"
-  check "the panel got the pane's one bookmark" poll 20 plog "browser pane $P1: 1 bookmarks"
+  check "the panel got the pane's one bookmark" poll 20 plog "pane $P1: 1 bookmarks"
   ack panel
 fi
 if step tall; then
@@ -109,10 +109,6 @@ fi
 if step scrolled-up; then
   check "phone.log has the scroll up's return" plog "browser pane $P1 bars shown by scroll"
   ack scrolled-up
-fi
-if step pinned; then
-  check "pinning the browser pane left the app running and the sheet up" plog "pin sheet: .*showing $P1"
-  ack pinned
 fi
 ios_ui_finish browser-drag
 finish

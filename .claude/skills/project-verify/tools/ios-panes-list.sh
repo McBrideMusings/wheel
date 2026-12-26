@@ -65,7 +65,7 @@ fi
 lines_seen() { ls "$SYNC" | sed -n "s/^step-lines-$1-//p"; }
 if step list; then
   eq "the replied tile's last message is two lines" "$(lines_seen replied)" 2
-  check "phone.log has the title pill's tap" plog "page header: panes"
+  check "phone.log has the panes button's tap" plog "page header: panes"
   check "phone.log has the list opening on three panes" plog "panes list open: 3 panes"
   check "phone.log lists the panes, then the agents, needs you first" plog "panes list: panes .$P1, $P2, $P3., agents $N4=Needs you(bg), $N2=Working"
   check "phone.log has the backgrounded toggle" plog "panes list: show 1 backgrounded"

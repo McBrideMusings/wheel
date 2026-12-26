@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The phone's pane menu against a wheeld that stops answering (wheel-pavf), with real taps by
 # WheelPhoneUITests/LivenessUITests: every item that asks wheeld is on while it answers and off once it is frozen
-# with `SIGSTOP`, and Pin and Settings stay on.
+# with `SIGSTOP`.
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of the WheelPhone scheme for the simulator (see
 # project-verify § iPhone home). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.

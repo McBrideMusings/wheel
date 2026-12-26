@@ -14,10 +14,6 @@ struct AgentPane: View {
     /// Nil where the chat is embedded in another pane, which has no carousel to go back to.
     var back: (() -> Void)?
     var stack: PaneStackButton?
-    /// Opens Settings from the header's ⋯, which then holds the pane's actions; nil where the chat is embedded.
-    var settings: (() -> Void)?
-    /// Opens the session overview; nil where the chat is embedded in another pane.
-    var overview: (() -> Void)?
     @State private var keyboardUp = false
     @State private var tasksOpen = false
     /// The request whose sheet is open.
@@ -35,7 +31,7 @@ struct AgentPane: View {
         let tray = model.trays[pane]
         VStack(spacing: 0) {
             AgentHeader(model: model, pane: pane, agent: agent, harness: harness, chat: chat,
-                        back: back, stack: stack, voice: openVoice, settings: settings, overview: overview)
+                        back: back, stack: stack)
             TranscriptView(
                 chat: chat,
                 empty: "Give this agent a task.",
@@ -47,6 +43,12 @@ struct AgentPane: View {
             .environment(\.chatCards, ChatCard.cards(model))
             .environment(\.chatAgentRows, ChatCard.agentRows(model))
             .environment(\.openToolCall) { toolRow = ToolRowID(id: $0) }
+            // Room for the floating view switch, so the first row can scroll clear of it.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if stack != nil, model.mirror(pane) == nil, model.kind(ofPane: pane).flatMap(model.otherView) != nil {
+                    Color.clear.frame(height: Racks.Chat.headerControl + Racks.Space.gap)
+                }
+            }
             // While the keyboard is up, a tap or a drag on the conversation hides it (design §8.1). A layer over the
             // transcript takes them: the list's own scroll and its rows never see a touch in the empty space under a short
             // conversation. The pager is an ancestor, so its sideways swipe still changes page through the layer.
@@ -58,6 +60,10 @@ struct AgentPane: View {
                         .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in hideKeyboard("drag") })
                         .accessibilityHidden(true)
                 }
+            }
+            // Over the keyboard layer, so the first tap switches; a page's chat only, never a plugin's embed.
+            .overlay(alignment: .topTrailing) {
+                if stack != nil { ViewSwitchButton(model: model, pane: pane) }
             }
             .overlay { TaskFullView(chat: chat) { model.readTaskOutput(chat, task: $0) } }
             StatusLine(waiting: !asking.isEmpty)
@@ -118,7 +124,7 @@ struct AgentPane: View {
             )
             .padding(.horizontal, Racks.Space.bottomSide)
             .padding(.top, Racks.Space.gap)
-            AgentFooterRow(model: model, pane: pane, harness: harness, chat: chat)
+            .padding(.bottom, Racks.Space.gapSmall)
         }
         .background(Racks.Tone.bgPane.color)
         // The Racks style is dark only (HANDOFF.md §1); the chat's system colours follow it.

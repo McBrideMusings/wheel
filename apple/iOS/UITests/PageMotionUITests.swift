@@ -1,8 +1,8 @@
 import XCTest
 
 /// Walks every page change with real taps, so `.claude/skills/project-verify/tools/ios-page-motion.sh`
-/// can record the transitions: home and a space, the panes list, the backgrounded list and a pane open
-/// from it, and the session overview. The script starts recording at `step-ready`.
+/// can record the transitions: home and a space, the panes list, and the backgrounded list and a pane open
+/// from it. The script starts recording at `step-ready`.
 @MainActor
 final class PageMotionUITests: XCTestCase {
     private let env = ProcessInfo.processInfo.environment
@@ -29,14 +29,6 @@ final class PageMotionUITests: XCTestCase {
         pause()
         app.pageBack.tap()
         XCTAssertTrue(list.waitForNonExistence(timeout: 5), "back closes the panes list")
-        pause()
-
-        app.spaceMenu.tap()
-        app.buttons["Overview"].tap()
-        XCTAssertTrue(app.buttons["overview close"].waitForExistence(timeout: 5), "the overview opens")
-        pause()
-        app.buttons["overview close"].tap()
-        XCTAssertTrue(app.buttons["overview close"].waitForNonExistence(timeout: 5), "the overview closes")
         pause()
 
         // The backgrounded panes are the last page.
