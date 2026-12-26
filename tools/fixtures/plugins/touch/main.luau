@@ -58,9 +58,14 @@ return {
         })
         for i = 1, 60 do
             table.insert(rows, ui.Text("row " .. i))
+            -- A scene Canvas, which pans its camera under a finger.
+            if i == 9 then
+                table.insert(rows, ui.Canvas{ key = "scene", height = 40, bounds = { 0, 0, 400, 40 },
+                    ops = { { op = "rect", r = { { 0, 0, 400, 40 } }, fill = "accentFill" } } })
+            end
             -- A view with a drag gesture of its own, low enough to stay clear of the drags on the rows.
             if i == 12 then
-                table.insert(rows, ui.Text("drag me", { modifiers = { { gesture = { DragGesture = { onEnded = { type = "dragged" } } } } } }))
+                table.insert(rows, ui.Text{ text = "drag me", modifiers = { { gesture = { DragGesture = { onEnded = { type = "dragged" } } } } } })
             end
         end
         return ui.Column(rows)

@@ -82,6 +82,12 @@ final class CanvasTouchUITests: XCTestCase {
         holdPages("[grid] grid")
         sync("drag-view")
 
+        // So does one on a scene Canvas, the 40 pt under row 9.
+        let above = app.staticTexts["row 9"]
+        XCTAssertTrue(above.waitForExistence(timeout: 5), "the row over the scene shows")
+        flick(from: CGPoint(x: c.x - 100, y: above.frame.maxY + 28), to: CGPoint(x: c.x + 120, y: above.frame.maxY + 28))
+        holdPages("[grid] grid")
+
         // Case 5: the script takes the app off screen while a finger rests on the Canvas, so iOS cancels the touch.
         mark("holding")
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: c.x, dy: c.y)).press(forDuration: 6)
