@@ -652,6 +652,66 @@ async fn recent_directories_list_newest_first_once_each_and_survive_a_restart() 
     assert_eq!(recent(call(&mut ws, ask).await), want);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recent_folder_under_two_spellings_is_one_row_with_its_name_on_disk() {
+    let dir = std::env::temp_dir().join(format!("wheel-spelling-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Proj")).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let real = dir.join("Proj").display().to_string();
+    // A second spelling: other letter case where the disk ignores case, a symlink where it does not.
+    let other = if cfg!(target_os = "macos") {
+        dir.join("proj")
+    } else {
+        std::os::unix::fs::symlink(&real, dir.join("link")).unwrap();
+        dir.join("link")
+    }
+    .display()
+    .to_string();
+    let state_file = dir.join("spaces.json");
+    let recent = |msg: ServerMsg| match msg {
+        ServerMsg::DirRecent { dirs, .. } => dirs.into_iter().map(|d| d.dir).collect::<Vec<_>>(),
+        other => panic!("expected dir_recent, got {other:?}"),
+    };
+    let ask = ClientMsg::DirRecent { req: Some(7) };
+
+    let (url, first_daemon) = start_daemon(Some(state_file.clone())).await;
+    let mut ws = connect(&url).await;
+    created(&mut ws, new_space(&real)).await;
+    // A folder picked for a pane arrives as typed; the pane and the list both take the name on disk.
+    let (spaces, _) = layout(&mut ws).await;
+    let pane = first_pane(&spaces[0].root);
+    let start = ClientMsg::PaneStart {
+        req: Some(5),
+        pane: pane.clone(),
+        kind: wheel_proto::StartKind::Terminal,
+        message: None,
+        agent: None,
+        model: None,
+        permission_mode: None,
+        sandbox: None,
+        dir: Some(other.clone()),
+    };
+    call(&mut ws, start).await;
+    let (spaces, _) = layout(&mut ws).await;
+    assert_eq!(cwd_of(&spaces[0], &pane), Some(real.clone()));
+    assert_eq!(recent(call(&mut ws, ask.clone()).await), std::slice::from_ref(&real));
+    drop(ws);
+    first_daemon.abort();
+
+    // A list saved with both spellings loads as one row.
+    let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
+    saved["recent"] = serde_json::json!([
+        {"dir": other, "opened_ms": 2},
+        {"dir": real, "opened_ms": 1},
+    ]);
+    std::fs::write(&state_file, saved.to_string()).unwrap();
+    let (url, _) = start_daemon(Some(state_file)).await;
+    let mut ws = connect(&url).await;
+    assert_eq!(recent(call(&mut ws, ask).await), [real]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The directory of `pane`, in whichever tree of `space` holds it.
 fn cwd_of(space: &SpaceInfo, pane: &str) -> Option<String> {
     space.pane_cwd(pane).map(str::to_string)
@@ -4748,6 +4808,9 @@ fn saved_terminals(dir: &std::path::Path, panes: serde_json::Value) -> PathBuf {
 async fn a_terminal_holds_the_agent_grant_only_while_an_agent_runs_in_it() {
     let base = std::env::temp_dir().join(format!("wheel-term-grant-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    // A pane holds the resolved path, and macOS's temp directory is behind a symlink.
+    let base = std::fs::canonicalize(base).unwrap();
     let (work, claude) = (base.join("work"), base.join("claude-home"));
     let project: String = work.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     std::fs::create_dir_all(claude.join("projects").join(&project)).unwrap();
@@ -4776,6 +4839,9 @@ async fn a_terminal_holds_the_agent_grant_only_while_an_agent_runs_in_it() {
 async fn a_terminal_restores_into_its_last_directory_and_resumes_its_agent() {
     let base = std::env::temp_dir().join(format!("wheel-resume-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    // A pane holds the resolved path, and macOS's temp directory is behind a symlink.
+    let base = std::fs::canonicalize(base).unwrap();
     let work = base.join("work");
     let gone_dir = base.join("moved-away");
     let claude = base.join("claude-home");
@@ -4886,6 +4952,8 @@ async fn a_terminal_pane_follows_what_its_agent_reports() {
     let base = std::env::temp_dir().join(format!("wheel-report-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
+    // A pane holds the resolved path, and macOS's temp directory is behind a symlink.
+    let base = std::fs::canonicalize(base).unwrap();
     // A saved agent is kept only while its agent is in the agent's store.
     let work = base.join("work");
     let claude = base.join("claude-home");
@@ -8194,6 +8262,8 @@ async fn a_backgrounded_pane_that_needs_the_person_still_says_so() {
     let base = std::env::temp_dir().join(format!("wheel-sites-needs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
+    // A pane holds the resolved path, and macOS's temp directory is behind a symlink.
+    let base = std::fs::canonicalize(base).unwrap();
     let work = base.join("work");
     let claude = base.join("claude-home");
     let project: String = work

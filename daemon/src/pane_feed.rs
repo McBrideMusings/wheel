@@ -19,7 +19,7 @@ use axum::{Extension, Json, Router};
 use tokio::sync::{mpsc, oneshot, watch};
 use wheel_proto::{FeedEvent, PaneKind, ServerMsg};
 
-use crate::server::{AppState, Caller, Listener};
+use crate::server::{Admitted, AppState, Caller, Listener};
 
 /// The largest picture taken from a client.
 const MAX_PICTURE: usize = 32 << 20;
@@ -306,16 +306,11 @@ fn part(query: &HashMap<String, String>, jpeg: &[u8]) -> Result<Bytes, String> {
 /// `PUT /feed-picture/<id>`: the sending client's next picture. 410 tells it the feed is over.
 async fn put_picture(
     State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
+    Admitted(caller): Admitted,
     UrlPath(id): UrlPath<u64>,
     Query(query): Query<HashMap<String, String>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let caller = match admit(&state, &headers, listener) {
-        Ok(caller) => caller,
-        Err(refused) => return *refused,
-    };
     let device = match &caller {
         Caller::Local => None,
         Caller::Device(id) => Some(id.as_str()),
@@ -365,14 +360,10 @@ fn terminal_bytes(events: &[FeedEvent]) -> Result<Vec<u8>, &'static str> {
 /// agent's chat this way (ADR-0054), and what was typed is never logged.
 async fn input(
     State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
+    _: Admitted,
     UrlPath(pane): UrlPath<String>,
-    headers: HeaderMap,
     Json(events): Json<Vec<FeedEvent>>,
 ) -> Response {
-    if let Err(refused) = admit(&state, &headers, listener) {
-        return *refused;
-    }
     if pane == APP {
         return (StatusCode::FORBIDDEN, "the whole window is watched only; send input to one pane's feed").into_response();
     }

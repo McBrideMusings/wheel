@@ -45,11 +45,18 @@ impl Connection {
     }
 }
 
-/// Nothing is cut out of a pane's native view but the focused pane's 1 pt border: both sides and the bottom.
+/// The holes cut in a pane's native view for what is drawn over it: every hole but the thin
+/// strips and corner rows that let the pane's own border show.
+fn covers(pane: &Value) -> Vec<Value> {
+    pane["bridge"]["holes"].as_array().into_iter().flatten().filter(|h| h[2].as_f64().is_some_and(|w| w > 2.) && h[3].as_f64().is_some_and(|h| h > 2.) ).cloned().collect()
+}
+
+/// Nothing is cut out of a pane's native view but its border.
 fn uncovered(pane: &Value) -> bool {
     let Some(holes) = pane["bridge"]["holes"].as_array() else { return false };
-    let thin = |at: usize| holes.iter().filter(|h| h[at] == 1.0).count();
-    if pane["focused"] == true { holes.len() == 3 && thin(2) == 2 && thin(3) == 1 } else { holes.is_empty() }
+    // Two side strips and one bottom strip, `at` being a hole's width or height.
+    let strips = |at: usize| holes.iter().filter(|h| h[at] == 1.0 && h[5 - at].as_f64().is_some_and(|long| long > 2.)).count();
+    strips(2) == 2 && strips(3) == 1 && covers(pane).is_empty()
 }
 
 /// The CPU time this thread has used, in milliseconds.
@@ -3203,7 +3210,7 @@ async fn composer_and_queue(run: Run, agent_pane: String, agent_name: String, cl
 /// out as `crate::speech_models` keeps them), or None when the run has none: those steps then
 /// check only the prompts that ask for them.
 fn check_models() -> Option<PathBuf> {
-    std::env::var_os("WHEEL_CHECK_SPEECH_MODELS").map(PathBuf::from).filter(|p| wheel_gpui::speech_models::PARAKEET.on_disk(p) && wheel_gpui::speech_models::SILERO_VAD.on_disk(p))
+    std::env::var_os("WHEEL_CHECK_SPEECH_MODELS").map(PathBuf::from).filter(|p| wheel_gpui::speech_models::PARAKEET.on_disk(p) && wheel_gpui::speech_models::VOICE_ONLY.iter().all(|m| m.on_disk(p)))
 }
 
 /// A `say` clip of `words`, 16 kHz, standing in for the microphone.
@@ -3234,7 +3241,7 @@ impl Drop for SpeechCleanup {
 /// as sparse files of their catalogue sizes, so no 600 MB download runs.
 async fn speech_settings(run: Run, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     use wheel_gpui::speech::{self, Cmd};
-    use wheel_gpui::speech_models::{self, PARAKEET, PARAKEET_V2, SILERO_VAD};
+    use wheel_gpui::speech_models::{self, PARAKEET, PARAKEET_V2, SILERO_VAD, SMART_TURN};
     let Run { connection, layouts, window, native, markers, output } = run;
     let dir = std::env::temp_dir().join(format!("wheel-gpui-speech-settings-{}", std::process::id()));
     let root = dir.join("models");
@@ -3265,8 +3272,8 @@ async fn speech_settings(run: Run, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     draw_settings(window, Some(output.join("settings-speech-empty.png")), cx)?;
     let listed = state(cx)?;
     let models = listed["models"].as_array().cloned().unwrap_or_default();
-    ensure!(models.len() == 3 && models.iter().all(|m| m["on_disk"] == false), "Settings › Speech listed {listed}");
-    for (m, want) in models.iter().zip([PARAKEET, PARAKEET_V2, SILERO_VAD]) {
+    ensure!(models.len() == 4 && models.iter().all(|m| m["on_disk"] == false), "Settings › Speech listed {listed}");
+    for (m, want) in models.iter().zip([PARAKEET, PARAKEET_V2, SILERO_VAD, SMART_TURN]) {
         ensure!(m["name"] == want.name && m["size"] == want.size().as_str() && m["source"] == want.source && m["dir"] == want.dir(&root).to_string_lossy().as_ref(), "a row names {m}, not {}", want.described());
     }
     // v2 on disk: picking it makes it the choice, kept in the speech folder.
@@ -9515,8 +9522,8 @@ async fn pane_grid(run: Run, first_session_id: String, mut debug: wheel_gpui::de
         "the card {card_before:?} is not inside the grid {area:?}");
     // The grid's browser has the card cut out of it, so GPUI's card is the one on top there; the
     // card's terminal is GPUI's drawing, with no native view of its own.
-    let holes = carded["panes"][grid_a.as_str()]["bridge"]["holes"].clone();
-    ensure!(holes.as_array().is_some_and(|h| h.len() == 1 && near(four(&h[0]), card_before)), "the grid browser under the card has holes {holes}, not the card {card_before:?}");
+    let holes = covers(&carded["panes"][grid_a.as_str()]);
+    ensure!(holes.len() == 1 && near(four(&holes[0]), card_before), "the grid browser under the card has holes {holes:?}, not the card {card_before:?}");
     let card_native = carded["panes"][grid_c.as_str()]["native"].clone();
     ensure!(card_native == false && carded["panes"][grid_c.as_str()]["bridge"].is_null(), "the card's terminal has a native view: {}", carded["panes"][grid_c.as_str()]["bridge"]);
     // Where the card covers the grid browser, the pointer lands on no native view (GPUI's card
@@ -9748,7 +9755,7 @@ async fn card_drops_and_tray(run: Run, mut debug: wheel_gpui::debug::Server, bea
     let viewport_h = geometry["viewport"][1].as_f64().unwrap_or_default();
     ensure!((chip[0] + chip[2] + 8. - (area[0] + area[2])).abs() < 0.5 && (chip[1] + chip[3] / 2. - viewport_h / 2.).abs() < 0.5,
         "the chip {chip:?} is not half way down the grid's right edge {area:?} in a window {viewport_h} high");
-    let tray_holes = until!("the chip cut out of the grid browser", |s: &Value| s["panes"][grid_a.as_str()]["bridge"]["holes"].as_array().is_some_and(|h| h.len() == 1 && near(four(&h[0]), chip)));
+    let tray_holes = until!("the chip cut out of the grid browser", |s: &Value| matches!(covers(&s["panes"][grid_a.as_str()]).as_slice(), [h] if near(four(h), chip)));
     let chip_hit = native.call(json!({"op":"hit","point":[chip[0] + chip[2] / 2., chip[1] + chip[3] / 2.]}));
     ensure!(chip_hit["pane"].is_null(), "a press on the chip lands in pane {}, not on the chip", chip_hit["pane"]);
     let centre = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
@@ -9760,7 +9767,7 @@ async fn card_drops_and_tray(run: Run, mut debug: wheel_gpui::debug::Server, bea
     let listed = until!("the tray list open", |s: &Value| s["tray"]["open"] == true && s["tray"]["list"].is_array());
     let list = four(&listed["tray"]["list"]);
     ensure!(list[0] + list[2] <= chip[0] + 0.5, "the list {list:?} does not open left of the chip {chip:?}");
-    let list_holes = until!("the list cut out of the grid browser", |s: &Value| s["panes"][grid_a.as_str()]["bridge"]["holes"].as_array().is_some_and(|h| h.len() == 2 && near(four(&h[1]), list)));
+    let list_holes = until!("the list cut out of the grid browser", |s: &Value| matches!(covers(&s["panes"][grid_a.as_str()]).as_slice(), [_, h] if near(four(h), list)));
     draw(window, Some(output.join("client-tray-list.png")), cx)?;
     let (code, escaped) = call!("POST", "/key?keys=escape");
     ensure!(code == 200 && escaped["taken"] == true, "Esc did not close the tray list: {escaped}");

@@ -79,6 +79,10 @@ objc2-av-kit = { version = "0.3.2", default-features = false, features = ["std",
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMAttachment", "objc2-core-video"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-graphics", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"] }
 sherpa-rs = { version = "=0.6.8", default-features = false, features = ["download-binaries", "static"] }
+# The end-of-turn model (src/speech/turn.rs). Pure Rust, so it brings no second ONNX Runtime
+# beside the one sherpa-onnx links.
+tract-onnx = "0.23"
+rustfft = "6"
 ureq = "3"
 gpui = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", default-features = false, features = ["test-support"] }
 # The Files pane's editor colours code with these grammars (ADR-0068).
@@ -93,6 +97,13 @@ gpui_platform = { git = "ssh://git@forgejo/pierce/zed.git", branch = "wheel", fe
 # code generated for what did not change.
 [profile.dev]
 debug = "line-tables-only"
+
+# A debug build still judges a turn in time.
+[profile.dev.package]
+tract-core.opt-level = 3
+tract-data.opt-level = 3
+tract-linalg.opt-level = 3
+rustfft.opt-level = 3
 
 [profile.release]
 incremental = true

@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 use wheel_proto::{Axis, Dir, FilesPath, FsEntry, FsKind, Node, PaneKind, PaneSite, ServerMsg};
 
 use crate::dirs::expand_home;
-use crate::server::{AppState, Listener};
+use crate::server::AppState;
 use crate::spaces::space_find;
 
 /// What a `files` pane opens, resolved: the real folder it may read and, for a one-file pane, the
@@ -378,14 +378,11 @@ static WRITING: Mutex<()> = Mutex::new(());
 /// exist yet is written (428 otherwise). Replies with the new version as `ETag`.
 pub(crate) async fn put_file(
     State(state): State<Arc<AppState>>,
-    axum::Extension(listener): axum::Extension<Listener>,
+    _: crate::server::Admitted,
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if let Err(status) = state.admit("file", &headers, crate::uploads::bearer(&headers), listener) {
-        return status.into_response();
-    }
     // With no pane, an existing file anywhere: a copy opened in another app is saved back.
     let file = match if query.contains_key("pane") { asked(&state, &query, false) } else { any_existing(&query) } {
         Ok(file) => file,

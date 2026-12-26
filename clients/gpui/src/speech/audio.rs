@@ -8,15 +8,15 @@ use super::worker::Job;
 use super::{Event, Msg, Purpose};
 use block2::RcBlock;
 use futures::channel::mpsc::UnboundedSender;
-use objc2::AllocAnyThread as _;
 use objc2::rc::Retained;
-use objc2::runtime::Bool;
+use objc2::runtime::{Bool, NSObject, ProtocolObject};
+use objc2::{AllocAnyThread as _, DefinedClass as _, define_class, msg_send};
 use objc2_avf_audio::{
     AVAudioApplication, AVAudioApplicationRecordPermission, AVAudioBuffer, AVAudioCommonFormat, AVAudioConverter, AVAudioConverterInputStatus,
     AVAudioConverterOutputStatus, AVAudioEngine, AVAudioFormat, AVAudioMixing as _, AVAudioPCMBuffer, AVAudioPlayerNode, AVAudioPlayerNodeBufferOptions, AVAudioTime, AVSpeechBoundary,
-    AVSpeechSynthesizer, AVSpeechUtterance,
+    AVSpeechSynthesizer, AVSpeechSynthesizerDelegate, AVSpeechUtterance,
 };
-use objc2_foundation::{NSArray, NSNumber, NSString};
+use objc2_foundation::{NSArray, NSNumber, NSObjectProtocol, NSString};
 use std::cell::Cell;
 use std::path::Path;
 use std::ptr::NonNull;
@@ -36,6 +36,35 @@ const FEED_EVERY: Duration = Duration::from_millis(256);
 pub struct SendBuffer(Retained<AVAudioBuffer>);
 // SAFETY: the callback gives the buffer up once it sends it; only the main thread uses it after.
 unsafe impl Send for SendBuffer {}
+
+define_class!(
+    /// Hears the synthesizer end an utterance. Its last buffer is no mark of that: macOS 27.3
+    /// ends a written utterance on a one-frame buffer, earlier releases on an empty one.
+    #[unsafe(super(NSObject))]
+    #[name = "WheelSpeechDone"]
+    #[ivars = UnboundedSender<Msg>]
+    struct Done;
+
+    unsafe impl NSObjectProtocol for Done {}
+
+    unsafe impl AVSpeechSynthesizerDelegate for Done {
+        #[unsafe(method(speechSynthesizer:didFinishSpeechUtterance:))]
+        fn finished(&self, _synthesizer: &AVSpeechSynthesizer, utterance: &AVSpeechUtterance) {
+            let _ = self.ivars().unbounded_send(Msg::Event(Event::SpeechWritten { utterance: std::ptr::from_ref(utterance) as usize }));
+        }
+    }
+);
+// SAFETY: the only state is a channel sender, itself Send and Sync.
+unsafe impl Send for Done {}
+unsafe impl Sync for Done {}
+
+impl Done {
+    fn new(events: UnboundedSender<Msg>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(events);
+        // SAFETY: NSObject's init.
+        unsafe { msg_send![super(this), init] }
+    }
+}
 
 pub enum Permission {
     Granted,
@@ -210,6 +239,10 @@ pub struct VoiceAudio {
     /// Nothing is to be heard (the check's runs).
     silent: bool,
     synthesizer: Retained<AVSpeechSynthesizer>,
+    /// The synthesizer holds its delegate weakly.
+    _done: Retained<Done>,
+    /// The utterance being written and the speech it is.
+    utterance: Option<(Retained<AVSpeechUtterance>, u64)>,
     speech_format: Retained<AVAudioFormat>,
     uses_mic: bool,
     muted: Arc<AtomicBool>,
@@ -298,13 +331,18 @@ impl VoiceAudio {
                 }
                 return Err(format!("The audio did not start: {}", error.localizedDescription()));
             }
+            let synthesizer = AVSpeechSynthesizer::new();
+            let done = Done::new(events.clone());
+            synthesizer.setDelegate(Some(ProtocolObject::from_ref(&*done)));
             Ok(VoiceAudio {
                 engine,
                 player,
                 ticks,
                 ticking: false,
                 silent,
-                synthesizer: AVSpeechSynthesizer::new(),
+                synthesizer,
+                _done: done,
+                utterance: None,
                 speech_format,
                 uses_mic: file.is_none(),
                 muted,
@@ -363,20 +401,20 @@ impl VoiceAudio {
         unsafe {
             let utterance = AVSpeechUtterance::speechUtteranceWithString(&NSString::from_str(text));
             self.synthesizer.writeUtterance_toBufferCallback(&utterance, RcBlock::as_ptr(&callback));
+            self.utterance = Some((utterance, speech));
         }
     }
 
-    /// Play one buffer of speech `speech`; the speech when this was its end and nothing is left.
-    pub fn play(&mut self, speech: u64, buffer: SendBuffer, events: &UnboundedSender<Msg>) -> Option<u64> {
+    /// Play one buffer of speech `speech`.
+    pub fn play(&mut self, speech: u64, buffer: SendBuffer, events: &UnboundedSender<Msg>) {
         if self.current.load(Ordering::Relaxed) != speech {
-            return None;
+            return;
         }
-        let Ok(pcm) = buffer.0.downcast::<AVAudioPCMBuffer>() else { return None };
+        let Ok(pcm) = buffer.0.downcast::<AVAudioPCMBuffer>() else { return };
         // SAFETY: on the main thread, with buffers the synthesizer wrote.
         unsafe {
             if pcm.frameLength() == 0 {
-                self.finished = true;
-                return self.done(speech);
+                return;
             }
             let format = pcm.format();
             let key = (format.sampleRate(), format.channelCount());
@@ -389,7 +427,7 @@ impl VoiceAudio {
                 }
                 self.converter.as_ref().and_then(|(_, _, c)| c.convert(&pcm))
             };
-            let converted = converted?;
+            let Some(converted) = converted else { return };
             self.queued += 1;
             let events = events.clone();
             let played = RcBlock::new(move || {
@@ -400,7 +438,17 @@ impl VoiceAudio {
                 self.player.play();
             }
         }
-        None
+    }
+
+    /// The synthesizer wrote all of `utterance`; its speech when nothing of it is left to play.
+    pub fn written(&mut self, utterance: usize) -> Option<u64> {
+        let (written, speech) = self.utterance.as_ref()?;
+        let speech = *speech;
+        if Retained::as_ptr(written) as usize != utterance || self.current.load(Ordering::Relaxed) != speech {
+            return None;
+        }
+        self.finished = true;
+        self.done(speech)
     }
 
     /// A buffer of speech `speech` played; the speech when it was the last.

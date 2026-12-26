@@ -2,7 +2,7 @@
 //! models' download, redownload and removal from Settings. The rules live here; the app's speech
 //! entity runs what they ask for.
 use crate::dictation::{self, Dictation};
-use crate::speech_models::{self, Model, SILERO_VAD};
+use crate::speech_models::{self, Model};
 use crate::voice::{self, Voice};
 
 /// The reply Settings › Speech speaks so the person hears voice mode's voice before using it.
@@ -44,7 +44,7 @@ pub enum Effect {
 pub fn in_use(model: &Model, chosen: &Model, dictation: &Dictation, voice: &Voice) -> Option<&'static str> {
     let dictating = matches!(dictation.phase, dictation::Phase::Recording | dictation::Phase::Transcribing);
     let voicing = !matches!(voice.phase, voice::Phase::Off | voice::Phase::Asking | voice::Phase::Downloading);
-    if voicing && (model == chosen || *model == SILERO_VAD) {
+    if voicing && (model == chosen || speech_models::VOICE_ONLY.contains(model)) {
         Some("Voice mode is using it.")
     } else if dictating && model == chosen {
         Some("Dictation is using it.")
@@ -153,7 +153,7 @@ pub fn offer(model: &Model, root: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::speech_models::{PARAKEET, PARAKEET_V2};
+    use crate::speech_models::{PARAKEET, PARAKEET_V2, SILERO_VAD};
 
     fn recording() -> Dictation {
         let mut d = Dictation::default();

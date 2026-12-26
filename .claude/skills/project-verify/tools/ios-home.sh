@@ -66,6 +66,19 @@ if step opened; then
   check "phone.log has home giving way" plog "home: left for space $A"
   ack opened
 fi
+if step made; then
+  made="$(w client ls --json | jq -r '.[].windows[] | select(.window=="phone") | .space')"
+  check "+ took the phone to a space that is not one of the fixture's" test -n "$made" -a "$made" != "$W" -a "$made" != "$A" -a "$made" != "$B" -a "$made" != "$C"
+  check "phone.log has home giving way to the new space" plog "home: left for new space"
+  ack made
+fi
+if step made-session; then
+  eq "New Session took the phone to the Fresh session" \
+    "$(w client ls --json | jq -r '.[].windows[] | select(.window=="phone") | .session')" \
+    "$(w session ls --json | jq -r '.[] | select(.name=="Fresh") | .id')"
+  check "phone.log has home giving way to the new session" plog "home: left for new session"
+  ack made-session
+fi
 if step allowed; then
   check "phone.log has back to home" plog "page header: back to home"
   check "the eye listed every session's agents, chess's in Games included" plog "home agents: .*chess"
