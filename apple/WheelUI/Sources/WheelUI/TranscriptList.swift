@@ -290,7 +290,8 @@ final class TranscriptCollectionView: UICollectionView {
     var laidOut: () -> Void = {}
 
     override func layoutSubviews() {
-        super.layoutSubviews()
+        // A row reaching its height takes it at once: animated, it would slide over its neighbours.
+        UIView.performWithoutAnimation { super.layoutSubviews() }
         laidOut()
     }
 }
@@ -308,6 +309,10 @@ final class TranscriptCell: UICollectionViewCell {
     }
 
     required init?(coder: NSCoder) { fatalError("cells are made in code") }
+
+    override func invalidateIntrinsicContentSize() {
+        UIView.performWithoutAnimation { super.invalidateIntrinsicContentSize() }
+    }
 
     func show(_ new: TranscriptEntry) {
         if new != entry { drawn = nil }
