@@ -56,6 +56,10 @@ watch_code() { curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H "Authoriz
 
 ios_ui_start PaneFeedUITests/testAWatchedPaneIsMarkedAndStopped
 
+if step ready; then
+  poll 30 sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane eval '$P1' 'frames_ > 5' --on phone --frame 'http://127.0.0.1:$SPORT/' 2>/dev/null | grep -q true"
+  ack ready
+fi
 if step loaded; then
   check "the phone loads the browser page" poll 30 plog "browser pane $P1 loaded"
   check "the game in the frame runs" poll 30 sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane eval '$P1' 'frames_ > 5' --on phone --frame 'http://127.0.0.1:$SPORT/' 2>/dev/null | grep -q true"
