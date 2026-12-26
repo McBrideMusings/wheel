@@ -86,51 +86,58 @@ public struct TranscriptView: View {
         // Anchored to the bottom: new output stays in view while you are at the end, and leaves
         // you alone while you scroll back through history.
         return ScrollViewReader { proxy in
-            // Every row is laid out, so the content height is exact. A list or lazy stack guesses the height of
-            // rows it has not built and corrects itself mid-scroll, which moves what the person is reading.
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(earlier.list) { past in
-                        EarlierDivider(item: past, block: conversationBlock(chat)) { earlier.resume(past.id) }
-                            .frame(maxWidth: look.maxWidth ?? .infinity)
-                            .frame(maxWidth: .infinity)
-                            .padding(EdgeInsets(top: 12, leading: 14, bottom: 4, trailing: 14))
-                            .onScrollVisibilityChange(threshold: 0.001) { if $0 { earlier.request(past.id) } }
-                        if let old = past.chat {
-                            ForEach(Array(old.items.enumerated()), id: \.element.id) { index, item in
-                                ChatItemView(chat: old, item: item, copyable: false, context: RowContext())
-                                    .opacity(0.5)
-                                    .frame(maxWidth: look.maxWidth ?? .infinity)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(EdgeInsets(top: gap(before: index, in: old.items), leading: 14, bottom: 0, trailing: 14))
-                            }
+            // A list, which AppKit draws as a table that builds only the rows near the viewport, so
+            // a long conversation costs what its visible rows cost. Not a lazy stack: its prefetch
+            // of the rows past the viewport could ask for another update at the end of every
+            // update, and the main thread never got back to its run loop.
+            List {
+                ForEach(earlier.list) { past in
+                    EarlierDivider(item: past, block: conversationBlock(chat)) { earlier.resume(past.id) }
+                        .frame(maxWidth: look.maxWidth ?? .infinity)
+                        .frame(maxWidth: .infinity)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 4, trailing: 14))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .onAppear { earlier.request(past.id) }
+                    if let old = past.chat {
+                        ForEach(Array(old.items.enumerated()), id: \.element.id) { index, item in
+                            ChatItemView(chat: old, item: item, copyable: false, context: RowContext())
+                                .opacity(0.5)
+                                .frame(maxWidth: look.maxWidth ?? .infinity)
+                                .frame(maxWidth: .infinity)
+                                .listRowInsets(EdgeInsets(top: gap(before: index, in: old.items), leading: 14, bottom: 0, trailing: 14))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
                         }
                     }
-                    if items.isEmpty {
-                        Text(empty)
-                            .font(look.body)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(EdgeInsets(top: 24, leading: 14, bottom: 12, trailing: 14))
-                    }
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        ChatItemView(chat: chat, item: item, copyable: replyEnds.contains(item.id), context: context)
-                            .frame(maxWidth: look.maxWidth ?? .infinity)
-                            .frame(maxWidth: .infinity)
-                            .padding(EdgeInsets(
-                                top: gap(before: index, in: items) + (index == 0 ? 12 : 0),
-                                leading: 14,
-                                bottom: index == items.count - 1 ? 12 : 0,
-                                trailing: 14))
-                            .onScrollVisibilityChange(threshold: 0.001) { visible in
-                                if visible { chat.shownItems.insert(item.id) } else { chat.shownItems.remove(item.id) }
-                            }
-                    }
+                }
+                if items.isEmpty {
+                    Text(empty)
+                        .font(look.body)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .listRowInsets(EdgeInsets(top: 24, leading: 14, bottom: 12, trailing: 14))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    ChatItemView(chat: chat, item: item, copyable: replyEnds.contains(item.id), context: context)
+                        .frame(maxWidth: look.maxWidth ?? .infinity)
+                        .frame(maxWidth: .infinity)
+                        .listRowInsets(EdgeInsets(
+                            top: gap(before: index, in: items) + (index == 0 ? 12 : 0),
+                            leading: 14,
+                            bottom: index == items.count - 1 ? 12 : 0,
+                            trailing: 14))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .onAppear { chat.shownItems.insert(item.id) }
+                        .onDisappear { chat.shownItems.remove(item.id) }
                 }
             }
-            // Not for size changes: content growing below a person reading history must not move them.
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .defaultScrollAnchor(.bottom, for: .alignment)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .defaultScrollAnchor(.bottom)
             // Away from the newest message, a round down-arrow centred over the transcript's foot goes back to it.
             .overlay(alignment: .bottom) {
                 if chat.awayFromEnd {
