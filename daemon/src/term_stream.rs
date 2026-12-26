@@ -42,10 +42,12 @@ async fn open(
         Ok(caller) => caller,
         Err(status) => return status.into_response(),
     };
+    let caller_kind = caller.clone();
     let device = match caller {
         Caller::Device(id) => Some(id),
-        Caller::Local => None,
+        Caller::Local | Caller::Child(_) => None,
     };
+    let child = matches!(caller_kind, Caller::Child(_));
     let Some(term) = state.term(&id) else {
         return (StatusCode::NOT_FOUND, format!("no terminal {id}")).into_response();
     };
@@ -75,7 +77,7 @@ async fn open(
         };
         tokio::select! {
             _ = gone => {}
-            _ = stream(socket, state.clone(), term.clone(), from, whole_lines, silent, peer) => {}
+            _ = stream(socket, state.clone(), term.clone(), from, whole_lines, silent, child, peer) => {}
         }
     })
 }
@@ -90,14 +92,24 @@ fn position(at: &TermPosition) -> Option<Position> {
 }
 
 /// `silent`: input only ([`wheel_proto::term_input_target`]), so nothing goes out.
-async fn stream(socket: WebSocket, state: Arc<AppState>, term: Arc<Term>, from: Option<Position>, whole_lines: bool, silent: bool, peer: SocketAddr) {
-    let (sink, mut incoming) = socket.split();
+#[allow(clippy::too_many_arguments)]
+async fn stream(socket: WebSocket, state: Arc<AppState>, term: Arc<Term>, from: Option<Position>, whole_lines: bool, silent: bool, child: bool, peer: SocketAddr) {
+    let (mut sink, mut incoming) = socket.split();
+    let (refused_tx, refused) = tokio::sync::oneshot::channel::<&'static str>();
     let input = {
         let (state, term) = (state.clone(), term.clone());
         async move {
+            let mut refused_tx = Some(refused_tx);
             while let Some(Ok(message)) = incoming.next().await {
                 match message {
                     Message::Binary(bytes) => {
+                        if let Some(why) = child.then(|| state.child_typing_refusal(&term.id)).flatten() {
+                            tracing::warn!(term = %term.id, "input refused: a child's token, and the agent waits on the person");
+                            if let Some(tx) = refused_tx.take() {
+                                let _ = tx.send(why);
+                            }
+                            std::future::pending::<()>().await;
+                        }
                         state.term_input_answers_prompt(&term.id, &bytes);
                         // Input is logged by size only: it carries whatever the person types, passwords included.
                         tracing::debug!(term = %term.id, bytes = bytes.len(), "input");
@@ -111,13 +123,19 @@ async fn stream(socket: WebSocket, state: Arc<AppState>, term: Arc<Term>, from: 
             }
         }
     };
-    if silent {
-        input.await;
+    // A refusal closes the socket with why, which `wheel term send` prints.
+    let why = tokio::select! {
+        _ = input => None,
+        Ok(why) = refused => Some(why),
+        _ = output(&mut sink, &state, &term, from, whole_lines, peer), if !silent => None,
+    };
+    if let Some(why) = why {
+        let frame = axum::extract::ws::CloseFrame { code: axum::extract::ws::close_code::POLICY, reason: why.into() };
+        let _ = sink.send(Message::Close(Some(frame))).await;
         return;
     }
-    tokio::select! {
-        _ = input => {}
-        _ = output(sink, &state, &term, from, whole_lines, peer) => {}
+    if silent {
+        return;
     }
     tracing::info!(%peer, term = %term.id, "term stream closed");
 }

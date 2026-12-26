@@ -3587,6 +3587,7 @@ impl AppState {
         }
         self.finish_handoff().await;
         self.sweep_pane_data(&named_web.iter().map(String::as_str).collect());
+        self.sweep_child_tokens(&loaded.spaces.iter().flat_map(space_panes).map(|(id, _)| id).collect());
         tracing::info!(path = %path.display(), spaces = loaded.spaces.len(), respawned, agents, carried = self.terms_carried.load(Ordering::SeqCst), "spaces restored");
         *self.state_file.lock().unwrap() = Some(path);
         {

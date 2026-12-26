@@ -395,7 +395,7 @@ fn sign(file: PathBuf, listener: Listener, caller: &Caller, now: Instant) -> Str
     links.retain(|_, link| !link.over(now));
     let device = match caller {
         Caller::Device(id) => Some(id.clone()),
-        Caller::Local => None,
+        Caller::Local | Caller::Child(_) => None,
     };
     links.insert(id.clone(), Link { file, listener, device, made: now, asked: now });
     id

@@ -10,7 +10,10 @@ non-zero (3 for a timeout, 4 when a terminal exited first).
 
 Inside a Wheel terminal or agent pane these variables are set, so no flag is needed:
 
-- `WHEEL_URL` and `WHEEL_TOKEN_FILE`: how `wheel` reaches the daemon.
+- `WHEEL_URL` and `WHEEL_TOKEN_FILE`: how `wheel` reaches the daemon. The token there is narrower than
+  the person's: it answers no permission request, changes no agent's permission mode, types into no
+  terminal whose agent waits on one, issues no pairing code, and reports, invokes plugin actions and
+  reads feeds as its own pane alone.
 - No variable names your space or its directory: a command that defaults to "this space" asks the daemon which space holds `WHEEL_PANE` at that moment, so a pane moved to another space acts on the new one. `--space` overrides it. `wheel space ls --json` gives each space's `cwd` and its `panes`, so the entry holding `$WHEEL_PANE` is your space's directory.
 - `WHEEL_PANE`: the id of your pane. Closing it ends you.
 
@@ -58,17 +61,16 @@ terminal or agent, a pane id showing it works too. `wheel <command> --help` list
   `agent context`, `agent config`: follow and steer a chat agent. `wheel agent watch` prints every agent pane as one JSON line (`space`, `cwd`, `pane`, `agent`, `harness`, `model`, `status`: idle, working, needs_you or stopped), then again whenever the list changes, until the daemon goes away.
   `wheel agent events --follow` prints every agent event as one JSON line as it happens (the JSON a `[[hook]]` reads: `turn_start`, `turn_end`, `fail`, `permission`, `answered`, `over_time`, `build_failed`), needing no pane; with `--server <s>` it follows that wheeld's agents.
 - `wheel agent card --pane <id>` or `wheel agent card --artifact <name>` puts a card in your own transcript (`--agent <pane|name>` names another agent's): the client draws that pane or artifact live at that point in the conversation, so you show the person a running pane or a page instead of describing it. An artifact is looked for in your space's project, then the machine's. `wheel agent read` prints it as `[card] pane <id>` or `[card] artifact <name> (<scope>)`.
-- `wheel perm list | wait | answer`: permission requests agents are waiting on.
-  `wheel perm answer <request-id-or-agent-pane> allow|deny|<option-id>` answers one. **Only answer a
-  request when the person has told you to.** Never answer your own. wheeld starts every Claude Code
-  agent with `wheel perm answer` denied, except in a folder whose own `.claude/settings.json` or
-  `settings.local.json` allows `Bash(wheel perm answer…)` by name.
+- `wheel perm list | wait`: permission requests agents are waiting on. `wheel perm answer` is the
+  person's: it is refused from inside Wheel.
 - `wheel artifact new | add | remove | ls | refresh | show`: web-pane artifacts. A refresh
   command in `artifact.toml` runs without asking.
   `wheel artifact state <pane> [<key>] [--wait]` prints what the page stored with `wheel.set(key, value)`
   (`--wait` blocks until the key is written: post a question, wait for the answer);
   `wheel artifact data <pane> <file|->` pushes a JSON value into the running page (its
   `wheel.onData(fn)`), no reload. A page loads the helper with `<script src=".wheel/client.js">`.
+  A page runs script from files only (`<script src="page.js">`): inline blocks, `onclick=` attributes and
+  other sites' scripts are blocked unless the page's file has `<meta name="wheel-scripts" content="any">`.
   wheeld serves six more under `.wheel/`, each loaded only by a page that names it. All seven come
   from the folder `wheel artifact files` prints: an edit there reloads the pages that load the file,
   and `wheel artifact files --update` writes wheeld's built-in copy back.

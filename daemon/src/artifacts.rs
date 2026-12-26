@@ -1739,11 +1739,7 @@ pub struct Post<'a> {
 /// cannot be read here.
 fn renderer_reads(located: &Located) -> Option<String> {
     let html = std::fs::read_to_string(located.root.join(&located.page)).ok()?;
-    let at = html.find("name=\"wheel-post-reads\"")?;
-    let tag_start = html[..at].rfind('<')?;
-    let tag = &html[tag_start..at + html[at..].find('>')?];
-    let rest = &tag[tag.find("content=\"")? + "content=\"".len()..];
-    let name = &rest[..rest.find('"')?];
+    let name = crate::web::meta_content(&html, "wheel-post-reads")?;
     (!name.is_empty()).then(|| name.to_string())
 }
 

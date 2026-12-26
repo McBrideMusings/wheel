@@ -278,7 +278,7 @@ async fn phone_input(
 
 async fn watch_side(state: Arc<AppState>, listener: Listener, pane: String, headers: HeaderMap, side: Side) -> Response {
     let device = match admit(&state, &headers, listener) {
-        Ok(Caller::Local) => None,
+        Ok(Caller::Local | Caller::Child(_)) => None,
         Ok(Caller::Device(id)) => Some(id),
         Err(refused) => return *refused,
     };
@@ -353,7 +353,7 @@ async fn put_picture(
     body: Bytes,
 ) -> Response {
     let device = match &caller {
-        Caller::Local => None,
+        Caller::Local | Caller::Child(_) => None,
         Caller::Device(id) => Some(id.as_str()),
     };
     let Some(feed) = state.feeds.by_id(id).filter(|f| f.device.as_deref() == device) else {

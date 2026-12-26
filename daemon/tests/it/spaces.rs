@@ -1488,9 +1488,11 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
         response.contains(&format!("location: {page}\r\n")),
         "{response}"
     );
-    assert!(response.contains(&format!(
-        "set-cookie: wheel_token={TOKEN}; Path=/artifacts/{pane}/; HttpOnly; SameSite=Strict"
-    )));
+    let set = response.lines().find_map(|l| l.strip_prefix("set-cookie: wheel_token=")).expect("a cookie");
+    let (traded, attributes) = set.split_once("; ").unwrap();
+    assert!(traded.starts_with(&format!("page~-~{pane}~")), "{response}");
+    assert_eq!(attributes, format!("Path=/artifacts/{pane}/; HttpOnly; SameSite=Strict"));
+    assert_eq!(http_get(&addr, &page, &format!("Cookie: wheel_token={traded}\r\n")).await.0, 200);
     let cookie = format!("Cookie: wheel_token={TOKEN}\r\n");
     let (status, response) = http_get(&addr, &page, &cookie).await;
     assert_eq!(status, 200);
@@ -9119,7 +9121,8 @@ async fn an_edit_in_the_page_files_folder_reloads_the_plugin_pages_that_link_the
 async fn pane_render_pictures_web_plugin_and_browser_panes_with_no_client() {
     let (dir, package) = page_plugin("render", &page_manifest(""));
     // Without the viewport tag a phone lays the page out 980 points wide.
-    let red = "<meta name=viewport content='width=device-width'><body style='margin:0;background:#000'><canvas id=c width=100 height=100></canvas><script>const g=c.getContext('webgl2');g.clearColor(1,0,0,1);g.clear(g.COLOR_BUFFER_BIT)</script>";
+    // Its script is written in the page, which the file has to opt into (ADR-0084).
+    let red = "<meta name=\"wheel-scripts\" content=\"any\"><meta name=viewport content='width=device-width'><body style='margin:0;background:#000'><canvas id=c width=100 height=100></canvas><script>const g=c.getContext('webgl2');g.clearColor(1,0,0,1);g.clear(g.COLOR_BUFFER_BIT)</script>";
     std::fs::write(package.join("web/index.html"), red).unwrap();
     std::fs::create_dir_all(dir.join("a/site")).unwrap();
     std::fs::write(dir.join("a/site/index.html"), red.replace("1,0,0,1", "0,1,0,1")).unwrap();
@@ -9215,7 +9218,9 @@ async fn a_plugin_backends_page_is_proxied_behind_the_token() {
                 let (status, response) = http_get(&addr, &at(&format!("{path}?{query}")), with).await;
                 assert_eq!(status, 303, "{with:?} {path}?{query}: {response}");
                 assert!(response.contains(&format!("location: {}\r\n", at(path))), "{response}");
-                assert!(response.contains(&format!("set-cookie: wheel_token={TOKEN};")), "{response}");
+                // The cookie holds the page's own token, never the one in the URL.
+                assert!(response.contains(&format!("set-cookie: wheel_token=page~-~{pane}~")), "{response}");
+                assert!(!response.contains(TOKEN), "{response}");
             }
         }
     }

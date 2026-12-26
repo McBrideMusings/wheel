@@ -81,6 +81,7 @@ mod store_feed;
 mod submit;
 mod term_agents;
 mod term_stream;
+mod tokens;
 mod bookmarks;
 mod title_buttons;
 pub mod usage;
