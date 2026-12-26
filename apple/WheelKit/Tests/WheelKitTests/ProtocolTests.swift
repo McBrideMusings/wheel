@@ -21,6 +21,15 @@ struct ProtocolTests {
         #expect(older.lacks == ["agent_fork", "agent_send"])
     }
 
+    @Test func decodesAndEncodesThePaneFeed() throws {
+        #expect(try ClientMsg.feedOfferPhone.json() == #"{"op":"feed_offer_phone"}"#)
+        #expect(try ClientMsg.feedEnded(id: 4, message: "not shown").json() == #"{"id":4,"message":"not shown","op":"feed_ended"}"#)
+        let start = try JSONDecoder().decode(ServerMsg.self, from: Data(#"{"ev":"feed_start","id":4,"pane":"p1"}"#.utf8))
+        guard case .feedStart(4, "p1") = start else { Issue.record("\(start)"); return }
+        let stop = try JSONDecoder().decode(ServerMsg.self, from: Data(#"{"ev":"feed_stop","id":4}"#.utf8))
+        guard case .feedStop(4) = stop else { Issue.record("\(stop)"); return }
+    }
+
     @Test func encodesClientMessagesWithOpTags() throws {
         #expect(try ClientMsg.termOpen(req: 3, cwd: nil, cols: 80, rows: 24).json() == #"{"cols":80,"op":"term_open","req":3,"rows":24}"#)
         #expect(try ClientMsg.permAnswer(req: 9, id: "p1", choice: "allow").json() == #"{"choice":"allow","id":"p1","op":"perm_answer","req":9}"#)

@@ -68,6 +68,12 @@ struct SpaceCarousel: View {
                 .modifier(notices(keptTop: frame.keptTop, hasPanes: !panes.isEmpty || !pages.tray.isEmpty))
             }
             .ignoresSafeArea(.container, edges: pagesBleed)
+            // Over the pager, not in it: the pager blurs what lies under the status bar.
+            .overlay {
+                if !panesOpen, let browser, model.fed[browser.pane] != nil {
+                    WatchedFrame(foot: bleed ? geo.safeAreaInsets.bottom : 0) { model.endFeed(browser.pane, why: "stopped on the iPhone") }
+                }
+            }
             .allowsHitTesting(!panesOpen)
             .accessibilityHidden(panesOpen)
             .onChange(of: trayIDs) { _, ids in trayChanged(ids) }

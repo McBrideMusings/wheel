@@ -26,6 +26,10 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         didSet { if !typing { urlText = address } }
     }
     @ObservationIgnored private let relay = ConsoleRelay()
+    /// Where the finger is on the page, for a watcher's pictures.
+    @ObservationIgnored let touches = TouchWatch(target: nil, action: nil)
+    /// The page's frames, for `eval_frame`.
+    @ObservationIgnored private let frames = PageFrames()
     @ObservationIgnored private let handler: PageSchemeHandler
     /// The page `load` sent the web view to, until its navigation starts: one the browser started.
     @ObservationIgnored private var browserLoad: URL?
@@ -68,6 +72,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         // The relay holds no reference to this browser, so the content controller, which retains
         // its handlers, keeps neither alive.
         config.userContentController.add(relay, name: BrowserConsole.handlerName)
+        config.userContentController.add(FrameMessages(self), name: PageFrames.handlerName)
         // A script on the Mac's loopback is named by the page it stands for, as the Mac names it.
         relay.onMessage = { reset, entry in
             console(reset, entry.map { e in
@@ -82,6 +87,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         // height off `innerHeight` a second time.
         view.scrollView.contentInsetAdjustmentBehavior = .always
         view.addGestureRecognizer(pagerBlock)
+        view.addGestureRecognizer(touches)
         // A page that moves itself (history.pushState) changes the URL with no navigation.
         watches.append(view.observe(\.url, options: [.new]) { [weak self] web, _ in
             MainActor.assumeIsolated { self?.landed(web.url) }
@@ -186,7 +192,12 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
             open(arg)
             return .text("")
         }
+        if op == "eval_frame" { return await frames.eval(view, arg: arg ?? "", address: BrowserPanes.macPage) }
         return await BrowserInspect.run(op, arg: arg, in: view)
+    }
+
+    fileprivate func heard(_ message: WKScriptMessage) {
+        frames.heard(message, from: view)
     }
 
     /// The page as a PNG, the part in view or with `full` the whole document, for `render_pane`.
@@ -243,6 +254,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(source: BrowserConsole.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         scripts.addUserScript(WKUserScript(source: PageSoundScript.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        scripts.addUserScript(WKUserScript(source: PageFrames.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         scripts.addUserScript(WKUserScript(source: Self.inlineVideoFile, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let cookies { scripts.addUserScript(LoopbackCookies.cookieScript(cookies)) }
     }
@@ -723,13 +735,26 @@ private final class PagerBlock: UIPanGestureRecognizer, UIGestureRecognizerDeleg
     }
 }
 
+private final class FrameMessages: NSObject, WKScriptMessageHandler {
+    /// Weak: the content controller retains its handlers.
+    weak var browser: PhoneBrowser?
+
+    init(_ browser: PhoneBrowser) { self.browser = browser }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        browser?.heard(message)
+    }
+}
+
 /// Hands `document.cookie` writes to the browser without the content controller, which retains
 /// its handlers, keeping the browser alive.
 private final class CookieMessages: NSObject, WKScriptMessageHandler {
     weak var browser: PhoneBrowser?
     init(_ browser: PhoneBrowser) { self.browser = browser }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let line = message.body as? String else { return }
+        guard let line = message.body as? String,
+              LoopbackCookies.takesScriptCookie(mainFrame: message.frameInfo.isMainFrame, originScheme: message.frameInfo.securityOrigin.protocol)
+        else { return }
         MainActor.assumeIsolated { browser?.pageSetCookie(line) }
     }
 }
