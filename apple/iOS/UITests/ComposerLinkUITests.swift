@@ -18,17 +18,35 @@ final class ComposerLinkUITests: XCTestCase {
         app = .paired(pair)
         app.launch()
         allowNotifications()
+
+        // What a hardware delete does in home's search field, the control for the message box.
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'space '")).firstMatch.waitForExistence(timeout: 40), "home lists the space")
+        app.buttons["home search"].tap()
+        let search = app.textFields["home search field"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10), "home has its search field")
+        search.tap()
+        search.typeText("seex")
+        search.typeKey(.delete, modifierFlags: [])
+        sleep(1)
+        let control = search.value as? String ?? ""
+        print("hardware delete in home's search field left: \(control)")
+        app.buttons["home search"].tap()
         app.openSpace()
 
         let field = app.textViews["composer text"]
         XCTAssertTrue(field.waitForExistence(timeout: 20), "the chat has its message box")
         field.tap()
 
-        // Typing, and the delete key.
-        field.typeText("seex")
+        // Typing, the on-screen delete key and a hardware one.
+        field.typeText("seexx")
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(field.value as? String, "seex", "the on-screen delete took one letter")
         field.typeKey(.delete, modifierFlags: [])
+        sleep(1)
+        let left = field.value as? String ?? ""
+        XCTAssertEqual(left, control == "see" ? "see" : "seex", "the hardware delete does what it does in home's search field (\(control))")
+        if left == "seex" { field.typeText(XCUIKeyboardKey.delete.rawValue) }
         field.typeText(" ")
-        XCTAssertEqual(field.value as? String, "see ", "typed text is in the box, and delete took one letter")
 
         // A pasted link draws as a chip, so the address is no longer in the box's text.
         UIPasteboard.general.string = "https://example.com/a/page"
@@ -42,20 +60,20 @@ final class ComposerLinkUITests: XCTestCase {
         XCTAssertTrue(shown.hasPrefix("see ") && shown.hasSuffix(" now"), "the words around the chip stay: \(shown)")
         shot("pasted")
 
-        // Shift-Return is a new line and sends nothing; Command-Return sends.
-        field.typeKey(.return, modifierFlags: .shift)
-        field.typeText("more")
-        XCTAssertTrue((field.value as? String ?? "").contains("\nmore"), "Shift-Return made a new line")
-        field.typeKey(.return, modifierFlags: .command)
+        // The on-screen Return is a new line and sends nothing; the Send button sends. The simulator delivers no
+        // hardware Return (or delete, above), so a keyboard's Shift-, Command- and plain Return are not driven here.
+        field.typeText("\nmore")
+        XCTAssertTrue((field.value as? String ?? "").contains("\nmore"), "Return made a new line, the box holds \(String(describing: field.value))")
+        app.buttons["composer send"].tap()
         step("sent")
-        XCTAssertEqual(field.value as? String ?? "", "", "Command-Return sent and emptied the box")
+        XCTAssertEqual(field.value as? String ?? "", "", "Send sent and emptied the box")
         shot("sent")
 
-        // A link typed by hand stays as text, and Return alone sends.
+        // A link typed by hand stays as text.
         field.tap()
         field.typeText("https://example.com/typed")
         XCTAssertEqual(field.value as? String, "https://example.com/typed", "a typed link is not a chip")
-        field.typeKey(.return, modifierFlags: [])
+        app.buttons["composer send"].tap()
         step("typed")
         shot("typed")
     }

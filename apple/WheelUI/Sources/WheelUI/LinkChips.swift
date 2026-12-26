@@ -237,7 +237,8 @@ struct LinkTextView: UIViewRepresentable {
             textView.textStorage.enumerateAttribute(.chipLink, in: NSRange(location: 0, length: textView.textStorage.length)) { link, range, _ in
                 if link != nil { shown += range.length }
             }
-            if pending != shown { show(now, chipping: false) }
+            // After the event: UIKit moves the caret again once a paste has told its delegate.
+            if pending != shown { Task { @MainActor in self.show(self.plainText(), chipping: false) } }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {

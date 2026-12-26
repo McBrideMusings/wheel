@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Phone message box: typing, delete, a pasted link drawing as a chip, Shift-Return for a new line, Command-Return and
-# Return sending, and a link typed by hand staying text. Driven with real keys by
+# Phone message box: typing, delete, a pasted link drawing as a chip, Return for a new line, Send, and a link typed
+# by hand staying text. Driven with real keys by
 # WheelPhoneUITests/ComposerLinkUITests against this script's own wheeld; this script checks what the agent received.
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of the WheelPhone scheme for the simulator. Run with
