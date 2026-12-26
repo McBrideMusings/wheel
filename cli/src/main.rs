@@ -2256,9 +2256,14 @@ async fn transport(
             .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
         return Ok((shown, request, Box::new(stream)));
     }
-    let tcp = TcpStream::connect((host.as_str(), port))
-        .await
-        .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
+    let tcp = match trust {
+        Trust::Local => {
+            let local = local_addresses(request.uri().scheme_str(), &host, port, &shown).await?;
+            TcpStream::connect(&local[..]).await
+        }
+        _ => TcpStream::connect((host.as_str(), port)).await,
+    }
+    .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
     // Requests are small frames each answered before the next: Nagle would only hold them.
     let _ = tcp.set_nodelay(true);
     let config = match trust {
@@ -2279,6 +2284,32 @@ async fn transport(
         }
     };
     Ok((shown, request, io))
+}
+
+/// The addresses the local path may dial for `host`. It sends the token file's token over plain
+/// TCP, so it reaches this machine only: every address is loopback and the scheme has no TLS.
+async fn local_addresses(
+    scheme: Option<&str>,
+    host: &str,
+    port: u16,
+    shown: &str,
+) -> Result<Vec<std::net::SocketAddr>, Fail> {
+    let refuse = |why: &str| {
+        Fail::Connect(format!(
+            "{shown} {why}; --url reaches the wheeld on this machine only, and --server <label> reaches a paired one"
+        ))
+    };
+    if !matches!(scheme, Some("ws" | "http")) {
+        return Err(refuse("is not a ws:// address"));
+    }
+    let found: Vec<_> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?
+        .collect();
+    if found.is_empty() || found.iter().any(|a| !a.ip().is_loopback()) {
+        return Err(refuse("is not on this machine"));
+    }
+    Ok(found)
 }
 
 struct Conn {
@@ -8892,6 +8923,19 @@ mod older_server_tests {
             asked.push(op);
         }
         assert_eq!(asked, ["hello"]);
+    }
+
+    #[tokio::test]
+    async fn the_local_path_dials_this_machine_only() {
+        let ok = super::local_addresses(Some("ws"), "127.0.0.1", 7420, "ws://127.0.0.1:7420/ws").await;
+        assert_eq!(ok.unwrap(), ["127.0.0.1:7420".parse().unwrap()]);
+        for (scheme, host) in [("ws", "192.168.1.5"), ("ws", "0.0.0.0"), ("wss", "127.0.0.1"), ("https", "localhost")] {
+            let shown = format!("{scheme}://{host}:7420/ws");
+            let Err(Fail::Connect(said)) = super::local_addresses(Some(scheme), host, 7420, &shown).await else {
+                panic!("{shown} was allowed");
+            };
+            assert!(said.contains("--server"), "{said}");
+        }
     }
 
     async fn open(url: &str) -> Conn {

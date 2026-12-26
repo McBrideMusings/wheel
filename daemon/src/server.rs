@@ -1247,7 +1247,8 @@ impl AppState {
 
     fn is_local_token(&self, token: &str) -> bool {
         // Compare every byte, so the time taken says nothing about how much of a guess matched.
-        token.len() == self.token.len()
+        !token.is_empty()
+            && token.len() == self.token.len()
             && token
                 .bytes()
                 .zip(self.token.bytes())
