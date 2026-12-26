@@ -157,7 +157,7 @@ impl Client {
             other if header_item(other).is_some() => {
                 let Some(leaf) = self.focused_leaf() else { return false };
                 let control = crate::pane_header::Control::ALL.into_iter().find(|c| crate::actions::header_actions(*c).contains(&other));
-                let applies = control.map_or(other.starts_with("browser-") && leaf.kind == "browser", |c| c.applies(crate::pane_header::kind_name(&leaf.kind)));
+                let applies = control.map_or(other.starts_with("browser-") && leaf.kind == "browser", |c| c.applies(crate::pane_header::leaf_kind(&leaf)));
                 let state = || self.browser_state(&leaf.id);
                 applies && match other {
                     "browser-back" => state().is_some_and(|s| s.can_go_back),
@@ -1216,6 +1216,7 @@ pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, wid
 fn header_item(action: &str) -> Option<&'static str> {
     Some(match action {
         "duplicate-pane" => "duplicate",
+        "pin-pane" => "pin",
         "pop-out-pane" => "pop",
         "background-pane" => "background",
         "copy-pane-image" => "screenshot",
@@ -1235,7 +1236,7 @@ mod palette_name_tests {
 
     #[test]
     fn a_pane_is_called_what_its_header_shows() {
-        let mut leaf = Leaf { id: "p1".into(), kind: "agent".into(), label: "p1".into(), term: None, url: None, scope: None, agent: Some("w20".into()), harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None };
+        let mut leaf = Leaf { id: "p1".into(), kind: "agent".into(), label: "p1".into(), term: None, url: None, scope: None, agent: Some("w20".into()), harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, pinned: false, program: None, files: None, page: None };
         assert_eq!(palette_name(&leaf, None), "W20");
         leaf.title = Some("Fix search".into());
         assert_eq!(palette_name(&leaf, None), "Fix search");

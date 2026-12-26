@@ -161,7 +161,7 @@ pub struct HeaderFacts<'a> {
 /// Rename while wheeld lacks its op. A kind this build does not know offers no split or kind.
 pub fn header_menu(f: HeaderFacts) -> Vec<MenuItem> {
     let leaf = f.leaf;
-    let known = crate::pane_header::kind_name(&leaf.kind) != "unknown";
+    let known = !crate::pane_header::opaque(crate::pane_header::kind_name(&leaf.kind));
     let mut items = vec![MenuItem::new("rename", "Rename Pane…", 0).enabled(f.rename)];
     if f.info {
         items.push(MenuItem::new("info", "Pane Info", 0));
@@ -230,7 +230,7 @@ mod tests {
     use super::*;
 
     fn leaf(kind: &str, harness: Option<&str>) -> Leaf {
-        Leaf { id: "p1".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: harness.map(Into::into), status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None }
+        Leaf { id: "p1".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None, harness: harness.map(Into::into), status: None, name: None, title: None, visited: vec![], mirror: None, quiet: false, pinned: false, program: None, files: None, page: None }
     }
 
     fn agent(name: &str, found: bool) -> AgentInfo {

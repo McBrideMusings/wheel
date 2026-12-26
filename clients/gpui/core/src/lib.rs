@@ -33,6 +33,7 @@ pub mod pane_search;
 pub mod pane_header;
 pub mod pane_mention;
 pub mod pane_menu;
+pub mod pins;
 pub mod perms;
 pub mod prefs;
 pub mod popped;

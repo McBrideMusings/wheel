@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn a_file_link_reuses_only_a_pane_right_of_the_chat() {
-        let leaf = |id: &str| Node::Pane { id: id.into(), status: None, work: None, name: None, title: None, quiet: false, cwd: None, kind: PaneKind::empty() };
+        let leaf = |id: &str| Node::Pane { id: id.into(), status: None, work: None, name: None, title: None, quiet: false, pinned: false, cwd: None, kind: PaneKind::empty() };
         let split = |axis, a, b| Node::Split { id: "x".into(), axis, ratio: 0.5, placed: false, a: Box::new(a), b: Box::new(b) };
         // [ left | [ [chat / below] | [browser / viewer] ] ]
         let tree = split(Axis::Horizontal, leaf("left"), split(Axis::Horizontal,

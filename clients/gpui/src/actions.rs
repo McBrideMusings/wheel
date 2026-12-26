@@ -58,6 +58,7 @@ pub fn fixed() -> Vec<Action> {
         action("duplicate-pane", "Duplicate Pane", None),
         action("pop-out-pane", "Pop Out Pane", None),
         action("background-pane", "Background Pane", None),
+        action("pin-pane", "Pin or Unpin Pane", None),
         action("copy-pane-image", "Copy Pane Image", None),
         action("record-pane", "Record Pane", None),
         action("pane-info", "Pane Info", None),
@@ -108,7 +109,7 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
     spaces.push("last-space".into());
     vec![
         ("Panes", ["split-right", "split-down", "change-pane-folder", "close-pane", "focus-previous", "focus-next", "focus-left", "focus-right", "focus-up", "focus-down",
-            "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane", "duplicate-pane", "pop-out-pane", "background-pane",
+            "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane", "duplicate-pane", "pop-out-pane", "background-pane", "pin-pane",
             "copy-pane-image", "record-pane", "pane-info"].map(String::from).to_vec()),
         ("Browser", ["browser-back", "browser-forward", "browser-reload", "browser-home"].map(String::from).to_vec()),
         ("Spaces", spaces),
@@ -143,6 +144,7 @@ pub fn header_actions(control: crate::pane_header::Control) -> &'static [&'stati
         Control::SplitRight => &["split-right"],
         Control::SplitDown => &["split-down"],
         Control::Duplicate => &["duplicate-pane"],
+        Control::Pin => &["pin-pane"],
         Control::Pop => &["pop-out-pane"],
         Control::Background => &["background-pane"],
         Control::Zoom => &["zoom-pane"],

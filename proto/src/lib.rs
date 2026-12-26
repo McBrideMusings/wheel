@@ -1824,6 +1824,16 @@ pub enum ClientMsg {
         pane: String,
         on: bool,
     },
+    /// Pin a pane, or with `on` false unpin it. A client keeps the page of a pinned web, browser
+    /// or plugin pane loaded while no window shows it, a backgrounded pane's included; the page
+    /// is hidden, so it runs on only while it plays sound. Saved with the pane, kept when it moves
+    /// or changes kind.
+    PanePin {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        pane: String,
+        on: bool,
+    },
     /// Name a pane. Every client is told through the layout broadcast; the name is saved with the
     /// pane. An empty name clears it, and the pane reads its title or its kind again.
     PaneRename {
@@ -5135,6 +5145,10 @@ pub enum Node {
         /// moves or changes kind.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         quiet: bool,
+        /// A client keeps the pane's page loaded while no window shows it (`pane_pin`). Saved
+        /// with the pane, kept when it moves or changes kind.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pinned: bool,
         /// The directory the pane is in, whatever its kind: a terminal's live shell directory, the
         /// directory an agent runs in, the folder an artifact or plugin pane was opened from, the
         /// folder a Files pane shows; a browser or empty pane holds the one it inherited. The

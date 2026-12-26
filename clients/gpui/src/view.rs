@@ -97,6 +97,11 @@ type CardPlace = (Bounds<Pixels>, Bounds<Pixels>);
 /// What a pane press holds: its pane, its label, the press point and the offset into the pane.
 type PanePress = (String, String, f32, f32, (f32, f32));
 
+thread_local! {
+    /// The pinned pages every window of the app holds.
+    static PINS: std::cell::RefCell<wheel_gpui_core::pins::Holders> = Default::default();
+}
+
 /// A client window: GPUI's `Root` (gpui-component's inputs read it) wrapping a `Client`. It
 /// updates the client as a `WindowHandle<Client>` would.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1451,6 +1456,7 @@ impl Client {
         self.cancel_space_drag(false);
         self.cancel_pane_drag();
         self.native.detach();
+        PINS.with_borrow_mut(|p| p.forget(&self.window_id, self.endpoint.server()));
         // The other windows' speakers for what this one played go with it.
         if crate::sound::forget(&self.window_id, self.server()) {
             crate::refresh_windows(cx);
@@ -2966,6 +2972,23 @@ impl Client {
                 self.native_panes.push(p.leaf.id.clone());
             }
         }
+        // A pinned pane's page loads with no window showing it, hidden, and stays (`pane_pin`).
+        let pinned: Vec<Leaf> = self.spaces.iter().flat_map(|s| s.all()).filter(|l| l.pinned && self.native_view_kind(l).is_some()).cloned().collect();
+        let server = self.endpoint.server().to_owned();
+        if self.solo.is_none() && !self.is_little() {
+            for leaf in &pinned {
+                if !self.native_view_waits(leaf) || !PINS.with_borrow(|p| p.may_load(&self.window_id, &server, &leaf.id)) || !views.take(self.may_make_view(&leaf.id)) {
+                    continue;
+                }
+                self.open_native_view(leaf);
+                if self.opened.contains_key(&leaf.id) {
+                    self.native.place(&leaf.id, at(area), true, &[], 1.);
+                    self.placed.insert(leaf.id.clone(), (at(area), true, vec![], 1.));
+                    self.log(format!("pane {}: pinned, loaded unseen", leaf.id));
+                }
+            }
+        }
+        PINS.with_borrow_mut(|p| p.hold(&self.window_id, &server, pinned.iter().map(|l| l.id.as_str()).filter(|id| self.opened.contains_key(*id))));
         if views.waiting {
             self.redraw_in(0, cx);
         }
@@ -2981,7 +3004,7 @@ impl Client {
         }
         let alive: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).map(|l| l.id.as_str()).collect();
         // A pane that left, or that switched to a kind with no page view, closes its view.
-        let pages: HashSet<String> = self.spaces.iter().flat_map(|s| s.shown()).chain(self.solo_leaf()).filter(|l| self.native_view_kind(l).is_some()).map(|l| l.id.clone()).collect();
+        let pages: HashSet<String> = self.spaces.iter().flat_map(|s| s.shown()).chain(self.solo_leaf()).filter(|l| self.native_view_kind(l).is_some()).chain(&pinned).map(|l| l.id.clone()).collect();
         for id in self.opened.keys().cloned().collect::<Vec<_>>() {
             if !self.awaiting_layout && !pages.contains(&id) {
                 self.native.close(&id);

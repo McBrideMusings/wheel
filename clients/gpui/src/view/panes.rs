@@ -68,6 +68,11 @@ pub enum Duplicate {
     Empty,
 }
 
+/// What the pin's button and menu row read.
+fn pin_title(pinned: bool) -> &'static str {
+    if pinned { "Unpin Pane" } else { "Pin Pane" }
+}
+
 /// One button the header draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeaderButton {
@@ -219,7 +224,7 @@ impl Client {
     pub fn header_menu(&self, pane: &str, level: u8) -> Vec<MenuItem> {
         let Some(space) = self.space_holding(pane) else { return vec![] };
         let Some(leaf) = std::iter::once(&space.root).chain(&space.popped).chain(&space.backgrounded).flat_map(leaves_of).find(|l| l.id == pane).cloned() else { return vec![] };
-        let kind = pane_header::kind_name(&leaf.kind);
+        let kind = pane_header::leaf_kind(&leaf);
         let store = self.header_layout.borrow();
         let layout: &pane_header::Layout = &store;
         let item = |id: &str, title: &str, enabled: bool| MenuItem::new(id, title, 0).enabled(enabled);
@@ -240,6 +245,9 @@ impl Client {
         }
         let offered = |control: Control| layout.in_menu(control, kind, level) && self.pinned_control(pane) != Some(control);
         let mut controls = vec![];
+        if offered(Control::Pin) {
+            controls.push(item("pin", pin_title(leaf.pinned), self.server_has("pane_pin")));
+        }
         for control in [Control::Pop, Control::Background] {
             if offered(control) {
                 controls.push(if control == Control::Pop { item("pop", "Pop Out", true) } else { item("background", "Background", true) });
@@ -296,6 +304,11 @@ impl Client {
                 self.split_focusing(pane, dir);
             }
             "duplicate" => self.duplicate_pane(&pane),
+            "pin" => {
+                let on = !self.leaf(&pane).is_some_and(|l| l.pinned);
+                self.log(format!("pane {pane}: pin {}", if on { "on" } else { "off" }));
+                self.send_layout(|req| ClientMsg::PanePin { req: Some(req), pane, on });
+            }
             "pop" => self.toggle_site(&pane, PaneSite::Popped),
             "background" => self.toggle_site(&pane, PaneSite::Backgrounded),
             "zoom" => self.toggle_zoom(&pane),
@@ -532,13 +545,13 @@ impl Client {
     }
     /// The level of a header `width` points wide over `leaf`.
     pub(super) fn header_level_for(&self, leaf: &Leaf, width: f32) -> u8 {
-        self.header_layout.borrow().level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, self.pinned_control(&leaf.id), buttons_width)
+        self.header_layout.borrow().level(pane_header::leaf_kind(leaf), width - 2. * HEADER_PAD - DOT, TITLE_MIN, self.pinned_control(&leaf.id), buttons_width)
     }
     /// The buttons `pane`'s header draws at `level`, left to right: the controls its kind's layout
     /// puts in the bar, the pane menu, then Close.
     pub fn header_buttons_at(&self, pane: &str, level: u8) -> Vec<HeaderButton> {
         let Some(leaf) = self.space_holding(pane).and_then(|s| s.shown().find(|l| l.id == pane)) else { return vec![] };
-        let kind = pane_header::kind_name(&leaf.kind);
+        let kind = pane_header::leaf_kind(leaf);
         let (zoom_enabled, zoomed) = self.zoom_button(pane);
         let popped = self.site_of(pane) == Some(PaneSite::Popped);
         let mut out = vec![];
@@ -548,6 +561,7 @@ impl Client {
                 Control::Record if self.fed(pane) => HeaderButton { id: control.id(), symbol: "stop.circle.fill", label: "Stop the agent watching this pane", enabled: true, on: true },
                 Control::Record if self.recording(pane) => HeaderButton { id: control.id(), symbol: "stop.circle.fill", label: "Stop recording and copy the movie", enabled: true, on: true },
                 Control::Record => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Record pane", enabled: true, on: false },
+                Control::Pin => HeaderButton { id: control.id(), symbol: if leaf.pinned { "pin.fill" } else { control.symbol() }, label: if self.server_has("pane_pin") { pin_title(leaf.pinned) } else { "Pin Pane: restart Wheel Server first" }, enabled: self.server_has("pane_pin"), on: leaf.pinned },
                 Control::Info => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Pane info", enabled: true, on: false },
                 Control::SplitRight => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Right", enabled: true, on: false },
                 Control::SplitDown => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Down", enabled: true, on: false },

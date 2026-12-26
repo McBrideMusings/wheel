@@ -1701,6 +1701,13 @@ enum PaneCommand {
         /// The name; omit it to clear the pane's name.
         name: Option<String>,
     },
+    /// Pin a pane, or unpin it. A pinned web, browser or plugin pane keeps its page loaded in
+    /// the Mac app while no window shows it, backgrounded included, so its audio plays on.
+    Pin {
+        pane: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
     /// Turn a pane's own pushes (needs you, stopped, a long turn done) on or off. A quiet pane
     /// stays quiet through moves and kind changes; `wheel push send --pane` still sends.
     Push {
@@ -8118,6 +8125,14 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                 req: Some(req),
                 pane,
                 name: name.unwrap_or_default(),
+            })
+            .await
+        }
+        PaneCommand::Pin { pane, state } => {
+            simple(conn, |req| ClientMsg::PanePin {
+                req: Some(req),
+                pane,
+                on: state == "on",
             })
             .await
         }

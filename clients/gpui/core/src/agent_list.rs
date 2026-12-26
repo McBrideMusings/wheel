@@ -131,7 +131,7 @@ mod tests {
     use crate::layout::{Leaf, Tree};
 
     fn leaf(id: &str, kind: &str, agent: Option<&str>, harness: Option<&str>, status: Option<PaneStatus>) -> Leaf {
-        Leaf { id: id.into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: agent.map(Into::into), harness: harness.map(Into::into), status, name: None, title: None, visited: vec![], mirror: None, quiet: false, program: None, files: None, page: None }
+        Leaf { id: id.into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: agent.map(Into::into), harness: harness.map(Into::into), status, name: None, title: None, visited: vec![], mirror: None, quiet: false, pinned: false, program: None, files: None, page: None }
     }
 
     #[test]

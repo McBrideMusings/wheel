@@ -11,6 +11,8 @@ pub enum Control {
     Info,
     SplitRight,
     SplitDown,
+    /// Keep the pane's page loaded while no window shows it (`pane_pin`).
+    Pin,
     /// Split right and show the same thing in the new pane: the same agent, a shell, the same page.
     Duplicate,
     Pop,
@@ -23,16 +25,16 @@ pub enum Control {
 }
 
 impl Control {
-    /// The order the header draws the bar in. By default it holds copy pane image, record pane, split right,
+    /// The order the header draws the bar in. By default it holds copy pane image, record pane, pin, split right,
     /// split down, duplicate, maximize and close.
-    pub const BAR: [Control; 10] = [Control::Info, Control::Screenshot, Control::Record, Control::Pop, Control::Background, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Zoom, Control::Close];
+    pub const BAR: [Control; 11] = [Control::Info, Control::Screenshot, Control::Record, Control::Pin, Control::Pop, Control::Background, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Zoom, Control::Close];
 
-    pub const ALL: [Control; 10] = [Control::Info, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Pop, Control::Background, Control::Zoom, Control::Screenshot, Control::Record, Control::Close];
+    pub const ALL: [Control; 11] = [Control::Info, Control::SplitRight, Control::SplitDown, Control::Pin, Control::Duplicate, Control::Pop, Control::Background, Control::Zoom, Control::Screenshot, Control::Record, Control::Close];
 
     /// Where the control is offered while the person has chosen nothing for it (ADR-0060).
     pub fn default_placement(self) -> Placement {
         match self {
-            Control::Screenshot | Control::Record | Control::SplitRight | Control::SplitDown | Control::Duplicate | Control::Zoom | Control::Close => Placement::Bar,
+            Control::Screenshot | Control::Record | Control::SplitRight | Control::SplitDown | Control::Duplicate | Control::Zoom | Control::Close | Control::Pin => Placement::Bar,
             _ => Placement::Menu,
         }
     }
@@ -44,6 +46,7 @@ impl Control {
             Control::SplitRight => "splitRight",
             Control::SplitDown => "splitDown",
             Control::Duplicate => "duplicate",
+            Control::Pin => "pin",
             Control::Pop => "pop",
             Control::Background => "background",
             Control::Zoom => "zoom",
@@ -61,6 +64,7 @@ impl Control {
             Control::SplitRight => "Split right",
             Control::SplitDown => "Split down",
             Control::Duplicate => "Duplicate",
+            Control::Pin => "Pin",
             Control::Pop => "Pop out",
             Control::Background => "Background",
             Control::Zoom => "Zoom",
@@ -75,6 +79,7 @@ impl Control {
             Control::SplitRight => "square.split.2x1",
             Control::SplitDown => "square.split.1x2",
             Control::Duplicate => "plus.square.on.square",
+            Control::Pin => "pin",
             Control::Pop => "rectangle.on.rectangle",
             Control::Background => "tray.and.arrow.down",
             Control::Zoom => "arrow.up.left.and.arrow.down.right",
@@ -95,7 +100,7 @@ impl Control {
     pub fn drop_level(self) -> u8 {
         match self {
             Control::Info | Control::Pop | Control::Background | Control::Screenshot | Control::Record => 1,
-            Control::SplitRight | Control::SplitDown | Control::Duplicate => 3,
+            Control::SplitRight | Control::SplitDown | Control::Duplicate | Control::Pin => 3,
             Control::Zoom => 4,
             Control::Close => u8::MAX,
         }
@@ -103,7 +108,9 @@ impl Control {
     /// Whether panes of `kind` (a kind name, `unknown` for one this client does not know) have it.
     pub fn applies(self, kind: &str) -> bool {
         match self {
-            Control::Info | Control::SplitRight | Control::SplitDown | Control::Duplicate => kind != "unknown",
+            Control::Info | Control::SplitRight | Control::SplitDown | Control::Duplicate => !opaque(kind),
+            // Only a pane that shows a web page has one to keep.
+            Control::Pin => matches!(kind, "web" | "browser" | "plugin"),
             Control::Pop | Control::Background | Control::Zoom | Control::Screenshot | Control::Record | Control::Close => true,
         }
     }
@@ -113,11 +120,22 @@ impl Control {
 pub const LEVELS: std::ops::RangeInclusive<u8> = 0..=4;
 
 /// The pane kinds this client knows.
-const KINDS: [&str; 7] = ["terminal", "agent", "web", "browser", "files", "empty", "settings"];
+const KINDS: [&str; 8] = ["plugin", "terminal", "agent", "web", "browser", "files", "empty", "settings"];
 
 /// The name a pane kind goes by: one of the known kinds, else `unknown`.
 pub fn kind_name(kind: &str) -> &str {
     KINDS.into_iter().find(|k| *k == kind).unwrap_or("unknown")
+}
+
+/// A kind whose panes offer no split, duplicate, info or kind change: one this client does not
+/// know, and a plugin's.
+pub fn opaque(kind: &str) -> bool {
+    matches!(kind, "unknown" | "plugin")
+}
+
+/// `kind_name` of `leaf`, a plugin pane that runs a script and shows no page reading `unknown`.
+pub fn leaf_kind(leaf: &crate::layout::Leaf) -> &str {
+    if leaf.kind == "plugin" && leaf.page.is_none() { "unknown" } else { kind_name(&leaf.kind) }
 }
 
 /// Where a control is offered.
@@ -260,6 +278,18 @@ mod tests {
             assert_eq!(layout.placement(control), Placement::Menu, "{control:?}");
         }
         assert!(layout.in_menu(Control::Duplicate, "agent", 3), "a narrow header offers duplicate in the menu");
+    }
+
+    #[test]
+    fn only_a_pane_that_shows_a_web_page_offers_the_pin() {
+        let layout = Layout::default();
+        for kind in ["web", "browser", "plugin"] {
+            assert!(layout.in_bar(Control::Pin, kind, 0) && layout.in_menu(Control::Pin, kind, 3), "{kind}");
+        }
+        for kind in ["terminal", "agent", "files", "empty", "unknown"] {
+            assert!(!layout.in_bar(Control::Pin, kind, 0) && !layout.in_menu(Control::Pin, kind, 3), "{kind}");
+        }
+        assert!(!Control::SplitRight.applies("plugin") && !Control::Info.applies("plugin"));
     }
 
     #[test]

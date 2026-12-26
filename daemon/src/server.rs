@@ -2835,6 +2835,7 @@ async fn handle(
             roots: state.dir_roots(),
         }),
         ClientMsg::SpaceRename { req, space, name } => done(req, state.space_rename(&space, &name)),
+        ClientMsg::PanePin { req, pane, on } => done(req, state.pane_pin(&pane, on)),
         ClientMsg::PaneRename { req, pane, name } => done(req, state.pane_rename(&pane, &name)),
         ClientMsg::PanePush { req, pane, on } => done(req, state.pane_push(&pane, on)),
         ClientMsg::SpaceClose { req, id, if_empty } => done(req, state.space_close(&id, if_empty)),

@@ -320,6 +320,7 @@ fn rebuild(node: &mut Node, strategy: Placement, split_id: &str, new_id: &str) -
         name: None,
         title: None,
         quiet: false,
+        pinned: false,
         cwd: None,
         kind: PaneKind::empty(),
     });
@@ -409,6 +410,7 @@ pub fn split(node: &mut Node, pane: &str, dir: Dir, split_id: &str, new_id: &str
         name: None,
         title: None,
         quiet: false,
+        pinned: false,
         cwd: None,
         kind: PaneKind::empty(),
     };
@@ -602,6 +604,7 @@ fn leaf_placeholder() -> Node {
         name: None,
         title: None,
         quiet: false,
+        pinned: false,
         cwd: None,
         kind: PaneKind::empty(),
     }
@@ -650,6 +653,7 @@ pub(crate) fn take_leaf(
                     name: None,
                     title: None,
                     quiet: false,
+                    pinned: false,
                     cwd: None,
                     kind: PaneKind::empty(),
                 },
@@ -1366,6 +1370,7 @@ impl AppState {
                 name: None,
                 title: None,
                 quiet: false,
+                pinned: false,
                 cwd: Some(cwd.clone()),
                 kind: PaneKind::empty(),
             },
@@ -1608,6 +1613,21 @@ impl AppState {
         Ok(())
     }
 
+    /// Pin `pane`, so a client keeps its page loaded while no window shows it (`pane_pin`).
+    pub fn pane_pin(&self, pane: &str, on: bool) -> Result<(), String> {
+        let mut spaces = self.spaces.lock().unwrap();
+        let Some(Node::Pane { pinned, .. }) = spaces.spaces.iter_mut().find_map(|s| space_leaf_mut(s, pane)) else {
+            return Err(format!("no pane {pane}"));
+        };
+        if *pinned == on {
+            return Ok(());
+        }
+        *pinned = on;
+        tracing::info!(%pane, pinned = on, "pane pin");
+        self.changed(&mut spaces);
+        Ok(())
+    }
+
     /// Whether `pane` sends no push of its own (`pane_push`).
     pub(crate) fn pane_quiet(&self, pane: &str) -> bool {
         let spaces = self.spaces.lock().unwrap();
@@ -1834,6 +1854,7 @@ impl AppState {
                 name: None,
                 title: None,
                 quiet: false,
+                pinned: false,
                 cwd: inherited,
                 kind: PaneKind::empty(),
             };
@@ -4219,6 +4240,7 @@ mod tests {
             name: None,
             title: None,
             quiet: false,
+            pinned: false,
             cwd: None,
             kind: PaneKind::empty(),
         }
