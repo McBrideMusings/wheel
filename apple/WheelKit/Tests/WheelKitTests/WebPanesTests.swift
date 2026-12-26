@@ -164,4 +164,18 @@ struct WebPanesTests {
         let kept = [saved].keeping(pairing("https://a.example:1", server: nil))
         #expect(kept.map(\.key) == ["aaaa"], "a code without an id, tried at a kept address, is that host once kept")
     }
+
+    @Test func aCodePastedAgainIsTheSameServerAndAnotherServersCodeIsNot() throws {
+        // What a wheeld prints: no server id. Its `paired` reply names it, and the host is kept then.
+        let pin = String(repeating: "a", count: 64)
+        let code = try Pairing.parse(#"{"url":"wss://127.0.0.1:7430/ws","token":"once","cert_sha256":"\#(pin)"}"#)
+        #expect(code.server == nil)
+        let held = SavedHost(Pairing(url: code.url, token: "old", certSha256: pin, server: "aaaa"))
+        func kept(answeredBy server: String) throws -> SavedHost {
+            let credentialed = Pairing(url: code.url, token: "new", certSha256: code.certSha256, server: server)
+            return try #require([held].keeping(credentialed).first { $0.isSame(as: SavedHost(credentialed)) })
+        }
+        #expect(held.isSame(as: try kept(answeredBy: "aaaa")), "its edits and drafts stay")
+        #expect(!held.isSame(as: try kept(answeredBy: "bbbb")), "what was read from the first goes")
+    }
 }

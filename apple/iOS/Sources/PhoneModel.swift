@@ -518,9 +518,9 @@ final class PhoneModel {
 
     private func attempt(_ pairing: Pairing) {
         close()
-        // A code for another server, tried on a refused server's screen: nothing of that server's
-        // layout or pages may be left for the new one to read or drive.
-        if let saved, WebPanes.server(trying: pairing, saved: saved, dialing: pairing) != saved.key { forget() }
+        // On a refused server's screen the code may name another server, whose pages must not reach
+        // it. What was typed stays until the new pairing says which server it is.
+        closePages()
         certificateMismatch = false
         credentialRefused = false
         pairProblem = nil
@@ -568,16 +568,13 @@ final class PhoneModel {
         terminalLooks = [:]
         shownTerm = nil
         shownPane = nil
-        for web in cardPages.values { web.close() }
-        cardPages = [:]
-        artifactEmbeds = nil
+        closePages()
         views = [:]
-        syncViewLinks()
-        syncWebPanes()
         syncBrowsers()
-        syncPluginPanes()
         syncFilesPanes()
         chats = [:]
+        trays = [:]
+        islandAnswers = [:]
         perms = []
         agents = []
         pickers = [:]
@@ -594,6 +591,21 @@ final class PhoneModel {
         settings = []
         settingsLoaded = false
         settingRefusals = [:]
+    }
+
+    /// Close every page this model drew. Each fetches from whatever `pageDaemon` names at the time of
+    /// a request, so none may outlive its server's connection; the next layout makes them again.
+    private func closePages() {
+        for web in Array(webPanes.values) + Array(cardPages.values) { web.close() }
+        webPanes = [:]
+        cardPages = [:]
+        for browser in browsers.values { browser.close() }
+        browsers = [:]
+        for link in Array(pluginPanes.values) + Array(viewLinks.values) { link.close() }
+        pluginPanes = [:]
+        viewLinks = [:]
+        pluginLogged = [:]
+        artifactEmbeds = nil
     }
 
     /// Drop the connection and keep the pairing: another model holds this server now.
@@ -662,7 +674,8 @@ final class PhoneModel {
                 restarting = false
                 settingListReq = nil
                 settingChangeReqs = [:]
-                for tray in trays.values { tray.connected() }
+                // A code being tried may name another server: its trays wait until that is known.
+                if trying == nil { for tray in trays.values { tray.connected() } }
             }
             // A refused credential is the host's answer at every address it shares, so it never moves on.
             if case .unreachable = state, trying == nil, !addressAnswered, self.client?.refusals == 0 { nextAddress() }
@@ -674,6 +687,13 @@ final class PhoneModel {
                 addressAnswered = true
                 let (status, kept) = PairingStore.keep(trying)
                 if status == errSecSuccess, let kept {
+                    // Another server than the one this model held: all it read goes, before the
+                    // new one's first status is drawn.
+                    if let saved, !saved.isSame(as: kept) {
+                        Log.info("server \(kept.key) is not \(saved.key): dropping what was read from \(saved.key)")
+                        forget()
+                    }
+                    for tray in trays.values { tray.connected() }
                     saved = kept
                     pairing = trying
                     keyStores(trying)
@@ -689,7 +709,8 @@ final class PhoneModel {
             }
         }
         client.onConnect = { [weak self] status in
-            guard let self else { return }
+            // A pairing the Keychain refused is closed by now: nothing of its server is drawn.
+            guard let self, generation == mine else { return }
             handle(status)
             registerPush()
             registerActivities()
@@ -724,7 +745,9 @@ final class PhoneModel {
     /// Key the web storage by the wheeld being dialled (`WebPanes.server`). Called again whenever
     /// `trying` or `saved` changes what that is.
     private func keyStores(_ dialing: Pairing) {
-        pageDaemon.server = WebPanes.server(trying: trying, saved: saved, dialing: dialing)
+        let key = WebPanes.server(trying: trying, saved: saved, dialing: dialing)
+        if pageDaemon.server != key { Log.info("web storage keyed by server \(key)") }
+        pageDaemon.server = key
     }
 
     /// Where this wheeld's embedded web pages keep cookies and site data.
@@ -788,6 +811,9 @@ final class PhoneModel {
     }
 
     private func handle(_ msg: ServerMsg) {
+        // Until a code's pairing is kept, its server's broadcasts are not drawn over what this model
+        // holds, which may be another server's; the first status carries the layout.
+        if trying != nil { if case .paired = msg {} else { return } }
         if links.received(msg) { return }
         if remoteRelay.handle(msg) { return }
         if pluginPanes.values.contains(where: { $0.handle(msg) }) { return }
