@@ -477,7 +477,7 @@ pub struct Client {
     pub composer_looks: HashMap<Option<String>, crate::composer::Look>,
     /// The placeholder each agent's composer input was last given.
     composer_placeholders: HashMap<String, String>,
-    /// Holding ⌥ alone in a composer to talk (`composer::TalkHold`).
+    /// The dictate chord while it is held (`composer::TalkHold`).
     talk_hold: crate::composer::TalkHold,
     /// The agents wheeld lists, for the home each harness keeps its login in.
     pub agents: Vec<AgentInfo>,
@@ -2396,7 +2396,6 @@ impl Client {
 
     pub fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let k = &e.keystroke;
-        self.talk_hold.key();
         // An open field's input takes the keys that edit its text; Backspace in the command
         // palette's empty search leaves its stage instead.
         let palette_back = k.key == "backspace" && self.command_palette.as_ref().is_some_and(|p| p.query.is_empty());
@@ -3124,7 +3123,7 @@ impl Client {
         let composer_h = fit.height;
         let look = self.composer_look_for(self.space_id.as_deref());
         let busy = agent.and_then(|a| self.transcripts.get(a)).is_some_and(Transcript::busy);
-        let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy, Some("⌥"));
+        let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy, Some(self.keymap.symbol("dictate").as_str()).filter(|k| !k.is_empty()));
         let input = agent.map(|a| self.composer_input(a, &placeholder, window, cx));
         // The footer: a command's lines when `[chat.footer] command` is set, else items, a plugin's
         // or Wheel's own.
@@ -3668,7 +3667,7 @@ impl Render for Client {
         self.sync_files_native();
         stages.mark("files");
         let mut root = div().relative().track_focus(&self.handle).when(self.links.hover.is_some(), |d| d.cursor_pointer())
-            .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, cx| this.talk_modifiers(&e.modifiers, cx)))
+            .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, _| this.talk_modifiers(&e.modifiers)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 // A key with the composer's or a field's input focused went through `composer_key`
                 // before the input's own bindings.
@@ -3692,6 +3691,7 @@ impl Render for Client {
             }))
             .on_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, window, cx| {
                 this.key_down = None;
+                this.talk_key_up(&e.keystroke);
                 if this.focused_input(window, cx).is_none() && !this.typing_in_field() && this.plugin_key_up(&e.keystroke, cx) {
                     cx.stop_propagation();
                     cx.notify();

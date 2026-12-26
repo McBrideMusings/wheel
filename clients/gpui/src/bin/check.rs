@@ -3313,6 +3313,21 @@ async fn speech_settings(run: Run, cx: &mut AsyncApp) -> Result<(Run, Value)> {
 /// fetches, with Download and Cancel, and Cancel closes it. With the model, a press records, a
 /// second press transcribes with Parakeet, and the text goes into the draft. A spoken clip (`say`)
 /// stands in for the microphone through `WHEEL_DICTATION_FILE`; the presses are real mouse events.
+/// The dictate chord going down, or coming up, as the window hears a hardware key.
+fn talk_chord(window: ClientWindow, down: bool, cx: &mut AsyncApp) -> Result<()> {
+    let keystroke = wheel_gpui::keymap::KeyChord::parse("cmd+e").unwrap().keystroke();
+    let any: gpui::AnyWindowHandle = window.into();
+    any.update(cx, |_, w, cx| {
+        let event = if down {
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent { keystroke, is_held: false, prefer_character_input: false })
+        } else {
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })
+        };
+        w.dispatch_event(event, cx);
+    })?;
+    Ok(())
+}
+
 async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
@@ -3357,28 +3372,11 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     draw(window, None, cx)?;
     ensure!(state(cx)?["phase"] == "idle" && !drawn("dictation download", cx)?, "Cancel left the prompt: {}", state(cx)?);
 
-    // Hold ⌥ to talk (HANDOFF.md §7.3): ⌥ held alone past `TALK_HOLD_MS` starts dictation as the
-    // microphone does (with no model, the prompt asks); ⌥ with a key typed under it starts none.
-    // Through the window, not the Client entity: the composer's listener updates Client itself.
-    let any: gpui::AnyWindowHandle = window.into();
-    let modifiers = |alt: bool, cx: &mut AsyncApp| any.update(cx, |_, w, cx| {
-        w.dispatch_event(gpui::PlatformInput::ModifiersChanged(gpui::ModifiersChangedEvent { modifiers: gpui::Modifiers { alt, ..Default::default() }, capslock: Default::default() }), cx);
-    });
-    let dictates = |cx: &mut AsyncApp| -> Result<usize> { Ok(window.update(cx, |c, _, _| c.presses.iter().filter(|p| p.starts_with("dictate ")).count())?) };
-    let before_typed = dictates(cx)?;
-    modifiers(true, cx)?;
-    native.call(json!({"op":"post_key","text":"å","code":0,"option":true}));
-    tick(cx, wheel_gpui::composer::TALK_HOLD_MS + 300).await;
-    modifiers(false, cx)?;
-    tick(cx, 100).await;
-    let typed_under_option = dictates(cx)? - before_typed;
-    ensure!(typed_under_option == 0 && state(cx)?["phase"] == "idle", "⌥ with a key typed under it started dictation: {} presses, {}", typed_under_option, state(cx)?);
-    window.update(cx, |c, _, cx| {
-        c.set_draft(&agent_name, String::new());
-        cx.notify();
-    })?;
-    let before_hold = dictates(cx)?;
-    modifiers(true, cx)?;
+    // Hold ⌘E to talk: the chord going down starts dictation as the microphone does (with no
+    // model, the prompt asks), and letting it go stops it, in a composer and in a terminal.
+    let dictated = |prefix: &str, cx: &mut AsyncApp| -> Result<usize> { Ok(window.update(cx, |c, _, _| c.presses.iter().filter(|p| p.starts_with(prefix)).count())?) };
+    let before = (dictated("dictate hold ", cx)?, dictated("dictate release ", cx)?);
+    talk_chord(window, true, cx)?;
     let mut held = Value::Null;
     for _ in 0..50 {
         draw(window, None, cx)?;
@@ -3388,25 +3386,69 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
         }
         tick(cx, 50).await;
     }
-    ensure!(held["phase"] == "asking" && held["owner"] == agent_name.as_str(), "holding ⌥ started no dictation: {held}");
-    modifiers(false, cx)?;
+    ensure!(held["phase"] == "asking" && held["owner"] == agent_name.as_str(), "holding ⌘E started no dictation: {held}");
+    // ⌘ let go first: macOS sends no key up for E then, so the modifier change alone ends it.
+    let any: gpui::AnyWindowHandle = window.into();
+    any.update(cx, |_, w, cx| {
+        w.dispatch_event(gpui::PlatformInput::ModifiersChanged(gpui::ModifiersChangedEvent { modifiers: gpui::Modifiers::default(), capslock: Default::default() }), cx);
+    })?;
     tick(cx, 100).await;
-    let hold_presses = dictates(cx)? - before_hold;
-    ensure!(hold_presses == 2, "holding ⌥ and letting go should toggle dictation twice (start, stop), toggled {hold_presses}");
+    let holds = (dictated("dictate hold ", cx)? - before.0, dictated("dictate release ", cx)? - before.1);
+    ensure!(holds == (1, 1), "one hold of ⌘E should start once and stop once, got {holds:?}");
     draw(window, None, cx)?;
-    if drawn("dictation cancel", cx)? {
-        press_named(&native, window, &agent_name, "dictation cancel", cx).await?;
-    }
+    press_named(&native, window, &agent_name, "dictation cancel", cx).await?;
     for _ in 0..50 {
         if state(cx)?["phase"] == "idle" {
             break;
         }
         tick(cx, 50).await;
     }
-    ensure!(state(cx)?["phase"] == "idle", "the ⌥ hold left dictation in {}", state(cx)?);
-    let option_hold = json!({"typed_under_option_toggles": typed_under_option, "held_phase": held["phase"], "hold_toggles": hold_presses});
+    ensure!(state(cx)?["phase"] == "idle", "the ⌘E hold left dictation in {}", state(cx)?);
+
+    // The same over a terminal pane, whose prompt is drawn over its last lines.
+    let (agent_pane, terminal) = window.update(cx, |c, _, _| {
+        let shown = c.scene().0;
+        let pane = |kind: &str| shown.iter().find(|p| p.leaf.kind == kind).map(|p| p.leaf.id.clone());
+        (pane("agent"), pane("terminal"))
+    })?;
+    let (agent_pane, terminal) = (agent_pane.context("no agent pane shown")?, terminal.context("no terminal pane shown")?);
+    let owner = format!("term:{terminal}");
+    let focus = |pane: &str, cx: &mut AsyncApp| -> Result<()> {
+        window.update(cx, |c, _, cx| {
+            c.focus_pane(pane);
+            cx.notify();
+        })?;
+        draw(window, None, cx)
+    };
+    focus(&terminal, cx)?;
+    talk_chord(window, true, cx)?;
+    let mut over_terminal = Value::Null;
+    for _ in 0..50 {
+        draw(window, None, cx)?;
+        over_terminal = state(cx)?;
+        if over_terminal["phase"] == "asking" {
+            break;
+        }
+        tick(cx, 50).await;
+    }
+    ensure!(over_terminal["owner"] == owner.as_str(), "holding ⌘E on a terminal started {over_terminal}");
+    talk_chord(window, false, cx)?;
+    tick(cx, 100).await;
+    draw(window, None, cx)?;
+    ensure!(window.update(cx, |c, _, _| c.control_bounds(&owner, "dictation cancel"))?.is_some(), "the terminal drew no model prompt");
+    draw(window, Some(output.join("terminal-dictation-prompt.png")), cx)?;
+    press_named(&native, window, &owner, "dictation cancel", cx).await?;
+    for _ in 0..50 {
+        if state(cx)?["phase"] == "idle" {
+            break;
+        }
+        tick(cx, 50).await;
+    }
+    ensure!(state(cx)?["phase"] == "idle", "Cancel over the terminal left {}", state(cx)?);
+    focus(&agent_pane, cx)?;
+    let hold = json!({"composer": held["phase"], "terminal": over_terminal["phase"]});
     let Some(models) = check_models() else {
-        let report = json!({"asked": asked["phase"], "prompt": prompt, "option_hold": option_hold, "transcribed": "not run: WHEEL_CHECK_SPEECH_MODELS names no folder holding the models"});
+        let report = json!({"asked": asked["phase"], "prompt": prompt, "hold": hold, "transcribed": "not run: WHEEL_CHECK_SPEECH_MODELS names no folder holding the models"});
         return Ok((Run { connection, layouts, window, native, markers, output }, report));
     };
 
@@ -3457,7 +3499,42 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
         c.set_draft(&agent_name, String::new());
         cx.notify();
     })?;
-    let report = json!({"asked": asked["phase"], "prompt": prompt, "option_hold": option_hold, "listening_note": listening, "draft": draft, "transcribed_ms": started.elapsed().as_millis() as u64});
+    // Held over a terminal, the words are typed at its cursor and nothing presses Return.
+    focus(&terminal, cx)?;
+    talk_chord(window, true, cx)?;
+    for _ in 0..50 {
+        if state(cx)?["phase"] == "recording" {
+            break;
+        }
+        tick(cx, 50).await;
+    }
+    draw(window, Some(output.join("terminal-dictating.png")), cx)?;
+    tick(cx, 400).await;
+    talk_chord(window, false, cx)?;
+    // The fixture's shell echoes nothing and prints `PTY:<line>` for each line it is given, so the
+    // words show only once Return is pressed here.
+    let started_terminal = std::time::Instant::now();
+    while started_terminal.elapsed() < Duration::from_secs(60) && !(state(cx)?["phase"] == "idle" && state(cx)?["heard"]["owner"] == owner.as_str()) {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+    }
+    let screen = |cx: &mut AsyncApp| -> Result<String> {
+        draw(window, None, cx)?;
+        Ok(window.update(cx, |c, _, _| c.terminal_text(&terminal))?.unwrap_or_default())
+    };
+    pump(&mut connection, 1000, &mut layouts, window, cx).await?;
+    let unsent = screen(cx)?;
+    ensure!(!unsent.to_lowercase().contains("cargo test"), "dictation pressed Return in the terminal: {unsent:?}");
+    window.update(cx, |c, _, cx| c.key(&gpui::KeyDownEvent { keystroke: wheel_gpui::keymap::KeyChord::parse("enter").unwrap().keystroke(), is_held: false, prefer_character_input: false }, cx))?;
+    let entered = std::time::Instant::now();
+    let mut sent = String::new();
+    while entered.elapsed() < Duration::from_secs(10) && !sent.to_lowercase().contains("cargo test") {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        sent = screen(cx)?;
+    }
+    ensure!(sent.to_lowercase().contains("cargo test"), "the dictated words never reached the terminal: {sent:?}; state {}", state(cx)?);
+    draw(window, Some(output.join("terminal-dictated.png")), cx)?;
+    focus(&agent_pane, cx)?;
+    let report = json!({"asked": asked["phase"], "prompt": prompt, "hold": hold, "listening_note": listening, "draft": draft, "transcribed_ms": started.elapsed().as_millis() as u64});
     Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 

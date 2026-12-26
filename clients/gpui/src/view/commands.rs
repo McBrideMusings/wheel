@@ -115,7 +115,7 @@ impl Client {
             self.rebuild_keymap();
         }
     }
-    fn focused_leaf(&self) -> Option<Leaf> {
+    pub(super) fn focused_leaf(&self) -> Option<Leaf> {
         self.scene().0.into_iter().find(|p| Some(&p.leaf.id) == self.focus.current.as_ref()).map(|p| p.leaf)
     }
     fn many_panes(&self) -> bool {
@@ -140,6 +140,7 @@ impl Client {
             "new-space" | "new-session" => up,
             "close-pane" => if routing { self.space().is_some() } else { self.focused_leaf().is_some() },
             "close-space" => self.space().is_some(),
+            "dictate" => self.dictation_target().is_some(),
             "split-right" | "split-down" | "pane-terminal" | "pane-browser" | "pane-artifact" => has_pane(),
             "focus-previous" | "focus-next" | "focus-left" | "focus-right" | "focus-up" | "focus-down"
             | "resize-left" | "resize-right" | "resize-up" | "resize-down" => self.many_panes(),
@@ -205,7 +206,11 @@ impl Client {
         // action and, unless the action moved the keyboard, gives the pane its keyboard back.
         let held = self.native.status()["held_before_key"].as_str().filter(|h| !h.is_empty()).map(str::to_owned);
         let before = (self.focus.current.clone(), self.space_id.clone());
-        self.run_action(&id, cx);
+        if id == "dictate" {
+            self.talk_press(k);
+        } else {
+            self.run_action(&id, cx);
+        }
         if let Some(held) = held
             && (self.focus.current.clone(), self.space_id.clone()) == before
             && !matches!(id.as_str(), "close-pane" | "close-space")
@@ -229,6 +234,7 @@ impl Client {
         }
         let focused = self.focus.current.clone();
         match id {
+            "dictate" => self.toggle_dictation_here(),
             "open-folder" => {
                 self.open_new_space_palette();
                 self.command_palette_typed("~/");

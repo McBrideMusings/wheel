@@ -29,6 +29,7 @@ pub fn fixed() -> Vec<Action> {
         action("close-window", "Close Window", Some("shift+cmd+w")),
         action("settings", "Settings", Some("cmd+comma")),
         action("usage", "Usage", None),
+        action("dictate", "Dictate (Hold)", Some("cmd+e")),
         action("command-palette", "Command Palette…", Some("cmd+k")),
         action("shortcuts", "Keyboard Shortcuts", Some("cmd+slash")),
         action("toggle-sidebar", "Toggle Sidebar", Some("ctrl+cmd+s")),
@@ -109,7 +110,7 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
     vec![
         ("Panes", ["split-right", "split-down", "change-pane-folder", "close-pane", "focus-previous", "focus-next", "focus-left", "focus-right", "focus-up", "focus-down",
             "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane", "duplicate-pane", "pop-out-pane", "background-pane",
-            "copy-pane-image", "record-pane", "pane-info"].map(String::from).to_vec()),
+            "copy-pane-image", "record-pane", "pane-info", "dictate"].map(String::from).to_vec()),
         ("Browser", ["browser-back", "browser-forward", "browser-reload", "browser-home"].map(String::from).to_vec()),
         ("Spaces", spaces),
         ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
