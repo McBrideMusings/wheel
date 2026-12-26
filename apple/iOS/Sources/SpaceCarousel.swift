@@ -16,6 +16,8 @@ struct SpaceCarousel: View {
     /// How far right a swipe from the first page has the space; home draws it there.
     @Binding var homeDrag: CGFloat
     @State private var homeSwipe = HomeSwipeDrag()
+    /// Whether the drag on a space with no panes is sideways; nil between drags.
+    @State private var emptyDrag: Bool?
     /// The plugin view drawn over the whole window (ADR-0064), by address; none shows the space.
     @State private var viewShown: String?
     /// The session overview, over the pages.
@@ -58,8 +60,15 @@ struct SpaceCarousel: View {
                                 .contentShape(Rectangle())
                                 // No pager here to drive the swipe home.
                                 .gesture(DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                                    .onChanged { homeDrag = max(0, $0.translation.width) }
-                                    .onEnded { homeSwipe.end(translation: $0.translation.width, velocity: $0.velocity.width, width: geo.size.width) })
+                                    // Sideways from its first move, as the pager's drag is read; else it is not a swipe.
+                                    .onChanged { drag in
+                                        if emptyDrag == nil { emptyDrag = drag.translation.width > abs(drag.translation.height) }
+                                        if emptyDrag == true { homeDrag = max(0, drag.translation.width) }
+                                    }
+                                    .onEnded { drag in
+                                        if emptyDrag == true { homeSwipe.end(translation: drag.translation.width, velocity: drag.velocity.width, width: geo.size.width) }
+                                        emptyDrag = nil
+                                    })
                         } else {
                             TabView(selection: $page) {
                                 ForEach(panes, id: \.id) { pane in
