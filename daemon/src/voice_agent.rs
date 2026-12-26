@@ -28,7 +28,7 @@ pub(crate) const VOICE_BRIEF: &str = include_str!("voice-agent.md");
 /// A running voice agent, speaking for one voiced agent to one connection.
 pub(crate) struct VoiceAgent {
     pub harness: Harness,
-    pub model: &'static str,
+    pub model: String,
     pub pid: u32,
     task: JoinHandle<()>,
 }
@@ -44,9 +44,9 @@ impl VoiceAgent {
     /// Start a voice agent for `voiced`, streaming what it says to `out`, once its process is up.
     /// Refused for a harness with no voice model, and when the process ends before it is ready
     /// (a harness that does not know the model ends so).
-    pub(crate) async fn start(voiced: &Arc<Agent>, out: mpsc::Sender<ServerMsg>) -> Result<VoiceAgent, String> {
+    pub(crate) async fn start(voiced: &Arc<Agent>, model: Option<String>, out: mpsc::Sender<ServerMsg>) -> Result<VoiceAgent, String> {
         let harness = voiced.harness();
-        let model = driver::voice_model(harness).ok_or_else(|| format!("{} has no voice mode", harness.name()))?;
+        let model = model.ok_or_else(|| format!("{} has no voice mode", harness.name()))?;
         // A folder of its own, so no project's files or instructions reach it.
         let cwd = std::env::temp_dir().join("wheel-voice-agent");
         std::fs::create_dir_all(&cwd).map_err(|e| format!("could not make {}: {e}", cwd.display()))?;
@@ -61,7 +61,7 @@ impl VoiceAgent {
             // It is no pane, so it gets none of the `WHEEL_` variables that name one.
             env: voiced.env().iter().filter(|(k, _)| !k.starts_with("WHEEL_")).cloned().collect(),
             conversation: Conversation::New(crate::claude::new_conversation_id()),
-            model: Some(model.to_owned()),
+            model: Some(model.clone()),
             permissions: Default::default(),
             voice: Default::default(),
             voice_agent: true,
@@ -84,13 +84,13 @@ impl VoiceAgent {
         .await
         .map_err(|_| format!("the voice agent was not ready within {} s", READY_WITHIN.as_secs()))??;
         let offered = options.iter().find(|o| o.id == "model").and_then(|o| match &o.kind {
-            ConfigKind::Select { choices, .. } => Some(choices.iter().any(|c| c.value == model)),
+            ConfigKind::Select { choices, .. } => Some(choices.iter().any(|c| c.value == model.as_str())),
             _ => None,
         });
         if offered == Some(false) {
-            tracing::warn!(agent = %voiced.name, model, "the voice agent's harness does not list its voice model");
+            tracing::warn!(agent = %voiced.name, %model, "the voice agent's harness does not list its voice model");
         }
-        tracing::info!(agent = %voiced.name, pid, model, "voice agent started");
+        tracing::info!(agent = %voiced.name, pid, %model, "voice agent started");
         let task = tokio::spawn(run(voiced.name.clone(), heard, handle, out));
         Ok(VoiceAgent { harness, model, pid, task })
     }
@@ -98,7 +98,7 @@ impl VoiceAgent {
     /// What `status` says of it; none once its process has ended.
     pub(crate) fn info(&self) -> Option<VoiceAgentInfo> {
         (!self.task.is_finished())
-            .then(|| VoiceAgentInfo { harness: self.harness.name().to_owned(), model: self.model.to_owned(), pid: self.pid })
+            .then(|| VoiceAgentInfo { harness: self.harness.name().to_owned(), model: self.model.clone(), pid: self.pid })
     }
 }
 

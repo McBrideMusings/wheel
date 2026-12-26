@@ -58,6 +58,71 @@ public final class SpeechModels {
 
     private init() {}
 
+    /// A voice the phone can speak with.
+    public struct VoiceOption: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let language: String
+        public let quality: Int
+
+        public init(id: String, name: String, language: String, quality: Int) {
+            (self.id, self.name, self.language, self.quality) = (id, name, language, quality)
+        }
+
+        /// "Compact", "Enhanced" or "Premium", with the region when it is not `current`'s.
+        public func detail(_ current: String) -> String {
+            let word = quality == 3 ? "Premium" : quality == 2 ? "Enhanced" : "Compact"
+            let parts = language.split(separator: "-")
+            return language == current || parts.count < 2 ? word : "\(word), \(parts[1])"
+        }
+    }
+
+    /// The voices of `current`'s tongue, one per name and region at its best quality: best first,
+    /// then `current`'s own region, then by name (the Mac's `speech_settings::listed`).
+    public nonisolated static func listed(_ voices: [VoiceOption], language current: String) -> [VoiceOption] {
+        let tongue = { (l: String) in l.split(separator: "-").first.map(String.init) ?? l }
+        var seen = Set<String>()
+        return voices.filter { tongue($0.language) == tongue(current) }
+            .sorted { a, b in
+                (-a.quality, a.language == current ? 0 : 1, a.name, a.language) < (-b.quality, b.language == current ? 0 : 1, b.name, b.language)
+            }
+            .filter { seen.insert("\($0.name)|\($0.language)").inserted }
+    }
+
+    static let voiceKey = "speech.voice"
+    public private(set) var voices: [VoiceOption] = []
+    public private(set) var language = AVSpeechSynthesisVoice.currentLanguageCode()
+    private var voiceID = UserDefaults.standard.string(forKey: SpeechModels.voiceKey)
+
+    /// Read the installed voices again; novelty ones (Bells, Zarvox) are left out.
+    public func listVoices() {
+        language = AVSpeechSynthesisVoice.currentLanguageCode()
+        let installed = AVSpeechSynthesisVoice.speechVoices().filter { !$0.voiceTraits.contains(.isNoveltyVoice) }
+        voices = Self.listed(installed.map { VoiceOption(id: $0.identifier, name: $0.name, language: $0.language, quality: $0.quality.rawValue) }, language: language)
+        UILog.info("speech settings: \(voices.count) voices for \(language), picked \(pickedVoice ?? "none")")
+    }
+
+    /// The voice replies are spoken in: the picked one, else the system's default.
+    public var pickedVoice: String? {
+        let fallback = AVSpeechSynthesisVoice(language: language)?.identifier
+        return [voiceID, fallback].compactMap { $0 }.first { id in voices.contains { $0.id == id } }
+    }
+
+    public func chooseVoice(_ id: String) {
+        voiceID = id
+        UserDefaults.standard.set(id, forKey: Self.voiceKey)
+        UILog.info("speech settings: voice \(id)")
+    }
+
+    /// `text` in the picked voice; the system's default when there is none or it is gone.
+    static func utterance(_ text: String) -> AVSpeechUtterance {
+        let utterance = AVSpeechUtterance(string: text)
+        if let id = UserDefaults.standard.string(forKey: voiceKey), let voice = AVSpeechSynthesisVoice(identifier: id) {
+            utterance.voice = voice
+        }
+        return utterance
+    }
+
     public nonisolated static func folder(of model: SpeechModel) -> URL {
         model == vad ? Voice.vadFolder : Dictation.modelFolder(for: version(of: model))
     }
@@ -140,12 +205,12 @@ public final class SpeechModels {
         return nil
     }
 
-    /// Speak the sample reply with the synthesizer and default utterance voice mode uses.
+    /// Speak the sample reply as voice mode would.
     public func hearVoice() {
         guard Voice.shared.phase == .off else { return }
         UILog.info("speech settings: speaking the sample reply")
         preview.stopSpeaking(at: .immediate)
-        preview.speak(AVSpeechUtterance(string: Self.sampleReply))
+        preview.speak(Self.utterance(Self.sampleReply))
     }
 
     public func cancel() {

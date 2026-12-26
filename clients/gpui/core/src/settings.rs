@@ -820,7 +820,8 @@ impl Model {
 
     /// The keys `layer`'s page draws for `topic`.
     pub fn settings_in(&self, layer: Layer, topic: Topic) -> Vec<&SettingInfo> {
-        self.settings.iter().filter(|s| Topic::of(&s.key) == topic && (layer == Layer::Global || !s.machine_only)).collect()
+        // The voice models are drawn on the Speech page.
+        self.settings.iter().filter(|s| Topic::of(&s.key) == topic && !s.key.ends_with(".voice_model") && (layer == Layer::Global || !s.machine_only)).collect()
     }
 
     /// What the layer's file sets the key to; None when it sets nothing.
@@ -1017,6 +1018,7 @@ mod tests {
             problem: None,
             kind,
             choices: Vec::new(),
+            choice_names: vec![],
             min: None,
             max: None,
             machine_file: "/Users/me/.wheel/wheel.toml".into(),

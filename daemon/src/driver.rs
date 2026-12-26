@@ -124,12 +124,15 @@ pub fn heard_note(heard: &str) -> String {
     }
 }
 
-/// The model `agent` runs its voice agent on, in the agent's own words; none when it has no voice
-/// mode (ADR-0059).
+pub const CLAUDE_VOICE_MODEL: &str = "haiku";
+pub const CODEX_VOICE_MODEL: &str = "gpt-6.1-terra";
+
+/// The model `agent` runs its voice agent on unless the person picked another, in the agent's own
+/// words; none when it has no voice mode (ADR-0059).
 pub fn voice_model(agent: Harness) -> Option<&'static str> {
     match agent {
-        Harness::Claude => Some("haiku"),
-        Harness::Codex => Some("gpt-6.1-terra"),
+        Harness::Claude => Some(CLAUDE_VOICE_MODEL),
+        Harness::Codex => Some(CODEX_VOICE_MODEL),
         Harness::Pi => None,
     }
 }
