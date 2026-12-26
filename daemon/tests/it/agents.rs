@@ -6686,6 +6686,16 @@ async fn the_voice_agent_runs_on_the_model_set_for_its_program() {
     op_result(&mut phone, 303, ClientMsg::AgentVoice { req: Some(303), agent: Some(agent.clone()) }).await.unwrap();
     let (_, info) = status_voice(&mut chat, 304).await;
     assert_eq!(info.expect("a voice agent").model, "sonnet");
+
+    // With no agent left, the choices are still the ones its program last listed.
+    client_op(&mut chat, 305, ClientMsg::PaneClose { req: Some(305), pane, force: true }).await;
+    send(&mut chat, ClientMsg::SettingUnset { req: Some(306), key: "agent.claude.voice_model".into(), space: None, machine: true }).await;
+    let key = loop {
+        if let ServerMsg::Settings { req: Some(306), settings, .. } = recv(&mut chat).await {
+            break settings.into_iter().find(|s| s.key == "agent.claude.voice_model").expect("listed");
+        }
+    };
+    assert!(key.choices.iter().any(|c| c == "sonnet"), "{:?}", key.choices);
 }
 
 /// `agent_voice` (ADR-0055, ADR-0059): refused without the `voice` lease and for pi;

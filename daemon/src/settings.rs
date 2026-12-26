@@ -217,8 +217,8 @@ fn voice_model_key(harness: Harness) -> Option<&'static str> {
     }
 }
 
-/// A model picker's values and names: the default, the models the running agents' programs list,
-/// and the one set, each once.
+/// A model picker's values and names: the default, the models the program last listed, and the
+/// one set, each once.
 fn model_choices(default: &str, set: &str, listed: &[wheel_proto::ConfigChoice]) -> (Vec<String>, Vec<String>) {
     let name = |value: &str| listed.iter().find(|c| c.value == value).map_or_else(|| value.to_string(), |c| c.name.clone());
     let mut values: Vec<String> = vec![default.to_string()];
@@ -1374,10 +1374,12 @@ impl AppState {
         let resolved = self.settings_space(space)?;
         let machine_path = self.machine_file();
         let machine = file(&machine_path);
-        let agents: Vec<_> = self.agents.lock().unwrap().values().cloned().collect();
         let models: Vec<(&str, Vec<String>, Vec<String>)> = [Harness::Claude, Harness::Codex].into_iter().filter_map(|harness| {
             let (key, default) = (voice_model_key(harness)?, crate::driver::voice_model(harness)?);
-            let listed: Vec<_> = agents.iter().filter(|a| a.harness() == harness).flat_map(|a| a.model_choices()).collect();
+            let listed: Vec<wheel_proto::ConfigChoice> = self.models_file(harness)
+                .and_then(|path| std::fs::read(path).ok())
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
             let set = machine.sets.get(key).map_or(default, String::as_str);
             let (values, names) = model_choices(default, set, &listed);
             Some((key, values, names))
@@ -1451,6 +1453,11 @@ impl AppState {
     }
 
     /// The model a voice agent for `harness` starts on: the one set, else the default.
+    /// Where `harness`'s model list is kept; None for a program with no narrator.
+    pub(crate) fn models_file(&self, harness: Harness) -> Option<PathBuf> {
+        voice_model_key(harness).map(|key| self.instance_dir.join(format!("models-{key}.json")))
+    }
+
     pub(crate) fn voice_model(&self, harness: Harness) -> Option<String> {
         let set = voice_model_key(harness).and_then(|key| file(&self.machine_file()).sets.get(key).cloned());
         set.or_else(|| crate::driver::voice_model(harness).map(str::to_string))

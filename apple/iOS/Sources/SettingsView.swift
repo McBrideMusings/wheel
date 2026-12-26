@@ -398,6 +398,12 @@ private struct NarratorSection: View {
                 .pickerStyle(.menu)
                 .disabled(!model.isConnected)
                 .accessibilityIdentifier("narrator-\(setting.key)")
+                if let refusal = model.settingRefusals[SettingField(layer: .global, key: setting.key)] {
+                    Label(refusal, systemImage: "xmark").font(.caption).foregroundStyle(.red)
+                }
+                if let problem = setting.problem {
+                    Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                }
             }
         } header: {
             Text(named ? "Narrator model — \(model.serverName)" : "Narrator model")

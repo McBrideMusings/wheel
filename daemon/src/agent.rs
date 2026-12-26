@@ -297,6 +297,7 @@ pub struct Agent {
     cwd: PathBuf,
     home: Option<PathBuf>,
     harness: Harness,
+    models_file: Option<PathBuf>,
     /// The agent's program with its own arguments and the environment it runs in, which its voice
     /// agent runs with too (ADR-0059).
     command: String,
@@ -361,6 +362,8 @@ pub struct AgentConfig {
     pub on_file_written: Option<OnFileWritten>,
     /// The upload directory, made before the agent starts ([`Launch::uploads`]).
     pub uploads: Option<PathBuf>,
+    /// Where the program's model list is kept, so Settings offers it with no agent running.
+    pub models_file: Option<PathBuf>,
 }
 
 /// What waits in the queue under a turn: a message for the agent, or a reload of its pane.
@@ -498,6 +501,7 @@ impl Agent {
             cwd: config.cwd.clone(),
             home: config.home.clone(),
             harness: config.agent,
+            models_file: config.models_file.clone(),
             command: config.command.clone(),
             env: config.env.clone(),
             launch_model: Mutex::new(config.model.clone()),
@@ -1556,16 +1560,26 @@ impl Agent {
             return;
         }
         inner.config = options;
+        self.keep_models(&inner.config);
         self.announce_config(&inner);
     }
 
-    /// The models this agent's program lists, once it has said.
-    pub(crate) fn model_choices(&self) -> Vec<ConfigChoice> {
-        let inner = self.inner.lock().unwrap();
-        inner.config.iter().find(|o| o.id == "model").and_then(|o| match &o.kind {
-            ConfigKind::Select { choices, .. } => Some(choices.clone()),
+    /// Write the models the program just listed to `models_file`, when they changed.
+    fn keep_models(&self, options: &[ConfigOption]) {
+        let listed = options.iter().find(|o| o.id == "model").and_then(|o| match &o.kind {
+            ConfigKind::Select { choices, .. } => Some(choices),
             _ => None,
-        }).unwrap_or_default()
+        });
+        let (Some(path), Some(listed)) = (&self.models_file, listed.filter(|c| !c.is_empty())) else {
+            return;
+        };
+        let Ok(bytes) = serde_json::to_vec(listed) else { return };
+        if std::fs::read(path).is_ok_and(|kept| kept == bytes) {
+            return;
+        }
+        if let Err(e) = crate::private_file::write(path, &bytes) {
+            tracing::warn!(agent = %self.name, file = %path.display(), error = %e, "cannot keep the model list");
+        }
     }
 
     pub(crate) fn launch_model(&self) -> Option<String> {

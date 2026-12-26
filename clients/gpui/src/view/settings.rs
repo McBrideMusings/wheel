@@ -1287,7 +1287,7 @@ impl Client {
             (Tab::Artifacts, "built-in artifacts install update remove"),
             (Tab::Guidance, "guidance instructions"),
             (Tab::Project, "project space wheel.toml"),
-            (Tab::Speech, "speech dictation voice synthesis microphone models"),
+            (Tab::Speech, "speech dictation voice synthesis microphone models narrator model Claude Codex"),
             (Tab::Connections, "connections servers hosts remote reconnect disable remove add connected"),
             (Tab::Devices, "devices pairing tailnet remote network"),
         ] {
@@ -2150,7 +2150,11 @@ impl Client {
                     cx.notify();
                 }));
             }
-            rows = rows.child(div().flex().items_center().gap_2().px_3().py_2().child(div().flex_1().child(title)).child(menu)).child(divider());
+            rows = rows.child(div().flex().items_center().gap_2().px_3().py_2().child(div().flex_1().child(title)).child(menu));
+            if let Some(refusal) = self.settings.refusals.get(&narrator_field(&voice_model_key(agent))) {
+                rows = rows.child(div().px_3().pb_2().text_xs().text_color(rgb(RED)).child(format!("✗ {refusal}")));
+            }
+            rows = rows.child(divider());
         }
         rows.child(div().px_3().py_2().text_xs().text_color(rgb(DIM)).child("Speaks for the agent in voice mode. Uses that account’s usage."))
     }
@@ -2164,13 +2168,13 @@ impl Client {
 
     /// Set the narrator model; its default is kept by setting nothing.
     pub(super) fn choose_narrator(&mut self, key: &str, value: String) {
-        if self.settings.setting(key).is_some_and(|s| s.default == value) {
-            if self.link == Link::Up {
-                self.send(&ClientMsg::SettingUnset { req: None, key: key.to_owned(), space: None, machine: true });
-            }
-        } else {
-            self.write_machine(key, value);
-        }
+        let field = narrator_field(key);
+        let unset = self.settings.setting(key).is_some_and(|s| s.default == value);
+        let (key, space) = (field.key.clone(), self.settings.project.clone());
+        self.change_setting(&field, |req| match unset {
+            true => ClientMsg::SettingUnset { req: Some(req), key, space, machine: true },
+            false => ClientMsg::SettingSet { req: Some(req), key, value, space, machine: true },
+        });
     }
 
     /// The voice row's pop-up menu: every listed voice with its quality, the spoken one checked.
@@ -2698,6 +2702,10 @@ enum MenuFor {
 }
 
 const NARRATORS: [(&str, &str); 2] = [("claude", "Claude"), ("codex", "Codex")];
+
+fn narrator_field(key: &str) -> Field {
+    Field { layer: Layer::Global, key: key.to_owned(), project: None }
+}
 
 fn voice_model_key(agent: &str) -> String {
     format!("agent.{agent}.voice_model")
