@@ -368,16 +368,21 @@ impl axum::serve::Listener for TlsListener {
 /// plain TCP listener, so the remote routes read this and [`as_socket_addr`] republishes it as the
 /// `ConnectInfo<SocketAddr>` the handlers ask for.
 #[derive(Clone, Copy)]
-struct Peer(SocketAddr);
+struct Peer {
+    addr: SocketAddr,
+    /// Which connection this is, for [`crate::server::Listener::Remote`].
+    id: u64,
+}
 
 async fn as_socket_addr(
-    axum::extract::ConnectInfo(Peer(peer)): axum::extract::ConnectInfo<Peer>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<Peer>,
     mut request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    request.extensions_mut().insert(crate::server::Listener::Remote(peer.id));
     request
         .extensions_mut()
-        .insert(axum::extract::ConnectInfo(peer));
+        .insert(axum::extract::ConnectInfo(peer.addr));
     next.run(request).await
 }
 
@@ -485,10 +490,17 @@ pub async fn start(state: &Arc<AppState>, listen: &str, dir: &Path) -> anyhow::R
         fingerprint: fingerprint.clone(),
     });
     tracing::info!(%listen, %bound, %fingerprint, "wheeld remote listening");
-    let app = crate::server::app(state.clone(), crate::server::Listener::Remote);
+    let app = crate::server::app(state.clone(), crate::server::Listener::Remote(0));
     let app = limited(app, state).layer(axum::middleware::from_fn(as_socket_addr));
     let tls = TlsListener::new(listener, acceptor)?;
-    tokio::spawn(crate::server::serve_heads_in_time(tls, app, Peer));
+    let next = std::sync::atomic::AtomicU64::new(1);
+    tokio::spawn(crate::server::serve_heads_in_time(
+        tls,
+        app,
+        state.links.clone(),
+        move |addr| Peer { addr, id: next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) },
+        |peer: &Peer| crate::server::Listener::Remote(peer.id),
+    ));
     Ok(bound)
 }
 

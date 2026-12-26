@@ -95,10 +95,11 @@ type SizeRequest = (SocketAddr, u16, u16);
 
 /// Which listener a request came in on. A token means different things on each: the local one
 /// takes the token file's, the remote one only a paired device's credential (ADR-0015).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Listener {
     Local,
-    Remote,
+    /// The remote listener, by connection.
+    Remote(u64),
     /// wheeld's tailnet node, by connection: a caller WhoIs admitted, holding the credential its
     /// node was given.
     Tailnet(u64),
@@ -112,15 +113,23 @@ pub(crate) const HEAD_WAIT: Duration = Duration::from_secs(10);
 /// Serve `app` on `listener` as `axum::serve` does, closing a connection that has not sent a whole
 /// request head within [`HEAD_WAIT`], so one that says nothing does not keep its place among the
 /// connections the listener allows. `peer` makes what the routes read as the connection's
-/// `ConnectInfo`.
-pub(crate) async fn serve_heads_in_time<L, C>(mut listener: L, app: Router, peer: impl Fn(L::Addr) -> C)
-where
+/// `ConnectInfo`, and `link` names the connection as the routes' [`Listener`] does, so revoking a
+/// device that authenticated on it ends it ([`crate::links`]).
+pub(crate) async fn serve_heads_in_time<L, C>(
+    mut listener: L,
+    app: Router,
+    links: crate::links::Links,
+    peer: impl Fn(L::Addr) -> C,
+    link: impl Fn(&C) -> Listener,
+) where
     L: axum::serve::Listener,
     C: Clone + Send + Sync + 'static,
 {
     loop {
         let (io, addr) = listener.accept().await;
-        let routes = app.clone().layer(axum::Extension(axum::extract::ConnectInfo(peer(addr))));
+        let peer = peer(addr);
+        let io = links.hold(link(&peer), io);
+        let routes = app.clone().layer(axum::Extension(axum::extract::ConnectInfo(peer)));
         tokio::spawn(async move {
             // hyper's own HTTP/1 server: hyper-util's protocol detection waits for a connection's
             // first bytes with no limit, before any head timer runs.
@@ -196,6 +205,8 @@ pub struct AppState {
     pub(crate) activity: crate::activity::Activity,
     /// A device id whose pairing was just revoked; its connections close.
     pub(crate) revoked: broadcast::Sender<String>,
+    /// The connections other machines hold, which a revoke cuts.
+    pub(crate) links: crate::links::Links,
     /// Told once, when wheeld receives SIGTERM or SIGINT: every connection sends its client
     /// `stopping` and closes. See [`AppState::announce_stopping`].
     pub(crate) stopping: broadcast::Sender<()>,
@@ -547,6 +558,7 @@ impl AppState {
             devices,
             tailnet: Default::default(),
             revoked,
+            links: Default::default(),
             stopping,
             connections: Default::default(),
             push: Default::default(),
@@ -1232,13 +1244,16 @@ impl AppState {
         let admitted = match (listener, token) {
             (_, None) => None,
             (Listener::Local, Some(t)) => self.is_local_token(t).then_some(Caller::Local),
-            (Listener::Remote, Some(t)) => self.devices.authenticate(t, None).map(Caller::Device),
+            (Listener::Remote(_), Some(t)) => self.devices.authenticate(t, None).map(Caller::Device),
             (Listener::Tailnet(connection), Some(t)) => self
                 .tailnet
                 .node_of(connection)
                 .and_then(|node| self.devices.authenticate(t, Some(&node)))
                 .map(Caller::Device),
         };
+        if let Some(Caller::Device(id)) = &admitted {
+            self.links.bind(listener, id);
+        }
         admitted.ok_or_else(|| {
             tracing::warn!(via, ?listener, "refused: missing or wrong token");
             StatusCode::UNAUTHORIZED
@@ -1591,8 +1606,8 @@ pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
         .fallback_service(routes)
         .layer(axum::middleware::map_request_with_state(state, crate::web::mirror_to_source));
     match listener {
-        // Which connection a request came on is only known to the tailnet's own gate.
-        Listener::Tailnet(_) => routed,
+        // Which connection a request came on is only known to the listener's own middleware.
+        Listener::Tailnet(_) | Listener::Remote(_) => routed,
         _ => routed.layer(axum::Extension(listener)),
     }
 }
@@ -1633,6 +1648,7 @@ async fn upgrade(
         return match paired {
             Ok((id, credential)) => {
                 tracing::info!(via, device = %id, "paired a device");
+                state.links.bind(listener, &id);
                 ws.on_upgrade(move |socket| {
                     connection(socket, state, peer, Caller::Device(id), Some(credential))
                 })
@@ -2073,7 +2089,7 @@ async fn handle(
             let gone = state.devices.revoke(&id);
             if !gone.is_empty() {
                 for id in gone {
-                    tracing::info!(%peer, device = %id, "device revoked");
+                    tracing::info!(%peer, device = %id, cut = state.links.cut(&id), "device revoked");
                     let _ = state.revoked.send(id);
                 }
                 state.devices_changed();
