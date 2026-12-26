@@ -14,6 +14,8 @@ use crate::{
 };
 #[cfg(target_os = "macos")]
 use crate::popup::{self, Popup};
+#[cfg(target_os = "ios")]
+use crate::platform::MessageView as _;
 use block2::{DynBlock, RcBlock};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::{

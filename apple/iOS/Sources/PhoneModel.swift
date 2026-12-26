@@ -678,6 +678,7 @@ final class PhoneModel {
                     pairing = trying
                     keyStores(trying)
                     refusedHost = false
+                    Task { [client = self.client] in await client?.presentCredential() }
                     Log.info("paired with \(trying.url.absoluteString) (server \(trying.server ?? "unnamed"))")
                     onPaired?(self)
                 } else {

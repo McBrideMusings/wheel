@@ -1137,6 +1137,7 @@ impl AppState {
             model,
             permissions,
             uploads: self.agent_uploads_dir(),
+            models_file: self.models_file(harness),
             on_build_failed: Some(Arc::new({
                 let failures = self.build_failures.clone();
                 let agent = name.to_string();
@@ -1515,6 +1516,9 @@ const STORE_SWEEP: Duration = Duration::from_secs(60);
 /// How often the daemon looks for artifacts whose lifetime is over.
 const ARTIFACT_SWEEP: Duration = Duration::from_secs(30);
 
+/// How often devices whose time is over are removed; each request checks its own at once.
+const DEVICE_SWEEP: Duration = Duration::from_secs(60);
+
 /// Serve clients on `listener` until the process ends.
 pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> anyhow::Result<()> {
     let mut address = listener.local_addr()?;
@@ -1542,6 +1546,20 @@ pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> anyhow::Resul
             let shipper = shipper.clone();
             if let Err(e) = tokio::task::spawn_blocking(move || shipper.ship_now()).await {
                 tracing::error!(error = %e, "the log shipper panicked");
+            }
+        }
+    });
+    let devices = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(DEVICE_SWEEP);
+        loop {
+            tick.tick().await;
+            let gone = devices.devices.sweep(&devices.links.devices());
+            for id in &gone {
+                devices.links.cut(id);
+            }
+            if !gone.is_empty() {
+                devices.devices_changed();
             }
         }
     });

@@ -15,6 +15,7 @@ use crate::spaces::SpaceDir;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::resume::Harness;
 use wheel_proto::{SettingInfo, SettingOrigin};
 
 use crate::server::AppState;
@@ -95,6 +96,8 @@ pub(crate) enum Accepts {
     Ordered(&'static [&'static str]),
     /// A command line `/bin/sh -c` runs, or nothing.
     Shell,
+    /// A model in the agent program's own words.
+    Model,
 }
 
 impl Accepts {
@@ -131,6 +134,7 @@ impl Accepts {
             Accepts::Line => line(value),
             Accepts::Ordered(words) => ordered(value, words),
             Accepts::Shell => Ok(value.trim().to_string()),
+            Accepts::Model => model(value),
         }
     }
 
@@ -138,7 +142,7 @@ impl Accepts {
     fn kind(self) -> wheel_proto::SettingKind {
         use wheel_proto::SettingKind;
         match self {
-            Accepts::Choice(_) => SettingKind::Choice,
+            Accepts::Choice(_) | Accepts::Model => SettingKind::Choice,
             Accepts::Int(..) => SettingKind::Int,
             Accepts::Float(..) => SettingKind::Float,
             Accepts::Bool => SettingKind::Bool,
@@ -191,6 +195,41 @@ impl Accepts {
             _ => value.into(),
         }
     }
+}
+
+fn model(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    let fits = |c: char| c.is_ascii_alphanumeric() || "-_.:/[]".contains(c);
+    if value.is_empty() || value.len() > 100 || !value.chars().all(fits) {
+        return Err(format!("{value:?} is not a model name"));
+    }
+    Ok(value.to_string())
+}
+
+pub(crate) const CLAUDE_VOICE_MODEL_KEY: &str = "agent.claude.voice_model";
+pub(crate) const CODEX_VOICE_MODEL_KEY: &str = "agent.codex.voice_model";
+
+fn voice_model_key(harness: Harness) -> Option<&'static str> {
+    match harness {
+        Harness::Claude => Some(CLAUDE_VOICE_MODEL_KEY),
+        Harness::Codex => Some(CODEX_VOICE_MODEL_KEY),
+        Harness::Pi => None,
+    }
+}
+
+/// A model picker's values and names: the default, the models the program last listed, and the
+/// one set, each once.
+fn model_choices(default: &str, set: &str, listed: &[wheel_proto::ConfigChoice]) -> (Vec<String>, Vec<String>) {
+    let name = |value: &str| listed.iter().find(|c| c.value == value).map_or_else(|| value.to_string(), |c| c.name.clone());
+    let mut values: Vec<String> = vec![default.to_string()];
+    // "default" is the program's own pick, which the voice agent never takes.
+    for value in listed.iter().map(|c| c.value.as_str()).filter(|v| *v != "default").chain([set]) {
+        if !values.iter().any(|v| v == value) {
+            values.push(value.to_string());
+        }
+    }
+    let names = values.iter().map(|v| name(v)).collect();
+    (values, names)
 }
 
 /// Some of `words` in the order given, each once.
@@ -530,7 +569,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 93] = [
+const KEYS: [Key; 95] = [
     Key {
         id: TAILNET_ENABLED,
         accepts: Accepts::Bool,
@@ -608,6 +647,18 @@ const KEYS: [Key; 93] = [
         accepts: Accepts::Command,
         default: "pi",
         help: "The program an agent pane running pi starts, with any arguments of its own (a --model, say); found on PATH when it has no directory. Read from this machine's file only.",
+    },
+    Key {
+        id: CLAUDE_VOICE_MODEL_KEY,
+        accepts: Accepts::Model,
+        default: crate::driver::CLAUDE_VOICE_MODEL,
+        help: "The model that speaks for a Claude Code agent in voice mode; its use counts against that login's usage. Read from this machine's file only.",
+    },
+    Key {
+        id: CODEX_VOICE_MODEL_KEY,
+        accepts: Accepts::Model,
+        default: crate::driver::CODEX_VOICE_MODEL,
+        help: "The model that speaks for a Codex agent in voice mode; its use counts against that login's usage. Read from this machine's file only.",
     },
     Key {
         id: "agent.claude.home",
@@ -1318,6 +1369,16 @@ impl AppState {
         let resolved = self.settings_space(space)?;
         let machine_path = self.machine_file();
         let machine = file(&machine_path);
+        let models: Vec<(&str, Vec<String>, Vec<String>)> = [Harness::Claude, Harness::Codex].into_iter().filter_map(|harness| {
+            let (key, default) = (voice_model_key(harness)?, crate::driver::voice_model(harness)?);
+            let listed: Vec<wheel_proto::ConfigChoice> = self.models_file(harness)
+                .and_then(|path| std::fs::read(path).ok())
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
+            let set = machine.sets.get(key).map_or(default, String::as_str);
+            let (values, names) = model_choices(default, set, &listed);
+            Some((key, values, names))
+        }).collect();
         let project = match &resolved {
             Some((_, cwd)) => project_layer(cwd),
             None => Layer::default(),
@@ -1371,7 +1432,11 @@ impl AppState {
                     machine_only: machine_only(k.id),
                     problem,
                     kind: k.accepts.kind(),
-                    choices: k.accepts.choices(),
+                    choices: match k.accepts {
+                        Accepts::Model => models.iter().find(|(key, ..)| *key == k.id).map(|(_, v, _)| v.clone()).unwrap_or_default(),
+                        _ => k.accepts.choices(),
+                    },
+                    choice_names: models.iter().find(|(key, ..)| *key == k.id).map(|(_, _, n)| n.clone()).unwrap_or_default(),
                     min: k.accepts.bounds().map(|b| b.0),
                     max: k.accepts.bounds().map(|b| b.1),
                     machine_file: machine_shown.clone(),
@@ -1380,6 +1445,17 @@ impl AppState {
             })
             .collect();
         Ok((resolved.map(|(id, _)| id), settings))
+    }
+
+    /// The model a voice agent for `harness` starts on: the one set, else the default.
+    /// Where `harness`'s model list is kept; None for a program with no narrator.
+    pub(crate) fn models_file(&self, harness: Harness) -> Option<PathBuf> {
+        voice_model_key(harness).map(|key| self.instance_dir.join(format!("models-{key}.json")))
+    }
+
+    pub(crate) fn voice_model(&self, harness: Harness) -> Option<String> {
+        let set = voice_model_key(harness).and_then(|key| file(&self.machine_file()).sets.get(key).cloned());
+        set.or_else(|| crate::driver::voice_model(harness).map(str::to_string))
     }
 
     /// The shell a new terminal in the directory `cwd` starts: that directory's project files over

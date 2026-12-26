@@ -420,6 +420,7 @@ enum RemoteCommand {
         qr: bool,
     },
     /// List the paired devices: id, name, when each last connected and whether it is connected now.
+    /// A device unused for 30 days is removed and has to pair again.
     Devices {
         #[arg(long)]
         json: bool,
@@ -2179,6 +2180,10 @@ async fn handshake(
         .map_err(|e| match &e {
             tokio_tungstenite::tungstenite::Error::Http(reply) => match wheel_proto::hosts::refusal(reply.body().as_deref()) {
                 Some(why) => Fail::Connect(format!("{shown} refused: {why}")),
+                // Only a paired device is reached over wss.
+                None if reply.status() == 401 && shown.starts_with("wss://") => Fail::Connect(format!(
+                    "connect to {shown}: it no longer accepts this device; pair again with `wheel server add`"
+                )),
                 None => Fail::Connect(format!("connect to {shown}: {e}")),
             },
             _ => Fail::Connect(format!("connect to {shown}: {e}")),
@@ -3083,7 +3088,7 @@ async fn keep_paired(
         Fail::Other(match route {
             servers::Route::Tailnet => format!("{why}; add the address again"),
             _ => format!(
-                "{why}; the server lists this device as {device}: run `wheel remote revoke {device}` there"
+                "{why}; pair again (the server drops the unused device {device} within 5 minutes)"
             ),
         })
     };
@@ -3110,6 +3115,7 @@ async fn keep_paired(
     servers::credential_set(path, &key, &credential).map_err(orphan)?;
     address.device = device.clone();
     let url = address.url.clone();
+    let (route, fingerprint) = (address.route, address.fingerprint.clone());
     let before = list.clone();
     match listed {
         // Paired again: its other addresses stay, and this one is replaced or added.
@@ -3123,7 +3129,7 @@ async fn keep_paired(
             label: label.clone(),
             id: id.clone(),
             addresses: vec![address],
-            answered: Some(url),
+            answered: Some(url.clone()),
             enabled: true,
         }),
     }
@@ -3134,6 +3140,16 @@ async fn keep_paired(
         }
         *list = before;
         return Err(orphan(why));
+    }
+    // wheeld keeps the device only once it presents its credential, which this command may never
+    // do again. The server's own next connection presents it too, so a failure is only told.
+    let query = format!("token={credential}");
+    let presented = match route {
+        servers::Route::Tailnet => Conn::open_tailnet(&url, &query).await,
+        _ => Conn::open_remote(&url, &fingerprint, &query).await,
+    };
+    if let Err(why) = presented {
+        eprintln!("wheel: {why}; {label} keeps this device only if a `wheel --server {label}` command reaches it within 5 minutes");
     }
     let verb = if listed.is_some() { "paired again with" } else { "paired with" };
     println!("{verb} {label} ({id}), named {}", host.name);

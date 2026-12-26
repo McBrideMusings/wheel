@@ -91,6 +91,9 @@ impl Client {
             return;
         }
         self.settings_open = true;
+        if self.settings.tab == Tab::Speech {
+            crate::speech::send(crate::speech::Cmd::VoicesList);
+        }
         self.settings.project = self.space_id.clone().or_else(|| self.spaces.first().map(|s| s.id.clone()));
         self.ask_settings();
         self.ask_settings_status();
@@ -191,6 +194,7 @@ impl Client {
                 self.ask_remote();
             }
             Tab::General => self.ask_settings_status(),
+            Tab::Speech => crate::speech::send(crate::speech::Cmd::VoicesList),
             _ => {}
         }
     }
@@ -1283,7 +1287,7 @@ impl Client {
             (Tab::Artifacts, "built-in artifacts install update remove"),
             (Tab::Guidance, "guidance instructions"),
             (Tab::Project, "project space wheel.toml"),
-            (Tab::Speech, "speech dictation voice synthesis microphone models"),
+            (Tab::Speech, "speech dictation voice synthesis microphone models narrator model Claude Codex"),
             (Tab::Connections, "connections servers hosts remote reconnect disable remove add connected"),
             (Tab::Devices, "devices pairing tailnet remote network"),
         ] {
@@ -1325,6 +1329,7 @@ impl Client {
         match &self.link {
             Link::Up => {}
             Link::Down(_) if self.server_restart().blocks() => return notice("Server is restarting", None),
+            Link::Down(reason) if reason == crate::daemon::PAIR_AGAIN => return notice(reason, None),
             Link::Down(reason) => return notice(&format!("wheeld unreachable: {reason}. Retrying every 2 seconds."), Some("Settings live in the daemon; they show here once it answers.")),
             Link::Incompatible { .. } => return self.server_box(cx),
             Link::Connecting => return notice("Connecting to wheeld…", Some("Settings live in the daemon; they show here once it answers.")),
@@ -2089,21 +2094,135 @@ impl Client {
             rows = rows.child(div().flex().items_center().gap_2().px_3().py_2().child(left).child(actions));
         }
         let voicing = v.phase != crate::voice::Phase::Off;
-        let hear = div().flex().items_center().gap_2().px_3().py_2()
-            .child(div().flex_1().min_w_0().text_xs().text_color(rgb(DIM)).child(if voicing { "Voice mode is on: its replies are this voice." } else { "Voice mode speaks replies with the Mac’s default voice for your language (System Settings › Accessibility › Spoken Content)." }))
-            .child(button_state("Hear the voice", voicing, click(cx, move |_| {
+        let picked = match m.picked_voice() {
+            Some(v) => format!("{} ({})", v.name, v.detail(&m.language)),
+            None => "System default".to_owned(),
+        };
+        let menu = div().id("speech-voice").flex().flex_none().items_center().justify_between().gap_2().w(px(240.)).px_2().py(px(2.)).rounded_sm().bg(rgb(SELECTED)).cursor_pointer()
+            .child(div().text_sm().overflow_hidden().whitespace_nowrap().child(picked))
+            .children(self.symbol("chevron.up.chevron.down", 11., DIM))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.ensure_settings_menu(cx);
+                this.open_voice_menu();
+                cx.notify();
+            }));
+        let why = if voicing { "Voice mode is on" } else { "Hear the voice" };
+        let speaker = div().id("speech-hear-voice").flex().flex_none().items_center().justify_center().w(px(22.)).h(px(22.)).rounded_sm().cursor_pointer().aria_label(why)
+            .children(self.symbol("speaker.wave.2", 13., if voicing { DIM } else { TEXT }))
+            .tooltip(crate::tooltip::tip(why))
+            .on_mouse_down(MouseButton::Left, click(cx, move |_| {
                 if !voicing {
                     crate::speech::send(Cmd::VoicePreview);
                 }
-            })));
+            }));
+        let hear = div().flex().flex_col()
+            .child(div().flex().items_center().gap_2().px_3().py_2().child(div().flex_1().child("Voice")).child(menu).child(speaker))
+            .child(divider())
+            .child(div().px_3().py_2().text_xs().text_color(rgb(DIM)).child(crate::speech_settings::BETTER_VOICES));
+        let narrator = self.narrator_box(cx);
         let mut col = div().flex().flex_col().gap_4()
             .child(titled("Voice", boxed(hear)))
+            .child(titled("Narrator model", boxed(narrator)))
             .child(titled("Speech to text", boxed(pick)))
             .child(titled("Models", boxed(rows)));
         if let Some(problem) = &m.problem {
             col = col.child(div().text_xs().text_color(rgb(ORANGE)).child(format!("⚠ {problem}")));
         }
         col.child(div().text_xs().text_color(rgb(DIM)).child(format!("Dictation and voice mode run these on this Mac; your voice never leaves it. Each download is checked against its pinned SHA-256 before it is kept in {}.", model::tilde(&root.to_string_lossy()))))
+    }
+
+    /// The model that speaks for each agent in voice mode, kept by the connected wheeld.
+    fn narrator_box(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut rows = div().flex().flex_col();
+        for (agent, title) in NARRATORS {
+            let setting = self.settings.setting(&voice_model_key(agent)).filter(|_| self.link == Link::Up);
+            let text = match setting {
+                Some(s) => model_title(s, &s.value),
+                None if self.link != Link::Up => "Not connected".to_owned(),
+                None => "Needs a newer wheeld".to_owned(),
+            };
+            let mut menu = div().id(gpui::SharedString::from(format!("narrator-{agent}"))).flex().flex_none().items_center().justify_between().gap_2().w(px(240.)).px_2().py(px(2.)).rounded_sm().bg(rgb(if setting.is_some() { SELECTED } else { BOX }))
+                .child(div().text_sm().overflow_hidden().whitespace_nowrap().text_color(rgb(if setting.is_some() { TEXT } else { DIM })).child(text))
+                .children(self.symbol("chevron.up.chevron.down", 11., DIM));
+            if setting.is_some() {
+                menu = menu.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    this.ensure_settings_menu(cx);
+                    this.open_narrator_menu(agent);
+                    cx.notify();
+                }));
+            }
+            rows = rows.child(div().flex().items_center().gap_2().px_3().py_2().child(div().flex_1().child(title)).child(menu));
+            if let Some(refusal) = self.settings.refusals.get(&narrator_field(&voice_model_key(agent))) {
+                rows = rows.child(div().px_3().pb_2().text_xs().text_color(rgb(RED)).child(format!("✗ {refusal}")));
+            }
+            rows = rows.child(divider());
+        }
+        rows.child(div().px_3().py_2().text_xs().text_color(rgb(DIM)).child("Speaks for the agent in voice mode. Uses that account’s usage."))
+    }
+
+    pub(super) fn open_narrator_menu(&mut self, agent: &str) {
+        let key = voice_model_key(agent);
+        let Some(s) = self.settings.setting(&key) else { return };
+        let items = s.choices.iter().map(|v| (v.clone(), model_title(s, v), *v == s.value)).collect();
+        self.open_settings_menu(MenuFor::Narrator(key), items);
+    }
+
+    /// Set the narrator model; its default is kept by setting nothing.
+    pub(super) fn choose_narrator(&mut self, key: &str, value: String) {
+        let field = narrator_field(key);
+        let unset = self.settings.setting(key).is_some_and(|s| s.default == value);
+        let (key, space) = (field.key.clone(), self.settings.project.clone());
+        self.change_setting(&field, |req| match unset {
+            true => ClientMsg::SettingUnset { req: Some(req), key, space, machine: true },
+            false => ClientMsg::SettingSet { req: Some(req), key, value, space, machine: true },
+        });
+    }
+
+    /// The voice row's pop-up menu: every listed voice with its quality, the spoken one checked.
+    pub(super) fn open_voice_menu(&mut self) {
+        let m = &self.speech.manage;
+        let language = &m.language;
+        let picked = m.picked_voice().map(|v| v.id.as_str());
+        let items = m.voices.iter().map(|v| (v.id.clone(), format!("{} ({})", v.name, v.detail(language)), picked == Some(v.id.as_str()))).collect();
+        self.open_settings_menu(MenuFor::Voice, items);
+    }
+
+    /// Open a settings pop-up menu of `(value, title, checked)`; the value picked reaches
+    /// `settings_menu_chosen`.
+    fn open_settings_menu(&mut self, menu: MenuFor, items: Vec<(String, String, bool)>) {
+        let Some(dialogs) = self.settings_menu.dialogs.as_mut() else { return };
+        let ids: Vec<String> = (0..items.len()).map(|i| i.to_string()).collect();
+        let entries: Vec<_> = items.iter().zip(&ids).map(|((_, title, on), id)| crate::appkit::MenuItem { id, title, enabled: true, on: *on, submenu: vec![] }).collect();
+        self.settings_menu.built = dialogs.context_menu(&entries);
+        self.settings_menu.values = items.into_iter().map(|(value, _, _)| value).collect();
+        self.settings_menu.menu = menu;
+    }
+
+    pub fn settings_menu_chosen(&mut self, item: &str) {
+        let values = std::mem::take(&mut self.settings_menu.values);
+        if let Some(value) = item.parse::<usize>().ok().and_then(|i| values.into_iter().nth(i)) {
+            match std::mem::take(&mut self.settings_menu.menu) {
+                MenuFor::Voice => crate::speech::send(crate::speech::Cmd::VoiceChoose(value)),
+                MenuFor::Narrator(key) => self.choose_narrator(&key, value),
+            }
+        }
+    }
+
+    /// Make the menu's AppKit side once, answering into this window.
+    pub(super) fn ensure_settings_menu(&mut self, cx: &mut Context<Self>) {
+        if self.settings_menu.dialogs.is_some() {
+            return;
+        }
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        self.settings_menu.dialogs = Some(crate::appkit::Dialogs::new(self.hidden, tx));
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(answer) = rx.next().await {
+                if let crate::appkit::Answer::Menu(item) = answer && this.update(cx, |c, cx| { c.settings_menu_chosen(&item); cx.notify(); }).is_err() {
+                    break;
+                }
+            }
+        }).detach();
     }
 
     /// The files an update would change that a person edited, each with its diff, and the choice.
@@ -2229,12 +2348,12 @@ impl Client {
     fn connections_page(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let groups = crate::directory::groups();
         let listed = crate::servers::load(&crate::servers::default_file());
-        let mut rows = div().flex().flex_col().child(self.connection_row("local", "This Mac", "laptopcomputer", "This Mac's own wheeld", groups.iter().find(|g| g.key == "local").map(|g| (g.up, g.restart.blocks())), true, cx));
+        let mut rows = div().flex().flex_col().child(self.connection_row("local", "This Mac", "laptopcomputer", "This Mac's own wheeld", groups.iter().find(|g| g.key == "local").map(|g| (g.up, g.restart.blocks(), g.unpaired)), true, cx));
         for host in listed {
             let group = groups.iter().find(|g| g.key == host.id);
             let icon = group.map(|g| g.icon()).unwrap_or("server.rack");
             let address = host.answered.clone().or_else(|| host.addresses.first().map(|a| a.url.clone())).unwrap_or_default();
-            let state = host.enabled.then(|| group.map(|g| (g.up, g.restart.blocks())).unwrap_or((false, false)));
+            let state = host.enabled.then(|| group.map(|g| (g.up, g.restart.blocks(), g.unpaired)).unwrap_or((false, false, false)));
             rows = rows.child(self.connection_row(&host.id, &host.label, icon, &address, state, host.enabled, cx));
         }
         div().flex().flex_col().gap_3()
@@ -2244,12 +2363,13 @@ impl Client {
 
     /// One server: its mark, name and address, its state in words, and icon buttons to reconnect,
     /// turn it off or on, and remove it. This Mac's own wheeld has none of the three.
-    fn connection_row(&mut self, key: &str, name: &str, icon: &'static str, address: &str, state: Option<(bool, bool)>, enabled: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn connection_row(&mut self, key: &str, name: &str, icon: &'static str, address: &str, state: Option<(bool, bool, bool)>, enabled: bool, cx: &mut Context<Self>) -> gpui::Div {
         let (words, color) = match state {
             None => ("Off", DIM),
-            Some((true, _)) => ("Connected", GREEN),
-            Some((false, true)) => ("Restarting", ORANGE),
-            Some((false, false)) => ("Not connected", RED),
+            Some((true, ..)) => ("Connected", GREEN),
+            Some((false, true, _)) => ("Restarting", ORANGE),
+            Some((false, false, true)) => ("Pair again", RED),
+            Some((false, false, false)) => ("Not connected", RED),
         };
         let local = key == "local";
         let icon_button = |this: &Self, id: String, symbol: &'static str, tip: &'static str, on: Box<dyn Fn(&mut Client)>, cx: &mut Context<Self>| {
@@ -2571,6 +2691,45 @@ impl Client {
         }
     }
 
+}
+
+/// The settings card's pop-up menu: its AppKit side, the open menu's values by item, and what
+/// it listed (the debug state's).
+#[derive(Default)]
+enum MenuFor {
+    #[default]
+    Voice,
+    /// The narrator model menu, by its setting's key.
+    Narrator(String),
+}
+
+const NARRATORS: [(&str, &str); 2] = [("claude", "Claude"), ("codex", "Codex")];
+
+fn narrator_field(key: &str) -> Field {
+    Field { layer: Layer::Global, key: key.to_owned(), project: None }
+}
+
+fn voice_model_key(agent: &str) -> String {
+    format!("agent.{agent}.voice_model")
+}
+
+/// A model as the menu names it: the daemon's name for it (a bare word capitalised), with
+/// "(default)" after the default.
+fn model_title(setting: &wheel_proto::SettingInfo, value: &str) -> String {
+    let name = setting.choices.iter().position(|c| c == value).and_then(|i| setting.choice_names.get(i)).map_or(value, String::as_str);
+    let mut name = name.to_owned();
+    if !name.contains(|c: char| c.is_ascii_digit()) && let Some(first) = name.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    if value == setting.default { format!("{name} (default)") } else { name }
+}
+
+#[derive(Default)]
+pub struct SettingsMenu {
+    menu: MenuFor,
+    dialogs: Option<crate::appkit::Dialogs>,
+    values: Vec<String>,
+    pub built: Vec<serde_json::Value>,
 }
 
 /// A view dragged in Settings › Interface › Views, and the chip that follows the pointer.

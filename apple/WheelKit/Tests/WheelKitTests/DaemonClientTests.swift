@@ -109,6 +109,22 @@ private final class Harness {
 
 @MainActor
 struct DaemonClientTests {
+    @Test func aNewCredentialIsPresentedOnASecondSocket() async throws {
+        let h = Harness()
+        h.client.start()
+        await h.until { h.sockets.first?.sent.count == 1 }
+        try h.answerProbe(try #require(h.sockets.first))
+        await h.until { h.client.connection == .connected }
+        h.client.endpoint = DaemonEndpoint(url: URL(string: "ws://127.0.0.1:7499/ws")!, token: DaemonEndpoint.token("own"))
+        await h.client.presentCredential()
+        let presented = try #require(h.sockets.last)
+        #expect(presented.url.absoluteString == "ws://127.0.0.1:7499/ws?token=own")
+        #expect(presented.resumed && !presented.cancelled)
+        presented.deliver(Harness.status(req: 1, uptime: 1))
+        #expect(presented.cancelled)
+        #expect(h.sockets.first?.cancelled == false)
+    }
+
     @Test func connectsOnlyAfterTheProbeIsAnswered() async throws {
         let h = Harness()
         h.client.start()

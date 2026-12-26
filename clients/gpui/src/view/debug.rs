@@ -463,15 +463,35 @@ impl Client {
                     Some("speech") => {
                         use crate::speech::Cmd;
                         let model = q("model").and_then(|f| crate::speech_models::named(&f)).map(|m| m.folder);
+                        // `do=voices` opens the voice menu; `do=voice&id=` picks one; `do=preview` hears it.
                         let cmd = match (q("do").as_deref(), model) {
-                            (Some("cancel"), _) => Cmd::ModelCancel,
-                            (Some("download"), Some(f)) => Cmd::ModelDownload(f),
-                            (Some("remove"), Some(f)) => Cmd::ModelRemove(f),
-                            (Some("choose"), Some(f)) => Cmd::ModelChoose(f),
-                            _ => return refuse(BAD, "do= must be download, remove, choose (with model= a catalogue folder) or cancel"),
+                            (Some("voices"), _) => {
+                                self.ensure_settings_menu(cx);
+                                self.open_voice_menu();
+                                None
+                            }
+                            // `do=narrators&agent=` opens that menu; `do=narrator&agent=&value=` picks.
+                            (Some("narrators"), _) if q("agent").is_some() => {
+                                self.ensure_settings_menu(cx);
+                                self.open_narrator_menu(&q("agent").unwrap_or_default());
+                                None
+                            }
+                            (Some("narrator"), _) if q("agent").is_some() && q("value").is_some() => {
+                                self.choose_narrator(&format!("agent.{}.voice_model", q("agent").unwrap_or_default()), q("value").unwrap_or_default());
+                                None
+                            }
+                            (Some("cancel"), _) => Some(Cmd::ModelCancel),
+                            (Some("preview"), _) => Some(Cmd::VoicePreview),
+                            (Some("voice"), _) if q("id").is_some() => Some(Cmd::VoiceChoose(q("id").unwrap_or_default())),
+                            (Some("download"), Some(f)) => Some(Cmd::ModelDownload(f)),
+                            (Some("remove"), Some(f)) => Some(Cmd::ModelRemove(f)),
+                            (Some("choose"), Some(f)) => Some(Cmd::ModelChoose(f)),
+                            _ => return refuse(BAD, "do= must be download, remove, choose (with model= a catalogue folder), cancel, voices, voice (with id=) or preview"),
                         };
-                        self.press(format!("speech {cmd:?}"));
-                        crate::speech::send(cmd);
+                        if let Some(cmd) = cmd {
+                            self.press(format!("speech {cmd:?}"));
+                            crate::speech::send(cmd);
+                        }
                     }
                     // A field typed into, saved with Return, or cleared with its ✕, as a person does.
                     Some(act @ ("edit" | "save" | "clear")) => {
@@ -1250,7 +1270,7 @@ impl Client {
         out["toast_motion"] = self.toast_motion_json();
         out["toasts_hidden"] = json!(crate::toasts::hidden(&self.toasts()).map(|h| json!({"count": h.count, "label": h.label(), "level": h.level.name()})));
         out["toasts_all"] = json!(self.toasts_all);
-        out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "restarting": g.restart.blocks(), "restart": format!("{:?}", g.restart.phase()), "update": g.update, "failed": g.failed, "behind": g.behind, "mark": self.host_mark(g).map(|m| m.words()), "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());
+        out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "restarting": g.restart.blocks(), "restart": format!("{:?}", g.restart.phase()), "update": g.update, "failed": g.failed, "unpaired": g.unpaired, "behind": g.behind, "mark": self.host_mark(g).map(|m| m.words()), "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());
         out["link_opacity"] = json!(self.link_opacity());
                 out["modes"] = self.modes_json();
         out["last_link"] = json!(self.links.last);
@@ -1324,6 +1344,10 @@ impl Client {
             "heard": d.heard.as_ref().map(|h| json!({"owner": h.owner, "window": h.window, "text": h.text, "id": h.id})),
             "model_on_disk": self.speech.manage.chosen.on_disk(&crate::speech_models::root())});
         let (m, root) = (&self.speech.manage, crate::speech_models::root());
+        out["speech_voice"] = json!({"picked": self.speech.manage.picked_voice().map(|v| v.id.clone()), "language": self.speech.manage.language, "menu": self.settings_menu.built,
+            "voices": self.speech.manage.voices.iter().map(|v| json!({"id": v.id, "name": v.name, "detail": v.detail(&self.speech.manage.language)})).collect::<Vec<_>>()});
+        out["speech_narrator"] = json!(["claude", "codex"].iter().filter_map(|a| self.settings.setting(&format!("agent.{a}.voice_model")))
+            .map(|s| json!({"key": s.key, "value": s.value, "default": s.default, "choices": s.choices})).collect::<Vec<_>>());
         out["speech_models"] = json!({"chosen": m.chosen.folder, "offered": m.offered.map(|o| o.folder), "problem": m.problem,
             "downloading": m.downloading.map(|(d, f)| json!({"model": d.folder, "fraction": f})),
             "models": crate::speech_models::ALL.iter().map(|x| json!({"folder": x.folder, "name": x.name, "size": x.size(), "source": x.source, "dir": x.dir(&root), "on_disk": x.on_disk(&root)})).collect::<Vec<_>>()});

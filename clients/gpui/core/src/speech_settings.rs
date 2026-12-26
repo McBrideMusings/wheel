@@ -8,6 +8,57 @@ use crate::voice::{self, Voice};
 /// The reply Settings › Speech speaks so the person hears voice mode's voice before using it.
 pub const SAMPLE_REPLY: &str = "I ran the tests in the daemon. Two failed: the lease test timed out, and the voice line test expected a newline. Want me to fix them?";
 
+/// Said under the voice when the person wants a better one.
+pub const BETTER_VOICES: &str = "Better voices: System Settings › Accessibility › Spoken Content.";
+
+const VOICE: &str = "voice";
+
+/// A voice macOS can speak with; `quality` is AVSpeechSynthesisVoiceQuality's raw value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceOption {
+    pub id: String,
+    pub name: String,
+    pub language: String,
+    pub quality: isize,
+}
+
+impl VoiceOption {
+    /// "Compact", "Enhanced" or "Premium", with the region when it is not `language`'s.
+    pub fn detail(&self, language: &str) -> String {
+        let quality = match self.quality {
+            2 => "Enhanced",
+            3 => "Premium",
+            _ => "Compact",
+        };
+        match self.language.split_once('-') {
+            Some((_, region)) if self.language != language => format!("{quality}, {region}"),
+            _ => quality.to_owned(),
+        }
+    }
+}
+
+/// The voices of `language`'s tongue ("en" of "en-US"), one per name and region at its best
+/// quality: best first, then `language`'s own region, then by name.
+pub fn listed(mut voices: Vec<VoiceOption>, language: &str) -> Vec<VoiceOption> {
+    let tongue = |l: &str| l.split('-').next().unwrap_or_default().to_owned();
+    voices.retain(|v| tongue(&v.language) == tongue(language));
+    voices.sort_by(|a, b| (-a.quality, a.language != language, &a.name, &a.language).cmp(&(-b.quality, b.language != language, &b.name, &b.language)));
+    let mut seen = std::collections::HashSet::new();
+    voices.retain(|v| seen.insert((v.name.clone(), v.language.clone())));
+    voices
+}
+
+/// The voice the person picked on this Mac, if they picked one.
+pub fn voice(root: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(root.join(VOICE)).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+/// Keep `id` as the voice across launches.
+pub fn choose_voice(root: &std::path::Path, id: &str) -> Result<(), String> {
+    std::fs::create_dir_all(root).map_err(|e| format!("could not make {}: {e}", root.display()))?;
+    std::fs::write(root.join(VOICE), id).map_err(|e| format!("could not save the voice in {}: {e}", root.display()))
+}
+
 /// What Settings › Speech shows besides what is on disk.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Manage {
@@ -20,11 +71,25 @@ pub struct Manage {
     pub offered: Option<Model>,
     /// Why the last download, removal or choice failed or was refused.
     pub problem: Option<String>,
+    /// The installed voices of this Mac's language, read when the page opens.
+    pub voices: Vec<VoiceOption>,
+    pub language: String,
+    /// The voice picked here and the system's default, as identifiers.
+    pub voice_id: Option<String>,
+    pub default_voice: Option<String>,
+}
+
+impl Manage {
+    /// The voice replies are spoken in: the picked one, else the system's default.
+    pub fn picked_voice(&self) -> Option<&VoiceOption> {
+        let find = |id: &Option<String>| id.as_ref().and_then(|id| self.voices.iter().find(|v| &v.id == id));
+        find(&self.voice_id).or_else(|| find(&self.default_voice))
+    }
 }
 
 impl Default for Manage {
     fn default() -> Self {
-        Manage { chosen: speech_models::PARAKEET, downloading: None, offered: None, problem: None }
+        Manage { chosen: speech_models::PARAKEET, downloading: None, offered: None, problem: None, voices: vec![], language: String::new(), voice_id: None, default_voice: None }
     }
 }
 
@@ -233,5 +298,30 @@ mod tests {
         let mut fresh = Manage::default();
         assert_eq!(fresh.download(PARAKEET, &composer, &v), vec![]);
         assert_eq!(fresh.problem.as_deref(), Some("Another download is running."));
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+
+    fn v(name: &str, language: &str, quality: isize) -> VoiceOption {
+        VoiceOption { id: format!("{name}.{language}.{quality}"), name: name.into(), language: language.into(), quality }
+    }
+
+    #[test]
+    fn the_list_is_one_tongue_best_first_and_once_each() {
+        let all = vec![v("Samantha", "en-US", 1), v("Daniel", "en-GB", 1), v("Thomas", "fr-FR", 3), v("Samantha", "en-US", 1), v("Nora", "en-US", 2)];
+        let got: Vec<_> = listed(all, "en-US").iter().map(|x| format!("{} {}", x.name, x.detail("en-US"))).collect();
+        assert_eq!(got, ["Nora Enhanced", "Samantha Compact", "Daniel Compact, GB"]);
+    }
+
+    #[test]
+    fn the_picked_voice_is_kept() {
+        let root = std::env::temp_dir().join(format!("wheel-voice-{}", std::process::id()));
+        assert_eq!(voice(&root), None);
+        choose_voice(&root, "nora").unwrap();
+        assert_eq!(voice(&root).as_deref(), Some("nora"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
