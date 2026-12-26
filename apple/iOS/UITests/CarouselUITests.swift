@@ -57,8 +57,25 @@ final class CarouselUITests: XCTestCase {
         app.openSpace()
         expectPages("[grid] grid popped popped tray")
         sync("page-1")
+
+        // A web pane keeps a sideways drag on its canvas and passes one on its plain page to the pager.
+        swipeLeft()
+        expectPages("grid [grid] popped popped tray")
+        sync("web-pane")
+        for (from, to) in [(0.85, 0.15), (0.15, 0.85)] {
+            swipe(from: from, to: to, dy: 0.3)
+            Thread.sleep(forTimeInterval: 2)
+            expectPages("grid [grid] popped popped tray")
+        }
+        swipe(from: 0.85, to: 0.15, dy: 0.7)
+        expectPages("grid grid [popped] popped tray")
+        swipeRight()
+        expectPages("grid [grid] popped popped tray")
+        swipe(from: 0.15, to: 0.85, dy: 0.7)
+        expectPages("[grid] grid popped popped tray")
         for (n, want) in ["grid [grid] popped popped tray", "grid grid [popped] popped tray", "grid grid popped [popped] tray"].enumerated() {
-            swipeLeft()
+            // The second page is the web pane, whose top half is the canvas that keeps a drag.
+            swipe(from: 0.85, to: 0.15, dy: n == 1 ? 0.7 : 0.4)
             expectPages(want)
             if n == 1 { shot("popped-page") }
             sync("page-\(n + 2)")
@@ -132,13 +149,14 @@ final class CarouselUITests: XCTestCase {
     }
 
     /// A finger across the middle of the pager, away from the composer and the title.
-    private func swipe(from: CGFloat, to: CGFloat) {
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.4))
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.4))
+    private func swipe(from: CGFloat, to: CGFloat, dy: CGFloat = 0.4) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: from, dy: dy))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: to, dy: dy))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     private func swipeLeft() { swipe(from: 0.85, to: 0.15) }
+    private func swipeRight() { swipe(from: 0.15, to: 0.85) }
 
     /// Polls up to 15 s for `condition`.
     private func waitUntil(_ condition: () -> Bool) -> Bool {

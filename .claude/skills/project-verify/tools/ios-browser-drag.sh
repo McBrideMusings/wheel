@@ -2,7 +2,10 @@
 # Phone browser drags (wheel-zpa4.2.10.21): on a browser pane, left and right drags reach the page
 # and never change pane or go back; the header and an agent page still change pane; a swipe up on the
 # header and a scroll of a tall page tuck it; a tap on the pane's name opens the panel, whose bookmark
-# opens its page. Driven with
+# opens its page. Then one page per rule for who gets a sideways drag, bare and in a cross-origin
+# frame: a plain page passes it to the pager; `touch-action`, a row that can still scroll, a range
+# input and `preventDefault` keep it; a page too busy to answer passes it on. A frame's case listens
+# on an element: WebKit lets no frame's `window` listener cancel a touch. Driven with
 # real drags by WheelPhoneUITests/BrowserDragUITests against this script's own wheeld. At each step
 # the test writes `$SYNC/step-<name>`; this script checks wheeld, the page and phone.log, then
 # acknowledges.
@@ -35,6 +38,38 @@ EOF
 cp "$SITE/index.html" "$SITE/two.html"
 sed -i '' 's#<h1>Board</h1>#<h1>Board two</h1>#' "$SITE/two.html"
 { printf '<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>tall</title><h1>Tall</h1>'; for i in $(seq 1 200); do printf '<p>line %s</p>' "$i"; done; } >"$SITE/tall.html"
+# One page per case of who gets a sideways drag, and each again inside a cross-origin frame.
+python3 - "$SITE" <<'EOF'
+import html, pathlib, sys
+site = pathlib.Path(sys.argv[1])
+head = '<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">' \
+    '<style>html,body{margin:0;height:100%;overflow:hidden}.fill{height:100%}.row{overflow-x:auto;height:100%}' \
+    '.wide{width:1000%;height:100%}input,iframe{width:100%;height:100%;border:0;margin:0}</style>'
+row = '<div class="row" id="row"><div class="wide">wide</div></div><script>row.scrollLeft = %s</script>'
+cases = {
+    'plain': '<p>plain</p>',
+    'pany': '<div class="fill" style="touch-action:pan-y">pan-y</div>',
+    'mid': row % 'row.scrollWidth / 2',
+    'start': row % '0',
+    'end': row % 'row.scrollWidth',
+    'range': '<input type="range" id="range" min="0" max="100" value="50">',
+    'onstart': '<div class="fill">stops on touchstart</div><script>document.querySelector(".fill").addEventListener("touchstart", e => e.preventDefault(), {passive: false})</script>',
+    'onmove': '<div class="fill">stops on touchmove</div><script>document.querySelector(".fill").addEventListener("touchmove", e => e.preventDefault(), {passive: false})</script>',
+    'press': '<p style="font-size:40px">words to press and drag across the page words to press and drag across the page words to press and drag</p>',
+    # The selected text ends at the middle of the screen, where the drag starts.
+    'handle': '<div id="word" style="position:fixed;right:50%;top:calc(50% - 50px);font-size:60px;line-height:100px;white-space:nowrap">selected</div>'
+        '<script>const r = document.createRange(); r.selectNodeContents(word); getSelection().addRange(r)</script>',
+    'busy': '<p>busy</p><script>addEventListener("touchstart", () => { const t = Date.now(); while (Date.now() - t < 1500); })</script>',
+}
+for name, body in cases.items():
+    (site / f'{name}.html').write_text(f'{head}<title>{name}</title>{body}')
+    if name not in ('busy', 'press', 'handle'):
+        inner = html.escape(head + body, quote=True)
+        (site / f'frame-{name}.html').write_text(f'{head}<title>frame-{name}</title><iframe sandbox="allow-scripts" srcdoc="{inner}"></iframe>')
+# A plain frame inside an element that keeps drags: the frame cannot see it, the page around it does.
+plain = html.escape(head + cases['plain'], quote=True)
+(site / 'frame-held.html').write_text(f'{head}<title>frame-held</title><div class="fill" style="touch-action:none"><iframe sandbox="allow-scripts" srcdoc="{plain}"></iframe></div>')
+EOF
 python3 -m http.server "$SPORT" --bind 127.0.0.1 --directory "$SITE" >"$SCR/site.log" 2>&1 &
 SITE_PID=$!
 trap 'kill "$SITE_PID" 2>/dev/null; ios_cleanup' EXIT
@@ -110,5 +145,23 @@ if step scrolled-up; then
   check "phone.log has the scroll up's return" plog "browser pane $P1 bars shown by scroll"
   ack scrolled-up
 fi
+# Each case page: the phone goes there, then the test drags on it.
+page_is() { [ "$(peval document.title | tr -d '"')" = "$1" ]; }
+for c in press handle plain pany mid start end range onstart onmove frame-plain frame-pany frame-mid frame-start frame-end \
+         frame-range frame-onstart frame-onmove frame-held busy; do
+  if step "case-$c"; then
+    w pane page "$P1" "http://localhost:$SPORT/$c.html" --on phone >/dev/null
+    check "the phone is on the $c page" poll 20 page_is "$c"
+    sleep 1
+    ack "case-$c"
+  fi
+  if step "done-$c"; then
+    case "$c" in
+      mid) eq "the row scrolled under the finger" "$(peval 'row.scrollLeft > 0')" true ;;
+      range) check "the range input moved (value $(peval range.value))" test "$(peval range.value)" != 50 ;;
+    esac
+    ack "done-$c"
+  fi
+done
 ios_ui_finish browser-drag
 finish

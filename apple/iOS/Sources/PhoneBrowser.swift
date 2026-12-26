@@ -84,7 +84,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         // The scroll view must start a page below the status bar, or WebKit reads it as scrolled and takes the bar's
         // height off `innerHeight` a second time.
         view.scrollView.contentInsetAdjustmentBehavior = .always
-        view.addGestureRecognizer(PageSwipeHold())
+        view.addGestureRecognizer(PageSwipeHold(page: view))
         view.addGestureRecognizer(touches)
         // A page that moves itself (history.pushState) changes the URL with no navigation.
         watches.append(view.observe(\.url, options: [.new]) { [weak self] web, _ in
@@ -253,6 +253,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         scripts.addUserScript(WKUserScript(source: BrowserConsole.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         scripts.addUserScript(WKUserScript(source: PageSoundScript.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         scripts.addUserScript(WKUserScript(source: PageFrames.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        scripts.addUserScript(PageSwipeHold.userScript)
         scripts.addUserScript(WKUserScript(source: Self.inlineVideoFile, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let cookies { scripts.addUserScript(LoopbackCookies.cookieScript(cookies)) }
     }
