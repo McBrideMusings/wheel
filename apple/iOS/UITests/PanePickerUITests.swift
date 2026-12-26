@@ -112,6 +112,16 @@ final class PanePickerUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         shot("no-agents")
         sync("no-agents")
+
+        // With the keyboard up only the rows nearest the buttons show. A drag on the list reaches the rest.
+        let bead = row("artifact:project/bead-board")
+        let window = app.windows.firstMatch
+        for _ in 0 ..< 5 where !(bead.exists && bead.isHittable) {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        }
+        XCTAssertTrue(bead.exists && bead.isHittable, "a drag on the list reaches the artifacts")
+        shot("scrolled")
     }
 
     /// A wheeld with no `plugin_ls` (ADR-0050): no plugin group, everything else as before.
