@@ -89,11 +89,15 @@ struct TerminalPage: View {
             }
             .onAppear { termState.inputAccessoryItems = [] }
             .overlay(alignment: .center) {
-                if !terminal.attached {
-                    ProgressView(model.connection == .connected ? "Attaching…" : "Connecting…")
-                        .padding()
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                ZStack {
+                    if !terminal.attached {
+                        ProgressView(model.connection == .connected ? "Attaching…" : "Connecting…")
+                            .padding()
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                            .transition(PageMotion.lateNotice)
+                    }
                 }
+                .animation(.default, value: terminal.attached)
             }
     }
 }

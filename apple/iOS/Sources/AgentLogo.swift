@@ -11,6 +11,8 @@ enum PaneTile: Equatable {
     case files
     /// A pane showing Wheel's settings.
     case settings
+    /// A pane with nothing in it.
+    case empty
 
     private static let agentAssets: Set<String> = ["claude", "codex", "pi"]
 
@@ -24,7 +26,7 @@ enum PaneTile: Equatable {
 
     init(_ kind: PaneKind) {
         switch kind {
-        case .empty: self = .terminal
+        case .empty: self = .empty
         case let .terminal(_, agent): self = agent.map { Self.agent($0.name, fallback: .terminal) } ?? .terminal
         case let .agent(_, harness, _): self = Self.agent(harness)
         case .web: self = .artifact
@@ -51,6 +53,10 @@ enum PaneTile: Equatable {
         case .settings:
             tile(size: size, background: Racks.Tone.surfaceRaised.color) {
                 Image(systemName: "gearshape").font(.system(size: size * 0.58)).foregroundStyle(Racks.Tone.textPrimary.color)
+            }
+        case .empty:
+            tile(size: size, background: Racks.Tone.surfaceRaised.color) {
+                Image(systemName: "rectangle.dashed").font(.system(size: size * 0.55)).foregroundStyle(Racks.Tone.textPrimary.color)
             }
         case .files:
             tile(size: size, background: Racks.Tone.surfaceRaised.color) {

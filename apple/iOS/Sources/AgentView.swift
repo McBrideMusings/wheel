@@ -7,6 +7,8 @@ import WheelUI
 /// here; a row that needs the person ends in its own request button, which opens the whole request.
 struct MachineAgentsView: View {
     let model: PhoneModel
+    /// The agents to list: home's search narrows them.
+    let include: (AgentRow) -> Bool
     /// Opens the chat of `row` on this machine.
     let open: (AgentRow) -> Void
     /// Opens the request `perm` of `row`.
@@ -19,7 +21,7 @@ struct MachineAgentsView: View {
     @Namespace private var cards
 
     var body: some View {
-        let rows = model.agentRows(scope: .all)
+        let rows = model.agentRows(scope: .all).filter(include)
         let groups = agentGroups(agents: rows.map { entry($0) })
         VStack(alignment: .leading, spacing: 0) {
             if rows.isEmpty {

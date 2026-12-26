@@ -1553,6 +1553,8 @@ async fn an_agent_started_with_a_directory_runs_there_and_the_pane_says_so() {
     let url = start_daemon().await;
     let worktree = std::env::temp_dir().join(format!("wheel-dir-{}", std::process::id()));
     std::fs::create_dir_all(&worktree).unwrap();
+    // A pane holds the resolved path, and macOS's temp directory is behind a symlink.
+    let worktree = std::fs::canonicalize(worktree).unwrap();
     let (_, pane) = space(&url, "/tmp").await;
 
     let relative = pane_start_in(&url, &pane, "some/where").await;

@@ -71,3 +71,53 @@ fn a_narrow_sidebar_folds_its_buttons_and_the_filter_takes_typing(cx: &mut TestA
     rig.cx.run_until_parked();
     assert!(rig.window.update(&mut rig.cx, |c, _, _| c.win.sidebar_filter.is_none()).unwrap(), "Escape closes it");
 }
+
+#[gpui::test]
+fn dragging_a_session_heading_reorders_it_on_the_machine_that_holds_it(cx: &mut TestAppContext) {
+    use crate::directory::{Ask, Group};
+    let mut rig = rig(cx);
+    let endpoint = crate::daemon::Endpoint::new("ws://127.0.0.1:2/ws", &std::env::temp_dir().join(format!("wheel-composer-test-{}/token", std::process::id()))).unwrap();
+    crate::directory::clear();
+    let away = Group { key: "b".into(), id: "b".into(), name: "dev".into(), color: None, platform: String::new(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(),
+        sessions: vec![("b1".into(), "projects".into()), ("b2".into(), "game".into())], tabs: vec![("b1".into(), vec![]), ("b2".into(), vec![])] };
+    crate::directory::seed(away, endpoint, vec![]);
+    let mut asked = crate::directory::capture_asks();
+    rig.window.update(&mut rig.cx, |c, _, cx| {
+        c.sessions = ["n1", "n2"].map(|id| crate::layout::Session { id: id.into(), name: id.into(), spaces: vec![] }).into();
+        c.session_id = Some("n1".into());
+        c.set_sidebar(true);
+        cx.notify();
+    }).unwrap();
+    rig.cx.run_until_parked();
+    // The second heading of a host, dragged above its first.
+    let drag = |rig: &mut super::composer_tests::Rig, host: &str| {
+        rig.cx.update(|window, cx| window.draw(cx).clear());
+        let labels: Vec<_> = rig.window.update(&mut rig.cx, |c, _, _| c.sidebar_layout().labels.into_iter().filter(|l| l.host == host).map(|l| l.rect).collect()).unwrap();
+        let (from, to) = (point(px(labels[1].x + 30.), px(labels[1].y + labels[1].h / 2.)), point(px(labels[0].x + 30.), px(labels[0].y + 2.)));
+        rig.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        rig.cx.update(|window, cx| window.draw(cx).clear());
+        rig.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+        rig.cx.update(|window, cx| window.draw(cx).clear());
+        rig.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        rig.cx.run_until_parked();
+    };
+    let here = rig.window.update(&mut rig.cx, |c, _, _| c.server().to_owned()).unwrap();
+    drag(&mut rig, &here);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let sent: Vec<String> = rig.sent.try_iter().filter(|m| m.contains("session_reorder")).collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains(r#""session":"n2""#) && sent[0].contains(r#""index":0"#), "{sent:?}");
+    // Let go over the grid: nothing moves.
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    let label = rig.window.update(&mut rig.cx, |c, _, _| c.sidebar_layout().labels.into_iter().find(|l| l.host == "b").unwrap().rect).unwrap();
+    rig.cx.simulate_mouse_down(point(px(label.x + 30.), px(label.y + label.h / 2.)), MouseButton::Left, Modifiers::default());
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    rig.cx.simulate_mouse_move(point(px(600.), px(label.y)), Some(MouseButton::Left), Modifiers::default());
+    rig.cx.simulate_mouse_up(point(px(600.), px(label.y)), MouseButton::Left, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert!(asked.try_recv().is_err(), "a release outside the sidebar moves nothing");
+    drag(&mut rig, "b");
+    let ask = asked.try_recv().expect("the other machine is asked");
+    assert!(matches!(ask, Ask::Reorder { ref server, ref session, index: 0 } if server == "b" && session == "b2"), "not the reorder of b2");
+    crate::directory::clear();
+}
