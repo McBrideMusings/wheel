@@ -46,6 +46,10 @@ expect_phone() {
 ios_ui_start CarouselUITests/testCarousel "WHEEL_TRAY=$P5,$P6"
 
 n=0
+if step page-1; then
+  check "phone.log has the short drag springing back" plog "home swipe: back at"
+  check "phone.log has the swipe home" plog "home swipe: home at"
+fi
 for p in "$P1" "$P2" "$P3" "$P4"; do
   n=$((n + 1))
   if step "page-$n"; then

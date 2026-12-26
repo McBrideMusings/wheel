@@ -13,6 +13,11 @@ struct SpaceCarousel: View {
     @State private var openTray: String?
     /// The panes list, in place of the page: the space's panes, then its agents. A page header's title opens it.
     @State private var panesOpen = false
+    /// How far right a swipe from the first page has the space; home draws it there.
+    @Binding var homeDrag: CGFloat
+    @State private var homeSwipe = HomeSwipeDrag()
+    /// Whether the drag on a space with no panes is sideways; nil between drags.
+    @State private var emptyDrag: Bool?
     /// The plugin view drawn over the whole window (ADR-0064), by address; none shows the space.
     @State private var viewShown: String?
     /// The gear's Settings while it is open, a new sheet each time, so its opening page is its own.
@@ -46,17 +51,31 @@ struct SpaceCarousel: View {
                         ContentUnavailableView(connectionText, systemImage: "rectangle.on.rectangle")
                             .accessibilityIdentifier("no panes")
                             .frame(maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            // No pager here to drive the swipe home.
+                            .gesture(DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                                // Sideways from its first move, as the pager's drag is read; else it is not a swipe.
+                                .onChanged { drag in
+                                    if emptyDrag == nil { emptyDrag = drag.translation.width > abs(drag.translation.height) }
+                                    if emptyDrag == true { homeDrag = max(0, drag.translation.width) }
+                                }
+                                .onEnded { drag in
+                                    if emptyDrag == true { homeSwipe.end(translation: drag.translation.width, velocity: drag.velocity.width, width: geo.size.width) }
+                                    emptyDrag = nil
+                                })
                     } else {
                         TabView(selection: $page) {
                             ForEach(panes, id: \.id) { pane in
                                 paneView(pane, frame)
                                     // Each page of the pager keeps its own safe area, so each gives it up.
                                     .ignoresSafeArea(.container, edges: bleed ? .vertical : model.pluginPanes[pane.id] != nil && pluginFoot ? .bottom : [])
+                                    .background(PagerFinder(found: homeSwipe.attach))
                                     .tag(Optional(pane.id))
                             }
                             if !pages.tray.isEmpty {
                                 BackgroundedPage(model: model, tray: pages.tray, open: $openTray, keptTop: frame.keptTop, back: goHome) { paneView($0, frame) }
                                     .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
+                                    .background(PagerFinder(found: homeSwipe.attach))
                                     .tag(Optional(Pages.trayID))
                             }
                         }
@@ -106,6 +125,13 @@ struct SpaceCarousel: View {
                 }
             }
             .animation(PageMotion.arrive, value: viewShown == nil)
+        }
+        .onAppear {
+            homeDrag = 0
+            homeSwipe.moved = { homeDrag = $0 }
+            homeSwipe.goHome = goHome
+            // Read at each drag: the page and the open tray pane as they are then.
+            homeSwipe.atFirstPage = { self.pages.index(of: page) == 0 && !(page == Pages.trayID && openTray != nil) }
         }
         .onChange(of: model.activeSpace?.id) { _, _ in panesOpen = false }
         .onChange(of: model.activeSpace?.focus, initial: true) { _, focus in follow(focus) }
