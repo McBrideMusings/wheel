@@ -24,6 +24,13 @@ public final class LinkPreviews {
         linkLabel(name: titles[url] ?? linkHost(url: url))
     }
 
+    /// `text` with each link as what its chip reads, for a title no chip can be drawn in.
+    public func named(_ text: String) -> String {
+        linksIn(text: text).reduce(text) { out, url in
+            out.range(of: url).map { out.replacingCharacters(in: $0, with: label(url)) } ?? out
+        }
+    }
+
     /// What `url`'s chip draws from: a change means it is drawn again.
     func drawn(_ url: String) -> String {
         "\(url)|\(label(url))|\(icons[url] != nil)"
@@ -233,7 +240,8 @@ struct LinkTextView: UIViewRepresentable {
             textView.textStorage.enumerateAttribute(.chipLink, in: NSRange(location: 0, length: textView.textStorage.length)) { link, range, _ in
                 if link != nil { shown += range.length }
             }
-            if pending != shown { show(now, chipping: false) }
+            // After the event: UIKit moves the caret again once a paste has told its delegate.
+            if pending != shown { Task { @MainActor in self.show(self.plainText(), chipping: false) } }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {

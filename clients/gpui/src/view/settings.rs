@@ -1781,7 +1781,7 @@ impl Client {
         let blocks = markdown::parse(&wheel_chat::marks::reply_markdown(wheel_chat::sample::chat_sample(), String::new()));
         // Nothing in the sample leads anywhere.
         let open_link: wheel_views::chat::OpenLink = std::rc::Rc::new(|_, _, _, _, _| {});
-        let mut texts = Texts { agent: KEY.to_owned(), row: 0, next: 0, selection: None, hover: None, drawn: &self.drawn, pictures: &self.pictures, kept: None, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, last_layout: None, narrow: false, wraps: &self.wraps, dir: DIR.to_owned(), open_link, body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let mut texts = Texts { agent: KEY.to_owned(), row: 0, next: 0, selection: None, hover: None, drawn: &self.drawn, pictures: &self.pictures, kept: None, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, overlays: vec![], last_layout: None, narrow: false, wraps: &self.wraps, dir: DIR.to_owned(), open_link, body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
         let column = super::blocks_el(&blocks, &mut texts, &self.highlights, cx);
         div().id("settings-type-sample").flex_none().max_h(px(360.)).overflow_y_scroll().p_3().rounded_md().border_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).bg(rgb(crate::racks::SURFACE_SHEET))
             .child(super::rem::RemScope::new(px(crate::transcript::chat_rem(look.size))).w_full().font_family(look.family).line_height(gpui::relative(look.line_height as f32)).child(column))
@@ -2060,7 +2060,7 @@ impl Client {
             let on_disk = model.on_disk(&root);
             let downloading = m.downloading.filter(|(x, _)| *x == model).map(|(_, f)| f);
             let in_use = crate::speech_settings::in_use(&model, &m.chosen, d, v);
-            let role = if model == speech_models::SILERO_VAD { "Hears when you stop speaking, for voice mode" } else if model == m.chosen { "Speech to text, in use" } else { "Speech to text" };
+            let role = if model == speech_models::SILERO_VAD { "Hears when you stop speaking, for voice mode" } else if model == speech_models::SMART_TURN { "Judges whether you finished your sentence, for voice mode" } else if model == m.chosen { "Speech to text, in use" } else { "Speech to text" };
             let status = match (downloading, on_disk) {
                 (Some(f), _) => format!("Downloading, {}%", (f * 100.).floor() as u32),
                 (None, true) => "On this Mac".to_owned(),
