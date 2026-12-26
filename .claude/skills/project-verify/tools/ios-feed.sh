@@ -32,6 +32,8 @@ cat >"$SITE/game.html" <<'EOF'
 <script>
 var g = c.getContext('webgl'); window.frames_ = 0; window.hit = null;
 (function draw() { frames_++; g.clearColor(0, 0.2 + (frames_ % 60) / 200, 0.6, 1); g.clear(g.COLOR_BUFFER_BIT); requestAnimationFrame(draw) })();
+window.seen = [];
+['touchstart', 'pointerdown', 'pointercancel', 'pointerup', 'touchend'].forEach(function (n) { addEventListener(n, function () { seen.push(n) }, true) });
 addEventListener('pointerdown', function (e) { hit = [e.clientX, e.clientY]; dot.style.display = 'block'; dot.style.left = (e.clientX - 6) + 'px'; dot.style.top = (e.clientY - 6) + 'px' });
 </script>
 EOF
@@ -110,6 +112,9 @@ EOF
   check "the pointer ($FX,$FY) is where the page drew the finger ($DX,$DY), within 8 px" sh -c "[ '$DX' != none ] && [ \$(( $FX - $DX )) -le 8 ] && [ \$(( $DX - $FX )) -le 8 ] && [ \$(( $FY - $DY )) -le 8 ] && [ \$(( $DY - $FY )) -le 8 ]"
   eq "the phone's copy takes no input" "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '[{"type":"click","x":1,"y":1}]' "http://127.0.0.1:$PORT/feed/$P1/phone/input")" 403
   echo "the page recorded the finger at $(game 'JSON.stringify(hit)')"
+  HEARD="$(game 'seen.join()')"
+  echo "the page heard $HEARD"
+  check "the page heard the finger" sh -c "echo '$HEARD' | grep -q pointerdown"
   ack pressed
 fi
 if step stopped; then
