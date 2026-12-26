@@ -3129,7 +3129,7 @@ async fn keep_paired(
             label: label.clone(),
             id: id.clone(),
             addresses: vec![address],
-            answered: Some(url),
+            answered: Some(url.clone()),
             enabled: true,
         }),
     }
