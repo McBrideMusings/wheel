@@ -46,6 +46,9 @@ struct WheelActivityAttributes: ActivityAttributes {
 struct AnswerPermissionIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Answer a permission request"
     static let isDiscoverable = false
+    /// Allow lets an agent run a command on the server, so a locked phone asks for Face ID or the
+    /// passcode before the answer is sent.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Server") var server: String
     @Parameter(title: "Request") var request: String

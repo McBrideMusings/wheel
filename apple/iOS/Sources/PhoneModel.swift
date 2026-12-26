@@ -73,74 +73,7 @@ final class PhoneModel {
     /// The name a page of `space` goes by: a mirror's title, the name the pane was given, else its kind's.
     func pageName(_ pane: String, in space: SpaceInfo) -> String {
         let kind = space.allPanes.first { $0.id == pane }?.kind
-        return mirror(pane)?.title ?? space.paneNames[pane] ?? kind.flatMap { PhoneCommands.paneName($0, status: nil) } ?? kind?.name ?? pane
-    }
-
-    /// The panes pinned in each space, drawn as a sheet over the carousel in place of a page. Saved per paired Mac,
-    /// since each Mac's ids are its own; the phone holds them alone and wheeld never hears of a pin (ADR-0022).
-    private(set) var pins = Pins()
-    /// Each space's pin sheet as last moved: the pinned pane it shows and where it sits. Held for this launch only.
-    private var sheets: [String: PinSheet] = [:]
-
-    /// The pin sheet of `space`: the pinned pane it shows (the first pinned until the person picks one) and its
-    /// position (low until moved); nil while the space has no pins.
-    func sheet(in space: String) -> PinSheet? {
-        let list = pins.pinned(in: space)
-        guard let first = list.first else { return nil }
-        let held = sheets[space]
-        let pane = held.map(\.pane).flatMap { list.contains($0) ? $0 : nil } ?? first
-        return PinSheet(pane: pane, position: held?.position ?? .low)
-    }
-
-    /// Pin `pane` in its space: it leaves the carousel and the sheet shows it at low.
-    func pin(_ pane: String) {
-        guard let space = spaceId(ofPane: pane) else { return }
-        pins.pin(pane, in: space)
-        sheets[space] = PinSheet(pane: pane, position: .low)
-        savePins()
-        Log.info("pin \(pane) in \(space): pinned \(pins.pinned(in: space)), sheet low")
-        showTerm()
-    }
-
-    /// Unpin `pane` of the shown space: it goes back to the carousel, and the sheet shows the next pinned pane.
-    func unpin(_ pane: String) {
-        guard let space = activeSpace?.id else { return }
-        pins.unpin(pane, in: space)
-        if sheets[space]?.pane == pane { sheets[space]?.pane = pins.pinned(in: space).first ?? pane }
-        savePins()
-        Log.info("unpin \(pane) in \(space): pinned \(pins.pinned(in: space))")
-        showTerm()
-    }
-
-    /// Show pinned pane `pane` in the shown space's sheet, where the sheet already sits.
-    func showPinned(_ pane: String) {
-        guard let space = activeSpace?.id, let held = sheet(in: space), pins.isPinned(pane, in: space), held.pane != pane else { return }
-        sheets[space] = PinSheet(pane: pane, position: held.position)
-        Log.info("sheet \(space): shows \(pane)")
-        showTerm()
-    }
-
-    /// Move the shown space's sheet to `position`, as a drag ending there or the hidden sheet's button does.
-    func moveSheet(to position: SheetPosition) {
-        guard let space = activeSpace?.id, let held = sheet(in: space), held.position != position else { return }
-        sheets[space] = PinSheet(pane: held.pane, position: position)
-        Log.info("sheet \(space): \(held.position.rawValue) -> \(position.rawValue)")
-        showTerm()
-    }
-
-    private static func pinsKey(_ host: SavedHost) -> String { "pins \(host.key)" }
-
-    private func savePins() {
-        guard let saved else { return }
-        UserDefaults.standard.set(pins.bySpace, forKey: Self.pinsKey(saved))
-    }
-
-    /// The pins saved at the last launch for this Mac.
-    private func restorePins() {
-        let kept = saved.flatMap { UserDefaults.standard.dictionary(forKey: Self.pinsKey($0)) as? [String: [String]] } ?? [:]
-        pins = Pins(kept)
-        sheets = [:]
-        Log.info("pins restored: \(pins.bySpace.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.joined(separator: ","))" }.joined(separator: " "))")
+        return mirror(pane)?.title ?? space.paneNames[pane].map(LinkPreviews.shared.named) ?? kind.flatMap { PhoneCommands.paneName($0, status: nil) } ?? kind?.name ?? pane
     }
 
     /// The space this phone shows; nil while the shown session holds none.
@@ -158,6 +91,9 @@ final class PhoneModel {
     /// What to show once the daemon's answer names the space, pane or session an op made.
     private enum ShowWhenMade { case space, pane, session }
     private var showWhenMade: [UInt64: ShowWhenMade] = [:]
+    /// Home's closure per request, and the made one's until the layout holding it is on screen.
+    private var openWhenMade: [UInt64: () -> Void] = [:]
+    private var openOnceShown: (id: String, open: () -> Void)?
     /// What each `pane_split` request puts in its new pane once it is made, by request id.
     private var startWhenMade: [UInt64: (String) -> Void] = [:]
     /// A clicked link's line for a Files pane the layout does not hold yet, by pane id.
@@ -172,6 +108,9 @@ final class PhoneModel {
     private var cardPages: [String: WebPane] = [:]
     /// The phone's own browser of each browser pane in the layout.
     private(set) var browsers: [String: PhoneBrowser] = [:]
+    /// The feed being sent of each watched browser pane, and the task sending it (`PaneFeed.swift`).
+    var fed: [String: UInt64] = [:]
+    @ObservationIgnored var feedTasks: [String: Task<Void, Never>] = [:]
     /// The script, state and feeds of each plugin pane in the layout (ADR-0041), kept across swipes and layout changes.
     private(set) var pluginPanes: [String: PluginPaneLink] = [:]
     /// What plugin panes on this phone's other servers read of this one (docs/plugin-runtime.md, Other servers).
@@ -290,7 +229,7 @@ final class PhoneModel {
     private var dirReqs: [UInt64: String] = [:]
     /// A pairing being tried; it is saved to the Keychain only once the daemon answers.
     private var trying: Pairing?
-    private var client: DaemonClient?
+    var client: DaemonClient?
     /// Bumped for each connection, so a late callback from a replaced one is ignored.
     private var generation = 0
     /// Why the last pairing was not kept.
@@ -300,11 +239,6 @@ final class PhoneModel {
     /// The terminal the visible page shows. With the terms `embeds` the shown plugin page draws, the only ones attached,
     /// so the phone's grid size is the size the shell has while the page is up.
     private var shownTerm: String?
-    /// The pane the shown space's pin sheet draws while the sheet is up: shown as the visible page is, so its terminal, or a
-    /// plugin pane's embedded terminals, attach and size their shells.
-    private var sheetPane: String?
-    /// `sheetPane`'s terminal, when it is one.
-    private var sheetTerm: String?
     /// The surfaces plugin pages draw for `Terminal{pane}` (ADR-0042) and mirror pages draw for their source terminal, one
     /// per embed view while it is on screen, in the order they came up; each is its own Ghostty surface, never the terminal
     /// page's, since one surface draws in one view.
@@ -383,7 +317,7 @@ final class PhoneModel {
     }
 
     /// The client that answers the daemon's renders with their bytes, with this device's current credential.
-    private func renders() -> Renders? {
+    func renders() -> Renders? {
         daemonHTTP().map { Renders(client: $0.client, daemon: $0.url, token: $0.token) }
     }
 
@@ -608,6 +542,8 @@ final class PhoneModel {
         pendingShow = (nil, nil)
         pendingSession = nil
         pendingPane = nil
+        openWhenMade = [:]
+        openOnceShown = nil
         reportedView = nil
         for terminal in Array(terminals.values) + embeds { closeStream(terminal) }
         terminals = [:]
@@ -616,11 +552,7 @@ final class PhoneModel {
         terminalControllers = [:]
         terminalLooks = [:]
         shownTerm = nil
-        sheetTerm = nil
-        sheetPane = nil
         shownPane = nil
-        pins = Pins()
-        sheets = [:]
         pageDaemon.url = nil
         pageDaemon.token = nil
         pageDaemon.pairing = nil
@@ -634,6 +566,7 @@ final class PhoneModel {
         pickers = [:]
         forgetListingRequests()
         menuReqs = []
+        closeWaits = [:]
         earlier = [:]
         historyReqs = [:]
         consoleOutbox = [:]
@@ -651,6 +584,7 @@ final class PhoneModel {
     func disconnect() { close() }
 
     private func close() {
+        stopFeeds()
         generation += 1
         client?.stop()
         client = nil
@@ -684,6 +618,8 @@ final class PhoneModel {
             // A retry of a server that stopped answering reads as unreachable until it answers.
             if case .unreachable = connection, case .connecting = state {} else { connection = state }
             if state != .connected {
+                // wheeld ends a feed with its connection, and may hand the same id out again.
+                stopFeeds()
                 for terminal in terminals.values { terminal.attached = false }
                 // A read in flight is lost with the connection; the next layout makes the stores
                 // again, and each divider asks once more.
@@ -931,6 +867,8 @@ final class PhoneModel {
             chats[agent]?.commands = Set(commands)
         case let .agentTitle(agent, title):
             chats[agent]?.title = title
+        case let .panesRunning(req, running):
+            if let pending = closeWaits.removeValue(forKey: req) { finishClose(pending, running: running) }
         case let .paneInfo(_, pane, kind, fields, login):
             paneInfo[pane] = fields
             logins[pane] = PaneHeaderInfo(folder: fields.first { $0.label == "Directory" }?.value, login: login)
@@ -986,6 +924,10 @@ final class PhoneModel {
             webPanes[pane]?.reload()
             cardPages[pane]?.reload()
             browsers[pane]?.reload()
+        case let .feedStart(id, pane):
+            startFeed(id, pane: pane)
+        case let .feedStop(id):
+            stopFeed(id: id)
         case let .inspectPane(id, pane, op, arg):
             guard let browser = browsers[pane] else {
                 client?.send(.renderRefused(id: id, message: RenderRefusal.notShown))
@@ -1077,7 +1019,15 @@ final class PhoneModel {
                 if let space = spaces.first(where: { $0.allPanes.contains { $0.id == id } }) { focus(space: space.id, pane: id) } else { pendingPane = id }
             case nil: break
             }
+            if let open = openWhenMade.removeValue(forKey: req) {
+                openOnceShown = (id, open)
+                openIfShown()
+            }
         case let .error(req, _, message):
+            if let req, let pending = closeWaits.removeValue(forKey: req) {
+                Log.info("close: wheeld did not say what runs: \(message)")
+                finishClose(pending, running: [], blind: true)
+            }
             if let req, let pane = bookmarkReqs.removeValue(forKey: req) {
                 bookmarks[pane] = []
                 bookmarkFailures[pane] = message
@@ -1109,7 +1059,7 @@ final class PhoneModel {
                 settingRefusals[field] = message
                 Log.info("setting \(field.key) refused: \(message)")
             }
-            if let req { startWhenMade[req] = nil; showWhenMade[req] = nil }
+            if let req { startWhenMade[req] = nil; showWhenMade[req] = nil; openWhenMade[req] = nil }
             if let req, let asked = historyReqs.removeValue(forKey: req) {
                 // A refusal (a harness wheeld cannot read without loading) leaves Resume usable.
                 Log.info("pane \(asked.pane) earlier \(asked.id) refused: \(message)")
@@ -1164,6 +1114,7 @@ final class PhoneModel {
     /// no offer.
     private func offerBrowsers() {
         client?.send(.renderOffer)
+        if serverOffer.has("feed_offer_phone") { client?.send(.feedOfferPhone) }
     }
 
     /// Whether pane `pane`'s page makes sound where it is not on screen: on home, or while another pane's page shows.
@@ -1180,6 +1131,7 @@ final class PhoneModel {
     private func syncBrowsers() {
         let wanted = BrowserPanes.urls(spaces)
         for pane in browsers.keys where wanted[pane] == nil {
+            endFeed(pane, why: "the pane closed or changed kind")
             browsers[pane]?.close()
             browsers[pane] = nil
             consoleOutbox[pane] = nil
@@ -1464,7 +1416,6 @@ final class PhoneModel {
         if restorePending, !listed.isEmpty {
             restorePending = false
             restoreView()
-            restorePins()
         } else {
             view.layoutChanged(from: old, to: sessions)
         }
@@ -1481,13 +1432,7 @@ final class PhoneModel {
             pendingSession = nil
             selectSession(session)
         }
-        // A pinned pane that closed leaves its space's pins.
-        let kept = pins.kept(in: self.spaces)
-        if kept != pins {
-            Log.info("pins: \(pins.bySpace) -> \(kept.bySpace), a pinned pane closed")
-            pins = kept
-            savePins()
-        }
+        openIfShown()
         reportView()
         Log.info("layout: \(spaces.count) spaces, active \(active ?? "none"), panes \(activeSpace?.root.readingOrder.map(\.id) ?? []), statuses \(statusText)")
         for space in self.spaces {
@@ -1810,6 +1755,13 @@ final class PhoneModel {
         showTerm()
     }
 
+    /// `.created` can arrive before the layout that holds what was made, so home waits for both.
+    private func openIfShown() {
+        guard let made = openOnceShown, view.space == made.id || view.session == made.id else { return }
+        openOnceShown = nil
+        made.open()
+    }
+
     /// Show `session`: the space this phone last showed in it, else its first; nothing is sent but `view`.
     func selectSession(_ session: String) {
         guard sessions.contains(where: { $0.id == session }) else {
@@ -1863,11 +1815,12 @@ final class PhoneModel {
     }
 
     /// A new space in the shown session, starting in the folder of the pane on screen; home on that wheeld when no pane is shown.
-    func newSpace() {
+    func newSpace(open: @escaping () -> Void) {
         let dir = activeSpace.map { $0.dir(of: $0.focus) }.flatMap { $0.isEmpty ? nil : $0 }
         Log.info("new space at \(dir ?? "home")")
         let session = view.session
-        spaceOp(showing: .space) { .spaceCreate(req: $0, cwd: dir, focus: false, session: session) }
+        let req = spaceOp(showing: .space) { .spaceCreate(req: $0, cwd: dir, focus: false, session: session) }
+        if let req { openWhenMade[req] = open }
     }
 
     /// The folder empty pane `pane` opens in, as wheeld holds it.
@@ -1884,14 +1837,23 @@ final class PhoneModel {
         pickerAsked[pane] = nil
     }
 
+    func changeDir(ofPane pane: String, to path: String, force: Bool) {
+        let dir = path.trimmingCharacters(in: .whitespaces)
+        guard !dir.isEmpty else { return }
+        Log.info("pane \(pane) moves to \(dir)\(force ? ", ending what it runs" : "")")
+        spaceOp { .paneChangeDir(req: $0, pane: pane, dir: dir, force: force) }
+        pickerAsked[pane] = nil
+    }
+
     // MARK: Space and session ops, from home. A refusal reaches `spaceError`.
 
     /// The daemon's refusal of the last space or session op, shown as an alert until dismissed.
     var spaceError: String?
     private var spaceReqs: Set<UInt64> = []
 
-    private func spaceOp(showing: ShowWhenMade? = nil, _ make: (UInt64) -> ClientMsg) {
-        guard let client else { return }
+    @discardableResult
+    private func spaceOp(showing: ShowWhenMade? = nil, _ make: (UInt64) -> ClientMsg) -> UInt64? {
+        guard let client else { return nil }
         spaceError = nil
         let req = client.req()
         spaceReqs.insert(req)
@@ -1899,6 +1861,7 @@ final class PhoneModel {
         let msg = make(req)
         Log.info("space op: \((try? msg.json()) ?? "?")")
         client.send(msg)
+        return req
     }
 
     func renameSpace(_ space: String, to name: String) {
@@ -1912,9 +1875,10 @@ final class PhoneModel {
         spaceOp(showing: .pane) { .paneSplit(req: $0, pane: pane, dir: .right, focus: false) }
     }
     /// A new session holding one tab with an empty pane, at the shown space's folder (home when none), shown once it is made.
-    func newSession(named name: String) {
+    func newSession(named name: String, open: @escaping () -> Void) {
         let dir = activeSpace.map(\.dir).flatMap { $0.isEmpty ? nil : $0 } ?? "~"
-        spaceOp(showing: .session) { .sessionNew(req: $0, name: name.trimmingCharacters(in: .whitespaces), dir: dir) }
+        let req = spaceOp(showing: .session) { .sessionNew(req: $0, name: name.trimmingCharacters(in: .whitespaces), dir: dir) }
+        if let req { openWhenMade[req] = open }
     }
 
     // MARK: New Space folders
@@ -1975,11 +1939,6 @@ final class PhoneModel {
         return made
     }
 
-    /// The space holding `pane`, which the overview's ⋯ may name while another space is shown.
-    private func spaceId(ofPane pane: String) -> String? {
-        spaces.first { $0.allPanes.contains { $0.id == pane } }?.id
-    }
-
     private func spaceId(ofTerm term: String) -> String? {
         spaces.first { space in
             space.ownedPanes.contains { if case let .terminal(t, _) = $0.kind { return t == term } else { return false } }
@@ -2008,10 +1967,6 @@ final class PhoneModel {
 
     private func showTerm() {
         shownTerm = ownTerm(of: shownPane)
-        sheetPane = activeSpace.flatMap { space in sheet(in: space.id).flatMap { $0.position == .header ? nil : $0.pane } }
-        let term = ownTerm(of: sheetPane)
-        if term != sheetTerm { Log.info("sheet terminal: \(term ?? "none")") }
-        sheetTerm = term
         syncAttachments()
     }
 
@@ -2029,12 +1984,9 @@ final class PhoneModel {
         return (terminals[term].map { [$0] } ?? []) + embeds.filter { $0.term == term }
     }
 
-    /// The host prefix of an overview rect's terminal: streamed while on screen, and it never sizes the shell.
-    static let previewHost = "overview:"
-
     /// The embed of `term` on the shown plugin page that sizes the shell: the newest one up.
     private func drivingEmbed(of term: String) -> PhoneTerminal? {
-        embeds.last { $0.term == term && ($0.host == shownPane || ($0.host != nil && $0.host == sheetPane)) }
+        embeds.last { $0.term == term && $0.host == shownPane }
     }
 
     /// Attach the terms the shown page needs (its own, or the embeds of a plugin page) and detach the rest.
@@ -2042,8 +1994,7 @@ final class PhoneModel {
         var wanted = Set<String>()
         if onScreen {
             if let shownTerm { wanted.insert(shownTerm) }
-            if let sheetTerm { wanted.insert(sheetTerm) }
-            for embed in embeds where embed.host == shownPane || (embed.host != nil && embed.host == sheetPane) || embed.host?.hasPrefix(Self.previewHost) == true { wanted.insert(embed.term) }
+            for embed in embeds where embed.host == shownPane { wanted.insert(embed.term) }
         }
         for old in attachedTerms.subtracting(wanted) {
             client?.send(.termDetach(id: old))
@@ -2090,7 +2041,6 @@ final class PhoneModel {
     }
 
     private func embedKind(_ terminal: PhoneTerminal) -> String {
-        if terminal.host?.hasPrefix(Self.previewHost) == true { return "overview" }
         return terminal.host.flatMap { mirror($0) } == nil ? "plugin" : "mirror"
     }
 
@@ -2199,7 +2149,7 @@ final class PhoneModel {
 
     private func attach(_ term: String) {
         // Made here, before the attach this sends, so it takes this attach's replay.
-        if term == shownTerm || term == sheetTerm, terminals[term] == nil { _ = makeSurface(term) }
+        if term == shownTerm, terminals[term] == nil { _ = makeSurface(term) }
         Log.info("attaching to \(term)")
         for terminal in surfaces(of: term) {
             terminal.size = nil
@@ -2277,15 +2227,13 @@ final class PhoneModel {
             if let terminal = terminals[term] { closeStream(terminal) }
             terminals[term] = nil
             if shownTerm == term { shownTerm = nil }
-            if sheetTerm == term { sheetTerm = nil }
             Log.info("terminal \(term) left the layout")
         }
         attachedTerms.formIntersection(held)
     }
 
     func typed(_ terminal: PhoneTerminal, _ data: Data) {
-        // A preview's surface answers the program's queries at its own grid; only a page's surface may.
-        guard terminal.attached, terminal.host?.hasPrefix(Self.previewHost) != true else { return }
+        guard terminal.attached else { return }
         terminal.stream?.send(data)
     }
 
@@ -2314,7 +2262,7 @@ final class PhoneModel {
     /// whichever comes last.
     func settle(_ terminal: PhoneTerminal) {
         // The shown page sizes the shell: the terminal's own page, or the newest embed of it on a plugin page.
-        let drives = terminal.host == nil ? terminal.term == shownTerm || terminal.term == sheetTerm : drivingEmbed(of: terminal.term) === terminal
+        let drives = terminal.host == nil ? terminal.term == shownTerm : drivingEmbed(of: terminal.term) === terminal
         guard drives, terminal.attached || terminal.size == nil, let vp = terminal.reported else { return }
         let cols = Int(vp.columns), rows = Int(vp.rows)
         guard let layout = terminal.layout, vp.widthPixels > 0, vp.heightPixels > 0 else {
@@ -2448,18 +2396,6 @@ final class PhoneModel {
         }
     }
 
-    /// Read every login's usage now.
-    func refreshUsage() {
-        guard let client else { return }
-        client.send(.usage(req: client.req(), dueOnly: false))
-    }
-
-    /// Run a footer item's plugin action for the footer at `address`.
-    func itemAction(address: String, action: String, args: [String: String]) {
-        guard let client else { return }
-        client.send(.pluginAction(req: client.req(), pane: address, action: action, args: .object(args.mapValues { .string($0) })))
-    }
-
     /// The appearance of the chat showing `agent`, from its space's resolved `chat.*` settings.
     func appearance(forAgent agent: String) -> ChatAppearance {
         appearances.appearance(forAgent: agent, in: spaces)
@@ -2513,6 +2449,10 @@ final class PhoneModel {
             (space.status.map { ["\(space.id)=\($0.label)"] } ?? [])
                 + space.paneStatuses.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.label)" }
         }.joined(separator: ", ")
+    }
+
+    func paneTitle(_ pane: String) -> String {
+        spaces.first { $0.allPanes.contains { $0.id == pane } }.map { pageName(pane, in: $0) } ?? pane
     }
 
     func paneStatus(_ pane: String) -> PaneStatus? { spaces.status(ofPane: pane) }
@@ -2617,6 +2557,17 @@ final class PhoneModel {
         }
     }
     func split(_ pane: String, _ dir: Dir?) { menuOp(showing: .pane) { .paneSplit(req: $0, pane: pane, dir: dir, focus: false) } }
+    /// Closes waiting on `panes_running`, by request.
+    private var closeWaits: [UInt64: PendingClose] = [:]
+    /// False when there is no connection to ask over.
+    func sendPaneRunning(_ panes: [String], for pending: PendingClose) -> Bool {
+        guard let client, client.connection == .connected else { return false }
+        let req = client.req()
+        closeWaits[req] = pending
+        Log.info("close: asking what \(panes.joined(separator: " ")) runs (req \(req))")
+        client.send(.paneRunning(req: req, panes: panes))
+        return true
+    }
     func closePane(_ pane: String) {
         // The person confirmed dropping this phone's edits (`holdsEdits`).
         let force = holdsEdits(pane)
@@ -2624,9 +2575,6 @@ final class PhoneModel {
     }
     /// Whether closing `pane` drops unsaved edits this phone holds; a mirror's edits stay with its source.
     func holdsEdits(_ pane: String) -> Bool { mirror(pane) == nil && filesPanes[pane]?.edited == true }
-    /// Whether `pane` sends no push of its own, as wheeld's layout last said.
-    func isQuiet(_ pane: String) -> Bool { spaces.contains { $0.quietPanes.contains(pane) } }
-    func setPush(_ pane: String, on: Bool) { menuOp { .panePush(req: $0, pane: pane, on: on) } }
     func setKind(_ pane: String, _ kind: NewPaneKind, artifact: ArtifactInfo? = nil, url: String? = nil) {
         menuOp { .paneSetKind(req: $0, pane: pane, kind: kind, artifact: artifact?.name, scope: artifact?.scope, url: url) }
     }
@@ -2744,10 +2692,4 @@ struct SettingField: Hashable {
 struct PaneHeaderInfo: Equatable {
     var folder: String?
     var login: PaneLogin?
-}
-
-/// A space's pin sheet: the pinned pane it shows and where it sits.
-struct PinSheet: Equatable {
-    var pane: String
-    var position: SheetPosition
 }

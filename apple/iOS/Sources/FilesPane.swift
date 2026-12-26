@@ -468,11 +468,20 @@ struct FilesPage: View {
     let look: ChatAppearance
 
     var body: some View {
-        if files.open != nil, !files.browsing {
-            FileViewer(files: files, look: look)
-        } else {
+        let viewing = files.open != nil && !files.browsing
+        ZStack {
+            // The tree stays under the file, so it comes back where it was.
             FilesTree(files: files)
+                .accessibilityHidden(viewing)
+                .allowsHitTesting(!viewing)
+            if viewing {
+                FileViewer(files: files, look: look)
+                    .background(Racks.Tone.bgPane.color)
+                    .pageTransition(.trailing)
+            }
         }
+        .clipped()
+        .animation(PageMotion.arrive, value: viewing)
     }
 }
 

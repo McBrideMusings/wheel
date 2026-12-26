@@ -17,14 +17,14 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::put;
-use axum::{Extension, Router};
+use axum::Router;
 use tokio::sync::{mpsc, oneshot};
 use wheel_proto::{ServerMsg, UPLOAD_MAX_BYTES};
 
-use crate::server::{AppState, Caller, Listener};
+use crate::server::{Admitted, AppState, Caller};
 
 /// How long one client has to draw a pane before the daemon asks the next.
 const RENDER_WAIT: Duration = Duration::from_secs(15);
@@ -211,16 +211,11 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
 
 async fn put_render(
     State(state): State<Arc<AppState>>,
-    Extension(listener): Extension<Listener>,
+    Admitted(caller): Admitted,
     UrlPath(id): UrlPath<u64>,
     Query(query): Query<HashMap<String, String>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let caller = match state.admit("render", &headers, crate::uploads::bearer(&headers), listener) {
-        Ok(caller) => caller,
-        Err(status) => return status.into_response(),
-    };
     let device = match &caller {
         Caller::Local => None,
         Caller::Device(id) => Some(id.as_str()),
@@ -275,7 +270,7 @@ impl AppState {
     ) -> Result<InspectOutcome, String> {
         self.inspectable_pane(pane, op)?;
         let target = match (op, path) {
-            ("eval" | "dom" | "observe" | "click" | "type" | "set" | "key" | "scroll", _) => None,
+            ("eval" | "eval_frame" | "dom" | "observe" | "click" | "type" | "set" | "key" | "scroll", _) => None,
             ("where", _) => None,
             ("open", _) => {
                 if arg.as_deref().is_none_or(str::is_empty) {
@@ -306,6 +301,9 @@ impl AppState {
         };
         if op == "eval" && arg.as_deref().is_none_or(str::is_empty) {
             return Err("eval needs a script".into());
+        }
+        if op == "eval_frame" && !arg.as_deref().is_some_and(is_frame_script) {
+            return Err("eval_frame needs a frame address and a script".into());
         }
         // A typing act's `arg` holds the text typed, which may be a password: only the op is logged.
         if matches!(op, "type" | "set" | "key" | "click" | "scroll") {
@@ -586,6 +584,12 @@ impl AppState {
     pub fn mac_attached(&self) -> bool {
         self.renderers.offered.lock().unwrap().iter().any(|o| o.side == Side::Mac)
     }
+}
+
+/// Whether `arg` is `eval_frame`'s `{"frame": <address start>, "script": <JavaScript>}`.
+fn is_frame_script(arg: &str) -> bool {
+    let value: serde_json::Value = serde_json::from_str(arg).unwrap_or_default();
+    ["frame", "script"].iter().all(|key| value[*key].as_str().is_some_and(|s| !s.is_empty()))
 }
 
 /// The longest a recording may run.

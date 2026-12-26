@@ -12,6 +12,9 @@ struct PhoneApp: App {
     init() {
         Log.start()
         UILog.sink = { Log.info($0) }
+        #if DEBUG
+        FirstResponderLog.watch()
+        #endif
     }
 
     var body: some Scene {
@@ -34,10 +37,14 @@ struct PhoneApp: App {
                             SpaceCarousel(model: model, servers: servers)
                                 .id(ObjectIdentifier(model))
                                 .background(Racks.Tone.bgPane.color.ignoresSafeArea())
+                                .pageTransition(.trailing)
                         }
                     }
+                    .animation(PageMotion.arrive, value: open == nil)
                 }
             }
+            .modifier(CloseAlert())
+            .modifier(ReduceMotionLog())
             .modifier(InterfaceFont(type: servers.shown?.interfaceType ?? InterfaceType()))
             // Voice mode's turns and its audio's own stops reach the shown server's session wherever the pane is.
             .onChange(of: Voice.shared.said) { _, said in servers.shown?.voice.heard(said) }

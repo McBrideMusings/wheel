@@ -34,7 +34,7 @@ final class BrowserKeyboardUITests: XCTestCase {
 
         // The panel's address field: the panel stays clear of its keyboard.
         XCTAssertTrue(waitGone(keyboard), "the script closed the page field's keyboard")
-        app.buttons["page title"].tap()
+        app.paneMenu.tap()
         let address = app.textFields["browser-address"]
         XCTAssertTrue(address.waitForExistence(timeout: 5), "the panel shows the address")
         address.tap()

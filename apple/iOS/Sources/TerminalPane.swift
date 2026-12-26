@@ -64,9 +64,6 @@ struct TerminalPage: View {
     let model: PhoneModel
     @ObservedObject var terminal: PhoneTerminal
     @ObservedObject var termState: TerminalViewState
-    /// False where the terminal is only looked at, as in the overview's rects.
-    var keys = true
-
     @Environment(\.displayScale) private var scale
     @State private var ctrlArmed = false
 
@@ -85,15 +82,19 @@ struct TerminalPage: View {
             // The bar is SwiftUI's own, above the keyboard, so the page's size already leaves it room:
             // the library's accessory bar sits outside the layout and covered the last rows in landscape.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if keys { KeyBar(termState: termState, ctrlArmed: $ctrlArmed) }
+                KeyBar(termState: termState, ctrlArmed: $ctrlArmed)
             }
             .onAppear { termState.inputAccessoryItems = [] }
             .overlay(alignment: .center) {
-                if !terminal.attached {
-                    ProgressView(model.connection == .connected ? "Attaching…" : "Connecting…")
-                        .padding()
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                ZStack {
+                    if !terminal.attached {
+                        ProgressView(model.connection == .connected ? "Attaching…" : "Connecting…")
+                            .padding()
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                            .transition(PageMotion.lateNotice)
+                    }
                 }
+                .animation(.default, value: terminal.attached)
             }
     }
 }
