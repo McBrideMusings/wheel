@@ -113,7 +113,7 @@ w term send "$POP_B" 'echo popped-$((6*7))' --enter > /dev/null 2>&1 || true
 w term send "$TERM_A" 'echo shown-$((6*7))' --enter > /dev/null 2>&1 || true
 cat > "$T/b/form.html" <<'HTML'
 <!doctype html><title>form</title><input aria-label="Name" id="f"><button onclick="window.n = (window.n || 0) + 1">Go</button>
-<div style="height: 3000px"></div><script>setInterval(() => window.ticks = (window.ticks || 0) + 1, 50)</script>
+<div style="height: 3000px; background: repeating-linear-gradient(#0080c0 0 20px, #fff 20px 40px)"></div><script>setInterval(() => window.ticks = (window.ticks || 0) + 1, 50)</script>
 HTML
 FORM_B=$(w pane split "$WEBVIEW_B" right)
 w pane kind "$FORM_B" browser --page "file://$T/b/form.html" > /dev/null

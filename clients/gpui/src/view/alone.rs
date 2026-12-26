@@ -206,7 +206,7 @@ pub fn draw_alone(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: Str
     // A shot uses the page kept for the commands; with none it opens a window for this picture only.
     let kept = kept(&server, &pane);
     let temporary = kept.is_none();
-    let (window, client) = match kept.map_or_else(|| open_alone(cx, &drawer, &pane, &format!("alone-{id}")), Ok) {
+    let (window, client) = match kept.map_or_else(|| open_alone(cx, &drawer, &pane, &format!("alone-{id}"), &format!("shot {id}")), Ok) {
         Ok(opened) => opened,
         Err(message) => {
             return drawer.update(cx, |c, _| {
@@ -312,6 +312,8 @@ fn holder(cx: &App, server: &str, pane: &str) -> Option<gpui::Entity<Client>> {
 struct Kept {
     window: ClientWindow,
     client: gpui::Entity<Client>,
+    /// The window that asked first: its log outlives this one.
+    drawer: gpui::WeakEntity<Client>,
     used: Instant,
     /// The pane has loaded once, so a command runs at once.
     ready: bool,
@@ -351,21 +353,21 @@ fn close_kept(cx: &mut App, server: &str, pane: &str) {
         return;
     }
     let Some(kept) = KEPT.with_borrow_mut(|k| k.remove(&(server.to_owned(), pane.to_owned()))) else { return };
-    kept.client.update(cx, |c, _| c.log(format!("pane {pane}: its unseen page is closed")));
+    let _ = kept.drawer.update(cx, |c, _| c.log(format!("pane {pane}: its unseen page is closed")));
     let _ = gpui::AnyWindowHandle::from(kept.window).update(cx, |_, window, _| window.remove_window());
 }
 
 /// Open the page kept for `pane`, and draw its window on every change until it goes unused for
 /// [`IDLE`], a window of the person's takes the pane, or the pane goes.
 fn keep(cx: &mut App, drawer: &gpui::Entity<Client>, server: &str, pane: &str) -> Result<(ClientWindow, gpui::Entity<Client>), String> {
-    let (window, client) = open_alone(cx, drawer, pane, &format!("kept-{pane}"))?;
+    let (window, client) = open_alone(cx, drawer, pane, &format!("kept-{pane}"), &format!("kept-{pane}"))?;
     client.update(cx, |c, _| {
         if let Some(solo) = &mut c.solo {
             solo.kept = true;
         }
     });
     let key = (server.to_owned(), pane.to_owned());
-    KEPT.with_borrow_mut(|k| k.insert(key.clone(), Kept { window, client: client.clone(), used: Instant::now(), ready: false }));
+    KEPT.with_borrow_mut(|k| k.insert(key.clone(), Kept { window, client: client.clone(), drawer: drawer.downgrade(), used: Instant::now(), ready: false }));
     let (wake, mut woken) = futures::channel::mpsc::unbounded::<()>();
     let watch = cx.observe(&client, move |_, _| {
         let _ = wake.unbounded_send(());
@@ -402,13 +404,13 @@ fn keep(cx: &mut App, drawer: &gpui::Entity<Client>, server: &str, pane: &str) -
 }
 
 /// Open a window nobody sees whose client draws `pane` alone, at the size it last had.
-fn open_alone(cx: &mut App, drawer: &gpui::Entity<Client>, pane: &str, name: &str) -> Result<(ClientWindow, gpui::Entity<Client>), String> {
+fn open_alone(cx: &mut App, drawer: &gpui::Entity<Client>, pane: &str, name: &str, what: &str) -> Result<(ClientWindow, gpui::Entity<Client>), String> {
     let (endpoint, server) = {
         let c = drawer.read(cx);
         (c.endpoint.clone(), c.server().to_owned())
     };
     let size = last_size(cx, &server, pane).unwrap_or_else(|| drawer.read(cx).layout_size(pane));
-    drawer.update(cx, |c, _| c.log(format!("pane {pane}: {name} drawn alone at {}x{}", size.0, size.1)));
+    drawer.update(cx, |c, _| c.log(format!("pane {pane}: {what} drawn alone at {}x{}", size.0, size.1)));
     let (send, incoming) = crate::connection(&endpoint).subscribe();
     let window_id = format!("gpui-{}-{name}", std::process::id());
     let bounds = Bounds { origin: gpui::point(px(0.), px(0.)), size: gpui::size(px(size.0 + 32.), px(size.1 + HEADER + BOTTOM)) };
