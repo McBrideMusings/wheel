@@ -187,7 +187,7 @@ impl crate::server::AppState {
         self.leases.while_voicing(peer, |_| {})?;
         let next = match agent {
             Some(agent) => {
-                let voice = crate::voice_agent::VoiceAgent::start(&agent, out.clone()).await?;
+                let voice = crate::voice_agent::VoiceAgent::start(&agent, self.voice_model(agent.harness()), out.clone()).await?;
                 Some((agent, voice))
             }
             None => None,

@@ -959,6 +959,8 @@ public struct SettingInfo: Sendable, Equatable, Identifiable, Decodable {
     public let kind: SettingKind
     /// The words a `choice` key takes, in the order to list them.
     public let choices: [String]
+    /// What to call each of `choices`, where the value is not what a person reads.
+    public let choiceNames: [String]
     /// The bounds of an `int` or `float` key.
     public let min: Double?
     public let max: Double?
@@ -970,6 +972,7 @@ public struct SettingInfo: Sendable, Equatable, Identifiable, Decodable {
     private enum CodingKeys: String, CodingKey {
         case key, value, origin, `default`, help, machine, project, problem, kind, choices, min, max
         case machineOnly = "machine_only"
+        case choiceNames = "choice_names"
         case machineFile = "machine_file"
         case projectFile = "project_file"
     }
@@ -987,6 +990,7 @@ public struct SettingInfo: Sendable, Equatable, Identifiable, Decodable {
         problem = try c.decodeIfPresent(String.self, forKey: .problem)
         kind = try c.decodeIfPresent(SettingKind.self, forKey: .kind) ?? .text
         choices = try c.decodeIfPresent([String].self, forKey: .choices) ?? []
+        choiceNames = try c.decodeIfPresent([String].self, forKey: .choiceNames) ?? []
         min = try c.decodeIfPresent(Double.self, forKey: .min)
         max = try c.decodeIfPresent(Double.self, forKey: .max)
         machineFile = try c.decodeIfPresent(String.self, forKey: .machineFile) ?? ""
@@ -996,12 +1000,13 @@ public struct SettingInfo: Sendable, Equatable, Identifiable, Decodable {
     public init(key: String, value: String, origin: SettingOrigin, default: String, help: String,
                 machine: String? = nil, project: String? = nil, machineOnly: Bool = false,
                 problem: String? = nil, kind: SettingKind = .text, choices: [String] = [],
-                min: Double? = nil, max: Double? = nil,
+                choiceNames: [String] = [], min: Double? = nil, max: Double? = nil,
                 machineFile: String = "", projectFile: String? = nil) {
         self.machineFile = machineFile
         self.projectFile = projectFile
         self.kind = kind
         self.choices = choices
+        self.choiceNames = choiceNames
         self.min = min
         self.max = max
         self.key = key

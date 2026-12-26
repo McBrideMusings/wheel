@@ -4,6 +4,7 @@
 //! microphone hears and the person can talk over it. The reply is AVSpeechSynthesizer's, written
 //! to buffers and played on that engine. Engines are made and stopped on the main thread; the tap
 //! blocks run on the audio thread and only send samples on.
+use crate::speech_settings::{listed, VoiceOption};
 use super::worker::Job;
 use super::{Event, Msg, Purpose};
 use block2::RcBlock;
@@ -14,7 +15,8 @@ use objc2::{AllocAnyThread as _, DefinedClass as _, define_class, msg_send};
 use objc2_avf_audio::{
     AVAudioApplication, AVAudioApplicationRecordPermission, AVAudioBuffer, AVAudioCommonFormat, AVAudioConverter, AVAudioConverterInputStatus,
     AVAudioConverterOutputStatus, AVAudioEngine, AVAudioFormat, AVAudioMixing as _, AVAudioPCMBuffer, AVAudioPlayerNode, AVAudioPlayerNodeBufferOptions, AVAudioTime, AVSpeechBoundary,
-    AVSpeechSynthesizer, AVSpeechSynthesizerDelegate, AVSpeechUtterance,
+    AVSpeechSynthesisVoice, AVSpeechSynthesisVoiceTraits, AVSpeechSynthesizer,
+    AVSpeechSynthesizerDelegate, AVSpeechUtterance,
 };
 use objc2_foundation::{NSArray, NSNumber, NSObjectProtocol, NSString};
 use std::cell::Cell;
@@ -34,6 +36,33 @@ const FEED_EVERY: Duration = Duration::from_millis(256);
 /// A synthesizer buffer handed from its callback's thread to the main thread, which alone touches
 /// it after.
 pub struct SendBuffer(Retained<AVAudioBuffer>);
+
+/// The voices this Mac can speak `language` with, novelty ones (Bells, Zarvox) left out.
+pub fn installed_voices() -> (Vec<VoiceOption>, String, Option<String>) {
+    // SAFETY: reading AVFoundation's installed voices, on the main thread.
+    unsafe {
+        let language = AVSpeechSynthesisVoice::currentLanguageCode();
+        let fallback = AVSpeechSynthesisVoice::voiceWithLanguage(Some(&language)).map(|v| v.identifier().to_string());
+        let language = language.to_string();
+        let all = AVSpeechSynthesisVoice::speechVoices().iter()
+            .filter(|v| !v.voiceTraits().contains(AVSpeechSynthesisVoiceTraits::IsNoveltyVoice))
+            .map(|v| VoiceOption { id: v.identifier().to_string(), name: v.name().to_string(), language: v.language().to_string(), quality: v.quality().0 })
+            .collect();
+        (listed(all, &language), language, fallback)
+    }
+}
+
+/// `text` in voice `id`; the system's default when there is none or it is gone.
+fn utterance(text: &str, id: Option<&str>) -> Retained<AVSpeechUtterance> {
+    // SAFETY: on the main thread.
+    unsafe {
+        let utterance = AVSpeechUtterance::speechUtteranceWithString(&NSString::from_str(text));
+        if let Some(voice) = id.and_then(|id| AVSpeechSynthesisVoice::voiceWithIdentifier(&NSString::from_str(id))) {
+            utterance.setVoice(Some(&voice));
+        }
+        utterance
+    }
+}
 // SAFETY: the callback gives the buffer up once it sends it; only the main thread uses it after.
 unsafe impl Send for SendBuffer {}
 
@@ -383,7 +412,7 @@ impl VoiceAudio {
 
     /// Say `text` as speech `speech`: the synthesizer writes buffers that come back through the
     /// entity to `play`.
-    pub fn speak(&mut self, text: &str, speech: u64, events: &UnboundedSender<Msg>) {
+    pub fn speak(&mut self, text: &str, voice: Option<&str>, speech: u64, events: &UnboundedSender<Msg>) {
         self.silence();
         self.current.store(speech, Ordering::Relaxed);
         self.queued = 0;
@@ -399,7 +428,7 @@ impl VoiceAudio {
         });
         // SAFETY: on the main thread; AVFoundation copies the callback.
         unsafe {
-            let utterance = AVSpeechUtterance::speechUtteranceWithString(&NSString::from_str(text));
+            let utterance = utterance(text, voice);
             self.synthesizer.writeUtterance_toBufferCallback(&utterance, RcBlock::as_ptr(&callback));
             self.utterance = Some((utterance, speech));
         }
@@ -560,11 +589,11 @@ impl Preview {
     }
 
     /// Speak `text`, cutting off a sample still playing.
-    pub fn speak(&self, text: &str) {
+    pub fn speak(&self, text: &str, voice: Option<&str>) {
         // SAFETY: on the main thread.
         unsafe {
             self.0.stopSpeakingAtBoundary(AVSpeechBoundary::Immediate);
-            self.0.speakUtterance(&AVSpeechUtterance::speechUtteranceWithString(&NSString::from_str(text)));
+            self.0.speakUtterance(&utterance(text, voice));
         }
     }
 }

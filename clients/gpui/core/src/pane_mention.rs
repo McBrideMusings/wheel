@@ -1,15 +1,15 @@
 //! `@` in the agent composer: the panes it offers across every server, the chip a pick leaves in
-//! the draft, and what the agent receives. A chip is its own short tag, `[pane <server>/<pane>]`
-//! with a no-break space in place of each space, so the draft stays a plain string, a copied
-//! chip stays a chip and a chip that loses a character is plain text the agent can still read.
-//! The view paints the chip over the tag; `Chips` maps each tag to the full block.
+//! the draft, and what the agent receives. In the draft and in the drawn message a chip is a tag
+//! that reads as the chip does (room for the tile, the pane's name, its machine), so the text is
+//! as wide as what is painted over it. The tag has a link tag's edges (`link_chips::ranges`);
+//! `Chips` maps it to the pane, and `expand` writes `[pane <server>/<pane>]` and the block.
 use crate::header;
 use crate::pane_search::{self, Field, Subject};
-use std::{collections::HashMap, ops::Range};
+use std::{cell::RefCell, collections::HashMap, ops::Range};
 use wheel_proto::pane_ref::{PaneRef, TAG};
 
 pub use wheel_chat::pane_chips::{NBSP, chip_tag};
-use wheel_chat::pane_chips::{MessagePiece, OPEN, is_block_line};
+use wheel_chat::pane_chips::{MessagePiece, is_block_line};
 
 /// One pane the picker can offer, on one server.
 #[derive(Clone, Debug, PartialEq)]
@@ -118,25 +118,6 @@ pub fn marked(text: &str, query: &str) -> Vec<(String, bool)> {
     out
 }
 
-/// Where each chip tag sits in `draft`, in order.
-pub fn chips(draft: &str) -> Vec<Range<usize>> {
-    let mut out = vec![];
-    let mut from = 0;
-    while let Some(at) = draft[from..].find(OPEN) {
-        let start = from + at;
-        let Some(len) = draft[start..].find(']') else { break };
-        let inner = &draft[start + OPEN.len()..start + len];
-        let end = start + len + 1;
-        if inner.contains('/') && !inner.contains(['\n', ' ', '[']) {
-            out.push(start..end);
-            from = end;
-        } else {
-            from = start + OPEN.len();
-        }
-    }
-    out
-}
-
 /// After an edit turned `old` into `new` by deleting text, the rest of a chip the deletion cut
 /// into, in `new`'s bytes: removing it takes the whole chip out. None when no chip was cut.
 pub fn leftover(old: &str, new: &str) -> Option<Range<usize>> {
@@ -153,7 +134,7 @@ pub fn leftover(old: &str, new: &str) -> Option<Range<usize>> {
         s -= 1;
     }
     let cut_end = old.len() - s;
-    let chip = chips(old).into_iter().chain(crate::link_chips::ranges(old)).find(|r| r.start < cut_end && r.end > p)?;
+    let chip = crate::link_chips::ranges(old).into_iter().find(|r| r.start < cut_end && r.end > p)?;
     let range = chip.start.min(p)..p + chip.end.saturating_sub(cut_end);
     (!range.is_empty()).then_some(range)
 }
@@ -166,7 +147,7 @@ pub fn accepted(draft: &str, tag: &str) -> String {
 
 /// The chip that ends exactly at byte `cursor`, which a Backspace there removes whole.
 pub fn chip_before(draft: &str, cursor: usize) -> Option<Range<usize>> {
-    chips(draft).into_iter().chain(crate::link_chips::ranges(draft)).find(|r| r.end == cursor)
+    crate::link_chips::ranges(draft).into_iter().find(|r| r.end == cursor)
 }
 
 /// A piece of a sent message: plain text, or the pane a chip names.
@@ -211,31 +192,59 @@ pub fn rows(pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
     rows
 }
 
-/// What a draft holds for each chip: the reference and the block the agent gets for it.
+/// The machine a chip names: the pane's, when it is not the one `here`, the agent's.
+pub fn machine<'a>(r: &'a PaneRef, here: &str) -> Option<&'a str> {
+    (r.server_id != here && !r.server_name.is_empty()).then_some(r.server_name.as_str())
+}
+
+/// What every pane tag starts with: a link tag's edge, the icon's room, and a mark no link tag has.
+const START: &str = "\u{2063}\u{2003}\u{2062}";
+
+/// The text a chip reading `name`, on `machine`, is painted over. No space in it can break a line.
+fn face_tag(name: &str, machine: Option<&str>) -> String {
+    let word = |s: &str| wheel_chat::links::link_label(s.replace(['\u{2063}', '\n'], " ")).replace(' ', "\u{a0}");
+    let machine = machine.map(|m| format!("\u{a0}\u{2003}\u{a0}{}", word(m))).unwrap_or_default();
+    format!("{START}\u{a0}{}{machine}\u{a0}\u{2063}", word(name))
+}
+
+/// The panes behind the tags made so far, each with the block the agent gets for it.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Chips(HashMap<String, (PaneRef, String)>);
+// A sent message makes its tags while it draws.
+pub struct Chips(RefCell<HashMap<String, (PaneRef, String)>>);
 
 impl Chips {
-    /// Remember `r` and its `block`; returns the tag that stands for them in the draft.
-    pub fn add(&mut self, r: &PaneRef, block: String) -> String {
-        let tag = chip_tag(r);
-        self.0.insert(tag.clone(), (r.clone(), block));
+    /// Remember `r` and its `block`; returns the tag that reads `name` and `machine` for them.
+    pub fn add(&self, r: &PaneRef, block: String, name: &str, machine: Option<&str>) -> String {
+        let mut tag = face_tag(if name.is_empty() { &r.pane } else { name }, machine);
+        let mut tags = self.0.borrow_mut();
+        // Two panes that read the same keep tags apart.
+        while tags.get(&tag).is_some_and(|(o, _)| (&o.server_id, &o.pane) != (&r.server_id, &r.pane)) {
+            tag.push('\u{2062}');
+        }
+        tags.insert(tag.clone(), (r.clone(), block));
         tag
     }
 
-    pub fn get(&self, tag: &str) -> Option<&PaneRef> {
-        self.0.get(tag).map(|(r, _)| r)
+    pub fn get(&self, tag: &str) -> Option<PaneRef> {
+        self.0.borrow().get(tag).map(|(r, _)| r.clone())
+    }
+
+    /// The pane tags in `draft`, as each is sent.
+    pub fn sent(&self, draft: &str) -> Vec<String> {
+        crate::link_chips::ranges(draft).into_iter().filter_map(|range| self.get(&draft[range])).map(|r| chip_tag(&r).replace(NBSP, " ")).collect()
     }
 
     /// `text` with each pasted reference block (the `wheel-pane:` line and the command lines
-    /// after it) replaced by its chip; none when it holds no block.
-    pub fn collapse(&mut self, text: &str) -> Option<String> {
+    /// after it) as its chip: over each `[pane <server>/<pane>]` the text names it by, as a copied
+    /// chip does, else in the block's place. None when it holds no block.
+    pub fn collapse(&self, text: &str, here: &str) -> Option<String> {
         if !text.contains(TAG) {
             return None;
         }
         let lines: Vec<&str> = text.split('\n').collect();
         let mut out: Vec<String> = vec![];
-        let mut found = false;
+        // Each block: the line it began on, and its pane and words.
+        let mut blocks = vec![];
         let mut i = 0;
         while i < lines.len() {
             // The block's tag line may follow text on the same line (a paste after "see ").
@@ -248,17 +257,36 @@ impl Chips {
                 }
                 let first = &lines[i][before.len()..];
                 let block = std::iter::once(first).chain(lines[i + 1..j].iter().copied()).map(str::trim).collect::<Vec<_>>().join("\n");
-                let chip = self.add(&r, block);
-                // The chip takes the block's place in its line, and a space after it.
-                out.push(format!("{before}{chip} "));
-                found = true;
+                blocks.push((out.len(), r, block));
+                out.push(before);
                 i = j;
             } else {
                 out.push(lines[i].to_owned());
                 i += 1;
             }
         }
-        found.then(|| out.join("\n"))
+        let mut emptied = vec![];
+        for (line, r, block) in &blocks {
+            let chip = self.add(r, block.clone(), &r.name, machine(r, here));
+            let sent = chip_tag(r).replace(NBSP, " ");
+            if out.iter().any(|l| l.contains(&sent) || l.contains(&chip)) {
+                out.iter_mut().for_each(|l| *l = l.replace(&sent, &chip));
+                if out[*line].is_empty() {
+                    emptied.push(*line);
+                }
+            } else {
+                // The chip takes the block's place in its line, and a space after it.
+                out[*line] = format!("{}{chip} ", out[*line]);
+            }
+        }
+        for line in emptied.into_iter().rev() {
+            out.remove(line);
+            // The blank line that set the block off from the message goes with it.
+            if line > 0 && out[line - 1].is_empty() {
+                out.remove(line - 1);
+            }
+        }
+        (!blocks.is_empty()).then(|| out.join("\n"))
     }
 
     /// The message the agent receives: each known chip as its short tag with plain spaces, then
@@ -266,16 +294,17 @@ impl Chips {
     pub fn expand(&self, draft: &str) -> String {
         let mut text = String::new();
         let mut blocks: Vec<&str> = vec![];
-        let mut seen: Vec<&str> = vec![];
+        let mut seen: Vec<String> = vec![];
         let mut at = 0;
-        for range in chips(draft) {
-            let tag = &draft[range.clone()];
-            let Some((_, block)) = self.0.get(tag) else { continue };
+        let tags = self.0.borrow();
+        for range in crate::link_chips::ranges(draft) {
+            let Some((r, block)) = tags.get(&draft[range.clone()]) else { continue };
+            let sent = chip_tag(r).replace(NBSP, " ");
             text.push_str(&draft[at..range.start]);
-            text.push_str(&tag.replace(NBSP, " "));
+            text.push_str(&sent);
             at = range.end;
-            if !seen.contains(&tag) {
-                seen.push(tag);
+            if !seen.contains(&sent) {
+                seen.push(sent);
                 blocks.push(block);
             }
         }
@@ -370,27 +399,54 @@ mod tests {
     }
 
     #[test]
-    fn a_picked_mention_becomes_a_chip_tag_the_parser_finds() {
-        let tag = chip_tag(&r("Pane reference design"));
-        assert_eq!(tag, "[pane\u{a0}dev/p19500]");
+    fn a_picked_mention_becomes_a_tag_that_reads_as_its_chip() {
+        let chips = Chips::default();
+        let pane = r("Pane reference design");
+        let tag = chips.add(&pane, pane.block("agent"), &pane.name, None);
+        assert!(tag.contains("Pane\u{a0}reference\u{a0}design") && !tag.contains(' '));
+        assert_ne!(tag, chips.add(&pane, pane.block("agent"), &pane.name, Some("dev")), "another machine's chip is wider");
         let draft = accepted("see @dev des", &tag);
         assert_eq!(draft, format!("see {tag} "));
-        assert_eq!(chips(&draft), vec![4..4 + tag.len()]);
+        assert_eq!(crate::link_chips::ranges(&draft), vec![4..4 + tag.len()]);
         assert_eq!(chip_before(&format!("see {tag}"), 4 + tag.len()), Some(4..4 + tag.len()));
         assert_eq!(chip_before(&draft, draft.len()), None, "the space after the chip is not the chip");
+        assert_eq!(chips.sent(&draft), ["[pane dev/p19500]"]);
+        let other = PaneRef { pane: "p2".into(), ..pane.clone() };
+        assert_ne!(chips.add(&other, other.block("agent"), &other.name, None), tag, "two panes with one name");
     }
 
     #[test]
     fn deleting_a_character_of_a_chip_leaves_its_rest_to_remove() {
-        let tag = chip_tag(&r(""));
+        let tag = Chips::default().add(&r("x"), String::new(), "x", None);
         let old = format!("a {tag} b");
-        let backspaced = format!("a {} b", &tag[..tag.len() - 1]);
-        assert_eq!(leftover(&old, &backspaced), Some(2..tag.len() + 1));
-        let first_gone = format!("a {} b", &tag[1..]);
-        assert_eq!(leftover(&old, &first_gone), Some(2..tag.len() + 1));
+        let edge = '\u{2063}'.len_utf8();
+        let backspaced = format!("a {} b", &tag[..tag.len() - edge]);
+        assert_eq!(leftover(&old, &backspaced), Some(2..2 + tag.len() - edge));
+        let first_gone = format!("a {} b", &tag[edge..]);
+        assert_eq!(leftover(&old, &first_gone), Some(2..2 + tag.len() - edge));
         assert_eq!(leftover(&old, "a  b"), None, "a chip deleted whole leaves nothing");
         assert_eq!(leftover(&old, &format!("a {tag}b")), None, "the space after it is not part of it");
         assert_eq!(leftover(&old, &format!("{old}x")), None);
+    }
+
+    #[test]
+    fn a_pasted_block_collapses_to_its_chip_and_a_second_paste_adds_no_block() {
+        let pane = r("Pane reference design");
+        let block = pane.block("agent");
+        let table = Chips::default();
+        let tag = table.add(&pane, block.clone(), &pane.name, None);
+        let draft = table.collapse(&format!("look at\n{block}\nthanks"), "id-1").expect("a block");
+        assert_eq!(draft, format!("look at\n{tag} \nthanks"));
+        assert!(table.collapse("no block here", "id-1").is_none());
+        let after_text = table.collapse(&format!("see {block}"), "id-1").expect("a block after text on its line");
+        assert_eq!(after_text, format!("see {tag} "));
+        assert!(table.collapse("a notwheel-pane: x", "id-1").is_none(), "the tag must start a word");
+        let twice = format!("{tag} and {tag} again");
+        let sent = table.expand(&twice);
+        assert_eq!(sent.matches("wheel-pane:").count(), 1, "one block for a pane named twice: {sent}");
+        assert!(sent.starts_with("[pane dev/p19500] and [pane dev/p19500] again\n\nwheel-pane: dev "));
+        assert!(sent.contains("agent read w1"));
+        assert_eq!(table.collapse(&sent, "id-1").as_deref(), Some(twice.as_str()), "a copied chip pastes back as it was");
     }
 
     #[test]
@@ -399,30 +455,6 @@ mod tests {
         assert_eq!(marked("abc", ""), [("abc".to_owned(), false)]);
         assert!(marked("", "zzzq").is_empty(), "a word longer than the text, or text with nothing in it, marks nothing");
         assert_eq!(marked("ab", "abc"), [("ab".to_owned(), false)]);
-    }
-
-    #[test]
-    fn a_typed_tag_with_plain_spaces_is_not_a_chip() {
-        assert!(chips("[pane dev/p1]").is_empty());
-        assert!(chips("[pane\u{a0}devp1]").is_empty());
-    }
-
-    #[test]
-    fn a_pasted_block_collapses_to_its_chip_and_a_second_paste_adds_no_block() {
-        let block = r("Pane reference design").block("agent");
-        let mut chips_table = Chips::default();
-        let draft = chips_table.collapse(&format!("look at\n{block}\nthanks")).expect("a block");
-        let tag = chip_tag(&r(""));
-        assert_eq!(draft, format!("look at\n{tag} \nthanks"));
-        assert!(chips_table.collapse("no block here").is_none());
-        let after_text = chips_table.collapse(&format!("see {block}")).expect("a block after text on its line");
-        assert_eq!(after_text, format!("see {tag} "));
-        assert!(chips_table.collapse("a notwheel-pane: x").is_none(), "the tag must start a word");
-        let twice = format!("{tag} and {tag} again");
-        let sent = chips_table.expand(&twice);
-        assert_eq!(sent.matches("wheel-pane:").count(), 1, "one block for a pane named twice: {sent}");
-        assert!(sent.starts_with("[pane dev/p19500] and [pane dev/p19500] again\n\nwheel-pane: dev "));
-        assert!(sent.contains("agent read w1"));
     }
 
     #[test]

@@ -1137,6 +1137,7 @@ impl AppState {
             model,
             permissions,
             uploads: self.agent_uploads_dir(),
+            models_file: self.models_file(harness),
             on_build_failed: Some(Arc::new({
                 let failures = self.build_failures.clone();
                 let agent = name.to_string();
