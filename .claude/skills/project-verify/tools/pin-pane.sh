@@ -91,6 +91,25 @@ page "$BG_PLAIN" bgplain
 page "$UNSEEN_PINNED" unseenpinned
 page "$UNSEEN_PLAIN" unseenplain
 w pane pin "$UNSEEN_PINNED" on && w pane pin "$BG_PINNED" on && pass "wheel pane pin is accepted" || fail "wheel pane pin is refused"
+# A plugin's HTML page is the same web view under another pane kind. It reports each time it loads.
+plugin() {
+  mkdir -p "$1/.wheel/plugins/pinpage/web" && touch "$1/wheel.toml"
+  printf '[plugin]\nid = "pinpage"\nversion = "1.0.0"\n' > "$1/.wheel/plugins/pinpage/wheel-plugin.toml"
+  for n in kept closed unseen; do
+    printf '[[pane]]\nid = "%s"\ntitle = "%s"\npage = "web/%s.html"\n' "$n" "$n" "$n" >> "$1/.wheel/plugins/pinpage/wheel-plugin.toml"
+    printf '<!doctype html><title>%s</title><p>%s</p><script>new Image().src = "http://127.0.0.1:%s/beat?load-%s&" + Date.now()</script>\n' "$n" "$n" "$WEB" "$n" > "$1/.wheel/plugins/pinpage/web/$n.html"
+  done
+}
+plugin "$T/a"
+plugin "$T/b"
+plug() { w pane kind "$1" plugin --plugin pinpage --plugin-pane "$2" > /dev/null; }
+PLUG_KEPT=$(w pane split "$BG_PINNED" down)
+PLUG_CLOSED=$(w pane split "$BG_PLAIN" right)
+PLUG_UNSEEN=$(w pane split "$UNSEEN_PINNED" down)
+plug "$PLUG_KEPT" kept
+plug "$PLUG_CLOSED" closed
+plug "$PLUG_UNSEEN" unseen
+w pane pin "$PLUG_KEPT" on && w pane pin "$PLUG_UNSEEN" on || fail "a plugin page pane refuses the pin"
 w status --json | grep -q '"pinned": *true' && pass "status says the pane is pinned" || fail "status does not say a pane is pinned"
 
 launch() {
@@ -124,6 +143,17 @@ w pane background "$BG_PLAIN" > /dev/null
 sleep 30  # past the 8 s after which a silent hidden page stops running
 goes_on bgpinned && pass "a pinned page's sound plays on backgrounded" || fail "a pinned page stopped playing when backgrounded"
 goes_on alive-bgplain && fail "an unpinned page runs on backgrounded" || pass "an unpinned page closes when backgrounded"
+
+at_least() { for _ in $(seq 1 100); do [ "$(beats "$1")" -ge "$2" ] && return 0; sleep 0.2; done; return 1; }
+at_least load-unseen 1 && pass "a pinned plugin page in a space never shown loads" || fail "a pinned plugin page in a space never shown did not load"
+at_least load-kept 1 && at_least load-closed 1 || fail "the shown plugin pages never loaded"
+w pane background "$PLUG_KEPT" > /dev/null
+w pane background "$PLUG_CLOSED" > /dev/null
+sleep 3
+w pane background "$PLUG_KEPT" > /dev/null
+w pane background "$PLUG_CLOSED" > /dev/null
+at_least load-closed 2 && pass "an unpinned plugin page closes when backgrounded and loads again" || fail "an unpinned plugin page did not load again"
+[ "$(beats load-kept)" = 1 ] && pass "a pinned plugin page stays loaded through backgrounding" || fail "a pinned plugin page loaded $(beats load-kept) times"
 
 # Started again, the app loads a pinned page that is already backgrounded.
 kill "$APP_PID"; wait "$APP_PID" 2>/dev/null; sleep 1
