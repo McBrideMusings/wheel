@@ -81,6 +81,27 @@ final class HomeUITests: XCTestCase {
         app.pageBack.tap()
         XCTAssertTrue(waitUntil { eye.isHittable }, "back goes home")
 
+        // + makes a space in the session and opens it; so does New Session.
+        app.buttons["new space Main"].tap()
+        XCTAssertTrue(waitUntil { self.app.pageBack.exists && !eye.isHittable }, "the new space opened")
+        shot("new-space")
+        sync("made")
+        app.pageBack.tap()
+        XCTAssertTrue(waitUntil { eye.isHittable }, "back goes home")
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'host menu '")).firstMatch.tap()
+        app.buttons["New Session"].tap()
+        let name = app.alerts.textFields.firstMatch
+        if !name.waitForExistence(timeout: 5) { print("HIERARCHY " + app.debugDescription) }
+        XCTAssertTrue(name.exists, "New Session asks for a name")
+        name.tap()
+        name.typeText("Fresh")
+        app.alerts.buttons["Create"].tap()
+        XCTAssertTrue(waitUntil { self.app.pageBack.exists && !eye.isHittable }, "the new session's space opened")
+        shot("new-session")
+        sync("made-session")
+        app.pageBack.tap()
+        XCTAssertTrue(waitUntil { eye.isHittable }, "back goes home")
+
         // The eye switches home to the machine's agents; a needs-you row's request button opens the request, where Allow answers it.
         eye.tap()
         let request = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'request '")).firstMatch

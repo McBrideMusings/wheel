@@ -5,6 +5,7 @@ import WheelUI
 /// The composer's model pill (HANDOFF.md §4.6): the model's name and its effort in grey, opening the agent's settings
 /// sheet.
 struct ModelButton: View {
+    @Environment(\.composerControlHidden) private var concealed
     let model: PhoneModel
     let pane: String
     @ObservedObject var chat: AgentChat
@@ -13,28 +14,33 @@ struct ModelButton: View {
     var body: some View {
         let name = Self.shortName(of: chat.config)
         let effort = Self.effort(of: chat.config)
-        Button {
-            Log.info("model pill: open settings for \(pane)")
-            model.requestPaneInfo(pane)
-            open = true
-        } label: {
-            HStack(spacing: Racks.Chat.modelPillGap) {
-                Text(name ?? "Settings").foregroundStyle(Racks.Tone.textPrimary.color)
-                // The effort gives way first on a narrow row; the pill never pushes the mic or the action button off.
-                if let effort { Text(effort).foregroundStyle(Racks.Tone.textSecondary.color).layoutPriority(-1) }
+        // Gone from the tree while the composer is closed; what it presents hangs on the stack, which stays.
+        ZStack {
+            if !concealed {
+                Button {
+                    Log.info("model pill: open settings for \(pane)")
+                    model.requestPaneInfo(pane)
+                    open = true
+                } label: {
+                    HStack(spacing: Racks.Chat.modelPillGap) {
+                        Text(name ?? "Settings").foregroundStyle(Racks.Tone.textPrimary.color)
+                        // The effort gives way first on a narrow row; the pill never pushes the mic or the action button off.
+                        if let effort { Text(effort).foregroundStyle(Racks.Tone.textSecondary.color).layoutPriority(-1) }
+                    }
+                    .font(.system(size: Racks.TypeRole.sectionHeader.size))
+                    .lineLimit(1)
+                    .padding(.horizontal, Racks.Chat.modelPillSide)
+                    .frame(height: Racks.Chat.composerButton)
+                    .background(Racks.Tone.surfaceRaised.color, in: Capsule())
+                    .frame(height: Racks.Space.hitTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Model")
+                .accessibilityIdentifier("model menu")
+                .accessibilityValue([name, effort].compactMap { $0 }.joined(separator: ", "))
             }
-            .font(.system(size: Racks.TypeRole.sectionHeader.size))
-            .lineLimit(1)
-            .padding(.horizontal, Racks.Chat.modelPillSide)
-            .frame(height: Racks.Chat.composerButton)
-            .background(Racks.Tone.surfaceRaised.color, in: Capsule())
-            .frame(height: Racks.Space.hitTarget)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Model")
-        .accessibilityIdentifier("model menu")
-        .accessibilityValue([name, effort].compactMap { $0 }.joined(separator: ", "))
         .onChange(of: open) { _, now in Log.info("model pill: settings sheet \(now ? "shown" : "closed")") }
         .sheet(isPresented: $open) {
             AgentSettingsSheet(chat: chat, info: model.paneInfo[pane]) { model.setConfig(chat, $0, to: $1) }

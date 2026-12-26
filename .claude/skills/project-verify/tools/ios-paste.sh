@@ -15,6 +15,14 @@ S="$(w space new --dir "$SCR/proj")"
 P="$(w space ls | jq -r --arg s "$S" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 w pane start "$P" agent >/dev/null
 
+# ⌘V straight after the menu's Paste, in a launch of its own; `first responder:` lines in its phone.log.
+ios_ui_start PasteUITests/testCommandVStraightAfterMenuPaste
+if step straight; then ack straight; fi
+ios_ui_finish paste-straight
+# The next launch's pictures are counted from none, and it has its own app container.
+rm -f "$INST/uploads/$P"/*Pasted-* "$SYNC"/*
+PLOG=""
+
 ios_ui_start PasteUITests/testPastedPicturesAttach
 if step pasted; then
   check "three pasted pictures are stored on the Mac" poll 30 bash -c "[ \"\$(ls '$INST/uploads/$P' | grep -c 'Pasted-.*png')\" = 3 ]"

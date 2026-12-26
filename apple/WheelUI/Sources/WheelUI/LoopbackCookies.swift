@@ -25,6 +25,13 @@ public enum LoopbackCookies {
 
     /// The name of the script message handler `cookieScript`'s setter posts to.
     public static let cookieHandler = "wheelCookie"
+
+    /// Whether a cookie write posted to the handler is the loopback page's own: from the top
+    /// frame, whose origin is the loopback scheme. A frame of another site inside the page can
+    /// post too, and must not write the Mac page's cookies.
+    public nonisolated static func takesScriptCookie(mainFrame: Bool, originScheme: String) -> Bool {
+        mainFrame && originScheme.lowercased() == BrowserPanes.loopbackScheme
+    }
     /// The page function `cookieScript` defines that replaces the page's cookies with the store's.
     static let jarSetter = "__wheelSetCookies"
 

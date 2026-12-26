@@ -135,8 +135,8 @@ final class PanesListUITests: XCTestCase {
         app.pageBack.tap()
         XCTAssertTrue(app.buttons["home agents"].waitForExistence(timeout: 5), "back goes home")
         app.buttons["home agents"].tap()
-        XCTAssertTrue(tile(alpha).waitForExistence(timeout: 5), "the agents sheet lists the other space's agent")
-        tile(alpha).buttons["agentrow \(alpha)"].tap()
+        XCTAssertTrue(app.buttons["agentrow \(alpha)"].waitForExistence(timeout: 5), "the agents view lists the other space's agent")
+        app.buttons["agentrow \(alpha)"].tap()
         XCTAssertTrue(waitUntil { self.app.pageTitle.label.contains("alpha") }, "the page names alpha, have '\(app.pageTitle.label)'")
         sync("open-alpha")
 
