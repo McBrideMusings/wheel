@@ -202,7 +202,7 @@ for pane in "$FORM_B" "$TRAY_FORM_B"; do
   says "$pane reads visible" '"visible"' eval "$pane" 'document.visibilityState'
   says "$pane where" "form.html" where "$pane"
   says "$pane dom" "<button" dom "$pane" button
-  BEFORE=$(w pane eval "$pane" 'window.ticks'); sleep 0.5; AFTER=$(w pane eval "$pane" 'window.ticks')
+  BEFORE=$(w pane eval "$pane" 'window.ticks || 0'); sleep 0.5; AFTER=$(w pane eval "$pane" 'window.ticks || 0')
   [ "${AFTER:-0}" -gt "${BEFORE:-0}" ] 2>/dev/null && pass "7 $pane timers run ($BEFORE to $AFTER)" || fail "7 $pane timers stopped ($BEFORE to $AFTER)"
   BUTTON=$(element "$pane" button)
   says "$pane click" "clicked" click "$pane" "$BUTTON"
