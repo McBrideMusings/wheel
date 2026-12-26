@@ -1,15 +1,17 @@
 //! Lucide's icons (ISC, `icons/LICENSE-lucide`), which both apps ship: the Mac draws an icon's SVG
 //! and the iPhone, which has no SVG decoder, strokes it as the commands `icon_strokes` gives.
-//! `icons/update-lucide.py` rewrites `icons/lucide.txt` from a Lucide release.
+//! `icons/update-lucide.py` rewrites `icons/lucide.txt` from a Lucide release; `icons/wheel.txt`
+//! holds Wheel's own icons, drawn on the same grid.
 use std::{collections::HashMap, sync::OnceLock};
 use svgtypes::{SimplePathSegment, SimplifyingPathParser};
 
 const DATA: &str = include_str!("../icons/lucide.txt");
+const OWN: &str = include_str!("../icons/wheel.txt");
 
 /// Every icon's name and the markup inside its `<svg>`, on a 24-point grid.
 pub fn table() -> &'static HashMap<&'static str, &'static str> {
     static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    TABLE.get_or_init(|| DATA.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('\t')).collect())
+    TABLE.get_or_init(|| DATA.lines().chain(OWN.lines()).filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('\t')).collect())
 }
 
 pub fn body(name: &str) -> Option<&'static str> {
@@ -47,7 +49,7 @@ fn rounded(x: f64, y: f64, w: f64, h: f64, rx: f64, ry: f64, out: &mut Vec<IconS
     ]);
 }
 
-/// The strokes icon `name` is drawn with; none for a name Lucide lacks.
+/// The strokes icon `name` is drawn with; none for a name the table lacks.
 #[uniffi::export]
 pub fn icon_strokes(name: String) -> Vec<IconStroke> {
     body(&name).and_then(strokes).unwrap_or_default()

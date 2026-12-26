@@ -259,7 +259,7 @@ async fn run(
                         s.first.get_or_insert_with(Instant::now);
                         let text = std::mem::take(&mut s.blank) + &text;
                         s.chars += text.len();
-                        let said = ServerMsg::VoiceSaid { agent: agent.clone(), turn: s.turn, text, ms: ms(s.since), done: false };
+                        let said = ServerMsg::VoiceSaid { agent: agent.clone(), turn: s.turn, text, ms: ms(s.since), done: false, reply: s.kind == Kind::Reply };
                         let _ = out.send(said).await;
                     }
                 }
@@ -270,7 +270,7 @@ async fn run(
                         tracing::info!(%agent, turn = s.turn, kind = ?s.kind, first_ms, total_ms = ms(s.fed), since_sent_ms = ms(s.since), chars = s.chars, dropped = s.dropped, failed, "voice turn");
                         // Nothing said, nothing sent: a feed with nothing new to tell is silent.
                         if !s.dropped && s.first.is_some() {
-                            let _ = out.send(ServerMsg::VoiceSaid { agent: agent.clone(), turn: s.turn, text: String::new(), ms: ms(s.since), done: true }).await;
+                            let _ = out.send(ServerMsg::VoiceSaid { agent: agent.clone(), turn: s.turn, text: String::new(), ms: ms(s.since), done: true, reply: s.kind == Kind::Reply }).await;
                         }
                     }
                 }

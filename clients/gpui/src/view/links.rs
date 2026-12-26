@@ -80,13 +80,9 @@ pub(super) fn held(m: &gpui::Modifiers) -> Held {
     Held { command: m.platform, shift: m.shift, option: m.alt, control: m.control }
 }
 
-/// The layout pane a plugin page's link opens beside: the page's own pane, or an agent pane's footer's agent pane.
-/// None for a window row or a view, which draw in no pane.
+/// The layout pane a plugin page's link opens beside: the page's own. None for a view, which draws in no pane.
 pub(super) fn link_pane(page: &str) -> Option<&str> {
-    if let Some((agent, _, _)) = wheel_proto::parse_footer_address(page) {
-        return Some(agent);
-    }
-    (wheel_proto::parse_row_address(page).is_none() && wheel_proto::parse_view_address(page).is_none()).then_some(page)
+    wheel_proto::parse_view_address(page).is_none().then_some(page)
 }
 
 impl LinkState {
@@ -548,8 +544,6 @@ mod tests {
     #[test]
     fn a_plugin_link_opens_beside_the_pane_the_page_draws_in() {
         assert_eq!(link_pane("p12"), Some("p12"));
-        assert_eq!(link_pane("footer:p12/agent/footer"), Some("p12"));
-        assert_eq!(link_pane("row:s1/usage/strip"), None);
         assert_eq!(link_pane("view:s1/work/prs"), None);
     }
 

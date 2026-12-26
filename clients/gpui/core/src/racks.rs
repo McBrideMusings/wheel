@@ -33,6 +33,7 @@ pub const TONES: &[(&str, u32)] = &[
     ("status.working", 0x3B82F6),
     ("status.done", 0x4ADE80),
     ("status.stopped", 0xFF6961),
+    ("status.blocked", 0xFFD60A),
     ("status.endVoice", 0xEF5350),
     ("permission.border", 0x4A3412),
     ("syntax.keyword", 0xFC5FA3),
@@ -110,6 +111,8 @@ pub const NEEDS_YOU: u32 = tone("status.needsYou");
 pub const WORKING: u32 = tone("status.working");
 pub const DONE: u32 = tone("status.done");
 pub const STOPPED: u32 = tone("status.stopped");
+/// A machine that cannot be opened until it is updated.
+pub const BLOCKED: u32 = tone("status.blocked");
 pub const END_VOICE: u32 = tone("status.endVoice");
 pub const PERMISSION_BORDER: u32 = tone("permission.border");
 pub const SYNTAX_KEYWORD: u32 = tone("syntax.keyword");

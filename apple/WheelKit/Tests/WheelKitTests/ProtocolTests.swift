@@ -21,6 +21,15 @@ struct ProtocolTests {
         #expect(older.lacks == ["agent_fork", "agent_send"])
     }
 
+    @Test func decodesAndEncodesThePaneFeed() throws {
+        #expect(try ClientMsg.feedOfferPhone.json() == #"{"op":"feed_offer_phone"}"#)
+        #expect(try ClientMsg.feedEnded(id: 4, message: "not shown").json() == #"{"id":4,"message":"not shown","op":"feed_ended"}"#)
+        let start = try JSONDecoder().decode(ServerMsg.self, from: Data(#"{"ev":"feed_start","id":4,"pane":"p1"}"#.utf8))
+        guard case .feedStart(4, "p1") = start else { Issue.record("\(start)"); return }
+        let stop = try JSONDecoder().decode(ServerMsg.self, from: Data(#"{"ev":"feed_stop","id":4}"#.utf8))
+        guard case .feedStop(4) = stop else { Issue.record("\(stop)"); return }
+    }
+
     @Test func encodesClientMessagesWithOpTags() throws {
         #expect(try ClientMsg.termOpen(req: 3, cwd: nil, cols: 80, rows: 24).json() == #"{"cols":80,"op":"term_open","req":3,"rows":24}"#)
         #expect(try ClientMsg.permAnswer(req: 9, id: "p1", choice: "allow").json() == #"{"choice":"allow","id":"p1","op":"perm_answer","req":9}"#)
@@ -44,10 +53,12 @@ struct ProtocolTests {
         #expect(req == 1 && key == "voice" && owner == "c7")
         guard case let .lease(held, by) = try ServerMsg.decode(#"{"ev":"lease","key":"voice","owner":null}"#) else { Issue.record("not lease"); return }
         #expect(held == "voice" && by == nil)
-        guard case let .voiceSaid(agent, turn, text, done) = try ServerMsg.decode(#"{"ev":"voice_said","agent":"w5","turn":3,"text":"On it.","ms":420}"#) else { Issue.record("not voice_said"); return }
-        #expect(agent == "w5" && turn == 3 && text == "On it." && !done)
-        guard case let .voiceSaid(_, _, ended, last) = try ServerMsg.decode(#"{"ev":"voice_said","agent":"w5","turn":3,"ms":900,"done":true}"#) else { Issue.record("not voice_said done"); return }
-        #expect(ended.isEmpty && last)
+        guard case let .voiceSaid(agent, turn, text, done, reply) = try ServerMsg.decode(#"{"ev":"voice_said","agent":"w5","turn":3,"text":"On it.","ms":420}"#) else { Issue.record("not voice_said"); return }
+        #expect(agent == "w5" && turn == 3 && text == "On it." && !done && !reply)
+        guard case let .voiceSaid(_, _, ended, last, final) = try ServerMsg.decode(#"{"ev":"voice_said","agent":"w5","turn":3,"ms":900,"done":true,"reply":true}"#) else { Issue.record("not voice_said done"); return }
+        #expect(ended.isEmpty && last && final)
+        guard case let .voiceGone(gone) = try ServerMsg.decode(#"{"ev":"voice_gone","agent":"w5"}"#) else { Issue.record("not voice_gone"); return }
+        #expect(gone == "w5")
         let card = try ServerMsg.decode(#"{"ev":"agent","agent":"w5","event":{"kind":"card","card":{"type":"artifact","id":"a1","name":"Diff","scope":"project"}}}"#)
         guard case let .agent(_, stamped) = card else { Issue.record("not agent"); return }
         #expect(stamped.event == .card(.artifact(id: "a1", artifact: ArtifactRef(scope: .project, name: "Diff"), space: nil)))
@@ -481,6 +492,15 @@ struct ProtocolTests {
         #expect(kind == "agent")
         #expect(fields == [InfoField(label: "Agent", value: "w1", hint: "Wheel's name"), InfoField(label: "Pane", value: "p2")])
         #expect(try ClientMsg.paneInfo(req: 3, pane: "p2").json() == #"{"op":"pane_info","pane":"p2","req":3}"#)
+    }
+
+    @Test func asksWhatIsRunningAndReadsTheAnswer() throws {
+        #expect(try ClientMsg.paneChangeDir(req: 6, pane: "p1", dir: "/w", force: true).json() == #"{"dir":"\/w","force":true,"op":"pane_change_dir","pane":"p1","req":6}"#)
+        #expect(try ClientMsg.paneRunning(req: 5, panes: ["p1"]).json() == #"{"op":"pane_running","panes":["p1"],"req":5}"#)
+        let reply = #"{"ev":"panes_running","req":5,"running":[{"pane":"p1","name":"claude","agent":true,"working":true},{"pane":"p2","name":"vim"}]}"#
+        guard case let .panesRunning(req, running) = try ServerMsg.decode(reply) else { Issue.record("wrong case"); return }
+        #expect(req == 5)
+        #expect(running.map(\.line) == ["Claude Code is still working", "vim is still running"])
     }
 
     @Test func decodesAProcessListAndEncodesItsRequests() throws {

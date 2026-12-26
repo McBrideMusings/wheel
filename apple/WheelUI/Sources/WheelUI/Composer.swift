@@ -115,7 +115,11 @@ public struct Composer: View {
         self.focusRequest = focusRequest
     }
 
+    #if os(iOS)
+    @State private var focused = false
+    #else
     @FocusState private var focused: Bool
+    #endif
 
     @State private var highlighted = 0
     /// Whether the arrow keys chose the highlighted row. Return sends the draft as typed until
@@ -139,6 +143,15 @@ public struct Composer: View {
     private static let fieldHeight: CGFloat = 20
     #endif
 
+    /// On the phone a composer nobody is writing in is one row: +, the placeholder, the mic and the action button.
+    private var collapsed: Bool {
+        #if os(iOS)
+        !focused && draft.isEmpty && attachments.isEmpty && error == nil && dictationNote == nil
+        #else
+        false
+        #endif
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: Racks.Space.gapLarge) {
             let matches = matches
@@ -148,115 +161,104 @@ public struct Composer: View {
             if !attachments.isEmpty {
                 AttachmentChips(attachments: attachments, remove: removeAttachment, retry: retryAttachment)
             }
-            ZStack(alignment: .topLeading) {
-                if draft.isEmpty {
-                    Text(placeholder)
+            // One view per place, the same in both shapes: a control that moved in the tree would drop the sheet it holds open.
+            ComposerRows(collapsed: collapsed) {
+                ZStack(alignment: .topLeading) {
+                    if draft.isEmpty {
+                        Text(placeholder)
+                            .font(ChatFont.body)
+                            .foregroundStyle(Racks.Tone.textTertiary.color)
+                            .lineLimit(1)
+                            .padding(.horizontal, 5)
+                            #if os(iOS)
+                            // UITextView sets typed text 8 pt down (its default textContainerInset); NSTextView sets none.
+                            .padding(.top, 8)
+                            #endif
+                            .allowsHitTesting(false)
+                    }
+                    #if os(iOS)
+                    LinkTextView(text: $draft, focused: $focused,
+                                 heights: Self.fieldHeight...120, key: take, attach: attach)
+                        .onChange(of: focused) { _, now in
+                            UILog.info("composer: keyboard \(now ? "up" : "down")")
+                            if now { onFocus() }
+                        }
+                        .onChange(of: focusRequest) { focused = true }
+                        .onChange(of: draft) {
+                            highlighted = 0
+                            chosen = false
+                        }
+                    #else
+                    TextEditor(text: $draft)
                         .font(ChatFont.body)
-                        .foregroundStyle(Racks.Tone.textTertiary.color)
-                        .lineLimit(1)
-                        .padding(.horizontal, 5)
-                        #if os(iOS)
-                        // UITextView sets typed text 8 pt down (its default textContainerInset); NSTextView sets none.
-                        .padding(.top, 8)
-                        #endif
-                        .allowsHitTesting(false)
+                        .scrollContentBackground(.hidden)
+                        .scrollIndicators(.never)
+                        .frame(minHeight: Self.fieldHeight, maxHeight: 120)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .focused($focused)
+                        .modifier(TextTakesNoDrops(off: attach != nil, focused: focused))
+                        .onChange(of: focused) { _, now in
+                            UILog.info("composer: keyboard \(now ? "up" : "down")")
+                            if now { onFocus() }
+                        }
+                        .onChange(of: focusRequest) { focused = true }
+                        .onChange(of: draft) {
+                            highlighted = 0
+                            chosen = false
+                        }
+                        .onKeyPress(.downArrow, phases: [.down, .repeat]) { _ in take(.down) ? .handled : .ignored }
+                        .onKeyPress(.upArrow, phases: [.down, .repeat]) { _ in take(.up) ? .handled : .ignored }
+                        .onKeyPress(.tab, phases: .down) { _ in take(.tab) ? .handled : .ignored }
+                        .onKeyPress(.escape, phases: .down) { _ in take(.escape) ? .handled : .ignored }
+                        .onKeyPress(.return, phases: .down) { press in
+                            take(press.modifiers.contains(.shift) ? .shiftEnter : press.modifiers.contains(.control) ? .controlEnter : .enter)
+                                ? .handled : .ignored
+                        }
+                    #endif
                 }
-                TextEditor(text: $draft)
-                    .font(ChatFont.body)
-                    .scrollContentBackground(.hidden)
-                    .scrollIndicators(.never)
-                    .frame(minHeight: Self.fieldHeight, maxHeight: 120)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .focused($focused)
-                    .modifier(TextTakesNoDrops(off: attach != nil, focused: focused))
-                    .onChange(of: focused) { _, now in
-                        UILog.info("composer: keyboard \(now ? "up" : "down")")
-                        if now { onFocus() }
-                    }
-                    .onChange(of: focusRequest) { focused = true }
-                    .onChange(of: draft) {
-                        highlighted = 0
-                        chosen = false
-                    }
-                    .onKeyPress(.downArrow, phases: [.down, .repeat]) { _ in
-                        let count = matches.count
-                        guard count > 0 else { return .ignored }
-                        highlighted = (min(highlighted, count - 1) + 1) % count
-                        chosen = true
-                        return .handled
-                    }
-                    .onKeyPress(.upArrow, phases: [.down, .repeat]) { _ in
-                        let count = matches.count
-                        guard count > 0 else {
-                            return enabled && draftIsEmpty && takeBack() ? .handled : .ignored
+                ZStack {
+                    if let attachMenu {
+                        attachMenu.environment(\.composerBlur, ComposerBlur { focused = false })
+                    } else if let pickFiles {
+                        Button {
+                            let paths = pickFiles()
+                            guard !paths.isEmpty else { return }
+                            if let attach {
+                                attach(paths.map { .file(URL(fileURLWithPath: $0)) })
+                            } else {
+                                insert(paths.joined(separator: " ") + " ")
+                            }
+                        } label: {
+                            Image(systemName: "plus").composerRound()
                         }
-                        highlighted = (min(highlighted, count - 1) + count - 1) % count
-                        chosen = true
-                        return .handled
+                        .buttonStyle(.chat("composer", "Attach a file"))
+                        .accessibilityLabel("Attach")
                     }
-                    .onKeyPress(.tab, phases: .down) { _ in acceptHighlighted() }
-                    .onKeyPress(.escape, phases: .down) { _ in
-                        if !matches.isEmpty {
-                            dismissedDraft = draft
-                            return .handled
-                        }
-                        if permissionKey?(.deny) == true { return .handled }
-                        guard enabled else { return .ignored }
-                        if draftIsEmpty, takeBack() { return .handled }
-                        guard busy else { return .ignored }
-                        stop()
-                        return .handled
-                    }
-                    .onKeyPress(.return, phases: .down) { press in
-                        if press.modifiers.contains(.shift) { return .ignored }
-                        if press.modifiers.isEmpty, draft.allSatisfy(\.isWhitespace), attachments.isEmpty, permissionKey?(.allow) == true {
-                            return .handled
-                        }
-                        if chosen, acceptHighlighted() == .handled { return .handled }
-                        if press.modifiers.contains(.control), busy {
-                            guard hasContent, attachmentsReady else { return .handled }
-                            sendNow()
-                            return .handled
-                        }
-                        submit()
-                        return .handled
-                    }
-            }
-            // Row 2 (HANDOFF.md §4.6): + · model pill · spacer · meter · mic · action button. Every control keeps its place:
-            // the model pill sits left of the spacer at its own width, and the action button's slot stays when it hides.
-            HStack(spacing: Racks.Space.gapSmall) {
-                if let attachMenu {
-                    attachMenu.environment(\.composerBlur, ComposerBlur { focused = false })
-                } else if let pickFiles {
-                    Button {
-                        let paths = pickFiles()
-                        guard !paths.isEmpty else { return }
-                        if let attach {
-                            attach(paths.map { .file(URL(fileURLWithPath: $0)) })
-                        } else {
-                            insert(paths.joined(separator: " ") + " ")
-                        }
-                    } label: {
-                        Image(systemName: "plus").composerRound()
-                    }
-                    .buttonStyle(.chat("composer", "Attach a file"))
-                    .accessibilityLabel("Attach")
                 }
-                if let accessory { accessory.layoutPriority(1) }
-                if let error {
-                    Text(error).font(ChatFont.meta).foregroundStyle(Racks.Tone.stopped.color).lineLimit(2)
-                } else if let note = dictationNote {
-                    Text(note).font(ChatFont.meta).foregroundStyle(Racks.Tone.textSecondary.color).lineLimit(2)
+                ZStack {
+                    if let accessory { accessory }
                 }
-                Spacer(minLength: 0)
-                if let meter { meter }
-                #if os(iOS)
-                if let dictation { DictateButton(owner: dictation) }
-                #endif
+                .expandedOnly(!collapsed)
+                ZStack(alignment: .leading) {
+                    if let error {
+                        Text(error).font(ChatFont.meta).foregroundStyle(Racks.Tone.stopped.color).lineLimit(2)
+                    } else if let note = dictationNote {
+                        Text(note).font(ChatFont.meta).foregroundStyle(Racks.Tone.textSecondary.color).lineLimit(2)
+                    }
+                }
+                ZStack {
+                    if let meter { meter }
+                }
+                .expandedOnly(!collapsed)
+                ZStack {
+                    #if os(iOS)
+                    if let dictation { DictateButton(owner: dictation) }
+                    #endif
+                }
                 actionButton
             }
         }
-        .padding(.top, Racks.Chat.composerTop)
+        .padding(.top, collapsed ? Racks.Chat.composerInset : Racks.Chat.composerTop)
         .padding([.horizontal, .bottom], Racks.Chat.composerInset)
         .background(Racks.Tone.surfaceCard.color, in: RoundedRectangle(cornerRadius: Racks.Radius.composer, style: .continuous))
         .overlay(
@@ -266,6 +268,7 @@ public struct Composer: View {
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
         .modifier(AttachDrops(attach: attach))
+        .animation(.snappy(duration: 0.2), value: collapsed)
         #if os(iOS)
         .onChange(of: Dictation.shared.heard) { _, heard in
             guard let heard, heard.owner == dictation else { return }
@@ -351,6 +354,47 @@ public struct Composer: View {
 
     private var canSend: Bool { enabled && hasContent && attachmentsReady }
 
+    /// A hardware key in the composer's text; false leaves it to the text.
+    private func take(_ key: ComposerKey) -> Bool {
+        let count = matches.count
+        switch key {
+        case .down:
+            guard count > 0 else { return false }
+            highlighted = (min(highlighted, count - 1) + 1) % count
+            chosen = true
+            return true
+        case .up:
+            guard count > 0 else { return enabled && draftIsEmpty && takeBack() }
+            highlighted = (min(highlighted, count - 1) + count - 1) % count
+            chosen = true
+            return true
+        case .tab:
+            return acceptHighlighted() == .handled
+        case .escape:
+            if count > 0 {
+                dismissedDraft = draft
+                return true
+            }
+            if permissionKey?(.deny) == true { return true }
+            guard enabled else { return false }
+            if draftIsEmpty, takeBack() { return true }
+            guard busy else { return false }
+            stop()
+            return true
+        case .shiftEnter:
+            return false
+        case .enter, .controlEnter, .commandEnter:
+            if key == .enter, draft.allSatisfy(\.isWhitespace), attachments.isEmpty, permissionKey?(.allow) == true { return true }
+            if chosen, acceptHighlighted() == .handled { return true }
+            if key == .controlEnter, busy {
+                if hasContent, attachmentsReady { sendNow() }
+                return true
+            }
+            submit()
+            return true
+        }
+    }
+
     /// The one send path for Return and the button.
     private func submit() {
         guard hasContent, attachmentsReady else { return }
@@ -428,11 +472,11 @@ private struct SkillList: View {
     }
 }
 
-/// Something the person gave the composer to attach: a file where it is, or the bytes of an image
-/// that has no file (a screenshot on the clipboard).
-public enum ComposerDrop: Sendable {
+/// Something the person gave the composer to attach: a file where it is, or a picture on the
+/// clipboard that is still to be read.
+public enum ComposerDrop {
     case file(URL)
-    case image(Data)
+    case pasted(NSItemProvider)
 }
 
 /// The message a draft and its attachments' paths make: the text, then each path in backticks on
@@ -535,21 +579,73 @@ public struct ComposerAttachment: Identifiable, Equatable, Sendable {
     }
 }
 
-/// The attachments above the composer's text, in a row that scrolls sideways: a thumbnail or
-/// icon, the name, its size or progress, and a button that takes it out. A failed one shows why
-/// in red, and a tap on it tries again.
+/// The attachments above the composer's text, wrapping onto new rows and scrolling past three: a
+/// picture as a square, its name and size on a long press; any other file, and a failed one, as its
+/// icon, name, size or progress. Each has a button that takes it out; a tap on a failed one tries
+/// again.
 private struct AttachmentChips: View {
     let attachments: [ComposerAttachment]
     let remove: (ComposerAttachment.ID) -> Void
     let retry: (ComposerAttachment.ID) -> Void
+    @State private var height: CGFloat = 64
+
+    private static let side: CGFloat = 64
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                ForEach(attachments) { item in chip(item) }
+        ScrollView {
+            FlowLayout(spacing: 6, rowSpacing: 6) {
+                ForEach(attachments) { item in
+                    if item.thumbnail != nil, !failed(item) { picture(item) } else { chip(item) }
+                }
+            }
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+        }
+        // Past three rows, half of the next shows, so a person sees there is more to scroll to.
+        .frame(height: height > Self.side * 3 + 12 ? Self.side * 3.5 + 18 : height)
+        .scrollIndicators(.never)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func failed(_ item: ComposerAttachment) -> Bool {
+        if case .failed = item.state { true } else { false }
+    }
+
+    private func picture(_ item: ComposerAttachment) -> some View {
+        ZStack(alignment: .topTrailing) {
+            ZStack {
+                if let data = item.thumbnail, let image = PlatformImage(data: data) {
+                    Image(platform: image).resizable().scaledToFill()
+                }
+                progress(item)
+            }
+            .frame(width: Self.side, height: Self.side)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contextMenu {
+                Text("\(item.name) · \(item.detail)")
+                Button("Remove", systemImage: "xmark", role: .destructive) { remove(item.id) }
+            }
+            Button("Remove \(item.name)", systemImage: "xmark") { remove(item.id) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .font(ChatFont.meta)
+                .frame(width: 20, height: 20)
+                .background(Racks.Tone.surfaceCard.color, in: Circle())
+                .padding(3)
+        }
+        .help("\(item.name) · \(item.detail)")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(item.name), \(item.detail)")
+    }
+
+    @ViewBuilder private func progress(_ item: ComposerAttachment) -> some View {
+        if case let .uploading(fraction) = item.state {
+            Color.black.opacity(0.35)
+            if let fraction {
+                ProgressView(value: fraction).progressViewStyle(.circular).tint(.white).controlSize(.small)
+            } else {
+                ProgressView().tint(.white).controlSize(.small)
             }
         }
-        .scrollIndicators(.never)
     }
 
     private func chip(_ item: ComposerAttachment) -> some View {
@@ -561,14 +657,7 @@ private struct AttachmentChips: View {
                 } else {
                     Image(systemName: "doc").foregroundStyle(.secondary)
                 }
-                if case let .uploading(fraction) = item.state {
-                    Color.black.opacity(0.35)
-                    if let fraction {
-                        ProgressView(value: fraction).progressViewStyle(.circular).tint(.white).controlSize(.small)
-                    } else {
-                        ProgressView().tint(.white).controlSize(.small)
-                    }
-                }
+                progress(item)
             }
             .frame(width: 32, height: 32)
             .background(Color.primary.opacity(0.08))
@@ -605,6 +694,11 @@ private struct AttachmentChips: View {
 public struct ComposerBlur: Sendable {
     let blur: @MainActor @Sendable () -> Void
     @MainActor public func callAsFunction() { blur() }
+}
+
+public extension EnvironmentValues {
+    /// True for a control the closed composer keeps in the tree without showing.
+    @Entry var composerControlHidden = false
 }
 
 private struct ComposerBlurKey: EnvironmentKey {
@@ -655,3 +749,68 @@ private struct DictateButton: View {
     }
 }
 #endif
+
+private extension View {
+    /// Kept in the tree and given no room, so what it presents survives the composer closing to one row.
+    func expandedOnly(_ shown: Bool) -> some View {
+        // Hiding from outside leaves a button inside in the accessibility tree, so each one reads the flag and drops itself.
+        opacity(shown ? 1 : 0).allowsHitTesting(shown).accessibilityHidden(!shown)
+            .environment(\.composerControlHidden, !shown)
+    }
+}
+
+/// The composer's field and controls, given in this order: field, attach, model pill, note, meter, mic, action.
+/// Expanded, the field has a row of its own over the controls; collapsed, attach, field, mic and action share one.
+private struct ComposerRows: Layout {
+    let collapsed: Bool
+    private let spacing = Racks.Space.gapSmall
+    private let rowGap = Racks.Space.gapLarge
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 320
+        return CGSize(width: width, height: frames(width: width, subviews: subviews).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews).frames) {
+            view.place(at: CGPoint(x: bounds.minX + frame.midX, y: bounds.minY + frame.midY), anchor: .center,
+                       proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], height: CGFloat) {
+        guard subviews.count == 7 else { return ([], 0) }
+        var sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        var frames = [CGRect](repeating: .zero, count: subviews.count)
+        /// The room `index` takes with the space beside it; nothing for an empty place.
+        func room(_ index: Int) -> CGFloat { sizes[index].width > 0 ? sizes[index].width + spacing : 0 }
+        let leading = collapsed ? [1] : [1, 2]
+        let trailing = collapsed ? [6, 5] : [6, 5, 4]
+        if !collapsed {
+            sizes[2] = subviews[2].sizeThatFits(ProposedViewSize(width: max(0, width - room(1) - room(4) - room(5) - room(6)), height: nil))
+        }
+        let taken = (leading + trailing).reduce(0) { $0 + room($1) }
+        let middle = collapsed ? 0 : 3
+        let free = max(0, width - taken)
+        sizes[middle] = subviews[middle].sizeThatFits(ProposedViewSize(width: free, height: nil))
+        sizes[middle].width = free
+        let row = (leading + trailing + [middle]).map { sizes[$0].height }.max() ?? 0
+        var top: CGFloat = 0
+        if !collapsed {
+            let field = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+            frames[0] = CGRect(x: 0, y: 0, width: width, height: field.height)
+            top = field.height + rowGap
+        }
+        var x: CGFloat = 0
+        for index in leading + [middle] {
+            frames[index] = CGRect(x: x, y: top + (row - sizes[index].height) / 2, width: sizes[index].width, height: sizes[index].height)
+            x += index == middle ? sizes[index].width : room(index)
+        }
+        var right = width
+        for index in trailing {
+            frames[index] = CGRect(x: right - sizes[index].width, y: top + (row - sizes[index].height) / 2, width: sizes[index].width, height: sizes[index].height)
+            right -= room(index)
+        }
+        return (frames, top + row)
+    }
+}

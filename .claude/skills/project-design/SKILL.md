@@ -33,11 +33,11 @@ against it; it holds no design itself.
    fill, icon, spacing. A difference left is not done. A snapshot draws the app's own content
    only: the traffic lights and any native title bar strip are AppKit's and never appear in it,
    so the window's title-bar setup is read in the code and stated, never assumed from a shot.
-7. **Lint**: `tools/lint.sh` exits 0.
+7. **Lint**: `.claude/skills/project-design/tools/lint.sh` exits 0.
 
 `tools/shots.sh` needs the GPUI app (`python3 clients/gpui/tools/build.py`, or one named by `WHEEL_MAC_APP`) and
 `cargo build`, the same as `project-verify`'s Mac checks, whose `lib.sh` and `mac-lib.sh` it
 sources. It runs its own daemon and app and never touches the person's running Wheel.
 
 Done means every state of every touched surface was rendered and looked at (beside the reference, when there is one), `DESIGN.md`
-describes what was built, and `tools/lint.sh` passes.
+describes what was built, and step 7's lint passes.

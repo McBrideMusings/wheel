@@ -11,6 +11,8 @@ mod artifacts;
 mod authorship;
 mod backends;
 mod external_backends;
+mod links;
+mod outbound;
 mod brief;
 mod builtins;
 mod cards;
@@ -100,6 +102,7 @@ mod stream_time;
 #[cfg(test)]
 mod test_support;
 mod streams;
+mod items;
 mod strip;
 mod uploads;
 mod web;

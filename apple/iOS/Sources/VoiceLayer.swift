@@ -94,7 +94,7 @@ struct VoiceLayer: View {
             VoiceOrb(face: face, level: voice.level, size: session.card == nil ? 220 : 150)
                 .contentShape(Circle())
                 .onTapGesture { voice.interrupt() }
-            Text(face.word(phase: voice.phase)).font(.title3.weight(.medium)).frame(height: 28)
+            Text(session.word(face, phase: voice.phase)).font(.title3.weight(.medium)).frame(height: 28)
             VStack(spacing: 6) {
                 if let problem = voice.problem {
                     Text(problem).foregroundStyle(.red)
@@ -212,7 +212,7 @@ struct VoicePill: View {
             .accessibilityIdentifier("voice pill orb")
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.voice.title).font(.caption.weight(.semibold)).lineLimit(1)
-                Text(voice.phase == .speaking ? (voice.caption ?? face.word(phase: voice.phase)) : face.word(phase: voice.phase))
+                Text(voice.phase == .speaking ? (voice.caption ?? model.voice.word(face, phase: voice.phase)) : model.voice.word(face, phase: voice.phase))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

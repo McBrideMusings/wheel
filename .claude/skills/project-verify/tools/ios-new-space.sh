@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# § iOS folder chooser (wheel-a10q.3, wheel-wiunh.5): an empty pane's folder line opens a sheet that lists
-# the Mac's recent folders and roots, browses subfolders, searches with the palette's scorer and sets the pane's folder with pane_set_dir. Installs the
+# § iOS folder chooser (wheel-a10q.3, wheel-wiunh.5): an empty pane's folder line opens a sheet of the
+# Mac's recent folders that a typed name or path narrows, with the palette's scorer, and sets the pane's folder with pane_set_dir. Installs the
 # built WheelPhone into a pool simulator, pairs it with this script's own daemon (whose home is a
 # fixture) and reads the app's phone.log. The phone cannot tap under simctl, so the launch variable
-# WHEEL_NEW_SPACE=<1|search:text|browse:path[,path]|create:path> drives the sheet. Shots go to
+# WHEEL_NEW_SPACE=<1|search:text|browse:path|create:path> drives the sheet. Shots go to
 # $WHEEL_SHOTS (default $SCR/shots), light and dark.
 #
 # Needs WHEEL_IOS_APP: the built Wheel.app for the simulator (WheelPhone scheme).
@@ -63,7 +63,7 @@ check "and the recent directory" wait_plog "new space: 1 recent directories list
 sleep 1
 shoot roots
 
-launch "browse:$FAKEHOME/Projects,$FAKEHOME/Projects/wheel"
+launch "browse:$FAKEHOME/Projects/wheel"
 check "browsing wheel asks the daemon for its subfolders" wait_plog "new space: $FAKEHOME/Projects/wheel -> $FAKEHOME/Projects/wheel: 1 folders" 40
 sleep 1
 shoot subfolders

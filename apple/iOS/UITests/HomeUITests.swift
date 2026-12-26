@@ -47,15 +47,27 @@ final class HomeUITests: XCTestCase {
         app.buttons["collapse Games"].tap()
         XCTAssertTrue(app.buttons["space chess"].waitForExistence(timeout: 5), "Games expanded")
 
-        // Search narrows every session's spaces.
+        // Search opens focused and narrows every session's spaces as the person types.
         app.buttons["home search"].tap()
         let field = app.textFields["home search field"]
         if !field.waitForExistence(timeout: 5) { print("HIERARCHY " + app.debugDescription) }
         XCTAssertTrue(field.exists)
-        field.tap()
-        field.typeText("alp")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the field has the keyboard without a tap")
+        app.typeText("alp")
         XCTAssertTrue(waitUntil { !rows[0].exists && !rows[2].exists && rows[1].exists }, "only alpha matches 'alp'")
         shot("search")
+        // A session's name finds its spaces, and a word nothing has says so.
+        let retype = { (old: String, new: String) in self.app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + new) }
+        retype("alp", "games")
+        XCTAssertTrue(waitUntil { self.app.buttons["space chess"].exists && !rows[1].exists }, "session Games finds chess")
+        retype("games", "zzz")
+        XCTAssertTrue(any("no matches").waitForExistence(timeout: 5), "nothing matches 'zzz'")
+        retype("zzz", "chess")
+        // The agents view is narrowed by the same field.
+        app.buttons["home agents"].tap()
+        XCTAssertTrue(waitUntil { self.app.staticTexts.matching(identifier: "agent state").count == 1 }, "only chess's agent is listed")
+        shot("search-agents")
+        app.buttons["home agents"].tap()
         app.buttons["home search"].tap()
         XCTAssertTrue(rows[0].waitForExistence(timeout: 5), "closing search lists every space again")
 
@@ -66,6 +78,27 @@ final class HomeUITests: XCTestCase {
         XCTAssertLessThan(app.pageBack.frame.minY, 80, "the page's own header is the top row")
         shot("space")
         sync("opened")
+        app.pageBack.tap()
+        XCTAssertTrue(waitUntil { eye.isHittable }, "back goes home")
+
+        // + makes a space in the session and opens it; so does New Session.
+        app.buttons["new space Main"].tap()
+        XCTAssertTrue(waitUntil { self.app.pageBack.exists && !eye.isHittable }, "the new space opened")
+        shot("new-space")
+        sync("made")
+        app.pageBack.tap()
+        XCTAssertTrue(waitUntil { eye.isHittable }, "back goes home")
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'host menu '")).firstMatch.tap()
+        app.buttons["New Session"].tap()
+        let name = app.alerts.textFields.firstMatch
+        if !name.waitForExistence(timeout: 5) { print("HIERARCHY " + app.debugDescription) }
+        XCTAssertTrue(name.exists, "New Session asks for a name")
+        name.tap()
+        name.typeText("Fresh")
+        app.alerts.buttons["Create"].tap()
+        XCTAssertTrue(waitUntil { self.app.pageBack.exists && !eye.isHittable }, "the new session's space opened")
+        shot("new-session")
+        sync("made-session")
         app.pageBack.tap()
         XCTAssertTrue(waitUntil { eye.isHittable }, "back goes home")
 

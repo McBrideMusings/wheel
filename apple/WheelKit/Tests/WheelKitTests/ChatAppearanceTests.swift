@@ -83,14 +83,6 @@ import Testing
         #expect(AgentFooter(directory: "/srv/app").shownDirectory == "/srv/app")
         #expect(AgentFooter(directory: mine + "x/y").shownDirectory == mine + "x/y")
     }
-    @Test func footerItemsDefaultToTheCodingSetAndReadTheSettingInOrder() {
-        #expect(ChatAppearance.standard.footerItems == ["context", "background", "directory", "branch", "changes", "profile", "billing"])
-        let set = SettingInfo(key: "chat.footer.items", value: "branch, directory", origin: .machine, default: "", help: "")
-        #expect(ChatAppearance(settings: [set]).footerItems == ["branch", "directory"])
-        let none = SettingInfo(key: "chat.footer.items", value: "", origin: .machine, default: "", help: "")
-        #expect(ChatAppearance(settings: [none]).footerItems.isEmpty)
-    }
-
     @Test func theShownHomeIsTheSettingElseTheAgentsDefault() {
         let set = AgentInfo(name: "claude", command: "claude", home: "~/.claude-work", found: true)
         let unset = AgentInfo(name: "claude", command: "claude", home: "", found: true)

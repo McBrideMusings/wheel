@@ -1,6 +1,5 @@
 //! The folders a person can make a space for: browsing the daemon's disk, and the roots browsing
 //! starts from. Every client and the CLI read the same answer here.
-use crate::spaces::SpaceDir;
 
 use std::path::Path;
 

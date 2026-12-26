@@ -6,6 +6,7 @@ pub mod capture;
 pub mod film;
 pub mod images;
 pub mod keys;
+pub mod link_meta;
 pub mod live_resize;
 pub mod motion;
 mod pane_feed;

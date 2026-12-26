@@ -96,6 +96,7 @@ impl AppState {
     /// Run the zone commands of agent `agent`, the agent in `pane`, for as long as it is this
     /// daemon's agent of that name. Call from inside the tokio runtime.
     pub(crate) fn watch_zones(&self, pane: &str, agent: &Arc<Agent>) {
+        self.watch_footer_items(pane, agent);
         let rx = self.global.subscribe();
         tokio::spawn(run(self.me.clone(), Arc::downgrade(agent), pane.to_owned(), rx));
     }

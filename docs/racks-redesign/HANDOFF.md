@@ -89,6 +89,7 @@ Status (used sparingly: dots on tiles and the eye, never as row backgrounds):
 | `status.working` | `#3B82F6` (tile dot = new output) |
 | `status.done` | `#4ADE80` |
 | `status.stopped` / destructive | `#FF6961` (end-voice button `#EF5350`) |
+| `status.blocked` | `#FFD60A` |
 | permission card inner border | `#4A3412` |
 
 Syntax (editor): keyword `#FC5FA3`, type `#5DD8FF`, string `#FC6A5D`, comment `#6C7986`, number `#D0BF69`, property `#A167E6`.

@@ -92,7 +92,7 @@ public struct PanePicker: Sendable, Equatable {
         // `plugin_ls` lists every copy of an id, the one a pane runs first.
         var seen = Set<String>()
         plugins = packages.filter { seen.insert($0.id).inserted }.flatMap { package in
-            package.panes.map { PickerItem(id: "plugin:\(package.id)/\($0.id)", kind: .plugin, name: $0.title) }
+            package.panes.filter { $0.items == nil }.map { PickerItem(id: "plugin:\(package.id)/\($0.id)", kind: .plugin, name: $0.title) }
         }
         artifacts = listed.sorted { a, b in
             if !a.name.unicodeScalars.elementsEqual(b.name.unicodeScalars) { return Self.before(a.name, b.name) }

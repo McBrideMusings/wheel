@@ -115,9 +115,10 @@ pub fn tile(leaf: &Leaf) -> Tile {
 const SETTINGS: &Glyph = tab_icons::own("settings");
 const BROWSER: &Glyph = tab_icons::own("browser");
 const TERMINAL: &Glyph = tab_icons::own("terminal");
+pub const EMPTY: &Glyph = tab_icons::own("empty");
 
 /// The tile of `kind` with no program to name: the harness's mark, else the browser's tile or
-/// the kind's lettermark, else (a terminal, an empty pane) the terminal's.
+/// the kind's lettermark, else the new pane's tile or (a terminal) the terminal's.
 pub fn kind_tile(kind: &str, harness: Option<&str>) -> Tile {
     if let Some(glyph) = harness.and_then(tab_icons::for_harness) {
         return Tile::Glyph(glyph);
@@ -129,6 +130,7 @@ pub fn kind_tile(kind: &str, harness: Option<&str>) -> Tile {
         "files" => "F",
         "settings" => return Tile::Glyph(SETTINGS),
         "browser" => return Tile::Glyph(BROWSER),
+        "empty" => return Tile::Glyph(EMPTY),
         _ => return Tile::Glyph(TERMINAL),
     })
 }
@@ -617,14 +619,14 @@ mod tests {
     fn a_tile_names_the_harness_then_the_program_then_the_kind() {
         let leaf = |kind: &str, harness: Option<&str>, program: Option<&str>| Leaf {
             id: "p".into(), kind: kind.into(), label: String::new(), term: None, url: None, scope: None, agent: None,
-            harness: harness.map(Into::into), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, files: None, page: None,
+            harness: harness.map(Into::into), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, pinned: false, files: None, page: None,
             program: program.map(|name| wheel_proto::TermProgram { name: name.into(), path: String::new(), argv0: name.into(), script: None }),
         };
         assert_eq!(tile(&leaf("agent", Some("claude"), None)).name(), "claude");
         assert_eq!(tile(&leaf("terminal", Some("codex"), Some("node"))).name(), "codex", "the harness wins over the program running it");
         assert_eq!(tile(&leaf("terminal", None, Some("nvim"))).name(), "neovim");
         assert_eq!(tile(&leaf("terminal", None, Some("zsh"))).name(), "terminal", "a shell at its prompt draws the terminal's tile");
-        assert_eq!(tile(&leaf("empty", None, None)).name(), "terminal");
+        assert_eq!(tile(&leaf("empty", None, None)).name(), "empty");
         assert_eq!(tile(&leaf("terminal", None, Some("frobnicate"))).name(), "terminal");
         assert_eq!(tile(&leaf("browser", None, None)).name(), "browser");
         assert_eq!(tile(&leaf("web", None, Some("nvim"))).name(), "≡", "only a terminal's program counts");

@@ -4,6 +4,7 @@ import WheelUI
 
 /// The context ring with its percent, in the composer's row; a tap opens the usage card.
 struct ContextButton: View {
+    @Environment(\.composerControlHidden) private var concealed
     let model: PhoneModel
     let pane: String
     @ObservedObject var chat: AgentChat
@@ -14,24 +15,29 @@ struct ContextButton: View {
     private var weekly: UsageWindow? { info?.login?.account?.usage.reading?.window("weekly") }
 
     var body: some View {
-        Button {
-            usageOpen = true
-            model.requestHeader(pane, refresh: true)
-        } label: {
-            ContextRing(fraction: chat.context?.fraction ?? 0, hot: (chat.context?.percent ?? 0) > 80)
-                .frame(width: Racks.Chat.ring, height: Racks.Chat.ring)
-                .overlay {
-                    Text(chat.context.map { "\($0.percent)" } ?? "–")
-                        .font(.system(size: Racks.Chat.ringLabel, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Racks.Tone.textPrimary.color)
+        // Gone from the tree while the composer is closed; what it presents hangs on the stack, which stays.
+        ZStack {
+            if !concealed {
+                Button {
+                    usageOpen = true
+                    model.requestHeader(pane, refresh: true)
+                } label: {
+                    ContextRing(fraction: chat.context?.fraction ?? 0, hot: (chat.context?.percent ?? 0) > 80)
+                        .frame(width: Racks.Chat.ring, height: Racks.Chat.ring)
+                        .overlay {
+                            Text(chat.context.map { "\($0.percent)" } ?? "–")
+                                .font(.system(size: Racks.Chat.ringLabel, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Racks.Tone.textPrimary.color)
+                        }
+                        .frame(width: Racks.Chat.composerButton, height: Racks.Space.hitTarget)
+                        .contentShape(Rectangle())
                 }
-                .frame(width: Racks.Chat.composerButton, height: Racks.Space.hitTarget)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("Usage")
+                .accessibilityValue(chat.context.map { "context \($0.percent) percent used" } ?? "no figure yet")
+                .accessibilityIdentifier("context ring")
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Usage")
-        .accessibilityValue(chat.context.map { "context \($0.percent) percent used" } ?? "no figure yet")
-        .accessibilityIdentifier("context ring")
         .task { model.requestHeader(pane) }
         .sheet(isPresented: $usageOpen) {
             card

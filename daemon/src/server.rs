@@ -95,13 +95,74 @@ type SizeRequest = (SocketAddr, u16, u16);
 
 /// Which listener a request came in on. A token means different things on each: the local one
 /// takes the token file's, the remote one only a paired device's credential (ADR-0015).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Listener {
     Local,
-    Remote,
+    /// The remote listener, by connection.
+    Remote(u64),
     /// wheeld's tailnet node, by connection: a caller WhoIs admitted, holding the credential its
     /// node was given.
     Tailnet(u64),
+}
+
+/// How long a connection from another machine may take to send one whole request head, the wait
+/// between two requests included. A socket a route upgraded and a response still streaming are
+/// past their head, so neither is cut.
+pub(crate) const HEAD_WAIT: Duration = Duration::from_secs(10);
+
+/// Serve `app` on `listener` as `axum::serve` does, closing a connection that has not sent a whole
+/// request head within [`HEAD_WAIT`], so one that says nothing does not keep its place among the
+/// connections the listener allows. `peer` makes what the routes read as the connection's
+/// `ConnectInfo`, and `link` names the connection as the routes' [`Listener`] does, so revoking a
+/// device that authenticated on it ends it ([`crate::links`]).
+pub(crate) async fn serve_heads_in_time<L, C>(
+    mut listener: L,
+    app: Router,
+    links: crate::links::Links,
+    peer: impl Fn(L::Addr) -> C,
+    link: impl Fn(&C) -> Listener,
+) where
+    L: axum::serve::Listener,
+    C: Clone + Send + Sync + 'static,
+{
+    loop {
+        let (io, addr) = listener.accept().await;
+        let peer = peer(addr);
+        let io = links.hold(link(&peer), io);
+        let routes = app.clone().layer(axum::Extension(axum::extract::ConnectInfo(peer)));
+        tokio::spawn(async move {
+            // hyper's own HTTP/1 server: hyper-util's protocol detection waits for a connection's
+            // first bytes with no limit, before any head timer runs.
+            let mut http = hyper::server::conn::http1::Builder::new();
+            http.timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(HEAD_WAIT);
+            let service = hyper_util::service::TowerToHyperService::new(routes);
+            if let Err(e) = http.serve_connection(hyper_util::rt::TokioIo::new(io), service).with_upgrades().await {
+                tracing::debug!(error = %e, "a connection ended with an error");
+            }
+        });
+    }
+}
+
+/// The listener a request came in on, which every listener's router sets.
+pub(crate) fn listener_of(parts: &axum::http::request::Parts) -> Result<Listener, StatusCode> {
+    parts.extensions.get::<Listener>().copied().ok_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// The caller of a request, let in from its head alone (no `Origin`, and the bearer token): an
+/// extractor ahead of the body's runs first, so a refused request's body is never read.
+pub(crate) struct Admitted(pub(crate) Caller);
+
+impl axum::extract::FromRequestParts<Arc<AppState>> for Admitted {
+    type Rejection = StatusCode;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &Arc<AppState>,
+    ) -> Result<Self, StatusCode> {
+        let listener = listener_of(parts)?;
+        let via = parts.uri.path().trim_start_matches('/').split('/').next().unwrap_or_default();
+        state.admit(via, &parts.headers, crate::uploads::bearer(&parts.headers), listener).map(Admitted)
+    }
 }
 
 /// Who a request was admitted as.
@@ -144,6 +205,8 @@ pub struct AppState {
     pub(crate) activity: crate::activity::Activity,
     /// A device id whose pairing was just revoked; its connections close.
     pub(crate) revoked: broadcast::Sender<String>,
+    /// The connections other machines hold, which a revoke cuts.
+    pub(crate) links: crate::links::Links,
     /// Told once, when wheeld receives SIGTERM or SIGINT: every connection sends its client
     /// `stopping` and closes. See [`AppState::announce_stopping`].
     pub(crate) stopping: broadcast::Sender<()>,
@@ -193,12 +256,12 @@ pub struct AppState {
     pub(crate) agent_timing: Mutex<AgentTiming>,
     /// The connection holding each named lease: `voice` (`crate::leases`).
     pub(crate) leases: crate::leases::Leases,
-    /// The agent voice mode talks to, the connection that named it, which holds `voice`
-    /// (`agent_voice`), and the voice agent speaking for it; cleared when that lease leaves the
-    /// connection.
-    pub(crate) voiced: Mutex<Option<crate::leases::Voiced>>,
-    /// Counts `agent_voice` calls, so a voice agent still starting yields to a later call.
+    /// Each connection's voice call (`agent_voice`); cleared when the connection has no voice lease.
+    pub(crate) voiced: Mutex<HashMap<SocketAddr, crate::leases::Voiced>>,
+    /// Numbers `agent_voice` calls, and each connection's latest, so a voice agent still starting
+    /// yields to a later call.
     pub(crate) voice_calls: std::sync::atomic::AtomicU64,
+    pub(crate) voice_latest: Mutex<HashMap<SocketAddr, u64>>,
     /// One queue per event hook, so each runs its events in order (`crate::hooks`).
     pub(crate) hook_runs: crate::hooks::Runs,
     /// A pane agent's failed build or test command, as (agent, command), for the event hooks
@@ -495,6 +558,7 @@ impl AppState {
             devices,
             tailnet: Default::default(),
             revoked,
+            links: Default::default(),
             stopping,
             connections: Default::default(),
             push: Default::default(),
@@ -520,8 +584,9 @@ impl AppState {
             agent_added: watch::channel(()).0,
             agent_timing: Mutex::new(AgentTiming::default()),
             leases: Default::default(),
-            voiced: Mutex::new(None),
+            voiced: Default::default(),
             voice_calls: Default::default(),
+            voice_latest: Default::default(),
             hook_runs: Default::default(),
             build_failures: broadcast::channel(64).0,
             agent_events: broadcast::channel(256).0,
@@ -1179,13 +1244,16 @@ impl AppState {
         let admitted = match (listener, token) {
             (_, None) => None,
             (Listener::Local, Some(t)) => self.is_local_token(t).then_some(Caller::Local),
-            (Listener::Remote, Some(t)) => self.devices.authenticate(t, None).map(Caller::Device),
+            (Listener::Remote(_), Some(t)) => self.devices.authenticate(t, None).map(Caller::Device),
             (Listener::Tailnet(connection), Some(t)) => self
                 .tailnet
                 .node_of(connection)
                 .and_then(|node| self.devices.authenticate(t, Some(&node)))
                 .map(Caller::Device),
         };
+        if let Some(Caller::Device(id)) = &admitted {
+            self.links.bind(listener, id);
+        }
         admitted.ok_or_else(|| {
             tracing::warn!(via, ?listener, "refused: missing or wrong token");
             StatusCode::UNAUTHORIZED
@@ -1194,7 +1262,8 @@ impl AppState {
 
     fn is_local_token(&self, token: &str) -> bool {
         // Compare every byte, so the time taken says nothing about how much of a guess matched.
-        token.len() == self.token.len()
+        !token.is_empty()
+            && token.len() == self.token.len()
             && token
                 .bytes()
                 .zip(self.token.bytes())
@@ -1345,7 +1414,7 @@ impl AppState {
             .unwrap_or_default();
         self.identify(&mut host);
         let requests = self.requests.lock().unwrap().clone();
-        let (voice, voice_agent) = match self.voiced.lock().unwrap().as_ref() {
+        let (voice, voice_agent) = match self.voiced.lock().unwrap().values().max_by_key(|v| v.call) {
             Some(v) => (Some(v.agent.name.clone()), v.voice.info()),
             None => (None, None),
         };
@@ -1537,8 +1606,8 @@ pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
         .fallback_service(routes)
         .layer(axum::middleware::map_request_with_state(state, crate::web::mirror_to_source));
     match listener {
-        // Which connection a request came on is only known to the tailnet's own gate.
-        Listener::Tailnet(_) => routed,
+        // Which connection a request came on is only known to the listener's own middleware.
+        Listener::Tailnet(_) | Listener::Remote(_) => routed,
         _ => routed.layer(axum::Extension(listener)),
     }
 }
@@ -1579,6 +1648,7 @@ async fn upgrade(
         return match paired {
             Ok((id, credential)) => {
                 tracing::info!(via, device = %id, "paired a device");
+                state.links.bind(listener, &id);
                 ws.on_upgrade(move |socket| {
                     connection(socket, state, peer, Caller::Device(id), Some(credential))
                 })
@@ -2019,7 +2089,7 @@ async fn handle(
             let gone = state.devices.revoke(&id);
             if !gone.is_empty() {
                 for id in gone {
-                    tracing::info!(%peer, device = %id, "device revoked");
+                    tracing::info!(%peer, device = %id, cut = state.links.cut(&id), "device revoked");
                     let _ = state.revoked.send(id);
                 }
                 state.devices_changed();
@@ -2449,9 +2519,16 @@ async fn handle(
             });
             None
         }
-        ClientMsg::LeaseClaim { req, key } => match state.lease_claim(&key, peer) {
+        ClientMsg::LeaseClaim { req, key, token } => match state.lease_claim(&key, peer, token) {
             Ok(owner) => {
                 tracing::info!(%peer, key, "lease claim");
+                req.map(|req| ServerMsg::LeaseClaimed { req, key, owner })
+            }
+            Err(message) => Some(failed(req, message)),
+        },
+        ClientMsg::LeaseReclaim { req, key, token } => match state.lease_reclaim(&key, &token, peer) {
+            Ok(owner) => {
+                tracing::info!(%peer, key, "lease reclaim");
                 req.map(|req| ServerMsg::LeaseClaimed { req, key, owner })
             }
             Err(message) => Some(failed(req, message)),
@@ -2463,10 +2540,14 @@ async fn handle(
             }
             Err(message) => Some(failed(req, message)),
         },
+        ClientMsg::AgentVoiceHeard { req, agent, heard } => match state.voice_heard(&agent, heard, peer) {
+            Ok(()) => req.map(|req| ServerMsg::Ok { req }),
+            Err(message) => Some(failed(req, message)),
+        },
         ClientMsg::AgentVoice { req, agent } => {
             // On a task of its own: a voice agent can take seconds to be ready. Numbered here, so
             // calls are ordered as they arrived.
-            let call = state.voice_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let call = state.voice_call(peer);
             let state = state.clone();
             let out = out.clone();
             tokio::spawn(async move {
@@ -2823,6 +2904,7 @@ async fn handle(
             roots: state.dir_roots(),
         }),
         ClientMsg::SpaceRename { req, space, name } => done(req, state.space_rename(&space, &name)),
+        ClientMsg::PanePin { req, pane, on } => done(req, state.pane_pin(&pane, on)),
         ClientMsg::PaneRename { req, pane, name } => done(req, state.pane_rename(&pane, &name)),
         ClientMsg::PanePush { req, pane, on } => done(req, state.pane_push(&pane, on)),
         ClientMsg::SpaceClose { req, id, if_empty } => done(req, state.space_close(&id, if_empty)),
@@ -3269,12 +3351,16 @@ async fn handle(
             state.renderers.offer(peer, out.clone(), device, side, name);
             None
         }
-        ClientMsg::FeedOffer {} => {
+        offer @ (ClientMsg::FeedOffer {} | ClientMsg::FeedOfferPhone {}) => {
             let device = match caller {
                 Caller::Device(id) => Some(id.clone()),
                 Caller::Local => None,
             };
-            state.feeds.offer(peer, out.clone(), device);
+            let side = match offer {
+                ClientMsg::FeedOfferPhone {} => crate::render::Side::Phone,
+                _ => crate::render::Side::Mac,
+            };
+            state.feeds.offer(side, peer, out.clone(), device);
             None
         }
         ClientMsg::FeedEnded { id, message } => {

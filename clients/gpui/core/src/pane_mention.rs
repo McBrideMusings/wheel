@@ -153,7 +153,7 @@ pub fn leftover(old: &str, new: &str) -> Option<Range<usize>> {
         s -= 1;
     }
     let cut_end = old.len() - s;
-    let chip = chips(old).into_iter().find(|r| r.start < cut_end && r.end > p)?;
+    let chip = chips(old).into_iter().chain(crate::link_chips::ranges(old)).find(|r| r.start < cut_end && r.end > p)?;
     let range = chip.start.min(p)..p + chip.end.saturating_sub(cut_end);
     (!range.is_empty()).then_some(range)
 }
@@ -166,7 +166,7 @@ pub fn accepted(draft: &str, tag: &str) -> String {
 
 /// The chip that ends exactly at byte `cursor`, which a Backspace there removes whole.
 pub fn chip_before(draft: &str, cursor: usize) -> Option<Range<usize>> {
-    chips(draft).into_iter().find(|r| r.end == cursor)
+    chips(draft).into_iter().chain(crate::link_chips::ranges(draft)).find(|r| r.end == cursor)
 }
 
 /// A piece of a sent message: plain text, or the pane a chip names.
@@ -174,6 +174,7 @@ pub fn chip_before(draft: &str, cursor: usize) -> Option<Range<usize>> {
 pub enum Piece {
     Text(String),
     Pane(PaneRef),
+    Link(String),
 }
 
 /// A sent message as the chat draws it (`wheel_chat::pane_chips::message_pieces`).
@@ -181,6 +182,7 @@ pub fn history(text: &str) -> Option<Vec<Piece>> {
     Some(wheel_chat::pane_chips::message_pieces(text.to_owned())?.into_iter().map(|p| match p {
         MessagePiece::Text { text } => Piece::Text(text),
         MessagePiece::Pane { chip } => Piece::Pane(chip.into()),
+        MessagePiece::Link { url } => Piece::Link(url),
     }).collect())
 }
 

@@ -936,7 +936,6 @@ impl Client {
     pub(super) fn bottom_row(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let (w, h) = self.win.viewport;
         let marks = self.connection_marks();
-        let hosted = self.sync_row_host();
         let mut row = div().absolute().left(px(header::MARGIN)).top(px(h - BOTTOM + 4.)).w(px((w - 2. * header::MARGIN).max(0.))).h(px(ROW_H)).flex().items_center().overflow_hidden().whitespace_nowrap().text_size(rems(ROW_TEXT / 16.)).text_color(rgb(TEXT));
         let (shown, more) = stack_split(marks.iter().map(|(_, up, _)| *up).collect::<Vec<_>>().as_slice());
         let words = marks.iter().map(|(_, _, words)| words.as_str()).collect::<Vec<_>>().join("\n");
@@ -967,12 +966,9 @@ impl Client {
             return row.child(div().flex_1().min_w_0().overflow_hidden().text_color(rgb(DIM)).child(styled_line(&runs)));
         }
         let rest = (w - 2. * header::MARGIN - marks_w).max(0.);
-        if self.draws_builtin_strip() {
-            return row.child(self.usage_strip_row(rest, ROW_H, window, cx));
-        }
         self.strip_drawn = None;
-        match hosted {
-            Some(address) => row.child(self.page_view(&address, (rest, ROW_H), cx)),
+        match self.strip_items() {
+            Some(items) => row.child(self.usage_strip_row(items, rest, ROW_H, window, cx)),
             None => row,
         }
     }

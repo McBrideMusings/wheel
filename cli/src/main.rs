@@ -1556,8 +1556,9 @@ enum PaneCommand {
     ///
     /// `GET <address>/feed` streams JPEG pictures of the pane for as long as it is read, each
     /// labelled with the time, the pointer and the held keys; `POST <address>/input` sends it
-    /// clicks and keys. Both take the token as `Authorization: Bearer`. The Mac app that shows
-    /// the pane sends the pictures, only while someone reads them. This machine's wheeld only.
+    /// clicks and keys. Both take the token as `Authorization: Bearer`. The app that shows the
+    /// pane sends the pictures, only while someone reads them: the Mac app, or with `--on phone`
+    /// the iPhone app, which takes no input. This machine's wheeld only.
     Feed {
         /// The pane; left out with --app.
         #[arg(required_unless_present = "app", conflicts_with = "app")]
@@ -1565,6 +1566,10 @@ enum PaneCommand {
         /// The app's whole window, watched only.
         #[arg(long)]
         app: bool,
+        /// Whose copy of the pane: the Mac app's (default) or the iPhone's, which is watched
+        /// only.
+        #[arg(long, value_parser = ["mac", "phone"], conflicts_with = "app")]
+        on: Option<String>,
     },
     /// Record a browser pane to an MP4 movie and print the absolute path, frames written and
     /// duration.
@@ -1607,6 +1612,10 @@ enum PaneCommand {
         /// with "the phone is not attached" while the app is suspended.
         #[arg(long, value_parser = ["mac", "phone"])]
         on: Option<String>,
+        /// Run it inside the frame of the page whose address starts with this, such as a game
+        /// shown in an iframe from another origin, rather than in the page itself.
+        #[arg(long)]
+        frame: Option<String>,
     },
     /// List a browser pane's controls for an agent to drive, as one JSON object: `snapshot` (n),
     /// `width`, `height`, `elements` `[{id, role, label, frame, offscreen, checked, value}]` and the
@@ -1704,6 +1713,13 @@ enum PaneCommand {
         pane: String,
         /// The name; omit it to clear the pane's name.
         name: Option<String>,
+    },
+    /// Pin a pane, or unpin it. A pinned web, browser or plugin pane keeps its page loaded in
+    /// the Mac app while no window shows it, backgrounded included, so its audio plays on.
+    Pin {
+        pane: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
     },
     /// Turn a pane's own pushes (needs you, stopped, a long turn done) on or off. A quiet pane
     /// stays quiet through moves and kind changes; `wheel push send --pane` still sends.
@@ -1819,11 +1835,11 @@ enum AgentCommand {
         #[arg(long)]
         follow: bool,
     },
-    /// Talk to an agent in voice mode until this command is stopped: take the `voice` lease and
-    /// name the agent, so wheeld runs a voice agent that speaks for it (ADR-0059). Prints the
+    /// Talk to an agent in voice mode until this command is stopped: take a voice lease of this
+    /// command's own and name the agent, so wheeld runs a voice agent that speaks for it (ADR-0059). Prints the
     /// agent's name once it is set, then each sentence the voice agent says, after the
     /// milliseconds since the person's message of that turn was sent, and ends with an error when
-    /// another connection takes the lease. Claude and Codex agents.
+    /// another connection takes that lease. Claude and Codex agents.
     Voice {
         /// An agent pane's id or its agent name.
         agent: String,
@@ -2260,9 +2276,14 @@ async fn transport(
             .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
         return Ok((shown, request, Box::new(stream)));
     }
-    let tcp = TcpStream::connect((host.as_str(), port))
-        .await
-        .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
+    let tcp = match trust {
+        Trust::Local => {
+            let local = local_addresses(request.uri().scheme_str(), &host, port, &shown).await?;
+            TcpStream::connect(&local[..]).await
+        }
+        _ => TcpStream::connect((host.as_str(), port)).await,
+    }
+    .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?;
     // Requests are small frames each answered before the next: Nagle would only hold them.
     let _ = tcp.set_nodelay(true);
     let config = match trust {
@@ -2283,6 +2304,32 @@ async fn transport(
         }
     };
     Ok((shown, request, io))
+}
+
+/// The addresses the local path may dial for `host`. It sends the token file's token over plain
+/// TCP, so it reaches this machine only: every address is loopback and the scheme has no TLS.
+async fn local_addresses(
+    scheme: Option<&str>,
+    host: &str,
+    port: u16,
+    shown: &str,
+) -> Result<Vec<std::net::SocketAddr>, Fail> {
+    let refuse = |why: &str| {
+        Fail::Connect(format!(
+            "{shown} {why}; --url reaches the wheeld on this machine only, and --server <label> reaches a paired one"
+        ))
+    };
+    if !matches!(scheme, Some("ws" | "http")) {
+        return Err(refuse("is not a ws:// address"));
+    }
+    let found: Vec<_> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|e| Fail::Connect(format!("connect to {shown}: {e}")))?
+        .collect();
+    if found.is_empty() || found.iter().any(|a| !a.ip().is_loopback()) {
+        return Err(refuse("is not on this machine"));
+    }
+    Ok(found)
 }
 
 struct Conn {
@@ -2538,7 +2585,7 @@ fn refusal(reply: &serde_json::Value) -> Option<Fail> {
 }
 
 /// `wheel pane feed`: the pane's feed address on this machine's wheeld and its token file.
-async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBuf>, pane: Option<&str>) -> Result<(), Fail> {
+async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBuf>, pane: Option<&str>, phone: bool) -> Result<(), Fail> {
     if server.is_some_and(|s| !servers::is_local(s)) {
         return Err(Fail::Other("run `wheel pane feed` on the pane's own machine".into()));
     }
@@ -2556,7 +2603,8 @@ async fn feed_address(url: &str, server: Option<&str>, token_file: Option<PathBu
     let pane = pane.unwrap_or("app");
     let base = url.replacen("ws://", "http://", 1);
     let base = base.strip_suffix("/ws").unwrap_or(&base);
-    println!("{base}/feed/{pane}\n{}", token_file.display());
+    let side = if phone { "/phone" } else { "" };
+    println!("{base}/feed/{pane}{side}\n{}", token_file.display());
     Ok(())
 }
 
@@ -4193,11 +4241,18 @@ async fn agent_events(conn: &mut Conn, follow: bool) -> Result<(), Fail> {
     }
 }
 
-/// Hold the `voice` lease with `agent` named until the process is stopped or the lease is taken.
+/// Hold a voice lease of this command's own with `agent` named until the process is stopped.
 async fn agent_voice(conn: &mut Conn, agent: String) -> Result<(), Fail> {
     let req = conn.req();
+    let started = std::time::UNIX_EPOCH.elapsed().map(|t| t.as_nanos()).unwrap_or_default();
+    // A wheeld without `voice_per_client` takes only `voice`.
+    let mine = if conn.offer.as_ref().is_some_and(|offer| offer.has("voice_per_client")) {
+        format!("voice.cli-{}-{started}", std::process::id())
+    } else {
+        "voice".to_owned()
+    };
     let ServerMsg::LeaseClaimed { owner, .. } = conn
-        .call(ClientMsg::LeaseClaim { req: Some(req), key: "voice".into() }, req)
+        .call(ClientMsg::LeaseClaim { req: Some(req), key: mine.clone(), token: None }, req)
         .await?
     else {
         return Err(Fail::Other("unexpected reply to lease_claim".into()));
@@ -4207,7 +4262,7 @@ async fn agent_voice(conn: &mut Conn, agent: String) -> Result<(), Fail> {
     let mut sentences = Sentences::default();
     loop {
         match conn.recv(Duration::from_secs(3600)).await? {
-            Some(ServerMsg::Lease { key, owner: now }) if key == "voice" && now.as_deref() != Some(owner.as_str()) => {
+            Some(ServerMsg::Lease { key, owner: now }) if key == mine && now.as_deref() != Some(owner.as_str()) => {
                 return Err(Fail::Other(format!("another connection took the voice lease ({})", now.unwrap_or_default())));
             }
             Some(ServerMsg::VoiceSaid { turn, text, ms, done, .. }) => {
@@ -7902,13 +7957,17 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
                 }
             }
         }
-        PaneCommand::Eval { pane, script, on } => {
+        PaneCommand::Eval { pane, script, on, frame } => {
             let req = conn.req();
+            let (action, arg) = match frame {
+                Some(frame) => ("eval_frame", serde_json::json!({"frame": frame, "script": script}).to_string()),
+                None => ("eval", script),
+            };
             let msg = ClientMsg::PaneInspect {
                 req: Some(req),
                 pane,
-                action: "eval".into(),
-                arg: Some(script),
+                action: action.into(),
+                arg: Some(arg),
                 path: None,
                 on,
             };
@@ -8118,6 +8177,14 @@ async fn pane(conn: &mut Conn, command: PaneCommand) -> Result<(), Fail> {
             })
             .await
         }
+        PaneCommand::Pin { pane, state } => {
+            simple(conn, |req| ClientMsg::PanePin {
+                req: Some(req),
+                pane,
+                on: state == "on",
+            })
+            .await
+        }
         PaneCommand::Push { pane, state } => {
             simple(conn, |req| ClientMsg::PanePush {
                 req: Some(req),
@@ -8246,8 +8313,9 @@ async fn run() -> ExitCode {
     if let Command::Pane(PaneCommand::Statusline { pane }) = command {
         return statusline(&cli.url, cli.token_file, pane).await;
     }
-    if let Command::Pane(PaneCommand::Feed { pane, app: _ }) = &command {
-        return match feed_address(&cli.url, cli.server.as_deref(), cli.token_file, pane.as_deref()).await {
+    if let Command::Pane(PaneCommand::Feed { pane, app: _, on }) = &command {
+        let phone = on.as_deref() == Some("phone");
+        return match feed_address(&cli.url, cli.server.as_deref(), cli.token_file, pane.as_deref(), phone).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(fail) => {
                 eprintln!("wheel: {fail}");
@@ -8889,6 +8957,19 @@ mod older_server_tests {
             asked.push(op);
         }
         assert_eq!(asked, ["hello"]);
+    }
+
+    #[tokio::test]
+    async fn the_local_path_dials_this_machine_only() {
+        let ok = super::local_addresses(Some("ws"), "127.0.0.1", 7420, "ws://127.0.0.1:7420/ws").await;
+        assert_eq!(ok.unwrap(), ["127.0.0.1:7420".parse().unwrap()]);
+        for (scheme, host) in [("ws", "192.168.1.5"), ("ws", "0.0.0.0"), ("wss", "127.0.0.1"), ("https", "localhost")] {
+            let shown = format!("{scheme}://{host}:7420/ws");
+            let Err(Fail::Connect(said)) = super::local_addresses(Some(scheme), host, 7420, &shown).await else {
+                panic!("{shown} was allowed");
+            };
+            assert!(said.contains("--server"), "{said}");
+        }
     }
 
     async fn open(url: &str) -> Conn {

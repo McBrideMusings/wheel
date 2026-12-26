@@ -23,11 +23,9 @@ struct Registry {
     views: BTreeMap<(String, String), Views>,
 }
 
-/// The pane a native view belongs to: an embed's slot key is `<pane>#<node>`, and an agent pane's
-/// footer has an address of its own.
+/// The pane a native view belongs to: an embed's slot key is `<pane>#<node>`.
 pub fn pane_of(key: &str) -> &str {
-    let host = crate::stream_pads::pane_of(key);
-    wheel_proto::parse_footer_address(host).map_or(host, |(pane, ..)| pane)
+    crate::stream_pads::pane_of(key)
 }
 
 impl Registry {
@@ -123,14 +121,12 @@ mod tests {
     }
 
     #[test]
-    fn an_embed_and_a_footer_count_for_their_pane() {
+    fn an_embed_counts_for_its_pane() {
         assert!(heard("w", "dev", "p4#n7", true));
         assert!(!heard("w", "dev", "p4#n8", true), "the pane is marked already");
         assert!(any("dev", ["p4"]));
         assert!(!heard("w", "dev", "p4#n7", false), "its other embed still sounds");
         assert!(heard("w", "dev", "p4#n8", false));
-        assert!(heard("w", "dev", "footer:p5/usage/footer#n1", true));
-        assert!(any("dev", ["p5"]));
     }
 
     #[test]

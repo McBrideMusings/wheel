@@ -74,6 +74,27 @@ public enum BrowserInspect {
         }
     }
 
+    /// `script` run in `frame` of the page; the result as `eval` words it.
+    public static func eval(_ web: WKWebView, _ script: String, in frame: WKFrameInfo) async -> Result<String, Refusal> {
+        let outcome: Result<Evaluated, Refusal> = await withCheckedContinuation { continuation in
+            web.evaluateJavaScript(script, in: frame, in: .page) { result in
+                switch result {
+                case let .success(value): continuation.resume(returning: .success(Evaluated(value: value)))
+                case let .failure(error): continuation.resume(returning: .failure(Refusal(scriptMessage(error))))
+                }
+            }
+        }
+        switch outcome {
+        case let .failure(message): return .failure(message)
+        case let .success(found):
+            // `undefined` arrives as an `Any` holding nil.
+            let mirror = found.value.map { Mirror(reflecting: $0) }
+            let value = mirror?.displayStyle == .optional && mirror?.children.isEmpty == true ? nil : found.value
+            guard let text = json(value) else { return .failure("the result is not JSON") }
+            return .success(text)
+        }
+    }
+
     /// The document's HTML, or the outer HTML of each element `selector` matches, one per line.
     public static func dom(_ web: WKWebView, selector: String?) async -> Result<String, Refusal> {
         let source = selector.map { literal($0) }

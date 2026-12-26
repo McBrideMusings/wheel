@@ -184,6 +184,7 @@ struct RawPane {
     title: String,
     script: Option<String>,
     page: Option<String>,
+    items: Option<String>,
     #[serde(default)]
     watch: Vec<String>,
     #[serde(default)]
@@ -345,12 +346,13 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
         if !seen.insert(pane.id.clone()) {
             return Err(format!("{MANIFEST}: pane id {:?} appears twice", pane.id));
         }
-        let (what, path) = match (&pane.page, &pane.script) {
-            (Some(page), None) => ("page", page),
-            (None, Some(script)) => ("script", script),
-            _ => return Err(format!("{MANIFEST}: pane {:?} needs a page or a script, and not both", pane.id)),
+        let path = match (&pane.page, &pane.script, &pane.items) {
+            (Some(page), None, None) => Some(("page", page)),
+            (None, Some(script), None) => Some(("script", script)),
+            (None, None, Some(feed)) if feed.split_once('.').is_some_and(|(p, n)| !p.is_empty() && !n.is_empty()) => None,
+            _ => return Err(format!("{MANIFEST}: pane {:?} needs one of a page, a script or an items feed (<plugin>.<name>)", pane.id)),
         };
-        if !inside_package(path) {
+        if let Some((what, path)) = path.filter(|(_, path)| !inside_package(path)) {
             return Err(format!(
                 "{MANIFEST}: the {what} of pane {:?}, {path:?}, must be a path inside the package folder",
                 pane.id
@@ -369,9 +371,11 @@ pub(crate) fn parse_manifest(text: &str) -> Result<Manifest, String> {
             id: pane.id,
             title: pane.title,
             script: pane.script.unwrap_or_default(),
+            // A pane that fills a zone reads its own feed.
+            items: pane.items.clone(),
             page: pane.page,
             watch: pane.watch,
-            reads: pane.reads,
+            reads: pane.reads.into_iter().chain(pane.items).collect(),
             actions: pane.actions,
             description: pane.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty()),
         });
@@ -586,6 +590,7 @@ pub(crate) fn find_entry(package: &Package, view: bool, id: &str) -> Result<Plug
         id: v.id.clone(),
         title: v.title.clone(),
         script: v.script.clone(),
+        items: None,
         page: None,
         watch: Vec::new(),
         reads: v.reads.clone(),

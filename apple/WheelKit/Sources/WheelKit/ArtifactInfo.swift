@@ -51,10 +51,13 @@ public struct PluginInfo: Sendable, Equatable, Decodable {
     public struct Pane: Sendable, Equatable, Decodable {
         public let id: String
         public let title: String
+        /// The feed of a pane that fills a footer or the usage strip with items; none to open.
+        public let items: String?
 
-        public init(id: String, title: String) {
+        public init(id: String, title: String, items: String? = nil) {
             self.id = id
             self.title = title
+            self.items = items
         }
     }
 

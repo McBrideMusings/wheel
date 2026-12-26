@@ -189,6 +189,7 @@ mod tests {
             name: None,
             title: None,
             quiet: false,
+            pinned: false,
             cwd: None,
             kind: PaneKind::empty(),
         }

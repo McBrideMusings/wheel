@@ -102,7 +102,7 @@ impl Endpoint {
     /// A link wheeld signs to the file `ask` names, which streams it with no token: the reply's
     /// body is its path on [`Endpoint::http_base`]. Blocks until answered.
     pub fn link(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
-        let config = tls(self.pin(), self.ws.starts_with("wss://")).map_err(|e| e.to_string())?;
+        let config = tls(&self.ws, self.pin()).map_err(|e| e.to_string())?;
         wheel_proto::fetch::link_blocking(&self.ws, config, &self.token, ask)
     }
     /// This wheeld's HTTP address, `http://host:port` or `https://host:port`, from its socket's.
@@ -116,7 +116,7 @@ impl Endpoint {
     }
     /// Send `write` to this wheeld, secured as its socket is. Blocks until answered.
     pub fn put(&self, write: wheel_proto::fetch::Put) -> Result<wheel_proto::fetch::Reply, String> {
-        let config = tls(self.pin(), self.ws.starts_with("wss://")).map_err(|e| e.to_string())?;
+        let config = tls(&self.ws, self.pin()).map_err(|e| e.to_string())?;
         wheel_proto::fetch::put_blocking(&self.ws, config, &self.token, write)
     }
     /// The certificate pinned for this wheeld, when it has one.
@@ -175,25 +175,34 @@ const REMOTE_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_se
 /// How long a wheeld that took the socket has to answer the first `status` before it is dialled again.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How a connection to wheeld is secured: `pin` replaces the certificate checks; a secure address
-/// without one gets the ordinary ones.
-fn tls(pin: Option<&str>, secure: bool) -> Result<Option<rustls::ClientConfig>> {
-    Ok(match pin {
-        Some(pin) => Some(wheel_proto::tls::pinned(pin).context("the pinned TLS configuration")?),
-        None if secure => Some(wheel_proto::tls::public().context("the TLS configuration")?),
-        None => None,
-    })
+/// How the connection to the wheeld at `ws` is secured, by the three ways an address is reached
+/// (ADR-0062): a paired wheeld over TLS that trusts only `pin`, a tailnet node over TLS with the
+/// ordinary certificate checks, and this machine (the local wheeld, or an ssh forward's local
+/// end) in the clear. Anything else would send the credential to a host nothing vouches for, so
+/// it is refused, naming the host.
+fn tls(ws: &str, pin: Option<&str>) -> Result<Option<rustls::ClientConfig>> {
+    use wheel_proto::hosts::{host_of, Route};
+    let host = host_of(ws).unwrap_or_default();
+    let secure = ws.split_once("://").is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("wss"));
+    let here = host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    match (pin, secure) {
+        (Some(pin), true) => Ok(Some(wheel_proto::tls::pinned(pin).context("the pinned TLS configuration")?)),
+        (None, true) if Route::of(ws) == Some(Route::Tailnet) => Ok(Some(wheel_proto::tls::public().context("the TLS configuration")?)),
+        (None, false) if here => Ok(None),
+        (None, true) => anyhow::bail!("no certificate is pinned for {host}; pair with it again"),
+        (_, false) => anyhow::bail!("{host} is not reached over TLS; pair with it again"),
+    }
 }
 
 /// `GET /file` on the wheeld whose `/ws` URL is `ws`, secured as its socket is.
 pub fn fetch(ws: &str, pin: Option<&str>, token: &str, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
-    let config = tls(pin, ws.starts_with("wss://")).map_err(|e| e.to_string())?;
+    let config = tls(ws, pin).map_err(|e| e.to_string())?;
     wheel_proto::fetch::get_blocking(ws, config, token, ask)
 }
 
 /// A web page's request on the wheeld whose `/ws` URL is `ws`, secured as its socket is.
 pub fn send(ws: &str, pin: Option<&str>, token: &str, request: wheel_proto::fetch::PageRequest, stopped: &wheel_proto::fetch::Stopped, on: impl FnMut(wheel_proto::fetch::Streamed)) -> Result<(), String> {
-    let config = tls(pin, ws.starts_with("wss://")).map_err(|e| e.to_string())?;
+    let config = tls(ws, pin).map_err(|e| e.to_string())?;
     wheel_proto::fetch::send_blocking(ws, pin, config, token, request, stopped, on)
 }
 
@@ -225,9 +234,7 @@ pub fn socket(url: &str, pin: Option<&str>) -> Result<Socket> {
     // A wheeld that vanishes without closing (sleep, a network switch) is found by the kernel's
     // keepalive, which errors the socket and wakes the poll below: the window then reads Down.
     wheel_proto::net::keep_alive(&stream).with_context(|| format!("keepalive on {shown}"))?;
-    // A pin replaces the certificate checks; a wss:// address without one (a tailnet node) gets
-    // the ordinary ones.
-    let config = tls(pin, secure)?;
+    let config = tls(url, pin)?;
     let failed = |e: tungstenite::HandshakeError<_>| match &e {
         tungstenite::HandshakeError::Failure(tungstenite::Error::Http(reply)) => {
             let text = match wheel_proto::hosts::refusal(reply.body().as_deref()) {
@@ -951,6 +958,22 @@ fn refuse(hub: &mut Hub, n: u32, text: &str, refused: wheel_proto::Refused) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn a_credential_goes_only_to_a_pinned_host_a_tailnet_node_or_this_machine() {
+        let pin = "ab".repeat(32);
+        let dial = |ws: &str, pin: Option<&str>| super::tls(ws, pin).map(|config| config.is_some()).map_err(|e| e.to_string());
+        assert_eq!(dial("wss://box.lan:7430/ws?token=t", Some(&pin)), Ok(true));
+        assert_eq!(dial("wss://node.tail1234.ts.net/ws?token=t", None), Ok(true));
+        assert_eq!(dial("ws://127.0.0.1:7420/ws?token=t", None), Ok(false));
+        assert_eq!(dial("ws://[::1]:50123/ws?token=t", None), Ok(false));
+        // A saved address with no pin, or one that is not TLS, never gets the credential.
+        let refused = dial("wss://box.lan:7430/ws?token=t", None).unwrap_err();
+        assert!(refused.contains("box.lan") && refused.contains("pair with it again") && !refused.contains("token"), "{refused}");
+        for (ws, pin) in [("ws://box.lan:7430/ws", None), ("ws://box.lan:7430/ws", Some(pin.as_str())), ("ws://127.0.0.1:7430/ws", Some(pin.as_str()))] {
+            assert!(dial(ws, pin).unwrap_err().contains("pair with it again"), "{ws}");
+        }
+    }
+
     #[test]
     fn a_request_that_worked_is_logged_unless_its_op_is_traffic() {
         let quiet: std::collections::HashSet<String> = ["file_watch".to_owned()].into();

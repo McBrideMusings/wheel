@@ -2,6 +2,9 @@
 //! the draft and the paste that collapses to one. The model is `crate::pane_mention`; the input
 //! paints each chip over its tag (`gpui_component::input::ChipView`).
 use super::*;
+use wheel_views::chat::Texts;
+use wheel_gpui_core::markdown::Text;
+use crate::view::link_chip;
 use crate::pane_mention::{self, Candidate};
 use crate::view::title::{TileArt, tile_div};
 use crate::composer::Picker;
@@ -186,20 +189,38 @@ impl Client {
     }
 
     /// A sent message's bubble content: its text with each pane reference drawn as the chip, one
-    /// line of flowing pieces; None when the message holds no reference block.
-    pub(super) fn history_pieces(&self, text: &str, mut inline: impl FnMut(&str) -> gpui::Div, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    /// line of flowing pieces; None when the message holds no reference block and no link.
+    pub(super) fn history_pieces(&self, agent: &str, text: &str, texts: &mut Texts, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let pieces = pane_mention::history(text)?;
         let mut column = div().flex().flex_col();
         for pieces in pane_mention::rows(pieces) {
             let mut row = div().flex().flex_wrap().items_center().gap_x(px(4.)).gap_y(px(2.));
             if pieces.is_empty() {
                 // A blank line keeps its height.
-                row = row.child(inline("\u{a0}"));
+                row = row.child(texts.inline("user", &self.linked_text(agent, "\u{a0}"), crate::racks::TEXT_PRIMARY));
             }
+            // Words and links are one wrapping text, so a chip sits in its sentence.
+            let mut words = Text::default();
+            let mut chips = vec![];
             for piece in pieces {
                 row = match piece {
-                    pane_mention::Piece::Text(t) => row.child(inline(&t)),
+                    pane_mention::Piece::Text(t) => {
+                        let linked = self.linked_text(agent, &t);
+                        let at = words.text.len();
+                        words.text.push_str(&linked.text);
+                        words.runs.extend(linked.runs.into_iter().map(|mut r| {
+                            r.range = r.range.start + at..r.range.end + at;
+                            r
+                        }));
+                        row
+                    }
+                    pane_mention::Piece::Link(url) => {
+                        words.text.push_str(&self.link_chips.tag(&url));
+                        chips.push(self.sent_link(agent, url, cx).into_any_element());
+                        row
+                    }
                     pane_mention::Piece::Pane(r) => {
+                        row = flush(row, &mut words, &mut chips, texts);
                         let face = self.chip_face(&r, cx);
                         row.child(div().id(gpui::ElementId::Name(format!("pane-chip-{}-{}", r.server_id, r.pane).into())).flex_none().h(px(20.)).cursor_pointer()
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -212,7 +233,7 @@ impl Client {
                     }
                 };
             }
-            column = column.child(row);
+            column = column.child(flush(row, &mut words, &mut chips, texts));
         }
         Some(column)
     }
@@ -222,20 +243,28 @@ impl Client {
     /// (typed by hand) gets none.
     pub(super) fn chip_view(&self, agent: &str, cx: &mut Context<Self>) -> Option<ChipView> {
         let draft = self.drafts.get(agent)?;
-        let ranges = pane_mention::chips(draft);
+        let ranges = draft_chips(draft);
         if ranges.is_empty() {
             return None;
         }
         let mut faces: HashMap<String, Face> = HashMap::new();
+        let mut links = HashMap::new();
         for range in ranges {
             let tag = &draft[range];
-            let Some(r) = self.pane_chips.get(tag) else { continue };
-            faces.insert(tag.to_owned(), self.chip_face(r, cx));
+            if let Some(r) = self.pane_chips.get(tag) {
+                faces.insert(tag.to_owned(), self.chip_face(r, cx));
+            } else if let Some(face) = self.link_face(tag) {
+                links.insert(tag.to_owned(), face);
+            }
         }
         let client = cx.entity().downgrade();
+        let symbols = self.symbols.clone();
         Some(ChipView {
-            find: Rc::new(pane_mention::chips),
-            render: Rc::new(move |tag| faces.get(tag).map(chip_element)),
+            find: Rc::new(draft_chips),
+            render: Rc::new(move |tag| match links.get(tag) {
+                Some((icon, label)) => Some(link_chip::link_element(icon.clone(), title::symbol(&symbols, "globe", 14., crate::racks::TEXT_SECONDARY), label)),
+                None => faces.get(tag).map(chip_element),
+            }),
             click: Rc::new(move |tag, _, cx| {
                 let tag = tag.to_owned();
                 client.update(cx, |client, cx| {
@@ -265,6 +294,44 @@ impl Client {
             });
             return collapsed;
         }
+        // A paste of a link becomes its chip; a link being typed stays text.
+        let added = crate::link_chips::inserted(old, &value);
+        if added.len() >= PASTED && value[added.clone()].contains("http")
+            && let Some(collapsed) = self.link_chips.collapse(&value, added)
+        {
+            let after = value.len().saturating_sub(cursor);
+            input.update(cx, |state, cx| {
+                let len = state.text().len();
+                state.replace_range(0..len, &collapsed, window, cx);
+                let mut at = collapsed.len().saturating_sub(after);
+                while !collapsed.is_char_boundary(at) {
+                    at -= 1;
+                }
+                state.set_cursor_offset(at, cx);
+            });
+            return collapsed;
+        }
         value
     }
+}
+
+/// The least an edit adds to be a paste of a link: `http://a.io`.
+const PASTED: usize = 11;
+
+/// Where every chip's tag sits in `draft`, a pane's or a link's, in order.
+fn draft_chips(draft: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = pane_mention::chips(draft);
+    out.extend(crate::link_chips::ranges(draft));
+    out.sort_by_key(|r| r.start);
+    out
+}
+
+/// Put the words gathered so far into `row`, their link chips drawn over them.
+fn flush(row: gpui::Div, words: &mut Text, chips: &mut Vec<gpui::AnyElement>, texts: &mut Texts) -> gpui::Div {
+    if words.text.is_empty() {
+        return row;
+    }
+    let words = std::mem::take(words);
+    texts.overlays = std::mem::take(chips);
+    row.child(div().min_w_0().child(texts.inline("user", &words, crate::racks::TEXT_PRIMARY)))
 }

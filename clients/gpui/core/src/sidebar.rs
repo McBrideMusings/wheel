@@ -415,16 +415,30 @@ pub fn session_index_above(labels: &[Label], y: f32) -> usize {
     labels.iter().position(|l| y < l.rect.y + l.rect.h / 2.0).unwrap_or(labels.len())
 }
 
-/// Where the bar is drawn for a session dropped at `index`: over the top edge of that session's
-/// divider, or under the last session's last tab (its divider when it lists none).
-pub fn session_bar_rect(labels: &[Label], lists: &[DropCard], index: usize) -> Option<Rect> {
+fn host_labels(layout: &Layout, host: &str) -> Vec<Label> {
+    layout.labels.iter().filter(|l| l.host == host).cloned().collect()
+}
+
+/// The slot a session of `host` dropped at (`x`, `y`) takes; none outside the list and over
+/// another host's block, where releasing moves nothing.
+pub fn session_drop_index(layout: &Layout, sidebar: Rect, host: &str, x: f32, y: f32) -> Option<usize> {
+    let at = layout.hosts.iter().position(|(h, _)| h == host)?;
+    let top = layout.hosts[at].1.y;
+    let below = layout.hosts.get(at + 1).is_some_and(|(_, next)| y >= next.y - GROUP_GAP);
+    (contains(list_rect(sidebar), x, y) && y >= top && !below).then(|| session_index_above(&host_labels(layout, host), y))
+}
+
+/// Where the bar is drawn for a session of `host` dropped at `index`: over the top edge of that
+/// session's divider, or under the last session's last tab (its divider when it lists none).
+pub fn session_bar_rect(layout: &Layout, host: &str, index: usize) -> Option<Rect> {
+    let labels = host_labels(layout, host);
     let first = labels.first()?;
     let y = match labels.get(index) {
         Some(l) => l.rect.y - 1.0,
         None => {
             let last = labels.last()?;
-            let tab_end = lists.iter().find(|c| c.session == last.session).and_then(|c| c.rows.last()).map(|r| r.y + r.h);
-            tab_end.unwrap_or(last.rect.y + last.rect.h) + 1.0
+            let tabs = layout.rows.iter().chain(&layout.away).filter(|r| r.host == host && r.session == last.session);
+            tabs.map(|r| r.rect.y + r.rect.h).fold(last.rect.y + last.rect.h, f32::max) + 1.0
         }
     };
     Some(Rect { x: first.rect.x, y: y - 1.0, w: first.rect.w, h: 3.0 })
@@ -771,8 +785,10 @@ pub enum HostMark {
     Connecting,
     Restarting,
     Unreachable,
-    /// A newer version waits on the machine: the mark is a button that runs it.
+    /// A newer version waits on a machine that still opens: the mark is a button that runs it.
     Update,
+    /// This Mac's wheeld is too old to open: the mark is a button that restarts it into the app's.
+    MustUpdate,
     /// Its wheeld is at another compatibility level than this app, older or newer.
     OtherLevel { older: bool },
 }
@@ -784,7 +800,7 @@ impl HostMark {
         match (restarting, up, behind) {
             (true, ..) => Some(Self::Restarting),
             (_, true, _) => update.then_some(Self::Update),
-            (_, _, Some((server, client))) if local && server < client => Some(Self::Update),
+            (_, _, Some((server, client))) if local && server < client => Some(Self::MustUpdate),
             (_, _, Some((server, client))) => Some(Self::OtherLevel { older: server < client }),
             _ if failed => Some(Self::Unreachable),
             _ => Some(Self::Connecting),
@@ -796,7 +812,7 @@ impl HostMark {
             Self::Connecting => "Connecting…",
             Self::Restarting => "Restarting…",
             Self::Unreachable => "Not connected",
-            Self::Update => "Restart to Update",
+            Self::Update | Self::MustUpdate => "Restart to Update",
             Self::OtherLevel { older: true } => "Needs a deploy",
             Self::OtherLevel { older: false } => "This app needs an update",
         }
@@ -1164,6 +1180,21 @@ mod tests {
     }
 
     #[test]
+    fn a_session_drops_only_in_its_own_hosts_block_and_the_end_bar_clears_its_tabs() {
+        let section = |host: &str, here: bool| Section { host: host.into(), here, collapsed: false, folded: Default::default(), sessions: vec![("a".into(), vec!["t1".into()]), ("b".into(), vec!["t2".into()])] };
+        let sidebar = Rect { x: 0., y: 0., w: 200., h: 900. };
+        let placed = layout(&[section("here", true), section("far", false)], sidebar, 0.);
+        let last = |host: &str| placed.rows.iter().chain(&placed.away).filter(|r| r.host == host).map(|r| r.rect.y + r.rect.h).fold(0., f32::max);
+        assert_eq!(session_bar_rect(&placed, "here", 2).map(|r| r.y), Some(last("here")));
+        assert_eq!(session_bar_rect(&placed, "far", 2).map(|r| r.y), Some(last("far")));
+        let far = placed.hosts[1].1.y;
+        assert_eq!(session_drop_index(&placed, sidebar, "far", 20., far + 1.), Some(0));
+        assert_eq!(session_drop_index(&placed, sidebar, "here", 20., far + 1.), None);
+        assert_eq!(session_drop_index(&placed, sidebar, "far", 20., far - 20.), None);
+        assert_eq!(session_drop_index(&placed, sidebar, "far", 500., far + 1.), None);
+    }
+
+    #[test]
     fn the_bar_hides_beside_the_dragged_row_and_the_move_index_counts_it_out() {
         let held = ids(4);
         assert_eq!(bar_index(1, &held, "s2"), None);
@@ -1174,7 +1205,6 @@ mod tests {
         assert_eq!(session_index_above(&labels, 5.), 0);
         assert_eq!(session_index_above(&labels, 115.), 2);
         assert_eq!(session_index_above(&labels, 400.), 3);
-        assert_eq!(session_bar_rect(&labels, &[], 3).map(|r| r.y), Some(220.));
         assert_eq!(bar_index(4, &held, "s2"), Some(4));
         assert_eq!(move_index(4, &held, "s2"), 3);
         assert_eq!(move_index(0, &held, "s2"), 0);
@@ -1245,7 +1275,7 @@ mod tests {
         assert_eq!(mark(false, true, true, None, false), Some(HostMark::Restarting));
         assert_eq!(mark(false, false, false, Some((13, 14)), false), Some(HostMark::OtherLevel { older: true }));
         assert_eq!(mark(false, false, false, Some((15, 14)), true), Some(HostMark::OtherLevel { older: false }));
-        assert_eq!(HostMark::of(true, false, false, false, Some((13, 14)), false), Some(HostMark::Update));
+        assert_eq!(HostMark::of(true, false, false, false, Some((13, 14)), false), Some(HostMark::MustUpdate));
         assert_eq!(HostMark::of(true, false, false, false, Some((15, 14)), false), Some(HostMark::OtherLevel { older: false }));
     }
 }
