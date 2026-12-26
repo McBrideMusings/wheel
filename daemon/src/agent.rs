@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
-use wheel_proto::{ConfigChoice, 
+use wheel_proto::{
     AgentFooter, AgentPermissions, BackgroundTask, ConfigKind, ConfigOption, ContextUse, ConversationInfo, ServerMsg,
     AgentEvent, AgentState, StampedEvent, ToolContent,
 };
