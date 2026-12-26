@@ -43,7 +43,7 @@ count() { grep -c -- "$1" "$PLOG"; }
 # Points on the pool's 402x874 iPhone: the composer with the keyboard down, and the conversation above it.
 for gesture in drag tap; do
   shown="$(count 'keyboard up, top')"
-  I ui tap 150 725
+  I ui tap 150 800
   check "the keyboard is up before the $gesture" poll 20 bash -c "[ \$(grep -c 'keyboard up, top' '$PLOG') -gt $shown ]"
   sleep 2
   ups="$(count 'composer: keyboard up')"

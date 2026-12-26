@@ -7,8 +7,7 @@ import XCTest
 final class LivenessUITests: XCTestCase {
     private let env = ProcessInfo.processInfo.environment
     private var app: XCUIApplication!
-    private static let asksWheeld = ["Pane info", "Change kind", "Close"]
-    private static let phonesOwn = ["Pin"]
+    private static let asksWheeld = ["Pane info", "Change kind", "Close Pane", "New Pane", "Rename Space", "Close Space"]
 
     override func setUp() { continueAfterFailure = false }
 
@@ -21,7 +20,7 @@ final class LivenessUITests: XCTestCase {
         XCTAssertTrue(app.paneMenu.waitForExistence(timeout: 40))
 
         openMenu(shot: "answering")
-        for title in Self.asksWheeld + Self.phonesOwn { XCTAssertTrue(app.buttons[title].isEnabled, "\(title) is on") }
+        for title in Self.asksWheeld { XCTAssertTrue(app.buttons[title].isEnabled, "\(title) is on") }
                 // A tap outside closes the menu.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).tap()
 
@@ -29,7 +28,6 @@ final class LivenessUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["server unreachable"].waitForExistence(timeout: 30), "the page says so")
         openMenu(shot: "silent")
         for title in Self.asksWheeld { XCTAssertFalse(app.buttons[title].isEnabled, "\(title) is off") }
-        for title in Self.phonesOwn { XCTAssertTrue(app.buttons[title].isEnabled, "\(title) stays on") }
     }
 
     private func openMenu(shot name: String) {

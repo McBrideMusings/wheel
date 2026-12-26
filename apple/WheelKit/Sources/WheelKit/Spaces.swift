@@ -25,8 +25,6 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
     /// What each pane is called, by pane id: the name a person or an agent gave it, else the title
     /// its program set. A pane with neither has none.
     public var paneNames: [String: String]
-    /// The panes that send no push of their own (`pane_push`).
-    public var quietPanes: Set<String>
     /// The directory each pane is in, by pane id. A pane saved without one has none.
     public var paneDirs: [String: String]
     /// Each mirror pane drawn as its source, by the mirror's id (`resolvingMirrors`). Empty as
@@ -36,7 +34,7 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
     public init(id: String, name: String, root: Node, focus: String,
                 status: PaneStatus? = nil, paneStatuses: [String: PaneStatus] = [:],
                 popped: [Node] = [], backgrounded: [Node] = [], paneNames: [String: String] = [:],
-                quietPanes: Set<String> = [], paneDirs: [String: String] = [:]) {
+                paneDirs: [String: String] = [:]) {
         self.id = id
         self.name = name
         self.root = root
@@ -46,7 +44,6 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
         self.popped = popped
         self.backgrounded = backgrounded
         self.paneNames = paneNames
-        self.quietPanes = quietPanes
         self.paneDirs = paneDirs
     }
 
@@ -74,7 +71,6 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
         }
         paneStatuses = fields.statuses
         paneNames = fields.names
-        quietPanes = fields.quiet
         paneDirs = fields.dirs
     }
 }
@@ -130,14 +126,13 @@ extension SpaceInfo {
     public var firstPaneKind: PaneKind { root.panes.first?.kind ?? .empty }
 }
 
-/// The `status`, `pane_name`, `pane_title` and `quiet` fields of a split tree, by pane id, read apart from the layout.
+/// The `status`, `pane_name` and `pane_title` fields of a split tree, by pane id, read apart from the layout.
 private struct LeafFields: Decodable {
     var statuses: [String: PaneStatus] = [:]
     var names: [String: String] = [:]
-    var quiet: Set<String> = []
     var dirs: [String: String] = [:]
 
-    private enum K: String, CodingKey { case id, status, a, b, pane_name, pane_title, quiet, cwd }
+    private enum K: String, CodingKey { case id, status, a, b, pane_name, pane_title, cwd }
 
     init() {}
 
@@ -149,7 +144,6 @@ private struct LeafFields: Decodable {
         let named = (try? c.decodeIfPresent(String.self, forKey: .pane_name)) ?? nil
         let titled = (try? c.decodeIfPresent(String.self, forKey: .pane_title)) ?? nil
         if let name = named ?? titled { names[try c.decode(String.self, forKey: .id)] = name }
-        if (try? c.decodeIfPresent(Bool.self, forKey: .quiet)) == true { quiet.insert(try c.decode(String.self, forKey: .id)) }
         if let dir = (try? c.decodeIfPresent(String.self, forKey: .cwd)) ?? nil { dirs[try c.decode(String.self, forKey: .id)] = dir }
         for side in [K.a, K.b] {
             if let tree = try c.decodeIfPresent(LeafFields.self, forKey: side) { merge(tree) }
@@ -159,7 +153,6 @@ private struct LeafFields: Decodable {
     mutating func merge(_ other: LeafFields) {
         statuses.merge(other.statuses) { $1 }
         names.merge(other.names) { $1 }
-        quiet.formUnion(other.quiet)
         dirs.merge(other.dirs) { $1 }
     }
 }

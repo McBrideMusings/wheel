@@ -5,10 +5,12 @@ import WheelUI
 /// What a pane's items ask before or after they run, held by whatever shows them.
 @MainActor @Observable
 final class PaneAsk {
-    var confirmingClose = false
     var confirmingKind: (() -> Void)?
     var askingForAddress = false
     var showingInfo = false
+    var choosingFolder = false
+    /// The folder picked in the sheet, acted on once the sheet has gone.
+    var folder: String?
     /// Set by a popover holding the items: it closes itself first, since nothing can be presented over it.
     var afterClosing: ((@escaping () -> Void) -> Void)?
 
@@ -18,26 +20,60 @@ final class PaneAsk {
     }
 }
 
-/// A pane's menu: what acts on the page on screen. Under the pane's name on a page, under ⋯ in the overview.
-struct PaneMenu<Label: View, Extra: View>: View {
+/// A page's one ⋯: the pane's items, then its space's.
+struct HeaderMenu: View {
     let model: PhoneModel
     let pane: String
     let kind: PaneKind
-    /// Opens Settings, where no space menu carries it.
-    var openSettings: (() -> Void)?
-    /// The kind's own items, above the ones every pane has.
-    @ViewBuilder let extra: () -> Extra
-    @ViewBuilder let label: () -> Label
     @State private var ask = PaneAsk()
+    @State private var renaming: SpaceRename?
 
     var body: some View {
         Menu {
-            extra()
-            PaneItems(model: model, pane: pane, kind: kind, ask: ask, openSettings: openSettings)
+            PaneItems(model: model, pane: pane, kind: kind, ask: ask)
+            if let space = model.activeSpace {
+                Section(model.pageSubtitle) {
+                    SpaceItems(model: model, space: space,
+                               rename: { renaming = SpaceRename(server: model, space: space.id, name: space.name) })
+                        .disabled(!model.isConnected)
+                }
+            }
         } label: {
-            label()
+            HeaderPillIcon(symbol: "ellipsis")
         }
+        .accessibilityLabel("Pane menu")
         .modifier(PaneDialogs(model: model, pane: pane, kind: kind, ask: ask))
+        .modifier(SpaceDialogs(renaming: $renaming))
+    }
+}
+
+/// The floating button over an agent's chat or terminal that shows the conversation the other way. Nothing where
+/// the pane has one view only, or mirrors another pane.
+struct ViewSwitchButton: View {
+    let model: PhoneModel
+    let pane: String
+
+    var body: some View {
+        if model.mirror(pane) == nil, let kind = model.kind(ofPane: pane), let view = model.otherView(kind) {
+            Button {
+                Log.info("view switch \(pane): to \(view)")
+                model.switchView(pane, to: view)
+            } label: {
+                Image(systemName: view == .agent ? "bubble.left.and.text.bubble.right" : "terminal")
+                    .font(.system(size: Racks.Chat.moreIcon, weight: .semibold))
+                    .foregroundStyle(Racks.Tone.textPrimary.color)
+                    .frame(width: Racks.Chat.headerControl, height: Racks.Chat.headerControl)
+                    .floating(Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!model.isConnected)
+            .opacity(model.isConnected ? 1 : 0.4)
+            .accessibilityLabel(view == .agent ? "Show as Chat" : "Show in Terminal")
+            .accessibilityIdentifier("view switch")
+            .environment(\.colorScheme, .dark)
+            .padding(Racks.Space.gap)
+        }
     }
 }
 
@@ -47,18 +83,19 @@ struct PaneItems: View {
     let pane: String
     let kind: PaneKind
     let ask: PaneAsk
-    var openSettings: (() -> Void)?
 
     var body: some View {
         // Everything that asks wheeld is off while it is not answering.
         Group {
-            if !mirrored, let view = model.otherView(kind) {
-                Button(view == .agent ? "Show as Chat" : "Show in Terminal",
-                       systemImage: view == .agent ? "bubble.left.and.text.bubble.right" : "terminal") {
-                    ask.run { model.switchView(pane, to: view) }
+            // A mirror's folder is its source's, and wheeld refuses a settings pane's.
+            if !mirrored, ["empty", "terminal", "web", "browser", "agent", "plugin", "files"].contains(kind.name) {
+                Button { ask.run { ask.choosingFolder = true } } label: {
+                    Label("Folder", systemImage: "folder")
+                    let dir = model.dir(ofPane: pane)
+                    if !dir.isEmpty { Text(CommandPalette.lastComponent(of: dir)).foregroundStyle(.secondary) }
                 }
+                .disabled(!model.serverOffer.has(kind == .empty ? "pane_set_dir" : "pane_change_dir"))
             }
-            Divider()
             Button("Pane info", systemImage: "info.circle") {
                 ask.run {
                     model.requestPaneInfo(pane)
@@ -93,24 +130,11 @@ struct PaneItems: View {
             } else {
                 Button("Change kind", systemImage: "arrow.triangle.2.circlepath") {}
             }
-            // A mirror's pushes are its source's, so only the source offers the switch.
-            if !mirrored, model.serverOffer.has("pane_push") {
-                let quiet = model.isQuiet(pane)
-                Button(quiet ? "Turn Notifications On" : "Turn Notifications Off", systemImage: quiet ? "bell" : "bell.slash") {
-                    ask.run { model.setPush(pane, on: quiet) }
-                }
-            }
         }
         .disabled(!model.isConnected)
-        // The phone's own: the pane leaves the pages for the sheet over them, and the Mac shows nothing different.
-        Button("Pin", systemImage: "pin") { ask.run { model.pin(pane) } }
-        if let openSettings {
-            Divider()
-            Button("Settings", systemImage: "gearshape", action: openSettings)
-        }
         Divider()
-        Button("Close", systemImage: "xmark", role: .destructive) {
-            ask.run { if endsAnAgent || model.holdsEdits(pane) { ask.confirmingClose = true } else { model.closePane(pane) } }
+        Button("Close Pane", systemImage: "xmark", role: .destructive) {
+            ask.run { model.askClosePane(pane) }
         }
         .disabled(!model.isConnected)
     }
@@ -134,15 +158,16 @@ struct PaneDialogs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog("Close this pane?", isPresented: $ask.confirmingClose) {
-                Button("Close Pane", role: .destructive) { model.closePane(pane) }
-            } message: {
-                Text(endsText)
-            }
             .confirmationDialog("Change this pane?", isPresented: Binding(get: { ask.confirmingKind != nil }, set: { if !$0 { ask.confirmingKind = nil } })) {
                 Button("Change Kind", role: .destructive) { ask.confirmingKind?(); ask.confirmingKind = nil }
             } message: {
                 Text(endsText)
+            }
+            .sheet(isPresented: $ask.choosingFolder, onDismiss: {
+                if let folder = ask.folder { model.askChangeDir(pane, to: folder) }
+                ask.folder = nil
+            }) {
+                FolderSheet(model: model, current: model.dir(ofPane: pane)) { ask.folder = $0 }
             }
             .sheet(isPresented: $ask.showingInfo) {
                 ScrollView { PaneInfoView(fields: model.paneInfo[pane]) }
@@ -153,7 +178,7 @@ struct PaneDialogs: ViewModifier {
             }
     }
 
-    /// What closing or changing this pane ends, as the Mac's close button words it.
+    /// What changing this pane ends.
     private var endsText: String {
         if model.holdsEdits(pane) { return "Unsaved edits are lost." }
         return switch kind {
@@ -164,51 +189,15 @@ struct PaneDialogs: ViewModifier {
     }
 }
 
-/// A page's ⋯: what acts on the space the page is in.
-struct SpaceMenu: View {
-    let model: PhoneModel
-    let openOverview: () -> Void
-    let openSettings: () -> Void
-    @State private var renaming: SpaceRename?
-    @State private var closing: SpaceClose?
-
-    var body: some View {
-        Menu {
-            Section(model.pageSubtitle) {
-                Button("Overview", systemImage: "square.grid.2x2", action: openOverview)
-                if let space = model.activeSpace {
-                    SpaceItems(model: model, space: space,
-                               rename: { renaming = SpaceRename(server: model, space: space.id, name: space.name) },
-                               confirmClose: { closing = SpaceClose(server: model, space: space.id, question: $0) })
-                        .disabled(!model.isConnected)
-                }
-            }
-            Divider()
-            Button("Settings", systemImage: "gearshape", action: openSettings)
-        } label: {
-            HeaderPillIcon(symbol: "ellipsis")
-        }
-        .accessibilityLabel("Space menu")
-        .modifier(SpaceDialogs(renaming: $renaming, closing: $closing))
-    }
-}
-
 struct SpaceRename {
     let server: PhoneModel
     let space: String
     var name: String
 }
 
-struct SpaceClose {
-    let server: PhoneModel
-    let space: String
-    let question: String
-}
-
-/// What a space's actions ask: its new name, and a close while agents in it work.
+/// What renaming a space asks.
 struct SpaceDialogs: ViewModifier {
     @Binding var renaming: SpaceRename?
-    @Binding var closing: SpaceClose?
 
     func body(content: Content) -> some View {
         content
@@ -218,31 +207,26 @@ struct SpaceDialogs: ViewModifier {
                 Button("Cancel", role: .cancel) {}
                 Button("Rename") { if let renaming { renaming.server.renameSpace(renaming.space, to: renaming.name) } }
             }
-            // An alert, not a confirmation dialog: iOS 26 draws a dialog with no anchor as a card with no Cancel.
-            .alert(closing?.question ?? "", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
-                Button("Close space", role: .destructive) { if let closing { closing.server.closeSpace(closing.space) } }
-                Button("Cancel", role: .cancel) {}
-            }
     }
 }
 
-/// A space's actions. The caller holds what renaming and a close with agents working ask.
+/// A space's actions. The caller holds what renaming asks; `run` closes a popover holding them first.
 struct SpaceItems: View {
     let model: PhoneModel
     let space: SpaceInfo
     let rename: () -> Void
-    let confirmClose: (String) -> Void
+    var run: (@escaping () -> Void) -> Void = { $0() }
 
     var body: some View {
-        Button("New Pane", systemImage: "plus.square.on.square") { model.newPane(in: space.id) }
-        Button("Rename Space", systemImage: "pencil", action: rename)
+        Button("New Pane", systemImage: "plus.square.on.square") { run { model.newPane(in: space.id) } }
+        Button("Rename Space", systemImage: "pencil") { run(rename) }
         let others = model.sessions.filter { $0.id != model.sessions.session(of: space.id)?.id }
         // A submenu ignores `disabled`, so with no server it gives way to a button that is off.
         if model.isConnected {
             Menu("Move to Session", systemImage: "arrow.left.arrow.right") {
                 if others.isEmpty { Text("No other session") }
                 ForEach(others) { session in
-                    Button(session.name) { model.moveSpace(space.id, toSession: session.id) }
+                    Button(session.name) { run { model.moveSpace(space.id, toSession: session.id) } }
                 }
             }
         } else {
@@ -250,12 +234,7 @@ struct SpaceItems: View {
         }
         Divider()
         Button("Close Space", systemImage: "xmark", role: .destructive) {
-            if let question = SessionCaption.closeQuestion(space) {
-                confirmClose(question)
-            } else {
-                Log.info("close \(space.id): no agent working, closed at once")
-                model.closeSpace(space.id)
-            }
+            run { model.askCloseSpace(space) }
         }
     }
 }
@@ -264,7 +243,7 @@ enum PaneMenuDrive {
     /// Runs one menu item without the confirmation a finger would answer, for the debug launch
     /// variable `WHEEL_MENU`: `wait:<seconds>`, `split-right`, `close`, `view-chat`, `view-terminal`,
     /// `kind-empty`, `kind-terminal`, `kind-agent:<name>`, `kind-web:<artifact name>`,
-    /// `kind-browser[:<url>]`, `pin`, `push-on`, `push-off`.
+    /// `kind-browser[:<url>]`.
     @MainActor static func drive(_ item: String, model: PhoneModel, pane: String, kind: PaneKind) async {
         Log.info("menu item \(item) on \(pane)")
         let parts = item.split(separator: ":", maxSplits: 1).map(String.init)
@@ -272,9 +251,6 @@ enum PaneMenuDrive {
         switch parts.first ?? "" {
         case "split-right": model.split(pane, .right)
         case "close": model.closePane(pane)
-        case "pin": model.pin(pane)
-        case "push-on": model.setPush(pane, on: true)
-        case "push-off": model.setPush(pane, on: false)
         case "view-chat": model.switchView(pane, to: .agent)
         case "view-terminal": model.switchView(pane, to: .terminal)
         case "kind-empty": model.setKind(pane, .empty)
