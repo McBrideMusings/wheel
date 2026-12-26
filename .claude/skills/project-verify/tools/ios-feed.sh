@@ -15,6 +15,8 @@ use_fake_agent
 printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 
+# The simulator sends a framed game no touches unless the outer page listens for them too, with or
+# without this feature.
 # A page holding a game from another origin (127.0.0.1 inside localhost): a WebGL ground that
 # keeps drawing, and a red dot where the finger went down.
 SITE="$SCR/site"
@@ -22,6 +24,7 @@ mkdir -p "$SITE"
 cat >"$SITE/index.html" <<EOF
 <!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>portal</title>
 <style>html,body{margin:0;height:100%;-webkit-user-select:none;-webkit-touch-callout:none}iframe{border:0;width:100%;height:100%}</style>
+<script>addEventListener('touchstart', function () {})</script>
 <iframe src="http://127.0.0.1:$SPORT/game.html"></iframe>
 EOF
 cat >"$SITE/game.html" <<'EOF'
@@ -56,10 +59,6 @@ watch_code() { curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H "Authoriz
 
 ios_ui_start PaneFeedUITests/testAWatchedPaneIsMarkedAndStopped
 
-if step ready; then
-  poll 30 sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane eval '$P1' 'frames_ > 5' --on phone --frame 'http://127.0.0.1:$SPORT/' 2>/dev/null | grep -q true"
-  ack ready
-fi
 if step loaded; then
   check "the phone loads the browser page" poll 30 plog "browser pane $P1 loaded"
   check "the game in the frame runs" poll 30 sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane eval '$P1' 'frames_ > 5' --on phone --frame 'http://127.0.0.1:$SPORT/' 2>/dev/null | grep -q true"

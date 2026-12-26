@@ -19,11 +19,7 @@ final class PaneFeedUITests: XCTestCase {
         app.launchEnvironment["WHEEL_NOTIFICATIONS"] = "off"
         app.launch()
         app.openSpace()
-        XCTAssertTrue(app.buttons["page title"].waitForExistence(timeout: 20), "the browser's header shows")
-        sync("ready")
-        // Touched once before anyone watches, as a game in play has been. A long hold as a page's
-        // first touch while watched is not heard in the simulator (wheel-hbjeb's notes).
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.6)).tap()
+        XCTAssertTrue(app.pageTitle.waitForExistence(timeout: 20), "the browser's header shows")
         sync("loaded")
 
         let stop = app.buttons["stop-watching"]
