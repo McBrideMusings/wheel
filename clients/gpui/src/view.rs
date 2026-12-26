@@ -791,6 +791,7 @@ impl Link {
         match self {
             Link::Up => String::new(),
             Link::Connecting => "connecting to wheeld".into(),
+            Link::Down(why) if why == crate::daemon::PAIR_AGAIN => why.clone(),
             Link::Down(_) => "wheeld is not reachable, reconnecting".into(),
             Link::Incompatible { server, client } => wheel_proto::Mismatch { server: *server, client: *client }.headline().into(),
         }

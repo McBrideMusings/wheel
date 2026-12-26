@@ -896,7 +896,8 @@ impl Client {
                 _ => ("arrow.triangle.2.circlepath", "Restarting wheeld…"),
             };
         }
-        match self.link {
+        match &self.link {
+            Link::Down(why) if why == crate::daemon::PAIR_AGAIN => ("exclamationmark.triangle", "Pair again with wheeld"),
             Link::Up => ("checkmark", "Connected to wheeld"),
             Link::Connecting => ("arrow.triangle.2.circlepath", "Connecting to wheeld…"),
             Link::Down(_) | Link::Incompatible { .. } => ("exclamationmark.triangle", "Not connected to wheeld"),
@@ -922,7 +923,7 @@ impl Client {
                 (_, true, _) => ("arrow.triangle.2.circlepath", true, format!("{name}: restarting")),
                 (true, false, _) if !lost => ("checkmark", true, format!("{name}: connected")),
                 (_, false, false) => ("arrow.triangle.2.circlepath", true, format!("{name}: connecting")),
-                (_, false, true) => ("exclamationmark.triangle", false, format!("{name}: not connected")),
+                (_, false, true) => ("exclamationmark.triangle", false, format!("{name}: {}", if g.unpaired { "pair again" } else { "not connected" })),
             }
         }).collect();
         if marks.is_empty() {
@@ -1230,7 +1231,7 @@ mod tests {
     use super::*;
 
     fn group(key: &str, up: bool, sessions: &[&str]) -> crate::directory::Group {
-        crate::directory::Group { key: key.into(), id: String::new(), name: key.to_uppercase(), icon: String::new(), color: Some("blue".into()), platform: "linux_amd64".into(), up, restart: Default::default(), asked: None, update: None, failed: false, behind: None, source: String::new(), sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
+        crate::directory::Group { key: key.into(), id: String::new(), name: key.to_uppercase(), icon: String::new(), color: Some("blue".into()), platform: "linux_amd64".into(), up, restart: Default::default(), asked: None, update: None, failed: false, unpaired: false, behind: None, source: String::new(), sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
     }
 
     #[test]

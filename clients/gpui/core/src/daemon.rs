@@ -296,6 +296,8 @@ fn unopened(error: &anyhow::Error, endpoint: &Endpoint, enroll: impl FnOnce(&str
             Ok(()) => format!("{error:#}; enrolled again"),
             Err(again) => format!("{error:#}; enrolling again failed: {again:#}"),
         },
+        // A pinned address has one credential, which only pairing again replaces.
+        None if refused && endpoint.remote.as_ref().is_some_and(|r| r.route == wheel_proto::hosts::Route::Https) => PAIR_AGAIN.to_owned(),
         None => format!("{error:#}"),
     }
 }
@@ -435,6 +437,10 @@ impl UpBatch {
     }
 }
 
+/// Why a paired wheeld is down when it refuses this app's credential (revoked, or unused for too
+/// long): it is not dialled with that credential again.
+pub const PAIR_AGAIN: &str = "wheeld no longer accepts this device; pair with it again";
+
 /// Pause between attempts: doubles from the first to the last, then stays.
 const BACKOFF: [Duration; 4] = [Duration::from_millis(250), Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2)];
 
@@ -450,11 +456,16 @@ impl Connection {
     /// retries with a growing pause until wheeld answers, then asks for the layout again.
     /// A frame sent while the link is not up is dropped, so a view sends only while it is `Up`.
     pub fn open(endpoint: Endpoint) -> Self {
+        Self::open_with(endpoint, Endpoint::reread)
+    }
+
+    /// `open`, reading the endpoint again between attempts with `reread`.
+    fn open_with(endpoint: Endpoint, reread: fn(&Endpoint, bool) -> Result<Endpoint>) -> Self {
         let (frames, outgoing) = mpsc::channel::<Out>();
         let (wake, woken) = std::os::unix::net::UnixStream::pair().expect("a socket pair for the connection's wake-ups");
         wake.set_nonblocking(true).expect("a non-blocking wake socket");
         woken.set_nonblocking(true).expect("a non-blocking wake socket");
-        std::thread::spawn(move || supervise(endpoint, &outgoing, &woken));
+        std::thread::spawn(move || supervise(endpoint, reread, &outgoing, &woken));
         Self { hub: Outbox { frames, wake: Some(std::sync::Arc::new(wake)), n: 0 }, next: std::sync::Arc::new(1.into()) }
     }
 
@@ -687,17 +698,21 @@ fn would_block(e: &tungstenite::Error) -> bool {
     matches!(e, tungstenite::Error::Io(e) if e.kind() == std::io::ErrorKind::WouldBlock)
 }
 
-fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::unix::net::UnixStream) {
+fn supervise(first: Endpoint, reread: fn(&Endpoint, bool) -> Result<Endpoint>, outgoing: &mpsc::Receiver<Out>, woken: &std::os::unix::net::UnixStream) {
     let mut hub = Hub { router: crate::route::Router::default(), up: None, announced: None, outage: None, failed: false, asked: Default::default(), server: first.server().to_owned(), tries: 0, quiet: Default::default() };
     let (mut endpoint, mut failures) = (first, 0usize);
     // A remote wheeld that is unpaired or turned off is not dialled again with its old credential.
     let mut paused = false;
+    // A credential a paired wheeld refused: only another one, or a Retry, is dialled.
+    let mut refused: Option<String> = None;
     loop {
         // A remote whose attempt never came up tries its next address on the next round.
         let mut advance = false;
         hub.tries = failures;
-        match if paused { None } else { Some(session(&endpoint, outgoing, woken, &mut hub)) } {
-            None => {}
+        let spent = refused.as_deref() == Some(endpoint.token.as_str());
+        match if paused || spent { None } else { Some(session(&endpoint, outgoing, woken, &mut hub)) } {
+            // Its other addresses are still tried.
+            None => advance = spent,
             Some(Ended::ClientGone) => return,
             Some(Ended::Lost { was_up, reason }) => {
                 hub.lost_requests();
@@ -707,6 +722,10 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
                     Event::Incompatible { server, client } => format!("compat level {server} on wheeld, {client} in this app"),
                     _ => String::new(),
                 };
+                let unpaired = why == PAIR_AGAIN;
+                if unpaired {
+                    refused = Some(endpoint.token.clone());
+                }
                 if hub.chatty() {
                     crate::applog::warn(area, &format!("link server={} {how} after {failures} failed tries: {why}", hub.server));
                 }
@@ -722,6 +741,7 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
                 // not reachable again) is announced, a repeat of it is not.
                 let key = match &reason {
                     Event::Incompatible { server, .. } => format!("old {server}"),
+                    _ if unpaired => "unpaired".to_owned(),
                     _ => "down".to_owned(),
                 };
                 hub.outage = Some(reason);
@@ -742,7 +762,7 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
         // Joins and leaves that came while the socket was down still count.
         let pause = BACKOFF[failures.min(BACKOFF.len() - 1)];
         hub.tries = failures + 1;
-        if hub.chatty() {
+        if hub.chatty() && refused.is_none() {
             crate::applog::info(crate::applog::area::NET, &format!("reconnect server={} try={} wait_ms={}", hub.server, failures + 1, pause.as_millis()));
         }
         let until = std::time::Instant::now() + pause;
@@ -753,6 +773,7 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
                     let now = matches!(out, Out::Retry);
                     let _ = take(&mut hub, out, None);
                     if now {
+                        refused = None;
                         break;
                     }
                 }
@@ -761,7 +782,7 @@ fn supervise(first: Endpoint, outgoing: &mpsc::Receiver<Out>, woken: &std::os::u
             }
         }
         paused = false;
-        match endpoint.reread(advance) {
+        match reread(&endpoint, advance) {
             Ok(fresh) => endpoint = fresh,
             Err(error) => {
                 paused = endpoint.remote.is_some();
@@ -1008,7 +1029,7 @@ pub(crate) mod tests {
         // A pinned https address keeps its credential: a 401 there is reported, never repaired.
         let https = Endpoint::remote("wss://dev:7430/ws", "dev-id", "old", "ab");
         let why = unopened(&error, &https, |_, _| panic!("only a tailnet node enrolls again"));
-        assert!(!why.contains("enrolled"), "{why}");
+        assert_eq!(why, PAIR_AGAIN);
         // Nor does a tailnet node that failed some other way.
         let other = anyhow::anyhow!("connection refused");
         assert_eq!(unopened(&other, &node, |_, _| panic!("only a 401 enrolls again")), "connection refused");
@@ -1301,6 +1322,35 @@ pub(crate) mod tests {
             while ws.read().is_ok() {}
         });
         assert!(matches!(next(&mut connection), Event::Up(_)));
+    }
+
+    #[test]
+    fn a_refused_credential_is_dialled_again_only_on_retry() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let dials = Arc::new(Mutex::new(0));
+        let counted = dials.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                use std::io::{Read as _, Write as _};
+                let mut stream = stream.unwrap();
+                *counted.lock().unwrap() += 1;
+                let _ = stream.read(&mut [0u8; 2048]);
+                let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            }
+        });
+        let paired = Endpoint::remote(&format!("ws://127.0.0.1:{port}/ws"), "dev-id", "old", "");
+        // The server list still holds the refused credential.
+        let connection = Connection::open_with(paired, |endpoint, _| Ok(endpoint.clone()));
+        let (out, mut events) = connection.subscribe();
+        assert!(matches!(next(&mut events), Event::Down(why) if why == PAIR_AGAIN));
+        assert!(matches!(next(&mut events), Event::Failed(why) if why == PAIR_AGAIN));
+        // Long enough for the two retries the backoff would have made.
+        std::thread::sleep(BACKOFF[0] + BACKOFF[1] + BACKOFF[0]);
+        assert_eq!(*dials.lock().unwrap(), 1);
+        out.retry();
+        assert!(matches!(next(&mut events), Event::Failed(why) if why == PAIR_AGAIN));
+        assert_eq!(*dials.lock().unwrap(), 2);
     }
 
     #[test]

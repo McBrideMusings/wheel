@@ -1553,7 +1553,11 @@ pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> anyhow::Resul
         let mut tick = tokio::time::interval(DEVICE_SWEEP);
         loop {
             tick.tick().await;
-            if !devices.devices.sweep().is_empty() {
+            let gone = devices.devices.sweep(&devices.links.devices());
+            for id in &gone {
+                devices.links.cut(id);
+            }
+            if !gone.is_empty() {
                 devices.devices_changed();
             }
         }
@@ -1769,9 +1773,6 @@ where
     }
 }
 
-/// The ping that follows a `paired` frame.
-const PAIRED_PING: &str = "paired";
-
 async fn connection(
     socket: WebSocket,
     state: Arc<AppState>,
@@ -1822,18 +1823,8 @@ async fn connection(
     }
     let to_device = device.is_some();
     let writer_state = state.clone();
-    let pairing = credential.is_some();
     let writer = tokio::spawn(async move {
         let mut written = 0;
-        // The paired frame goes first, then a ping: its pong says the device received the
-        // credential, which a finished socket write does not.
-        if pairing {
-            let Some(msg) = out_rx.recv().await else { return };
-            let text = serde_json::to_string(&msg).expect("server messages serialize");
-            if sink.send(Message::Text(text.into())).await.is_err() || sink.send(Message::Ping(PAIRED_PING.into())).await.is_err() {
-                return;
-            }
-        }
         while let Some(mut msg) = out_rx.recv().await {
             if !newest_layout(&mut msg, &mut written, writer_state.layout_rev.load(Ordering::SeqCst), || writer_state.listing_at()) {
                 continue;
@@ -1925,16 +1916,7 @@ async fn connection(
                 continue;
             }
         };
-        let text = match frame {
-            Message::Text(text) => text,
-            Message::Pong(sent) if pairing && sent.as_ref() == PAIRED_PING.as_bytes() => {
-                if let Some(id) = &device {
-                    state.devices.confirm(id);
-                }
-                continue;
-            }
-            _ => continue,
-        };
+        let Message::Text(text) = frame else { continue };
         // Read once as a value: the journal takes the op, space and pane from it, and the message
         // is read from the same value.
         let raw: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();

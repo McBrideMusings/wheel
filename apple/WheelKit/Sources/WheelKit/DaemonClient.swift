@@ -184,6 +184,16 @@ public final class DaemonClient {
         return makeSocket(url)
     }
 
+    /// Opens one more socket with the endpoint's token and closes it once wheeld answers on it.
+    /// wheeld keeps a newly paired device only once it presents its credential, which the pairing
+    /// connection never does.
+    public func presentCredential() async {
+        guard let socket = await socket(at: "/ws") else { return }
+        socket.resume()
+        if let status = try? ClientMsg.status(req: req()).json() { socket.send(.string(status)) { _ in } }
+        socket.receive { _ in socket.cancel(with: .goingAway, reason: nil) }
+    }
+
     private func connect() {
         generation += 1
         let gen = generation

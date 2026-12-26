@@ -7,8 +7,8 @@
 //!
 //! A row also goes, and its credential with it, when it is left unused for [`UNUSED_LIFE`]. Use is
 //! presenting the credential or holding a connection open with it. A newly paired row is pending
-//! until the device shows it holds the credential ([`Devices::confirm`], or presenting it); one
-//! still pending when its pairing token's life is over goes too.
+//! until the device first presents its credential, which shows it received it; one still pending
+//! when its pairing token's life is over goes too.
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
@@ -79,12 +79,12 @@ impl Device {
 }
 
 impl Inner {
-    /// Forget every row whose time is over: the ids gone.
-    fn drop_expired(&mut self, now: u64) -> Vec<String> {
+    /// Forget every row whose time is over, one in `held` having a connection open: the ids gone.
+    fn drop_expired(&mut self, now: u64, held: &[String]) -> Vec<String> {
         let mut gone = Vec::new();
         let open = &self.open;
         self.devices.retain(|d| {
-            let Some(why) = d.over(now, open.contains_key(&d.id)) else { return true };
+            let Some(why) = d.over(now, open.contains_key(&d.id) || held.contains(&d.id)) else { return true };
             tracing::info!(device = %d.id, name = %d.name, last_seen_ms = d.last_seen_ms, why, "device removed");
             gone.push(d.id.clone());
             false
@@ -167,7 +167,7 @@ impl Devices {
             next,
             ..Default::default()
         };
-        let expired = !inner.drop_expired(now).is_empty();
+        let expired = !inner.drop_expired(now, &[]).is_empty();
         tracing::info!(count = inner.devices.len(), "paired devices loaded");
         let loaded = Devices {
             path,
@@ -179,35 +179,25 @@ impl Devices {
         loaded
     }
 
-    /// Record the use of every device with a connection open, then forget the rows whose time is
-    /// over: the ids gone.
-    pub fn sweep(&self) -> Vec<String> {
+    /// Record the use of every device with a connection open (a socket, or any other in `held`),
+    /// then forget the rows whose time is over: the ids gone.
+    pub fn sweep(&self, held: &[String]) -> Vec<String> {
         let mut inner = self.inner.lock().unwrap();
         let now = now_ms();
         let mut used = false;
         let Inner { devices, open, .. } = &mut *inner;
-        for device in devices.iter_mut().filter(|d| open.contains_key(&d.id)) {
+        let in_use = |d: &Device| open.contains_key(&d.id) || held.contains(&d.id);
+        for device in devices.iter_mut().filter(|d| d.pending_until_ms.is_none() && in_use(d)) {
             if now.saturating_sub(device.last_seen_ms) >= SAVE_USE_EVERY.as_millis() as u64 {
                 device.last_seen_ms = now;
                 used = true;
             }
         }
-        let gone = inner.drop_expired(now);
+        let gone = inner.drop_expired(now, held);
         if used || !gone.is_empty() {
             self.save(&inner);
         }
         gone
-    }
-
-    /// Device `id` has shown that it holds its credential: its row stays.
-    pub fn confirm(&self, id: &str) {
-        let mut inner = self.inner.lock().unwrap();
-        if let Some(device) = inner.devices.iter_mut().find(|d| d.id == id) {
-            if device.pending_until_ms.take().is_some() {
-                tracing::info!(device = %id, "pairing completed");
-                self.save(&inner);
-            }
-        }
     }
 
     fn save(&self, inner: &Inner) -> bool {
@@ -595,13 +585,13 @@ mod tests {
         let devices = Devices::load(&dir);
         let (token, _) = devices.issue();
         let (id, credential) = devices.redeem(&token, "phone").unwrap();
-        devices.confirm(&id);
+        assert!(devices.authenticate(&credential, None).is_some());
         unused_for(&devices, &id, 29);
         assert_eq!(devices.authenticate(&credential, None), Some(id.clone()));
         assert!(devices.list()[0].last_seen_ms > now_ms() - DAY, "presenting it is a use");
         unused_for(&devices, &id, 30);
         assert_eq!(devices.authenticate(&credential, None), None);
-        assert_eq!(devices.sweep(), [id]);
+        assert_eq!(devices.sweep(&[]), [id]);
         assert!(devices.list().is_empty());
         assert!(!devices.issued(&credential));
         assert!(Devices::load(&dir).list().is_empty(), "the removal was saved");
@@ -614,7 +604,7 @@ mod tests {
         let (id, credential) = devices.enroll("nABC", "phone").unwrap();
         devices.opened(&id);
         unused_for(&devices, &id, 40);
-        assert!(devices.sweep().is_empty());
+        assert!(devices.sweep(&[]).is_empty());
         // wheeld killed with the connection still open: the saved last use is the sweep's.
         assert_eq!(Devices::load(&dir).authenticate(&credential, Some("nABC")), Some(id));
     }
@@ -624,7 +614,7 @@ mod tests {
         let dir = crate::test_support::scratch();
         std::fs::write(dir.join(FILE), r#"[{"id":"d1","name":"old","hash":"00","paired_ms":1}]"#).unwrap();
         let devices = Devices::load(&dir);
-        assert!(devices.sweep().is_empty());
+        assert!(devices.sweep(&[]).is_empty());
         assert!(devices.list()[0].last_seen_ms > now_ms() - DAY);
         assert!(std::fs::read_to_string(dir.join(FILE)).unwrap().contains("last_seen_ms"));
     }
@@ -636,7 +626,7 @@ mod tests {
         let (id, _) = devices.enroll("nABC", "phone").unwrap();
         devices.revoke(&id);
         unused_for(&devices, &id, 400);
-        assert!(devices.sweep().is_empty());
+        assert!(devices.sweep(&[]).is_empty());
         assert!(devices.enroll("nABC", "phone").is_err());
     }
 
@@ -646,19 +636,19 @@ mod tests {
         let devices = Devices::load(&dir);
         let pair = || devices.redeem(&devices.issue().0, "phone").unwrap();
         let ((lost, lost_key), (held, held_key), (open, _)) = (pair(), pair(), pair());
-        devices.confirm(&held);
+        assert!(devices.authenticate(&held_key, None).is_some());
         devices.opened(&open);
-        assert!(devices.sweep().is_empty(), "the token's life is not over");
+        assert!(devices.sweep(&[]).is_empty(), "the token's life is not over");
         for device in devices.inner.lock().unwrap().devices.iter_mut() {
             if let Some(until) = &mut device.pending_until_ms {
                 *until -= TOKEN_LIFE.as_millis() as u64;
             }
         }
-        assert_eq!(devices.sweep(), std::slice::from_ref(&lost), "an open pairing connection keeps its row");
+        assert_eq!(devices.sweep(&[]), std::slice::from_ref(&lost), "an open pairing connection keeps its row");
         assert_eq!(devices.authenticate(&lost_key, None), None);
         assert_eq!(devices.authenticate(&held_key, None), Some(held));
         devices.closed(&open);
-        assert_eq!(devices.sweep(), [open]);
+        assert_eq!(devices.sweep(&[]), [open]);
     }
 
     #[test]

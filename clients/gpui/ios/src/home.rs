@@ -46,6 +46,7 @@ impl Phone {
         if !up {
             let words = match remote.down.as_deref() {
                 Some("connecting") | None => "Connecting…".to_owned(),
+                Some(wheel_gpui_core::daemon::PAIR_AGAIN) => "Pair again".to_owned(),
                 Some(reason) if reason.contains("older") || reason.contains("newer") => reason.to_owned(),
                 Some(_) => "Unreachable".to_owned(),
             };

@@ -2083,10 +2083,10 @@ async fn a_credential_unused_for_30_days_is_refused_and_its_device_is_removed() 
     let mut keys = Vec::new();
     for name in ["Stale", "Recent", "Undated"] {
         let (mut ws, paired) = wheeld.pair(name).await;
-        keys.push(paired["credential"].as_str().unwrap().to_string());
-        ws.send(Message::text(r#"{"op":"status","req":1}"#)).await.unwrap();
-        next_event(&mut ws, "status").await.unwrap();
+        let key = paired["credential"].as_str().unwrap().to_string();
         let _ = ws.close(None).await;
+        remote_status(wheeld.remote, &wheeld.fingerprint, &key).await.expect("just paired");
+        keys.push(key);
     }
     let day = 24 * 60 * 60 * 1000;
     wheeld.restart_with(|d| match d["name"].as_str().unwrap() {
@@ -2097,7 +2097,10 @@ async fn a_credential_unused_for_30_days_is_refused_and_its_device_is_removed() 
         }
     });
     assert_eq!(wheeld.device_names().await, ["Recent", "Undated"]);
-    let status = |key: String| async move { remote_status(wheeld.remote, &wheeld.fingerprint, &key).await };
+    let status = |key: String| {
+        let wheeld = &wheeld;
+        async move { remote_status(wheeld.remote, &wheeld.fingerprint, &key).await }
+    };
     let refused = status(keys[0].clone()).await.expect_err("31 days unused");
     assert!(refused.to_string().contains("401"), "{refused:#}");
     status(keys[1].clone()).await.expect("29 days unused");
@@ -2105,30 +2108,27 @@ async fn a_credential_unused_for_30_days_is_refused_and_its_device_is_removed() 
 }
 
 #[tokio::test]
-async fn a_pairing_the_device_never_received_leaves_no_device() {
+async fn a_pairing_the_device_never_presented_its_credential_for_leaves_no_device() {
     let mut wheeld = Listening::new("pending").await;
-    // Lost drops with the paired frame on its way; Kept reads on, as every client does, and never
-    // presents its credential before the token's life is over.
+    // Lost drops with the paired frame on its way. Read takes the frame and goes on using the
+    // pairing connection, which says nothing about whether it kept the credential.
     drop(wheeld.pair("Lost").await);
-    let (mut ws, paired) = wheeld.pair("Kept").await;
-    let kept = paired["credential"].as_str().unwrap().to_string();
+    let (mut ws, _) = wheeld.pair("Read").await;
     ws.send(Message::text(r#"{"op":"status","req":1}"#)).await.unwrap();
     next_event(&mut ws, "status").await.unwrap();
     let _ = ws.close(None).await;
+    let (_, paired) = wheeld.pair("Kept").await;
+    let kept = paired["credential"].as_str().unwrap().to_string();
+    remote_status(wheeld.remote, &wheeld.fingerprint, &kept).await.expect("the received credential works");
     let pending = |name: &str| wheeld.saved().iter().find(|d| d["name"] == name).unwrap().get("pending_until_ms").is_some();
-    let started = Instant::now();
-    while pending("Kept") {
-        assert!(started.elapsed() < Duration::from_secs(10), "the pairing was never confirmed");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(pending("Lost"));
+    assert!(pending("Lost") && pending("Read") && !pending("Kept"));
     wheeld.restart_with(|d| {
         if d.get("pending_until_ms").is_some() {
             d["pending_until_ms"] = (unix_ms() - 1).into();
         }
     });
     assert_eq!(wheeld.device_names().await, ["Kept"]);
-    remote_status(wheeld.remote, &wheeld.fingerprint, &kept).await.expect("the received credential works");
+    remote_status(wheeld.remote, &wheeld.fingerprint, &kept).await.expect("still works");
 }
 
 #[tokio::test]

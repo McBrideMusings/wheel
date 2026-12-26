@@ -595,7 +595,7 @@ mod tests {
         let start = Instant::now();
         let device = Caller::Device("d7".into());
         let id = sign(PathBuf::from("/tmp/a.mp4"), Listener::Tailnet(1), &device, start);
-        for other in [Listener::Local, Listener::Remote] {
+        for other in [Listener::Local, Listener::Remote(0)] {
             assert_eq!(signed(&id, other, start, |_| true), None);
         }
         assert!(signed(&id, Listener::Tailnet(2), start, |d| d == "d7").is_some(), "another connection of the kind");
