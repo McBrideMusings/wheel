@@ -379,7 +379,7 @@ impl Client {
         if let Some(s) = self.voice.as_mut().filter(|_| finished) {
             s.owed = false;
         }
-        speech::send(Cmd::VoiceSaid { turn, text: text.to_owned(), done });
+        speech::send(Cmd::VoiceSaid { turn, text: text.to_owned(), done, reply });
     }
 
     pub(super) fn voice_action(&mut self, action: &str) {
@@ -449,11 +449,11 @@ impl Client {
     /// dictation's prompt has.
     pub(super) fn voice_prompt(&self, agent: &str, cx: &mut Context<Self>) -> gpui::Div {
         let v = &self.speech.voice;
-        let models = [self.speech.manage.chosen, crate::speech_models::SILERO_VAD].iter().map(|m| m.described()).collect::<Vec<_>>().join(" and ");
+        let models = voice_models(self.speech.manage.chosen);
         let text = if v.phase == Phase::Downloading {
             format!("Downloading the speech models, {}%", (v.progress * 100.).floor() as u32)
         } else {
-            format!("Voice mode turns your speech into text on this Mac, and hears when you stop, with two models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", crate::speech_models::root().display())
+            format!("Voice mode turns your speech into text on this Mac, and hears when you finish, with models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", crate::speech_models::root().display())
         };
         div().flex_none().h(px(composer::DICTATION_PROMPT)).mt_1().px_2().py_1().rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))
             .flex().gap_2().text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
@@ -518,10 +518,10 @@ impl Client {
             None => text.text_ellipsis().children(note.map(|(n, color)| div().text_color(rgb(color)).overflow_hidden().text_ellipsis().child(n))),
         };
         // With no prompt above it, the pill offers the download itself; the prompt's words are its tip.
-        let models = [self.speech.manage.chosen, crate::speech_models::SILERO_VAD].iter().map(|m| m.described()).collect::<Vec<_>>().join(" and ");
+        let models = voice_models(self.speech.manage.chosen);
         let download = (v.phase == Phase::Asking && !prompted).then(|| div().id(gpui::ElementId::Name(format!("voice-download-{agent}").into())).relative().flex_none().h(px(30.)).px_3().rounded_full()
             .flex().items_center().cursor_pointer().bg(rgb(crate::racks::SURFACE_SELECTED)).text_sm().text_color(rgb(crate::racks::TEXT_PRIMARY)).child("Download")
-            .tooltip(crate::tooltip::tip(&format!("Voice mode turns your speech into text on this Mac, and hears when you stop, with two models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", crate::speech_models::root().display())))
+            .tooltip(crate::tooltip::tip(&format!("Voice mode turns your speech into text on this Mac, and hears when you finish, with models Wheel downloads once: {models}, into {}. Your voice never leaves the Mac; only the text you say is sent.", crate::speech_models::root().display())))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.voice_action("download");
@@ -565,6 +565,13 @@ fn meter_bars(level: f32) -> [f32; BARS] {
     const SHAPE: [f32; BARS] = [0.35, 0.7, 1., 0.55, 0.85, 0.4, 0.65];
     let level = level.clamp(0., 1.);
     SHAPE.map(|s| s * level)
+}
+
+/// What voice mode downloads, as one English list.
+fn voice_models(chosen: crate::speech_models::Model) -> String {
+    let mut names = [chosen].into_iter().chain(crate::speech_models::VOICE_ONLY).map(|m| m.described()).collect::<Vec<_>>();
+    let last = names.pop().unwrap_or_default();
+    if names.is_empty() { last } else { format!("{} and {last}", names.join(", ")) }
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! paints each chip over its tag (`gpui_component::input::ChipView`).
 use super::*;
 use wheel_views::chat::Texts;
+use wheel_gpui_core::markdown::Text;
 use crate::view::link_chip;
 use crate::pane_mention::{self, Candidate};
 use crate::view::title::{TileArt, tile_div};
@@ -198,15 +199,28 @@ impl Client {
                 // A blank line keeps its height.
                 row = row.child(texts.inline("user", &self.linked_text(agent, "\u{a0}"), crate::racks::TEXT_PRIMARY));
             }
+            // Words and links are one wrapping text, so a chip sits in its sentence.
+            let mut words = Text::default();
+            let mut chips = vec![];
             for piece in pieces {
                 row = match piece {
-                    pane_mention::Piece::Text(t) => row.child(texts.inline("user", &self.linked_text(agent, &t), crate::racks::TEXT_PRIMARY)),
-                    // Drawn as a picture whose source is the link, so a selection across it copies it.
+                    pane_mention::Piece::Text(t) => {
+                        let linked = self.linked_text(agent, &t);
+                        let at = words.text.len();
+                        words.text.push_str(&linked.text);
+                        words.runs.extend(linked.runs.into_iter().map(|mut r| {
+                            r.range = r.range.start + at..r.range.end + at;
+                            r
+                        }));
+                        row
+                    }
                     pane_mention::Piece::Link(url) => {
-                        let chip = div().flex_none().child(self.sent_link(agent, url.clone(), cx));
-                        row.child(texts.hidden(&url, chip))
+                        words.text.push_str(&self.link_chips.tag(&url));
+                        chips.push(self.sent_link(agent, url, cx).into_any_element());
+                        row
                     }
                     pane_mention::Piece::Pane(r) => {
+                        row = flush(row, &mut words, &mut chips, texts);
                         let face = self.chip_face(&r, cx);
                         row.child(div().id(gpui::ElementId::Name(format!("pane-chip-{}-{}", r.server_id, r.pane).into())).flex_none().h(px(20.)).cursor_pointer()
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -219,7 +233,7 @@ impl Client {
                     }
                 };
             }
-            column = column.child(row);
+            column = column.child(flush(row, &mut words, &mut chips, texts));
         }
         Some(column)
     }
@@ -310,4 +324,14 @@ fn draft_chips(draft: &str) -> Vec<std::ops::Range<usize>> {
     out.extend(crate::link_chips::ranges(draft));
     out.sort_by_key(|r| r.start);
     out
+}
+
+/// Put the words gathered so far into `row`, their link chips drawn over them.
+fn flush(row: gpui::Div, words: &mut Text, chips: &mut Vec<gpui::AnyElement>, texts: &mut Texts) -> gpui::Div {
+    if words.text.is_empty() {
+        return row;
+    }
+    let words = std::mem::take(words);
+    texts.overlays = std::mem::take(chips);
+    row.child(div().min_w_0().child(texts.inline("user", &words, crate::racks::TEXT_PRIMARY)))
 }

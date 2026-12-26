@@ -61,7 +61,7 @@ impl Client {
     /// Load every link `draft` holds a tag for.
     pub(super) fn load_draft_links(&mut self, draft: &str, cx: &mut Context<Self>) {
         for range in link_chips::ranges(draft) {
-            if let Some(url) = self.link_chips.url(&draft[range]).map(str::to_owned) {
+            if let Some(url) = self.link_chips.url(&draft[range]) {
                 self.load_link(&url, cx);
             }
         }
@@ -118,7 +118,7 @@ impl Client {
     /// What the input paints over the link tag `tag`.
     pub(super) fn link_face(&self, tag: &str) -> Option<(Option<Arc<gpui::RenderImage>>, String)> {
         let url = self.link_chips.url(tag)?;
-        Some((self.link_icons.get(url).cloned().flatten(), words(tag)))
+        Some((self.link_icons.get(&url).cloned().flatten(), words(tag)))
     }
 
     /// Copy or cut in the composer with a link's chip selected takes the link, not the tag. True
