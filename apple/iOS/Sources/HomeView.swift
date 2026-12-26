@@ -100,7 +100,7 @@ struct HomeView: View {
             Button("Create") {
                 if let server = newSessionOn {
                     servers.show(server)
-                    server.newSession(named: newSessionName)
+                    server.newSession(named: newSessionName, open: servers.opening("new session", of: server))
                 }
             }
         }
@@ -339,7 +339,7 @@ struct HomeView: View {
                     Log.info("home: new space in \(session.id) on \(server.serverName)")
                     servers.show(server)
                     server.selectSession(session.id)
-                    server.newSpace()
+                    server.newSpace(open: servers.opening("new space", of: server))
                 } label: {
                     Image(systemName: "plus.circle").font(.system(size: 19))
                         .frame(width: Racks.Space.hitTarget, height: Racks.Space.hitTarget)

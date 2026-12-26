@@ -752,6 +752,7 @@ impl Phone {
             drawn: &self.drawn,
             pictures: &self.pictures,
             kept: None,
+            overlays: vec![],
             last_layout: None, narrow: true, wraps: &self.wraps,
             images: &self.images,
             dir,
