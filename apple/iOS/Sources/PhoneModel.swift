@@ -465,8 +465,6 @@ final class PhoneModel {
     /// The server's name for people: its `server.name`, else the host its pairing reaches.
     var serverName: String {
         if let name = host?.name, !name.isEmpty { return name }
-        // A refused host keeps its name after `forget`, while another server's code is tried.
-        if let saved, let name = UserDefaults.standard.dictionary(forKey: Self.hostKey(saved))?["name"] as? String, !name.isEmpty { return name }
         return saved?.label ?? trying?.url.host() ?? "Server"
     }
 
