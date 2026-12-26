@@ -19,7 +19,7 @@ final class PanePickerUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 20), "an empty pane shows the picker")
         // The field takes the keyboard by itself.
         XCTAssertTrue(waitUntil { self.focused(field) }, "the field has the keyboard without a tap")
-        XCTAssertTrue(waitUntil { self.row("artifact:project/bead-board").exists }, "the artifacts are listed")
+        XCTAssertTrue(listed(12), "everything is listed: \(field.placeholderValue ?? "")")
         XCTAssertEqual(count.label.replacingOccurrences(of: "\u{FE0E}", with: ""), "↩ Terminal")
         let folder = app.buttons["picker folder"]
         // The folder control spans the page like the quick buttons under the list: a margin of 16 each side.
@@ -108,7 +108,7 @@ final class PanePickerUITests: XCTestCase {
         let claude = app.buttons["picker button agent:claude"]
         XCTAssertTrue(claude.waitForExistence(timeout: 20), "an agent that was not found keeps its slot")
         XCTAssertFalse(claude.isEnabled)
-        XCTAssertTrue(waitUntil { self.row("artifact:project/bead-board").exists })
+        XCTAssertTrue(listed(9))
         Thread.sleep(forTimeInterval: 1)
         shot("no-agents")
         sync("no-agents")
@@ -118,7 +118,7 @@ final class PanePickerUITests: XCTestCase {
     func testNoPluginListing() throws {
         open()
         XCTAssertTrue(app.textFields["picker field"].waitForExistence(timeout: 20))
-        XCTAssertTrue(waitUntil { self.row("artifact:project/bead-board").exists })
+        XCTAssertTrue(listed(7))
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'picker row plugin:'")).count, 0)
         XCTAssertTrue(app.buttons["picker button terminal"].isEnabled)
         Thread.sleep(forTimeInterval: 1)
@@ -133,6 +133,11 @@ final class PanePickerUITests: XCTestCase {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
         if allow.waitForExistence(timeout: 10) { allow.tap() }
         app.openSpace()
+    }
+
+    /// The field counts every choice. A row scrolled out of view is not built, so it cannot be asked for.
+    private func listed(_ count: Int) -> Bool {
+        waitUntil { self.app.textFields["picker field"].placeholderValue == "Search \(count)" }
     }
 
     private func row(_ id: String) -> XCUIElement { app.buttons["picker row \(id)"] }
