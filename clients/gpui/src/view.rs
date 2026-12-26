@@ -2918,7 +2918,7 @@ impl Client {
             for p in &layer.leaves {
                 // A grid view sliding past the grid's edge, or under the zoomed pane, has those parts cut out too.
                 let (cuts, gone) = if n == 0 { (self.grid_cuts(&p.leaf.id, area, &layer.leaves), crate::motion::apart(p.rect, area)) } else { (vec![], false) };
-                let ring = self.ring_cuts(&p.leaf.id, p.rect);
+                let ring = self.ring_cuts().into_iter().chain(self.frame_cuts(&p.leaf.id, p.rect));
                 let holes: Vec<[f64; 4]> = over.iter().copied().chain(cuts.into_iter().chain(ring).map(at)).collect();
                 if self.quarantine.isolates_pane(&p.leaf.id) {
                     continue;
@@ -3363,7 +3363,7 @@ impl Client {
         let body = timing::timed(key, None, body.into_any_element());
         let focused = self.focus.current.as_ref() == Some(&p.leaf.id);
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::PANE_BG)).rounded(px(crate::racks::desktop::PANE_RADIUS)).overflow_hidden()
-            .border_1().border_color(rgb(if self.fed(&p.leaf.id) { crate::racks::STOPPED } else if focused { crate::racks::ACCENT } else { crate::racks::PANE_BORDER }))
+            .border_1().border_color(rgb(if self.fed(&p.leaf.id) { crate::racks::STOPPED } else if focused { self.focus_colour() } else { crate::racks::PANE_BORDER }))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = p.leaf.id.clone();
                 // A press in an agent pane's transcript band starts a pointer selection.

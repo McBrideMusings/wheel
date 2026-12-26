@@ -5,11 +5,11 @@
 
 Every machine plugin the listing names that lies in a git checkout (its folder, or a link to one) is staged
 as a copy of its checkout's shape: <staging-dir>/<repo>/<the package's git-tracked files>, plus
-each binary its `[backend] command` names, built for <rust-target> and put at the path the command
-names, so the manifest runs unchanged on the host. A command naming `.../target/<profile>/<bin>`
-is built with `cargo zigbuild` in the workspace that `target` belongs to; a package with its own
-`build.sh` beside that `target` is built with `build.sh cross <rust-target>` instead, which leaves
-its binaries under `target/<rust-target>/<profile>/`. A plugin outside any git checkout was installed
+the program its `[backend] command` names when that is an untracked `bin/<name>` in the package
+folder, built for <rust-target> and put at that path, so the manifest runs unchanged on the host.
+It is built with `cargo zigbuild --bin <name>` in the package folder; a package with its own
+`build.sh` is built with `build.sh cross <rust-target>` instead, which leaves
+`target/<rust-target>/release/<name>`. A plugin outside any git checkout was installed
 by its own tool, so it is named on stderr and left out.
 
 Prints one JSON object: `links` maps each plugin id to its folder under <staging-dir>, and
@@ -30,19 +30,23 @@ def git(top: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(top), *args], check=True, capture_output=True, text=True).stdout
 
 
-def build(workspace: Path, profile: str, name: str, target: str, log) -> Path:
-    if (workspace / "build.sh").is_file():
-        cmd = ["bash", str(workspace / "build.sh"), "cross", target]
+def build(folder: Path, name: str, target: str, log) -> Path:
+    script = (folder / "build.sh").is_file()
+    if script:
+        cmd = ["bash", str(folder / "build.sh"), "cross", target]
     else:
         cmd = ["cargo", "zigbuild", "--target", f"{target}.2.41", "--bin", name]
-        if profile == "release":
-            cmd.append("--release")
-    print(f"building {name} ({profile}) in {workspace}: {' '.join(cmd)}", file=sys.stderr)
-    if subprocess.run(cmd, cwd=workspace, stdout=log, stderr=log).returncode != 0:
-        sys.exit(f"building {name} in {workspace} failed; see {log.name}")
-    built = workspace / "target" / target / profile / name
+    print(f"building {name} in {folder}: {' '.join(cmd)}", file=sys.stderr)
+    if subprocess.run(cmd, cwd=folder, stdout=log, stderr=log).returncode != 0:
+        sys.exit(f"building {name} in {folder} failed; see {log.name}")
+    if script:
+        built = folder / "target" / target / "release" / name
+    else:
+        metadata = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"],
+                                  cwd=folder, check=True, capture_output=True, text=True).stdout
+        built = Path(json.loads(metadata)["target_directory"]) / target / "debug" / name
     if not built.is_file():
-        sys.exit(f"building {name} in {workspace} left no {built}")
+        sys.exit(f"building {name} in {folder} left no {built}")
     return built
 
 
@@ -71,15 +75,11 @@ def main() -> None:
                 shutil.copy2(top / f, staging / repo / f)
         backend = plugin.get("backend") or {}
         program = shlex.split(backend.get("command", ""))[:1]
-        if program and not os.path.isabs(program[0]) and "target" in Path(program[0]).parts:
-            binary = Path(os.path.normpath(folder / program[0]))
-            parts = binary.relative_to(top).parts
-            i = len(parts) - 1 - parts[::-1].index("target")
-            profile, name = parts[i + 1], binary.name
-            built = build(top.joinpath(*parts[:i]), profile, name, target, log)
-            dest = staging / repo / binary.relative_to(top)
+        path = Path(program[0]) if program else None
+        if path and len(path.parts) == 2 and path.parts[0] == "bin" and not git(top, "ls-files", "--", str(folder / path)):
+            dest = staging / repo / rel / path
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(built, dest)
+            shutil.copy2(build(folder, path.name, target, log), dest)
         ignore = folder / ".gitignore"
         for line in ignore.read_text().splitlines() if ignore.is_file() else []:
             line = line.strip()

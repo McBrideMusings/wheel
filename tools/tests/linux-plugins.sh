@@ -1,6 +1,6 @@
 #!/bin/bash
 # linux-plugins.py stages a machine plugin as its checkout's git-tracked files, links it by id and
-# protects what its .gitignore names. The plugin here has no built backend, so nothing compiles.
+# protects what its .gitignore names. A `bin/` program is built with a stand-in cargo.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 T="$(mktemp -d)"
@@ -44,4 +44,18 @@ if printf '[{"id": "demo", "scope": "machine", "dir": "%s", "error": "bad manife
   fail "a plugin that does not load was staged"
 fi
 grep -q "demo does not load: bad manifest" "$T/bad.err" || fail "no reason given: $(cat "$T/bad.err")"
+# A backend under bin/ is built for the host and staged where the manifest names it.
+mkdir -p "$T/repo/plugins/rusty/bin" "$T/stubs"
+printf '[plugin]\nid = "rusty"\n' > "$T/repo/plugins/rusty/wheel-plugin.toml"
+git -C "$T/repo" add plugins/rusty/wheel-plugin.toml
+echo 'for the Mac' > "$T/repo/plugins/rusty/bin/rusty"
+cat > "$T/stubs/cargo" <<STUB
+#!/bin/sh
+if [ "\$1" = metadata ]; then echo '{"target_directory": "$T/out"}'; exit 0; fi
+mkdir -p "$T/out/x86_64-unknown-linux-gnu/debug" && echo 'for Linux' > "$T/out/x86_64-unknown-linux-gnu/debug/rusty"
+STUB
+chmod +x "$T/stubs/cargo"
+printf '[{"id": "rusty", "scope": "machine", "dir": "%s", "backend": {"command": "bin/rusty backend"}}]' "$T/repo/plugins/rusty" |
+  PATH="$T/stubs:$PATH" python3 "$ROOT/tools/linux-plugins.py" "$T/stage/bin" x86_64-unknown-linux-gnu "$T/build.log" >/dev/null
+[ "$(cat "$T/stage/bin/repo/plugins/rusty/bin/rusty")" = 'for Linux' ] || fail "the bin/ program was not built for the host"
 echo "ok: linux-plugins stages tracked files, links by id, protects ignored state and refuses a broken plugin"

@@ -167,7 +167,7 @@ public struct Composer: View {
                 }
                 #if os(iOS)
                 LinkTextView(text: $draft, focused: $focused,
-                             heights: Self.fieldHeight...120, key: take)
+                             heights: Self.fieldHeight...120, key: take, attach: attach)
                     .onChange(of: focused) { _, now in
                         UILog.info("composer: keyboard \(now ? "up" : "down")")
                         if now { onFocus() }
@@ -452,11 +452,11 @@ private struct SkillList: View {
     }
 }
 
-/// Something the person gave the composer to attach: a file where it is, or the bytes of an image
-/// that has no file (a screenshot on the clipboard).
-public enum ComposerDrop: Sendable {
+/// Something the person gave the composer to attach: a file where it is, or a picture on the
+/// clipboard that is still to be read.
+public enum ComposerDrop {
     case file(URL)
-    case image(Data)
+    case pasted(NSItemProvider)
 }
 
 /// The message a draft and its attachments' paths make: the text, then each path in backticks on

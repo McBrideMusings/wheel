@@ -2025,7 +2025,7 @@ impl Client {
     fn sidebar_tab(&self, tab: &crate::directory::Tab, host: &str, rect: Rect, bar: Rect, active: bool, cx: &App) -> gpui::Div {
         use crate::racks;
         let tile = racks::desktop::SIDEBAR_TILE;
-        let front = tab.tiles.first().copied().unwrap_or_else(|| header::Tile::Glyph(crate::tab_icons::own("terminal")));
+        let front = tab.tiles.first().copied().unwrap_or_else(|| header::Tile::Glyph(header::EMPTY));
         let behind = sidebar::stack(tab.tiles.len(), tile);
         let layers = behind.len();
         let mark = div().relative().w(px(tile)).h(px(tile)).flex_none()
