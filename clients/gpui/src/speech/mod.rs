@@ -7,10 +7,11 @@
 //! only the window holding the voice session acts on what the person said.
 mod audio;
 mod download;
+mod turn;
 mod worker;
 
 use crate::dictation::{self, Dictation};
-use crate::speech_models::{self, SILERO_VAD};
+use crate::speech_models::{self, VOICE_ONLY};
 use crate::speech_settings::{self, Manage};
 use crate::voice::{self, Owner, Voice};
 use futures::StreamExt as _;
@@ -55,7 +56,7 @@ pub enum Cmd {
     /// The agent's finished reply, as Markdown.
     VoiceSpeak(String),
     /// A chunk of what the voice agent says for the voiced agent's turn (`voice_said`).
-    VoiceSaid { turn: u64, text: String, done: bool },
+    VoiceSaid { turn: u64, text: String, done: bool, reply: bool },
     /// Settings › Speech: download (or redownload), remove, cancel, and pick the speech-to-text
     /// model, each naming a model by its folder.
     ModelDownload(&'static str),
@@ -94,6 +95,7 @@ pub enum Event {
     /// A buffer of speech `speech` the synthesizer wrote, to play on the main thread.
     SpeechBuffer { speech: u64, buffer: audio::SendBuffer },
     BufferPlayed { speech: u64 },
+    SpeechWritten { utterance: usize },
 }
 
 pub enum Msg {
@@ -216,7 +218,7 @@ impl Speech {
             }
             Cmd::VoiceStart(owner) => {
                 log(format!("voice: open for {} in window {}", owner.agent, owner.window));
-                let effects = self.voice.start(owner, stt.on_disk(&root) && SILERO_VAD.on_disk(&root));
+                let effects = self.voice.start(owner, stt.on_disk(&root) && VOICE_ONLY.iter().all(|m| m.on_disk(&root)));
                 self.run_voice(effects);
             }
             Cmd::VoiceStop(owner) => {
@@ -260,8 +262,8 @@ impl Speech {
                 let effects = self.voice.speak(&reply);
                 self.run_voice(effects);
             }
-            Cmd::VoiceSaid { turn, text, done } => {
-                let effects = self.voice.voice_said(turn, &text, done);
+            Cmd::VoiceSaid { turn, text, done, reply } => {
+                let effects = self.voice.voice_said(turn, &text, done, reply);
                 self.run_voice(effects);
             }
             Cmd::ModelDownload(folder) | Cmd::ModelRemove(folder) | Cmd::ModelChoose(folder) if speech_models::named(folder).is_none() => {
@@ -369,7 +371,13 @@ impl Speech {
                 let effects = self.voice.heard_start(session);
                 self.run_voice(effects);
             }
-            Event::Partial { session, text } => return self.voice.partial(session, text),
+            Event::Partial { session, text } => {
+                let Some(effects) = self.voice.partial(session, text) else { return false };
+                if effects.contains(&voice::Effect::Silence) {
+                    log("voice: quieted by words heard over the reply".into());
+                }
+                self.run_voice(effects);
+            }
             Event::TurnEnded { session } => self.voice.turn_ended(session),
             Event::Said { session, result, ms, seconds, stopped } => {
                 match &result {
@@ -385,8 +393,13 @@ impl Speech {
                 self.run_voice(effects);
             }
             Event::SpeechBuffer { speech, buffer } => {
-                let done = self.voice_audio.as_mut().and_then(|a| a.play(speech, buffer, &self.tx));
-                let Some(speech) = done else { return false };
+                if let Some(audio) = self.voice_audio.as_mut() {
+                    audio.play(speech, buffer, &self.tx);
+                }
+                return false;
+            }
+            Event::SpeechWritten { utterance } => {
+                let Some(speech) = self.voice_audio.as_mut().and_then(|a| a.written(utterance)) else { return false };
                 let effects = self.voice.spoke(speech);
                 self.run_voice(effects);
             }
@@ -433,7 +446,7 @@ impl Speech {
                     self.worker.voice_end();
                 }
                 voice::Effect::Download => {
-                    let missing = [self.manage.chosen, SILERO_VAD].into_iter().filter(|m| !m.on_disk(&speech_models::root())).collect();
+                    let missing = [self.manage.chosen].into_iter().chain(VOICE_ONLY).filter(|m| !m.on_disk(&speech_models::root())).collect();
                     self.download(Purpose::Voice, missing);
                 }
                 voice::Effect::CancelDownload => self.cancel_download(Purpose::Voice),

@@ -25,11 +25,18 @@ ios_ui_start() {
   local test="$1" kv; shift
   UDID="$("$SIM" acquire)"
   xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1
-  local code xrun; code="$(w remote pair --address 127.0.0.1)"
+  # A script that sets the simulator up before the app launches defines ios_before_test.
+  if declare -F ios_before_test >/dev/null; then ios_before_test; fi
+  local xrun
   xrun="$(ls "$DD"/Build/Products/*.xctestrun | head -1)"
-  local envs=(TEST_RUNNER_WHEEL_PAIR_JSON="$code" TEST_RUNNER_WHEEL_FORGET_SERVERS=1 TEST_RUNNER_WHEEL_SYNC_DIR="$SYNC" TEST_RUNNER_WHEEL_SHOTS="$SHOTS")
+  local envs=(TEST_RUNNER_WHEEL_FORGET_SERVERS=1 TEST_RUNNER_WHEEL_SYNC_DIR="$SYNC" TEST_RUNNER_WHEEL_SHOTS="$SHOTS")
   for kv in "$@"; do envs+=("TEST_RUNNER_$kv"); done
-  env "${envs[@]}" xcodebuild test-without-building -xctestrun "$xrun" -destination "id=$UDID" \
+  # A pairing code lasts 300 s and a build queue can hold the run longer, so the code is made once the run has its slot.
+  local gate=(); command -v turnstile >/dev/null && gate=(turnstile run --)
+  rm -f "$SCR/started"
+  env "${envs[@]}" ${gate[@]+"${gate[@]}"} bash -c 'code="$("$1" --url "$2" --token-file "$3" remote pair --address 127.0.0.1)" || exit 1
+    : >"$4"; shift 4; TEST_RUNNER_WHEEL_PAIR_JSON="$code" exec xcodebuild "$@"' _ "$WHEEL" "ws://127.0.0.1:$PORT/ws" "$INST/token" "$SCR/started" \
+    test-without-building -xctestrun "$xrun" -destination "id=$UDID" \
     -only-testing:"WheelPhoneUITests/$test" >"$SCR/xcodebuild.log" 2>&1 &
   TPID=$!
 }
@@ -46,6 +53,8 @@ plog() {
 # step <name>: wait for the test to reach it; ack <name> lets the test go on.
 step() {
   local i
+  # Time in the build queue is not the test's.
+  while [ ! -f "$SCR/started" ] && kill -0 "$TPID" 2>/dev/null; do sleep 1; done
   for i in $(seq 1 1200); do
     [ -f "$SYNC/step-$1" ] && return 0
     { kill -0 "$TPID" 2>/dev/null && ! grep -qE "Test Suite 'Selected tests' (passed|failed)" "$SCR/xcodebuild.log"; } || { fail "the UI test reached $1" "$(grep -E 'error:|XCTAssert' "$SCR/xcodebuild.log" | head -5)"; return 1; }

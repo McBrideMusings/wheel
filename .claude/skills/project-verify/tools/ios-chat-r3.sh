@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phone agent chat, Racks R3 (wheel-grl9.2.4): the header's back button, title pill and ring pill; a two-row composer
+# Phone agent chat, Racks R3 (wheel-grl9.2.4): the header's back button, plain title and panes pill; a composer
 # whose action button is Voice when idle and empty, Send with a draft, Stop while the agent works and gone while a
 # permission waits; the "Queue for after this turn…" placeholder while it works; the permission card above the
 # composer, never in the transcript, with "Waiting on you" in the status line; 36pt tool rows. Driven with real taps by
@@ -53,7 +53,7 @@ if step allowed; then
   ack allowed
 fi
 if step done; then
-  check "phone.log has the title pill's tap" plog "page header: panes"
+  check "phone.log has the panes button's tap" plog "page header: panes"
   ack done
 fi
 ios_ui_finish chat

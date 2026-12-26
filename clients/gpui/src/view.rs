@@ -97,6 +97,11 @@ type CardPlace = (Bounds<Pixels>, Bounds<Pixels>);
 /// What a pane press holds: its pane, its label, the press point and the offset into the pane.
 type PanePress = (String, String, f32, f32, (f32, f32));
 
+thread_local! {
+    /// The pinned pages every window of the app holds.
+    static PINS: std::cell::RefCell<wheel_gpui_core::pins::Holders> = Default::default();
+}
+
 /// A client window: GPUI's `Root` (gpui-component's inputs read it) wrapping a `Client`. It
 /// updates the client as a `WindowHandle<Client>` would.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1246,6 +1251,9 @@ impl Client {
         let old_root = self.space().map(|s| s.root.clone());
         self.spaces = layout.spaces;
         self.awaiting_layout = false;
+        if self.parked {
+            self.close_unkept_views();
+        }
         self.sync_card_agents();
         self.sessions = layout.sessions;
         let dragged = std::mem::take(&mut self.overrides);
@@ -1451,6 +1459,7 @@ impl Client {
         self.cancel_space_drag(false);
         self.cancel_pane_drag();
         self.native.detach();
+        PINS.with_borrow_mut(|p| p.forget(&self.window_id, self.endpoint.server()));
         // The other windows' speakers for what this one played go with it.
         if crate::sound::forget(&self.window_id, self.server()) {
             crate::refresh_windows(cx);
@@ -1673,7 +1682,7 @@ impl Client {
                 }
             }
         }
-        (!parts.is_empty()).then(|| wheel_gpui_core::markdown::without_room(&parts.join("\n")))
+        (!parts.is_empty()).then(|| self.link_chips.expand(&wheel_gpui_core::markdown::without_room(&parts.join("\n"))))
     }
     /// What the last frame drew for `agent`'s transcript, text by text.
     pub fn drawn_texts(&self, agent: &str) -> Vec<Drawn> {
@@ -2892,6 +2901,19 @@ impl Client {
             self.open_native_view(&leaf);
         }
     }
+    /// Close the view of a pane that left, switched to a kind with no page view, or was
+    /// backgrounded and is not pinned. A parked client draws no frame, so its layouts call this too.
+    fn close_unkept_views(&mut self) {
+        let pages: HashSet<String> = self.spaces.iter().flat_map(|s| s.all().filter(|l| l.pinned).chain(s.shown())).chain(self.solo_leaf()).filter(|l| self.native_view_kind(l).is_some()).map(|l| l.id.clone()).collect();
+        for id in self.opened.keys().cloned().collect::<Vec<_>>() {
+            if !self.awaiting_layout && !pages.contains(&id) {
+                self.native.close(&id);
+                self.opened.remove(&id);
+                self.placed.remove(&id);
+                self.browsers.remove(&id);
+            }
+        }
+    }
     /// Give every web pane and every terminal pane (with a daemon terminal) its own native view,
     /// put each on its pane's body, hide the views of panes in other spaces, and close the views
     /// of panes no space has any more.
@@ -2917,7 +2939,7 @@ impl Client {
             for p in &layer.leaves {
                 // A grid view sliding past the grid's edge, or under the zoomed pane, has those parts cut out too.
                 let (cuts, gone) = if n == 0 { (self.grid_cuts(&p.leaf.id, area, &layer.leaves), crate::motion::apart(p.rect, area)) } else { (vec![], false) };
-                let ring = self.ring_cuts(&p.leaf.id, p.rect);
+                let ring = self.ring_cuts().into_iter().chain(self.frame_cuts(&p.leaf.id, p.rect));
                 let holes: Vec<[f64; 4]> = over.iter().copied().chain(cuts.into_iter().chain(ring).map(at)).collect();
                 if self.quarantine.isolates_pane(&p.leaf.id) {
                     continue;
@@ -2965,6 +2987,23 @@ impl Client {
                 self.native_panes.push(p.leaf.id.clone());
             }
         }
+        // A pinned pane's page loads with no window showing it, hidden, and stays (`pane_pin`).
+        let pinned: Vec<Leaf> = self.spaces.iter().flat_map(|s| s.all()).filter(|l| l.pinned && self.native_view_kind(l).is_some()).cloned().collect();
+        let server = self.endpoint.server().to_owned();
+        if self.solo.is_none() && !self.is_little() {
+            for leaf in &pinned {
+                if !self.native_view_waits(leaf) || !PINS.with_borrow(|p| p.may_load(&self.window_id, &server, &leaf.id)) || !views.take(self.may_make_view(&leaf.id)) {
+                    continue;
+                }
+                self.open_native_view(leaf);
+                if self.opened.contains_key(&leaf.id) {
+                    self.native.place(&leaf.id, at(area), true, &[], 1.);
+                    self.placed.insert(leaf.id.clone(), (at(area), true, vec![], 1.));
+                    self.log(format!("pane {}: pinned, loaded unseen", leaf.id));
+                }
+            }
+        }
+        PINS.with_borrow_mut(|p| p.hold(&self.window_id, &server, pinned.iter().map(|l| l.id.as_str()).filter(|id| self.opened.contains_key(*id))));
         if views.waiting {
             self.redraw_in(0, cx);
         }
@@ -2978,17 +3017,8 @@ impl Client {
             self.native.place(&id, rect, true, &[], 1.);
             self.placed.insert(id, (rect, true, vec![], 1.));
         }
+        self.close_unkept_views();
         let alive: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).map(|l| l.id.as_str()).collect();
-        // A pane that left, or that switched to a kind with no page view, closes its view.
-        let pages: HashSet<String> = self.spaces.iter().flat_map(|s| s.shown()).chain(self.solo_leaf()).filter(|l| self.native_view_kind(l).is_some()).map(|l| l.id.clone()).collect();
-        for id in self.opened.keys().cloned().collect::<Vec<_>>() {
-            if !self.awaiting_layout && !pages.contains(&id) {
-                self.native.close(&id);
-                self.opened.remove(&id);
-                self.placed.remove(&id);
-                self.browsers.remove(&id);
-            }
-        }
         if self.address_edit.as_ref().is_some_and(|(pane, _)| !alive.contains(pane.as_str())) {
             self.address_edit = None;
         }
@@ -3362,7 +3392,7 @@ impl Client {
         let body = timing::timed(key, None, body.into_any_element());
         let focused = self.focus.current.as_ref() == Some(&p.leaf.id);
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::PANE_BG)).rounded(px(crate::racks::desktop::PANE_RADIUS)).overflow_hidden()
-            .border_1().border_color(rgb(if self.fed(&p.leaf.id) { crate::racks::STOPPED } else if focused { crate::racks::ACCENT } else { crate::racks::PANE_BORDER }))
+            .border_1().border_color(rgb(if self.fed(&p.leaf.id) { crate::racks::STOPPED } else if focused { self.focus_colour() } else { crate::racks::PANE_BORDER }))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = p.leaf.id.clone();
                 // A press in an agent pane's transcript band starts a pointer selection.
@@ -3431,7 +3461,7 @@ impl Client {
                     let failed = self.plugin_error(&p.leaf).is_some();
                     let title = div().relative().min_w(px(0.)).overflow_hidden().whitespace_nowrap().flex_initial();
                     let title = {
-                    let named = p.leaf.name.as_ref().or(p.leaf.title.as_ref());
+                    let named = p.leaf.name.clone().or_else(|| p.leaf.title.as_deref().map(|t| self.link_chips.named(t)));
                     if let Some(rn) = self.rename.as_ref().filter(|rn| rn.pane.as_deref() == Some(p.leaf.id.as_str())) {
                         // The input has no width of its own.
                         let field = div().w(px(220.)).max_w_full().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
@@ -3450,7 +3480,7 @@ impl Client {
                     }));
                     title.child(match (p.leaf.kind.as_str(), self.browsers.get(&p.leaf.id)) {
                         _ if p.leaf.mirror.is_some() => p.leaf.mirror.as_ref().map(|m| m.title.clone()).unwrap_or_default(),
-                        _ if named.is_some() => format!("{} · {}", named.unwrap(), p.leaf.id),
+                        _ if named.is_some() => format!("{} · {}", named.unwrap_or_default(), p.leaf.id),
                         ("browser", Some(state)) => format!("{} · {}", browser::title(state), p.leaf.id),
                         ("plugin", _) => format!("{} · {}", p.leaf.label, p.leaf.id),
                         ("empty", _) => format!("{} · {}", crate::tray::NEW_PANE, p.leaf.id),
@@ -3459,7 +3489,8 @@ impl Client {
                     }
                     };
                     let tile = self.pane_tile(header::tile(&p.leaf), crate::racks::desktop::PANE_TILE, 4., 6., cx);
-                    let handle = self.pane_handle(&p.leaf.id, &self.pane_label(&p.leaf), tile, title, (r.x, r.y), cx);
+                    let mark = p.leaf.status.as_ref().and_then(|s| self.tile_mark(s, format!("pane-dot-{}", p.leaf.id)));
+                    let handle = self.pane_handle(&p.leaf.id, &self.pane_label(&p.leaf), tile, mark, title, (r.x, r.y), cx);
                     if failed { handle.flex_none().max_w(px(r.w * 0.6)) } else { handle.flex_initial() }
                 })
                 // The `[chat.header]` command's line, right of the title, giving way before the title does.
@@ -3487,9 +3518,7 @@ impl Client {
                     div().id(gpui::ElementId::Name(format!("plugin-error-{}", p.leaf.id).into())).relative().ml_2().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis()
                         .text_color(rgb(crate::racks::STOPPED)).tooltip(crate::tooltip::tip(&error)).child(error).child(recorded(&p.leaf.id, "plugin-error", &self.controls))
                 }))
-                .child(self.header_buttons(&p.leaf.id, self.header_level_for(&p.leaf, r.w), cx))
-                .child(div().ml(px(2.)).w(px(12.)).h(px(12.)).flex_none().children(p.leaf.status.as_ref().and_then(|s| status::dot(s, &self.status_dots, gpui::ElementId::Name(format!("pane-dot-{}", p.leaf.id).into()))))
-                    .child(recorded(&p.leaf.id, "status-dot", &self.controls))))
+                .child(self.header_buttons(&p.leaf.id, self.header_level_for(&p.leaf, r.w), cx)))
             .child(if (p.leaf.kind == "browser" && native) || (p.leaf.kind == "terminal" && p.leaf.term.is_some()) || (p.leaf.kind == "plugin" && self.plugins.contains_key(&p.leaf.id)) || p.leaf.kind == "files" { div().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) } else { div().p_2().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(body) })
             .children((p.leaf.kind == "empty" && !self.quarantine.isolates_pane(&p.leaf.id)).then(|| self.picker_element(&p.leaf.id, r.w, r.h - TITLE, cx)))
             .children(self.view_float(&p.leaf, r.w, cx))
@@ -4145,7 +4174,7 @@ impl Client {
         let (space, dir) = self.agent_place(agent).map(|p| (p.0, p.2)).unzip();
         let (dir, look) = (dir.unwrap_or_default(), self.chat_type_in(space));
         let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
-        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, pictures: &self.pictures, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, last_layout: None, narrow: self.reply_narrow(agent), wraps: &self.wraps, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, pictures: &self.pictures, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, overlays: vec![], last_layout: None, narrow: self.reply_narrow(agent), wraps: &self.wraps, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
         // What the shared chat library laid this row out into: on its own, the first row of a
         // work line, and/or the last of a turn that ends with an edits card. A row folded into an
         // earlier line draws nothing.
