@@ -2,8 +2,9 @@
 //! speech to text, and Silero VAD for where a voice turn ends. One thread holds both, so a model is
 //! loaded once and never runs twice at once; the main thread and the audio threads hand it work
 //! over a channel and hear back through the speech entity's.
+use super::turn::TurnModel;
 use super::{Event, Msg};
-use crate::speech_models::{Model, SILERO_VAD};
+use crate::speech_models::{Model, SILERO_VAD, SMART_TURN};
 use futures::channel::mpsc::UnboundedSender;
 use sherpa_rs::silero_vad::{SileroVad, SileroVadConfig};
 use sherpa_rs::transducer::{TransducerConfig, TransducerRecognizer};
@@ -32,6 +33,15 @@ const TURN_PAUSE: f32 = 1.2;
 const MIN_SPEECH: f32 = 0.25;
 /// Silence after a phrase that ends the turn: the rest of the pause, and the VAD's time to notice speech.
 const TURN_END: usize = ((TURN_PAUSE - PHRASE_PAUSE + MIN_SPEECH) * RATE as f32) as usize;
+/// The longest silence that holds open a turn the model hears as unfinished (Pipecat's default).
+const HOLD_PAUSE: f32 = 3.0;
+/// Silence after a phrase that ends the turn whatever the model heard.
+const HOLD_END: usize = ((HOLD_PAUSE - PHRASE_PAUSE) * RATE as f32) as usize;
+/// Silence after a phrase at which the model is asked, 0.6 s after the last sound: its verdict on a
+/// finished sentence still wavers with less quiet behind it.
+const JUDGE_AT: usize = ((0.6 - PHRASE_PAUSE) * RATE as f32) as usize;
+/// The audio the end-of-turn model reads.
+const HEARD: usize = RATE as usize * 8;
 /// New speech between one look at the words of the open phrase and the next.
 const LOOK: usize = RATE as usize * 7 / 10;
 
@@ -97,6 +107,9 @@ struct State {
     kept: Vec<f32>,
     kept_from: usize,
     turn: Turn,
+    /// Whether a turn sounds finished, and the turn's latest audio, which it judges.
+    judge: Option<TurnModel>,
+    recent: Vec<f32>,
 }
 
 /// The turn being spoken: the words of its finished phrases, and what was heard since.
@@ -108,6 +121,9 @@ struct Turn {
     ms: u128,
     /// A phrase has finished, so silence can end the turn.
     open: bool,
+    /// Whether the last phrase ended part-way through a sentence, so a longer silence is waited out;
+    /// none until the model has been asked.
+    unfinished: Option<bool>,
     silent: usize,
     /// Speech since the last look at the open phrase.
     unseen: usize,
@@ -142,7 +158,8 @@ fn run(jobs: Receiver<Job>, events: UnboundedSender<Msg>) {
             }
             Job::VoiceBegin { session, root, model } => {
                 let started = Instant::now();
-                let result = state.recognizer(&root, &model).map(|_| ()).and_then(|()| vad(&root)).map(|vad| {
+                let result = state.recognizer(&root, &model).map(|_| ()).and_then(|()| Ok((vad(&root)?, judge(&root)?))).map(|(vad, judge)| {
+                    state.judge = Some(judge);
                     state.vad = Some((root, vad));
                     state.session = Some(session);
                     state.listen_afresh();
@@ -166,6 +183,7 @@ fn run(jobs: Receiver<Job>, events: UnboundedSender<Msg>) {
             Job::VoiceEnd => {
                 state.session = None;
                 state.vad = None;
+                state.judge = None;
                 state.listen_afresh();
             }
         }
@@ -178,6 +196,7 @@ impl State {
         self.speaking = false;
         self.kept.clear();
         self.kept_from = 0;
+        self.recent.clear();
         self.turn = Turn::default();
     }
 
@@ -221,6 +240,7 @@ impl State {
             let Some((_, vad)) = self.vad.as_mut() else { return };
             vad.accept_waveform(window.to_vec());
             self.kept.extend_from_slice(window);
+            self.recent.extend_from_slice(window);
             let speaking = vad.is_speech();
             if speaking && !self.speaking {
                 send(Event::HeardStart { session });
@@ -244,14 +264,19 @@ impl State {
                 self.turn.silent = 0;
                 self.turn.unseen = 0;
                 send(Event::Partial { session, text: self.turn.words.clone() });
+                self.turn.unfinished = None;
                 // Counted from the phrase's last sound, `PHRASE_PAUSE` before the VAD reported it.
                 let since = at.elapsed() + Duration::from_secs_f32(PHRASE_PAUSE + after as f32 / RATE as f32);
                 crate::applog::info("speech", &format!("voice: phrase words {} ms after it ended, from {:.1} s", since.as_millis(), phrase.len() as f32 / RATE as f32));
             }
             if !speaking && self.turn.open {
                 self.turn.silent += window.len();
-                if self.turn.silent >= TURN_END {
+                if self.turn.silent >= JUDGE_AT && self.turn.unfinished.is_none() {
+                    self.turn.unfinished = Some(self.judge.as_ref().is_some_and(|judge| unfinished(judge, &self.recent)));
+                }
+                if self.turn.silent >= HOLD_END || (self.turn.silent >= TURN_END && self.turn.unfinished != Some(true)) {
                     let turn = std::mem::take(&mut self.turn);
+                    self.recent.clear();
                     send(Event::TurnEnded { session });
                     let result = match self.recognizer {
                         Some(_) => Ok(turn.words),
@@ -263,6 +288,10 @@ impl State {
                     send(Event::Said { session, result, ms: turn.ms, seconds: turn.seconds, stopped });
                 }
             }
+            // Outside a turn only its run-up is kept; inside one, what the model reads.
+            let most = if speaking || self.turn.open { HEARD } else { PREROLL };
+            let old = self.recent.len().saturating_sub(most);
+            self.recent.drain(..old);
             if !self.speaking && self.kept.len() > KEPT {
                 let drop = self.kept.len() - PREROLL;
                 self.kept.drain(..drop);
@@ -309,6 +338,28 @@ fn transcribe(recognizer: &mut TransducerRecognizer, samples: &[f32]) -> String 
         padded.resize(RATE as usize, 0.);
     }
     recognizer.transcribe(RATE, &padded).trim().to_owned()
+}
+
+fn judge(root: &Path) -> Result<TurnModel, String> {
+    if !SMART_TURN.on_disk(root) {
+        return Err(format!("{} is not in {}", SMART_TURN.name, SMART_TURN.dir(root).display()));
+    }
+    TurnModel::load(&SMART_TURN.path(root, SMART_TURN.files[0].name)).map_err(|e| format!("{} did not load: {e}", SMART_TURN.name))
+}
+
+/// Whether `audio` breaks off part-way. A model that fails leaves the silence timer alone to end turns.
+fn unfinished(judge: &TurnModel, audio: &[f32]) -> bool {
+    let started = Instant::now();
+    match judge.finished(audio) {
+        Ok(p) => {
+            crate::applog::info("speech", &format!("voice: turn finished {p:.2} from {:.1} s in {} ms", audio.len() as f32 / RATE as f32, started.elapsed().as_millis()));
+            p <= 0.5
+        }
+        Err(why) => {
+            crate::applog::warn("speech", &format!("voice: could not judge the turn: {why}"));
+            false
+        }
+    }
 }
 
 fn vad(root: &Path) -> Result<SileroVad, String> {
@@ -368,6 +419,37 @@ mod tests {
             });
         }
         ended.get()
+    }
+
+    /// Needs `WHEEL_TEST_SPEECH_MODELS` and `WHEEL_TEST_TURNS`, a folder of 16 kHz `say` clips named
+    /// `cut*.wav` (broken off) and `full*.wav`.
+    #[test]
+    #[ignore]
+    fn a_sentence_broken_off_holds_the_turn_and_a_finished_one_does_not() {
+        let root = PathBuf::from(std::env::var("WHEEL_TEST_SPEECH_MODELS").expect("WHEEL_TEST_SPEECH_MODELS"));
+        let clips = PathBuf::from(std::env::var("WHEEL_TEST_TURNS").expect("WHEEL_TEST_TURNS"));
+        for entry in std::fs::read_dir(&clips).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".wav") {
+                continue;
+            }
+            let mut audio = crate::speech::audio::Mic::from_file(&path).unwrap().stop();
+            audio.resize(audio.len() + 4 * RATE as usize, 0.);
+            let mut state = State { vad: Some((root.clone(), vad(&root).unwrap())), judge: Some(judge(&root).unwrap()), ..Default::default() };
+            // Samples fed when the turn ended.
+            let (fed, ended) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+            for buffer in audio.chunks(1600) {
+                fed.set(fed.get() + buffer.len());
+                state.hear(1, buffer.to_vec(), Instant::now(), &|event| {
+                    if matches!(event, Event::TurnEnded { .. }) {
+                        ended.set(fed.get());
+                    }
+                });
+            }
+            let quiet = (ended.get() as f32 - (audio.len() - 4 * RATE as usize) as f32) / RATE as f32;
+            assert_eq!(quiet > 2., name.starts_with("cut"), "{name} ended after {quiet:.1} s of silence");
+        }
     }
 
     /// Needs `WHEEL_TEST_SPEECH_MODELS` and `WHEEL_TEST_CLIP` (a 16 kHz `say` clip).

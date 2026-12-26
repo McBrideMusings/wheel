@@ -48,6 +48,18 @@ struct PaneStackButton: View {
     }
 }
 
+/// One of the header pill's two icons.
+struct HeaderPillIcon: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: Racks.Chat.moreIcon, weight: .semibold))
+            .foregroundStyle(Racks.Tone.textPrimary.color)
+            .frame(width: Racks.Chat.headerInnerWidth, height: Racks.Chat.headerInner)
+            .contentShape(Rectangle())
+    }
+}
+
 /// A page header's right pill: the panes stack, then the page's ⋯.
 struct StackPill<More: View>: View {
     let stack: PaneStackButton

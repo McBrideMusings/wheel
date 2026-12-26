@@ -35,12 +35,11 @@ const BUTTON: f32 = 22.0;
 const BUTTON_GAP: f32 = 0.0;
 const GLYPH: f32 = 13.0;
 /// The title line's padding at each end (D-Main: 10 pt before the tile, 6 pt after the last
-/// button), and the status dot with its gap after the buttons.
+/// button).
 pub const HEADER_LEAD: f32 = 10.0;
 /// The handle's padding around the tile and title; the header's lead gives it up, so the tile stays put.
 pub const HANDLE_PAD: f32 = 4.0;
 const HEADER_PAD: f32 = 6.0;
-const DOT: f32 = 14.0;
 /// The title's ideal width: a header that would squeeze it below this drops controls instead.
 const TITLE_MIN: f32 = 64.0;
 
@@ -66,6 +65,11 @@ pub enum Duplicate {
     Terminal,
     Browser(Option<String>),
     Empty,
+}
+
+/// What the pin's button and menu row read.
+fn pin_title(pinned: bool) -> &'static str {
+    if pinned { "Unpin Pane" } else { "Pin Pane" }
 }
 
 /// One button the header draws.
@@ -219,7 +223,7 @@ impl Client {
     pub fn header_menu(&self, pane: &str, level: u8) -> Vec<MenuItem> {
         let Some(space) = self.space_holding(pane) else { return vec![] };
         let Some(leaf) = std::iter::once(&space.root).chain(&space.popped).chain(&space.backgrounded).flat_map(leaves_of).find(|l| l.id == pane).cloned() else { return vec![] };
-        let kind = pane_header::kind_name(&leaf.kind);
+        let kind = pane_header::leaf_kind(&leaf);
         let store = self.header_layout.borrow();
         let layout: &pane_header::Layout = &store;
         let item = |id: &str, title: &str, enabled: bool| MenuItem::new(id, title, 0).enabled(enabled);
@@ -240,6 +244,9 @@ impl Client {
         }
         let offered = |control: Control| layout.in_menu(control, kind, level) && self.pinned_control(pane) != Some(control);
         let mut controls = vec![];
+        if offered(Control::Pin) {
+            controls.push(item("pin", pin_title(leaf.pinned), self.server_has("pane_pin")));
+        }
         for control in [Control::Pop, Control::Background] {
             if offered(control) {
                 controls.push(if control == Control::Pop { item("pop", "Pop Out", true) } else { item("background", "Background", true) });
@@ -296,6 +303,11 @@ impl Client {
                 self.split_focusing(pane, dir);
             }
             "duplicate" => self.duplicate_pane(&pane),
+            "pin" => {
+                let on = !self.leaf(&pane).is_some_and(|l| l.pinned);
+                self.log(format!("pane {pane}: pin {}", if on { "on" } else { "off" }));
+                self.send_layout(|req| ClientMsg::PanePin { req: Some(req), pane, on });
+            }
             "pop" => self.toggle_site(&pane, PaneSite::Popped),
             "background" => self.toggle_site(&pane, PaneSite::Backgrounded),
             "zoom" => self.toggle_zoom(&pane),
@@ -532,13 +544,13 @@ impl Client {
     }
     /// The level of a header `width` points wide over `leaf`.
     pub(super) fn header_level_for(&self, leaf: &Leaf, width: f32) -> u8 {
-        self.header_layout.borrow().level(pane_header::kind_name(&leaf.kind), width - 2. * HEADER_PAD - DOT, TITLE_MIN, self.pinned_control(&leaf.id), buttons_width)
+        self.header_layout.borrow().level(pane_header::leaf_kind(leaf), width - 2. * HEADER_PAD, TITLE_MIN, self.pinned_control(&leaf.id), buttons_width)
     }
     /// The buttons `pane`'s header draws at `level`, left to right: the controls its kind's layout
     /// puts in the bar, the pane menu, then Close.
     pub fn header_buttons_at(&self, pane: &str, level: u8) -> Vec<HeaderButton> {
         let Some(leaf) = self.space_holding(pane).and_then(|s| s.shown().find(|l| l.id == pane)) else { return vec![] };
-        let kind = pane_header::kind_name(&leaf.kind);
+        let kind = pane_header::leaf_kind(leaf);
         let (zoom_enabled, zoomed) = self.zoom_button(pane);
         let popped = self.site_of(pane) == Some(PaneSite::Popped);
         let mut out = vec![];
@@ -548,6 +560,7 @@ impl Client {
                 Control::Record if self.fed(pane) => HeaderButton { id: control.id(), symbol: "stop.circle.fill", label: "Stop the agent watching this pane", enabled: true, on: true },
                 Control::Record if self.recording(pane) => HeaderButton { id: control.id(), symbol: "stop.circle.fill", label: "Stop recording and copy the movie", enabled: true, on: true },
                 Control::Record => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Record pane", enabled: true, on: false },
+                Control::Pin => HeaderButton { id: control.id(), symbol: if leaf.pinned { "pin.fill" } else { control.symbol() }, label: if self.server_has("pane_pin") { pin_title(leaf.pinned) } else { "Pin Pane: restart Wheel Server first" }, enabled: self.server_has("pane_pin"), on: leaf.pinned },
                 Control::Info => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Pane info", enabled: true, on: false },
                 Control::SplitRight => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Right", enabled: true, on: false },
                 Control::SplitDown => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Down", enabled: true, on: false },
@@ -563,7 +576,7 @@ impl Client {
     }
     /// The handle: the tile and title, the only part of a header that drags its pane. Under the
     /// pointer it fills as a pill and the tile gives way to a move glyph.
-    pub(super) fn pane_handle(&self, pane: &str, label: &str, tile: gpui::Div, title: gpui::AnyElement, origin: (f32, f32), cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn pane_handle(&self, pane: &str, label: &str, tile: gpui::Div, mark: Option<gpui::AnyElement>, title: gpui::AnyElement, origin: (f32, f32), cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let group = gpui::SharedString::from(format!("pane-handle-{pane}"));
         let glyph = div().absolute().inset_0().flex().items_center().justify_center().invisible().group_hover(group.clone(), |s| s.visible())
             .children(self.symbol("arrow.up.and.down.and.arrow.left.and.right", 11., crate::racks::PANE_CHROME_ICON));
@@ -575,7 +588,10 @@ impl Client {
             (handle.cursor_grab().hover(|s| s.bg(rgb(crate::racks::SURFACE_CONTROL))), div().relative().child(tile.group_hover(group, |s| s.invisible())).child(glyph).into_any_element())
         };
         handle
-            .child(div().relative().flex_none().child(tile))
+            // The status mark sits on the tile's corner, as on a sidebar tab, and stays while the handle is hovered.
+            .child(div().relative().flex_none().child(tile).children(mark.map(|mark| {
+                div().absolute().top(px(-3.)).right(px(-3.)).child(mark).child(recorded(&pane, "status-dot", &self.controls))
+            })))
             .child(title)
             .child(recorded(&pane, "pane-handle", &self.controls))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| {
@@ -614,9 +630,9 @@ impl Client {
         let (leaves, _) = self.scene();
         let placed = leaves.iter().find(|p| p.leaf.id == pane)?;
         let r = placed.rect;
-        // The buttons end at the header's padding and the status dot, before the pane's right edge.
+        // The buttons end at the header's padding, before the pane's right edge.
         let buttons = self.header_buttons_at(pane, self.header_level_for(&placed.leaf, r.w));
-        let right = r.x + r.w - HEADER_PAD - DOT;
+        let right = r.x + r.w - HEADER_PAD;
         let left = right - buttons_width(buttons.len());
         Some(Value::Object(buttons.iter().enumerate().map(|(i, b)| {
             let x = left + i as f32 * (BUTTON + BUTTON_GAP);

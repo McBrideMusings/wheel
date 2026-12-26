@@ -86,6 +86,7 @@ pub const QUIET_OPS: &[&str] = &[
     "render_refused",
     "window_offer",
     "feed_offer",
+    "feed_offer_phone",
     "feed_input_done",
     "view",
     "artifact_state",

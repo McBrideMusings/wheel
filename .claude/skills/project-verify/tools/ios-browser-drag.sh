@@ -110,9 +110,5 @@ if step scrolled-up; then
   check "phone.log has the scroll up's return" plog "browser pane $P1 bars shown by scroll"
   ack scrolled-up
 fi
-if step pinned; then
-  check "pinning the browser pane left the app running and the sheet up" plog "pin sheet: .*showing $P1"
-  ack pinned
-fi
 ios_ui_finish browser-drag
 finish

@@ -126,10 +126,19 @@ struct LinkTextView: UIViewRepresentable {
         } else if state != context.coordinator.drawn {
             context.coordinator.refresh(state)
         }
-        if focused, !view.isFirstResponder {
-            Task { @MainActor in view.becomeFirstResponder() }
-        } else if !focused, view.isFirstResponder {
-            Task { @MainActor in view.resignFirstResponder() }
+        // Act on a change asked for, never on the value: an update during a resign still reads true and would take the keyboard back.
+        let coordinator = context.coordinator
+        if focused != coordinator.focused {
+            coordinator.focused = focused
+            let wanted = focused
+            Task { @MainActor in
+                if !wanted {
+                    view.resignFirstResponder()
+                } else if !view.becomeFirstResponder() {
+                    coordinator.focused = false
+                    coordinator.parent.focused = false
+                }
+            }
         }
     }
 
@@ -143,6 +152,8 @@ struct LinkTextView: UIViewRepresentable {
         var parent: LinkTextView
         weak var view: KeyTextView?
         var drawn = ""
+        /// Where the view last knew focus to be, from the binding or from UIKit.
+        var focused = false
         /// The links that draw as chips; a link typed by hand is not one.
         private var chipped: Set<String> = []
 
@@ -250,10 +261,12 @@ struct LinkTextView: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
+            focused = true
             if !parent.focused { parent.focused = true }
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            focused = false
             if parent.focused { parent.focused = false }
         }
     }
