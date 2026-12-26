@@ -6,7 +6,7 @@ use crate::{
     app::{Phone, plugin_key},
     native::{self, AlertButton},
 };
-use gpui::{AppContext as _, Context, Entity, Focusable as _, HighlightStyle, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px, rgb};
+use gpui::{AppContext as _, Context, Entity, Focusable as _, FontWeight, HighlightStyle, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px, rgb};
 use gpui_component::input::{Input, InputEvent, InputState};
 use wheel_gpui_core::{
     layout::Leaf,
@@ -15,13 +15,14 @@ use wheel_gpui_core::{
 };
 use wheel_proto::{ArtifactInfo, ClientMsg, NewPaneKind, PluginInfo, PluginPaneRef, StartKind};
 
-const SIDE: f32 = 9.;
-const GAP: f32 = 8.;
-const BUTTONS_H: f32 = 76.;
-const ROW_H: f32 = 46.;
-const RADIUS: f32 = 10.;
-const FOLDER_H: f32 = 28.;
-const FIELD_H: f32 = 44.;
+const SIDE: f32 = 16.;
+const GAP: f32 = 12.;
+const BUTTONS_H: f32 = 88.;
+const ROW_H: f32 = 60.;
+const ROW_TILE: f32 = 32.;
+const RADIUS: f32 = 14.;
+const FOLDER_H: f32 = 56.;
+const FIELD_H: f32 = 52.;
 
 /// What one empty pane's picker holds: its field, and the folder's listing as wheeld sent it
 /// (none until it answers).
@@ -115,7 +116,7 @@ impl Phone {
                         continue;
                     }
                     column = column
-                        .child(div().px(px(14.)).pt(px(14.)).pb(px(6.)).flex().gap(px(8.)).text_size(px(15.)).text_color(rgb(racks::TEXT_SECONDARY)).child(title).child(group.len().to_string()))
+                        .child(div().px(px(14.)).pt(px(28.)).pb(px(10.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(racks::TEXT_SECONDARY)).child(title))
                         .child(self.picker_rows(server, &leaf.id, group.iter().rev().map(|item| Hit { item: item.clone(), score: 0., name_match: vec![], title_match: vec![] }).collect(), None, cx));
                 }
                 let state = &self.pickers[&key];
@@ -154,16 +155,24 @@ impl Phone {
         let dir = self.remotes.get(server).and_then(|r| r.layout.spaces.iter().find_map(|s| s.pane_dir(&leaf.id))).filter(|d| !d.is_empty()).unwrap_or("~").to_owned();
         let sets_dir = up && self.remotes.get(server).is_some_and(|r| r.offer.as_ref().is_some_and(|o| o.has("pane_set_dir")));
         let pane = leaf.id.clone();
-        let folder = div().flex().child(
-            div().id("picker folder").h(px(FOLDER_H)).px(px(10.)).rounded(px(RADIUS)).bg(rgb(racks::SURFACE_CONTROL)).flex().items_center().gap(px(6.)).max_w_full()
-                .child(div().min_w_0().truncate().text_size(px(15.)).text_color(rgb(racks::TEXT_PRIMARY)).child(dir))
-                .child(self.symbol("chevron.down", 10., racks::TEXT_PRIMARY))
-                .when(!sets_dir, |d| d.opacity(0.4))
-                .when(sets_dir, |d| d.on_click(cx.listener(move |this, _, window, cx| {
-                    log::info!("wheel-ios: picker {pane}: choose a folder");
-                    this.open_folders(server, &pane, window, cx);
-                }))),
-        );
+        let (parent, name) = match dir.rsplit_once('/') {
+            Some(("", name)) if !name.is_empty() => ("/".to_owned(), name.to_owned()),
+            Some((parent, name)) if !name.is_empty() => (parent.to_owned(), name.to_owned()),
+            _ => (String::new(), dir.clone()),
+        };
+        let folder = div().id("picker folder").w_full().min_h(px(FOLDER_H)).px(px(14.)).rounded(px(RADIUS)).bg(rgb(racks::SURFACE_CONTROL)).flex().items_center().gap(px(12.))
+            .child(self.symbol("folder", 18., racks::TEXT_SECONDARY))
+            .child(
+                div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
+                    .child(div().truncate().font_weight(FontWeight::MEDIUM).text_color(rgb(racks::TEXT_PRIMARY)).child(name))
+                    .when(!parent.is_empty(), |d| d.child(div().truncate().text_size(px(12.)).text_color(rgb(racks::TEXT_SECONDARY)).child(parent))),
+            )
+            .child(self.symbol("chevron.up.chevron.down", 13., racks::TEXT_SECONDARY))
+            .when(!sets_dir, |d| d.opacity(0.4))
+            .when(sets_dir, |d| d.on_click(cx.listener(move |this, _, window, cx| {
+                log::info!("wheel-ios: picker {pane}: choose a folder");
+                this.open_folders(server, &pane, window, cx);
+            })));
 
         let focused = field.read(cx).focus_handle(cx).is_focused(window);
         let count = pane_picker::count(&query, if typing { pane_picker::rank(&items, &query).len() } else { items.len() }, items.len(), "Terminal");
@@ -196,16 +205,18 @@ impl Phone {
             let name = lit(&hit.item.name, &hit.name_match);
             card = card.child(
                 div().id(gpui::ElementId::Name(format!("picker row {}", hit.item.id).into())).min_h(px(ROW_H)).px(px(14.)).py(px(4.))
-                    .flex().flex_row().items_center().gap(px(12.))
-                    .when(i > 0, |d| d.border_t(px(1.)).border_color(rgb(racks::LINE_HAIRLINE)))
+                    .flex().flex_row().items_center().gap(px(14.)).relative()
+                    // The hairline starts under the name, past the tile.
+                    .when(i > 0, |d| d.child(div().absolute().top_0().right_0().left(px(14. + ROW_TILE + 14.)).h(px(1.)).bg(rgb(racks::LINE_HAIRLINE))))
                     .when(is_best, |d| d.border(px(1.)).border_color(rgb(racks::ACCENT)).when(n == 1, |d| d.rounded(px(RADIUS))))
-                    .child(self.tile_source().div(hit.item.tile(), 20., 5., 9., cx))
+                    .child(self.tile_source().div(hit.item.tile(), ROW_TILE, 8., 14., cx))
                     .child(
                         div().flex_1().min_w_0().flex().flex_col()
                             .child(div().truncate().text_color(rgb(racks::TEXT_PRIMARY)).child(name))
                             .when(hit.item.has_title(), |d| d.child(div().truncate().text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY)).child(lit(&hit.item.title, &hit.title_match)))),
                     )
-                    .child(div().text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY)).child(hit.item.kind.word()))
+                    // At rest the group header says the kind; a ranked list has no headers.
+                    .when(best.is_some(), |d| d.child(div().text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY)).child(hit.item.kind.word())))
                     .child(div().w(px(14.)).text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY)).child(if is_best { "↩\u{FE0E}" } else { "" }))
                     .on_click(cx.listener(move |this, _, _, cx| this.picker_open(server, &p, &open, cx))),
             );

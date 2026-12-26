@@ -21,6 +21,9 @@ final class PanePickerUITests: XCTestCase {
         XCTAssertTrue(waitUntil { self.focused(field) }, "the field has the keyboard without a tap")
         XCTAssertTrue(waitUntil { self.row("artifact:project/bead-board").exists }, "the artifacts are listed")
         XCTAssertEqual(count.label.replacingOccurrences(of: "\u{FE0E}", with: ""), "↩ Terminal")
+        let folder = app.buttons["picker folder"]
+        // The folder control spans the page like the quick buttons under the list: a margin of 16 each side.
+        XCTAssertEqual(folder.frame.width, app.windows.firstMatch.frame.width - 32, accuracy: 1)
         Thread.sleep(forTimeInterval: 1)
         shot("rest")
         sync("rest")
