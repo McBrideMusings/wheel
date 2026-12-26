@@ -6660,6 +6660,34 @@ async fn each_client_keeps_its_own_voice_call() {
     assert!(ended(phones).await);
 }
 
+/// The voice agent runs on the model set for its program (wheel-oq8b.8), which `settings_ls`
+/// offers beside the default.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_voice_agent_runs_on_the_model_set_for_its_program() {
+    let url = start_daemon().await;
+    let (_, pane) = space(&url, "/tmp").await;
+    let agent = start_agent(&url, &pane, None).await;
+    let mut phone = connect(&url).await;
+    let mut chat = connect(&url).await;
+    let set = ClientMsg::SettingSet { req: Some(301), key: "agent.claude.voice_model".into(), value: "sonnet".into(), space: None, machine: true };
+    send(&mut chat, set).await;
+    let key = loop {
+        if let ServerMsg::Settings { req: Some(301), settings, .. } = recv(&mut chat).await {
+            break settings.into_iter().find(|s| s.key == "agent.claude.voice_model").expect("listed");
+        }
+    };
+    assert_eq!((key.value.as_str(), key.default.as_str()), ("sonnet", "haiku"));
+    assert_eq!(key.choices.first().map(String::as_str), Some("haiku"));
+    assert!(key.choices.iter().any(|c| c == "sonnet"), "{:?}", key.choices);
+    assert_eq!(key.choices.len(), key.choice_names.len());
+
+    send(&mut phone, ClientMsg::LeaseClaim { req: Some(302), key: "voice".into(), token: None }).await;
+    while !matches!(recv(&mut phone).await, ServerMsg::LeaseClaimed { req: 302, .. }) {}
+    op_result(&mut phone, 303, ClientMsg::AgentVoice { req: Some(303), agent: Some(agent.clone()) }).await.unwrap();
+    let (_, info) = status_voice(&mut chat, 304).await;
+    assert_eq!(info.expect("a voice agent").model, "sonnet");
+}
+
 /// `agent_voice` (ADR-0055, ADR-0059): refused without the `voice` lease and for pi;
 /// with it, a named Claude agent gets a Haiku voice agent with no tools whose speech streams to the
 /// holder before the voiced agent's turn ends and never enters its transcript, while each turn of

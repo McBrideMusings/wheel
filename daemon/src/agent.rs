@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
-use wheel_proto::{
+use wheel_proto::{ConfigChoice, 
     AgentFooter, AgentPermissions, BackgroundTask, ConfigKind, ConfigOption, ContextUse, ConversationInfo, ServerMsg,
     AgentEvent, AgentState, StampedEvent, ToolContent,
 };
@@ -1557,6 +1557,15 @@ impl Agent {
         }
         inner.config = options;
         self.announce_config(&inner);
+    }
+
+    /// The models this agent's program lists, once it has said.
+    pub(crate) fn model_choices(&self) -> Vec<ConfigChoice> {
+        let inner = self.inner.lock().unwrap();
+        inner.config.iter().find(|o| o.id == "model").and_then(|o| match &o.kind {
+            ConfigKind::Select { choices, .. } => Some(choices.clone()),
+            _ => None,
+        }).unwrap_or_default()
     }
 
     pub(crate) fn launch_model(&self) -> Option<String> {

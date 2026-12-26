@@ -2806,6 +2806,9 @@ pub struct SettingInfo {
     /// The words a `choice` key takes, in the order to list them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
+    /// What to call each of `choices`, where the value is not what a person reads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choice_names: Vec<String>,
     /// The bounds of an `int` or `float` key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<f64>,

@@ -62,7 +62,7 @@ struct SettingsView: View {
             .navigationDestination(for: SettingsRoute.self) { route in
                 switch route {
                 case .speech:
-                    SpeechList().navigationTitle("Speech and voice")
+                    SpeechList(servers: servers).navigationTitle("Speech and voice")
                 case .machine(let id):
                     if let server = servers.servers.first(where: { ObjectIdentifier($0) == id }) {
                         MachinePage(model: server, servers: servers)
@@ -310,22 +310,38 @@ private struct SettingRow: View {
 /// its size, source, folder and whether it is here, each with Download or Redownload and Remove.
 /// It runs on the phone alone, so it works with the Mac out of reach.
 private struct SpeechList: View {
+    let servers: ServerList
     @State private var models = SpeechModels.shared
 
     var body: some View {
-        content.onAppear { Log.info("speech and voice shown") }
+        content.onAppear {
+            Log.info("speech and voice shown")
+            models.listVoices()
+        }
     }
 
     private var content: some View {
         Form {
             Section {
-                Button("Hear the voice") { models.hearVoice() }
-                    .disabled(Voice.shared.phase != .off)
-                    .accessibilityIdentifier("speech-hear-voice")
+                HStack {
+                    Picker("Voice", selection: Binding(get: { models.pickedVoice ?? "" }, set: { models.chooseVoice($0) })) {
+                        ForEach(models.voices) { Text("\($0.name) (\($0.detail(models.language)))").tag($0.id) }
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("speech-voice")
+                    Button { models.hearVoice() } label: { Image(systemName: "speaker.wave.2") }
+                        .buttonStyle(.borderless)
+                        .disabled(Voice.shared.phase != .off)
+                        .accessibilityLabel("Hear the voice")
+                        .accessibilityIdentifier("speech-hear-voice")
+                }
             } header: {
                 Text("Voice")
             } footer: {
-                Text("Voice mode speaks replies with the iPhone’s default voice for your language (Settings › Accessibility › Spoken Content).")
+                Text("Better voices: Settings › Accessibility › Spoken Content.")
+            }
+            ForEach(servers.servers) { server in
+                NarratorSection(model: server, named: servers.several)
             }
             Section {
                 Picker("Model", selection: Binding(get: { models.chosen.id },
@@ -357,6 +373,47 @@ private struct SpeechList: View {
                 Text("\(offered.name) is not on this iPhone. Wheel downloads it (\(offered.size)) once from \(offered.source) into \(SpeechModels.folder(of: offered).path), then uses it.")
             }
         }
+    }
+}
+
+/// The model that speaks for each agent in voice mode, kept by one machine.
+private struct NarratorSection: View {
+    let model: PhoneModel
+    let named: Bool
+
+    private var settings: [(title: String, setting: SettingInfo)] {
+        [("Claude", "agent.claude.voice_model"), ("Codex", "agent.codex.voice_model")].compactMap { title, key in
+            model.settings.first { $0.key == key }.map { (title, $0) }
+        }
+    }
+
+    var body: some View {
+        Section {
+            ForEach(settings, id: \.setting.key) { title, setting in
+                Picker(title, selection: Binding(
+                    get: { setting.value },
+                    set: { model.setSetting(SettingField(layer: .global, key: setting.key), to: $0 == setting.default ? "" : $0) })) {
+                    ForEach(setting.choices, id: \.self) { Text(Self.name($0, in: setting)).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .disabled(!model.isConnected)
+                .accessibilityIdentifier("narrator-\(setting.key)")
+            }
+        } header: {
+            Text(named ? "Narrator model — \(model.serverName)" : "Narrator model")
+        } footer: {
+            Text(!model.isConnected ? "Not connected to \(model.serverName)."
+                 : settings.isEmpty ? "\(model.serverName) needs a newer wheeld to choose this."
+                 : "Speaks for the agent in voice mode. Uses that account’s usage.")
+        }
+        .onAppear { model.askSettings(for: nil) }
+    }
+
+    /// The daemon's name for a model (a bare word capitalised), with "(default)" after the default.
+    static func name(_ value: String, in setting: SettingInfo) -> String {
+        var name = setting.choices.firstIndex(of: value).flatMap { setting.choiceNames.indices.contains($0) ? setting.choiceNames[$0] : nil } ?? value
+        if !name.contains(where: \.isNumber) { name = name.prefix(1).uppercased() + name.dropFirst() }
+        return value == setting.default ? "\(name) (default)" : name
     }
 }
 

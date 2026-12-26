@@ -459,7 +459,7 @@ private final class VoiceAudio: @unchecked Sendable {
         silence()
         let mine = generation
         let playback = Playback(done: done)
-        synthesizer.write(AVSpeechUtterance(string: text)) { @Sendable [weak self] buffer in
+        synthesizer.write(SpeechModels.utterance(text)) { @Sendable [weak self] buffer in
             // The synthesizer hands each buffer over once and never touches it again, so the main actor owns it from here.
             guard let given = buffer as? AVAudioPCMBuffer else { return }
             nonisolated(unsafe) let pcm = given

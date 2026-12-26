@@ -10,7 +10,8 @@ public struct SettingSection: Sendable, Equatable {
     /// has three (`agent.codex.home` is Codex), sections in the order their first key arrived.
     public static func grouping(_ settings: [SettingInfo]) -> [SettingSection] {
         var out: [SettingSection] = []
-        for setting in settings {
+        // The voice models are chosen on the Speech page.
+        for setting in settings where !setting.key.hasSuffix(".voice_model") {
             let segments = setting.key.split(separator: ".")
             let name = label(String((segments.count >= 3 ? segments.dropFirst().first : segments.first) ?? Substring(setting.key)))
             if let i = out.firstIndex(where: { $0.name == name }) {
