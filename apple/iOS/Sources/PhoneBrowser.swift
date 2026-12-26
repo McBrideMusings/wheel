@@ -446,8 +446,9 @@ struct BrowserPage<Header: View>: View {
         }
         .animation(.snappy(duration: 0.28), value: browser.collapsed)
         .overlay {
-            if model.fed[pane] != nil {
-                WatchedFrame { model.endFeed(pane, why: "stopped on the iPhone") }
+            // A page's frame is drawn over the pager (SpaceCarousel); only the pinned sheet's page frames itself.
+            if !headed, model.fed[pane] != nil {
+                WatchedFrame(foot: 0) { model.endFeed(pane, why: "stopped on the iPhone") }
             }
         }
         // The panel's field lies in a popover: its keyboard moves nothing behind it.

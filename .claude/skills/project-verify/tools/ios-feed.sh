@@ -21,12 +21,12 @@ SITE="$SCR/site"
 mkdir -p "$SITE"
 cat >"$SITE/index.html" <<EOF
 <!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>portal</title>
-<style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%}</style>
+<style>html,body{margin:0;height:100%;-webkit-user-select:none;-webkit-touch-callout:none}iframe{border:0;width:100%;height:100%}</style>
 <iframe src="http://127.0.0.1:$SPORT/game.html"></iframe>
 EOF
 cat >"$SITE/game.html" <<'EOF'
 <!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
-<style>html,body{margin:0;height:100%;touch-action:none;overflow:hidden}canvas{width:100%;height:100%}
+<style>html,body{margin:0;height:100%;touch-action:none;overflow:hidden;-webkit-user-select:none;-webkit-touch-callout:none}canvas{width:100%;height:100%}
 #dot{position:fixed;width:12px;height:12px;border-radius:6px;background:#f00;display:none}</style>
 <canvas id=c></canvas><div id=dot></div>
 <script>
@@ -109,6 +109,7 @@ EOF
   read -r DX DY <<<"$DOT"
   check "the pointer ($FX,$FY) is where the page drew the finger ($DX,$DY), within 8 px" sh -c "[ '$DX' != none ] && [ \$(( $FX - $DX )) -le 8 ] && [ \$(( $DX - $FX )) -le 8 ] && [ \$(( $FY - $DY )) -le 8 ] && [ \$(( $DY - $FY )) -le 8 ]"
   eq "the phone's copy takes no input" "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '[{"type":"click","x":1,"y":1}]' "http://127.0.0.1:$PORT/feed/$P1/phone/input")" 403
+  echo "the page recorded the finger at $(game 'JSON.stringify(hit)')"
   ack pressed
 fi
 if step stopped; then

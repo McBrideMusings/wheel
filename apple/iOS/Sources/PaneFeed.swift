@@ -168,6 +168,8 @@ final class TouchWatch: UIGestureRecognizer, UIGestureRecognizerDelegate {
 
 /// Over a watched browser pane: the red frame and the button that stops the watching.
 struct WatchedFrame: View {
+    /// How much of the foot the home indicator covers.
+    let foot: CGFloat
     let stop: () -> Void
 
     var body: some View {
@@ -188,7 +190,7 @@ struct WatchedFrame: View {
             .buttonStyle(.plain)
             .environment(\.colorScheme, .dark)
             .accessibilityIdentifier("stop-watching")
-            .padding(.bottom, 12)
+            .padding(.bottom, foot + 8)
         }
     }
 }
