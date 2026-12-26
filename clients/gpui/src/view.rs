@@ -722,9 +722,9 @@ pub struct Client {
     /// The drag every window draws changed here: the other windows redraw.
     space_hover_changed: bool,
     space_press: Option<(String, f32, f32)>,
-    /// A press on a session's divider, which may become a session drag, and the drag: the session and the slot it would take.
-    session_press: Option<(String, f32, f32)>,
-    session_drag: Option<(String, Option<usize>)>,
+    /// A press on a session's divider, which may become a session drag, and the drag: the host, the session and the slot it would take among that host's.
+    session_press: Option<(String, String, f32, f32)>,
+    session_drag: Option<(String, String, Option<usize>)>,
     /// A pane held by its header, and the press that may become one: (pane, label, x, y, grab).
     pub pane_drag: Option<crate::sidebar::PaneDrag>,
     pub pane_out: sidebar::PaneOut,
@@ -2400,7 +2400,12 @@ impl Client {
         // An open field's input takes the keys that edit its text; Backspace in the command
         // palette's empty search leaves its stage instead.
         let palette_back = k.key == "backspace" && self.command_palette.as_ref().is_some_and(|p| p.query.is_empty());
-        if self.typing_in_field() && fields::edits_text(k) && !palette_back {
+        // An empty pane's search is open whenever the pane is focused, so ⌘C still goes first to
+        // what is selected elsewhere in the window, and a chord bound to a command (⌥⌘←) runs it.
+        let search_passes = k.modifiers.platform
+            && matches!(self.open_fields().first(), Some((fields::FieldId::PickerSearch(_), ..)))
+            && (k.key == "c" || crate::keymap::KeyChord::from_keystroke(k).is_some_and(|chord| self.keymap.action(&chord).is_some()));
+        if self.typing_in_field() && fields::edits_text(k) && !palette_back && !search_passes {
             return false;
         }
         if self.command_palette.is_none() && let Some(handled) = self.settings_pane_key(k) {
@@ -2564,7 +2569,7 @@ impl Client {
         if let Some(leaf) = &focused
             && !k.modifiers.platform
             && !k.modifiers.control
-            && (self.address_key(&leaf.id, &k.key) || self.files_path_key(&leaf.id, &k.key) || (leaf.kind == "empty" && self.picker_field_key(&leaf.id, &k.key, k.key_char.as_deref())))
+            && (self.address_key(&leaf.id, &k.key) || self.files_path_key(&leaf.id, &k.key) || (leaf.kind == "empty" && self.picker_field_key(&leaf.id, &k.key)))
         {
             return true;
         }
@@ -2797,7 +2802,7 @@ impl Client {
     }
     /// A key typed while empty pane `pane` has focus. Returns false when it has no picker or its
     /// field does not have the keys.
-    fn picker_field_key(&mut self, pane: &str, key: &str, text: Option<&str>) -> bool {
+    fn picker_field_key(&mut self, pane: &str, key: &str) -> bool {
         let count = self.picker_hits(pane).len();
         let at_rest = self.picker_at_rest(pane);
         let Some(picker) = self.pane_pickers.get_mut(pane).filter(|p| p.field_focused) else { return false };
@@ -2817,17 +2822,8 @@ impl Client {
                     self.picker_open(pane, &item);
                 }
             }
-            "backspace" => {
-                let mut query = picker.query.clone();
-                query.pop();
-                picker.type_text(&query);
-            }
-            _ => {
-                if let Some(t) = text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control)) {
-                    let query = format!("{}{t}", picker.query);
-                    picker.type_text(&query);
-                }
-            }
+            // The field's input edits the query; no other key reaches the pane under it.
+            _ => {}
         }
         true
     }
@@ -2922,7 +2918,7 @@ impl Client {
             for p in &layer.leaves {
                 // A grid view sliding past the grid's edge, or under the zoomed pane, has those parts cut out too.
                 let (cuts, gone) = if n == 0 { (self.grid_cuts(&p.leaf.id, area, &layer.leaves), crate::motion::apart(p.rect, area)) } else { (vec![], false) };
-                let ring = self.ring_cuts(&p.leaf.id, p.rect);
+                let ring = self.ring_cuts().into_iter().chain(self.frame_cuts(&p.leaf.id, p.rect));
                 let holes: Vec<[f64; 4]> = over.iter().copied().chain(cuts.into_iter().chain(ring).map(at)).collect();
                 if self.quarantine.isolates_pane(&p.leaf.id) {
                     continue;
@@ -3367,7 +3363,7 @@ impl Client {
         let body = timing::timed(key, None, body.into_any_element());
         let focused = self.focus.current.as_ref() == Some(&p.leaf.id);
         div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(rgb(crate::racks::PANE_BG)).rounded(px(crate::racks::desktop::PANE_RADIUS)).overflow_hidden()
-            .border_1().border_color(rgb(if self.fed(&p.leaf.id) { crate::racks::STOPPED } else if focused { crate::racks::ACCENT } else { crate::racks::PANE_BORDER }))
+            .border_1().border_color(rgb(if self.fed(&p.leaf.id) { crate::racks::STOPPED } else if focused { self.focus_colour() } else { crate::racks::PANE_BORDER }))
             .on_mouse_down(MouseButton::Left, cx.listener({
                 let id = p.leaf.id.clone();
                 // A press in an agent pane's transcript band starts a pointer selection.
@@ -3438,8 +3434,9 @@ impl Client {
                     let title = {
                     let named = p.leaf.name.as_ref().or(p.leaf.title.as_ref());
                     if let Some(rn) = self.rename.as_ref().filter(|rn| rn.pane.as_deref() == Some(p.leaf.id.as_str())) {
-                        let field = div().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
-                            .child(format!("{}▏", rn.draft));
+                        // The input has no width of its own.
+                        let field = div().w(px(220.)).max_w_full().h(px(TITLE - 6.)).px(px(4.)).rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center()
+                            .child(self.field_element(&fields::FieldId::SpaceName, &rn.draft));
                         let field = if rn.error.is_some() { field.border_color(rgb(crate::racks::STOPPED)) } else { field };
                         title.child(field).child(recorded(&p.leaf.id, "pane-title", &self.controls)).into_any_element()
                     } else {
@@ -3923,8 +3920,12 @@ stages.mark("chrome");
             root = root.child(card);
         }
         crate::crash_guard::clear();
-        self.sync_focus(window, cx);
-        self.note_files_focus(window, cx);
+        // After this draw: an input hears that it got the focus, and starts its caret, only once
+        // the effects of the update that made it have run, and a focus set here would beat them.
+        cx.defer_in(window, |this, window, cx| {
+            this.sync_focus(window, cx);
+            this.note_files_focus(window, cx);
+        });
         // A pane no longer drawn takes its body and what that body recorded with it.
         let bodies = self.bodies.end_frame();
         let live = |scope: &str| scope == scoped::SHELL || bodies.contains(scope);

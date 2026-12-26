@@ -8,7 +8,7 @@ use std::sync::mpsc;
 pub(super) struct Rig {
     pub(super) cx: VisualTestContext,
     pub(super) window: ClientWindow,
-    sent: mpsc::Receiver<String>,
+    pub(super) sent: mpsc::Receiver<String>,
 }
 
 fn leaf(id: &str, kind: &str, agent: Option<&str>) -> Leaf {
@@ -664,4 +664,99 @@ fn links_are_read_again_only_when_a_chip_or_a_directory_changes(cx: &mut TestApp
         assert!(c.links.generation() > generation);
     })
     .unwrap();
+}
+
+impl Rig {
+    /// Open a name or address field as the person does, and draw it.
+    fn open(&mut self, open: impl FnOnce(&mut Client)) {
+        self.window.update(&mut self.cx, |c, _, cx| {
+            open(c);
+            cx.notify();
+        })
+        .unwrap();
+        self.cx.run_until_parked();
+        self.cx.update(|window, cx| window.draw(cx).clear());
+        self.cx.run_until_parked();
+    }
+    /// The open field's text, whether its input holds the keyboard and whether it heard so.
+    fn field(&mut self) -> (String, bool, bool) {
+        self.window.update(&mut self.cx, |c, window, cx| {
+            let input = c.keyboard_field().expect("no field is open");
+            let heard = c.fields.values().any(|f| f.input == input && f.heard_focus);
+            (input.read(cx).value().to_string(), c.focused_input(window, cx) == Some(input), heard)
+        })
+        .unwrap()
+    }
+}
+
+/// Every field opened over the client takes the keyboard with a blinking caret and the macOS
+/// editing keys.
+fn edits_like_a_text_box(cx: &mut TestAppContext, open: impl FnOnce(&mut Client)) {
+    let mut rig = rig(cx);
+    // GPUI tells only an active window's views that they got the focus.
+    rig.cx.update(|window, _| window.activate_window());
+    rig.cx.run_until_parked();
+    rig.open(open);
+    let (_, focused, heard) = rig.field();
+    assert!(focused, "the field does not hold the keyboard");
+    assert!(heard, "the field never heard it got the focus, so its caret does not blink");
+    let opened = rig.field().0;
+    rig.typed("x");
+    rig.keys("cmd-z");
+    assert_eq!(rig.field().0, opened, "undo must stop at what the field opened with");
+    rig.keys("cmd-a");
+    rig.typed("one two");
+    assert_eq!(rig.field().0, "one two", "cmd-a did not select everything");
+    rig.keys("cmd-a cmd-c right cmd-v");
+    assert_eq!(rig.field().0, "one twoone two", "copy and paste");
+    rig.keys("cmd-a cmd-x");
+    assert_eq!(rig.field().0, "", "cut");
+    rig.typed("last line");
+    rig.keys("cmd-u");
+    assert_eq!(rig.field().0, "", "cmd-u did not delete the line");
+}
+
+#[gpui::test]
+fn the_space_name_field_edits_like_a_text_box(cx: &mut TestAppContext) {
+    edits_like_a_text_box(cx, |c| c.begin_rename("s1"));
+}
+
+#[gpui::test]
+fn the_window_name_field_edits_like_a_text_box(cx: &mut TestAppContext) {
+    edits_like_a_text_box(cx, |c| c.name_edit = Some(NameEdit { target: NameTarget::Session("x".into()), draft: "wheel".into() }));
+}
+
+/// An empty pane in the composer's place, its picker's search holding the keys.
+#[gpui::test]
+fn the_picker_search_edits_like_a_text_box(cx: &mut TestAppContext) {
+    edits_like_a_text_box(cx, |c| {
+        c.spaces[0].root = Tree::Pane(leaf("p1", "empty", None));
+        c.pane_pickers.insert("p1".into(), Default::default());
+    });
+}
+
+#[gpui::test]
+fn the_pane_name_field_edits_like_a_text_box(cx: &mut TestAppContext) {
+    edits_like_a_text_box(cx, |c| c.begin_pane_rename("p1"));
+}
+
+#[gpui::test]
+fn the_picker_search_leaves_a_bound_chord_to_its_command(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.open(|c| {
+        c.keymap = crate::keymap::Keymap::new(&[("usage", None)], "opt+cmd+arrow_left=usage");
+        c.spaces[0].root = Tree::Pane(leaf("p1", "empty", None));
+        c.pane_pickers.insert("p1".into(), Default::default());
+    });
+    rig.keys("cmd-alt-left");
+    assert!(rig.window.update(&mut rig.cx, |c, _, _| c.usage_open).unwrap(), "the search swallowed the chord");
+}
+
+#[gpui::test]
+fn a_bound_command_u_leaves_the_draft_alone(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.window.update(&mut rig.cx, |c, _, _| c.keymap = crate::keymap::Keymap::new(&[("usage", None)], "cmd+u=usage")).unwrap();
+    rig.typed("keep");
+    rig.keys("cmd-u");
+    assert_eq!(rig.draft(), "keep");
 }
