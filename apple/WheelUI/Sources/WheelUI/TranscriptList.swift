@@ -151,8 +151,16 @@ final class TranscriptScroller: NSObject, UICollectionViewDelegate, ChatLayoutDe
     private func fill(_ cell: TranscriptCell, with entry: TranscriptEntry) {
         let content = row(entry)
         let environment = environment
+        cell.show(entry)
         cell.contentConfiguration = UIHostingConfiguration {
-            content.environment(\.self, environment).id(entry)
+            content
+                .environment(\.self, environment)
+                .id(entry)
+                // A reply lays some of itself out in a second pass (a table), past what a fitting pass
+                // sees, so the row reports the height it drew.
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { [weak cell] in cell?.drew($0, of: entry) }
+                .frame(maxHeight: .infinity, alignment: .top)
         }
         .margins(.all, 0)
         .minSize(width: 0, height: 0)
@@ -289,13 +297,37 @@ final class TranscriptCollectionView: UICollectionView {
 
 /// A row as wide as the list and as tall as its content.
 final class TranscriptCell: UICollectionViewCell {
+    private var entry: TranscriptEntry?
+    /// The height the row's content last drew at.
+    private var drawn: CGFloat?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        // A row whose height is still on its way never draws over the next.
+        clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("cells are made in code") }
+
+    func show(_ new: TranscriptEntry) {
+        if new != entry { drawn = nil }
+        entry = new
+    }
+
+    func drew(_ height: CGFloat, of row: TranscriptEntry) {
+        guard row == entry, height != drawn else { return }
+        drawn = height
+        if abs(height - bounds.height) > 0.5 { invalidateIntrinsicContentSize() }
+    }
+
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let fitted = attributes.copy() as! UICollectionViewLayoutAttributes
-        fitted.size.height = contentView.systemLayoutSizeFitting(
+        let measured = contentView.systemLayoutSizeFitting(
             CGSize(width: attributes.size.width, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
         ).height
+        fitted.size.height = drawn ?? measured
         return fitted
     }
 }
