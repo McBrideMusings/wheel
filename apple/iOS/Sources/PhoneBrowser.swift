@@ -442,12 +442,6 @@ struct BrowserPage<Header: View>: View {
             }
         }
         .animation(.snappy(duration: 0.28), value: browser.collapsed)
-        .overlay {
-            // A page's frame is drawn over the pager (SpaceCarousel); only the pinned sheet's page frames itself.
-            if !headed, model.fed[pane] != nil {
-                WatchedFrame(foot: 0) { model.endFeed(pane, why: "stopped on the iPhone") }
-            }
-        }
         // The panel's field lies in a popover: its keyboard moves nothing behind it.
         .ignoresSafeArea(.keyboard, edges: browser.typing ? .bottom : [])
         .onChange(of: covered, initial: true) { _, now in browser.covered = now }
@@ -741,8 +735,6 @@ private final class PagerBlock: UIPanGestureRecognizer, UIGestureRecognizerDeleg
     }
 }
 
-/// Hands `document.cookie` writes to the browser without the content controller, which retains
-/// its handlers, keeping the browser alive.
 private final class FrameMessages: NSObject, WKScriptMessageHandler {
     /// Weak: the content controller retains its handlers.
     weak var browser: PhoneBrowser?
@@ -754,6 +746,8 @@ private final class FrameMessages: NSObject, WKScriptMessageHandler {
     }
 }
 
+/// Hands `document.cookie` writes to the browser without the content controller, which retains
+/// its handlers, keeping the browser alive.
 private final class CookieMessages: NSObject, WKScriptMessageHandler {
     weak var browser: PhoneBrowser?
     init(_ browser: PhoneBrowser) { self.browser = browser }
