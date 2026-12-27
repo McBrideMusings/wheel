@@ -8570,13 +8570,16 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
 
     // A new title in the manifest becomes the pane's title.
     std::fs::write(package.join("wheel-plugin.toml"), plugin_manifest("demo").replace("\"Main\"", "\"Renamed\"")).unwrap();
-    loop {
-        if let ServerMsg::Spaces { spaces, .. } = recv(&mut ws).await {
-            if title_of(&spaces).as_deref() == Some("Renamed") {
-                break;
+    let renamed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let ServerMsg::Spaces { spaces, .. } = recv(&mut ws).await {
+                if title_of(&spaces).as_deref() == Some("Renamed") {
+                    return;
+                }
             }
         }
-    }
+    });
+    assert!(renamed.await.is_ok(), "no layout carried the manifest's new title");
     // The pane's script record changed with its title, so clients are sent it again.
     assert_eq!(next_push(&mut ws, &pane_a).await, "-- two");
 
