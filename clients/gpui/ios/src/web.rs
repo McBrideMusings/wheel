@@ -371,8 +371,7 @@ impl Phone {
                 }
             }
             Frame::Event(BrowserEvent::Link { pane, url, .. }) => {
-                log::info!("wheel-ios: web page {pane} opens a link outside");
-                open_outside(&url);
+                self.open_page_link(&pane, &url);
             }
             Frame::Answer(answer) => {
                 let id = match &answer {
@@ -569,7 +568,7 @@ impl Phone {
 }
 
 /// The server index in a page's key (`<server>/<pane>`).
-fn server_of(key: &str) -> usize {
+pub(crate) fn server_of(key: &str) -> usize {
     key.split_once('/').and_then(|(s, _)| s.parse().ok()).unwrap_or(0)
 }
 

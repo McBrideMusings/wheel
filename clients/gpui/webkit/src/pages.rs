@@ -19,7 +19,7 @@ use crate::platform::MessageView as _;
 use block2::{DynBlock, RcBlock};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::{
-    DefinedClass, MainThreadOnly, Message as _, define_class, msg_send,
+    DefinedClass, MainThreadOnly, Message as _, define_class, msg_send, sel,
     rc::Retained,
     runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject},
 };
@@ -27,6 +27,8 @@ use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSJSONSerialization, NSJSONWritingOptions, NSKeyValueChangeKey,
     NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
 };
+#[cfg(target_os = "macos")]
+use objc2_foundation::NSOperationQueue;
 use objc2_web_kit::{
         WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
@@ -136,6 +138,14 @@ struct Browser {
     loopback: Option<Retained<PageScheme>>,
     /// The address the browser itself is loading, so its navigation is told from the page's own.
     own_load: Option<String>,
+    /// Whether the person clicked the latest main-frame navigation or the pane was sent to it, so
+    /// a response WebKit cannot show may go to the default browser.
+    download_asked: bool,
+    /// `download_asked` for the navigation last asked about, taken when it starts: a server
+    /// redirect is asked about too and starts nothing, so it keeps the answer it began with.
+    next_asked: bool,
+    /// The folder, ending in `/`, that holds every file the web content process was let read.
+    granted: Option<String>,
     /// Each time the page's scripts are made again; an older making that finishes late is dropped.
     scripts: u64,
 }
@@ -183,6 +193,8 @@ struct Page {
 /// The browser and web pages of one window, by pane id.
 pub struct Pages {
     me: Weak<Pages>,
+    /// While Pages ends a web content process itself (`end_process`), which WebKit reports as a loss.
+    ending: Cell<bool>,
     frames: UnboundedSender<Frame>,
     pages: RefCell<HashMap<String, Page>>,
     /// The view [`Pages::warm`] made to start the web content process.
@@ -229,6 +241,10 @@ define_class!(
             if !p.allows(pane, action) {
                 return handler.call((WKNavigationActionPolicy::Cancel,));
             }
+            #[cfg(target_os = "macos")]
+            if p.reads_wider(pane, action) {
+                return handler.call((WKNavigationActionPolicy::Cancel,));
+            }
             // A loopback browser's page starts with the scripts its address wants, made before it loads.
             let handler = handler.copy();
             p.prepare(pane, action, move || handler.call((WKNavigationActionPolicy::Allow,)));
@@ -238,6 +254,13 @@ define_class!(
         fn decide_response(&self, _web: &WKWebView, response: &WKNavigationResponse, handler: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
             let allow = self.pages().is_none_or(|p| p.shows(&self.ivars().pane, response));
             handler.call((if allow { WKNavigationResponsePolicy::Allow } else { WKNavigationResponsePolicy::Cancel },));
+        }
+
+        #[unsafe(method(webView:didStartProvisionalNavigation:))]
+        fn did_start(&self, _web: &WKWebView, _navigation: Option<&WKNavigation>) {
+            if let Some(p) = self.pages() {
+                p.with_browser(&self.ivars().pane, |_, b| b.download_asked = b.next_asked);
+            }
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
@@ -354,6 +377,27 @@ fn embedded_scheme(scheme: &str) -> bool {
 fn source_page(action: &WKNavigationAction) -> Option<String> {
     let frame: Option<Retained<WKFrameInfo>> = unsafe { action.sourceFrame() };
     frame.and_then(|f| unsafe { f.request() }.URL()).map(|u| absolute(&u))
+}
+
+/// `url`'s path with `.` and `..` resolved; a folder's ends in `/`.
+fn folder_path(url: &NSURL) -> String {
+    let Some(url) = url.standardizedURL() else { return String::new() };
+    let path = url.path().map(|p| p.to_string()).unwrap_or_default();
+    if url.hasDirectoryPath() && !path.ends_with('/') { format!("{path}/") } else { path }
+}
+
+/// Whether a process that was let read the folder `granted` reads more than the folder `folder`.
+fn holds_more(granted: Option<&str>, folder: &str) -> bool {
+    granted.is_some_and(|g| !g.starts_with(folder))
+}
+
+/// End `view`'s web content process, and with it what it was let read; its history stays.
+fn end_web_process(view: &WKWebView) {
+    let kill = sel!(_killWebContentProcessAndResetState);
+    if view.respondsToSelector(kill) {
+        // SAFETY: WebKit's own selector, which takes nothing and returns nothing.
+        let _: () = unsafe { msg_send![view, _killWebContentProcessAndResetState] };
+    }
 }
 
 fn url_of(text: &str) -> Option<Retained<NSURL>> {
@@ -540,6 +584,7 @@ impl Pages {
             capture,
             #[cfg(target_os = "macos")]
             popups: RefCell::default(),
+            ending: Cell::new(false),
             #[cfg(target_os = "macos")]
             next_popup: Cell::new(1),
         });
@@ -712,6 +757,9 @@ impl Pages {
             failure: None,
             loopback: scheme,
             own_load: None,
+            download_asked: false,
+            next_asked: false,
+            granted: None,
             scripts: 0,
         });
         self.pages
@@ -1017,9 +1065,16 @@ impl Pages {
             let message = "This file is on the machine wheeld runs on, which this Mac can’t reach.".to_owned();
             self.with_browser(pane, |_, b| b.failure = Some(Failure { address: path, target: Some(absolute(target)), message }));
         } else if target.isFileURL() {
-            // The whole disk, so a page reaches every stylesheet, script and image it names
-            // wherever it sits: the person's call, knowing the page's scripts can read any file.
-            unsafe { drop(view.loadFileURL_allowingReadAccessToURL(target, &NSURL::fileURLWithPath(&NSString::from_str("/")))) };
+            // Its own folder only: a page's scripts read whatever the view may.
+            let Some(folder) = target.URLByDeletingLastPathComponent() else { return };
+            // A web content process keeps every folder it was let read, so one holding more than
+            // this folder ends here and the load starts another.
+            let path = folder_path(&folder);
+            let wider = self.with_browser(pane, |_, b| holds_more(b.granted.replace(path.clone()).as_deref(), &path)).unwrap_or(false);
+            if wider {
+                self.end_process(&view);
+            }
+            unsafe { drop(view.loadFileURL_allowingReadAccessToURL(target, &folder)) };
         } else {
             unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(target))) };
         }
@@ -1064,9 +1119,19 @@ impl Pages {
         true
     }
 
+    /// End `view`'s web content process for what it was let read; nothing was lost to load again.
+    fn end_process(&self, view: &WKWebView) {
+        self.ending.set(true);
+        end_web_process(view);
+        self.ending.set(false);
+    }
+
     /// `pane`'s web content process ended. A page whose process ends again within 10 s of loading
     /// again this way ends it itself (out of memory, a crash on load), so it is left blank.
     fn content_ended(&self, pane: &str) {
+        if self.ending.get() {
+            return;
+        }
         let again = self.pages.borrow().get(pane).and_then(|p| p.lost_at).is_some_and(|t| t.elapsed() < Duration::from_secs(10));
         if again {
             let line = format!("web pane {pane} stays blank: its web content process ended again within 10 s of reloading");
@@ -1110,8 +1175,8 @@ impl Pages {
     }
 
     /// Everything a web view can show opens in a browser. A link to anything else (mail, an app's
-    /// own scheme) goes to whatever on this Mac handles it, but only when the person clicked it in
-    /// the page itself: a script, a redirect or a frame never gets to launch an app.
+    /// own scheme) goes to the view, which holds the allowed schemes, but only when the person
+    /// clicked it in the page itself: a script, a redirect or a frame never gets to launch an app.
     fn allows(&self, pane: &str, action: &WKNavigationAction) -> bool {
         if self.is_artifact(pane) {
             return self.artifact_allows(pane, action);
@@ -1126,6 +1191,10 @@ impl Pages {
         let scheme = target.scheme().map(|s| s.to_string().to_lowercase()).unwrap_or_default();
         let main = unsafe { action.targetFrame() }.is_none_or(|f: Retained<WKFrameInfo>| unsafe { f.isMainFrame() });
         let clicked = unsafe { action.navigationType() } == WKNavigationType::LinkActivated && main;
+        if main {
+            let address = absolute(&target);
+            self.with_browser(pane, |_, b| b.next_asked = clicked || b.own_load.as_deref() == Some(address.as_str()));
+        }
         // A page clicked with a key held may belong in the other place (`links.modifier`).
         if clicked && matches!(scheme.as_str(), "http" | "https") && platform::held_of(action) != Held::default() {
             self.link(pane, &target, action);
@@ -1146,8 +1215,7 @@ impl Pages {
             return true;
         }
         if clicked {
-            self.log(format!("browser pane {pane} handing a clicked {scheme}: link to the system"));
-            platform::open_url(&target);
+            self.link(pane, &target, action);
         } else {
             self.log(format!("browser pane {pane} refused a {scheme}: navigation nobody clicked"));
         }
@@ -1178,8 +1246,9 @@ impl Pages {
         self.emit(json!({"event": "link", "pane": pane, "url": url, "keys": platform::held_of(action)}));
     }
 
-    /// A page a browser cannot show is a download, which a pane does not do: a web one goes to
-    /// the default browser, and a file says it cannot be shown rather than doing nothing.
+    /// A page a browser cannot show is a download, which a pane does not do: a web one the person
+    /// clicked or the pane was sent to goes to the default browser, and any other says it cannot
+    /// be shown rather than doing nothing.
     fn shows(&self, pane: &str, response: &WKNavigationResponse) -> bool {
         if !self.is_browser(pane) || !unsafe { response.isForMainFrame() } {
             return true;
@@ -1189,7 +1258,8 @@ impl Pages {
         self.with_browser(pane, |page, _| page.status = status);
         let target = answer.URL();
         let (false, Some(target)) = (unsafe { response.canShowMIMEType() }, target) else { return true };
-        if target.isFileURL() {
+        let asked = self.with_browser(pane, |_, b| b.download_asked).unwrap_or(false);
+        if target.isFileURL() || !asked {
             let path = address_of(&target);
             self.log(format!("browser pane {pane} cannot show {path}, {}", answer.MIMEType().map_or("no type".into(), |m| m.to_string())));
             let message = "A browser pane can’t show this kind of file.".to_owned();
@@ -1197,7 +1267,9 @@ impl Pages {
             self.changed(pane);
         } else {
             self.log(format!("browser pane {pane} handing a download to the default browser: {}", absolute(&target)));
-            platform::open_url(&target);
+            if !crate::is_hidden() {
+                platform::open_url(&target);
+            }
         }
         false
     }
@@ -1289,7 +1361,7 @@ impl Pages {
             let id = self.artifact_id(pane).unwrap_or_default();
             if artifact_page::in_folder(&absolute(&target), &id) {
                 unsafe { drop(web.loadRequest(&request)) };
-            } else if matches!(scheme.as_str(), "http" | "https") {
+            } else if matches!(scheme.as_str(), "http" | "https") || unsafe { action.navigationType() } == WKNavigationType::LinkActivated {
                 self.link(pane, &target, action);
             } else {
                 self.log(format!("web pane {pane} refused a new window on a {scheme}: address"));
@@ -1304,7 +1376,7 @@ impl Pages {
             }
             self.load(pane, &target);
             self.changed(pane);
-        } else if matches!(scheme.as_str(), "http" | "https") {
+        } else if matches!(scheme.as_str(), "http" | "https") || unsafe { action.navigationType() } == WKNavigationType::LinkActivated {
             self.link(pane, &target, action);
         } else {
             self.log(format!("browser pane {pane} refused a new window on a {scheme}: address"));
@@ -1394,6 +1466,49 @@ impl Pages {
             entry["line"] = json!(line as u32);
         }
         self.emit(json!({"event": "console", "pane": pane, "reset": false, "entries": [entry]}));
+    }
+
+    /// Whether `action` moves a browser pane to a file: page whose folder is narrower than what the
+    /// web content process was let read: WebKit keeps that for the page's own links, and a history
+    /// entry is let read its folder before the app is asked. If so, the process ends and the
+    /// navigation is made again in a new one, so `action` itself must be cancelled.
+    #[cfg(target_os = "macos")]
+    fn reads_wider(&self, pane: &str, action: &WKNavigationAction) -> bool {
+        // A new window's navigation has no frame; the one that loads it in the pane goes through `load`.
+        if !self.is_browser(pane) || !unsafe { action.targetFrame() }.is_some_and(|f: Retained<WKFrameInfo>| unsafe { f.isMainFrame() }) {
+            return false;
+        }
+        let Some(target) = (unsafe { action.request() }).URL().filter(|u| u.isFileURL()) else { return false };
+        let Some(folder) = target.URLByDeletingLastPathComponent() else { return false };
+        let path = folder_path(&folder);
+        let wider = self.with_browser(pane, |_, b| {
+            let wider = holds_more(b.granted.as_deref(), &path);
+            if !wider {
+                b.granted = Some(path.clone());
+            }
+            wider
+        });
+        let (Some(true), Some(view)) = (wider, self.view(pane)) else { return false };
+        // A history entry is gone to again, which keeps Back and Forward; WebKit has made it current already.
+        let entry = matches!(unsafe { action.navigationType() }, WKNavigationType::BackForward | WKNavigationType::Reload)
+            .then(|| unsafe { view.backForwardList().currentItem() })
+            .flatten()
+            .filter(|i| absolute(&*unsafe { i.URL() }) == absolute(&target));
+        let (me, pane) = (self.me.clone(), pane.to_owned());
+        let again = RcBlock::new(move || {
+            let Some(p) = me.upgrade() else { return };
+            match &entry {
+                Some(entry) => {
+                    p.with_browser(&pane, |_, b| b.granted = Some(path.clone()));
+                    p.end_process(&view);
+                    unsafe { drop(view.goToBackForwardListItem(entry)) };
+                }
+                None => p.load(&pane, &target),
+            }
+        });
+        // Not from inside WebKit's question: ending the process there drops what comes next.
+        unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&again) };
+        true
     }
 
     /// Make the scripts the page `action` loads in its main frame starts with, then `allow` it: the

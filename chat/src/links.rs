@@ -2,6 +2,36 @@
 //! chip reads before its page title is known, and which links are safe to fetch for one.
 use std::ops::Range;
 
+/// The schemes a link clicked in a page may hand to the system, before what `links.schemes` adds.
+/// Any other (`smb:`, `ssh:`, an app's own) lets a hostile page reach a host or an app in one click.
+pub const OPEN_SCHEMES: [&str; 6] = ["http", "https", "mailto", "tel", "sms", "facetime"];
+
+/// Whether the system may be handed `url`: `added` is the `links.schemes` setting, comma separated.
+#[uniffi::export]
+pub fn system_may_open(url: &str, added: &str) -> bool {
+    let Some((scheme, _)) = url.trim().split_once(':') else { return false };
+    let is = |allowed: &str| allowed.trim().trim_end_matches('/').trim_end_matches(':').eq_ignore_ascii_case(scheme);
+    !scheme.is_empty() && (OPEN_SCHEMES.iter().any(|s| is(s)) || added.split(',').any(is))
+}
+
+#[cfg(test)]
+mod scheme_tests {
+    use super::system_may_open;
+
+    #[test]
+    fn only_listed_schemes_reach_the_system() {
+        for url in ["http://a", "HTTPS://a", "mailto:a@b.c", "tel:+1", "sms:+1", "facetime:a@b.c"] {
+            assert!(system_may_open(url, ""), "{url}");
+        }
+        for url in ["smb://host/share", "ssh://host", "file:///etc/passwd", "x-apple.systempreferences:a", "vscode://a", "data:text/html,a", "wheel://pane/p1", "noscheme", ":a", ""] {
+            assert!(!system_may_open(url, ""), "{url}");
+        }
+        assert!(system_may_open("obsidian://open", "vscode, obsidian://"));
+        assert!(system_may_open("VSCode://a", "vscode:"));
+        assert!(!system_may_open("smb://h", "vscode,,"));
+    }
+}
+
 /// A link's place in a text, as byte offsets.
 pub fn find(text: &str) -> Vec<Range<usize>> {
     let mut out = vec![];

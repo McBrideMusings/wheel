@@ -23,7 +23,7 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSResponder", "NSView", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSEvent", "NSWindow", "NSColor", "NSWorkspace", "NSGraphics", "NSGraphicsContext", "NSEvent", "NSText"] }
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["objc2-app-kit"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["objc2-app-kit", "WKBackForwardList", "WKBackForwardListItem"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "UIView", "UIResponder", "UIImage", "UIColor", "UIScrollView", "UIApplication", "UIGraphicsImageRenderer", "UIGraphicsRenderer"] }

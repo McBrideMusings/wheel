@@ -2,7 +2,7 @@
 //! is asked about, and what a click does. A page or a file opens where `links.open` says (in
 //! Wheel: a browser pane beside the chat), the other place with `links.modifier` held; a pane
 //! link focuses the pane and an artifact opens beside the chat. A page's own links that leave it
-//! (a web pane's or a browser pane's) follow the same rule (`open_page_link`).
+//! (a web pane's or a browser pane's) follow the same rule (`open_page_link`), but open no file.
 use super::*;
 use super::open_file::{FileAt, How};
 use crate::chat_links::{self, Held, Knowledge, Probe, Settings, Target, in_dir};
@@ -478,11 +478,20 @@ impl Client {
         self.log_local(format!("link card from {agent}: {record}"));
         self.links.last = Some(record);
     }
+    /// Hand `url`, a link of a page no pane holds, to the system when its scheme may be.
+    pub(super) fn open_unplaced_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        if !wheel_chat::links::system_may_open(url, &self.link_settings(None).schemes) {
+            self.log(format!("refused a link to the system: {url}"));
+        } else if !self.hidden {
+            cx.open_url(url);
+        }
+    }
     /// A link that leaves pane `pane`'s page (`BrowserEvent::Link`), clicked with `keys` held: it
     /// opens where `links.open` says. In Wheel, a browser pane goes to it itself and a web pane
-    /// opens it in a browser pane beside it; an address that is no web page always goes to the
-    /// system.
-    pub(super) fn open_page_link(&mut self, pane: &str, url: &str, keys: Held, cx: &mut Context<Self>) {
+    /// opens it in a browser pane beside it; an address that is no web page goes to the system
+    /// when `system_may_open` its scheme, and is refused otherwise. `files` lets a file address
+    /// open the file: only for a link Wheel or a plugin wrote, never a web page's.
+    pub(super) fn open_page_link(&mut self, pane: &str, url: &str, keys: Held, files: bool, cx: &mut Context<Self>) {
         let Some((space, kind)) = self.spaces.iter().find_map(|s| s.all().find(|l| l.id == pane).map(|l| (s.id.clone(), l.kind.clone()))) else {
             self.log_local(format!("page link from {pane}, which no space holds: {url}"));
             return;
@@ -492,15 +501,17 @@ impl Client {
         let os = !web || settings.opens_in_os(keys);
         let mut record = json!({"pane": pane, "url": url, "keys": keys, "os": os});
         if os {
-            if let Some(Target::File { path, .. }) = Target::from_address(url) {
+            if files && let Some(Target::File { path, .. }) = Target::from_address(url) {
                 self.open_wheeld_file(FileAt::Path(path), How::Default, &mut record, cx);
-            } else {
+            } else if wheel_chat::links::system_may_open(url, &settings.schemes) {
                 record["opened"] = json!("system");
                 if self.hidden {
                     record["skipped"] = json!(true);
                 } else {
                     cx.open_url(url);
                 }
+            } else {
+                record["opened"] = json!("refused");
             }
         } else if kind == "browser" {
             record["opened"] = json!("here");

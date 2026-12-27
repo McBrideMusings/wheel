@@ -52,9 +52,12 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
     /// Why the last load failed, shown over the page until the next one starts.
     private(set) var failure: String?
 
+    @ObservationIgnored private let daemon: PageDaemon
+
     init(pane: String, home: String, daemon: PageDaemon, console: @escaping (Bool, [ConsoleEntry]) -> Void) {
         self.pane = pane
         self.home = home
+        self.daemon = daemon
         server = daemon.server
         let config = WKWebViewConfiguration()
         // The phone's own browser storage, shared by every browser pane of this wheeld it draws.
@@ -224,7 +227,16 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
             Log.info("browser pane \(pane) refused a \(action.request.httpMethod ?? "-") to the Mac's loopback from another site")
             return .cancel
         }
-        guard action.targetFrame?.isMainFrame != false, let url = action.request.url else { return .allow }
+        guard let url = action.request.url else { return .allow }
+        // Any other scheme is another app's: only a tapped link of an allowed one reaches it.
+        let pageSchemes = ["http", "https", "file", "about", "data", "blob", BrowserPanes.loopbackScheme]
+        if !pageSchemes.contains(url.scheme?.lowercased() ?? "") {
+            if action.navigationType == .linkActivated, action.targetFrame?.isMainFrame != false, daemon.mayOpen(url) {
+                await UIApplication.shared.open(url)
+            }
+            return .cancel
+        }
+        guard action.targetFrame?.isMainFrame != false else { return .allow }
         // Who started a loopback navigation decides the `SameSite` of its cookies: the browser
         // (its own load, back, forward, reload) or the page in the frame that started it.
         if url.scheme == BrowserPanes.loopbackScheme {

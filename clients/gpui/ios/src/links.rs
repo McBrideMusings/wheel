@@ -249,6 +249,21 @@ impl Phone {
     }
 }
 
+impl Phone {
+    /// A link that leaves web page `key`: to the system when its scheme may be.
+    pub(crate) fn open_page_link(&self, key: &str, url: &str) {
+        let server = crate::web::server_of(key);
+        let space = self.remotes.get(server).and_then(|r| r.layout.spaces.iter().find(|s| s.all().any(|l| l.id == key_pane(key))));
+        let added = space.map(|s| self.link_settings(server, &s.id).schemes).unwrap_or_default();
+        if wheel_chat::links::system_may_open(url, &added) {
+            log::info!("wheel-ios: web page {key} opens a link outside");
+            crate::web::open_outside(url);
+        } else {
+            log::info!("wheel-ios: web page {key} refused a link to the system");
+        }
+    }
+}
+
 /// Hand `url` to whatever on the phone opens it (Safari for a web page).
 fn open_outside(url: &str) -> &'static str {
     crate::web::open_outside(url);

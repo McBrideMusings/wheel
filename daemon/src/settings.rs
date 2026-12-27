@@ -563,13 +563,14 @@ fn machine_only(id: &str) -> bool {
         || id.starts_with("spaces.")
         || id.starts_with("sessions.")
         || id.starts_with("interface.")
+        || id == "links.schemes"
 }
 
 /// Every setting wheel has. A key absent here does not exist: a `get` or a `set` naming one is
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 95] = [
+const KEYS: [Key; 96] = [
     Key {
         id: TAILNET_ENABLED,
         accepts: Accepts::Bool,
@@ -599,6 +600,12 @@ const KEYS: [Key; 95] = [
         accepts: Accepts::Choice(&["command", "shift", "option", "control"]),
         default: "command",
         help: "The key that, held while clicking a link, opens it in the other place from `links.open`.",
+    },
+    Key {
+        id: "links.schemes",
+        accepts: Accepts::List,
+        default: "",
+        help: "Schemes a link clicked in a browser pane or a page may open with their app, besides http, https, mailto, tel, sms and facetime, comma separated (`obsidian,vscode`). Any other scheme is refused. Read from this machine's file only.",
     },
     Key {
         id: PLACEMENT,

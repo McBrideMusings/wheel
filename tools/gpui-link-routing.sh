@@ -8,7 +8,8 @@
 # in a page is covered by `opens_in_os`'s unit test and the chat cases here; chat links are driven
 # through the debug server's /link. A page opens a window only from the person's own click or key
 # (`no_popups_unasked`), and /web/eval is neither, so a `window.open` is checked only to open
-# nothing when no click asked for it (B3). The hidden app records a system open
+# nothing when no click asked for it (B3). A file: page reads only its own folder, however the pane
+# got to it (F1-F12). The hidden app records a system open
 # in /state `last_link` with `skipped: true` and opens nothing.
 #
 #   tools/gpui-link-routing.sh [path to wheel-gpui]
@@ -54,6 +55,11 @@ cat > "$SITE/index.html" <<'HTML'
 <!doctype html><title>links</title>
 <a id="out" href="https://example.com/out">out</a>
 <a id="blank" target="_blank" href="https://example.com/blank">blank</a>
+<a id="smb" href="smb://host/share">smb</a>
+<a id="ssh" href="ssh://host">ssh</a>
+<a id="mailto" href="mailto:a@b.c">mailto</a>
+<a id="wfile" href="wheel://file/etc/hosts">wheel file</a>
+<a id="file" href="file:///etc/hosts">file</a>
 <button id="win" onclick="window.open('https://example.com/win', '_blank')">win</button>
 HTML
 cat > "$T/proj/page.html" <<'HTML'
@@ -61,6 +67,31 @@ cat > "$T/proj/page.html" <<'HTML'
 <a id="plain" href="https://example.com/plain">plain</a>
 <a id="blank" target="_blank" href="https://example.com/b2">blank</a>
 HTML
+# Served over http: a file: page's own file: links are navigation inside its folder.
+cat > "$T/proj/served.html" <<'HTML'
+<!doctype html><title>served page</title>
+<a id="smb" href="smb://host/share">smb</a>
+<a id="ssh" href="ssh://host">ssh</a>
+<a id="mailto" href="mailto:a@b.c">mailto</a>
+<a id="wfile" href="wheel://file/etc/hosts">wheel file</a>
+<a id="wblank" target="_blank" href="wheel://file/etc/paths">wheel file, new window</a>
+<a id="zip" href="/start">redirected download</a>
+HTML
+cat > "$T/serve.py" <<'PY'
+import functools, http.server, sys
+class H(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/start":
+            self.send_response(302); self.send_header("Location", "/file.zip"); self.end_headers()
+        else:
+            super().do_GET()
+    def log_message(self, *a): print(self.path, flush=True)
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), functools.partial(H, directory=sys.argv[2])).serve_forever()
+PY
+printf 'PK' > "$T/proj/file.zip"
+WEB=$(free_port)
+python3 -I "$T/serve.py" "$WEB" "$T/proj" > "$T/serve.out" 2>&1 &
+PIDS+=($!)
 echo "fn main() {}" > "$T/proj/fixture.rs"
 SITE_PANE=$(w pane split "$AGENT_PANE" right)
 w pane kind "$SITE_PANE" web --artifact site > /dev/null
@@ -134,6 +165,78 @@ case "$(last url)" in *unasked*) fail "B3 a window.open nobody clicked for reach
 w pane page "$BROWSER" "file://$T/proj/page.html" > /dev/null
 wait_eval "$BROWSER" 'document.readyState + " " + document.title' 'complete browser page' > /dev/null
 expect "B4 browser pane target=_blank goes to the system" system "$BROWSER" 'document.getElementById("blank").click(); "clicked"'
+
+echo "== schemes a page may not hand to the system"
+# click <case> <opened> <pane> <id>
+click() { expect "$1" "$2" "$3" "document.getElementById(\"$4\").click(); \"clicked\""; }
+wait_eval "$SITE_PANE" 'document.readyState' 'complete' > /dev/null
+click "S1 artifact page smb:" refused "$SITE_PANE" smb
+click "S2 artifact page ssh:" refused "$SITE_PANE" ssh
+click "S3 artifact page mailto:" system "$SITE_PANE" mailto
+click "S4 artifact page wheel://file" refused "$SITE_PANE" wfile
+# WebKit itself refuses an artifact page's file: link, so the check is that nothing opens.
+before=$(last url); evaljs "$SITE_PANE" 'document.getElementById("file").click(); "clicked"' > /dev/null; sleep 2
+[ "$(last url)" = "$before" ] && pass "S5 artifact page file: opens nothing" || fail "S5 artifact page file: $(last url) $(last opened)"
+served() {
+  w pane page "$BROWSER" "http://127.0.0.1:$WEB/served.html" > /dev/null
+  wait_eval "$BROWSER" 'document.readyState + " " + document.title' 'complete served page' > /dev/null || fail "served page never loaded"
+}
+served
+click "S6 browser pane smb:" refused "$BROWSER" smb
+click "S7 browser pane ssh:" refused "$BROWSER" ssh
+click "S8 browser pane mailto:" system "$BROWSER" mailto
+click "S9 browser pane wheel://file" refused "$BROWSER" wfile
+click "S10 browser pane wheel://file in a new window" refused "$BROWSER" wblank
+
+echo "== downloads (a hidden app hands none to the default browser)"
+# fetched: how many times the download was asked for. refused: what the pane says of it.
+fetched() { grep -c '^/file.zip$' "$T/serve.out"; }
+refused() { state | python3 -c 'import json,sys; print((json.load(sys.stdin)["panes"][sys.argv[1]]["bridge"].get("failure") or {}).get("address") or "")' "$BROWSER"; }
+# download <case> <handed|refused> <command...>: from the served page, run the command and see
+# whether the pane hands the redirected download on or says it cannot show it.
+download() {
+  local case=$1 want=$2 n got; shift 2
+  served; n=$(fetched)
+  "$@" > /dev/null
+  for _ in $(seq 1 50); do [ "$(fetched)" -gt "$n" ] && break; sleep 0.2; done
+  [ "$(fetched)" -gt "$n" ] || { fail "$case: the download was never asked for"; return; }
+  sleep 1
+  got=handed; [ -n "$(refused)" ] && got=refused
+  [ "$got" = "$want" ] && pass "$case" || fail "$case: $got, wanted $want"
+}
+download "D1 a clicked link redirected to a download is handed on" handed evaljs "$BROWSER" 'document.getElementById("zip").click(); "clicked"'
+download "D2 an address the pane was sent to, redirected to a download, is handed on" handed w pane page "$BROWSER" "http://127.0.0.1:$WEB/start"
+download "D3 a redirect the page started itself says it cannot be shown" refused evaljs "$BROWSER" 'location = "/start"; "gone"'
+
+echo "== a file: page reads only its own folder"
+# root/evil/index.html asks for root/outside.js, which is above its folder; root/top.html is beside it.
+mkdir -p "$T/root/evil"
+echo 'window.outside = 1' > "$T/root/outside.js"
+printf '<!doctype html><title>top</title><script src="outside.js"></script><a id="go" href="evil/index.html">go</a>' > "$T/root/top.html"
+printf '<!doctype html><title>evil</title><script src="../outside.js"></script>' > "$T/root/evil/index.html"
+# open <file under root>; go <script>: the pane is sent there, or the page's own script moves it.
+open() { w pane page "$BROWSER" "file://$T/root/$1" > /dev/null; }
+go() { evaljs "$BROWSER" "$1; \"gone\"" > /dev/null; }
+# shows <case> <title> <loaded|blocked>: wait for that page, then see whether it read outside.js.
+shows() {
+  if ! out=$(wait_eval "$BROWSER" 'document.readyState + " " + document.title + " " + (window.outside === 1 ? "loaded" : "blocked")' "complete $2 "); then
+    fail "$1: page $2 never showed: $out"; return
+  fi
+  case "$out" in *"complete $2 $3"*) pass "$1: $2 $3" ;; *) fail "$1: wanted $2 $3, got $out" ;; esac
+}
+open evil/index.html; shows "F1 the parent of the folder is blocked" evil blocked
+open top.html; shows "F2 a page's own folder loads" top loaded
+open evil/index.html; shows "F3 blocked after the wider page" evil blocked
+go 'history.back()'; shows "F4 Back to the wider page shows it" top loaded
+open evil/index.html; shows "F5 wide, narrow, Back, narrow" evil blocked
+go 'history.back()'; shows "F6 Back again" top loaded
+go 'history.forward()'; shows "F7 wide, narrow, Back, Forward" evil blocked
+go 'history.back()'; shows "F8 Back keeps its place in the history" top loaded
+go 'document.getElementById("go").click()'; shows "F9 the wider page's own link to the narrow one" evil blocked
+go 'history.back()'; shows "F10 Back from the link" top loaded
+go 'history.forward()'; shows "F11 Forward to the linked page" evil blocked
+
+grep -q "web content process ended" "$T/app.out" && fail "F12 a process ended for its folder was taken as a lost page: $(grep -m1 'web content process ended' "$T/app.out")" || pass "F12 a process ended for its folder reloads nothing"
 
 echo "== chat"
 AGENT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["agent"])' "$T/start.txt")
