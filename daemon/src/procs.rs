@@ -27,7 +27,7 @@ const PROCS_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 /// SIGKILL every process in group `pgid`; false when it reached none. macOS does not give a child
 /// still being forked the signal its group is sent, so it is sent again until the group has no
 /// live member (a group of zombies answers EPERM). Linux restarts such a fork, and answers 0 for
-/// zombies, so one signal is all it takes there. Async-signal-safe: a forked child may call it.
+/// zombies, so one signal is all it takes there.
 pub(crate) fn kill_group(pgid: libc::pid_t) -> bool {
     // SAFETY: kill takes two integers and touches no memory of ours.
     let kill = || unsafe { libc::kill(-pgid, libc::SIGKILL) == 0 };

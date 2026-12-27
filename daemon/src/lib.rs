@@ -52,6 +52,8 @@ mod pane_data;
 mod pane_info;
 mod pi;
 mod private_file;
+mod posix_spawn;
+pub use posix_spawn::{take_terminal, TTY_ARG};
 mod procs;
 mod program_status;
 mod proxy;

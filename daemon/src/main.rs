@@ -169,6 +169,10 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some(wheeld::WARDEN_ARG) {
         wheeld::warden();
     }
+    // As is the step that gives a new terminal its shell.
+    if std::env::args().nth(1).as_deref() == Some(wheeld::TTY_ARG) {
+        wheeld::take_terminal();
+    }
     // Before any thread starts: the variable is only for this process.
     let handoff = wheeld::handoff::take_env();
     // A Linux wheeld is used from another machine: nothing it starts may reach this one's desktop

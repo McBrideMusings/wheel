@@ -10480,3 +10480,16 @@ async fn moving_a_terminal_to_a_folder_keeps_an_idle_shell_and_restarts_a_busy_o
     assert_eq!(spaces[0].pane_cwd(&pane), Some(second.as_str()));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn a_terminal_that_cannot_be_taken_is_reported_on_the_third_descriptor() {
+    let said = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"exec "$0" "$@" 3>&1 >/dev/null"#, env!("CARGO_BIN_EXE_wheeld"), wheeld::TTY_ARG, "/bin/sh", "sh"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(said.status.code(), Some(127));
+    // The error number of the ioctl on /dev/null, which differs by system.
+    let code: [u8; 4] = said.stdout.as_slice().try_into().unwrap_or_else(|_| panic!("{:?} {}", said.stdout, String::from_utf8_lossy(&said.stderr)));
+    assert!(i32::from_ne_bytes(code) > 0);
+}

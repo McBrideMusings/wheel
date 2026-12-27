@@ -8,15 +8,15 @@
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde_json::{Value, json};
+
+use crate::posix_spawn::{Child, Fd, Spawn};
 
 /// Where renders keep their browser profiles, in the instance directory.
 pub const PROFILES_DIR: &str = "render-browsers";
@@ -136,7 +136,7 @@ struct Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        // The group is the child's own (process_group(0)).
+        // The child leads its own session, so its group is its own.
         crate::procs::kill_group(self.child.id() as libc::pid_t);
         let _ = self.child.wait();
         // Its helpers may still be writing for a moment after the group is signalled.
@@ -170,7 +170,13 @@ fn start(browser: &Path, profile: PathBuf, scale: f32) -> Result<(Browser, std::
     let (child_in, child_out) = (above_the_pipes(&child_reads)?, above_the_pipes(&child_writes)?);
     let (in_fd, out_fd) = (child_in.as_raw_fd(), child_out.as_raw_fd());
     std::fs::create_dir_all(&profile).map_err(|e| format!("make {}: {e}", profile.display()))?;
-    let mut command = Command::new(browser);
+    let cannot = |e: std::io::Error| {
+        let _ = std::fs::remove_dir_all(&profile);
+        format!("no renderer: cannot start {}: {e}", browser.display())
+    };
+    let program = crate::posix_spawn::resolve(browser, std::env::var_os("PATH").unwrap_or_default(), Path::new("."))
+        .ok_or_else(|| cannot(std::io::ErrorKind::NotFound.into()))?;
+    let mut command = Spawn::new(program);
     command
         .arg("--headless")
         .arg("--remote-debugging-pipe")
@@ -199,24 +205,10 @@ fn start(browser: &Path, profile: PathBuf, scale: f32) -> Result<(Browser, std::
         // On Linux a WebGPU canvas reaches the picture only when the browser composites with
         // Vulkan too; without these it is blank.
         .args(cfg!(target_os = "linux").then_some(["--enable-features=Vulkan", "--use-vulkan=swiftshader"]).into_iter().flatten())
-        .arg("about:blank")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0);
-    // SAFETY: dup2 is async-signal-safe, and both descriptors stay open until after the spawn.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::dup2(in_fd, 3) < 0 || libc::dup2(out_fd, 4) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let child = command.spawn().map_err(|e| {
-        let _ = std::fs::remove_dir_all(&profile);
-        format!("no renderer: cannot start {}: {e}", browser.display())
-    })?;
+        .arg("about:blank");
+    let child = command
+        .spawn(&[(0, Fd::Null), (1, Fd::Null), (2, Fd::Null), (3, Fd::Copy(in_fd)), (4, Fd::Copy(out_fd))])
+        .map_err(cannot)?;
     // The child's ends are dropped with this call, so its exit ends our read.
     Ok((Browser { child, profile }, ours_writes, ours_reads))
 }

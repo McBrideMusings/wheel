@@ -3,6 +3,7 @@
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::thread::JoinHandleExt;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Condvar, Mutex};
@@ -12,10 +13,11 @@ use base64::Engine;
 use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
 use ghostty_vt::screen::Screen;
 use ghostty_vt::terminal::{Mode, Options, Terminal};
-use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{native_pty_system, ChildKiller, MasterPty, PtySize};
 use tokio::sync::{broadcast, oneshot};
 use wheel_proto::TermInfo;
 
+use crate::posix_spawn::Spawn;
 use crate::shell::Launch;
 use wheel_proto::{TermEnd, TermEndHow};
 
@@ -271,23 +273,29 @@ impl Term {
         self.title.lock().unwrap().clone()
     }
 
-    /// Fork `launch`'s program, else the user's login shell, on a new PTY. Blocking: call from a
+    /// Start `launch`'s program, else the user's login shell, on a new PTY. Blocking: call from a
     /// blocking context.
     pub(crate) fn spawn(
         id: String,
         cwd: String,
         launch: Launch,
-        cols: u16,
-        rows: u16,
+        (cols, rows): (u16, u16),
         (on_title, on_status): (OnTitle, OnStatus),
+        wheeld: &Path,
     ) -> Result<Arc<Term>> {
         let mut cmd = match launch.program {
             Some(program) => {
-                let mut cmd = CommandBuilder::new(program);
-                cmd.args(&launch.args);
+                let path = match launch.env.iter().rev().find(|(key, _)| key == "PATH") {
+                    Some((_, path)) => path.into(),
+                    None => std::env::var_os("PATH").unwrap_or_default(),
+                };
+                let found = crate::posix_spawn::resolve(&program, &path, Path::new(&cwd))
+                    .with_context(|| format!("spawn terminal process: no program {program} on PATH {}", path.to_string_lossy()))?;
+                let mut cmd = Spawn::new(found);
+                cmd.arg0(program).args(&launch.args);
                 cmd
             }
-            None => CommandBuilder::new_default_prog(),
+            None => login_shell(launch.env.iter().rev().find(|(key, _)| key == "SHELL").map(|(_, v)| v.as_str())),
         };
         // A pane learns its space from the daemon; one inherited from a daemon started in an
         // older pane would name a space the pane may have left, and so would its directory.
@@ -296,16 +304,16 @@ impl Term {
         for (key, value) in &launch.env {
             cmd.env(key, value);
         }
-        Term::spawn_with(id, cwd, cmd, cols, rows, (on_title, on_status))
+        Term::spawn_with(id, cwd, cmd, (cols, rows), (on_title, on_status), wheeld)
     }
 
     fn spawn_with(
         id: String,
         cwd: String,
-        mut cmd: CommandBuilder,
-        cols: u16,
-        rows: u16,
+        mut cmd: Spawn,
+        (cols, rows): (u16, u16),
         callbacks: (OnTitle, OnStatus),
+        wheeld: &Path,
     ) -> Result<Arc<Term>> {
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -315,21 +323,19 @@ impl Term {
                 pixel_height: 0,
             })
             .context("open pty")?;
-        cmd.cwd(&cwd);
+        // A directory that is gone starts the shell at home.
+        match Path::new(&cwd).is_dir() {
+            true => cmd.current_dir(&cwd),
+            false => cmd.current_dir(std::env::var_os("HOME").unwrap_or_else(|| "/".into())),
+        };
         cmd.env("TERM", "xterm-256color");
-        let mut child = pair
-            .slave
-            .spawn_command(cmd)
-            .context("spawn terminal process")?;
+        let tty = pair.master.tty_name().context("the PTY has no name")?;
+        let child = cmd.spawn_on(&tty, wheeld).context("spawn terminal process")?;
         drop(pair.slave);
-        let pid = child.process_id();
-        let killer = child.clone_killer();
-        let wait: Wait = Box::new(move || {
-            child.wait().ok().map(|s| match s.signal() {
-                Some(signal) => TermEnd { how: TermEndHow::Signaled, code: None, signal: Some(signal.to_string()) },
-                None => TermEnd { how: TermEndHow::Exited, code: Some(s.exit_code()), signal: None },
-            })
-        });
+        let pid = Some(child.id());
+        let killer = Box::new(PidKiller(pid));
+        let child = child.id();
+        let wait: Wait = Box::new(move || wait_end(child));
         Term::start(
             Start {
                 id,
@@ -1169,8 +1175,7 @@ pub(crate) fn cloexec(fd: RawFd, on: bool) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Wait for child `pid` and say how it ended, as `portable_pty` does for a shell it started: the
-/// exit code, or 1 for a signal.
+/// Wait for child `pid` and say how it ended: the exit code, or 1 for a signal.
 pub(crate) fn wait_pid(pid: u32) -> Option<u32> {
     wait_end(pid).map(|end| end.code.unwrap_or(1))
 }
@@ -1195,7 +1200,42 @@ fn wait_end(pid: u32) -> Option<TermEnd> {
     }
 }
 
-/// A signal's name as portable_pty gives it for a shell it started (`strsignal`).
+/// The person's login shell: `$SHELL` when it can be run, else the account's, named with a
+/// leading dash so it reads its login files. `given` is a `SHELL` the launch sets.
+fn login_shell(given: Option<&str>) -> Spawn {
+    let runs = |shell: &std::ffi::OsStr| {
+        std::ffi::CString::new(shell.as_encoded_bytes())
+            // SAFETY: a NUL-terminated string that outlives the call.
+            .is_ok_and(|s| unsafe { libc::access(s.as_ptr(), libc::X_OK) } == 0)
+    };
+    let shell = given
+        .map(std::ffi::OsString::from)
+        .or_else(|| std::env::var_os("SHELL"))
+        .filter(|s| runs(s))
+        .unwrap_or_else(account_shell);
+    let name = Path::new(&shell).file_name().unwrap_or(&shell).to_string_lossy().into_owned();
+    let mut cmd = Spawn::new(&shell);
+    cmd.arg0(format!("-{name}"));
+    if cmd.get_env("SHELL").is_none() {
+        cmd.env("SHELL", &shell);
+    }
+    cmd
+}
+
+/// The shell the password database gives this account, else `/bin/sh`.
+fn account_shell() -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStringExt as _;
+    // SAFETY: the entry getpwuid returns is read before any other call that could overwrite it.
+    unsafe {
+        let entry = libc::getpwuid(libc::getuid());
+        if entry.is_null() || (*entry).pw_shell.is_null() {
+            return "/bin/sh".into();
+        }
+        std::ffi::OsString::from_vec(std::ffi::CStr::from_ptr((*entry).pw_shell).to_bytes().to_vec())
+    }
+}
+
+/// A signal's name (`strsignal`).
 fn signal_name(signal: i32) -> String {
     // SAFETY: strsignal returns a NUL-terminated string that is read before any other call.
     let name = unsafe { libc::strsignal(signal) };
@@ -1265,7 +1305,7 @@ impl MasterPty for AdoptedMaster {
     }
 }
 
-/// Hangs up an adopted shell, as `portable_pty`'s killer does a shell it started.
+/// Hangs up a shell.
 #[derive(Debug, Clone, Copy)]
 struct PidKiller(Option<u32>);
 
@@ -1425,15 +1465,27 @@ mod tests {
         (Box::new(|_| {}), Box::new(|| {}))
     }
 
+    /// Stands in for `wheeld --take-terminal`, which a unit test has no binary of: `/bin/sh` is
+    /// bash on macOS, which takes a terminal it holds as its controlling one.
+    fn tty_helper() -> (crate::test_support::Scratch, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = crate::test_support::scratch();
+        let path = dir.join("take-terminal");
+        std::fs::write(&path, "#!/bin/sh\nshift\nprogram=$1\nshift 2\nexec 3>&-\nexec \"$program\" \"$@\"\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, path)
+    }
+
     /// A terminal frozen while its shell prints, then adopted from the same PTY, has every line
     /// the shell printed, in order, and its shell still answers: the freeze loses no byte. The
     /// test stands in for the exec: the old terminal is leaked, as an exec leaves it.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_frozen_terminal_carries_on_when_adopted() {
-        let mut cmd = CommandBuilder::new("/bin/sh");
+        let mut cmd = Spawn::new("/bin/sh");
         cmd.env("PS1", "$ ");
-        let term = tokio::task::spawn_blocking(|| {
-            Term::spawn_with("t1".into(), "/".into(), cmd, 80, 24, callbacks())
+        let (_dir, helper) = tty_helper();
+        let term = tokio::task::spawn_blocking(move || {
+            Term::spawn_with("t1".into(), "/".into(), cmd, (80, 24), callbacks(), &helper)
         })
         .await
         .unwrap()
@@ -1474,10 +1526,11 @@ mod tests {
     /// its screen.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_exited_terminal_is_carried_as_exited() {
-        let mut cmd = CommandBuilder::new("/bin/sh");
+        let mut cmd = Spawn::new("/bin/sh");
         cmd.args(["-c", "echo bye-$((40+2)); exit 7"]);
-        let term = tokio::task::spawn_blocking(|| {
-            Term::spawn_with("t2".into(), "/".into(), cmd, 80, 24, callbacks())
+        let (_dir, helper) = tty_helper();
+        let term = tokio::task::spawn_blocking(move || {
+            Term::spawn_with("t2".into(), "/".into(), cmd, (80, 24), callbacks(), &helper)
         })
         .await
         .unwrap()
