@@ -7,6 +7,7 @@ final class PasteUITests: XCTestCase {
     func testPastedPicturesAttach() throws {
         let env = ProcessInfo.processInfo.environment
         let app = XCUIApplication.paired(try XCTUnwrap(env["WHEEL_PAIR_JSON"]))
+        app.launchEnvironment["WHEEL_TEST_HOOKS"] = "1"
         app.launch()
         app.openSpace("proj")
         let field = app.textViews["composer text"]
@@ -52,6 +53,7 @@ final class PasteUITests: XCTestCase {
     func testCommandVStraightAfterMenuPaste() throws {
         let env = ProcessInfo.processInfo.environment
         let app = XCUIApplication.paired(try XCTUnwrap(env["WHEEL_PAIR_JSON"]))
+        app.launchEnvironment["WHEEL_TEST_HOOKS"] = "1"
         app.launch()
         app.openSpace("proj")
         let field = app.textViews["composer text"]
