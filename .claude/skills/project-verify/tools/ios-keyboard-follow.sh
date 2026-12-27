@@ -26,6 +26,7 @@ xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1
 xcrun simctl install "$UDID" "$APP"
 # A simulator that thinks a hardware keyboard is attached keeps the on-screen one away.
 xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
+xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences HardwareKeyboardLastSeen -bool false
 xcrun simctl spawn "$UDID" defaults write com.apple.Preferences AutomaticMinimizationEnabled -bool false
 SIMCTL_CHILD_WHEEL_PAIR_JSON="$(w remote pair --address 127.0.0.1)" SIMCTL_CHILD_WHEEL_FORGET_SERVERS=1 \
   SIMCTL_CHILD_WHEEL_START_SPACE=proj SIMCTL_CHILD_WHEEL_NOTIFICATIONS=off xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
