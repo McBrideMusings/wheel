@@ -203,6 +203,62 @@ struct ChatLayoutTests {
         for pair in Self.cases.clock { #expect(formatClock(seconds: pair[0].seconds) == pair[1].words) }
     }
 
+    /// project-perf's iPhone layout measure: the chat relays out on every new call, so a long
+    /// transcript's rows, diffs included, cross to the library and fold. The cost is counted in
+    /// instructions, which load does not change, against copying the same rows through the library
+    /// with no layout.
+    @Test func aLongTranscriptCostsLittleMoreThanCopyingItsRows() {
+        let file = (1...80).map { "let line\($0) = \($0)" }.joined(separator: "\n")
+        var rows: [TranscriptRow] = []
+        // The baseline's rows are built by hand, so slower row conversion cannot raise it.
+        var copies: [ChatRow] = []
+        func add(_ kind: TranscriptRow.Kind, _ chatKind: RowKind, turnDone: Bool = false) {
+            var row = TranscriptRow(id: rows.count, kind: kind)
+            row.turnDone = turnDone
+            rows.append(row)
+            copies.append(ChatRow(id: Int64(row.id), kind: chatKind, started: nil, ended: nil, open: false,
+                                  turnDone: turnDone, turnEnded: nil, turnStopped: false))
+        }
+        for turn in 0..<150 {
+            add(.user("go", queued: false), .user(queued: false), turnDone: true)
+            add(.thought("hm"), .thought)
+            for call in 0..<10 {
+                let kind = call % 2 == 0 ? "edit" : "read"
+                let path = "f\(turn)-\(call).swift", new = file + "\nlet more = \(call)"
+                add(.tool(title: "Edit f.swift", kind: kind, status: "completed",
+                          content: call % 2 == 0 ? [.diff(path: path, oldText: file, newText: new)] : []),
+                    .tool(title: "Edit f.swift", kind: kind, status: "completed",
+                          content: call % 2 == 0 ? [.diff(path: path, oldText: file, newText: new)] : [], detail: nil))
+            }
+            add(.agent(String(repeating: "done ", count: 200)), .agent)
+        }
+        var items: [LayoutItem] = []
+        let layout = instructions { items = layoutItems(rows: rows.map(\.chatRow), layout: standardLayout(), busy: false) }
+        let copy = instructions { _ = workEntries(rows: copies) }
+        print("chat layout: \(rows.count) rows, \(items.count) items, \(layout) instructions, copying \(copy)")
+        #expect(items.count == 150 * 4)
+        #expect(layout < copy * 2)
+    }
+
+    /// The fewest instructions this thread retired over three runs of `work`.
+    private func instructions(_ work: () -> Void) -> UInt64 {
+        typealias SelfCounts = @convention(c) (Int32, UnsafeMutableRawPointer, Int) -> Int32
+        // The kernel's per-thread counters (libsystem_kernel, no public header): kind 1 fills
+        // instructions, then cycles.
+        let selfCounts = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "thread_selfcounts")!, to: SelfCounts.self)
+        func retired() -> UInt64 {
+            var counts: [UInt64] = [0, 0]
+            let status = counts.withUnsafeMutableBytes { selfCounts(1, $0.baseAddress!, $0.count) }
+            precondition(status == 0, "this Mac does not count a thread's instructions")
+            return counts[0]
+        }
+        return (0..<3).map { _ in
+            let before = retired()
+            work()
+            return retired() - before
+        }.min()!
+    }
+
     @Test func theLayoutSettingsReachTheAppearance() {
         #expect(ChatAppearance.standard.layout == standardLayout())
         let set = SettingInfo(key: "chat.work.summary", value: "both", origin: .machine, default: "time", help: "")

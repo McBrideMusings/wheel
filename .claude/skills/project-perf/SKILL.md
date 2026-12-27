@@ -33,7 +33,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | plugin components | `bash .claude/skills/project-verify/tools/perf-components.sh` | anything under `clients/gpui/plugin-view`; a change to how the client draws or lays out a plugin page |
 | plugin page | `bash .claude/skills/project-verify/tools/perf-plugin-page.sh` (limit: under 10 ms added to the median request with 43 packages in the project; 3.5 ms measured with a debug `wheeld`) | `daemon/src/plugin_pages.rs`, `daemon/src/proxy.rs`, or how `daemon/src/plugins.rs` finds a package |
 | canvas drag | `cargo test -p wheel-luau --release --test canvas_perf -- --ignored --nocapture` (limit: median under 4 ms per pointer event over 500 rounded rectangles with text; 2.7 ms measured, 8.4 ms before the command list read by position) | `clients/gpui/luau/src/lib.rs` `to_json`, `clients/gpui/luau/src/ui.luau`'s recorder, `clients/gpui/luau/src/canvas.rs` |
-| chat layout | `cargo test -p wheel-chat --test layout_cost` | anything under `chat/` |
+| chat layout | `cargo test -p wheel-chat --test layout_cost`, then `make chat-lib && swift test --package-path apple/WheelKit --filter aLongTranscriptCostsLittleMoreThanCopyingItsRows` | anything under `chat/`; how WheelKit hands transcript rows to it (`ChatRows.swift`, `AgentChat.rebuildItems`) |
 
 ## chat
 
@@ -240,15 +240,21 @@ A component over the limit is fixed or filed, never given less data.
 
 ## chat layout
 
-The iPhone relays a chat out each time a call or a message arrives: every row crosses to the shared chat library
-(`chat/`, ADR-0067) and folds there. `chat/tests/layout_cost.rs` builds finished turns (a message, a thought, ten
-calls of which five edit a file, a reply) and counts the bytes one `layout_items` call allocates, a number the
-machine's load does not change. It does not see work that allocates nothing.
+The iPhone relays a chat out each time a call or a message arrives: every row, its diffs' text
+included, crosses to the shared chat library (`chat/`, ADR-0067) and folds there. Both tests build
+finished turns (a message, a thought, ten calls of which five edit a file, a reply) and count work,
+not time, so the machine's load does not change the answer.
+
+`chat/tests/layout_cost.rs` counts the bytes one `layout_items` call allocates. WheelKit's test
+counts the instructions of the whole path, `layoutItems(rows: rows.map(\.chatRow), ...)`, on 150
+turns editing 80-line files, against one `workEntries` call that copies the same rows through the
+library and does no layout; it prints both counts.
 
 | Measure | Limit | Now | Broken |
 | --- | --- | --- | --- |
-| bytes for 150 turns editing 80-line files, against the same turns editing 1-line files | equal | 0.5 MB and 0.5 MB | 26.6 MB (every edit's diff computed to decide whether a turn gets an edits card) |
+| bytes for 80-line edits against 1-line edits | equal | 0.5 MB and 0.5 MB | 26.6 MB (every edit's diff computed to decide whether a turn gets an edits card) |
 | bytes for 150 turns against 15 turns | 15 times | passes | |
+| instructions for the whole path against copying its rows | 2 times | 0.95 times | 8 times (each diff's lines split and rejoined in `ChatRows.swift`); 29 times (every diff's text read once per turn in the fold) |
 
 ## Adding a measure
 
