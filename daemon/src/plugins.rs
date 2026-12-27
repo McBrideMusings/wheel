@@ -1749,7 +1749,7 @@ mod tests {
         assert!(tokio::time::timeout(second, rx.recv()).await.is_err(), "a build's writes woke a read");
 
         std::fs::write(package.join("main.luau"), "-- two").unwrap();
-        let mut changed = tokio::time::timeout(5 * second, rx.recv()).await.unwrap().unwrap();
+        let mut changed = rx.recv().await.unwrap();
         for more in crate::fswatch::settle(&mut rx, second, 5 * second).await {
             changed.add(more);
         }
@@ -1794,6 +1794,7 @@ mod tests {
             std::os::unix::fs::symlink(&new, base.join("next")).unwrap();
             std::fs::rename(base.join("next"), plugins.join("p")).unwrap();
             state.sync_plugin_watch_now().await;
+            // The repointed package's script reaches the pane.
             let sent = async {
                 loop {
                     if let ServerMsg::PluginSource { source: got, .. } = events.recv().await.unwrap() {
@@ -1803,8 +1804,7 @@ mod tests {
                     }
                 }
             };
-            let sent = tokio::time::timeout(std::time::Duration::from_secs(5), sent).await;
-            assert!(sent.is_ok(), "round {round}: the repointed package's script never reached the pane");
+            sent.await;
         }
     }
 

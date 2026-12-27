@@ -517,7 +517,7 @@ mod tests {
     }
 
     async fn next_value(rx: &mut broadcast::Receiver<Update>) -> Value {
-        match tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.unwrap().unwrap() {
+        match rx.recv().await.unwrap() {
             Update::Value(v) => v,
             other => panic!("not a value: {other:?}"),
         }

@@ -318,7 +318,8 @@ mod tests {
             move |path: &Path| {
                 if path.ends_with("Documents") {
                     looks.fetch_add(1, Ordering::SeqCst);
-                    let _ = released.lock().unwrap().recv();
+                    // It ends by itself after a minute, so a reply that waited for it reads not waiting.
+                    let _ = released.lock().unwrap().recv_timeout(Duration::from_secs(60));
                 }
                 None
             }
@@ -329,16 +330,10 @@ mod tests {
             Duration::from_millis(20),
             Duration::from_millis(1),
         );
-        let begun = Instant::now();
         let mut last = probe.access();
         for _ in 0..50 {
             last = probe.access();
         }
-        assert!(
-            begun.elapsed() < Duration::from_secs(10),
-            "51 replies took {:?}",
-            begun.elapsed()
-        );
         assert_eq!(looks.load(Ordering::SeqCst), 1, "one look at the folder that waits");
         assert!(last.folders[0].allowed && !last.folders[0].waiting);
         assert!(!last.folders[1].allowed && last.folders[1].waiting);

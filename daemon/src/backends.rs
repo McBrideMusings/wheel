@@ -3191,7 +3191,7 @@ mod tests {
         async fn quit(&self) {
             let (ack, done) = oneshot::channel();
             self.cmd.send(Cmd::Quit(ack)).unwrap();
-            tokio::time::timeout(Duration::from_secs(5), done).await.expect("quit is acknowledged").unwrap();
+            done.await.expect("quit is acknowledged");
         }
 
         /// The supervisor task has ended: its command channel is closed.

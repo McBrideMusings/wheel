@@ -31,6 +31,7 @@
 //! - "think then hold" streams the thought `thinking` at once, then holds for 10 s unless
 //!   interrupted;
 //! - "hold first N" stays silent for N ms (3000 when no number follows) unless interrupted;
+//! - "hold until PATH" stays silent until the file PATH exists, unless interrupted;
 //! - "die now" exits with status 3 mid-turn.
 //!
 //! Run under the name `codex` (`codex [resume <id>]`) it is a stand-in for the Codex TUI in a
@@ -512,6 +513,11 @@ async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: Strin
                 _ = tokio::time::sleep(Duration::from_millis(ms)) => {}
                 _ = waiting => {}
             }
+        }
+    }
+    if let Some(file) = prompt.split("hold until ").nth(1).and_then(|rest| rest.split_whitespace().next()) {
+        while !std::path::Path::new(file).exists() && !state.interrupted.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
     if prompt.contains("show voice") {

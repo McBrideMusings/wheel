@@ -1022,12 +1022,17 @@ async fn a_ping_is_answered_while_a_request_is_still_being_handled() {
 
     send_config_set(&mut ws, &agent, 2, "model", "sonnet").await;
     ws.stream.send(Message::Ping(Default::default())).await.unwrap();
-    // The request takes 3 s, so a pong inside 2 s did not wait for it.
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !matches!(ws.stream.next().await.unwrap().unwrap(), Message::Pong(_)) {}
-    })
-    .await
-    .expect("a pong while the request is still being handled");
+    // The request takes 3 s: its reply ahead of the pong means the ping waited for it.
+    loop {
+        match ws.stream.next().await.unwrap().unwrap() {
+            Message::Pong(_) => break,
+            Message::Text(text) => {
+                let msg: ServerMsg = serde_json::from_str(&text).unwrap();
+                assert!(!matches!(msg, ServerMsg::Ok { req: 2 } | ServerMsg::Error { req: Some(2), .. }), "the pong waited for the request: {msg:?}");
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Every `mode` event in `agent`'s transcript, read through a fresh attach.
@@ -1139,16 +1144,12 @@ async fn running_background_tasks_reach_clients_with_command_call_and_live_outpu
     assert_eq!((sub.tool_uses, sub.last_tool.as_deref(), sub.tokens), (Some(2), Some("Bash"), Some(26666)));
     assert_eq!(footer.tasks[2].name, "code-reviewer: review the diff");
 
-    // A write to the output file reaches every client within the second the footer waits.
+    // A write to the output file reaches every client.
     let path = shell.output_path.clone().unwrap();
     let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
     std::io::Write::write_all(&mut file, b"\x1b]9;4;1;90\x07line 4\n").unwrap();
     drop(file);
-    let footer = tokio::time::timeout(Duration::from_secs(5), footer_until(&mut ws, &agent, |f| {
-        f.tasks.first().is_some_and(|t| t.tail.last().map(String::as_str) == Some("line 4"))
-    }))
-    .await
-    .expect("the new line reaches the footer");
+    let footer = footer_until(&mut ws, &agent, |f| f.tasks.first().is_some_and(|t| t.tail.last().map(String::as_str) == Some("line 4"))).await;
     assert_eq!((footer.tasks[0].output_bytes, footer.tasks[0].percent), (50, Some(90)));
     assert_eq!(footer.tasks[1].percent, None);
 
@@ -1168,14 +1169,8 @@ async fn running_background_tasks_reach_clients_with_command_call_and_live_outpu
 
     // Stopping the command asks the agent; it leaves the running list for the finished one,
     // stopped, with the last lines it wrote.
-    send(&mut ws, ClientMsg::TaskStop { req: Some(43), agent: agent.clone(), task: "bash-1".into() }).await;
-    loop {
-        match recv(&mut ws).await {
-            ServerMsg::Ok { req: 43 } => break,
-            ServerMsg::Error { req: Some(43), message, .. } => panic!("task stop failed: {message}"),
-            _ => {}
-        }
-    }
+    // The footer the stop causes can arrive before the reply, so `client_op` keeps it.
+    client_op(&mut ws, 43, ClientMsg::TaskStop { req: Some(43), agent: agent.clone(), task: "bash-1".into() }).await;
     let footer = footer_until(&mut ws, &agent, |f| f.tasks.len() == 2 && f.finished.len() == 1).await;
     assert!(footer.stops_tasks, "Claude Code stops one task on request");
     let stopped = &footer.finished[0];
@@ -1736,13 +1731,8 @@ async fn start_pane_returns_starting_when_the_agent_is_not_ready_in_time() {
     timing.start_wait = Duration::from_millis(200);
     let (url, _, _) = start_daemon_timed(&never_ready_agent(), None, timing).await;
     let (_, pane) = space(&url, "/tmp").await;
-    let began = std::time::Instant::now();
+    // The agent never answers, so a reply at all means the wait ran out.
     let reply = pane_start_reply(&url, &pane, "first task").await;
-    assert!(
-        began.elapsed() < Duration::from_secs(10),
-        "{:?}",
-        began.elapsed()
-    );
     let ServerMsg::Started {
         agent: Some(agent),
         state: Some(AgentState::Starting),
@@ -5901,7 +5891,6 @@ async fn pane_start_runs_the_agent_on_the_model_asked_for_and_status_shows_it() 
     // A model the agent does not offer fails the start at once with the agent's reason, and the
     // pane that was started with it keeps no agent.
     let (_, other) = space(&url, "/tmp").await;
-    let asked = std::time::Instant::now();
     send(
         &mut ws,
         ClientMsg::PaneStart {
@@ -5918,25 +5907,19 @@ async fn pane_start_runs_the_agent_on_the_model_asked_for_and_status_shows_it() 
     )
     .await;
     loop {
-        if let ServerMsg::Error {
-            req: Some(9321),
-            message,
-            ..
-        } = recv(&mut ws).await
-        {
-            assert!(
-                message.contains("does not know the model no-such-model"),
-                "{message}"
-            );
-            assert!(!message.contains("gave up after"), "a refusal is not retried: {message}");
-            break;
+        match recv(&mut ws).await {
+            ServerMsg::Error { req: Some(9321), message, .. } => {
+                assert!(message.contains("does not know the model no-such-model"), "{message}");
+                assert!(!message.contains("gave up after"), "a refusal is not retried: {message}");
+                break;
+            }
+            reply @ ServerMsg::Started { req: 9321, .. } => panic!("the start was not refused: {reply:?}"),
+            _ => {}
         }
     }
-    assert!(asked.elapsed() < Duration::from_secs(5), "the refusal took {:?}", asked.elapsed());
     // Codex is asked for its model list first, so an unknown one fails the start too, and a
     // known one shows in the listing.
     let (_, third) = space(&url, "/tmp").await;
-    let asked = std::time::Instant::now();
     send(
         &mut ws,
         ClientMsg::PaneStart {
@@ -5953,21 +5936,16 @@ async fn pane_start_runs_the_agent_on_the_model_asked_for_and_status_shows_it() 
     )
     .await;
     loop {
-        if let ServerMsg::Error {
-            req: Some(9322),
-            message,
-            ..
-        } = recv(&mut ws).await
-        {
-            assert!(
-                message.contains("does not know the model no-such-model"),
-                "{message}"
-            );
-            assert!(!message.contains("gave up after"), "a refusal is not retried: {message}");
-            break;
+        match recv(&mut ws).await {
+            ServerMsg::Error { req: Some(9322), message, .. } => {
+                assert!(message.contains("does not know the model no-such-model"), "{message}");
+                assert!(!message.contains("gave up after"), "a refusal is not retried: {message}");
+                break;
+            }
+            reply @ ServerMsg::Started { req: 9322, .. } => panic!("the start was not refused: {reply:?}"),
+            _ => {}
         }
     }
-    assert!(asked.elapsed() < Duration::from_secs(5), "the refusal took {:?}", asked.elapsed());
     let started = client_op(
         &mut ws,
         9323,
@@ -6518,16 +6496,13 @@ async fn one_client_holds_voice_and_a_claim_elsewhere_takes_it() {
         }
     };
     assert_ne!(phone_id, mac_id);
-    let lost = tokio::time::timeout(std::time::Duration::from_secs(1), async {
-        loop {
-            let owner = next_lease(&mut phone, "voice").await;
-            if owner != Some(phone_id.clone()) {
-                break owner;
-            }
+    // The phone hears the Mac took voice without asking.
+    let lost = loop {
+        let owner = next_lease(&mut phone, "voice").await;
+        if owner != Some(phone_id.clone()) {
+            break owner;
         }
-    })
-    .await
-    .expect("the phone hears within a second that the Mac took voice");
+    };
     assert_eq!(lost, Some(mac_id.clone()));
 
     // A client that missed that event reads the holder from `status`.
@@ -6676,6 +6651,14 @@ async fn voice_said(ws: &mut Ws, turn: u64) -> (String, u64, Vec<u64>, bool) {
     }
 }
 
+/// A message the fake agent stays silent on until the returned file exists.
+fn hold_until() -> (String, std::path::PathBuf) {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let release = std::env::temp_dir().join(format!("wheel-release-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    let _ = std::fs::remove_file(&release);
+    (format!("hold until {}", release.display()), release)
+}
+
 /// Each client's call holds a lease of its own: two connections keep a call each, on two agents or
 /// one, and a connection moving its call to a new lease keeps it when it gives the old one up.
 #[tokio::test(flavor = "multi_thread")]
@@ -6809,16 +6792,16 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
 
     // Case 1: the voice agent acknowledges the message while the voiced agent is still silent,
     // then speaks the gist of its reply once the turn ends.
-    let turn = queue_turn(&mut chat, 208, &agent, "hold first 3000 then answer").await;
-    let (ack, ack_ms, _, is_reply) = voice_said(&mut phone, turn).await;
+    let (held, release) = hold_until();
+    let turn = queue_turn(&mut chat, 208, &agent, &held).await;
+    let (ack, _, _, is_reply) = voice_said(&mut phone, turn).await;
     assert!(!is_reply, "an acknowledgement is not the reply");
     let acked_at = wheel_proto::unix_ms_now();
-    assert_eq!(ack, "Voice says: hold first 3000 then answer.");
-    assert!(ack_ms < 2500, "acknowledged {ack_ms} ms after sending");
-    let (gist, gist_ms, _, is_reply) = voice_said(&mut phone, turn).await;
+    assert_eq!(ack, format!("Voice says: {held}."));
+    std::fs::write(&release, "").unwrap();
+    let (gist, _, _, is_reply) = voice_said(&mut phone, turn).await;
     assert!(is_reply, "the line about the finished reply says so");
-    assert_eq!(gist, "Voice says: echo: hold first 3000 then answer.");
-    assert!(gist_ms >= 3000, "the gist comes after the reply, {gist_ms} ms after sending");
+    assert_eq!(gist, format!("Voice says: echo: {held}."));
 
     // Case 3: the voiced agent's transcript holds its full reply and nothing the voice agent said.
     let mut fresh = connect(&url).await;
@@ -6829,7 +6812,7 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
         .expect("the turn ended");
     assert!(acked_at < ended_at, "voice spoke at {acked_at}, the turn ended at {ended_at}");
     let transcript: String = events.iter().filter_map(|e| match &e.event { AgentEvent::Text { text } => Some(text.as_str()), _ => None }).collect();
-    assert!(transcript.contains("echo: hold first 3000 then answer"), "{transcript}");
+    assert!(transcript.contains(&format!("echo: {held}")), "{transcript}");
     assert!(!transcript.contains("Voice says"), "{transcript}");
 
     // A new message interrupts what the voice agent is still saying about the last one.
@@ -6935,13 +6918,14 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
 
     // Case 1: the voice agent speaks the message while the voiced agent is silent, then the gist
     // of its reply, which is the whole prompt echoed: the voice line rides beside the message.
-    let turn = queue_turn(&mut chat, 4, &agent, "hold first 3000 then answer").await;
-    let (ack, ack_ms, _, _) = voice_said(&mut phone, turn).await;
-    assert_eq!(ack, "Voice says: hold first 3000 then answer.");
-    assert!(ack_ms < 2500, "acknowledged {ack_ms} ms after sending");
-    let (gist, gist_ms, _, _) = voice_said(&mut phone, turn).await;
-    assert_eq!(gist, "Voice says: echo: hold first 3000 then answer.");
-    assert!(gist_ms >= 3000, "the gist comes after the reply, {gist_ms} ms after sending");
+    let (held, release) = hold_until();
+    let turn = queue_turn(&mut chat, 4, &agent, &held).await;
+    let (ack, _, _, is_reply) = voice_said(&mut phone, turn).await;
+    assert!(!is_reply, "an acknowledgement is not the reply");
+    assert_eq!(ack, format!("Voice says: {held}."));
+    std::fs::write(&release, "").unwrap();
+    let (gist, _, _, _) = voice_said(&mut phone, turn).await;
+    assert_eq!(gist, format!("Voice says: echo: {held}."));
     let told = reply(&mut chat, &agent, "show voice").await;
     assert!(told.contains("voice: Voice mode is on: the") && !told.contains("(heard)"), "{told:?}");
     let heard = |req| ClientMsg::AgentVoiceHeard { req: Some(req), agent: agent.clone(), heard: "One.".into() };
@@ -7781,7 +7765,7 @@ async fn hook_logged(path: &std::path::Path, event: &str, agent: &str) -> serde_
 }
 
 /// `agent_events_follow` (wheel-2aln.7): a connection with no pane hears every agent's
-/// turn_start and turn_end as the JSON a hook reads, each within a second of the state change.
+/// turn_start and turn_end as the JSON a hook reads, turn_start while the turn still runs.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pane_less_connection_follows_every_agent_event() {
     let (url, _, _daemon) = start_daemon_with(env!("CARGO_BIN_EXE_wheel-fake-agent"), None).await;
@@ -7789,28 +7773,26 @@ async fn a_pane_less_connection_follows_every_agent_event() {
     let ok = client_op(&mut ws, 1, ClientMsg::AgentEventsFollow { req: Some(1) }).await;
     assert!(matches!(ok, ServerMsg::Ok { req: 1 }), "{ok:?}");
     let (space_id, pane) = space(&url, "/tmp").await;
-    let agent = start_agent(&url, &pane, Some("hello")).await;
-    let mut changed: Option<std::time::Instant> = None;
+    let (held, release) = hold_until();
+    let agent = start_agent(&url, &pane, Some(&held)).await;
     let mut seen = Vec::new();
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while seen.len() < 2 {
-        assert!(std::time::Instant::now() < deadline, "no turn_start and turn_end for {agent}: {seen:?}");
-        match recv(&mut ws).await {
-            ServerMsg::AgentStateChanged { agent: a, .. } if a == agent => changed = Some(std::time::Instant::now()),
-            ServerMsg::AgentEventsLine { req: 1, event } if event["agent"] == agent.as_str() => {
-                let since = changed.map(|t| t.elapsed()).unwrap_or_default();
-                assert!(since < Duration::from_secs(1), "{} came {since:?} after the state change", event["event"]);
+        if let ServerMsg::AgentEventsLine { req: 1, event } = recv(&mut ws).await {
+            if event["agent"] == agent.as_str() {
                 assert_eq!((event["pane"].as_str(), event["space"].as_str()), (Some(pane.as_str()), Some(space_id.as_str())), "{event}");
                 seen.push(event["event"].as_str().unwrap_or_default().to_string());
+                // The turn cannot end before this, so turn_start was not held back to its end.
+                if seen.len() == 1 {
+                    std::fs::write(&release, "").unwrap();
+                }
             }
-            _ => {}
         }
     }
     assert_eq!(seen, ["turn_start", "turn_end"]);
 }
 
 /// Decide hooks for different permission requests run at the same time (wheel-qdrj.9): one hook
-/// that takes 6 s on one request leaves another request's answer unheld.
+/// still running on one request leaves another request's answer unheld.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_decide_hook_holds_up_only_the_request_it_is_deciding() {
     let (url, _, daemon) = start_daemon_with(env!("CARGO_BIN_EXE_wheel-fake-agent"), None).await;
@@ -7820,9 +7802,13 @@ async fn a_slow_decide_hook_holds_up_only_the_request_it_is_deciding() {
     let slow = start_agent(&url, &slow_pane, Some("hello")).await;
     let quick = start_agent(&url, &quick_pane, Some("hello")).await;
     let mut toml = std::fs::read_to_string(&machine).unwrap_or_default();
-    // Slow for the first agent's request, by its name in the event, quick for the other's.
+    // Held for the first agent's request, by its name in the event, quick for the other's.
+    let (_, release) = hold_until();
+    let holding = release.with_extension("holding");
     toml.push_str(&format!(
-        "\n[[hook]]\non = \"permission\"\nrun = 'asked=$(cat); case \"$asked\" in *\\\"{slow}\\\"*) sleep 6;; esac; echo allow'\ndecide = true\n"
+        "\n[[hook]]\non = \"permission\"\nrun = 'asked=$(cat); case \"$asked\" in *\\\"{slow}\\\"*) echo $$ > {holding}; while [ ! -e {release} ]; do sleep 0.05; done;; esac; echo allow'\ndecide = true\n",
+        holding = holding.display(),
+        release = release.display()
     ));
     std::fs::write(&machine, toml).unwrap();
     let mut ws = connect(&url).await;
@@ -7831,6 +7817,12 @@ async fn a_slow_decide_hook_holds_up_only_the_request_it_is_deciding() {
         if let ServerMsg::PermRequested { perm } = recv(&mut ws).await {
             break perm;
         }
+    };
+    let pid = loop {
+        if let Some(pid) = std::fs::read_to_string(&holding).ok().and_then(|p| p.trim().parse::<u32>().ok()) {
+            break pid;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
     };
     let mut ws = connect(&url).await;
     attach_and_send(&mut ws, &quick, "needs permission").await;
@@ -7841,18 +7833,15 @@ async fn a_slow_decide_hook_holds_up_only_the_request_it_is_deciding() {
             }
         }
     };
-    let started = std::time::Instant::now();
-    let resolved = tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            if let ServerMsg::PermResolved { id, .. } = recv(&mut ws).await {
-                if id == quick_perm.id {
-                    return;
-                }
+    loop {
+        if let ServerMsg::PermResolved { id, .. } = recv(&mut ws).await {
+            if id == quick_perm.id {
+                break;
             }
         }
-    })
-    .await;
-    assert!(resolved.is_ok(), "the quick request waited behind the slow hook ({:?})", started.elapsed());
+    }
+    assert!(alive(pid), "the quick request waited behind the slow hook, which is over");
+    std::fs::write(&release, "").unwrap();
 }
 
 /// `[[hook]]` (wheel-zxts.2): a machine hook's command gets every agent's turn_end, permission and

@@ -1956,20 +1956,20 @@ mod retry_tests {
         refuse.store(false, Ordering::SeqCst);
         tokio::time::advance(RETRY * 2).await;
         tokio::time::resume();
-        let msg = tokio::time::timeout(RETRY * 3, events.recv())
+        let msg = events
+            .recv()
             .await
-            .expect("a retry reloads once the watch is set")
-            .unwrap();
+            .expect("a retry reloads once the watch is set");
         assert!(matches!(msg, ServerMsg::PaneReload { pane } if pane == "p1"));
         let row = state.watches().remove(0);
         assert_eq!(row.watching, Some(folder.display().to_string()));
 
         // The watch works after the retry: a write reloads the page again.
         std::fs::write(folder.join("index.html"), "hi").unwrap();
-        let msg = tokio::time::timeout(RETRY * 3, events.recv())
+        let msg = events
+            .recv()
             .await
-            .expect("a write reloads")
-            .unwrap();
+            .expect("a write reloads");
         assert!(matches!(msg, ServerMsg::PaneReload { pane } if pane == "p1"));
 
         state.watchers.lock().unwrap().clear();
@@ -2031,8 +2031,7 @@ mod follow_tests {
             .insert("p1".into(), vec![watch]);
 
         // The first read runs on a blocking thread; wait for it before checking it is the only one.
-        let first = tokio::time::Instant::now() + Duration::from_secs(5);
-        while reads.load(Ordering::SeqCst) == 0 && tokio::time::Instant::now() < first {
+        while reads.load(Ordering::SeqCst) == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(reads.load(Ordering::SeqCst), 1, "the entry was not read to start with");
@@ -2043,10 +2042,10 @@ mod follow_tests {
 
         *named.lock().unwrap() = new.display().to_string();
         std::fs::write(&file, "changed").unwrap();
-        let msg = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        let msg = events
+            .recv()
             .await
-            .expect("a repoint reloads the pane")
-            .unwrap();
+            .expect("a repoint reloads the pane");
         assert!(matches!(msg, ServerMsg::PaneReload { pane } if pane == "p1"));
         assert_eq!(reads.load(Ordering::SeqCst), 2);
         assert_eq!(state.watches()[0].watching, Some(new.display().to_string()));

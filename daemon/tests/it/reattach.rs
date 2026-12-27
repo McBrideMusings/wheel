@@ -47,11 +47,7 @@ async fn send(ws: &mut Ws, msg: ClientMsg) {
 
 async fn recv(ws: &mut Ws) -> ServerMsg {
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(10), ws.next())
-            .await
-            .expect("daemon replied")
-            .unwrap()
-            .unwrap();
+        let frame = ws.next().await.unwrap().unwrap();
         if let Message::Text(text) = frame {
             return serde_json::from_str(&text).unwrap();
         }
@@ -177,18 +173,11 @@ async fn a_flooding_terminal_holds_up_neither_the_control_socket_nor_another_ter
 
     let mut other = term_attach(&url, TOKEN, &quiet).await;
     term_replay(&mut other).await;
-    let started = std::time::Instant::now();
+    // Behind the flood, with the flood's stream never read, neither would arrive at all.
     input(&mut other, "echo quiet-$((40+2))\r").await;
     term_read_until(&mut other, "quiet-42").await;
-    let echoed = started.elapsed();
-    let started = std::time::Instant::now();
     send(&mut ws, ClientMsg::Status { req: Some(8) }).await;
     while !matches!(recv(&mut ws).await, ServerMsg::Status { req: Some(8), .. }) {}
-    let answered = started.elapsed();
-    // Behind the flood, with the flood's stream never read, neither would arrive at all; the bound
-    // only allows for a loaded machine.
-    assert!(echoed < Duration::from_secs(10), "the quiet terminal took {echoed:?} beside the flood");
-    assert!(answered < Duration::from_secs(10), "status took {answered:?} beside the flood");
 
     // The flooded stream still works once read: its next frames are output, or an attached that
     // starts it over when it fell too far behind.

@@ -3,7 +3,6 @@
 
 use crate::common;
 
-use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
@@ -32,11 +31,7 @@ async fn error_reply(name: &str, frame: &str) -> (Option<u64>, String) {
         .await
         .unwrap();
     let reply = loop {
-        let frame = tokio::time::timeout(Duration::from_secs(1), ws.next())
-            .await
-            .expect("daemon replied within a second")
-            .unwrap()
-            .unwrap();
+        let frame = ws.next().await.unwrap().unwrap();
         let Message::Text(text) = frame else { continue };
         if let ServerMsg::Error { req, message, .. } = serde_json::from_str(&text).unwrap() {
             break (req, message);

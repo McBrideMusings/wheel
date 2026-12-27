@@ -3,7 +3,6 @@
 
 use crate::common;
 
-use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -11,7 +10,7 @@ use tokio::net::{TcpListener, TcpStream};
 const TOKEN: &str = "body-after-token-test-token";
 
 /// The status of `method target` sent with `headers`, a megabyte promised and no body byte sent;
-/// `None` when wheeld waits for the body.
+/// a wheeld that waits for the body answers nothing, and nextest ends the test.
 async fn status_with_no_body(addr: &str, method: &str, target: &str, headers: &str) -> Option<u16> {
     let mut tcp = TcpStream::connect(addr).await.unwrap();
     let head = format!(
@@ -19,7 +18,7 @@ async fn status_with_no_body(addr: &str, method: &str, target: &str, headers: &s
     );
     tcp.write_all(head.as_bytes()).await.unwrap();
     let mut buf = [0u8; 64];
-    let n = tokio::time::timeout(Duration::from_secs(2), tcp.read(&mut buf)).await.ok()?.unwrap();
+    let n = tcp.read(&mut buf).await.unwrap();
     String::from_utf8_lossy(&buf[..n]).get(9..12)?.parse().ok()
 }
 

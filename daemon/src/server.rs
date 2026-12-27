@@ -4927,14 +4927,14 @@ mod tests {
         );
         let posts = serde_json::json!({"posts": [{"id": 1}]});
         hub.apply("src", "posts", &params, crate::backends::Update::Value(posts.clone())).unwrap();
-        match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
+        match sent.recv().await.unwrap() {
             ServerMsg::FeedUpdate { req, value, stale, .. } => {
                 assert_eq!((req, value, stale), (Some(7), Some(posts), false), "the reply carries the first value");
             }
             other => panic!("expected the reply, got {other:?}"),
         }
         hub.apply("src", "posts", &params, crate::backends::Update::Value(serde_json::json!({"posts": []}))).unwrap();
-        match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
+        match sent.recv().await.unwrap() {
             ServerMsg::FeedUpdate { req, .. } => assert_eq!(req, None, "later changes are not the reply"),
             other => panic!("expected a change, got {other:?}"),
         }
@@ -5118,13 +5118,13 @@ mod tests {
             .await
             .unwrap();
         let _ = state.grants_changed.send(());
-        match tokio::time::timeout(Duration::from_secs(5), sent.recv()).await.unwrap().unwrap() {
+        match sent.recv().await.unwrap() {
             ServerMsg::Error { req, message, .. } => {
                 assert_eq!(req, Some(7), "the refusal answers the subscribe");
                 assert!(message.contains("is not a plugin pane"), "{message}");
             }
             other => panic!("expected the refusal, got {other:?}"),
         }
-        tokio::time::timeout(Duration::from_secs(5), forward).await.unwrap().unwrap();
+        forward.await.unwrap();
     }
 }

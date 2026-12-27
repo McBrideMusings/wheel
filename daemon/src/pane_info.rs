@@ -352,6 +352,28 @@ fn footer_login(harness: &str, logins: usize, account: Option<wheel_proto::Usage
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two silent Mac apps and a silent phone: each side of `pane info` has one deadline however
+    /// many clients it has, and the sides wait together. Time is tokio's paused clock.
+    #[tokio::test(start_paused = true)]
+    async fn silent_browsers_cost_one_wait_in_all() {
+        let base = crate::test_support::scratch();
+        let state = crate::server::AppState::new("/dev/null".into(), "t".into(), base.join("inst"), "/bin/false".into());
+        let space = state.space_create(Some(base.display().to_string()), None, None, None).unwrap();
+        let wheel_proto::Node::Pane { id: pane, .. } = space.root else { panic!("a new space is one pane") };
+        state.pane_set_kind(&pane, wheel_proto::NewPaneKind::Browser, None, None, Some("https://home.example/".into()), None).await.unwrap();
+        let mut queues = Vec::new();
+        for (port, side, name) in [(1, crate::render::Side::Mac, "a"), (2, crate::render::Side::Mac, "b"), (3, crate::render::Side::Phone, "p")] {
+            let (out, queue) = tokio::sync::mpsc::channel(4);
+            state.renderers.offer(std::net::SocketAddr::from(([127, 0, 0, 1], port)), out, None, side, name.into());
+            queues.push(queue);
+        }
+        let started = tokio::time::Instant::now();
+        let (_, _, fields, _, _) = state.pane_info(&pane).await.unwrap();
+        assert_eq!(started.elapsed(), std::time::Duration::from_secs(3));
+        let silent: Vec<_> = fields.iter().filter(|f| f.value == "no answer within 3s").map(|f| f.label.as_str()).collect();
+        assert_eq!(silent, ["Mac", "Phone p"]);
+    }
     use wheel_proto::{UsageAccount, UsageInfo, UsageKind, UsageReading};
 
     fn account(billing: Option<&str>) -> Option<UsageAccount> {

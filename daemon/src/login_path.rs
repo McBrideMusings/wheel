@@ -14,7 +14,7 @@ use std::io::Read as _;
 use std::os::fd::AsRawFd as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// How long the shell has to print PATH. The first probe holds up restoring the layout, so a
@@ -127,95 +127,107 @@ fn ask_shell(
     count: usize,
     limit: Duration,
 ) -> Result<Vec<String>, Failed> {
-    let failed = |why: String| Failed {
+    Asking::start(shell, cwd, script)?.answer(what, count, limit)
+}
+
+fn failed(why: String) -> Failed {
+    Failed {
         why,
         timed_out: false,
-    };
-    let name = Path::new(shell)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(shell)
-        .to_string();
-    let mut command = Command::new(shell);
-    command
-        .args(["-ilc", script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    if let Some(cwd) = cwd {
-        command.current_dir(cwd);
     }
-    // SAFETY: setsid is async-signal-safe and touches no memory of this process. A new session
-    // makes the shell lead its own group, with no terminal to wait on.
-    unsafe {
-        command.pre_exec(|| match libc::setsid() {
-            -1 => Err(std::io::Error::last_os_error()),
-            _ => Ok(()),
-        });
-    }
-    let start = Instant::now();
-    let mut child = command
-        .spawn()
-        .map_err(|e| failed(format!("could not start {shell}: {e}")))?;
-    let pid = child.id() as libc::pid_t;
-    let watch = Watchdog::start(pid);
-    let mut out = child.stdout.take().expect("stdout is piped");
+}
 
-    let mut bytes = Vec::new();
-    let mut chunk = [0u8; 4096];
-    let answer = loop {
-        let parts: Vec<&[u8]> = bytes.split(|b| *b == MARK).collect();
-        if parts.len() >= count + 2 {
-            break Ok(parts[1..=count]
-                .iter()
-                .map(|p| String::from_utf8_lossy(p).into_owned())
-                .collect());
+/// A shell that has been started and not yet waited for.
+struct Asking {
+    name: String,
+    child: Child,
+    watch: Option<Watchdog>,
+}
+
+impl Asking {
+    fn start(shell: &str, cwd: Option<&Path>, script: &str) -> Result<Asking, Failed> {
+        let name = Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or(shell).to_string();
+        let mut command = Command::new(shell);
+        command.args(["-ilc", script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
         }
-        if bytes.len() > MOST {
-            break Err(failed(format!("{name} -il printed over 256 KB without {what}, so it was stopped; something in its startup files prints without end")));
-        }
-        let Some(left) = limit.checked_sub(start.elapsed()).filter(|l| !l.is_zero()) else {
-            break Err(Failed {
-                why: format!("{name} -il did not finish within {} s, so it was stopped; something in its startup files waits for input, or the Mac was too busy", limit.as_secs()),
-                timed_out: true,
+        // SAFETY: setsid is async-signal-safe and touches no memory of this process. A new session
+        // makes the shell lead its own group, with no terminal to wait on.
+        unsafe {
+            command.pre_exec(|| match libc::setsid() {
+                -1 => Err(std::io::Error::last_os_error()),
+                _ => Ok(()),
             });
-        };
-        let mut poller = libc::pollfd {
-            fd: out.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let millis = left.as_millis().clamp(1, i32::MAX as u128) as i32;
-        // SAFETY: one pollfd, owned by this frame, for a descriptor `out` keeps open.
-        let ready = unsafe { libc::poll(&mut poller, 1, millis) };
-        if ready < 0 {
-            let e = std::io::Error::last_os_error();
-            if e.kind() == std::io::ErrorKind::Interrupted {
+        }
+        let child = command.spawn().map_err(|e| failed(format!("could not start {shell}: {e}")))?;
+        let watch = Watchdog::start(child.id() as libc::pid_t);
+        Ok(Asking { name, child, watch })
+    }
+
+    /// Wait up to `limit` for the `count` values, then stop the shell's group.
+    fn answer(self, what: &str, count: usize, limit: Duration) -> Result<Vec<String>, Failed> {
+        let Asking { name, mut child, watch } = self;
+        let start = Instant::now();
+        let pid = child.id() as libc::pid_t;
+        let mut out = child.stdout.take().expect("stdout is piped");
+
+        let mut bytes = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let answer = loop {
+            let parts: Vec<&[u8]> = bytes.split(|b| *b == MARK).collect();
+            if parts.len() >= count + 2 {
+                break Ok(parts[1..=count].iter().map(|p| String::from_utf8_lossy(p).into_owned()).collect());
+            }
+            if bytes.len() > MOST {
+                break Err(failed(format!(
+                    "{name} -il printed over 256 KB without {what}, so it was stopped; something in its startup files prints without end"
+                )));
+            }
+            let Some(left) = limit.checked_sub(start.elapsed()).filter(|l| !l.is_zero()) else {
+                break Err(Failed {
+                    why: format!(
+                        "{name} -il did not finish within {} s, so it was stopped; something in its startup files waits for input, or the Mac was too busy",
+                        limit.as_secs()
+                    ),
+                    timed_out: true,
+                });
+            };
+            let mut poller = libc::pollfd {
+                fd: out.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let millis = left.as_millis().clamp(1, i32::MAX as u128) as i32;
+            // SAFETY: one pollfd, owned by this frame, for a descriptor `out` keeps open.
+            let ready = unsafe { libc::poll(&mut poller, 1, millis) };
+            if ready < 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break Err(failed(format!("wheeld could not wait for {name} -il to print {what}: {e}")));
+            }
+            if ready == 0 {
                 continue;
             }
-            break Err(failed(format!(
-                "wheeld could not wait for {name} -il to print {what}: {e}"
-            )));
+            match out.read(&mut chunk) {
+                Ok(0) => break Err(failed(format!("{name} -il exited without printing {what}"))),
+                Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => break Err(failed(format!("wheeld could not read what {name} -il printed: {e}"))),
+            }
+        };
+        // The shell may be done while something its startup files began is not; the child is not
+        // reaped until after the signal, so its pid, and the group's, cannot have been reused.
+        // SAFETY: a signal to a process group this function made.
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+        let _ = child.wait();
+        if let Some(watch) = watch {
+            watch.stand_down();
         }
-        if ready == 0 {
-            continue;
-        }
-        match out.read(&mut chunk) {
-            Ok(0) => break Err(failed(format!("{name} -il exited without printing {what}"))),
-            Ok(n) => bytes.extend_from_slice(&chunk[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => break Err(failed(format!("wheeld could not read what {name} -il printed: {e}"))),
-        }
-    };
-    // The shell may be done while something its startup files began is not; the child is not
-    // reaped until after the signal, so its pid, and the group's, cannot have been reused.
-    // SAFETY: a signal to a process group this function made.
-    unsafe { libc::kill(-pid, libc::SIGKILL) };
-    let _ = child.wait();
-    if let Some(watch) = watch {
-        watch.stand_down();
+        answer
     }
-    answer
 }
 
 /// A forked process that kills the shell's group if wheeld dies before [`Watchdog::stand_down`]:
@@ -294,15 +306,28 @@ mod tests {
 
     #[test]
     fn a_shell_that_never_prints_path_is_stopped_with_its_group() {
-        let (shell, group) = sleeper_shell("wheel-login-path");
-        let start = Instant::now();
-        let failed = probe(&shell.display().to_string(), Duration::from_millis(500)).unwrap_err();
-        std::fs::remove_file(&shell).unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = crate::test_support::scratch();
+        let (shell, group, ran_out) = (root.join("shell"), root.join("group"), root.join("ran_out"));
+        // The shell writes `$$`, the group it leads, once its background sleep is running. It
+        // writes `ran_out` only if it is left to end by itself, a minute on.
+        let script = format!(
+            "#!/bin/sh\nsleep 600 &\necho $$ > {0}.tmp && mv {0}.tmp {0}\nsleep 60 && : > {1}\n",
+            group.display(),
+            ran_out.display()
+        );
+        std::fs::write(&shell, script).unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let asking = Asking::start(&shell.display().to_string(), None, "").unwrap();
+        // The limit starts once the shell has run, however long a loaded Mac takes to start it.
+        assert!(wait_for(|| read_group(&group).is_some(), true), "the shell never started");
+        let group = read_group(&group).unwrap();
+        let failed = asking.answer("PATH", 1, Duration::from_millis(500)).unwrap_err();
         assert!(failed.timed_out, "{failed:?}");
-        assert!(start.elapsed() < Duration::from_secs(2));
-        let group = read_group(&group).expect("the shell wrote its group");
+        assert!(!ran_out.exists(), "the probe waited for the shell to end by itself");
         assert!(wait_for(|| group_alive(group), false), "the shell's group outlived the probe");
     }
+
     #[test]
     fn the_shell_is_asked_from_the_directory_the_agent_runs_in() {
         use std::os::unix::fs::PermissionsExt as _;
