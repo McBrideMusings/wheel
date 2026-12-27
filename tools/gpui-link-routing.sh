@@ -8,7 +8,8 @@
 # in a page is covered by `opens_in_os`'s unit test and the chat cases here; chat links are driven
 # through the debug server's /link. A page opens a window only from the person's own click or key
 # (`no_popups_unasked`), and /web/eval is neither, so a `window.open` is checked only to open
-# nothing when no click asked for it (B3). The hidden app records a system open
+# nothing when no click asked for it (B3). A file: page reads only its own folder, however the pane
+# got to it (F1-F12). The hidden app records a system open
 # in /state `last_link` with `skipped: true` and opens nothing.
 #
 #   tools/gpui-link-routing.sh [path to wheel-gpui]
@@ -206,6 +207,36 @@ download() {
 download "D1 a clicked link redirected to a download is handed on" handed evaljs "$BROWSER" 'document.getElementById("zip").click(); "clicked"'
 download "D2 an address the pane was sent to, redirected to a download, is handed on" handed w pane page "$BROWSER" "http://127.0.0.1:$WEB/start"
 download "D3 a redirect the page started itself says it cannot be shown" refused evaljs "$BROWSER" 'location = "/start"; "gone"'
+
+echo "== a file: page reads only its own folder"
+# root/evil/index.html asks for root/outside.js, which is above its folder; root/top.html is beside it.
+mkdir -p "$T/root/evil"
+echo 'window.outside = 1' > "$T/root/outside.js"
+printf '<!doctype html><title>top</title><script src="outside.js"></script><a id="go" href="evil/index.html">go</a>' > "$T/root/top.html"
+printf '<!doctype html><title>evil</title><script src="../outside.js"></script>' > "$T/root/evil/index.html"
+# open <file under root>; go <script>: the pane is sent there, or the page's own script moves it.
+open() { w pane page "$BROWSER" "file://$T/root/$1" > /dev/null; }
+go() { evaljs "$BROWSER" "$1; \"gone\"" > /dev/null; }
+# shows <case> <title> <loaded|blocked>: wait for that page, then see whether it read outside.js.
+shows() {
+  if ! out=$(wait_eval "$BROWSER" 'document.readyState + " " + document.title + " " + (window.outside === 1 ? "loaded" : "blocked")' "complete $2 "); then
+    fail "$1: page $2 never showed: $out"; return
+  fi
+  case "$out" in *"complete $2 $3"*) pass "$1: $2 $3" ;; *) fail "$1: wanted $2 $3, got $out" ;; esac
+}
+open evil/index.html; shows "F1 the parent of the folder is blocked" evil blocked
+open top.html; shows "F2 a page's own folder loads" top loaded
+open evil/index.html; shows "F3 blocked after the wider page" evil blocked
+go 'history.back()'; shows "F4 Back to the wider page shows it" top loaded
+open evil/index.html; shows "F5 wide, narrow, Back, narrow" evil blocked
+go 'history.back()'; shows "F6 Back again" top loaded
+go 'history.forward()'; shows "F7 wide, narrow, Back, Forward" evil blocked
+go 'history.back()'; shows "F8 Back keeps its place in the history" top loaded
+go 'document.getElementById("go").click()'; shows "F9 the wider page's own link to the narrow one" evil blocked
+go 'history.back()'; shows "F10 Back from the link" top loaded
+go 'history.forward()'; shows "F11 Forward to the linked page" evil blocked
+
+grep -q "web content process ended" "$T/app.out" && fail "F12 a process ended for its folder was taken as a lost page: $(grep -m1 'web content process ended' "$T/app.out")" || pass "F12 a process ended for its folder reloads nothing"
 
 echo "== chat"
 AGENT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["agent"])' "$T/start.txt")

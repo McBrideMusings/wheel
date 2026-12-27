@@ -27,6 +27,8 @@ use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSJSONSerialization, NSJSONWritingOptions, NSKeyValueChangeKey,
     NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
 };
+#[cfg(target_os = "macos")]
+use objc2_foundation::NSOperationQueue;
 use objc2_web_kit::{
         WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
@@ -191,6 +193,8 @@ struct Page {
 /// The browser and web pages of one window, by pane id.
 pub struct Pages {
     me: Weak<Pages>,
+    /// While Pages ends a web content process itself (`end_process`), which WebKit reports as a loss.
+    ending: Cell<bool>,
     frames: UnboundedSender<Frame>,
     pages: RefCell<HashMap<String, Page>>,
     /// The view [`Pages::warm`] made to start the web content process.
@@ -235,6 +239,10 @@ define_class!(
             let Some(p) = self.pages() else { return handler.call((WKNavigationActionPolicy::Allow,)) };
             let pane = &self.ivars().pane;
             if !p.allows(pane, action) {
+                return handler.call((WKNavigationActionPolicy::Cancel,));
+            }
+            #[cfg(target_os = "macos")]
+            if p.reads_wider(pane, action) {
                 return handler.call((WKNavigationActionPolicy::Cancel,));
             }
             // A loopback browser's page starts with the scripts its address wants, made before it loads.
@@ -376,6 +384,11 @@ fn folder_path(url: &NSURL) -> String {
     let Some(url) = url.standardizedURL() else { return String::new() };
     let path = url.path().map(|p| p.to_string()).unwrap_or_default();
     if url.hasDirectoryPath() && !path.ends_with('/') { format!("{path}/") } else { path }
+}
+
+/// Whether a process that was let read the folder `granted` reads more than the folder `folder`.
+fn holds_more(granted: Option<&str>, folder: &str) -> bool {
+    granted.is_some_and(|g| !g.starts_with(folder))
 }
 
 /// End `view`'s web content process, and with it what it was let read; its history stays.
@@ -571,6 +584,7 @@ impl Pages {
             capture,
             #[cfg(target_os = "macos")]
             popups: RefCell::default(),
+            ending: Cell::new(false),
             #[cfg(target_os = "macos")]
             next_popup: Cell::new(1),
         });
@@ -1056,9 +1070,9 @@ impl Pages {
             // A web content process keeps every folder it was let read, so one holding more than
             // this folder ends here and the load starts another.
             let path = folder_path(&folder);
-            let wider = self.with_browser(pane, |_, b| b.granted.replace(path.clone()).is_some_and(|old| !old.starts_with(&path))).unwrap_or(false);
+            let wider = self.with_browser(pane, |_, b| holds_more(b.granted.replace(path.clone()).as_deref(), &path)).unwrap_or(false);
             if wider {
-                end_web_process(&view);
+                self.end_process(&view);
             }
             unsafe { drop(view.loadFileURL_allowingReadAccessToURL(target, &folder)) };
         } else {
@@ -1105,9 +1119,19 @@ impl Pages {
         true
     }
 
+    /// End `view`'s web content process for what it was let read; nothing was lost to load again.
+    fn end_process(&self, view: &WKWebView) {
+        self.ending.set(true);
+        end_web_process(view);
+        self.ending.set(false);
+    }
+
     /// `pane`'s web content process ended. A page whose process ends again within 10 s of loading
     /// again this way ends it itself (out of memory, a crash on load), so it is left blank.
     fn content_ended(&self, pane: &str) {
+        if self.ending.get() {
+            return;
+        }
         let again = self.pages.borrow().get(pane).and_then(|p| p.lost_at).is_some_and(|t| t.elapsed() < Duration::from_secs(10));
         if again {
             let line = format!("web pane {pane} stays blank: its web content process ended again within 10 s of reloading");
@@ -1442,6 +1466,49 @@ impl Pages {
             entry["line"] = json!(line as u32);
         }
         self.emit(json!({"event": "console", "pane": pane, "reset": false, "entries": [entry]}));
+    }
+
+    /// Whether `action` moves a browser pane to a file: page whose folder is narrower than what the
+    /// web content process was let read: WebKit keeps that for the page's own links, and a history
+    /// entry is let read its folder before the app is asked. If so, the process ends and the
+    /// navigation is made again in a new one, so `action` itself must be cancelled.
+    #[cfg(target_os = "macos")]
+    fn reads_wider(&self, pane: &str, action: &WKNavigationAction) -> bool {
+        // A new window's navigation has no frame; the one that loads it in the pane goes through `load`.
+        if !self.is_browser(pane) || !unsafe { action.targetFrame() }.is_some_and(|f: Retained<WKFrameInfo>| unsafe { f.isMainFrame() }) {
+            return false;
+        }
+        let Some(target) = (unsafe { action.request() }).URL().filter(|u| u.isFileURL()) else { return false };
+        let Some(folder) = target.URLByDeletingLastPathComponent() else { return false };
+        let path = folder_path(&folder);
+        let wider = self.with_browser(pane, |_, b| {
+            let wider = holds_more(b.granted.as_deref(), &path);
+            if !wider {
+                b.granted = Some(path.clone());
+            }
+            wider
+        });
+        let (Some(true), Some(view)) = (wider, self.view(pane)) else { return false };
+        // A history entry is gone to again, which keeps Back and Forward; WebKit has made it current already.
+        let entry = matches!(unsafe { action.navigationType() }, WKNavigationType::BackForward | WKNavigationType::Reload)
+            .then(|| unsafe { view.backForwardList().currentItem() })
+            .flatten()
+            .filter(|i| absolute(&*unsafe { i.URL() }) == absolute(&target));
+        let (me, pane) = (self.me.clone(), pane.to_owned());
+        let again = RcBlock::new(move || {
+            let Some(p) = me.upgrade() else { return };
+            match &entry {
+                Some(entry) => {
+                    p.with_browser(&pane, |_, b| b.granted = Some(path.clone()));
+                    p.end_process(&view);
+                    unsafe { drop(view.goToBackForwardListItem(entry)) };
+                }
+                None => p.load(&pane, &target),
+            }
+        });
+        // Not from inside WebKit's question: ending the process there drops what comes next.
+        unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&again) };
+        true
     }
 
     /// Make the scripts the page `action` loads in its main frame starts with, then `allow` it: the
