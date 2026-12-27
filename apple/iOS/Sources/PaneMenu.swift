@@ -32,11 +32,10 @@ struct HeaderMenu: View {
         Menu {
             PaneItems(model: model, pane: pane, kind: kind, ask: ask)
             if let space = model.activeSpace {
-                Section(model.pageSubtitle) {
-                    SpaceItems(model: model, space: space,
-                               rename: { renaming = SpaceRename(server: model, space: space.id, name: space.name) })
-                        .disabled(!model.isConnected)
-                }
+                Divider()
+                SpaceItems(model: model, space: space,
+                           rename: { renaming = SpaceRename(server: model, space: space.id, name: space.name) })
+                    .disabled(!model.isConnected)
             }
         } label: {
             HeaderPillIcon(symbol: "ellipsis")
@@ -132,7 +131,6 @@ struct PaneItems: View {
             }
         }
         .disabled(!model.isConnected)
-        Divider()
         Button("Close Pane", systemImage: "xmark", role: .destructive) {
             ask.run { model.askClosePane(pane) }
         }
@@ -216,6 +214,8 @@ struct SpaceItems: View {
     let space: SpaceInfo
     let rename: () -> Void
     var run: (@escaping () -> Void) -> Void = { $0() }
+    /// A menu of the space alone sets Close Space apart; the pane menu's one line is between pane and space.
+    var separatesClose = false
 
     var body: some View {
         Button("New Pane", systemImage: "plus.square.on.square") { run { model.newPane(in: space.id) } }
@@ -232,7 +232,7 @@ struct SpaceItems: View {
         } else {
             Button("Move to Session", systemImage: "arrow.left.arrow.right") {}
         }
-        Divider()
+        if separatesClose { Divider() }
         Button("Close Space", systemImage: "xmark", role: .destructive) {
             run { model.askCloseSpace(space) }
         }
