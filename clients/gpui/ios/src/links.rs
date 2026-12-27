@@ -249,7 +249,6 @@ impl Phone {
     }
 }
 
-/// Hand `url` to whatever on the phone opens it (Safari for a web page).
 impl Phone {
     /// A link that leaves web page `key`: to the system when its scheme may be.
     pub(crate) fn open_page_link(&self, key: &str, url: &str) {
@@ -265,6 +264,7 @@ impl Phone {
     }
 }
 
+/// Hand `url` to whatever on the phone opens it (Safari for a web page).
 fn open_outside(url: &str) -> &'static str {
     crate::web::open_outside(url);
     "opened outside"

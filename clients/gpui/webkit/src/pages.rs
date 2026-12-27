@@ -139,6 +139,9 @@ struct Browser {
     /// Whether the person clicked the latest main-frame navigation or the pane was sent to it, so
     /// a response WebKit cannot show may go to the default browser.
     download_asked: bool,
+    /// `download_asked` for the navigation last asked about, taken when it starts: a server
+    /// redirect is asked about too and starts nothing, so it keeps the answer it began with.
+    next_asked: bool,
     /// The folder, ending in `/`, that holds every file the web content process was let read.
     granted: Option<String>,
     /// Each time the page's scripts are made again; an older making that finishes late is dropped.
@@ -243,6 +246,13 @@ define_class!(
         fn decide_response(&self, _web: &WKWebView, response: &WKNavigationResponse, handler: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
             let allow = self.pages().is_none_or(|p| p.shows(&self.ivars().pane, response));
             handler.call((if allow { WKNavigationResponsePolicy::Allow } else { WKNavigationResponsePolicy::Cancel },));
+        }
+
+        #[unsafe(method(webView:didStartProvisionalNavigation:))]
+        fn did_start(&self, _web: &WKWebView, _navigation: Option<&WKNavigation>) {
+            if let Some(p) = self.pages() {
+                p.with_browser(&self.ivars().pane, |_, b| b.download_asked = b.next_asked);
+            }
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
@@ -734,6 +744,7 @@ impl Pages {
             loopback: scheme,
             own_load: None,
             download_asked: false,
+            next_asked: false,
             granted: None,
             scripts: 0,
         });
@@ -1158,7 +1169,7 @@ impl Pages {
         let clicked = unsafe { action.navigationType() } == WKNavigationType::LinkActivated && main;
         if main {
             let address = absolute(&target);
-            self.with_browser(pane, |_, b| b.download_asked = clicked || b.own_load.as_deref() == Some(address.as_str()));
+            self.with_browser(pane, |_, b| b.next_asked = clicked || b.own_load.as_deref() == Some(address.as_str()));
         }
         // A page clicked with a key held may belong in the other place (`links.modifier`).
         if clicked && matches!(scheme.as_str(), "http" | "https") && platform::held_of(action) != Held::default() {
@@ -1232,7 +1243,9 @@ impl Pages {
             self.changed(pane);
         } else {
             self.log(format!("browser pane {pane} handing a download to the default browser: {}", absolute(&target)));
-            platform::open_url(&target);
+            if !crate::is_hidden() {
+                platform::open_url(&target);
+            }
         }
         false
     }

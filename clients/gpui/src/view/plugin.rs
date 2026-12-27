@@ -91,7 +91,7 @@ impl wheel_plugin_view::PluginClient for Client {
     fn plugin_open_link(&mut self, pane: &str, url: &str, keys: gpui::Modifiers, cx: &mut Context<Self>) {
         // A full-window view draws in no pane of the layout, so its link has no pane to open beside.
         match super::links::link_pane(pane) {
-            Some(own) => self.open_page_link(own, url, super::links::held(&keys), cx),
+            Some(own) => self.open_page_link(own, url, super::links::held(&keys), true, cx),
             None => self.open_unplaced_link(url, cx),
         }
     }

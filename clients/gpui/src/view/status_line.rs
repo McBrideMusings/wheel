@@ -305,7 +305,7 @@ impl Client {
                 // A footer's link opens as one in its agent's pane does; a hidden check app opens nothing.
                 let pane = self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(scope)).map(|l| l.id.clone());
                 match pane {
-                    Some(pane) => self.open_page_link(&pane, url, keys, cx),
+                    Some(pane) => self.open_page_link(&pane, url, keys, true, cx),
                     None => self.open_unplaced_link(url, cx),
                 }
             }
