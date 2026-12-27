@@ -834,7 +834,7 @@ struct TooLarge;
 
 /// Folders a package's modules are never looked for in: hidden ones, and the ones a backend
 /// installs packages or writes its build into.
-fn skipped_folder(name: &str) -> bool {
+pub(crate) fn skipped_folder(name: &str) -> bool {
     name.starts_with('.') || matches!(name, "node_modules" | "target" | "build" | "dist" | "vendor")
 }
 
@@ -1677,9 +1677,9 @@ pub(crate) type Seen = HashMap<String, ((String, String), Shown)>;
 
 #[cfg(test)]
 mod tests {
-    /// A build writing under a package reads that package alone, never everything.
+    /// A build writing under a package wakes no read; a saved script does.
     #[tokio::test]
-    async fn a_write_under_a_package_reads_that_package_and_one_outside_reads_nothing() {
+    async fn a_build_writing_under_a_package_wakes_no_read_and_a_saved_script_does() {
         let root = std::env::temp_dir().join(format!("wheel-plugin-build-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (folder, package) = (root.join("plugins"), root.join("package"));
@@ -1701,16 +1701,18 @@ mod tests {
         std::fs::write(root.join("unrelated"), "x").unwrap();
         assert!(tokio::time::timeout(second, rx.recv()).await.is_err(), "a write outside every package woke a read");
 
-        std::fs::create_dir_all(package.join("target/debug")).unwrap();
-        std::fs::create_dir_all(package.join("node_modules/dep")).unwrap();
-        std::fs::write(package.join("target/debug/unit.o"), "x").unwrap();
-        std::fs::write(package.join("node_modules/dep/index.js"), "x").unwrap();
+        for unread in ["target/debug/unit.o", "node_modules/dep/index.js", ".git/index", "backend.log"] {
+            std::fs::create_dir_all(package.join(unread).parent().unwrap()).unwrap();
+            std::fs::write(package.join(unread), "x").unwrap();
+        }
+        assert!(tokio::time::timeout(second, rx.recv()).await.is_err(), "a build's writes woke a read");
+
         std::fs::write(package.join("main.luau"), "-- two").unwrap();
         let mut changed = tokio::time::timeout(5 * second, rx.recv()).await.unwrap().unwrap();
         for more in crate::fswatch::settle(&mut rx, second, 5 * second).await {
             changed.add(more);
         }
-        assert!(!changed.all, "writes inside a package read everything");
+        assert!(!changed.all, "a saved script read everything");
         assert_eq!(changed.packages, BTreeSet::from([package]));
         std::fs::remove_dir_all(&root).unwrap();
     }

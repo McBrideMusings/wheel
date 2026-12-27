@@ -1,6 +1,6 @@
-//! Which plugin packages a file event under the watched plugin folders touches: each one the event
-//! is inside, its folder or where a link of it ends. Nothing is decided from a file's name, so what
-//! [`crate::plugins`] reads of a package cannot be missed.
+//! Which plugin packages a file event under the watched plugin folders touches: each one where the
+//! event's path can change what [`crate::plugins`] reads of it, in its folder or where a link of it
+//! ends.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
@@ -8,7 +8,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use crate::plugins::{
-    load, page_patterns, page_skipped, pattern_start, real_path, MANIFEST, MODULE_DEPTH, MODULE_ENTRIES,
+    glob_match, load, page_patterns, page_skipped, pattern_start, real_path, skipped_folder, MANIFEST, MODULE_DEPTH,
+    MODULE_ENTRIES,
 };
 use wheel_proto::{PluginInfo, PluginScope};
 
@@ -29,8 +30,14 @@ pub(crate) struct Interest {
 struct Reads {
     /// None with no manifest yet: the manifest is what the folder waits for.
     manifest: Option<PluginInfo>,
-    /// Each link its manifest or a page's files go through, and where it ends.
+    /// Each link its manifest, a script, a module or a page's files go through, and where it ends.
     links: HashSet<PathBuf>,
+    /// The paths below lower-cased, as macOS opens a path whatever its case: each pane's and
+    /// view's script, the pages' patterns with the folder each starts in, and the `[backend]
+    /// watch` of a package that previews links.
+    scripts: Vec<PathBuf>,
+    patterns: Vec<(PathBuf, String)>,
+    backend_watch: Vec<String>,
 }
 
 /// What events call for reading again.
@@ -101,14 +108,16 @@ impl Interest {
         if all || (rescan && (known.is_some() || self.packages.keys().any(|r| r.starts_with(path)))) {
             return Changed::all();
         }
+        // None for a path that is gone, which may have been a file or a folder.
+        let folder = std::fs::symlink_metadata(path).ok().map(|m| m.is_dir());
         let packages = self
             .packages
             .iter()
             .filter(|(root, reads)| {
-                std::iter::once(*root)
-                    .chain(&reads.links)
-                    // Inside one, or a folder on the way to one.
-                    .any(|r| path.starts_with(r) || (known.is_none() && r.starts_with(path)))
+                // A folder that was on the way to the package or a link of it.
+                let above = known.is_none()
+                    && std::iter::once(*root).chain(&reads.links).any(|r| r != path && r.starts_with(path));
+                above || reads.changed_by(root, path, folder)
             })
             .map(|(root, _)| root.clone())
             .collect();
@@ -123,9 +132,16 @@ impl Interest {
         if now.manifest != had.manifest {
             return None;
         }
-        had.links = now.links;
-        Some(now.manifest)
+        let manifest = now.manifest.clone();
+        *had = now;
+        Some(manifest)
     }
+}
+
+/// Whether the walk that starts above `below` leaves it out. `folder` says its last name is one.
+fn left_out(below: &Path, folder: bool, skipped: fn(&str) -> bool) -> bool {
+    let folders = below.components().count().saturating_sub(usize::from(!folder));
+    below.components().take(folders).any(|c| c.as_os_str().to_str().is_some_and(skipped))
 }
 
 fn inode(path: &Path) -> Option<u64> {
@@ -134,21 +150,72 @@ fn inode(path: &Path) -> Option<u64> {
 
 impl Reads {
     fn of(root: &Path) -> Reads {
-        let mut links = HashSet::new();
-        follow(&root.join(MANIFEST), &mut links);
-        let package = load(root.to_path_buf(), PluginScope::Machine);
-        if let Some(package) = &package {
-            let patterns: BTreeSet<String> = package.info.panes.iter().flat_map(|p| page_patterns(package, p)).collect();
-            for pattern in &patterns {
-                // A link inside the package is covered by the package; one that leaves it is not.
-                let start = pattern_start(pattern);
-                let dir = root.join(start);
-                let dir = follow(&dir, &mut links).unwrap_or(dir);
-                let mut left = MODULE_ENTRIES;
-                file_links(&dir, 0, &mut left, &mut links);
-            }
+        let mut reads = Reads::default();
+        follow(&root.join(MANIFEST), &mut reads.links);
+        let Some(package) = load(root.to_path_buf(), PluginScope::Machine) else { return reads };
+        let lower = |path: &str| path.trim_start_matches("./").to_lowercase();
+        let info = &package.info;
+        let scripts: Vec<&str> = (info.panes.iter().map(|p| p.script.as_str()))
+            .chain(info.views.iter().map(|v| v.script.as_str()))
+            .filter(|s| !s.is_empty())
+            .collect();
+        for script in &scripts {
+            follow(&root.join(script), &mut reads.links);
+            reads.scripts.push(lower(script).into());
         }
-        Reads { manifest: package.map(|p| p.info), links }
+        if !scripts.is_empty() {
+            let mut left = MODULE_ENTRIES;
+            file_links(root, 0, &mut left, skipped_folder, ".luau", &mut reads.links);
+        }
+        let patterns: BTreeSet<String> = info.panes.iter().flat_map(|p| page_patterns(&package, p)).collect();
+        for pattern in &patterns {
+            // A link inside the package is covered by the package; one that leaves it is not.
+            let dir = root.join(pattern_start(pattern));
+            let dir = follow(&dir, &mut reads.links).unwrap_or(dir);
+            let mut left = MODULE_ENTRIES;
+            file_links(&dir, 0, &mut left, page_skipped, "", &mut reads.links);
+            let pattern = lower(pattern);
+            reads.patterns.push((pattern_start(&pattern).into(), pattern));
+        }
+        if let Some(backend) = info.backend.as_ref().filter(|_| !info.links.is_empty()) {
+            reads.backend_watch = backend.watch.iter().map(|w| lower(w)).collect();
+        }
+        reads.manifest = Some(package.info);
+        reads
+    }
+
+    /// Whether a change at `path` can change what is read of the package at `root`. `folder` says
+    /// what is at `path` now, none for nothing.
+    fn changed_by(&self, root: &Path, path: &Path, folder: Option<bool>) -> bool {
+        let is_folder = folder == Some(true);
+        // A link, its end, or below where one ends.
+        let linked = self.links.iter().any(|l| {
+            l.starts_with(path) || path.strip_prefix(l).is_ok_and(|below| !left_out(below, is_folder, page_skipped))
+        });
+        if linked {
+            return true;
+        }
+        let Ok(below) = path.strip_prefix(root) else { return false };
+        let lower = PathBuf::from(below.to_string_lossy().to_lowercase());
+        // The package folder or a script, or a folder on the way to one or to a page's files.
+        let mut named = self.scripts.iter().chain(self.patterns.iter().map(|(start, _)| start));
+        if below.as_os_str().is_empty() || named.any(|n| n.starts_with(&lower)) {
+            return true;
+        }
+        let walked = !left_out(below, is_folder, page_skipped)
+            || self.patterns.iter().any(|(start, _)| {
+                lower.strip_prefix(start).is_ok_and(|rest| !left_out(rest, is_folder, page_skipped))
+            });
+        if !walked {
+            return false;
+        }
+        // A folder, or a path that is gone, can hold or have held anything.
+        let name = lower.to_string_lossy();
+        folder != Some(false)
+            || name == MANIFEST
+            || name.ends_with(".luau")
+            || self.patterns.iter().any(|(_, pattern)| glob_match(pattern, &name))
+            || self.backend_watch.iter().any(|w| glob_match(w, &name))
     }
 }
 
@@ -189,18 +256,29 @@ fn follow(path: &Path, links: &mut HashSet<PathBuf>) -> Option<PathBuf> {
     })
 }
 
-/// Follows each link under `dir` that a page's files are read through.
-fn file_links(dir: &Path, depth: usize, left: &mut usize, links: &mut HashSet<PathBuf>) {
+/// Follows each link under `dir` whose name ends in `suffix`, in the folders not `skipped`.
+fn file_links(
+    dir: &Path,
+    depth: usize,
+    left: &mut usize,
+    skipped: fn(&str) -> bool,
+    suffix: &str,
+    links: &mut HashSet<PathBuf>,
+) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if *left == 0 {
             return;
         }
         *left -= 1;
         let Ok(kind) = entry.file_type() else { continue };
+        let name = entry.file_name();
+        let name = name.to_str();
         if kind.is_symlink() {
-            follow(&entry.path(), links);
-        } else if kind.is_dir() && depth < MODULE_DEPTH && !entry.file_name().to_str().is_some_and(page_skipped) {
-            file_links(&entry.path(), depth + 1, left, links);
+            if name.is_some_and(|n| n.ends_with(suffix)) {
+                follow(&entry.path(), links);
+            }
+        } else if kind.is_dir() && depth < MODULE_DEPTH && !name.is_some_and(skipped) {
+            file_links(&entry.path(), depth + 1, left, skipped, suffix, links);
         }
     }
 }
@@ -250,17 +328,27 @@ mod tests {
     }
 
     #[test]
-    fn anything_inside_a_package_reads_that_package_and_anything_outside_reads_none() {
+    fn a_change_reads_a_package_only_when_it_can_change_what_is_read_of_it() {
         let folder = fresh("inside");
         page(&folder, "p", "web/index.html", "\"web/*\"");
         page(&folder, "q", "index.html", "\"index.html\", \"app.js\"");
         write(&folder.join("p/web/index.html"), "x");
         write(&folder.join("q/app.js"), "x");
+        for unread in ["p/target/debug/a.o", "p/node_modules/y/y.js", "p/.git/index", "p/backend.log", "p/target/x.luau"] {
+            write(&folder.join(unread), "x");
+        }
         let outer = folder.parent().unwrap();
         let interest = interest(&folder);
         check(&interest, &folder, &[
-            ("p/target/debug/a.o", "p"),
-            ("p/node_modules/y/y.js", "p"),
+            ("p/target/debug/a.o", ""),
+            ("p/target/debug/gone.o", ""),
+            ("p/target/x.luau", ""),
+            ("p/target", ""),
+            ("p/node_modules/y/y.js", ""),
+            ("p/.git/index", ""),
+            ("p/backend.log", ""),
+            // Gone, so it may have been anything.
+            ("p/old.log", "p"),
             ("p/web/app.js", "p"),
             ("p", "p"),
             ("q/app.js", "q"),
@@ -271,6 +359,40 @@ mod tests {
         // An exactly named file that is gone.
         std::fs::remove_file(folder.join("q/app.js")).unwrap();
         check(&interest, &folder, &[("q/app.js", "q")]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn what_is_read_below_a_skipped_folder_still_reads_the_package() {
+        let folder = fresh("below-skipped");
+        page(&folder, "page", "target/site/index.html", "\"target/site/*\"");
+        write(&folder.join("page/target/site/index.html"), "x");
+        write(&folder.join("page/target/other.html"), "x");
+        check(&interest(&folder), &folder, &[
+            ("page/target/site/index.html", "page"),
+            ("page/target/site/gone.js", "page"),
+            ("page/target", "page"),
+            ("page/target/other.html", ""),
+        ]);
+        let script = |name: &str, script: &str| {
+            let manifest = format!("{}[[pane]]\nid = \"a\"\ntitle = \"A\"\nscript = \"{script}\"\n", HEAD.replace("\"p\"", &format!("\"{name}\"")));
+            write(&folder.join(name).join(MANIFEST), &manifest);
+        };
+        script("script", "target/Main.luau");
+        write(&folder.join("script/target/main.luau"), "x");
+        write(&folder.join("script/target/u.luau"), "x");
+        check(&interest(&folder), &folder, &[("script/target/main.luau", "script"), ("script/target/u.luau", "")]);
+        script("linked", "main.luau");
+        write(&folder.join("linked/target/gen.luau"), "x");
+        write(&folder.join("linked/target/mod.luau"), "x");
+        write(&folder.join("linked/target/unused.o"), "x");
+        link("target/gen.luau", &folder.join("linked/main.luau"));
+        link("../target/mod.luau", &folder.join("linked/lib/mod.luau"));
+        check(&interest(&folder), &folder, &[
+            ("linked/target/gen.luau", "linked"),
+            ("linked/target/mod.luau", "linked"),
+            ("linked/target/unused.o", ""),
+        ]);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -296,7 +418,7 @@ mod tests {
         link("../../_COMMON/app.js", &folder.join("p/web/app.js"));
         // On a case-sensitive disk the link dangles and names nothing else.
         let folded = folder.join("_COMMON").exists();
-        let common = if folded { "_common p" } else { "_common" };
+        let common = if folded { "p" } else { "" };
         check(&interest(&folder), &folder, &[("p/web/other.js", "p"), ("_common/app.js", common)]);
         std::fs::remove_dir_all(&folder).unwrap();
     }
@@ -307,7 +429,9 @@ mod tests {
         page(&folder, "p", "web/index.html", "\"web/*\"");
         write(&folder.join("_common/app.js"), "x");
         link("../../_common/app.js", &folder.join("p/web/app.js"));
-        check(&interest(&folder), &folder, &[("_common/app.js", "_common p"), ("_common/other.js", "_common")]);
+        // `_common` has no manifest, so no file in it concerns it as a package of its own.
+        write(&folder.join("_common/other.js"), "x");
+        check(&interest(&folder), &folder, &[("_common/app.js", "p"), ("_common/other.js", "")]);
         // The folder itself linked outside the package.
         std::fs::remove_dir_all(folder.join("p/web")).unwrap();
         link("../_common", &folder.join("p/web"));
@@ -328,7 +452,7 @@ mod tests {
         link("../later/q", &folder.join("q"));
         let mut interest = Interest::read(vec![folder.clone()], vec![folder.clone(), away.clone()]);
         check(&interest, &root, &[
-            ("away/target/debug/x", "away"),
+            ("away/target/debug/x", ""),
             ("plugins/empty/wheel-plugin.toml", "empty"),
             ("plugins/new", "*"),
             ("later", "*"),
