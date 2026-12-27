@@ -16,6 +16,7 @@ final class PasteUITests: XCTestCase {
 
         UIPasteboard.general.image = picture(.systemTeal)
         field.tap()
+        attachHardwareKeyboard(field)
         field.press(forDuration: 1.2)
         let paste = app.menuItems["Paste"]
         XCTAssertTrue(paste.waitForExistence(timeout: 10), "the edit menu offers Paste for a picture")
@@ -58,6 +59,7 @@ final class PasteUITests: XCTestCase {
 
         UIPasteboard.general.image = picture(.systemTeal)
         field.tap()
+        attachHardwareKeyboard(field)
         field.press(forDuration: 1.2)
         let paste = app.menuItems["Paste"]
         XCTAssertTrue(paste.waitForExistence(timeout: 10), "the edit menu offers Paste for a picture")
@@ -68,6 +70,12 @@ final class PasteUITests: XCTestCase {
         commandV(field)
         XCTAssertTrue(removes.element(boundBy: 1).waitForExistence(timeout: 20), "⌘V straight after the menu attaches")
         try meet("straight")
+    }
+
+    /// The simulator spends a launch's first hardware key attaching the keyboard, so an arrow goes before any ⌘V.
+    @MainActor
+    private func attachHardwareKeyboard(_ field: XCUIElement) {
+        field.typeKey(.rightArrow, modifierFlags: [])
     }
 
     /// ⌘V, with the app asked to log what holds the keyboard as the key is sent.

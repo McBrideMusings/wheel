@@ -26,6 +26,11 @@ ios_ui_start() {
   local test="$1" kv; shift
   UDID="$("$SIM" acquire)"
   xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1
+  # A hardware key in an earlier test, or a Mac restart, leaves the simulator keeping the on-screen keyboard away.
+  local key
+  for key in HardwareKeyboardLastSeen AutomaticMinimizationEnabled; do
+    xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences "$key" -bool false
+  done
   # A script that sets the simulator up before the app launches defines ios_before_test.
   if declare -F ios_before_test >/dev/null; then ios_before_test; fi
   local xrun
