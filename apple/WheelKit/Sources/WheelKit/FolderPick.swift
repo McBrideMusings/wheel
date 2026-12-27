@@ -44,7 +44,8 @@ public struct FolderPick: Equatable, Sendable {
     /// `path` with a leading home folder written `~`, for reading only.
     public static func tilde(_ path: String) -> String {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count >= 3, parts[0].isEmpty, parts[1] == "Users" || parts[1] == "home" else { return path }
+        guard parts.count >= 3, parts.first?.isEmpty == true, let top = parts.dropFirst().first,
+              top == "Users" || top == "home" else { return path }
         return (["~"] + parts.dropFirst(3)).joined(separator: "/")
     }
 }

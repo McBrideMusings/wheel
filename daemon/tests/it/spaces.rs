@@ -10383,7 +10383,8 @@ async fn an_exec_pane_reports_how_its_process_ended() {
     let killed = created(&mut ws, run(4, "kill -TERM $$")).await;
     match exit_of(&mut ws, &killed, Some(10_000)).await {
         PaneExit::Ended(TermEnd { how: TermEndHow::Signaled, code: None, signal: Some(name) }) => {
-            assert_eq!(name, "Terminated")
+            // `strsignal`'s name: macOS adds the number.
+            assert_eq!(name, if cfg!(target_os = "macos") { "Terminated: 15" } else { "Terminated" })
         }
         other => panic!("{other:?}"),
     }

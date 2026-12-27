@@ -56,18 +56,24 @@ fn draws_every_class() {
     }
 }
 
-/// A vertical List or a Table with no frame makes the view fill the pane, and a page that fills never
-/// scrolls past its first screen.
+/// A vertical List or a Table with no frame, under no parent of a set height, makes the view fill the
+/// pane, and a page that fills never scrolls past its first screen.
 #[test]
 fn the_gallery_scrolls_as_a_whole() {
-    for (id, f) in components() {
+    fn frames(f: &Map<String, Json>) -> impl Iterator<Item = &Json> {
+        f.get("modifiers").and_then(Json::as_array).into_iter().flatten().filter_map(|m| m.get("frame"))
+    }
+    let all = components();
+    let bounded: Vec<&String> =
+        all.iter().filter(|(_, f)| frames(f).any(|frame| frame.get("height").is_some())).map(|(id, _)| id).collect();
+    for (id, f) in &all {
         let scrolls_itself =
             f.get("component") == Some(&json!("Table")) || (f.get("component") == Some(&json!("List")) && f.get("direction") != Some(&json!("horizontal")));
-        if !scrolls_itself {
+        if !scrolls_itself || frames(f).next().is_some() {
             continue;
         }
-        let Some(Json::Array(mods)) = f.get("modifiers") else { panic!("{id} has no modifiers") };
-        assert!(mods.iter().any(|m| matches!(m, Json::Object(m) if m.contains_key("frame"))), "{id} has no frame");
+        let under = |a: &&String| id.strip_prefix(a.as_str()).is_some_and(|rest| rest.starts_with(['.', '@']));
+        assert!(bounded.iter().any(under), "{id} has no frame");
     }
 }
 
