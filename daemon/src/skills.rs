@@ -292,14 +292,36 @@ mod tests {
             (home.join("skills/b"), vec!["a", "b"]),
             (project.join(".claude/skills/p"), vec!["a", "b", "p"]),
         ] {
+            // Kept and watched again first, so it is the watch that drops it.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while kept_now() != Some(true) && std::time::Instant::now() < deadline {
+                scan_kept(&home, &projects);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            assert_eq!(kept_now(), Some(true), "the scan was not kept again");
             let name = dir.file_name().unwrap().to_str().unwrap().to_string();
             write(dir, &name);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while kept_now() == Some(true) && std::time::Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
+            assert_eq!(kept_now(), Some(false), "no watch dropped the kept scan for {name}");
             assert_eq!(names(scan_kept(&home, &projects)), want);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_scan_does_not_wait_for_its_watches() {
+        let scratch = crate::test_support::scratch();
+        let home = scratch.canonicalize().unwrap();
+        std::fs::create_dir_all(home.join("skills/a")).unwrap();
+        std::fs::write(home.join("skills/a/SKILL.md"), "---\nname: a\n---\n").unwrap();
+        let held = crate::fswatch::hold();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(scan_kept(&home, &[]).len()));
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(1), "the scan waited for a watch");
+        drop(held);
     }
 
     #[test]

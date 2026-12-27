@@ -4222,12 +4222,14 @@ mod tests {
             let artifact = ArtifactRef::new(ArtifactScope::Machine, "x").unwrap();
             let web = PaneKind::Web { artifact: artifact.clone(), extra: Default::default() };
             asking.install(&pane, web, Some((artifact, cwd))).unwrap();
+            // A whole status, which scans each agent's skills and watches their folders.
+            runtime.block_on(asking.build_status());
             let shown = super::space_find(&asking.listing().spaces[0], &pane).cloned();
             tx.send(matches!(shown, Some(PaneKind::Web { .. })))
         });
-        let answered = rx.recv_timeout(std::time::Duration::from_secs(5));
+        let answered = rx.recv_timeout(std::time::Duration::from_secs(30));
         drop(held);
-        assert_eq!(answered, Ok(true), "a new space, a web pane or a listing waited for a stream");
+        assert_eq!(answered, Ok(true), "a new space, a web pane or a status waited for a stream");
     }
 
     #[test]

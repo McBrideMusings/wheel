@@ -1391,7 +1391,7 @@ impl AppState {
         msg
     }
 
-    async fn build_status(self: &Arc<Self>) -> ServerMsg {
+    pub(crate) async fn build_status(self: &Arc<Self>) -> ServerMsg {
         let req = None;
         let mut terms: Vec<_> = self
             .terms
