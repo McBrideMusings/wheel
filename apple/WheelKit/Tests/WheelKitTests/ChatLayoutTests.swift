@@ -203,34 +203,6 @@ struct ChatLayoutTests {
         for pair in Self.cases.clock { #expect(formatClock(seconds: pair[0].seconds) == pair[1].words) }
     }
 
-    /// project-perf's iPhone layout measure: the chat relays out on every new call, so a long
-    /// transcript's rows, diffs included, cross to the library and fold within the limit.
-    @Test func aLongTranscriptLaysOutWithinTheLimit() {
-        let file = (1...80).map { "let line\($0) = \($0)" }.joined(separator: "\n")
-        var rows: [TranscriptRow] = []
-        for turn in 0..<150 {
-            var user = TranscriptRow(id: rows.count, kind: .user("go", queued: false))
-            user.turnDone = true
-            rows.append(user)
-            rows.append(TranscriptRow(id: rows.count, kind: .thought("hm")))
-            for call in 0..<10 {
-                let content: [ToolContent] = call % 2 == 0
-                    ? [.diff(path: "f\(turn)-\(call).swift", oldText: file, newText: file + "\nlet more = \(call)")] : []
-                rows.append(TranscriptRow(id: rows.count, kind: .tool(title: "Edit f.swift", kind: call % 2 == 0 ? "edit" : "read", status: "completed", content: content)))
-            }
-            rows.append(TranscriptRow(id: rows.count, kind: .agent(String(repeating: "done ", count: 200))))
-        }
-        let clock = ContinuousClock()
-        var items: [LayoutItem] = []
-        let took = clock.measure { items = layoutItems(rows: rows.map(\.chatRow), layout: standardLayout(), busy: false) }
-        print("chat layout: \(rows.count) rows, \(items.count) items in \(took)")
-        #expect(items.count == 150 * 4)
-        #expect(took < .milliseconds(Self.layoutLimitMs))
-    }
-
-    /// The most one relayout of `aLongTranscriptLaysOutWithinTheLimit`'s transcript may take.
-    static let layoutLimitMs = 40
-
     @Test func theLayoutSettingsReachTheAppearance() {
         #expect(ChatAppearance.standard.layout == standardLayout())
         let set = SettingInfo(key: "chat.work.summary", value: "both", origin: .machine, default: "time", help: "")

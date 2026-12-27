@@ -33,7 +33,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | plugin components | `bash .claude/skills/project-verify/tools/perf-components.sh` | anything under `clients/gpui/plugin-view`; a change to how the client draws or lays out a plugin page |
 | plugin page | `bash .claude/skills/project-verify/tools/perf-plugin-page.sh` (limit: under 10 ms added to the median request with 43 packages in the project; 3.5 ms measured with a debug `wheeld`) | `daemon/src/plugin_pages.rs`, `daemon/src/proxy.rs`, or how `daemon/src/plugins.rs` finds a package |
 | canvas drag | `cargo test -p wheel-luau --release --test canvas_perf -- --ignored --nocapture` (limit: median under 4 ms per pointer event over 500 rounded rectangles with text; 2.7 ms measured, 8.4 ms before the command list read by position) | `clients/gpui/luau/src/lib.rs` `to_json`, `clients/gpui/luau/src/ui.luau`'s recorder, `clients/gpui/luau/src/canvas.rs` |
-| chat layout | `make chat-lib && swift test --package-path apple/WheelKit --filter aLongTranscriptLaysOutWithinTheLimit` | anything under `chat/`; how WheelKit hands transcript rows to it (`ChatRows.swift`, `AgentChat.rebuildItems`) |
+| chat layout | `cargo test -p wheel-chat --test layout_cost` | anything under `chat/` |
 
 ## chat
 
@@ -240,18 +240,15 @@ A component over the limit is fixed or filed, never given less data.
 
 ## chat layout
 
-The iPhone relays a chat out each time a call or a message arrives: every row, its diffs' text
-included, crosses to the shared chat library (`chat/`, ADR-0067) and folds there. The test builds
-150 finished turns (1,950 rows: a message, a thought, ten calls of which five edit an 80-line
-file, a reply) and times one `layoutItems` call on them in a debug build; it prints `chat layout:
-<rows> rows, <items> items in <seconds>`.
+The iPhone relays a chat out each time a call or a message arrives: every row crosses to the shared chat library
+(`chat/`, ADR-0067) and folds there. `chat/tests/layout_cost.rs` builds finished turns (a message, a thought, ten
+calls of which five edit a file, a reply) and counts the bytes one `layout_items` call allocates, a number the
+machine's load does not change. It does not see work that allocates nothing.
 
-| Measure | Limit | Now |
-| --- | --- | --- |
-| one relayout of 1,950 rows, debug build | 40 ms | 10 to 20 ms (load average 26) |
-
-A layout that computes each edit's diff to decide whether a turn gets an edits card, instead of
-asking only whether a diff's texts differ, took 59 to 72 ms and fails it.
+| Measure | Limit | Now | Broken |
+| --- | --- | --- | --- |
+| bytes for 150 turns editing 80-line files, against the same turns editing 1-line files | equal | 0.5 MB and 0.5 MB | 26.6 MB (every edit's diff computed to decide whether a turn gets an edits card) |
+| bytes for 150 turns against 15 turns | 15 times | passes | |
 
 ## Adding a measure
 
