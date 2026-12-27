@@ -416,6 +416,11 @@ mod tests {
         std::fs::write(&made, "x").unwrap();
         std::fs::remove_file(&gone).unwrap();
         std::fs::rename(&outside, &moved).unwrap();
+        // Asked after them, so its stream running means both their turns have passed.
+        let after = fresh("late-after");
+        let (tx, _rx) = mpsc::channel();
+        let mut later = handle(tx);
+        later.watch(&after, RecursiveMode::NonRecursive).unwrap();
         drop(held);
 
         for rx in [&rx1, &rx2] {
@@ -429,11 +434,15 @@ mod tests {
             }
             assert!(!got.contains(&old), "a change from before the watch was reported");
         }
+        // A stream delivers before it is listed.
+        wait_until("the later stream never started", || running(&after) == 1);
+        wait_until("the stream was never listed", || running(&root) > 0);
         assert_eq!(running(&root), 1, "two handles on one folder share a stream");
         drop(one);
         drop(two);
         wait_until("the stream outlived its handles", || running(&root) == 0);
         std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_dir_all(&after).unwrap();
     }
 
     #[cfg(target_os = "macos")]
