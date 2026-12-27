@@ -6287,11 +6287,11 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     // A chunked body, with no length to refuse up front, is cut off once it passes the room left.
     let (head, end) = (format!("{bearer}Transfer-Encoding: chunked\r\n"), "Connection: close\r\n\r\n");
     let chunked = |name: &str| format!("PUT /uploads/{pane}/{name} HTTP/1.1\r\nHost: {addr}\r\n{head}{end}");
-    let send = |request: String, chunks: Vec<&'static [u8]>, pause: Duration| async move {
+    let send = |request: String, chunks: Vec<&'static [u8]>, go: tokio::sync::oneshot::Receiver<()>| async move {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut stream = TcpStream::connect(addr).await.unwrap();
         stream.write_all(request.as_bytes()).await.unwrap();
-        tokio::time::sleep(pause).await;
+        go.await.unwrap();
         for chunk in chunks {
             let _ = stream.write_all(format!("{:x}\r\n", chunk.len()).as_bytes()).await;
             let _ = stream.write_all(chunk).await;
@@ -6302,14 +6302,19 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
         let _ = stream.read_to_string(&mut response).await;
         response
     };
-    let cut = send(chunked("five.txt"), vec![b"123", b"45"], Duration::ZERO).await;
+    let (now, go) = tokio::sync::oneshot::channel();
+    now.send(()).unwrap();
+    let cut = send(chunked("five.txt"), vec![b"123", b"45"], go).await;
     assert!(cut.starts_with("HTTP/1.1 413") && cut.contains("uploads hold 1023 MB"), "{cut}");
 
     // An upload measured before another to the same pane finished is checked again as it is placed.
-    let slow = tokio::spawn(send(chunked("slow.txt"), vec![b"xy"], Duration::from_millis(500)));
+    // The slow one sends its body once the fast one has its answer.
+    let (placed, go) = tokio::sync::oneshot::channel();
+    let slow = tokio::spawn(send(chunked("slow.txt"), vec![b"xy"], go));
     tokio::time::sleep(Duration::from_millis(200)).await;
     let (status, body) = common::http(addr, "PUT", &format!("/uploads/{pane}/fast.txt"), &bearer, b"abcd").await;
     assert_eq!(status, 201, "{body}");
+    placed.send(()).unwrap();
     let slow = slow.await.unwrap();
     assert!(slow.starts_with("HTTP/1.1 413") && slow.contains("uploads hold 1024 MB"), "{slow}");
     assert!(!path.parent().unwrap().join("1-slow.txt").exists());
@@ -7364,7 +7369,7 @@ async fn a_reload_asked_during_a_turn_waits_in_the_queue() {
     assert_eq!(listed["spaces"][0]["root"]["env"]["CLAUDE_CONFIG_DIR"], home.as_str(), "{listed}");
     // The message after it runs in the new agent, under the picked home.
     let events = transcript_when(&mut ws, &reloaded, |events| {
-        events.iter().any(|e| matches!(e, AgentEvent::Text { text } if text.contains("setup: config_dir=")))
+        events.iter().any(|e| matches!(e, AgentEvent::Text { text } if text.contains("setup: config_dir=") && text.contains("show setup after")))
     })
     .await;
     assert!(
