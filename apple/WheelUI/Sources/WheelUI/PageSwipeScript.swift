@@ -1,14 +1,17 @@
 /// Runs in every frame of a web view, in the app's own content world, and tells `PageSwipeHold`
 /// whether the spot under the finger uses a sideways drag: `left` and `right` name the finger's
 /// direction. It answers as the touch starts, and again after the first move, once the page's own
-/// listeners have had their chance to call `preventDefault`. A frame cannot see the elements around
+/// listeners have had their chance to call `preventDefault`. Every answer carries the age of the
+/// touch it is about, so a late one is not taken for the next touch's. A frame cannot see the elements around
 /// it, so it asks each frame above, cross-origin ones included, to answer for them too.
 enum PageSwipeScript {
     static let handlerName = "wheelSwipe"
 
     static let script = """
     (() => {
-      const post = answer => window.webkit.messageHandlers.wheelSwipe.postMessage(answer);
+      // When a touch started, on a clock every frame shares, and how long ago that is.
+      const clock = stamp => performance.timeOrigin + stamp;
+      const post = (at, answer) => window.webkit.messageHandlers.wheelSwipe.postMessage({ ...answer, age: clock(performance.now()) - at });
       // After every listener of the event being dispatched has run.
       const later = work => {
         const channel = new MessageChannel();
@@ -58,9 +61,10 @@ enum PageSwipeScript {
       };
       let depth = 0;
       for (let frame = window; frame !== frame.parent; frame = frame.parent) depth++;
-      const ask = 'wheel-swipe';
+      const ask = at => window.parent.postMessage({ wheelSwipe: at }, '*');
       window.addEventListener('message', event => {
-        if (event.data !== ask) return;
+        const at = event.data && event.data.wheelSwipe;
+        if (typeof at !== 'number') return;
         // Ours alone: the page's own listeners never see it.
         event.stopImmediatePropagation();
         let element = Array.from(document.querySelectorAll('iframe, frame')).find(f => f.contentWindow === event.source);
@@ -69,27 +73,25 @@ enum PageSwipeScript {
           path.push(element);
           element = element.assignedSlot || element.parentElement || element.getRootNode().host;
         }
-        post({ phase: 'frame', ...uses(path, 0) });
-        if (depth) window.parent.postMessage(ask, '*');
+        post(at, { phase: 'frame', ...uses(path, 0) });
+        if (depth) ask(at);
       }, true);
       let moved = false;
+      let started = 0;
       const options = { capture: true, passive: true };
       window.addEventListener('touchstart', event => {
         moved = false;
+        const at = started = clock(event.timeStamp);
         const answer = uses(event.composedPath(), event.touches[0].clientY);
         if (onHandle(event.touches[0])) answer.left = answer.right = true;
-        if (depth) window.parent.postMessage(ask, '*');
-        later(() => {
-          // An answer this late belongs to a touch the app has given up on.
-          if (performance.now() - event.timeStamp < 300) post({ phase: 'start', depth, ...answer, prevented: event.defaultPrevented });
-        });
+        if (depth) ask(at);
+        later(() => post(at, { phase: 'start', depth, ...answer, prevented: event.defaultPrevented }));
       }, options);
       window.addEventListener('touchmove', event => {
         if (moved) return;
         moved = true;
-        later(() => {
-          if (performance.now() - event.timeStamp < 300) post({ phase: 'move', prevented: event.defaultPrevented });
-        });
+        const at = started;
+        later(() => post(at, { phase: 'move', prevented: event.defaultPrevented }));
       }, options);
     })();
     """

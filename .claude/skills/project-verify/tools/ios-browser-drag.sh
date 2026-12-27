@@ -4,7 +4,8 @@
 # header and a scroll of a tall page tuck it; a tap on the pane's name opens the panel, whose bookmark
 # opens its page. Then one page per rule for who gets a sideways drag, bare and in a cross-origin
 # frame: a plain page passes it to the pager; `touch-action`, a row that can still scroll, a range
-# input and `preventDefault` keep it; a page too busy to answer passes it on. A frame's case listens
+# input and `preventDefault` keep it; a page too busy to answer passes it on, and a late answer to one touch says
+# nothing about the next. A frame's case listens
 # on an element: WebKit lets no frame's `window` listener cancel a touch. Driven with
 # real drags by WheelPhoneUITests/BrowserDragUITests against this script's own wheeld. At each step
 # the test writes `$SYNC/step-<name>`; this script checks wheeld, the page and phone.log, then
@@ -52,7 +53,12 @@ cases = {
     'mid': row % 'row.scrollWidth / 2',
     'start': row % '0',
     'end': row % 'row.scrollWidth',
-    'range': '<input type="range" id="range" min="0" max="100" value="50">',
+    # A thumb big enough that a drag from the middle of the screen lands on it.
+    'range': '<style>input{-webkit-appearance:none}::-webkit-slider-thumb{-webkit-appearance:none;width:80px;height:400px;background:#46a}</style>'
+        '<input type="range" id="range" min="0" max="100" value="50">',
+    # Its top half keeps drags and answers a touch late.
+    'late': '<div id="slow" style="height:50%;touch-action:none;background:#46a">slow</div><p>plain</p>'
+        '<script>slow.addEventListener("touchstart", () => { const t = Date.now(); while (Date.now() - t < 150); }, {passive: true})</script>',
     'onstart': '<div class="fill">stops on touchstart</div><script>document.querySelector(".fill").addEventListener("touchstart", e => e.preventDefault(), {passive: false})</script>',
     'onmove': '<div class="fill">stops on touchmove</div><script>document.querySelector(".fill").addEventListener("touchmove", e => e.preventDefault(), {passive: false})</script>',
     'press': '<p style="font-size:40px">words to press and drag across the page words to press and drag across the page words to press and drag</p>',
@@ -63,7 +69,7 @@ cases = {
 }
 for name, body in cases.items():
     (site / f'{name}.html').write_text(f'{head}<title>{name}</title>{body}')
-    if name not in ('busy', 'press', 'handle'):
+    if name not in ('busy', 'press', 'handle', 'late'):
         inner = html.escape(head + body, quote=True)
         (site / f'frame-{name}.html').write_text(f'{head}<title>frame-{name}</title><iframe sandbox="allow-scripts" srcdoc="{inner}"></iframe>')
 # A plain frame inside an element that keeps drags: the frame cannot see it, the page around it does.
@@ -147,7 +153,7 @@ if step scrolled-up; then
 fi
 # Each case page: the phone goes there, then the test drags on it.
 page_is() { [ "$(peval document.title | tr -d '"')" = "$1" ]; }
-for c in press handle plain pany mid start end range onstart onmove frame-plain frame-pany frame-mid frame-start frame-end \
+for c in press handle late plain pany mid start end range onstart onmove frame-plain frame-pany frame-mid frame-start frame-end \
          frame-range frame-onstart frame-onmove frame-held busy; do
   if step "case-$c"; then
     w pane page "$P1" "http://localhost:$SPORT/$c.html" --on phone >/dev/null
@@ -158,7 +164,9 @@ for c in press handle plain pany mid start end range onstart onmove frame-plain 
   if step "done-$c"; then
     case "$c" in
       mid) eq "the row scrolled under the finger" "$(peval 'row.scrollLeft > 0')" true ;;
-      range) check "the range input moved (value $(peval range.value))" test "$(peval range.value)" != 50 ;;
+      range)
+        v="$(peval range.value | tr -d '"')"
+        check "the drags moved the range input, the last one rightwards (value $v)" test "$v" -gt 60 ;;
     esac
     ack "done-$c"
   fi

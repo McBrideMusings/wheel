@@ -113,8 +113,23 @@ final class BrowserDragUITests: XCTestCase {
             holdPages("[grid] grid")
             sync("done-\(name)")
         }
+        // A tap the page answers late, on a spot that keeps drags, says nothing about the next touch.
+        sync("case-late")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        Thread.sleep(forTimeInterval: 2)
+        drag(from: 0.85, to: 0.15, dy: 0.7)
+        expectPages("grid [grid]")
+        drag(from: 0.15, to: 0.85, dy: 0.4)
+        expectPages("[grid] grid")
+        sync("done-late")
+
         for (name, keepsLeft, keepsRight) in cases + framed + [("frame-held", true, true), ("busy", false, false)] {
             sync("case-\(name)")
+            // From the thumb, which the drags below then find at either end.
+            if name.hasSuffix("range") {
+                drag(from: 0.5, to: 0.85, dy: 0.5)
+                holdPages("[grid] grid")
+            }
             // What the page does not keep goes first: a drag it keeps may scroll it away from the case.
             let order = keepsLeft && !keepsRight ? [false, true] : [true, false]
             for left in order {

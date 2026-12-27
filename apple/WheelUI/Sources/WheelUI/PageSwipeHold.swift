@@ -39,6 +39,8 @@ public final class PageSwipeHold: UIGestureRecognizer {
     private static let patience: TimeInterval = 0.15
     /// Short of the pager's own threshold, so the answer is in hand as the pager asks.
     private static let slop: CGFloat = 6
+    /// How far the page's clock for a touch may run from UIKit's: under the time between two touches.
+    private static let clockSlack: TimeInterval = 0.05
 
     /// Which directions of the finger something keeps.
     private struct Sides {
@@ -87,6 +89,12 @@ public final class PageSwipeHold: UIGestureRecognizer {
         }
         origin = touch.location(in: nil)
         begun = touch.timestamp
+        // An answer for the touch before may have come in since it ended.
+        page = Sides()
+        depth = nil
+        framesHeard = 0
+        moved = false
+        prevented = false
         let scroll = web.scrollView
         let inset = scroll.adjustedContentInset
         root = Sides(left: scroll.contentOffset.x < scroll.contentSize.width + inset.right - scroll.bounds.width - 1,
@@ -132,15 +140,12 @@ public final class PageSwipeHold: UIGestureRecognizer {
         deadline?.invalidate()
         deadline = nil
         movingLeft = nil
-        page = Sides()
-        depth = nil
-        framesHeard = 0
-        moved = false
-        prevented = false
     }
 
     private func heard(_ body: Any) {
-        guard state == .possible, let answer = body as? [String: Any] else { return }
+        guard state == .possible, let answer = body as? [String: Any], let age = answer["age"] as? Double else { return }
+        // An answer about a touch older than this one is a late one for a touch before it.
+        guard age / 1000 < ProcessInfo.processInfo.systemUptime - begun + Self.clockSlack else { return }
         if answer["prevented"] as? Bool == true { prevented = true }
         if answer["left"] as? Bool == true { page.left = true }
         if answer["right"] as? Bool == true { page.right = true }
