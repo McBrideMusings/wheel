@@ -106,7 +106,10 @@ async fn a_notify_reaches_every_attached_connection_and_a_clear_follows() {
             }
         };
         assert_eq!(answer.as_deref(), want, "{command}");
-        assert!(!over.exists(), "the answer waited for the process left behind: {command}");
+        // Only req 4 leaves a process behind; later commands would race its 10 s.
+        if req == 4 {
+            assert!(!over.exists(), "the answer waited for the process left behind: {command}");
+        }
     }
 
     // A second press while the command runs, from another connection, starts nothing and gets the
