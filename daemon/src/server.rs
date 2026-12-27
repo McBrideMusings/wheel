@@ -276,8 +276,6 @@ pub struct AppState {
     /// What an agent pane had when it became a terminal, by pane, so the agent view the switch
     /// back starts takes it again. Kept in memory only.
     pub(crate) view_options: Mutex<HashMap<String, CarriedView>>,
-    /// Held across a whole pane swap (`install`), taken before `spaces`.
-    pub(crate) swaps: Mutex<()>,
     pub(crate) spaces: Mutex<Spaces>,
     /// Top-level keys of the saved file this build does not know, written back on every save.
     pub(crate) saved_extra: Mutex<serde_json::Map<String, serde_json::Value>>,
@@ -594,7 +592,6 @@ impl AppState {
             agent_events: broadcast::channel(256).0,
             agent_starts: Mutex::new(HashSet::new()),
             view_options: Mutex::new(HashMap::new()),
-            swaps: Mutex::new(()),
             spaces: Mutex::new(Spaces::default()),
             toast_running: Default::default(),
             saved_extra: Mutex::new(Default::default()),
