@@ -11,7 +11,7 @@ import WheelUI
 /// writes to its console goes to wheeld as the phone's own (`wheel pane console --on phone`).
 @MainActor
 @Observable
-final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
+final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate {
     let pane: String
     /// The wheeld whose data store the web view was made with.
     @ObservationIgnored let server: String?
@@ -37,9 +37,6 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
     @ObservationIgnored private var browserLoad: URL?
     /// The pane's home as the layout last named it: where `goHome` goes.
     private(set) var home: String
-    /// Counts `prepareScripts` calls, so one that waited on the store while a later navigation
-    /// started leaves the later one's scripts alone.
-    @ObservationIgnored private var scriptGeneration = 0
     @ObservationIgnored private var watches: [NSKeyValueObservation] = []
     @ObservationIgnored private var sound: PageSound?
     /// Whether the page makes sound now.
@@ -74,6 +71,13 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         // its handlers, keeps neither alive.
         config.userContentController.add(relay, name: BrowserConsole.handlerName)
         config.userContentController.add(FrameMessages(self), name: PageFrames.handlerName)
+        // Every script is added here or by what follows, once, and none is ever removed.
+        for script in [WKUserScript(source: BrowserConsole.script, injectionTime: .atDocumentStart, forMainFrameOnly: false),
+                       WKUserScript(source: PageFrames.script, injectionTime: .atDocumentStart, forMainFrameOnly: false),
+                       WKUserScript(source: Self.inlineVideoFile, injectionTime: .atDocumentStart, forMainFrameOnly: true),
+                       LoopbackCookies.script] {
+            config.userContentController.addUserScript(script)
+        }
         // A script on the Mac's loopback is named by the page it stands for, as the Mac names it.
         relay.onMessage = { reset, entry in
             console(reset, entry.map { e in
@@ -83,11 +87,12 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
         }
         handler.onCookies = { [weak self] in self?.cookiesChanged() }
         view.navigationDelegate = self
+        view.uiDelegate = self
         view.scrollView.delegate = self
         // The scroll view must start a page below the status bar, or WebKit reads it as scrolled and takes the bar's
         // height off `innerHeight` a second time.
         view.scrollView.contentInsetAdjustmentBehavior = .always
-        view.addGestureRecognizer(PageSwipeHold())
+        view.addGestureRecognizer(PageSwipeHold(page: view))
         view.addGestureRecognizer(touches)
         // A page that moves itself (history.pushState) changes the URL with no navigation.
         watches.append(view.observe(\.url, options: [.new]) { [weak self] web, _ in
@@ -227,8 +232,18 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
             handler.navigation(to: url, from: byBrowser ? nil : action.sourceFrame.request.url)
         }
         if url == browserLoad { browserLoad = nil }
-        await prepareScripts(for: url)
         return .allow
+    }
+
+    /// The cookie script's question (`LoopbackCookies.jarPrompt`), from the loopback page's top frame alone. A page's own
+    /// `prompt` gets no answer.
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo) async -> String? {
+        guard prompt == LoopbackCookies.jarPrompt,
+              LoopbackCookies.takesScriptCookie(mainFrame: frame.isMainFrame, originScheme: frame.securityOrigin.protocol),
+              let url = frame.request.url, let mac = URL(string: BrowserPanes.macPage(url))
+        else { return nil }
+        return await LoopbackCookies.jar(for: mac, store: webView.configuration.websiteDataStore)
     }
 
     /// A video file opened as the page plays in the pane: WebKit's own page for it leaves out the `playsinline` that asks for that.
@@ -239,35 +254,13 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, UIScrollViewDelegate {
     }).observe(document, { childList: true, subtree: true });
     """
 
-    /// The user scripts the page about to load at `url` starts with: the console relay, inline play for a video file, and on
-    /// the Mac's loopback a `document.cookie` from the store, which WebKit gives a custom scheme
-    /// none of.
-    /// This controller holds no other script: every one it runs is added here.
-    private func prepareScripts(for url: URL) async {
-        scriptGeneration += 1
-        let generation = scriptGeneration
-        var cookies: [(name: String, value: String)]?
-        if url.scheme == BrowserPanes.loopbackScheme, let mac = URL(string: BrowserPanes.macPage(url)) {
-            cookies = await LoopbackCookies.scriptCookies(for: mac, store: view.configuration.websiteDataStore)
-        }
-        guard generation == scriptGeneration else { return }
-        let scripts = view.configuration.userContentController
-        scripts.removeAllUserScripts()
-        scripts.addUserScript(WKUserScript(source: BrowserConsole.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        scripts.addUserScript(WKUserScript(source: PageSoundScript.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        scripts.addUserScript(WKUserScript(source: PageFrames.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        scripts.addUserScript(WKUserScript(source: Self.inlineVideoFile, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        if let cookies { scripts.addUserScript(LoopbackCookies.cookieScript(cookies)) }
-    }
-
     /// The store's cookies changed (a response set one, or the page wrote one): the page in view
-    /// and the next one it loads read the store's.
+    /// reads the store's.
     private func cookiesChanged() {
         guard let url = view.url, url.scheme == BrowserPanes.loopbackScheme, let mac = URL(string: BrowserPanes.macPage(url)) else { return }
         Task {
             let cookies = await LoopbackCookies.scriptCookies(for: mac, store: view.configuration.websiteDataStore)
             _ = try? await view.evaluateJavaScript(LoopbackCookies.refreshScript(cookies))
-            await prepareScripts(for: url)
         }
     }
 

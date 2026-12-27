@@ -16,22 +16,25 @@ start_daemon --state-file "$SCR/spaces.json"
 mkdir -p "$SCR/site" "$SCR/tones"
 cat >"$SCR/site/index.html" <<'HTML'
 <!doctype html><meta name="viewport" content="width=device-width"><title>tone</title>
-<body style="background:#223"><button style="font-size:28px;margin:60px;padding:30px" onclick="flip()">tone</button><script>
+<body style="background:#223"><button style="font-size:28px;margin:60px;padding:30px" >tone</button><script src="tone.js"></script>
+HTML
+# A page wheeld serves runs script and worklets from files only (ADR-0084).
+echo "registerProcessor('silent', class extends AudioWorkletProcessor { process() { return true } })" >"$SCR/site/silent.js"
+cat >"$SCR/site/tone.js" <<'JS'
 // The first tap leaves a silent worklet running, so WebKit calls the page playing after the tone stops.
 let ctx, o;
-const silent = "registerProcessor('silent', class extends AudioWorkletProcessor { process() { return true } })";
 function flip() {
   if (o) { o.stop(); o = null; return; }
   if (!ctx) {
     ctx = new AudioContext(); ctx.resume();
-    ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([silent], { type: 'text/javascript' }))).then(() => {
+    ctx.audioWorklet.addModule('silent.js').then(() => {
       new AudioWorkletNode(ctx, 'silent').connect(ctx.destination); new Image().src = '/worklet-' + ctx.state;
     });
   }
   o = ctx.createOscillator(); const g = ctx.createGain(); g.gain.value = 0.0005; o.connect(g).connect(ctx.destination); o.start();
 }
-</script>
-HTML
+document.querySelector('button').addEventListener('click', flip);
+JS
 SPORT="$(PORT=$((RPORT + 1)); while ! port_free "$PORT"; do PORT=$((PORT + 1)); done; echo "$PORT")"
 python3 -m http.server "$SPORT" --bind 127.0.0.1 --directory "$SCR/site" >"$SCR/site.log" 2>&1 &
 BG_PIDS+=($!)
@@ -42,7 +45,7 @@ w session rename "$(w session ls --json | jq -r '.[0].id')" Main >/dev/null
 P1="$(w space ls | jq -r --arg s "$S" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 P2="$(w pane split "$P1" right)"
 w pane kind "$P1" browser --page "http://localhost:$SPORT/index.html" >/dev/null
-cp "$SCR/site/index.html" "$(w artifact new tone --space "$S" | tail -1)/index.html"
+cp "$SCR/site/index.html" "$SCR/site/tone.js" "$SCR/site/silent.js" "$(w artifact new tone --space "$S" | tail -1)/"
 w pane kind "$P2" web --artifact tone >/dev/null
 
 ios_ui_start SoundUITests/testSoundMarks "WHEEL_BROWSER=$P1" "WHEEL_WEB=$P2"

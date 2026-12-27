@@ -5525,13 +5525,17 @@ async fn a_pane_and_its_space_follow_the_agent_through_a_permission_request() {
     status_until(&mut watcher, &pane, Some(Idle), &mut seen).await;
     seen.clear();
 
+    // A status is computed from what the agent is doing when wheeld gets to it, so the command
+    // stays running until the watcher has seen it.
+    let finish = std::env::temp_dir().join(format!("wheel-agents-finish-{}", std::process::id()));
+    let _ = std::fs::remove_file(&finish);
     let mut asker = connect(&url).await;
     send(
         &mut asker,
         ClientMsg::AgentSend {
             agent: agent.clone(),
             req: Some(2),
-            text: "needs permission".into(),
+            text: format!("needs permission\nfinish when {}", finish.display()),
         },
     )
     .await;
@@ -5568,8 +5572,11 @@ async fn a_pane_and_its_space_follow_the_agent_through_a_permission_request() {
     )
     .await;
     status_until(&mut watcher, &pane, Some(Working { progress: None, note: Some("rm -rf build".into()), phase: Some("run".into()) }), &mut seen).await;
+    std::fs::write(&finish, "").unwrap();
     // No client shows the pane, so the finished turn is done, not idle.
     status_until(&mut watcher, &pane, Some(wheel_proto::PaneStatus::Done), &mut seen).await;
+
+    let _ = std::fs::remove_file(&finish);
 
     // Every message is a change: none repeats the one before, and the space follows its one pane.
     for pair in seen.windows(2) {

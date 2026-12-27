@@ -6,7 +6,8 @@ import XCTest
 /// an agent. Sideways drags on the browser page reach the page and leave the pane where it is; a
 /// drag along the header, and one on the agent page, still change pane. A swipe up on the header
 /// tucks it and a tap on the label brings it back; a tap on the pane's name opens the panel, whose
-/// bookmark opens its page; a finger's scroll of a tall page tucks and returns the header. At each
+/// bookmark opens its page; a finger's scroll of a tall page tucks and returns the header. Then, a
+/// page per rule, a sideways drag stays with the page only where the spot under it uses it. At each
 /// step the test writes `<sync>/step-<name>` and waits for the script's `<sync>/ack-<name>`.
 @MainActor
 final class BrowserDragUITests: XCTestCase {
@@ -95,6 +96,58 @@ final class BrowserDragUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5), "a scroll up brings it back")
         sync("scrolled-up")
         shot("header")
+
+        // Who gets a sideways drag, by what is under the finger: (page, keeps a finger moving left, keeps one moving right).
+        let cases: [(String, Bool, Bool)] = [
+            ("plain", false, false), ("pany", true, true), ("mid", true, true), ("start", true, false), ("end", false, true),
+            ("range", true, true), ("onstart", true, true), ("onmove", true, true),
+        ]
+        let framed = cases.map { ("frame-\($0.0)", $0.1, $0.2) }
+        // A long press then a drag selects; a drag from the end of a selection moves its handle.
+        for name in ["press", "handle"] {
+            sync("case-\(name)")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: name == "press" ? 0.3 : 0.5))
+                .press(forDuration: name == "press" ? 1 : 0.05,
+                       thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: name == "press" ? 0.3 : 0.5)),
+                       withVelocity: .fast, thenHoldForDuration: 0)
+            holdPages("[grid] grid")
+            sync("done-\(name)")
+        }
+        // A tap the page answers late, on a spot that keeps drags, says nothing about the next touch.
+        sync("case-late")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        Thread.sleep(forTimeInterval: 2)
+        drag(from: 0.85, to: 0.15, dy: 0.7)
+        expectPages("grid [grid]")
+        drag(from: 0.15, to: 0.85, dy: 0.4)
+        expectPages("[grid] grid")
+        sync("done-late")
+
+        for (name, keepsLeft, keepsRight) in cases + framed + [("frame-held", true, true), ("busy", false, false)] {
+            sync("case-\(name)")
+            // From the thumb, which the drags below then find at either end.
+            if name.hasSuffix("range") {
+                drag(from: 0.5, to: 0.85, dy: 0.5)
+                holdPages("[grid] grid")
+            }
+            // What the page does not keep goes first: a drag it keeps may scroll it away from the case.
+            let order = keepsLeft && !keepsRight ? [false, true] : [true, false]
+            for left in order {
+                drag(from: left ? 0.85 : 0.15, to: left ? 0.15 : 0.85, dy: 0.5)
+                if left ? keepsLeft : keepsRight {
+                    holdPages("[grid] grid")
+                } else if left {
+                    expectPages("grid [grid]")
+                    drag(from: 0.15, to: 0.85, dy: 0.4)
+                    expectPages("[grid] grid")
+                } else {
+                    XCTAssertTrue(app.descendants(matching: .any)["pages"].waitForNonExistence(timeout: 10), "\(name): a swipe right goes home")
+                    app.openSpace()
+                    expectPages("[grid] grid")
+                }
+            }
+            sync("done-\(name)")
+        }
     }
 
     private func shot(_ name: String) {

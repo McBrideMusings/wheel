@@ -318,9 +318,9 @@ pub struct AppState {
     /// The backend that last answered each plugin pane's page, by pane id.
     pub(crate) page_backends: Mutex<HashMap<String, crate::plugin_pages::Answered>>,
     /// The views each space's clients were last told (`views_changed`), and the script each view
-    /// last sent, by view address.
+    /// last sent, by view address (none while its first read was of a file just written).
     pub(crate) views_told: Mutex<HashMap<String, Vec<wheel_proto::ViewInfo>>>,
-    pub(crate) view_seen: Mutex<HashMap<String, crate::plugins::Script>>,
+    pub(crate) view_seen: Mutex<HashMap<String, Option<crate::plugins::Script>>>,
     /// Fired when a pane closes or changes kind, and when a plugin folder changes: each feed
     /// forward then checks again that its pane may still read its feed.
     pub(crate) grants_changed: broadcast::Sender<()>,

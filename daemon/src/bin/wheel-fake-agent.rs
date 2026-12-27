@@ -22,7 +22,7 @@
 //! `default` (or the `--permission-mode` it was started with), takes `set_permission_mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`) and
 //! `apply_flag_settings` (`sonnet` alone has effort levels, which `get_settings` reports, and fast mode) and
 //! `set_model` for those values and refuses any other (answering 3 s late when its config directory
-//! holds a file `slow-model`), and stops the running turn on `interrupt`:
+//! holds a file `slow-model`; `initialize` is not answered while it holds a file `hold-start`), and stops the running turn on `interrupt`:
 //! the turn ends at its next step with `[Request interrupted by user]`. Each prompt
 //! `{"type":"user","message":{"content":…}}` gets the reply `echo: <prompt>`, streamed as text
 //! deltas, then a `result` whose usage reports a 200,000-token window: 10,000 tokens used per turn
@@ -59,7 +59,8 @@
 //!   adds `description`, `decision_reason` and `blocked_path` to the request and the input's
 //!   `description`; "nosuggest" omits `permission_suggestions`; "twice" asks a second command
 //!   (`rm -rf dist`) and reports `permission again: <answer>`, or `skipped` when a rule from an
-//!   earlier "always" answer in the same turn covers it, as Claude Code treats a session rule;
+//!   earlier "always" answer in the same turn covers it, as Claude Code treats a session rule; a line
+//!   "finish when <file>" keeps an answered call running until the file exists;
 //! - "question" calls AskUserQuestion as "call-8" with two questions, "Which color?" (Red, Blue) and
 //!   "Which size?" (Small, Large), asks permission for it, and reports `question: <allow|deny>`,
 //!   followed by ` answers=<the answers object>` when the answer carried one;
@@ -677,6 +678,9 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
             turn.tool(call, "Bash", input.clone());
             match turn.ask(call, "Bash", input, extra, suggest).await {
                 Some(behavior) => {
+                    if let Some(file) = text.lines().find_map(|l| l.trim().strip_prefix("finish when ")) {
+                        while !std::path::Path::new(file).exists() && turn.pause(10).await {}
+                    }
                     turn.tool_done(call, result);
                     turn.say(&format!("{label}: {behavior}\n"));
                 }
@@ -1435,6 +1439,9 @@ fn control(out: &Out, state: &State, message: &Value) {
     };
     match request["subtype"].as_str() {
         Some("initialize") => {
+            while std::env::var_os("CLAUDE_CONFIG_DIR").is_some_and(|dir| std::path::Path::new(&dir).join("hold-start").exists()) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             *state.prompt_hooks.lock().unwrap() = request["hooks"]["UserPromptSubmit"]
                 .as_array()
                 .into_iter()
