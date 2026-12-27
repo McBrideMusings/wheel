@@ -19,7 +19,7 @@ use crate::platform::MessageView as _;
 use block2::{DynBlock, RcBlock};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::{
-    DefinedClass, MainThreadOnly, Message as _, define_class, msg_send,
+    DefinedClass, MainThreadOnly, Message as _, define_class, msg_send, sel,
     rc::Retained,
     runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject},
 };
@@ -139,6 +139,8 @@ struct Browser {
     /// Whether the person clicked the latest main-frame navigation or the pane was sent to it, so
     /// a response WebKit cannot show may go to the default browser.
     download_asked: bool,
+    /// The folder, ending in `/`, that holds every file the web content process was let read.
+    granted: Option<String>,
     /// Each time the page's scripts are made again; an older making that finishes late is dropped.
     scripts: u64,
 }
@@ -357,6 +359,22 @@ fn embedded_scheme(scheme: &str) -> bool {
 fn source_page(action: &WKNavigationAction) -> Option<String> {
     let frame: Option<Retained<WKFrameInfo>> = unsafe { action.sourceFrame() };
     frame.and_then(|f| unsafe { f.request() }.URL()).map(|u| absolute(&u))
+}
+
+/// `url`'s path with `.` and `..` resolved; a folder's ends in `/`.
+fn folder_path(url: &NSURL) -> String {
+    let Some(url) = url.standardizedURL() else { return String::new() };
+    let path = url.path().map(|p| p.to_string()).unwrap_or_default();
+    if url.hasDirectoryPath() && !path.ends_with('/') { format!("{path}/") } else { path }
+}
+
+/// End `view`'s web content process, and with it what it was let read; its history stays.
+fn end_web_process(view: &WKWebView) {
+    let kill = sel!(_killWebContentProcessAndResetState);
+    if view.respondsToSelector(kill) {
+        // SAFETY: WebKit's own selector, which takes nothing and returns nothing.
+        let _: () = unsafe { msg_send![view, _killWebContentProcessAndResetState] };
+    }
 }
 
 fn url_of(text: &str) -> Option<Retained<NSURL>> {
@@ -716,6 +734,7 @@ impl Pages {
             loopback: scheme,
             own_load: None,
             download_asked: false,
+            granted: None,
             scripts: 0,
         });
         self.pages
@@ -1023,6 +1042,13 @@ impl Pages {
         } else if target.isFileURL() {
             // Its own folder only: a page's scripts read whatever the view may.
             let Some(folder) = target.URLByDeletingLastPathComponent() else { return };
+            // A web content process keeps every folder it was let read, so one holding more than
+            // this folder ends here and the load starts another.
+            let path = folder_path(&folder);
+            let wider = self.with_browser(pane, |_, b| b.granted.replace(path.clone()).is_some_and(|old| !old.starts_with(&path))).unwrap_or(false);
+            if wider {
+                end_web_process(&view);
+            }
             unsafe { drop(view.loadFileURL_allowingReadAccessToURL(target, &folder)) };
         } else {
             unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(target))) };
