@@ -80,10 +80,11 @@ private final class Harness {
                 return socket
             }
         )
-        made = { [unowned self] in sockets.append($0) }
-        client.onConnect = { [unowned self] in connects.append($0) }
-        client.onMessage = { [unowned self] in messages.append($0) }
-        client.onConnection = { [unowned self] in states.append($0) }
+        // Weak: a connect already under way keeps the client alive after the test releases the harness.
+        made = { [weak self] in self?.sockets.append($0) }
+        client.onConnect = { [weak self] in self?.connects.append($0) }
+        client.onMessage = { [weak self] in self?.messages.append($0) }
+        client.onConnection = { [weak self] in self?.states.append($0) }
     }
 
     /// Waits (up to 2s) for `condition`, letting the client's tasks run.
@@ -203,8 +204,9 @@ struct DaemonClientTests {
         let probe = try #require(socket.sent.first)
         let req = try #require(JSONSerialization.jsonObject(with: Data(probe.utf8)) as? [String: Any])["req"] as? Int
         socket.deliver(Harness.status(req: req, uptime: 1, compat: 0))
-        await h.until { h.client.connection != .connecting }
-        guard case let .unreachable(reason) = h.client.connection else { Issue.record("state \(h.client.connection)"); return }
+        await h.until { !h.states.isEmpty }
+        // The recorded change, not the current state: the retry is back at .connecting 20 ms later.
+        guard case let .unreachable(reason)? = h.states.first else { Issue.record("states \(h.states)"); return }
         #expect(reason.hasPrefix("This Wheel needs a newer wheeld"))
         #expect(h.connects.isEmpty)
     }
