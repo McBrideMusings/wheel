@@ -53,9 +53,13 @@ private final class FakeSocket: DaemonSocket, @unchecked Sendable {
 
 private struct TokenError: Error {}
 
+/// Stands in for the client's ping and pong waits: each lasts until the test releases it.
 @MainActor
 private final class Waits {
-    var all: [Duration] = []
+    private var held: [CheckedContinuation<Void, Never>] = []
+    var holding: Bool { !held.isEmpty }
+    func wait() async { await withCheckedContinuation { held.append($0) } }
+    func release() { if holding { held.removeFirst().resume() } }
 }
 
 @MainActor
@@ -66,13 +70,14 @@ private final class Harness {
     var states: [DaemonClient.Connection] = []
     let client: DaemonClient
 
-    init(token: @escaping @Sendable () async throws -> String = { "tok" }, pairingAs: String? = nil, pingInterval: Duration = .seconds(5), pongTimeout: Duration = .seconds(10), now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
+    init(token: @escaping @Sendable () async throws -> String = { "tok" }, pairingAs: String? = nil, pingInterval: Duration = .seconds(5), pongTimeout: Duration = .seconds(10), pingWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }, now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
         var made: ((FakeSocket) -> Void)?
         client = DaemonClient(
             endpoint: DaemonEndpoint(url: URL(string: "ws://127.0.0.1:7499/ws")!, token: token, pairingAs: pairingAs),
             retryDelay: .milliseconds(20),
             pingInterval: pingInterval,
             pongTimeout: pongTimeout,
+            pingWait: pingWait,
             now: now,
             makeSocket: { url in
                 let socket = FakeSocket(url: url)
@@ -80,10 +85,11 @@ private final class Harness {
                 return socket
             }
         )
-        made = { [unowned self] in sockets.append($0) }
-        client.onConnect = { [unowned self] in connects.append($0) }
-        client.onMessage = { [unowned self] in messages.append($0) }
-        client.onConnection = { [unowned self] in states.append($0) }
+        // Weak: a connect already under way keeps the client alive after the test releases the harness.
+        made = { [weak self] in self?.sockets.append($0) }
+        client.onConnect = { [weak self] in self?.connects.append($0) }
+        client.onMessage = { [weak self] in self?.messages.append($0) }
+        client.onConnection = { [weak self] in self?.states.append($0) }
     }
 
     /// Waits (up to 2s) for `condition`, letting the client's tasks run.
@@ -203,8 +209,9 @@ struct DaemonClientTests {
         let probe = try #require(socket.sent.first)
         let req = try #require(JSONSerialization.jsonObject(with: Data(probe.utf8)) as? [String: Any])["req"] as? Int
         socket.deliver(Harness.status(req: req, uptime: 1, compat: 0))
-        await h.until { h.client.connection != .connecting }
-        guard case let .unreachable(reason) = h.client.connection else { Issue.record("state \(h.client.connection)"); return }
+        await h.until { !h.states.isEmpty }
+        // The recorded change, not the current state: the retry is back at .connecting 20 ms later.
+        guard case let .unreachable(reason)? = h.states.first else { Issue.record("states \(h.states)"); return }
         #expect(reason.hasPrefix("This Wheel needs a newer wheeld"))
         #expect(h.connects.isEmpty)
     }
@@ -242,8 +249,8 @@ struct DaemonClientTests {
     }
 
     /// A connected client whose pings go out every 10 ms and may go unanswered for 30 ms.
-    private func pinged(now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }, _ set: (FakeSocket) -> Void) async throws -> (Harness, FakeSocket) {
-        let h = Harness(pingInterval: .milliseconds(10), pongTimeout: .milliseconds(30), now: now)
+    private func pinged(pingWait: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }, now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }, _ set: (FakeSocket) -> Void) async throws -> (Harness, FakeSocket) {
+        let h = Harness(pingInterval: .milliseconds(10), pongTimeout: .milliseconds(30), pingWait: pingWait, now: now)
         h.client.start()
         await h.until { h.sockets.first?.sent.count == 1 }
         let socket = try #require(h.sockets.first)
@@ -254,8 +261,15 @@ struct DaemonClientTests {
     }
 
     @Test func anUnansweredPingDropsTheConnectionAndAnswersWhatWasWaiting() async throws {
-        let (h, socket) = try await pinged { $0.pongs = false }
+        // The waits are the test's and the clock stands still, so the ping can only go unanswered after the send.
+        let waits = Waits()
+        let at = ContinuousClock.now
+        let (h, socket) = try await pinged(pingWait: { _ in await waits.wait() }, now: { at }) { $0.pongs = false }
         h.client.send(.paneInfo(req: 77, pane: "p1"))
+        await h.until { waits.holding }
+        waits.release() // the ping goes out
+        await h.until { socket.pings == 1 && waits.holding }
+        waits.release() // and goes unanswered
         await h.until { socket.cancelled }
         #expect(h.states.contains(.unreachable("wheeld stopped answering")))
         let errors = h.messages.compactMap { if case let .error(req, _, message) = $0 { "\(req ?? 0) \(message)" } else { nil } }
