@@ -2,15 +2,10 @@ import Foundation
 import WheelChat
 
 /// Where an agent works and what it has running, held by the daemon so every client shows the same.
-/// `AgentFooter` in `proto/src/lib.rs` is its twin.
+/// It holds the fields of `AgentFooter` in `proto/src/lib.rs` that the iPhone reads.
 public struct AgentFooter: Decodable, Equatable, Sendable {
     /// The directory the agent works in.
     public let directory: String
-    /// The branch checked out there; nil outside a repository or on a detached head.
-    public let branch: String?
-    /// Lines added and removed against HEAD in the working tree, untracked files not counted.
-    public let added: UInt32
-    public let removed: UInt32
     /// The background tasks running, oldest first.
     public let tasks: [RunningTask]
     /// The background tasks that ended, newest first, each with its `end`.
@@ -20,45 +15,25 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
     /// The config directory the agent runs with (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
     /// `PI_CODING_AGENT_DIR`); nil when it runs with the agent's own default.
     public let home: String?
-    /// The home folder on the agent's machine, written `~`.
-    public let userHome: String?
-    /// The login's account name, sent while the harness has two or more logins.
-    public let profile: String?
-    /// What pays: the login's billing, or the provider of the model pi runs.
-    public let billing: String?
 
-    public init(directory: String, branch: String? = nil, added: UInt32 = 0, removed: UInt32 = 0, tasks: [RunningTask] = [], finished: [RunningTask] = [], stopsTasks: Bool = false, home: String? = nil, userHome: String? = nil, profile: String? = nil, billing: String? = nil) {
-        self.profile = profile
-        self.billing = billing
-        self.userHome = userHome
+    public init(directory: String, tasks: [RunningTask] = [], finished: [RunningTask] = [], stopsTasks: Bool = false, home: String? = nil) {
         self.directory = directory
-        self.branch = branch
-        self.added = added
-        self.removed = removed
         self.tasks = tasks
         self.finished = finished
         self.stopsTasks = stopsTasks
         self.home = home
     }
 
-    private enum CodingKeys: String, CodingKey { case directory, branch, added, removed, tasks, finished, home
-        case stopsTasks = "stops_tasks"
-        case userHome = "user_home"
-        case profile, billing }
+    private enum CodingKeys: String, CodingKey { case directory, tasks, finished, home
+        case stopsTasks = "stops_tasks" }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         directory = try c.decode(String.self, forKey: .directory)
-        branch = try c.decodeIfPresent(String.self, forKey: .branch)
-        added = try c.decodeIfPresent(UInt32.self, forKey: .added) ?? 0
-        removed = try c.decodeIfPresent(UInt32.self, forKey: .removed) ?? 0
         tasks = try c.decodeIfPresent([RunningTask].self, forKey: .tasks) ?? []
         finished = try c.decodeIfPresent([RunningTask].self, forKey: .finished) ?? []
         stopsTasks = try c.decodeIfPresent(Bool.self, forKey: .stopsTasks) ?? false
         home = try c.decodeIfPresent(String.self, forKey: .home)
-        userHome = try c.decodeIfPresent(String.self, forKey: .userHome)
-        profile = try c.decodeIfPresent(String.self, forKey: .profile)
-        billing = try c.decodeIfPresent(String.self, forKey: .billing)
     }
 
     /// The directory with the agent's home folder written `~`, as the background sheet shows it. The
@@ -66,17 +41,6 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
     public var shownDirectory: String {
         let mine = home ?? NSHomeDirectory()
         return directory == mine || directory.hasPrefix(mine + "/") ? "~" + directory.dropFirst(mine.count) : directory
-    }
-
-    /// The running background tasks as the status line reads them, `1 shell · 2 agents`; nil when
-    /// none run, so the line draws nothing at zero.
-    public var backgroundText: String? {
-        let shells = tasks.filter { $0.kind == .shell }.count
-        let agents = tasks.count - shells
-        var parts: [String] = []
-        if shells > 0 { parts.append(shells == 1 ? "1 shell" : "\(shells) shells") }
-        if agents > 0 { parts.append(agents == 1 ? "1 agent" : "\(agents) agents") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 

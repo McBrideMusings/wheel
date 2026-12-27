@@ -10,7 +10,7 @@ import AppKit
 public enum Racks {
     /// A colour token: its name in HANDOFF.md §3 and its sRGB value.
     public enum Tone: String, CaseIterable, Sendable {
-        case bgList = "bg.list", bgPane = "bg.pane", bgOverview = "bg.overview"
+        case bgList = "bg.list", bgPane = "bg.pane"
         case surfaceCard = "surface.card", surfaceControl = "surface.control", surfaceBar = "surface.bar"
         case surfaceRaised = "surface.raised", surfaceSelected = "surface.selected"
         case surfaceSheet = "surface.sheet", surfaceCode = "surface.code", surfaceOutput = "surface.output"
@@ -29,7 +29,6 @@ public enum Racks {
             switch self {
             case .bgList: 0x0A0D12
             case .bgPane: 0x0E111A
-            case .bgOverview: 0x000000
             case .surfaceCard: 0x1E2025
             case .surfaceControl: 0x1A1D23
             case .surfaceBar: 0x16191E
@@ -71,7 +70,7 @@ public enum Racks {
         public var color: Color { Color(hex: hex) }
     }
 
-    /// The floating pane pill's fill over full-screen pages: surface.control at 88% (HANDOFF.md §4.1).
+    /// The fill of a control floating over a page: surface.control at 88% (HANDOFF.md §4.10).
     public static let floatingControl = Tone.surfaceControl.color.opacity(0.88)
 
     /// A type role from HANDOFF.md §3: its size at the Large Dynamic Type default, its weight,

@@ -1,6 +1,6 @@
 //! What an agent pane's footer and the usage strip show (ADR-0035), from what wheeld publishes:
 //! the pane's [`wheel_proto::AgentFooter`], the usage board and the `chat.footer.items` setting.
-//! Each app draws the returned records itself and fits them to its own width.
+//! The Mac client draws the returned records and fits them to its width.
 
 use wheel_proto::{UsageBoard, UsageKind};
 
@@ -92,7 +92,7 @@ impl From<&UsageBoard> for Board {
 }
 
 /// What the footer under one agent pane is drawn from.
-#[derive(Clone, Debug, Default, uniffi::Record)]
+#[derive(Clone, Debug, Default)]
 pub struct FooterFacts {
     /// `chat.footer.items`, in the order written.
     pub items: Vec<String>,
@@ -122,7 +122,6 @@ fn with_tilde(path: &str, home: &str) -> String {
 }
 
 /// The footer's items, each with something to show. `context` is the composer's ring, not one of these.
-#[uniffi::export]
 pub fn footer_items(facts: &FooterFacts) -> Vec<Item> {
     let item = |id: &str, icon: Option<&str>, text: String, help: &str, press: Option<ItemPress>| {
         let mut item = Item::text(id, text).tooltip(help);
@@ -324,105 +323,6 @@ pub fn parse_rfc3339(text: &str) -> Option<i64> {
     text.trim().parse::<jiff::Timestamp>().ok().map(jiff::Timestamp::as_second)
 }
 
-/// A run of a command's line drawn one way.
-#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
-pub struct AnsiRun {
-    pub text: String,
-    /// One of the 16 colours of the terminal's palette.
-    pub index: Option<u8>,
-    /// Any other colour, as `0xRRGGBB`.
-    pub rgb: Option<u32>,
-    pub bold: bool,
-    pub faint: bool,
-}
-
-#[derive(Default)]
-struct Ansi {
-    pen: AnsiRun,
-    runs: Vec<AnsiRun>,
-}
-
-impl anstyle_parse::Perform for Ansi {
-    fn print(&mut self, c: char) {
-        match self.runs.last_mut() {
-            Some(r) if (r.index, r.rgb, r.bold, r.faint) == (self.pen.index, self.pen.rgb, self.pen.bold, self.pen.faint) => r.text.push(c),
-            _ => self.runs.push(AnsiRun { text: c.into(), ..self.pen.clone() }),
-        }
-    }
-
-    fn execute(&mut self, byte: u8) {
-        // A tab runs to the next multiple of eight columns, as in the terminal.
-        if byte == b'\t' {
-            let column: usize = self.runs.iter().map(|r| r.text.chars().count()).sum();
-            for _ in column % 8..8 {
-                self.print(' ');
-            }
-        }
-    }
-
-    fn csi_dispatch(&mut self, params: &anstyle_parse::Params, _: &[u8], _: bool, action: u8) {
-        if action != b'm' {
-            return;
-        }
-        let mut codes = params.iter().flatten().copied();
-        let mut any = false;
-        while let Some(code) = codes.next() {
-            any = true;
-            match code {
-                0 => self.pen = AnsiRun::default(),
-                1 => self.pen.bold = true,
-                2 => self.pen.faint = true,
-                22 => (self.pen.bold, self.pen.faint) = (false, false),
-                30..=37 => (self.pen.index, self.pen.rgb) = (Some(code as u8 - 30), None),
-                90..=97 => (self.pen.index, self.pen.rgb) = (Some(code as u8 - 90 + 8), None),
-                39 => (self.pen.index, self.pen.rgb) = (None, None),
-                38 | 48 => {
-                    let colour = match codes.next() {
-                        Some(5) => codes.next().map(|n| indexed(n as u8)),
-                        Some(2) => {
-                            let (r, g, b) = (codes.next(), codes.next(), codes.next());
-                            r.zip(g).zip(b).map(|((r, g), b)| (None, Some(u32::from(r & 255) << 16 | u32::from(g & 255) << 8 | u32::from(b & 255))))
-                        }
-                        _ => None,
-                    };
-                    // 48 sets a background, which the line does not draw.
-                    if let (38, Some((index, rgb))) = (code, colour) {
-                        (self.pen.index, self.pen.rgb) = (index, rgb);
-                    }
-                }
-                _ => {}
-            }
-        }
-        if !any {
-            self.pen = AnsiRun::default();
-        }
-    }
-}
-
-/// Colour `n` of the 256-colour table: the palette's first 16, the colour cube, then the greys.
-fn indexed(n: u8) -> (Option<u8>, Option<u32>) {
-    let level = |v: u8| u32::from(if v == 0 { 0 } else { 55 + 40 * v });
-    match n {
-        0..=15 => (Some(n), None),
-        16..=231 => {
-            let c = n - 16;
-            (None, Some(level(c / 36) << 16 | level(c / 6 % 6) << 8 | level(c % 6)))
-        }
-        _ => (None, Some(u32::from(8 + 10 * (n - 232)) * 0x01_01_01)),
-    }
-}
-
-/// The runs of a line a command printed, its colours read and every other escape dropped.
-#[uniffi::export]
-pub fn ansi_runs(line: &str) -> Vec<AnsiRun> {
-    let mut parser = anstyle_parse::Parser::<anstyle_parse::Utf8Parser>::new();
-    let mut ansi = Ansi::default();
-    for byte in line.bytes() {
-        parser.advance(&mut ansi, byte);
-    }
-    ansi.runs
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,19 +372,6 @@ mod tests {
         assert_eq!(texts(&facts), ["~/x", "Max 20x"]);
         (facts.shells, facts.agents, facts.branch, facts.added, facts.profile) = (1, 2, Some("main".into()), 3, Some(".claude".into()));
         assert_eq!(texts(&facts), ["1 shell · 2 agents", "~/x", "main", "+3 \u{2212}0", ".claude", "Max 20x"]);
-    }
-
-    #[test]
-    fn a_command_line_keeps_its_colours_and_loses_its_other_escapes() {
-        let runs = ansi_runs("\u{1b}]0;title\u{7}\u{1b}[1;32mok\u{1b}[0m \u{1b}[38;5;208mhot\u{1b}[m\u{1b}[K");
-        let said: Vec<_> = runs.iter().map(|r| (r.text.as_str(), r.index, r.rgb, r.bold)).collect();
-        assert_eq!(said, [("ok", Some(2), None, true), (" ", None, None, false), ("hot", None, Some(0xff8700), false)]);
-    }
-
-    #[test]
-    fn a_tab_runs_to_the_next_tab_stop() {
-        let text: String = ansi_runs("main\t\u{1b}[32m+3\u{1b}[0m").into_iter().map(|r| r.text).collect();
-        assert_eq!(text, "main    +3");
     }
 
     #[test]

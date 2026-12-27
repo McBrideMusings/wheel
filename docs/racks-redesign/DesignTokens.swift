@@ -17,7 +17,6 @@ enum WheelColor {
     // Backgrounds
     static let bgList = Color(hex: 0x0A0D12)
     static let bgPane = Color(hex: 0x0E111A)
-    static let bgOverview = Color.black
 
     // Surfaces
     static let card = Color(hex: 0x1E2025)

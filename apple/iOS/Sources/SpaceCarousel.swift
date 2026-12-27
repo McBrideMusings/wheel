@@ -11,7 +11,7 @@ struct SpaceCarousel: View {
     @State private var page: String?
     /// The backgrounded pane the last page shows in place; none shows the list.
     @State private var openTray: String?
-    /// The panes list, in place of the page: the space's panes, then its agents. A page header's title opens it.
+    /// The panes list, in place of the page: the space's panes, then its agents. A page header's panes button opens it.
     @State private var panesOpen = false
     /// How far right a swipe from the first page has the space; home draws it there.
     @Binding var homeDrag: CGFloat

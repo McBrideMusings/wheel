@@ -2613,7 +2613,7 @@ final class PhoneModel {
         client.send(msg)
     }
 
-    /// What the pane pill's + makes beside the shown pane.
+    /// What the panes list's + makes beside the shown pane.
     enum NewPane: Equatable { case agent(String), terminal, browser, empty }
     /// A new pane right of `pane`, made as `kind` and shown once it is made.
     func newPane(beside pane: String, _ kind: NewPane) {

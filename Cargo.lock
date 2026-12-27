@@ -7760,7 +7760,6 @@ dependencies = [
 name = "wheel-chat"
 version = "0.1.0"
 dependencies = [
- "anstyle-parse",
  "jiff",
  "roxmltree 0.21.2",
  "serde",
