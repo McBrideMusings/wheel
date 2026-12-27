@@ -78,6 +78,18 @@ impl Perms {
         (id, rx)
     }
 
+    /// Add what has since become known about the MCP call a waiting request gates, and announce
+    /// the request again under its id.
+    pub fn set_mcp(&self, agent: &str, tool_call: &str, mcp: wheel_proto::PermMcp) {
+        let mut pending = self.pending.lock().unwrap();
+        for p in pending.values_mut() {
+            if p.info.agent == agent && p.info.tool_call.as_deref() == Some(tool_call) && p.info.why.mcp.as_deref() != Some(&mcp) {
+                p.info.why.mcp = Some(Box::new(mcp.clone()));
+                let _ = self.events.send(ServerMsg::PermRequested { perm: p.info.clone() });
+            }
+        }
+    }
+
     /// Resolve a request. `choice` is an option id, or `allow` / `deny` for the first
     /// allow-once / reject-once option. Returns the option id chosen.
     pub fn answer(&self, id: &str, choice: &str, by: &str) -> Result<String, String> {

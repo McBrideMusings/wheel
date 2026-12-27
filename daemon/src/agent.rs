@@ -2355,6 +2355,7 @@ impl Agent {
                         }
                         self.ask(&perms, agent.input.clone(), request, PermAsk { title, options, tool_call, why });
                     }
+                    Some(DriverEvent::McpFacts { tool_call, mcp }) => perms.set_mcp(&self.name, &tool_call, mcp),
                     // How full the window is: not part of the transcript. Its owner saves it with
                     // the pane.
                     Some(DriverEvent::Context(context)) => {

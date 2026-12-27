@@ -4905,6 +4905,32 @@ async fn a_codex_thought_streams_into_the_transcript() {
     assert_eq!(thought, "pondering the question");
 }
 
+/// An MCP request names the server's host and the call's arguments, a server the first list lacked
+/// is asked about and the request sent again with it, and no part of a server's config leaves
+/// wheeld.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_mcp_request_carries_its_server_and_arguments_and_no_secret() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let agent = ready_agent(&url).await;
+    attach_and_send(&mut ws, &agent, "mcp ask gmail").await;
+    let perm = next_perm(&mut ws).await;
+    let sent = serde_json::to_string(&perm).unwrap();
+    assert!(!sent.contains("SECRET"), "{sent}");
+    let mcp = perm.why.mcp.expect("an MCP request says what it calls");
+    assert_eq!((mcp.server.as_str(), mcp.host.as_deref(), mcp.read_only), ("claude.ai Gmail", Some("gmailmcp.googleapis.com"), true));
+    assert_eq!(mcp.args.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["query", "page_size", "include_trash"]);
+    send(&mut ws, ClientMsg::PermAnswer { req: Some(70), id: perm.id, choice: "allow".into() }).await;
+    turn_text(&mut ws).await;
+
+    send(&mut ws, ClientMsg::AgentSend { req: Some(71), agent: agent.clone(), text: "mcp ask late".into() }).await;
+    let first = next_perm(&mut ws).await;
+    let second = next_perm(&mut ws).await;
+    assert_eq!(first.id, second.id);
+    assert_eq!(first.why.mcp.unwrap().host, None, "the card is not held back for the list");
+    assert_eq!(second.why.mcp.unwrap().host.as_deref(), Some("late.example.invalid"));
+}
+
 /// A Claude Code request with no suggestion still offers Always allow, with a rule Wheel builds for
 /// the command's first word; the agent's reason, decision reason and blocked path reach the card.
 #[tokio::test(flavor = "multi_thread")]

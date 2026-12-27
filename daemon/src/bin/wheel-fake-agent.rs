@@ -636,6 +636,27 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
             std::env::var("PATH").unwrap_or_default().split(':').next().unwrap_or("-"),
         ));
     }
+    if let Some(which) = text.lines().find_map(|l| l.trim().strip_prefix("mcp ask ")) {
+        let body = (1..=14).map(|i| format!("Paragraph {i}. Thanks for the update on the booking; here is everything we agreed, written out in full so nothing is lost.")).collect::<Vec<_>>().join("\n\n");
+        let (tool, input) = match which {
+            "gmail" => ("mcp__claude_ai_Gmail__search_threads", json!({"query": "from:airline newer_than:30d", "page_size": 20, "include_trash": false})),
+            "email" => ("mcp__claude_ai_Gmail__send_message", json!({"to": ["ana@example.com", "lee@example.com"], "subject": "Flight times", "body": body})),
+            "empty" => ("mcp__claude_ai_Gmail__list_labels", json!({})),
+            "tracker" => ("mcp__tracker__list_issues", json!({"repo": "wheel", "state": "open"})),
+            "memory" => ("mcp__memory__save_note", json!({"note": "Trip is on Friday", "tags": {"trip": true}})),
+            "late" => ("mcp__late__ping", json!({"count": 1})),
+            _ => ("mcp__notes__add_note", json!({"title": "Packing", "text": "Passport\nCharger"})),
+        };
+        turn.state.rules.lock().unwrap().clear();
+        turn.tool("call-mcp", tool, input.clone());
+        match turn.ask("call-mcp", tool, input, json!({}), true).await {
+            Some(behavior) => {
+                turn.tool_done("call-mcp", "done");
+                turn.say(&format!("mcp: {behavior}\n"));
+            }
+            None => return out_of_time(turn),
+        }
+    }
     if text.contains("permission") {
         // "described" adds the agent's reason, a decision reason and a blocked path; "nosuggest"
         // sends no `permission_suggestions`; "twice" asks a second `rm` command after the first.
@@ -1435,6 +1456,27 @@ fn control(out: &Out, state: &State, message: &Value) {
             success(
                 json!({"models": models, "commands": [{"name": "clear", "description": "", "argumentHint": ""}, {"name": "compact", "description": "", "argumentHint": ""}, {"name": "review", "description": "", "argumentHint": ""}], "current_permission_mode": *state.mode.lock().unwrap(), "claude_code_version": "fake", "available_output_styles": ["default", "Concise"], "output_style": "default", "fast_mode_state": "off"}),
             );
+        }
+        // The servers `mcp ask` calls, with a secret in every part of a config wheeld must drop.
+        // `late` appears from the second answer on, as a server that was still connecting does.
+        Some("mcp_status") => {
+            static ASKED: AtomicU64 = AtomicU64::new(0);
+            let remote = |name: &str, scope: &str, url: &str, tools: Value| {
+                json!({"name": name, "status": "connected", "scope": scope, "tools": tools,
+                       "config": {"type": "http", "url": url, "headers": {"Authorization": "Bearer SECRET-HEADER"}}})
+            };
+            let mut servers = vec![
+                remote("claude.ai Gmail", "claudeai", "https://gmailmcp.googleapis.com/mcp/v1?key=SECRET-QUERY",
+                       json!([{"name": "search_threads", "annotations": {"readOnly": true}}, {"name": "send_message"}, {"name": "list_labels", "annotations": {"readOnly": true}}])),
+                remote("tracker", "user", "https://github.com/SECRET-PATH", json!([{"name": "list_issues", "annotations": {"readOnly": true}}])),
+                remote("memory", "project", "https://memory.example.invalid/mcp", json!([{"name": "save_note"}])),
+                json!({"name": "notes", "status": "connected", "scope": "local", "tools": [{"name": "add_note"}],
+                       "config": {"command": "SECRET-COMMAND", "args": ["--token", "SECRET-ARG"], "env": {"KEY": "SECRET-ENV"}}}),
+            ];
+            if ASKED.fetch_add(1, Ordering::SeqCst) > 0 {
+                servers.push(remote("late", "user", "https://late.example.invalid/mcp", json!([{"name": "ping"}])));
+            }
+            success(json!({"mcpServers": servers}));
         }
         Some("get_settings") => {
             let model = state.resolved_model();
