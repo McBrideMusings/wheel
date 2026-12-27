@@ -3940,7 +3940,14 @@ async fn term_input(conn: &Conn, id: &str, chunks: Vec<Vec<u8>>) -> Result<(), F
         ws.send(Message::binary(bytes)).await.map_err(lost)?;
     }
     ws.close(None).await.map_err(lost)?;
-    while let Some(Ok(_)) = ws.next().await {}
+    while let Some(Ok(message)) = ws.next().await {
+        // wheeld closes with why when it types nothing.
+        if let Message::Close(Some(frame)) = message {
+            if frame.code == tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Policy {
+                return Err(Fail::Daemon(format!("terminal {id}: {}", frame.reason)));
+            }
+        }
+    }
     Ok(())
 }
 

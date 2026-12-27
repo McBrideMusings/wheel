@@ -105,7 +105,7 @@ impl AppState {
         match caller {
             Caller::Device(id) => self.devices.name(id).unwrap_or_else(|| id.clone()),
             Caller::Local if self.mac_apps.is_app(peer) => "mac".to_string(),
-            Caller::Local => "local".to_string(),
+            Caller::Local | Caller::Child(_) => "local".to_string(),
         }
     }
 

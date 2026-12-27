@@ -169,24 +169,6 @@ pub(crate) fn words(command: &str) -> Vec<String> {
     words
 }
 
-/// Whether the folder's own Claude Code settings (`.claude/settings.json` or
-/// `settings.local.json`) allow `wheel perm answer` by name (ADR-0054): a CLI deny beats every
-/// settings allow, so wheeld leaves its deny off only there. A broader rule such as
-/// `Bash(wheel:*)` grants nothing.
-fn folder_grants_perm_answer(cwd: &Path) -> bool {
-    ["settings.json", "settings.local.json"].iter().any(|name| {
-        let Ok(text) = std::fs::read_to_string(cwd.join(".claude").join(name)) else { return false };
-        let Ok(settings) = serde_json::from_str::<Value>(&text) else { return false };
-        settings["permissions"]["allow"].as_array().is_some_and(|rules| {
-            rules.iter().filter_map(Value::as_str).any(|rule| {
-                rule.strip_prefix("Bash(")
-                    .and_then(|r| r.strip_suffix(')'))
-                    .is_some_and(|command| command.trim_start().starts_with("wheel perm answer"))
-            })
-        })
-    })
-}
-
 /// The arguments the driver adds after the command's own.
 fn arguments(launch: &Launch, fork_at: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
@@ -199,9 +181,7 @@ fn arguments(launch: &Launch, fork_at: Option<&str>) -> Vec<String> {
         );
     } else if launch.brief.is_some() {
         args.extend(["--allowedTools".into(), ALLOWED.into()]);
-        if !folder_grants_perm_answer(&launch.cwd) {
-            args.extend(["--disallowedTools".into(), DISALLOWED.into()]);
-        }
+        args.extend(["--disallowedTools".into(), DISALLOWED.into()]);
     }
     args.extend(
         [
@@ -2676,37 +2656,6 @@ mod tests {
         assert_eq!(after("--model"), Some("haiku"));
         assert!(args.iter().any(|a| a == "--no-session-persistence") && args.iter().any(|a| a == "--strict-mcp-config"));
         assert!(!args.iter().any(|a| a == "--allowedTools" || a == "--append-system-prompt" || a == "--add-dir"), "{args:?}");
-    }
-
-    #[test]
-    fn a_folder_that_allows_perm_answer_by_name_drops_the_deny() {
-        use crate::driver::{Conversation, Launch};
-        let dir = crate::test_support::scratch();
-        std::fs::create_dir_all(dir.join(".claude")).unwrap();
-        let launch = Launch {
-            agent: crate::resume::Harness::Claude,
-            command: "claude".into(),
-            cwd: dir.to_path_buf(),
-            config_dir: None,
-            brief: Some("brief".into()),
-            env: Vec::new(),
-            conversation: Conversation::New("c".into()),
-            model: None,
-            permissions: Default::default(),
-            voice: Default::default(),
-            voice_agent: false,
-            uploads: None,
-        };
-        let denies = |rules: &str| {
-            std::fs::write(dir.join(".claude/settings.json"), format!(r#"{{"permissions":{{"allow":{rules}}}}}"#)).unwrap();
-            super::arguments(&launch, None).iter().any(|a| a == "--disallowedTools")
-        };
-        assert!(denies(r#"["Bash(wheel:*)"]"#), "a broad wheel rule grants nothing");
-        assert!(!denies(r#"["Bash(wheel:*)", "Bash(wheel perm answer:*)"]"#));
-        assert!(!denies(r#"["Bash(wheel perm answer *)"]"#));
-        std::fs::remove_file(dir.join(".claude/settings.json")).unwrap();
-        std::fs::write(dir.join(".claude/settings.local.json"), r#"{"permissions":{"allow":["Bash(wheel perm answer:*)"]}}"#).unwrap();
-        assert!(!super::arguments(&launch, None).iter().any(|a| a == "--disallowedTools"), "settings.local.json counts");
     }
 
     #[test]

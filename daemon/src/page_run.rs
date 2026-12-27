@@ -146,7 +146,7 @@ fn prune_logs(dir: &Path, keep: usize) {
 impl AppState {
     /// `/bin/sh -c command` in `cwd`, writing to a new log under `runs`, in its own process group.
     /// It reaches this daemon through `wheel`, as an agent does.
-    fn logged_shell(&self, runs: &Path, command: &str, cwd: &Path) -> Result<(tokio::process::Command, PathBuf), String> {
+    fn logged_shell(&self, runs: &Path, command: &str, cwd: &Path, child: crate::tokens::Child) -> Result<(tokio::process::Command, PathBuf), String> {
         std::fs::create_dir_all(runs).map_err(|e| format!("make {}: {e}", runs.display()))?;
         let log = runs.join(format!("{}.log", unix_ms()));
         let out = std::fs::File::create(&log).map_err(|e| format!("make {}: {e}", log.display()))?;
@@ -157,7 +157,7 @@ impl AppState {
             .arg(command)
             .current_dir(cwd)
             // Where `wheel` reaches this daemon, and Wheel's bin first on PATH, as for an agent.
-            .envs(crate::shell::command_env(self.control.lock().unwrap().as_ref(), &self.instance_dir, &self.path()))
+            .envs(crate::shell::command_env(self.control.lock().unwrap().as_ref(), &self.instance_dir, &self.path(), &child))
             .stdin(Stdio::null())
             .stdout(Stdio::from(out))
             .stderr(Stdio::from(err))
@@ -183,7 +183,7 @@ impl AppState {
         let data = self.pane_data_dir(pane)?;
         let (command, cwd) = (req.command.clone(), req.cwd.clone());
 
-        let (mut shell, log) = self.logged_shell(&data.join(RUNS), &command, Path::new(&cwd))?;
+        let (mut shell, log) = self.logged_shell(&data.join(RUNS), &command, Path::new(&cwd), crate::tokens::Child::Pane(pane.to_string()))?;
         shell
             .env("WHEEL_PANE", pane)
             // The pane's own space, so the `wheel` commands it runs act there, not on the active one.
@@ -237,7 +237,7 @@ impl AppState {
     /// leaves in the background holds nothing open, and it outlives a restart of wheeld.
     async fn run_button(&self, label: &str, command: &str, dir: Option<&str>, pane: Option<&str>) -> Result<(), String> {
         let dir = dir.map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or_else(|| "/".into());
-        let (mut shell, log) = self.logged_shell(&self.instance_dir.join("toast-runs"), command, &dir)?;
+        let (mut shell, log) = self.logged_shell(&self.instance_dir.join("toast-runs"), command, &dir, pane.map_or(crate::tokens::Child::Other, |p| crate::tokens::Child::Pane(p.to_string())))?;
         prune_logs(&self.instance_dir.join("toast-runs"), TOAST_LOGS);
         if let Some(pane) = pane {
             shell.env("WHEEL_PANE", pane);

@@ -807,6 +807,7 @@ impl AppState {
             self.control.lock().unwrap().as_ref(),
             &self.instance_dir,
             &self.path(),
+            &crate::tokens::Child::Other,
         );
         for s in &info.sources {
             if s.kind == RUN {

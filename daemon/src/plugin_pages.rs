@@ -98,7 +98,9 @@ pub(crate) async fn serve(state: &Arc<AppState>, pane: &str, path: &str, via: &s
             return redirect;
         }
         let headers = req.headers().clone();
-        return crate::web::serve_file(via, &file, &headers, req).await;
+        let mut response = crate::web::serve_file(via, &file, &headers, req).await;
+        crate::web::honour_opt_out(&mut response, &file);
+        return response;
     }
 
     let plugin = &page.host.plugin;
@@ -142,6 +144,8 @@ pub(crate) async fn serve(state: &Arc<AppState>, pane: &str, path: &str, via: &s
         Ok(mut response) => {
             // A client keeps a file that names no rule and shows it again after the page reloads.
             response.headers_mut().entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-cache"));
+            // A backend that sends a policy of its own keeps it; that is how its page opts out.
+            crate::web::add_content_policy(&mut response);
             response
         }
         Err(Down::Refused(e)) => refused(pane, via, StatusCode::BAD_GATEWAY, &format!("the backend of plugin {plugin} runs but nothing listens on 127.0.0.1:{port}, its WHEEL_PLUGIN_PORT: {e}")),
