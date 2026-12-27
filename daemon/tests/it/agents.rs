@@ -4905,6 +4905,58 @@ async fn a_codex_thought_streams_into_the_transcript() {
     assert_eq!(thought, "pondering the question");
 }
 
+/// An MCP request names the server's host and the call's arguments, a server the first list lacked
+/// is asked about and the request sent again with it, and no part of a server's config leaves
+/// wheeld.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_mcp_request_carries_its_server_and_arguments_and_no_secret() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let agent = ready_agent(&url).await;
+    attach_and_send(&mut ws, &agent, "mcp ask gmail").await;
+    let perm = next_perm(&mut ws).await;
+    let sent = serde_json::to_string(&perm).unwrap();
+    assert!(!sent.contains("SECRET"), "{sent}");
+    let mcp = perm.why.mcp.expect("an MCP request says what it calls");
+    assert_eq!((mcp.server.as_str(), mcp.host.as_deref(), mcp.read_only), ("claude.ai Gmail", Some("gmailmcp.googleapis.com"), true));
+    assert_eq!(mcp.args.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["query", "page_size", "include_trash"]);
+    send(&mut ws, ClientMsg::PermAnswer { req: Some(70), id: perm.id, choice: "allow".into() }).await;
+    turn_text(&mut ws).await;
+
+    send(&mut ws, ClientMsg::AgentSend { req: Some(71), agent: agent.clone(), text: "mcp ask late".into() }).await;
+    let first = next_perm(&mut ws).await;
+    let second = next_perm(&mut ws).await;
+    assert_eq!(first.id, second.id);
+    assert_eq!(first.why.mcp.unwrap().host, None, "the card is not held back for the list");
+    assert_eq!(second.why.mcp.unwrap().host.as_deref(), Some("late.example.invalid"));
+}
+
+/// A request announced again with its server's facts is one permission event to hooks, while a
+/// client receives both (wheel-d63m4).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_announced_again_runs_a_permission_hook_once() {
+    let (url, _, daemon) = start_daemon_with(env!("CARGO_BIN_EXE_wheel-fake-agent"), None).await;
+    let machine = daemon.state().machine_file();
+    let log = machine.parent().unwrap().join("once.log");
+    let _ = std::fs::remove_file(&log);
+    let mut toml = std::fs::read_to_string(&machine).unwrap_or_default();
+    toml.push_str("\n[[hook]]\non = [\"permission\", \"turn_end\"]\nrun = '{ tr -d \"\\n\"; echo; } >> once.log'\n");
+    std::fs::write(&machine, toml).unwrap();
+    let (_, pane) = space(&url, "/tmp").await;
+    let agent = start_agent(&url, &pane, Some("hello")).await;
+    hook_logged(&log, "turn_end", &agent).await;
+    std::fs::write(&log, "").unwrap();
+    let mut ws = connect(&url).await;
+    attach_and_send(&mut ws, &agent, "mcp ask late").await;
+    let first = next_perm(&mut ws).await;
+    assert_eq!(next_perm(&mut ws).await.id, first.id, "the client gets the updated card");
+    send(&mut ws, ClientMsg::PermAnswer { req: Some(70), id: first.id.clone(), choice: "allow".into() }).await;
+    // One hook runs its events in order, so every permission run is logged before the turn's end.
+    hook_logged(&log, "turn_end", &agent).await;
+    let asked = std::fs::read_to_string(&log).unwrap().lines().filter(|l| l.contains("\"permission\"")).count();
+    assert_eq!(asked, 1);
+}
+
 /// A Claude Code request with no suggestion still offers Always allow, with a rule Wheel builds for
 /// the command's first word; the agent's reason, decision reason and blocked path reach the card.
 #[tokio::test(flavor = "multi_thread")]

@@ -689,6 +689,10 @@ pub struct Client {
     toast_runs: HashMap<u64, toasts::ToastRun>,
     /// The permission requests waiting, from `status` and `perm_requested`.
     pub perms: Vec<wheel_proto::PermInfo>,
+    /// Each MCP server's logo by its path on wheeld, `None` while fetching or when it has none,
+    /// and the width the last MCP card drew at.
+    mcp_logos: std::cell::RefCell<std::collections::HashMap<String, Option<std::sync::Arc<gpui::Image>>>>,
+    mcp_width: std::cell::Cell<f32>,
     /// The pairing window and the copied code.
     pub pairing: crate::pairing::Pairing,
     /// The spaces and panes the last crash named, held out until opened anyway.
@@ -815,7 +819,7 @@ impl Client {
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_pane_asked: None, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), settings_pane_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), shortcuts: wheel_gpui_core::prefs::Store::shared((!hidden).then(wheel_gpui_core::prefs::Store::<pane_picker::Shortcuts>::default_file)), shortcut_query: String::new(), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), usage_open: false, usage_refreshing: false,
-            session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
+            session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], mcp_logos: Default::default(), mcp_width: Default::default(), pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pane_feeds: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
@@ -3182,10 +3186,14 @@ impl Client {
         let menu = self.menu.clone().filter(|(a, _)| Some(a.as_str()) == agent).map(|(_, o)| o);
         // Directly above the composer, where a person answering has their hands: this agent's oldest waiting request.
         let body = r.h - TITLE - 2. * PAD;
-        let card_h = self.card_height(agent, body, fit.height);
+        let card_w = box_w - 2. * PAD;
+        let card_h = self.card_height(agent, body, fit.height, card_w);
         let card = agent.and_then(|a| self.composer_perm(a).map(|(position, perm)| (a, position, perm))).map(|(a, position, perm)| {
             let foreign = (perm.agent != a).then(|| self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(perm.agent.as_str())).map_or(perm.agent.clone(), |l| self.pane_label(l)));
-            perms::perm_card(perm, self.perm_tool(perm).as_ref(), position, self.perms.len(), focused, foreign.as_deref(), card_h, &self.controls, cx)
+            self.mcp_width.set(card_w);
+            let mcp = self.perm_mcp(perm, card_w);
+            let logo = self.mcp_logo(perm, cx);
+            perms::perm_card(perm, self.perm_tool(perm).as_ref(), position, self.perms.len(), focused, foreign.as_deref(), card_h, mcp.as_ref(), logo, &self.controls, cx)
         });
         let asking = card.is_some();
         let (rows, at, prefix) = agent.map(|a| self.command_matches(a, harness)).unwrap_or_default();
@@ -3396,7 +3404,9 @@ impl Client {
                     // Read at the press from what the body drew last, which a cached body did not redo.
                     let composer_h = this.bodies.composer_h.get(&id).copied().unwrap_or(COMPOSER);
                     let listed = agent.as_deref().map_or(0, |a| this.command_matches(a, &harness).0.len());
-                    let card_h = this.card_height(agent.as_deref(), r.h - TITLE - 2. * PAD, composer_h) + composer::command_list_height(listed) + agent.as_deref().map_or(0., |a| mention::list_height(this.mention_open(a, &harness)))
+                    let chat_w = this.chat_width(agent.as_deref(), r.w);
+                    let card_w = if chat_w < r.w { chat_w - 2. * TRANSCRIPT_SIDE } else { chat_w } - 2. * PAD;
+                    let card_h = this.card_height(agent.as_deref(), r.h - TITLE - 2. * PAD, composer_h, card_w) + composer::command_list_height(listed) + agent.as_deref().map_or(0., |a| mention::list_height(this.mention_open(a, &harness)))
                         + composer::dictation_prompt_height(&this.speech.dictation, agent.as_deref())
                         + this.above_composer_height(agent.as_deref(), r.w - 2. * PAD);
                     let footer_h = footer_height(agent.as_deref().and_then(|a| this.transcripts.get(a)));

@@ -307,6 +307,8 @@ pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
         reset_from: None,
         steered: HashMap::new(),
         prompt: None,
+        mcp: Default::default(),
+        mcp_waiting: HashMap::new(),
         initialized: Value::Null,
         voice: launch.voice.clone(),
     };
@@ -347,6 +349,8 @@ enum Pending {
     /// `get_settings`: the configured model and effort. The first answer makes the agent ready.
     Settings { starting: bool },
     Interrupt,
+    /// `mcp_status`: the MCP servers and their tools.
+    McpStatus,
     StopTask {
         id: String,
         reply: oneshot::Sender<Result<(), String>>,
@@ -473,6 +477,11 @@ struct Driver {
     /// Set while each turn carries the voice line (ADR-0055), read when the agent's
     /// `UserPromptSubmit` hook asks.
     voice: Arc<crate::driver::VoiceContext>,
+    /// The MCP servers as the last `mcp_status` answer had them, without their configs.
+    mcp: crate::mcp::Servers,
+    /// MCP requests asked before the answer that describes their server, by tool call id: the
+    /// tool's name, its input and the agent's label.
+    mcp_waiting: HashMap<String, (String, Value, Option<String>)>,
 }
 
 impl Driver {
@@ -1112,8 +1121,12 @@ impl Driver {
         let updates = always_updates(tool, &input, &request["permission_suggestions"]);
         let always = request["suppress_always_allow_rule"] != true
             && updates.as_array().is_some_and(|u| !u.is_empty());
+        // An MCP tool's `description` is the server's or one of the arguments, not a reason.
+        let is_mcp = tool.starts_with("mcp__");
+        let label = text(&request["display_name"]);
+        let mcp = self.mcp.describe(tool, &input, label.clone()).map(Box::new);
         let why = wheel_proto::PermWhy {
-            reason: text(&request["description"]).or_else(|| text(&input["description"])),
+            reason: text(&request["description"]).or_else(|| text(&input["description"])).filter(|_| !is_mcp),
             decision_reason: text(&request["decision_reason"]),
             blocked_path: text(&request["blocked_path"]),
             always_rule: rule_names(&updates).filter(|_| always),
@@ -1122,7 +1135,14 @@ impl Driver {
             hook_source: text(&request["decision_reason_hook_source"]),
             subagent: text(&request["agent_id"]),
             edit: perm_edit(tool, &input),
+            mcp,
         };
+        // The card goes out now with what is known; a server the last answer did not name is
+        // asked about, and the answer is added to it.
+        let ask_servers = is_mcp && !self.mcp.knows(tool);
+        if let Some(call) = tool_call.as_ref().filter(|_| ask_servers) {
+            self.mcp_waiting.insert(call.clone(), (tool.to_string(), input.clone(), label));
+        }
         self.permissions.insert(id.clone(), (input.clone(), updates));
         self.emit(DriverEvent::Permission {
             request: id,
@@ -1131,6 +1151,9 @@ impl Driver {
             options: perm_options(always),
             why,
         });
+        if ask_servers && !self.pending.values().any(|p| matches!(p, Pending::McpStatus)) {
+            self.request(Pending::McpStatus, json!({"subtype": "mcp_status"})).await?;
+        }
         Ok(())
     }
 
@@ -1252,12 +1275,25 @@ impl Driver {
                 let settings = &response["response"];
                 if starting {
                     self.ready(settings);
+                    self.request(Pending::McpStatus, json!({"subtype": "mcp_status"})).await?;
                 } else if refused.is_none() {
                     // A refusal carries no settings; reading it would drop the effort control.
                     self.settings_changed(settings);
                 }
             }
             Pending::Interrupt => {}
+            Pending::McpStatus => {
+                // The answer holds server configs with their secrets: only `Servers` reads it,
+                // and nothing logs it.
+                if refused.is_none() {
+                    self.mcp = crate::mcp::Servers::from_status(&response["response"]);
+                }
+                for (tool_call, (tool, input, label)) in std::mem::take(&mut self.mcp_waiting) {
+                    if let Some(mcp) = self.mcp.describe(&tool, &input, label) {
+                        self.emit(DriverEvent::McpFacts { tool_call, mcp });
+                    }
+                }
+            }
             Pending::SetOption { id, value, reply } => {
                 let answer = match refused {
                     Some(e) => Err(e),

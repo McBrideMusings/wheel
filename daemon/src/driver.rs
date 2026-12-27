@@ -200,6 +200,9 @@ pub enum DriverEvent {
     /// The agent moved its running process into a fresh conversation, as `/clear` does; `id` is
     /// its id for the new one. The transcript so far no longer belongs to the conversation.
     Conversation { id: String },
+    /// What the agent said about an MCP server after asking to use it: the request gating tool
+    /// call `tool_call` now reads `mcp`.
+    McpFacts { tool_call: String, mcp: wheel_proto::PermMcp },
     /// The agent changed its controls on its own.
     Options(Vec<ConfigOption>),
     /// The agent began a turn no prompt of wheel's started, as Claude Code does when a subagent or

@@ -341,7 +341,7 @@
     {"title": "Survey", "kind": "subagent", "status": "completed", "content": [], "expect": {"symbol": "person.2", "label": "Survey", "added": null, "removed": null, "reason": null}},
     {"title": "Fetch https://x.dev", "kind": "fetch", "status": "completed", "content": [], "expect": {"symbol": "globe", "label": "Fetched https://x.dev", "added": null, "removed": null, "reason": null}},
     {"title": "Search swift actors", "kind": "fetch", "status": "completed", "content": [], "expect": {"symbol": "globe", "label": "Searched the web for swift actors", "added": null, "removed": null, "reason": null}},
-    {"title": "mcp__github__list_issues", "kind": "mcp", "status": "completed", "content": [], "expect": {"symbol": "puzzlepiece.extension", "label": "github: list_issues", "added": null, "removed": null, "reason": null}},
+    {"title": "mcp__github__list_issues", "kind": "mcp", "status": "completed", "content": [], "expect": {"symbol": "puzzlepiece.extension", "label": "GitHub: List issues", "added": null, "removed": null, "reason": null}},
     {"title": "x", "kind": "think", "status": "completed", "content": [], "expect": {"symbol": "brain", "label": "x", "added": null, "removed": null, "reason": null}},
     {"title": "x", "kind": "custom", "status": "completed", "content": [], "expect": {"symbol": "wrench", "label": "x", "added": null, "removed": null, "reason": null}}
   ],

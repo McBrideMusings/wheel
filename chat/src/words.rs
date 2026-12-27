@@ -150,15 +150,7 @@ fn label(title: &str, kind: &str, creates: bool, described: bool) -> String {
             rest("Search ").map_or(title.into(), |q| format!("Searched the web for {q}"))
         }
         "skill" => rest("Skill ").map_or(title.into(), |s| format!("Used the {s} skill")),
-        "mcp" => {
-            // `mcp__server__tool` reads `server: tool`.
-            let parts: Vec<&str> = title.split("__").collect();
-            if parts.len() >= 3 && parts[0] == "mcp" {
-                format!("{}: {}", parts[1], parts[2..].join("__"))
-            } else {
-                title.into()
-            }
-        }
+        "mcp" => crate::mcp::request_title(title.into()),
         _ => title.into(),
     }
 }

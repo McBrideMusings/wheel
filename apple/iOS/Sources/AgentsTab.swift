@@ -115,7 +115,7 @@ private struct AgentTile: View {
                 if perm.isQuestion {
                     Text(perm.title).font(.subheadline).lineLimit(3)
                 } else {
-                    Text(perm.title).font(.footnote.monospaced()).foregroundStyle(.orange).lineLimit(3)
+                    Text(perm.shownTitle).font(.footnote.monospaced()).foregroundStyle(.orange).lineLimit(3)
                         .accessibilityIdentifier("tile command")
                 }
                 TileChoices(perm: perm, answer: model.answer, open: open)

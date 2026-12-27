@@ -4,6 +4,7 @@
 //! answers it, and how tall the card is so the transcript above it shrinks by exactly that much.
 
 use crate::transcript::{Kind, Row, ToolRow, action};
+use wheel_chat::mcp::McpCard;
 use wheel_proto::{PermInfo, PermOption, ToolContent};
 
 /// A question the agent put to the person: its choices are answers to it, not allowances.
@@ -21,11 +22,11 @@ pub fn follow(perms: &mut Vec<PermInfo>, message: &wheel_proto::ServerMsg) -> bo
     use wheel_proto::ServerMsg;
     match message {
         ServerMsg::Status { perms: all, .. } => *perms = all.clone(),
-        ServerMsg::PermRequested { perm } => {
-            if !perms.iter().any(|p| p.id == perm.id) {
-                perms.push(perm.clone());
-            }
-        }
+        // Sent again under its id when more is known about it.
+        ServerMsg::PermRequested { perm } => match perms.iter_mut().find(|p| p.id == perm.id) {
+            Some(held) => *held = perm.clone(),
+            None => perms.push(perm.clone()),
+        },
         ServerMsg::PermResolved { id, .. } => perms.retain(|p| &p.id != id),
         _ => return false,
     }
@@ -239,9 +240,124 @@ pub const ANSWER_PAD: f32 = 4.;
 /// The space between the transcript and the card under it.
 pub const MARGIN: f32 = 8.;
 
+/// The MCP block's measures: its padding, the logo tile, the names' column, the space between
+/// arguments and a value's line.
+pub const MCP_PAD: f32 = 16.;
+pub const MCP_TILE: f32 = 40.;
+pub const MCP_NAME: f32 = 116.;
+pub const MCP_GAP: f32 = 12.;
+pub const MCP_LINE: f32 = 18.;
+pub const MCP_ACTION: f32 = 20.;
+pub const MCP_SUB: f32 = 16.;
+/// The width of a character of the values' mono face at 13 points.
+const MONO: f32 = 7.83;
+/// Characters of a name, at 13 points, its column takes, and of the grey line at 12.
+const NAME_COLUMNS: usize = 16;
+const SUB_CHAR: f32 = 6.4;
+/// The room the Read only chip and its space take.
+pub const MCP_CHIP: f32 = 86.;
+
+/// An MCP call's card with its text broken into the lines it draws, so the card's height is known
+/// before it is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpBlock {
+    pub card: McpCard,
+    pub subtitle: Vec<String>,
+    pub rows: Vec<McpLines>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpLines {
+    pub name: Vec<String>,
+    pub value: Vec<String>,
+    pub note: Option<String>,
+}
+
+/// The cells a character takes in a fixed-width line: two for East Asian wide text and emoji.
+fn cells(c: char) -> usize {
+    match c as u32 {
+        0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFF60 | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFD => 2,
+        _ => 1,
+    }
+}
+
+/// `text` in lines of at most `columns` cells, broken after a space where there is one. Every
+/// character is kept.
+pub fn wrap(text: &str, columns: usize) -> Vec<String> {
+    let columns = columns.max(2);
+    let mut out = vec![];
+    for line in text.split('\n') {
+        let (mut start, mut used, mut space) = (0, 0, None);
+        for (at, c) in line.char_indices() {
+            if used + cells(c) > columns {
+                let end = space.filter(|s| *s > start).unwrap_or(at);
+                out.push(line[start..end].to_owned());
+                start = end;
+                used = line[start..at].chars().map(cells).sum();
+                space = None;
+                // The word carried down may itself leave no room for this character.
+                if used + cells(c) > columns {
+                    out.push(line[start..at].to_owned());
+                    (start, used) = (at, 0);
+                }
+            }
+            used += cells(c);
+            if c == ' ' {
+                space = Some(at + 1);
+            }
+        }
+        out.push(line[start..].to_owned());
+    }
+    out
+}
+
+/// The name `mcp_block` takes: none only for this machine's wheeld. A remote one goes by the name
+/// its `status` reported, else (until that arrives) the one the app knows it by.
+pub fn mcp_machine(remote: bool, reported: Option<&str>, known: impl FnOnce() -> String) -> Option<String> {
+    remote.then(|| reported.filter(|name| !name.is_empty()).map_or_else(known, str::to_owned))
+}
+
+/// The card of an MCP request `width` wide, or nothing for any other request. `machine` names
+/// wheeld's machine when it is another than this one.
+pub fn mcp_block(perm: &PermInfo, machine: Option<&str>, width: f32) -> Option<McpBlock> {
+    let card = wheel_chat::mcp::card(perm.why.mcp.as_ref().filter(|_| !is_question(perm))?, machine);
+    let inner = width - 2. * (BORDER + PADDING + MCP_PAD);
+    let beside = inner - MCP_TILE - 14. - if card.read_only { MCP_CHIP } else { 0. };
+    let value = ((inner - MCP_NAME) / MONO) as usize;
+    let subtitle = if card.subtitle.is_empty() { vec![] } else { wrap(&card.subtitle, (beside / SUB_CHAR) as usize) };
+    let rows = card.rows.iter().map(|r| McpLines { name: wrap(&r.name, NAME_COLUMNS), value: wrap(&r.value, value), note: r.note.clone() }).collect();
+    Some(McpBlock { card, subtitle, rows })
+}
+
+impl McpBlock {
+    pub fn head_height(&self) -> f32 {
+        MCP_TILE.max(MCP_ACTION + self.subtitle.len() as f32 * MCP_SUB)
+    }
+
+    pub fn row_height(row: &McpLines) -> f32 {
+        row.name.len().max(row.value.len() + row.note.is_some() as usize) as f32 * MCP_LINE
+    }
+
+    /// The block's height: the head, then a hairline and the arguments when there are any.
+    pub fn height(&self) -> f32 {
+        let mut height = 2. * MCP_PAD + self.head_height();
+        if !self.rows.is_empty() {
+            let rows: f32 = self.rows.iter().map(Self::row_height).sum::<f32>() + (self.rows.len() - 1) as f32 * MCP_GAP;
+            height += MCP_GAP + 1. + MCP_GAP + rows;
+        }
+        if self.card.more.is_some() {
+            height += MCP_GAP + MCP_LINE;
+        }
+        height
+    }
+}
+
 /// The request's height: a question's title lines, or a permission's command block (the title
 /// and the tool's content, with `CODE_PAD` above and below).
-pub fn request_height(perm: &PermInfo, tool: Option<&ToolLine>) -> f32 {
+pub fn request_height(perm: &PermInfo, tool: Option<&ToolLine>, mcp: Option<&McpBlock>) -> f32 {
+    if let Some(mcp) = mcp {
+        return mcp.height();
+    }
     let lines = title_lines(perm).len() as f32 * LINE;
     if is_question(perm) {
         return lines;
@@ -259,13 +375,13 @@ pub fn answer_height(option: &PermOption) -> f32 {
 /// then the request. A permission's request is a command block holding the title and the tool's
 /// content; a question's is its title in plain lines.
 /// `hands` sets the buttons' height; with `more` open a touch row's lasting allowances stand above it.
-pub fn height(perm: &PermInfo, tool: Option<&ToolLine>, hands: Hands, more: bool) -> f32 {
+pub fn height(perm: &PermInfo, tool: Option<&ToolLine>, mcp: Option<&McpBlock>, hands: Hands, more: bool) -> f32 {
     let mut sections = vec![HEADER];
     let why = why_lines(perm).len();
     if why > 0 {
         sections.push(why as f32 * LINE);
     }
-    sections.push(request_height(perm, tool));
+    sections.push(request_height(perm, tool, mcp));
     if is_question(perm) {
         let answers = answers(perm);
         sections.push(answers.iter().map(|o| answer_height(o)).sum::<f32>() + ANSWER_GAP * answers.len().saturating_sub(1) as f32);
@@ -283,10 +399,10 @@ pub fn height(perm: &PermInfo, tool: Option<&ToolLine>, hands: Hands, more: bool
 /// The card's height in a pane that has `room` for it: its whole height when that fits, else
 /// `room`, but never less than its header and buttons, which stay while the lines between them
 /// scroll.
-pub fn fitted(perm: &PermInfo, tool: Option<&ToolLine>, room: f32, hands: Hands, more: bool) -> f32 {
+pub fn fitted(perm: &PermInfo, tool: Option<&ToolLine>, mcp: Option<&McpBlock>, room: f32, hands: Hands, more: bool) -> f32 {
     let buttons = if row(perm).is_empty() { 0. } else { GAP + hands.card_button() };
     let least = 2. * PADDING + HEADER + buttons + 2. * BORDER + MARGIN;
-    height(perm, tool, hands, more).min(room.max(least))
+    height(perm, tool, mcp, hands, more).min(room.max(least))
 }
 
 #[cfg(test)]
@@ -314,6 +430,36 @@ mod tests {
             options: vec![red, option("blue", "Blue", "answer"), option("skip", "Skip", "reject_once")],
             why: PermWhy::default(),
         }
+    }
+
+    #[test]
+    fn a_remote_wheeld_is_named_before_its_status_arrives() {
+        let known = || "dev".to_owned();
+        assert_eq!(mcp_machine(true, None, known).as_deref(), Some("dev"));
+        assert_eq!(mcp_machine(true, Some(""), known).as_deref(), Some("dev"));
+        assert_eq!(mcp_machine(true, Some("devbox"), known).as_deref(), Some("devbox"));
+        assert_eq!(mcp_machine(false, Some("mac"), known), None);
+    }
+
+    #[test]
+    fn an_mcp_block_wraps_every_character_and_counts_every_line() {
+        assert_eq!(wrap("one two three", 8), ["one two ", "three"]);
+        assert_eq!(wrap("abcdefghij\n\nk", 4), ["abcd", "efgh", "ij", "", "k"]);
+        assert_eq!(wrap("日本語テキスト", 6), ["日本語", "テキス", "ト"]);
+        let long = "word ".repeat(200) + &"x".repeat(300);
+        assert_eq!(wrap(&long, 40).concat(), long, "nothing is dropped");
+        assert!(wrap(&long, 40).iter().all(|l| l.len() <= 40));
+        let mut perm = permission();
+        assert!(mcp_block(&perm, None, 480.).is_none());
+        perm.why.mcp = Some(wheel_proto::PermMcp {
+            server: "claude.ai Gmail".into(), tool: "search_threads".into(), host: Some("gmailmcp.googleapis.com".into()),
+            args: vec![wheel_proto::PermArg { name: "query".into(), value: "a\nb".into(), kind: "text".into(), cut: 3, ..Default::default() }],
+            ..Default::default()
+        }.into());
+        let block = mcp_block(&perm, None, 480.).unwrap();
+        assert_eq!(McpBlock::row_height(&block.rows[0]), 3. * MCP_LINE, "two lines and the note");
+        assert_eq!(block.height(), 2. * MCP_PAD + MCP_TILE + 2. * MCP_GAP + 1. + 3. * MCP_LINE);
+        assert!(height(&perm, None, Some(&block), Hands::Pointer, false) > block.height());
     }
 
     #[test]
@@ -371,16 +517,16 @@ mod tests {
     #[test]
     fn height_counts_every_line() {
         // header, reason, the command block (title and its padding), buttons: four sections, three gaps.
-        assert_eq!(height(&permission(), None, Hands::Pointer, false), 2. * PADDING + HEADER + LINE + (LINE + 2. * CODE_PAD) + BUTTON + 3. * GAP + 2. + MARGIN);
+        assert_eq!(height(&permission(), None, None, Hands::Pointer, false), 2. * PADDING + HEADER + LINE + (LINE + 2. * CODE_PAD) + BUTTON + 3. * GAP + 2. + MARGIN);
         // header, title, two answers (one with a description), Skip.
         let answers = (8. + 2. * LINE) + (8. + LINE) + ANSWER_GAP;
-        assert_eq!(height(&question(), None, Hands::Pointer, false), 2. * PADDING + HEADER + LINE + answers + BUTTON + 3. * GAP + 2. + MARGIN);
+        assert_eq!(height(&question(), None, None, Hands::Pointer, false), 2. * PADDING + HEADER + LINE + answers + BUTTON + 3. * GAP + 2. + MARGIN);
         let mut long = permission();
         long.title = (0..10).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
         assert_eq!(title_lines(&long).len(), TITLE_LINES);
-        assert_eq!(fitted(&question(), None, 1000., Hands::Pointer, false), height(&question(), None, Hands::Pointer, false), "a card that fits keeps its height");
-        assert_eq!(fitted(&question(), None, 120., Hands::Pointer, false), 120.);
-        assert_eq!(fitted(&question(), None, 10., Hands::Pointer, false), 2. * PADDING + HEADER + GAP + BUTTON + 2. * BORDER + MARGIN, "the header and buttons always show");
+        assert_eq!(fitted(&question(), None, None, 1000., Hands::Pointer, false), height(&question(), None, None, Hands::Pointer, false), "a card that fits keeps its height");
+        assert_eq!(fitted(&question(), None, None, 120., Hands::Pointer, false), 120.);
+        assert_eq!(fitted(&question(), None, None, 10., Hands::Pointer, false), 2. * PADDING + HEADER + GAP + BUTTON + 2. * BORDER + MARGIN, "the header and buttons always show");
         assert!(title_lines(&long)[TITLE_LINES - 1].ends_with('…'));
     }
 
@@ -390,9 +536,9 @@ mod tests {
         assert_eq!(shown.iter().map(|b| b.option.id.as_str()).collect::<Vec<_>>(), ["deny", "allow"]);
         assert_eq!(kept.iter().map(|b| b.option.id.as_str()).collect::<Vec<_>>(), ["always"]);
         assert_eq!(split_row(&permission(), Hands::Pointer).0.len(), 3);
-        let shut = height(&permission(), None, Hands::Touch, false);
-        assert_eq!(shut, height(&permission(), None, Hands::Pointer, false) + TOUCH_BUTTON - BUTTON);
-        assert_eq!(height(&permission(), None, Hands::Touch, true), shut + TOUCH_BUTTON + GAP);
+        let shut = height(&permission(), None, None, Hands::Touch, false);
+        assert_eq!(shut, height(&permission(), None, None, Hands::Pointer, false) + TOUCH_BUTTON - BUTTON);
+        assert_eq!(height(&permission(), None, None, Hands::Touch, true), shut + TOUCH_BUTTON + GAP);
     }
 
     fn rows(content: Vec<ToolContent>) -> Vec<Row> {
@@ -419,9 +565,9 @@ mod tests {
         asked.tool_call = Some("call-1".into());
         assert_eq!(tool_line(&asked, &rows(vec![])), None, "a question draws no tool line");
         // The tool's action sits in the header; its content adds one line each to the command block.
-        assert_eq!(height(&permission(), Some(&line), Hands::Pointer, false), height(&permission(), None, Hands::Pointer, false) + 2. * LINE);
+        assert_eq!(height(&permission(), Some(&line), None, Hands::Pointer, false), height(&permission(), None, None, Hands::Pointer, false) + 2. * LINE);
         let bare = tool_line(&permission(), &rows(vec![])).unwrap();
-        assert_eq!(height(&permission(), Some(&bare), Hands::Pointer, false), height(&permission(), None, Hands::Pointer, false));
+        assert_eq!(height(&permission(), Some(&bare), None, Hands::Pointer, false), height(&permission(), None, None, Hands::Pointer, false));
     }
 
     #[test]

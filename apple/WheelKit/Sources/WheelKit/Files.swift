@@ -61,6 +61,15 @@ public struct Files: Sendable {
         try await get(Self.address(daemon: daemon, path: path, cwd: cwd), range: range)
     }
 
+    /// The bytes wheeld serves at `target`, a path of its own such as an MCP server's logo.
+    public func get(target: String) async throws -> Reply {
+        var parts = URLComponents(url: daemon, resolvingAgainstBaseURL: false) ?? URLComponents()
+        parts.scheme = parts.scheme == "ws" || parts.scheme == "http" ? "http" : "https"
+        parts.path = target
+        parts.query = nil
+        return try await get(parts.url ?? daemon, range: nil)
+    }
+
     /// `path` under Files pane `pane`'s folder; the reply's `etag` is the version read. With `unless`, a file still
     /// at that `etag` is answered 304 with no body.
     public func get(pane: String, path: String, range: ClosedRange<Int64>? = nil, unless: String? = nil) async throws -> Reply {

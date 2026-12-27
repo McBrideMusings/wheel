@@ -12,6 +12,7 @@ mod authorship;
 mod backends;
 mod external_backends;
 mod links;
+mod mcp;
 mod outbound;
 mod brief;
 mod builtins;
