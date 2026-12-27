@@ -4,14 +4,13 @@
 //! artifact, so it is not among them.
 //!
 //! Also names the server's source: `WHEELD_SOURCE_HASH` is a SHA-256 over every file that makes
-//! wheeld (its crate, the protocol crate and the embedded built-ins), path and bytes, so two
-//! builds of the same source carry the same hash. The app compares the running wheeld's with the
-//! bundled one's to say a restart would change the server (ADR-0020).
+//! wheeld (its crate, the protocol crate and the embedded built-ins), path and bytes
+//! (`source_hash.rs`), so two builds of the same source carry the same hash. The app compares the
+//! running wheeld's with the bundled one's to say a restart would change the server (ADR-0020).
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
+include!("source_hash.rs");
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -80,66 +79,12 @@ fn main() {
     let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("builtins.rs");
     std::fs::write(dest, out).unwrap();
 
-    for (tree, dir) in [("daemon/src", "src"), ("proto/src", "../proto/src"), ("tailnet/src", "../tailnet/src")] {
-        let dir = manifest.join(dir);
-        println!("cargo:rerun-if-changed={}", dir.display());
-        let mut files = Vec::new();
-        walk(&dir, &dir, &mut files);
-        sources.extend(
-            files
-                .into_iter()
-                .map(|(rel, abs)| (format!("{tree}/{rel}"), abs)),
-        );
+    let repo = manifest.join("..");
+    for path in TREES.iter().chain(&FILES) {
+        println!("cargo:rerun-if-changed={}", repo.join(path).display());
     }
-    for (name, file) in [
-        ("daemon/Cargo.toml", "Cargo.toml"),
-        ("daemon/build.rs", "build.rs"),
-        ("daemon/Info.plist.in", "Info.plist.in"),
-        ("proto/Cargo.toml", "../proto/Cargo.toml"),
-        ("tailnet/Cargo.toml", "../tailnet/Cargo.toml"),
-        ("tailnet/build.rs", "../tailnet/build.rs"),
-        ("Cargo.lock", "../Cargo.lock"),
-    ] {
-        let file = manifest.join(file);
-        println!("cargo:rerun-if-changed={}", file.display());
-        sources.push((name.to_string(), file));
-    }
-    sources.sort();
-    let mut hash = Sha256::new();
-    for (name, file) in &sources {
-        let bytes = std::fs::read(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-        hash.update(name.as_bytes());
-        hash.update([0]);
-        hash.update((bytes.len() as u64).to_le_bytes());
-        hash.update(&bytes);
-    }
-    let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    println!("cargo:rustc-env=WHEELD_SOURCE_HASH={}", &hex[..16]);
-}
-
-/// Every file under `dir`, as its path relative to `base` with `/` between parts, and its absolute path.
-fn walk(base: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) {
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
-        let path = entry.path();
-        if entry.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
-        // Links are not followed: what a built-in carries is what its folder holds.
-        let kind = entry.file_type().unwrap();
-        if kind.is_symlink() {
-            panic!("{} is a link; the build reads only files", path.display());
-        }
-        if kind.is_dir() {
-            walk(base, &path, files);
-        } else {
-            let rel = path
-                .strip_prefix(base)
-                .unwrap()
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            files.push((rel, path.canonicalize().unwrap()));
-        }
-    }
+    println!(
+        "cargo:rustc-env=WHEELD_SOURCE_HASH={}",
+        source_hash(&repo, sources)
+    );
 }
