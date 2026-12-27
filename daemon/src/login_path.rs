@@ -294,12 +294,12 @@ mod tests {
 
     #[test]
     fn a_shell_that_never_prints_path_is_stopped_with_its_group() {
-        let (shell, group) = sleeper_shell("wheel-login-path");
-        let start = Instant::now();
+        let (shell, group) = sleeper_shell("wheel-login-path", 60);
+        let ran_out = group.with_extension("ran_out");
         let failed = probe(&shell.display().to_string(), Duration::from_millis(500)).unwrap_err();
         std::fs::remove_file(&shell).unwrap();
         assert!(failed.timed_out, "{failed:?}");
-        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(!ran_out.exists(), "the probe waited for the shell to end by itself");
         let group = read_group(&group).expect("the shell wrote its group");
         assert!(wait_for(|| group_alive(group), false), "the shell's group outlived the probe");
     }
@@ -337,7 +337,7 @@ mod tests {
             let _ = probe(&shell, Duration::from_secs(30));
             return;
         }
-        let (shell, group_file) = sleeper_shell("wheel-login-kill");
+        let (shell, group_file) = sleeper_shell("wheel-login-kill", 600);
         let mut probing = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -363,19 +363,22 @@ mod tests {
         assert!(gone, "the shell's group outlived wheeld");
     }
 
-    /// A shell that writes its process group to a file beside it, then waits on two sleeps;
+    /// A shell that writes its process group to a file beside it, then waits on two sleeps, one in the
+    /// background and one of `waits` seconds after which it writes `<name>.ran_out`;
     /// the group, not a process-table search, says whether its children are still alive.
-    fn sleeper_shell(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    fn sleeper_shell(name: &str, waits: u32) -> (std::path::PathBuf, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir();
         let shell = dir.join(format!("{name}-{}", std::process::id()));
         let group = dir.join(format!("{name}-{}.group", std::process::id()));
         let _ = std::fs::remove_file(&group);
+        let _ = std::fs::remove_file(group.with_extension("ran_out"));
         let script = format!(
-            "#!/bin/sh\nps -o pgid= -p $$ | tr -d ' ' > {}.tmp && mv {}.tmp {}\nsleep 600 & sleep 600\n",
+            "#!/bin/sh\nps -o pgid= -p $$ | tr -d ' ' > {}.tmp && mv {}.tmp {}\nsleep 600 & sleep {waits} && : > {}\n",
             group.display(),
             group.display(),
-            group.display()
+            group.display(),
+            group.with_extension("ran_out").display()
         );
         std::fs::write(&shell, script).unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();

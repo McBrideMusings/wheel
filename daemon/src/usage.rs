@@ -2030,12 +2030,14 @@ mod tests {
     fn a_claude_that_hangs_is_stopped_at_the_timeout() {
         let (base, login, mut refresher) =
             expired_login("hang", "Claude Code-credentials-35df3d65");
-        std::fs::write(base.join("bin/claude"), "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
+        // It says so if it is left to end by itself, some 30 s on.
+        let ran_out = base.join("ran_out");
+        let script = format!("#!/bin/sh\ni=0; while [ $i -lt 300 ]; do /bin/sleep 0.1; i=$((i+1)); done\n: > {}\n", ran_out.display());
+        std::fs::write(base.join("bin/claude"), script).unwrap();
         refresher.timeout = Duration::from_millis(200);
-        let started = Instant::now();
         let why = renewed_credentials(&login, &refresher, 1000).unwrap_err();
         assert!(why.contains("was stopped"), "{why}");
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(!ran_out.exists(), "the run waited for `claude` to end by itself");
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -320,7 +320,8 @@ mod tests {
         let held = crate::fswatch::hold();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || tx.send(scan_kept(&home, &[]).len()));
-        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(1), "the scan waited for a watch");
+        // The watches stay held until it answers, so a scan that waited for one never does.
+        assert_eq!(rx.recv(), Ok(1));
         drop(held);
     }
 

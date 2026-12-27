@@ -82,6 +82,7 @@
 //!   parser` for 4 s, 4 s of nothing, then the reply `The tests pass. Nothing else needs
 //!   changing.` in three parts 2.5 s apart;
 //! - "hold first N" says nothing for N ms (3000 without a number) before the rest of the turn;
+//! - "hold until PATH" says nothing until the file PATH exists, then runs the turn;
 //! - "die now" exits with status 3 mid-turn.
 //!
 //! "write mid-turn" answers with a long text block whose stream events stop after the first few
@@ -579,6 +580,13 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
             .unwrap_or(3000);
         if !turn.pause(ms).await {
             return out_of_time(turn);
+        }
+    }
+    if let Some(file) = text.split("hold until ").nth(1).and_then(|rest| rest.split_whitespace().next()) {
+        while !std::path::Path::new(file).exists() {
+            if !turn.pause(20).await {
+                return out_of_time(turn);
+            }
         }
     }
     if text.contains("show voice") {

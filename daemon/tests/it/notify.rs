@@ -16,11 +16,7 @@ type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<t
 
 async fn next_toast(ws: &mut Ws) -> ServerMsg {
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(2), ws.next())
-            .await
-            .expect("a toast arrived within two seconds")
-            .unwrap()
-            .unwrap();
+        let frame = ws.next().await.unwrap().unwrap();
         let Message::Text(text) = frame else { continue };
         let msg: ServerMsg = serde_json::from_str(&text).unwrap();
         if matches!(msg, ServerMsg::Toast { .. } | ServerMsg::ToastClear { .. }) {
@@ -79,7 +75,7 @@ async fn a_notify_reaches_every_attached_connection_and_a_clear_follows() {
         .await
         .unwrap();
     let refusal = loop {
-        let frame = tokio::time::timeout(Duration::from_secs(2), sender.next()).await.unwrap().unwrap().unwrap();
+        let frame = sender.next().await.unwrap().unwrap();
         let Message::Text(text) = frame else { continue };
         if let ServerMsg::Error { req, message, .. } = serde_json::from_str(&text).unwrap() {
             break (req, message);
@@ -90,15 +86,18 @@ async fn a_notify_reaches_every_attached_connection_and_a_clear_follows() {
 
     // A clicked command button: `ok` when it succeeds, else its last line, and a process it
     // leaves in the background holds nothing up.
+    // The process left behind writes `over` when it ends by itself, some 10 s on.
+    let over = dir.join("over");
+    let left = format!("(i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; : > {}) & test $WHEEL_PANE = p4", over.display());
     for (req, command, want) in [
-        (4, "sleep 5 & test $WHEEL_PANE = p4", None),
+        (4, left.as_str(), None),
         (5, "echo first; echo boom >&2; exit 3", Some("boom")),
         (6, "false", Some("exit status: 1")),
     ] {
-        let op = format!(r#"{{"op":"toast_run","req":{req},"label":"Go","command":"{command}","pane":"p4"}}"#);
+        let op = serde_json::json!({"op": "toast_run", "req": req, "label": "Go", "command": command, "pane": "p4"}).to_string();
         sender.send(Message::Text(op.into())).await.unwrap();
         let answer = loop {
-            let frame = tokio::time::timeout(Duration::from_secs(5), sender.next()).await.expect("the command ended").unwrap().unwrap();
+            let frame = sender.next().await.unwrap().unwrap();
             let Message::Text(text) = frame else { continue };
             match serde_json::from_str(&text).unwrap() {
                 ServerMsg::Ok { req: at } if at == req => break None,
@@ -107,6 +106,7 @@ async fn a_notify_reaches_every_attached_connection_and_a_clear_follows() {
             }
         };
         assert_eq!(answer.as_deref(), want, "{command}");
+        assert!(!over.exists(), "the answer waited for the process left behind: {command}");
     }
 
     // A second press while the command runs, from another connection, starts nothing and gets the
@@ -119,7 +119,7 @@ async fn a_notify_reaches_every_attached_connection_and_a_clear_follows() {
     }
     for (ws, req) in [(&mut sender, 8), (&mut watcher, 9)] {
         loop {
-            let frame = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("the command ended").unwrap().unwrap();
+            let frame = ws.next().await.unwrap().unwrap();
             let Message::Text(text) = frame else { continue };
             if matches!(serde_json::from_str(&text).unwrap(), ServerMsg::Ok { req: at } if at == req) {
                 break;
@@ -134,7 +134,7 @@ async fn a_notify_reaches_every_attached_connection_and_a_clear_follows() {
         .await
         .unwrap();
     let refused = loop {
-        let frame = tokio::time::timeout(Duration::from_secs(2), sender.next()).await.unwrap().unwrap().unwrap();
+        let frame = sender.next().await.unwrap().unwrap();
         let Message::Text(text) = frame else { continue };
         if let ServerMsg::Error { req: Some(7), message, .. } = serde_json::from_str(&text).unwrap() {
             break message;
