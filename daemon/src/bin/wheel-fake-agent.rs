@@ -22,7 +22,7 @@
 //! `default` (or the `--permission-mode` it was started with), takes `set_permission_mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`) and
 //! `apply_flag_settings` (`sonnet` alone has effort levels, which `get_settings` reports, and fast mode) and
 //! `set_model` for those values and refuses any other (answering 3 s late when its config directory
-//! holds a file `slow-model`), and stops the running turn on `interrupt`:
+//! holds a file `slow-model`; `initialize` is not answered while it holds a file `hold-start`), and stops the running turn on `interrupt`:
 //! the turn ends at its next step with `[Request interrupted by user]`. Each prompt
 //! `{"type":"user","message":{"content":…}}` gets the reply `echo: <prompt>`, streamed as text
 //! deltas, then a `result` whose usage reports a 200,000-token window: 10,000 tokens used per turn
@@ -1435,6 +1435,9 @@ fn control(out: &Out, state: &State, message: &Value) {
     };
     match request["subtype"].as_str() {
         Some("initialize") => {
+            while std::env::var_os("CLAUDE_CONFIG_DIR").is_some_and(|dir| std::path::Path::new(&dir).join("hold-start").exists()) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             *state.prompt_hooks.lock().unwrap() = request["hooks"]["UserPromptSubmit"]
                 .as_array()
                 .into_iter()
