@@ -1699,9 +1699,7 @@ async fn upgrade(
             Ok((id, credential)) => {
                 tracing::info!(via, device = %id, "paired a device");
                 state.links.bind(listener, &id);
-                ws.on_upgrade(move |socket| {
-                    connection(socket, state, peer, Caller::Device(id), Some(credential))
-                })
+                accept(ws, state, peer, Caller::Device(id), Some(credential))
             }
             Err(why) => {
                 tracing::warn!(via, why, "refused: pairing");
@@ -1719,7 +1717,14 @@ async fn upgrade(
         Ok(caller) => caller,
         Err(status) => return status.into_response(),
     };
-    ws.on_upgrade(move |socket| connection(socket, state, peer, caller, None))
+    accept(ws, state, peer, caller, None)
+}
+
+/// Answer the handshake with a connection already subscribed to the daemon's events: a client may
+/// act on the answer at once, and a change made from then on must reach it.
+fn accept(ws: WebSocketUpgrade, state: Arc<AppState>, peer: SocketAddr, caller: Caller, credential: Option<String>) -> Response {
+    let events = state.global.subscribe();
+    ws.on_upgrade(move |socket| connection(socket, events, state, peer, caller, credential))
 }
 
 /// `/stream?pane=&stream=&token=`: plugin pane `pane`'s video stream (ADR-0053) relayed over a WebSocket, for a client
@@ -1815,6 +1820,7 @@ where
 
 async fn connection(
     socket: WebSocket,
+    mut global: broadcast::Receiver<ServerMsg>,
     state: Arc<AppState>,
     peer: SocketAddr,
     caller: Caller,
@@ -1886,7 +1892,6 @@ async fn connection(
         stopped = true;
     }
     // Every connection sees permission requests and agent state changes, attached or not.
-    let mut global = state.global.subscribe();
     let global_out = out.clone();
     let global_state = state.clone();
     let local_only = device.is_some();
