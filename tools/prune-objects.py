@@ -24,7 +24,8 @@ if not deps.is_dir():
     sys.exit()
 
 # Cargo's own locks: a build running in this folder has objects it has not linked yet.
-locks = [open(deps.parent / name, 'a') for name in ('.cargo-lock', '.cargo-build-lock')]
+# Taken in cargo's order: the other way round, this and a queued cargo wait on each other forever.
+locks = [open(deps.parent / name, 'a') for name in ('.cargo-build-lock', '.cargo-lock')]
 for lock in locks:
     fcntl.flock(lock, fcntl.LOCK_EX)
 
