@@ -19,6 +19,8 @@ pub struct Settings {
     pub open_os: bool,
     /// `links.modifier`: the key that, held, opens a link in the other place.
     pub modifier: Modifier,
+    /// `links.schemes`: what `system_may_open` allows besides its own list.
+    pub schemes: String,
     pub patterns: Vec<Pattern>,
 }
 
@@ -64,7 +66,7 @@ impl Modifier {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { files: true, full_label: false, panes: true, open_os: false, modifier: Modifier::Command, patterns: vec![] }
+        Settings { files: true, full_label: false, panes: true, open_os: false, modifier: Modifier::Command, schemes: String::new(), patterns: vec![] }
     }
 }
 impl Settings {
@@ -76,6 +78,7 @@ impl Settings {
             "chat.links.panes" => self.panes = value == "true",
             "links.open" => self.open_os = value == "os",
             "links.modifier" => self.modifier = Modifier::parse(value),
+            "links.schemes" => self.schemes = value.to_owned(),
             "chat.links.patterns" => self.patterns = Pattern::parse(value),
             _ => {}
         }

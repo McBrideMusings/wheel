@@ -136,6 +136,9 @@ struct Browser {
     loopback: Option<Retained<PageScheme>>,
     /// The address the browser itself is loading, so its navigation is told from the page's own.
     own_load: Option<String>,
+    /// Whether the person clicked the latest main-frame navigation or the pane was sent to it, so
+    /// a response WebKit cannot show may go to the default browser.
+    download_asked: bool,
     /// Each time the page's scripts are made again; an older making that finishes late is dropped.
     scripts: u64,
 }
@@ -712,6 +715,7 @@ impl Pages {
             failure: None,
             loopback: scheme,
             own_load: None,
+            download_asked: false,
             scripts: 0,
         });
         self.pages
@@ -1017,9 +1021,9 @@ impl Pages {
             let message = "This file is on the machine wheeld runs on, which this Mac can’t reach.".to_owned();
             self.with_browser(pane, |_, b| b.failure = Some(Failure { address: path, target: Some(absolute(target)), message }));
         } else if target.isFileURL() {
-            // The whole disk, so a page reaches every stylesheet, script and image it names
-            // wherever it sits: the person's call, knowing the page's scripts can read any file.
-            unsafe { drop(view.loadFileURL_allowingReadAccessToURL(target, &NSURL::fileURLWithPath(&NSString::from_str("/")))) };
+            // Its own folder only: a page's scripts read whatever the view may.
+            let Some(folder) = target.URLByDeletingLastPathComponent() else { return };
+            unsafe { drop(view.loadFileURL_allowingReadAccessToURL(target, &folder)) };
         } else {
             unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(target))) };
         }
@@ -1110,8 +1114,8 @@ impl Pages {
     }
 
     /// Everything a web view can show opens in a browser. A link to anything else (mail, an app's
-    /// own scheme) goes to whatever on this Mac handles it, but only when the person clicked it in
-    /// the page itself: a script, a redirect or a frame never gets to launch an app.
+    /// own scheme) goes to the view, which holds the allowed schemes, but only when the person
+    /// clicked it in the page itself: a script, a redirect or a frame never gets to launch an app.
     fn allows(&self, pane: &str, action: &WKNavigationAction) -> bool {
         if self.is_artifact(pane) {
             return self.artifact_allows(pane, action);
@@ -1126,6 +1130,10 @@ impl Pages {
         let scheme = target.scheme().map(|s| s.to_string().to_lowercase()).unwrap_or_default();
         let main = unsafe { action.targetFrame() }.is_none_or(|f: Retained<WKFrameInfo>| unsafe { f.isMainFrame() });
         let clicked = unsafe { action.navigationType() } == WKNavigationType::LinkActivated && main;
+        if main {
+            let address = absolute(&target);
+            self.with_browser(pane, |_, b| b.download_asked = clicked || b.own_load.as_deref() == Some(address.as_str()));
+        }
         // A page clicked with a key held may belong in the other place (`links.modifier`).
         if clicked && matches!(scheme.as_str(), "http" | "https") && platform::held_of(action) != Held::default() {
             self.link(pane, &target, action);
@@ -1146,8 +1154,7 @@ impl Pages {
             return true;
         }
         if clicked {
-            self.log(format!("browser pane {pane} handing a clicked {scheme}: link to the system"));
-            platform::open_url(&target);
+            self.link(pane, &target, action);
         } else {
             self.log(format!("browser pane {pane} refused a {scheme}: navigation nobody clicked"));
         }
@@ -1178,8 +1185,9 @@ impl Pages {
         self.emit(json!({"event": "link", "pane": pane, "url": url, "keys": platform::held_of(action)}));
     }
 
-    /// A page a browser cannot show is a download, which a pane does not do: a web one goes to
-    /// the default browser, and a file says it cannot be shown rather than doing nothing.
+    /// A page a browser cannot show is a download, which a pane does not do: a web one the person
+    /// clicked or the pane was sent to goes to the default browser, and any other says it cannot
+    /// be shown rather than doing nothing.
     fn shows(&self, pane: &str, response: &WKNavigationResponse) -> bool {
         if !self.is_browser(pane) || !unsafe { response.isForMainFrame() } {
             return true;
@@ -1189,7 +1197,8 @@ impl Pages {
         self.with_browser(pane, |page, _| page.status = status);
         let target = answer.URL();
         let (false, Some(target)) = (unsafe { response.canShowMIMEType() }, target) else { return true };
-        if target.isFileURL() {
+        let asked = self.with_browser(pane, |_, b| b.download_asked).unwrap_or(false);
+        if target.isFileURL() || !asked {
             let path = address_of(&target);
             self.log(format!("browser pane {pane} cannot show {path}, {}", answer.MIMEType().map_or("no type".into(), |m| m.to_string())));
             let message = "A browser pane can’t show this kind of file.".to_owned();
@@ -1289,7 +1298,7 @@ impl Pages {
             let id = self.artifact_id(pane).unwrap_or_default();
             if artifact_page::in_folder(&absolute(&target), &id) {
                 unsafe { drop(web.loadRequest(&request)) };
-            } else if matches!(scheme.as_str(), "http" | "https") {
+            } else if matches!(scheme.as_str(), "http" | "https") || unsafe { action.navigationType() } == WKNavigationType::LinkActivated {
                 self.link(pane, &target, action);
             } else {
                 self.log(format!("web pane {pane} refused a new window on a {scheme}: address"));
@@ -1304,7 +1313,7 @@ impl Pages {
             }
             self.load(pane, &target);
             self.changed(pane);
-        } else if matches!(scheme.as_str(), "http" | "https") {
+        } else if matches!(scheme.as_str(), "http" | "https") || unsafe { action.navigationType() } == WKNavigationType::LinkActivated {
             self.link(pane, &target, action);
         } else {
             self.log(format!("browser pane {pane} refused a new window on a {scheme}: address"));

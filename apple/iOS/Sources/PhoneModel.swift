@@ -2552,6 +2552,7 @@ final class PhoneModel {
     /// broadcast for a space other than the one shown may still have changed this machine's value,
     /// so the screen asks again for its own.
     private func receivedSettings(_ list: [SettingInfo], for space: String?, req: UInt64?) {
+        if let schemes = list.first(where: { $0.key == "links.schemes" }) { pageDaemon.linkSchemes = schemes.value }
         if let host {
             let (renamed, seen) = host.renamed(by: list, seen: identitySeen)
             identitySeen = seen

@@ -16,8 +16,17 @@ public final class PageDaemon {
     /// The id this client keeps the wheeld under, fixed when it paired; its web pages keep their
     /// cookies and site data apart by it.
     public var server: String?
+    /// The wheeld's `links.schemes`: what a page's link may open besides `systemMayOpen`'s own list.
+    public var linkSchemes = ""
 
     public init() {}
+
+    /// Whether a link a page tapped may be handed to the system.
+    public func mayOpen(_ link: URL) -> Bool {
+        let allowed = systemMayOpen(url: link.absoluteString, added: linkSchemes)
+        if !allowed { UILog.info("refused a \(link.scheme ?? "?"): link to the system") }
+        return allowed
+    }
 
     /// Where this wheeld's browser panes and embedded web pages keep cookies and site data.
     public var siteStore: WKWebsiteDataStore {

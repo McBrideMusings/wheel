@@ -175,7 +175,7 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
         if WebPanes.allowsInlineFrame(target, isMainFrame: action.targetFrame?.isMainFrame ?? true) { return .allow }
         let path = URLComponents(url: target, resolvingAgainstBaseURL: false)?.path ?? target.path
         if target.scheme == WebPanes.scheme, path.hasPrefix("/artifacts/\(id)/") { return .allow }
-        if action.navigationType == .linkActivated {
+        if action.navigationType == .linkActivated, daemon.mayOpen(target) {
             #if os(macOS)
             NSWorkspace.shared.open(target)
             #else
