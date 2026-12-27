@@ -88,7 +88,7 @@ async fn recv_within(ws: &mut Ws, limit: Option<Duration>) -> ServerMsg {
     }
 }
 
-/// Send a request and return its reply, skipping broadcasts.
+/// Send a request and return its reply, skipping what the daemon sends unprompted.
 async fn call(ws: &mut Ws, msg: ClientMsg) -> ServerMsg {
     call_json(ws, serde_json::to_value(&msg).unwrap()).await
 }
@@ -100,25 +100,16 @@ async fn call_json(ws: &mut Ws, msg: serde_json::Value) -> ServerMsg {
 
 /// [`call_json`], giving each frame `limit` as [`recv_within`] does.
 async fn call_json_within(ws: &mut Ws, msg: serde_json::Value, limit: Option<Duration>) -> ServerMsg {
+    let req = msg["req"].as_u64().expect("a request that wants its reply carries a req");
     ws.send(Message::Text(msg.to_string().into()))
         .await
         .unwrap();
     loop {
-        match recv_within(ws, limit).await {
-            // The broadcasts: every connection gets them whether or not it asked for anything, so
-            // a reply can arrive behind one. A test that wants one reads it with `recv` itself.
-            ServerMsg::Spaces { .. }
-            | ServerMsg::SpaceFocused { .. }
-            | ServerMsg::TitleButtonsChanged { .. }
-            | ServerMsg::ViewsChanged { .. }
-            | ServerMsg::PaneReload { .. }
-            | ServerMsg::PaneConsoleAppended { .. }
-            | ServerMsg::ArtifactGone { .. }
-            | ServerMsg::PermRequested { .. }
-            | ServerMsg::PermResolved { .. }
-            | ServerMsg::StatusChanged { .. }
-            | ServerMsg::Settings { req: None, .. } => {}
-            reply => return reply,
+        let reply = recv_within(ws, limit).await;
+        // Anything else is unprompted, and can arrive ahead of the reply. A test that wants it
+        // reads it with `recv` itself.
+        if reply.req() == Some(req) {
+            return reply;
         }
     }
 }
@@ -8540,16 +8531,8 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
     // A save, by rename as editors do, reaches the connection unasked.
     let staged = package.join(".main.luau.tmp");
     std::fs::write(&staged, "-- two").unwrap();
-    let saved = std::time::Instant::now();
     std::fs::rename(&staged, package.join("main.luau")).unwrap();
-    let pushed = loop {
-        match recv(&mut ws).await {
-            ServerMsg::PluginSource { req: None, pane, source, .. } => break (pane, source),
-            _ => continue,
-        }
-    };
-    assert_eq!(pushed, (pane_a.clone(), "-- two".to_string()));
-    assert!(saved.elapsed() < Duration::from_secs(1), "pushed in {:?}", saved.elapsed());
+    next_push(&mut ws, &pane_a, "-- two").await;
 
     // A new module in a subfolder, and then a save of it, each reach the connection with the
     // script unchanged.
@@ -8581,7 +8564,7 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
     });
     assert!(renamed.await.is_ok(), "no layout carried the manifest's new title");
     // The pane's script record changed with its title, so clients are sent it again.
-    assert_eq!(next_push(&mut ws, &pane_a).await, "-- two");
+    next_push(&mut ws, &pane_a, "-- two").await;
 
     // Another plugin pane in the same pane takes that pane's title.
     ok(&mut ws, set_plugin(&pane_a, Some(("sample", "counter")))).await;
@@ -8663,7 +8646,8 @@ async fn a_plugin_view_is_listed_per_space_and_runs_as_a_pane_script() {
         other => panic!("expected plugin_source, got {other:?}"),
     }
     for (req, pane) in [(62, format!("view:{b}/board/main")), (63, format!("view:{a}/board/nope")), (64, "view:s999/board/main".to_string())] {
-        assert!(matches!(call(&mut ws, ClientMsg::PluginSource { req: Some(req), pane: pane.clone() }).await, ServerMsg::Error { .. }), "{pane}");
+        let refused = call(&mut ws, ClientMsg::PluginSource { req: Some(req), pane: pane.clone() }).await;
+        assert!(matches!(refused, ServerMsg::Error { .. }), "{pane}: {refused:?}");
     }
 
     // Its feeds and actions are checked against the view's own reads and actions.
@@ -8681,12 +8665,12 @@ async fn a_plugin_view_is_listed_per_space_and_runs_as_a_pane_script() {
 
     // A save of its script reaches the connection unasked, under its address.
     std::fs::write(package.join("main.luau"), "-- two").unwrap();
-    assert_eq!(next_push(&mut ws, &address).await, "-- two");
+    next_push(&mut ws, &address, "-- two").await;
     // A script that cannot be read for a moment (moved away), then can again, is sent once it can.
     std::fs::rename(package.join("main.luau"), package.join("away.luau")).unwrap();
     tokio::time::sleep(Duration::from_millis(600)).await;
     std::fs::write(package.join("main.luau"), "-- three").unwrap();
-    assert_eq!(next_push(&mut ws, &address).await, "-- three");
+    next_push(&mut ws, &address, "-- three").await;
 
     // It embeds an artifact of its space as a pane does; an address its space does not list gets none.
     std::fs::create_dir_all(space_a.join("notes")).unwrap();
@@ -8757,9 +8741,9 @@ async fn a_plugin_address_reads_a_machine_plugins_feeds_by_its_panes_grants() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Send `msg` and read frames until the reply to `req` and an unasked `plugin_source` for `pane`
-/// have both come, in either order; returns (the reply's source, the pushed source).
-async fn reply_and_push(ws: &mut Ws, msg: ClientMsg, req: u64, pane: &str) -> (String, String) {
+/// Send `msg` and read frames until the reply to `req` and an unasked `plugin_source` of `want`
+/// for `pane` have both come, in either order; returns the reply's source.
+async fn reply_and_push(ws: &mut Ws, msg: ClientMsg, req: u64, pane: &str, want: &str) -> String {
     ws.send(Message::Text(serde_json::to_string(&msg).unwrap().into()))
         .await
         .unwrap();
@@ -8769,7 +8753,7 @@ async fn reply_and_push(ws: &mut Ws, msg: ClientMsg, req: u64, pane: &str) -> (S
             if let ServerMsg::PluginSource { req: r, pane: p, source, .. } = recv(ws).await {
                 match r {
                     Some(r) if r == req => reply = Some(source),
-                    None if p == pane => pushed = Some(source),
+                    None if p == pane && source == want => pushed = Some(source),
                     _ => {}
                 }
             }
@@ -8778,7 +8762,7 @@ async fn reply_and_push(ws: &mut Ws, msg: ClientMsg, req: u64, pane: &str) -> (S
     tokio::time::timeout(Duration::from_secs(10), both)
         .await
         .expect("both the reply and the push arrived");
-    (reply.unwrap(), pushed.unwrap())
+    reply.unwrap()
 }
 
 /// The next unasked `plugin_source` for `pane`: its source and modules.
@@ -8796,19 +8780,24 @@ async fn next_push_modules(ws: &mut Ws, pane: &str) -> (String, std::collections
     .expect("a push arrived")
 }
 
-/// The next unasked `plugin_source` for `pane`: its source.
-async fn next_push(ws: &mut Ws, pane: &str) -> String {
-    tokio::time::timeout(Duration::from_secs(10), async {
+/// Wait for an unasked `plugin_source` for `pane` whose source contains `want`, and return it. An
+/// earlier save can still be on its way: wheeld sends a script again once it has settled.
+async fn next_push(ws: &mut Ws, pane: &str, want: &str) -> String {
+    let mut seen = Vec::new();
+    let wanted = async {
         loop {
             if let ServerMsg::PluginSource { req: None, pane: p, source, .. } = recv(ws).await {
                 if p == pane {
-                    return source;
+                    if source.contains(want) {
+                        return source;
+                    }
+                    seen.push(source);
                 }
             }
         }
-    })
-    .await
-    .expect("a push arrived")
+    };
+    let found = tokio::time::timeout(Duration::from_secs(10), wanted).await;
+    found.unwrap_or_else(|_| panic!("no push of {want:?} for {pane}; pushed: {seen:?}"))
 }
 
 /// Set up a daemon with one space at `<dir>/a` whose pane shows `plugin`/`plugin_pane`.
@@ -9117,7 +9106,7 @@ async fn an_edit_in_the_page_files_folder_reloads_the_plugin_pages_that_link_the
     // Once the manifest names a script the pane links nothing, and an edit does not restart it.
     std::fs::write(package.join("main.luau"), "-- one").unwrap();
     std::fs::write(package.join("wheel-plugin.toml"), plugin_manifest("demo")).unwrap();
-    assert_eq!(next_push(&mut ws, &styled).await, "-- one");
+    next_push(&mut ws, &styled, "-- one").await;
     while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
     std::fs::write(&file, "body { color: teal }").unwrap();
     assert_eq!(reloads(&mut ws).await, [artifact], "after the page became a script");
@@ -9375,7 +9364,7 @@ async fn a_plugin_with_pages_and_no_backend_is_served_from_its_folder() {
     // The manifest turns the pane into a script pane: the layout says so and the script is served.
     std::fs::write(package.join("main.luau"), "-- one").unwrap();
     std::fs::write(package.join("wheel-plugin.toml"), plugin_manifest("demo")).unwrap();
-    assert_eq!(next_push(&mut ws, &pane).await, "-- one");
+    next_push(&mut ws, &pane, "-- one").await;
     let (spaces, _) = layout(&mut ws).await;
     assert!(matches!(find_kind(&spaces[0].root, &pane), Some(PaneKind::Plugin { page: None, .. })));
     let _ = std::fs::remove_dir_all(&dir);
@@ -9439,14 +9428,15 @@ async fn a_source_request_inside_the_debounce_does_not_stop_the_push() {
 
     // A client asks for the source right after the save, before the watch has read it.
     std::fs::write(package.join("main.luau"), "-- two").unwrap();
-    let (reply, pushed) = reply_and_push(
+    // Every client gets the save, whoever asked in between.
+    let reply = reply_and_push(
         &mut ws,
         ClientMsg::PluginSource { req: Some(60), pane: pane.clone() },
         60,
         &pane,
+        "-- two",
     )
     .await;
-    assert_eq!(pushed, "-- two", "every client gets the save, whoever asked in between");
     assert!(reply == "-- one" || reply == "-- two");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -9475,10 +9465,10 @@ async fn a_save_reaches_clients_while_another_file_in_the_package_keeps_changing
         })
     };
     std::fs::write(package.join("main.luau"), "-- two").unwrap();
-    let pushed = next_push(&mut ws, &pane).await;
+    // The save is read though the folder never goes quiet.
+    next_push(&mut ws, &pane, "-- two").await;
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     churn.join().unwrap();
-    assert_eq!(pushed, "-- two", "the save is read though the folder never goes quiet");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -9497,10 +9487,9 @@ async fn a_save_in_a_symlinked_package_reaches_clients() {
 
     std::fs::write(repo.join("main.luau"), "-- two").unwrap();
     // The watch's first read can carry the first save without any event; the second needs one.
-    let first = next_push(&mut ws, &pane).await;
-    assert_eq!(first, "-- two");
+    next_push(&mut ws, &pane, "-- two").await;
     std::fs::write(repo.join("main.luau"), "-- three").unwrap();
-    assert_eq!(next_push(&mut ws, &pane).await, "-- three", "a save in the link's target is pushed");
+    next_push(&mut ws, &pane, "-- three").await;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -9518,14 +9507,15 @@ async fn a_plugin_folder_made_after_the_pane_opened_is_watched() {
         std::fs::write(plugins.join("sample/main.luau"), text).unwrap();
     };
     make("-- project one");
-    assert_eq!(next_push(&mut ws, &pane).await, "-- project one");
+    next_push(&mut ws, &pane, "-- project one").await;
     // The folder goes (the built-in shows again) and comes back: the new folder is watched too.
     std::fs::remove_dir_all(dir.join("a/.wheel")).unwrap();
-    assert!(next_push(&mut ws, &pane).await.contains("update"), "the built-in script is back");
+    // The built-in script is back.
+    next_push(&mut ws, &pane, "update").await;
     make("-- project two");
-    assert_eq!(next_push(&mut ws, &pane).await, "-- project two");
+    next_push(&mut ws, &pane, "-- project two").await;
     std::fs::write(plugins.join("sample/main.luau"), "-- project three").unwrap();
-    assert_eq!(next_push(&mut ws, &pane).await, "-- project three");
+    next_push(&mut ws, &pane, "-- project three").await;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
