@@ -44,7 +44,7 @@ shot remote-logo "mcp ask gmail" '.mcp.heading == "Wants to use Gmail" and .mcp.
 shot favicon "mcp ask tracker" '.mcp.heading == "Wants to use Tracker" and .mcp.logo'
 shot letter "mcp ask memory" '.mcp.heading == "Wants to use Memory" and (.mcp.logo | not) and .mcp.letter == "M"'
 shot local "mcp ask local" '.mcp.subtitle == "Runs on this Mac"'
-shot long-email "mcp ask email" '.mcp.action == "Send message" and (.mcp.rows | length) == 3'
+shot long-email "mcp ask email" '.mcp.action == "Send message" and (.mcp.rows | length) == 3 and .mcp.rows[0][1] == "ana@example.com\nlee@example.com"'
 shot no-arguments "mcp ask empty" '.mcp.action == "List labels" and (.mcp.rows | length) == 0'
 shot not-mcp "permission described" '.mcp == null and .title == "rm -rf build"'
 check "no secret of a server's config reaches the log" bash -c "! grep -r SECRET '$LOGS'"
