@@ -245,7 +245,8 @@ impl AppState {
         {
             let spaces = self.spaces.lock().unwrap();
             let written = self.saved_mid_turn.lock().unwrap().clone();
-            if self.mid_turn_panes(&spaces) != written {
+            let unfinished = self.saved_unfinished.lock().unwrap().clone();
+            if self.mid_turn_panes(&spaces) != written || self.unfinished_messages(&spaces) != unfinished {
                 self.save_state(&spaces);
             }
         }

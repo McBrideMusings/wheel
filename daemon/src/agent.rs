@@ -198,6 +198,12 @@ enum Cmd {
 }
 
 struct Inner {
+    /// The messages of the running turn, by turn: its prompt and those it took in since.
+    prompts: Vec<(u64, String)>,
+    /// What the last wheeld left unfinished, until the first agent process is ready.
+    carried: Option<Carried>,
+    /// wheeld is stopping and has saved the unfinished messages, so no other is taken.
+    stopping: bool,
     /// The conversation so far, capped at `TRANSCRIPT_CAP`.
     events: VecDeque<StampedEvent>,
     /// `event_bytes` summed over `events`.
@@ -281,6 +287,7 @@ pub struct Agent {
     /// that never took a turn cannot be loaded again, and saving its id would make the next start
     /// fail to reopen it.
     saved_id: Mutex<Option<String>>,
+    on_message: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Set when a saved conversation failed to load: the id stays saved, and the new conversation
     /// the agent works in meanwhile does not replace it until a switch.
     held: AtomicBool,
@@ -346,6 +353,9 @@ pub struct AgentConfig {
     /// Called each time the agent's saved state changes — a new conversation id worth saving, or
     /// a new context use — so its pane saves it.
     pub on_saved: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Called each time a message is queued, so the layout keeps it.
+    pub on_message: Option<Arc<dyn Fn() + Send + Sync>>,
+    pub carried: Carried,
     /// The context use saved with the agent, shown until the agent reports a fresh one. Only
     /// read for a restored agent that resumes its conversation.
     pub context: Option<ContextUse>,
@@ -364,6 +374,52 @@ pub struct AgentConfig {
     pub uploads: Option<PathBuf>,
     /// Where the program's model list is kept, so Settings offers it with no agent running.
     pub models_file: Option<PathBuf>,
+}
+
+/// A message the agent has not finished with, as the layout file keeps it across a restart.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Unfinished {
+    text: String,
+    /// Its turn had begun.
+    started: bool,
+    /// Which of the conversation's messages with this text it is, counted from 1: the harness saved
+    /// it when the history it hands back holds that many. 0 for one the transcript cap let go.
+    nth: usize,
+}
+
+/// What a restored agent takes over from the last wheeld.
+#[derive(Clone, Default)]
+pub struct Carried {
+    pub messages: Vec<Unfinished>,
+    /// Told first, when the conversation comes back holding the turn that stopped.
+    pub turn_ended: Option<String>,
+    /// The turns `messages` are queued under, in the same order.
+    turns: Vec<u64>,
+}
+
+impl Carried {
+    pub fn new(messages: Vec<Unfinished>, turn_ended: Option<String>) -> Self {
+        Carried { messages, turn_ended, turns: Vec::new() }
+    }
+}
+
+/// Whether `recorded`, a message as a harness's history holds it, is `sent`.
+fn said(recorded: &str, sent: &str) -> bool {
+    let (recorded, sent) = (recorded.trim(), sent.trim());
+    if recorded == sent {
+        return true;
+    }
+    // Claude Code records a slash command as tags.
+    let Some(command) = sent.strip_prefix('/') else {
+        return false;
+    };
+    let (name, args) = command.split_once(char::is_whitespace).unwrap_or((command, ""));
+    recorded.contains(&format!("<command-name>/{name}</command-name>"))
+        && recorded.contains(&format!("<command-args>{}</command-args>", args.trim()))
+}
+
+fn times_said<'a>(events: impl Iterator<Item = &'a StampedEvent>, text: &str) -> usize {
+    events.filter(|e| matches!(&e.event, AgentEvent::User { text: recorded, .. } if said(recorded, text))).count()
 }
 
 /// What waits in the queue under a turn: a message for the agent, or a reload of its pane.
@@ -460,6 +516,9 @@ impl Agent {
                 events: VecDeque::new(),
                 event_bytes: 0,
                 queued: VecDeque::new(),
+                prompts: Vec::new(),
+                carried: None,
+                stopping: false,
                 running: None,
                 answered: false,
                 self_started: false,
@@ -506,9 +565,11 @@ impl Agent {
             env: config.env.clone(),
             launch_model: Mutex::new(config.model.clone()),
             permissions: Mutex::new(config.permissions.clone()),
+            on_message: config.on_message.clone(),
             voice: Arc::default(),
         });
         agent.pump_task_output(output_pings);
+        agent.queue_carried(config.carried.clone());
         let run = agent.clone();
         let pane = pane.unwrap_or_else(|| "-".into());
         let runner = tokio::spawn(async move {
@@ -812,6 +873,9 @@ impl Agent {
     /// events appear in the order their turns will run and always before their `turn_start`.
     pub fn send(&self, text: String) -> Result<u64, String> {
         let mut inner = self.inner.lock().unwrap();
+        if inner.stopping {
+            return Err("wheeld is restarting; send it again once it is back".into());
+        }
         // A message written while the agent is moving to another conversation was written for
         // the one on screen. Queueing it would show it under that conversation and then run it in
         // the next one, so it is refused and the person still has their text.
@@ -850,7 +914,109 @@ impl Agent {
         let event = StampedEvent::now(AgentEvent::User { turn, text });
         inner.queued.push_back(event.clone());
         let _ = self.tx.send(event);
+        drop(inner);
+        if let Some(kept) = &self.on_message {
+            kept();
+        }
         Ok(turn)
+    }
+
+    /// Queue what the last wheeld left unfinished, ahead of anything sent to this one. The runner
+    /// takes it up once ready ([`Agent::take_carried`]).
+    fn queue_carried(&self, mut carried: Carried) {
+        if carried.messages.is_empty() && carried.turn_ended.is_none() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        for message in &carried.messages {
+            let turn = self.next_turn.fetch_add(1, Ordering::SeqCst);
+            carried.turns.push(turn);
+            inner.queued.push_back(StampedEvent::now(AgentEvent::User { turn, text: message.text.clone() }));
+        }
+        inner.carried = Some(carried);
+    }
+
+    /// The conversation is open, holding its history when `resumed`: let go of the carried
+    /// messages the harness saved, and return what is still to be sent, in order. A turn the
+    /// history holds is answered with `turn_ended`; one it lacks is sent again as it was.
+    fn take_carried(&self, resumed: bool) -> Vec<(u64, String)> {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(carried) = inner.carried.take() else {
+            return Vec::new();
+        };
+        let held: Vec<bool> = carried
+            .messages
+            .iter()
+            .map(|m| resumed && times_said(inner.events.iter(), &m.text) >= m.nth)
+            .collect();
+        let started = || carried.messages.iter().zip(&held).filter(|(m, _)| m.started);
+        let turn_saved = resumed && (started().next().is_none() || started().any(|(_, held)| *held));
+        let (mut send, mut saved) = (Vec::new(), Vec::new());
+        for ((message, turn), held) in carried.messages.iter().zip(&carried.turns).zip(&held) {
+            // One taken back while the agent started is no longer queued.
+            if !inner.queued.iter().any(|e| waits_as(&e.event, *turn)) {
+                continue;
+            }
+            if *held || (message.started && turn_saved) {
+                saved.push(*turn);
+            } else {
+                send.push((*turn, message.text.clone()));
+            }
+        }
+        inner.queued.retain(|e| !saved.iter().any(|turn| waits_as(&e.event, *turn)));
+        self.retracted_locked(&mut inner, &saved);
+        if inner.title.is_none() {
+            let first = send.first().and_then(|(_, text)| title_of(text));
+            self.set_title_locked(&mut inner, first);
+        }
+        tracing::info!(agent = %self.name, resumed, resent = send.len(), saved = saved.len(), "unfinished messages taken over");
+        // Never a title: it is wheeld's own text.
+        if let Some(text) = carried.turn_ended.filter(|_| turn_saved) {
+            let turn = self.next_turn.fetch_add(1, Ordering::SeqCst);
+            let event = StampedEvent::now(AgentEvent::User { turn, text: text.clone() });
+            inner.queued.push_front(event.clone());
+            let _ = self.tx.send(event);
+            send.insert(0, (turn, text));
+        }
+        send
+    }
+
+    /// What a restart must not lose: the running turn's messages, then those waiting.
+    pub fn unfinished(&self) -> Vec<Unfinished> {
+        let inner = self.inner.lock().unwrap();
+        let mut unfinished = Vec::new();
+        let mut taken = Vec::new();
+        if let Some(carried) = &inner.carried {
+            unfinished.extend(carried.messages.iter().cloned());
+            taken.extend(&carried.turns);
+        } else if inner.running.is_some() && inner.unsent != inner.running {
+            for (turn, text) in &inner.prompts {
+                let nth = inner
+                    .events
+                    .iter()
+                    .position(|e| waits_as(&e.event, *turn))
+                    .map_or(0, |at| times_said(inner.events.iter().take(at + 1), text));
+                unfinished.push(Unfinished { text: text.clone(), started: true, nth });
+            }
+        }
+        for (at, e) in inner.queued.iter().enumerate() {
+            let AgentEvent::User { turn, text } = &e.event else { continue };
+            if !taken.contains(turn) {
+                let nth = times_said(inner.events.iter().chain(inner.queued.iter().take(at + 1)), text);
+                unfinished.push(Unfinished { text: text.clone(), started: false, nth });
+            }
+        }
+        unfinished
+    }
+
+    /// Whether a restored agent has still to be told its turn ended.
+    pub fn owes_turn_ended(&self) -> bool {
+        self.inner.lock().unwrap().carried.as_ref().is_some_and(|c| c.turn_ended.is_some())
+    }
+
+    /// Take no more messages: wheeld is stopping and saves the unfinished ones next.
+    pub fn refuse_messages(&self) {
+        self.inner.lock().unwrap().stopping = true;
     }
 
     /// The runner took up `turn`: its `user` event joins the transcript, then `turn_start`.
@@ -867,6 +1033,12 @@ impl Agent {
         let Some(user) = position.and_then(|i| inner.queued.remove(i)) else {
             return false;
         };
+        if let AgentEvent::User { text, .. } = &user.event {
+            if !merge {
+                inner.prompts.clear();
+            }
+            inner.prompts.push((turn, text.clone()));
+        }
         Self::record(&mut inner, user);
         if !merge {
             inner.running = Some(turn);
@@ -1036,6 +1208,14 @@ impl Agent {
     /// Tell every client the messages of `turns` are gone, and drop the title they alone gave the
     /// conversation.
     fn retracted_locked(&self, inner: &mut Inner, turns: &[u64]) {
+        if let Some(carried) = &mut inner.carried {
+            for turn in turns {
+                if let Some(at) = carried.turns.iter().position(|t| t == turn) {
+                    carried.turns.remove(at);
+                    carried.messages.remove(at);
+                }
+            }
+        }
         for &turn in turns {
             let _ = self
                 .tx
@@ -2113,9 +2293,11 @@ impl Agent {
                 // A client can attach while the agent is still starting, so it is told the
                 // transcript the same way a switch tells it. Its owner saved this id already — it
                 // is the one that was read back.
+                queue.extend(self.take_carried(true).into_iter().map(|(turn, text)| (turn, Waiting::Prompt(text))));
                 self.took_conversation(conversation.id(), true, None);
             }
             None => {
+                queue.extend(self.take_carried(false).into_iter().map(|(turn, text)| (turn, Waiting::Prompt(text))));
                 let load_failed = saved.is_some();
                 if load_failed {
                     tracing::info!(agent = %self.name, "agent not resumable");
@@ -2912,6 +3094,14 @@ fn one_line_names(tasks: &mut [BackgroundTask]) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_saved_slash_command_is_the_message_that_was_sent() {
+        let recorded = "<command-message>implement</command-message>\n<command-name>/implement</command-name>\n<command-args>auto x-1</command-args>";
+        assert!(super::said(recorded, "/implement auto x-1"));
+        assert!(!super::said(recorded, "/implement auto x-2"));
+        assert!(!super::said(recorded, "implement auto x-1"));
+    }
+
+    #[test]
     fn build_and_test_commands_are_known_after_cd_and_env() {
         assert!(super::build_command("cargo test -p parser"));
         assert!(super::build_command("cd daemon && RUST_LOG=debug cargo build 2>&1 | tail -40"));
@@ -2971,6 +3161,9 @@ mod tests {
                 events: VecDeque::new(),
                 event_bytes: 0,
                 queued: VecDeque::new(),
+                prompts: Vec::new(),
+                carried: None,
+                stopping: false,
                 running: None,
                 answered: false,
                 self_started: false,
@@ -3001,6 +3194,7 @@ mod tests {
             restored: AtomicBool::new(false),
             fork: Mutex::new(None),
             saved_id: Mutex::new(None),
+            on_message: None,
             held: AtomicBool::new(false),
             ready_this_run: AtomicBool::new(false),
             started: watch::Sender::new(None),

@@ -53,6 +53,9 @@ pub(crate) struct CarriedView {
     pub visited: Vec<String>,
 }
 
+/// Unfinished agent messages by pane, as the layout file holds them.
+pub(crate) type Unfinisheds = std::collections::BTreeMap<String, Vec<crate::agent::Unfinished>>;
+
 /// Messages queued for one client. When a client stops reading, its agent forwarders block here,
 /// fall behind the broadcast, and resync with a fresh transcript instead of growing memory.
 const OUTBOX: usize = 256;
@@ -418,6 +421,10 @@ pub struct AppState {
     pub(crate) turn_ended: Mutex<std::collections::HashMap<String, String>>,
     /// The panes the layout file last written names as in a turn.
     pub(crate) saved_mid_turn: Mutex<Vec<String>>,
+    /// By pane, the unfinished messages a restore read, until that pane's agent is spawned.
+    pub(crate) unfinished: Mutex<std::collections::HashMap<String, Vec<crate::agent::Unfinished>>>,
+    /// The unfinished messages the layout file holds.
+    pub(crate) saved_unfinished: Mutex<Unfinisheds>,
     /// Held while kept agents are started ([`Self::start_kept_agents`]), and by a restore until
     /// its layout is set, so two starts never take `kept_agents` at once and none takes an agent
     /// the restore kept before its pane is in a space; it holds whether a loop asking the login
@@ -656,6 +663,8 @@ impl AppState {
             kept_agents: Mutex::new(Default::default()),
             turn_ended: Mutex::new(Default::default()),
             saved_mid_turn: Mutex::new(Vec::new()),
+            unfinished: Mutex::new(Default::default()),
+            saved_unfinished: Mutex::new(Default::default()),
             starting_kept_agents: tokio::sync::Mutex::new(false),
             term_ended: tokio::sync::Notify::new(),
             switching_into: Mutex::new(Default::default()),
@@ -1141,6 +1150,18 @@ impl AppState {
                     }
                 }
             })),
+            on_message: Some(Arc::new({
+                let me = self.me.clone();
+                move || {
+                    if let Some(state) = me.upgrade() {
+                        state.save_soon();
+                    }
+                }
+            })),
+            carried: crate::agent::Carried::new(
+                self.unfinished.lock().unwrap().get(pane).cloned().unwrap_or_default(),
+                self.turn_ended.lock().unwrap().get(pane).cloned(),
+            ),
             restart: self.agent_timing.lock().unwrap().restart,
             model,
             permissions,
@@ -1182,6 +1203,9 @@ impl AppState {
         );
         agents.insert(name.into(), agent.clone());
         drop((agents, claims));
+        // The agent holds them now.
+        self.unfinished.lock().unwrap().remove(pane);
+        self.turn_ended.lock().unwrap().remove(pane);
         // After the insert, which the zones' task checks to know the agent is still this one.
         self.watch_zones(pane, &agent);
         self.agent_added.send_replace(());
