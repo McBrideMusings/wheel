@@ -4,6 +4,7 @@
 //! Server names, tool names and arguments are untrusted: everything here is plain text with
 //! control characters and direction overrides taken out.
 
+use serde_json::Value;
 use wheel_proto::{PermArg, PermMcp};
 
 /// The server and tool an MCP tool's name (`mcp__server__tool`) holds.
@@ -131,12 +132,35 @@ fn set_up(scope: &str, server: &str) -> Option<String> {
     })
 }
 
+/// A list of only strings, numbers and booleans, one item to a line; nothing for any other JSON,
+/// a list the size cap cut included.
+fn list(json: &str) -> Option<String> {
+    let items: Vec<Value> = serde_json::from_str(json).ok()?;
+    let items = items.iter().map(|item| match item {
+        Value::String(s) => Some(item_line(s)),
+        Value::Bool(b) => Some(if *b { "Yes" } else { "No" }.into()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    });
+    let items = items.collect::<Option<Vec<_>>>()?;
+    Some(if items.is_empty() { "(empty list)".into() } else { items.join("\n") })
+}
+
+/// One string of a list, on one line. It is quoted, with its line breaks written as `\n`, when bare
+/// it would not read as that one item: empty, over several lines, spaced at an end, or quoted.
+fn item_line(text: &str) -> String {
+    let shown: String = text.chars().filter(|c| c.is_control() || !hidden(*c)).collect();
+    let bare = !shown.is_empty() && !shown.starts_with('"') && shown.trim() == shown && !shown.chars().any(char::is_control);
+    if bare { shown } else { line(&Value::from(text).to_string()) }
+}
+
 fn row(arg: &PermArg) -> McpRow {
     let value = match (arg.kind.as_str(), arg.value.as_str()) {
         ("bool", "true") => "Yes".into(),
         ("bool", "false") => "No".into(),
         ("null", _) => "None".into(),
         ("text", "") if arg.cut == 0 => "(empty)".into(),
+        ("json", value) => list(value).unwrap_or_else(|| lines(value)),
         (_, value) => lines(value),
     };
     let missing = [(arg.name_cut, "character of the name", "characters of the name"), (arg.cut, "character", "characters")];
@@ -220,6 +244,42 @@ mod tests {
         assert_eq!(card(&mcp, None).action, "Search mail");
         mcp.display_name = Some("claude.ai Gmail - search_threads (MCP)".into());
         assert_eq!(card(&mcp, None).action, "Search threads");
+    }
+
+    fn list_value(json: serde_json::Value) -> String {
+        row(&arg("to", &serde_json::to_string_pretty(&json).unwrap(), "json", 0)).value
+    }
+
+    #[test]
+    fn a_list_of_plain_values_reads_one_per_line() {
+        use serde_json::json;
+        assert_eq!(list_value(json!(["ana@example.com", "lee@example.com"])), "ana@example.com\nlee@example.com");
+        assert_eq!(list_value(json!([20, -1.5, true, false, "x"])), "20\n-1.5\nYes\nNo\nx");
+        assert_eq!(list_value(json!([])), "(empty list)");
+    }
+
+    #[test]
+    fn an_item_that_could_read_as_none_or_two_is_quoted() {
+        use serde_json::json;
+        assert_eq!(list_value(json!(["a\nb", "c"])), "\"a\\nb\"\nc");
+        assert_eq!(list_value(json!(["a\r\nb\rc"])), "\"a\\r\\nb\\rc\"");
+        assert_eq!(list_value(json!(["", " ", " a "])), "\"\"\n\" \"\n\" a \"");
+        assert_eq!(list_value(json!(["\"\""])), "\"\\\"\\\"\"");
+        // A character that only hides or reorders text is taken out, as everywhere on the card.
+        assert_eq!(list_value(json!(["a\u{202E}b", "\u{200B}"])), "ab\n\"\"");
+    }
+
+    #[test]
+    fn any_other_list_or_object_stays_json() {
+        use serde_json::json;
+        for value in [json!([["a"]]), json!([{"to": "a"}]), json!(["a", null]), json!({"trip": true})] {
+            assert_eq!(list_value(value.clone()), serde_json::to_string_pretty(&value).unwrap());
+        }
+        // Text that looks like a list is text, and a cut list cannot be read as one.
+        assert_eq!(row(&arg("q", "[1]", "text", 0)).value, "[1]");
+        let cut = row(&arg("to", "[\n  \"ana@exam", "json", 9));
+        assert_eq!(cut.value, "[\n  \"ana@exam");
+        assert_eq!(cut.note.as_deref(), Some("9 more characters not shown"));
     }
 
     #[test]
