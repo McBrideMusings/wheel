@@ -27,13 +27,13 @@ PORT="$(pick_port)"; INST="$SCR/inst-mac"; mkdir -p "$INST"; toml mac "$(free_af
 start_daemon --state-file "$SCR/spaces-mac.json"
 fixture api >/dev/null
 MAC_DPID="$DPID"; BG_PIDS+=("$MAC_DPID"); DPID=""
-MAC_CODE="$(w remote pair --address 127.0.0.1)"
+export SECOND_DAEMON_URL="ws://127.0.0.1:$PORT/ws" SECOND_DAEMON_TOKEN="$INST/token"
 
 INST="$SCR/inst"; PORT="$(free_after $((PORT + 1)))"; toml dev "$(free_after "$PORT")" >"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 read -r P1 P2 <<<"$(fixture game)"
 
-ios_ui_start HomeUITests/testHomeDots WHEEL_PAIR_SECOND="$MAC_CODE"
+ios_ui_start HomeUITests/testHomeDots
 
 if step paired; then
   bg w agent send "$P1" "permission described"
