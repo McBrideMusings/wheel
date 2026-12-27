@@ -14,6 +14,14 @@ python3 "$tools/prune-objects.py" "$dir/deps" >/dev/null
 [ -f "$dir/deps/read.o" ] || { echo "FAIL: deleted the object the binary reads"; exit 1; }
 [ ! -e "$dir/deps/stale.o" ] || { echo "FAIL: kept an object no binary reads"; exit 1; }
 
+# A binary it cannot read in full stops it before it deletes anything.
+cp "$dir/deps/read.o" "$dir/deps/stale.o"
+head -c "$(($(wc -c < "$dir/deps/bin") / 2))" "$dir/deps/bin" > "$dir/deps/cut"
+chmod +x "$dir/deps/cut"
+! python3 "$tools/prune-objects.py" "$dir/deps" >/dev/null 2>&1 || { echo "FAIL: passed a cut binary"; exit 1; }
+[ -f "$dir/deps/stale.o" ] || { echo "FAIL: deleted with a binary unread"; exit 1; }
+rm "$dir/deps/cut"
+
 # While it waits for the build lock it holds no other, as cargo does. It announces each lock
 # before asking for it, so this waits on that line and on no clock.
 python3 - "$tools/prune-objects.py" "$dir/deps" <<'PY'
