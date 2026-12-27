@@ -2003,10 +2003,9 @@ async fn revoking_a_device_ends_its_request_that_is_still_arriving() {
 
     local_call(local, token, &format!(r#"{{"op":"device_revoke","req":2,"id":"{device}"}}"#), "ok").await;
     // Left alone the upload is answered 408 once it has been idle: the revoke ends it first.
-    let mut said = Vec::new();
-    let _ = upload.read_to_end(&mut said).await;
-    let said = String::from_utf8_lossy(&said);
-    assert!(!said.contains(" 408 "), "the revoked device's upload was left to time out: {said}");
+    let mut said = [0u8; 256];
+    let n = upload.read(&mut said).await.unwrap_or(0);
+    assert_eq!(n, 0, "the revoked device's upload was answered, not cut: {}", String::from_utf8_lossy(&said[..n]));
     assert!(!path.exists());
     drop(daemon);
 }

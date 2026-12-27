@@ -90,7 +90,7 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     // The stand-in login shell routes CLAUDE_CONFIG_DIR to `routed`, and answers late while
-    // `slow` exists, as a shell busy at login does: once it is gone, or after the tenths of a second `slow` names.
+    // `slow` exists, as a shell busy at login does: once it is gone, or after the seconds `slow` names.
     let routed = dir.join("routed");
     std::fs::create_dir_all(&routed).unwrap();
     let slow = dir.join("slow");
@@ -98,7 +98,7 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
     std::fs::write(
         &shell,
         format!(
-            "#!/bin/sh\nn=$(cat {slow} 2>/dev/null); i=0; while [ -e {slow} ] && [ $i -lt ${{n:-0}} ]; do sleep 0.1; i=$((i+1)); done\nexport CLAUDE_CONFIG_DIR={routed}\nshift\nexec /bin/sh -c \"$1\"\n",
+            "#!/bin/sh\nn=$(cat {slow} 2>/dev/null); end=$(($(date +%s)+${{n:-0}})); while [ -e {slow} ] && [ $(date +%s) -lt $end ]; do sleep 0.1; done\nexport CLAUDE_CONFIG_DIR={routed}\nshift\nexec /bin/sh -c \"$1\"\n",
             slow = slow.display(),
             routed = routed.display()
         ),
@@ -162,7 +162,7 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
 
     // A restore with the slow shell keeps the agent as saved rather than wait on the shell, so
     // wheeld serves at once; the agent starts once the shell answers.
-    std::fs::write(&slow, "100").unwrap();
+    std::fs::write(&slow, "10").unwrap();
     let routed = routed.display().to_string();
     let second = state(&dir, fake);
     second
@@ -189,7 +189,7 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
     // The restore keeps the agent, and the start of kept agents it leaves behind and a second
     // one both find no program for it, so the agent is still kept and starts once its program is
     // there.
-    std::fs::write(&slow, "30").unwrap();
+    std::fs::write(&slow, "3").unwrap();
     let third = state(&dir, &dir.join("no-such-agent").display().to_string());
     third.restore_spaces(dir.join("spaces.json")).await.unwrap();
     third.start_kept_agents().await;
