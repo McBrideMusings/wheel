@@ -71,6 +71,7 @@ mod server;
 mod settings;
 mod snippets;
 mod plugin_pages;
+mod plugin_interest;
 mod plugins;
 pub use plugins::machine_listing;
 mod settings_watch;

@@ -310,6 +310,8 @@ pub struct AppState {
     pub(crate) settings_seen: Mutex<crate::settings_watch::Seen>,
     /// The folders watched for plugin script saves, and the script each plugin pane last sent.
     pub(crate) plugin_watch: Mutex<Option<crate::plugins::Watch>>,
+    /// Which file events wake `plugin_watch`, as of its last sync.
+    pub(crate) plugin_interest: std::sync::Arc<std::sync::RwLock<crate::plugin_interest::Interest>>,
     pub(crate) plugin_seen: Mutex<crate::plugins::Seen>,
     /// The backend that last answered each plugin pane's page, by pane id.
     pub(crate) page_backends: Mutex<HashMap<String, crate::plugin_pages::Answered>>,
@@ -601,6 +603,7 @@ impl AppState {
             settings_watch: Mutex::new(None),
             settings_seen: Mutex::new(Default::default()),
             plugin_watch: Mutex::new(None),
+            plugin_interest: Default::default(),
             plugin_seen: Mutex::new(Default::default()),
             page_backends: Mutex::new(Default::default()),
             views_told: Mutex::new(HashMap::new()),

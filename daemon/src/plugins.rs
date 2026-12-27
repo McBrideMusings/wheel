@@ -10,6 +10,7 @@ use crate::spaces::SpaceDir;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
@@ -19,6 +20,7 @@ use wheel_proto::{
     ServerMsg, ViewInfo,
 };
 
+use crate::plugin_interest::Interest;
 use crate::server::AppState;
 use crate::spaces::{space_panes, Spaces};
 use wheel_proto::PaneKind;
@@ -455,7 +457,7 @@ fn package(text: Result<String, String>, fallback_id: &str, scope: PluginScope, 
 }
 
 /// Every package folder under `root`, by folder name. A folder with no manifest is not a package.
-fn scan(root: &Path, scope: PluginScope) -> Vec<Package> {
+pub(crate) fn scan(root: &Path, scope: PluginScope) -> Vec<Package> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
@@ -831,15 +833,15 @@ struct TooLarge;
 
 /// Folders a package's modules are never looked for in: hidden ones, and the ones a backend
 /// installs packages or writes its build into.
-fn skipped_folder(name: &str) -> bool {
+pub(crate) fn skipped_folder(name: &str) -> bool {
     name.starts_with('.') || matches!(name, "node_modules" | "target" | "build" | "dist" | "vendor")
 }
 
 /// How deep below the package folder modules are looked for.
-const MODULE_DEPTH: usize = 8;
+pub(crate) const MODULE_DEPTH: usize = 8;
 
 /// The most folder entries one look for modules visits; past it the rest are left out.
-const MODULE_ENTRIES: usize = 10_000;
+pub(crate) const MODULE_ENTRIES: usize = 10_000;
 
 /// One look for a package's modules.
 struct Walk<'a> {
@@ -1317,6 +1319,9 @@ impl AppState {
         // The layout or a plugin folder changed: a pane may be gone, of another kind, or no
         // longer allowed a feed.
         let _ = self.grants_changed.send(());
+        // Read before the panes and views: an event ignored under the last interest is then
+        // already in what they read.
+        let wanted = self.plugin_interest_read();
         self.plugin_census(false);
         let panes = plugin_panes_of(&self.spaces.lock().unwrap());
         {
@@ -1343,23 +1348,6 @@ impl AppState {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return false;
         };
-        let cwds: Vec<String> = self
-            .spaces
-            .lock()
-            .unwrap()
-            .spaces
-            .iter()
-            .map(|s| s.dir())
-            .collect();
-        let mut wanted: Vec<PathBuf> = cwds.iter().flat_map(|cwd| project_plugin_dirs(cwd)).collect();
-        if !wanted.is_empty() {
-            wanted.push(self.machine_plugins());
-        }
-        // A package that is a symlink is watched where it lives: a file watch does not follow a link.
-        let linked: Vec<PathBuf> = wanted.iter().flat_map(|d| linked_packages(d)).collect();
-        wanted.extend(linked);
-        wanted.sort();
-        wanted.dedup();
         let targets = watch_targets(&wanted);
         if watch.as_ref().map_or(targets.is_empty(), |w| w.targets == targets) {
             return false;
@@ -1368,7 +1356,7 @@ impl AppState {
             *watch = None;
             return false;
         }
-        let (mut watchers, mut rx) = match watch_targets_start(&targets, wanted) {
+        let (mut watchers, mut rx) = match watch_targets_start(&targets, self.plugin_interest.clone()) {
             Ok(w) => w,
             Err(e) => {
                 tracing::warn!(error = %e, "could not watch the plugin folders; a saved script shows only after the pane reopens");
@@ -1397,6 +1385,27 @@ impl AppState {
         });
         *watch = Some(Watch { targets, task });
         true
+    }
+
+    /// The folders to watch for plugins, after noting which changes under them matter.
+    fn plugin_interest_read(&self) -> Vec<PathBuf> {
+        let cwds: Vec<String> = self.spaces.lock().unwrap().spaces.iter().map(|s| s.dir()).collect();
+        let mut folders: Vec<PathBuf> = cwds.iter().flat_map(|cwd| project_plugin_dirs(cwd)).collect();
+        if !folders.is_empty() {
+            folders.push(self.machine_plugins());
+        }
+        folders.sort();
+        folders.dedup();
+        // A package that is a symlink is watched where it lives: a file watch does not follow a link.
+        let mut wanted: Vec<PathBuf> = folders.iter().flat_map(|d| linked_packages(d)).collect();
+        wanted.extend(folders.iter().cloned());
+        wanted.sort();
+        wanted.dedup();
+        // Events name real paths (/private/var, not /var), so compare against those.
+        let real = |paths: &[PathBuf]| paths.iter().map(|p| real_path(p)).collect();
+        let interest = Interest::read(real(&folders), real(&wanted));
+        *self.plugin_interest.write().unwrap() = interest;
+        wanted
     }
 
     /// Something under a watched folder changed: re-point the watch (a folder may have appeared,
@@ -1451,29 +1460,25 @@ impl AppState {
     }
 }
 
-/// Start a watcher per target, sending `()` for each event that touches one of the `wanted`
-/// folders or a folder on the way to one.
+/// Start a watcher per target, sending `()` for each event that can change what a plugin shows.
 fn watch_targets_start(
     targets: &[Target],
-    wanted: Vec<PathBuf>,
+    interest: Arc<RwLock<Interest>>,
 ) -> Result<(Vec<crate::fswatch::Handle>, mpsc::UnboundedReceiver<()>), String> {
     let (tx, rx) = mpsc::unbounded_channel();
     let mut watchers = Vec::new();
-    // Events name real paths (/private/var, not /var), so compare against those.
-    let wanted: Vec<PathBuf> = wanted.iter().map(|w| real_path(w)).collect();
     for target in targets {
         let tx = tx.clone();
-        let wanted = wanted.clone();
+        let interest = interest.clone();
         let mut watcher = crate::fswatch::watcher(move |event: notify::Result<notify::Event>| {
             let Ok(event) = event else { return };
             if matches!(event.kind, EventKind::Access(_)) {
                 return;
             }
-            let relevant = event
-                .paths
-                .iter()
-                .any(|p| wanted.iter().any(|w| p.starts_with(w) || w.starts_with(p)));
-            if relevant {
+            let interest = interest.read().unwrap();
+            // A rescan says changes under a folder were dropped, so it is read whatever changed.
+            let relevant = |p: &PathBuf| interest.relevant(p) || (event.need_rescan() && interest.covers(p));
+            if event.paths.iter().any(relevant) {
                 let _ = tx.send(());
             }
         })
@@ -1546,7 +1551,22 @@ impl PluginPage {
 /// The files of `package` whose change reloads `pane`'s page: those its `watch` names, else, for a
 /// page wheeld serves from the folder, everything beside and below the page.
 fn page_files(package: &Package, pane: &PluginPaneInfo) -> Vec<Stamp> {
-    let (Some(dir), Some(page)) = (package.dir(), &pane.page) else { return Vec::new() };
+    let Some(dir) = package.dir() else { return Vec::new() };
+    let mut found = BTreeSet::new();
+    let mut left = MODULE_ENTRIES;
+    for pattern in &page_patterns(package, pane) {
+        stamp_folder(dir, pattern_start(pattern), pattern, 0, &mut left, &mut found);
+    }
+    if left == 0 {
+        tracing::warn!(package = %dir.display(), "a page watch covers more than {MODULE_ENTRIES} entries; a change to a file past them reloads nothing");
+    }
+    found.into_iter().collect()
+}
+
+/// The patterns [`page_files`] matches; none for a script pane or a page its backend serves
+/// with no `watch`.
+pub(crate) fn page_patterns(package: &Package, pane: &PluginPaneInfo) -> Vec<String> {
+    let Some(page) = &pane.page else { return Vec::new() };
     let beside = match Path::new(page).parent().and_then(Path::to_str) {
         Some("") | None => "*".to_string(),
         Some(parent) => format!("{parent}/*"),
@@ -1556,23 +1576,22 @@ fn page_files(package: &Package, pane: &PluginPaneInfo) -> Vec<Stamp> {
         (true, true) => return Vec::new(),
         (true, false) => vec![beside],
     };
-    let mut found = BTreeSet::new();
-    let mut left = MODULE_ENTRIES;
-    for pattern in &patterns {
-        let pattern = pattern.trim_start_matches("./");
-        // The folder the pattern starts in: all of it up to the last `/` before its first `*`.
-        let fixed = pattern.split('*').next().unwrap_or_default();
-        let start = fixed.rfind('/').map_or("", |i| &fixed[..i]);
-        stamp_folder(dir, start, pattern, 0, &mut left, &mut found);
-    }
-    if left == 0 {
-        tracing::warn!(package = %dir.display(), "a page watch covers more than {MODULE_ENTRIES} entries; a change to a file past them reloads nothing");
-    }
-    found.into_iter().collect()
+    patterns.iter().map(|p| p.trim_start_matches("./").to_string()).collect()
 }
 
-/// Add each file below `rel` of `root` that `pattern` matches. Hidden folders, `node_modules`,
-/// `target` and linked folders are not entered; `dist` and `build` hold what a page loads.
+/// The folder a page pattern starts in: all of it up to the last `/` before its first `*`.
+pub(crate) fn pattern_start(pattern: &str) -> &str {
+    let fixed = pattern.split('*').next().unwrap_or_default();
+    fixed.rfind('/').map_or("", |i| &fixed[..i])
+}
+
+/// Folders a page's files are not looked for in below where a pattern starts.
+pub(crate) fn page_skipped(name: &str) -> bool {
+    name.starts_with('.') || matches!(name, "node_modules" | "target")
+}
+
+/// Add each file below `rel` of `root` that `pattern` matches. [`page_skipped`] and linked
+/// folders are not entered; `dist` and `build` hold what a page loads.
 fn stamp_folder(root: &Path, rel: &str, pattern: &str, depth: usize, left: &mut usize, found: &mut BTreeSet<Stamp>) {
     use std::os::unix::fs::MetadataExt;
     let Ok(entries) = std::fs::read_dir(root.join(rel)) else { return };
@@ -1585,7 +1604,7 @@ fn stamp_folder(root: &Path, rel: &str, pattern: &str, depth: usize, left: &mut 
         let (Some(name), Ok(kind)) = (name.to_str(), entry.file_type()) else { continue };
         let path = if rel.is_empty() { name.to_string() } else { format!("{rel}/{name}") };
         if kind.is_dir() {
-            if depth < MODULE_DEPTH && !name.starts_with('.') && !matches!(name, "node_modules" | "target") {
+            if depth < MODULE_DEPTH && !page_skipped(name) {
                 stamp_folder(root, &path, pattern, depth + 1, left, found);
             }
         } else if glob_match(pattern, &path) {
@@ -1602,6 +1621,44 @@ pub(crate) type Seen = HashMap<String, ((String, String), Shown)>;
 
 #[cfg(test)]
 mod tests {
+    /// Each `()` the watch sends is one re-read of every plugin.
+    #[tokio::test]
+    async fn a_build_writing_under_a_linked_package_wakes_no_read_and_a_saved_script_does() {
+        let root = std::env::temp_dir().join(format!("wheel-plugin-build-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (folder, package) = (root.join("plugins"), root.join("package"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(&package).unwrap();
+        let manifest = "[plugin]\nid = \"p\"\nversion = \"1\"\n[[pane]]\nid = \"a\"\ntitle = \"A\"\nscript = \"main.luau\"\n";
+        std::fs::write(package.join(MANIFEST), manifest).unwrap();
+        std::fs::write(package.join("main.luau"), "-- one").unwrap();
+        std::os::unix::fs::symlink(&package, folder.join("p")).unwrap();
+        let (folder, package) = (real_path(&folder), real_path(&package));
+        let wanted = vec![folder.clone(), package.clone()];
+        let interest = Arc::new(RwLock::new(Interest::read(vec![folder], wanted.clone())));
+        let (_watchers, mut rx) = watch_targets_start(&watch_targets(&wanted), interest).unwrap();
+        // The events of making the fixture can arrive after the watch starts.
+        let second = std::time::Duration::from_secs(1);
+        tokio::time::sleep(second).await;
+        while rx.try_recv().is_ok() {}
+
+        std::fs::create_dir_all(package.join("target/debug")).unwrap();
+        std::fs::create_dir_all(package.join("node_modules/dep")).unwrap();
+        std::fs::create_dir_all(package.join(".git")).unwrap();
+        for i in 0..20 {
+            std::fs::write(package.join(format!("target/debug/unit{i}.o")), "x").unwrap();
+            std::fs::write(package.join("node_modules/dep/index.luau"), format!("return {i}")).unwrap();
+            std::fs::write(package.join(".git/index"), "x").unwrap();
+            std::fs::write(package.join("backend.log"), format!("line {i}")).unwrap();
+        }
+        assert!(tokio::time::timeout(second, rx.recv()).await.is_err(), "a build's writes woke a read");
+
+        std::fs::write(package.join("main.luau"), "-- two").unwrap();
+        let woke = tokio::time::timeout(5 * second, rx.recv()).await;
+        assert_eq!(woke, Ok(Some(())), "a saved script woke no read");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn a_manifests_icon_is_trimmed_and_a_blank_one_is_none() {
         let icon = |line: &str| parse_manifest(&format!("[plugin]\nid = \"demo\"\nversion = \"1\"\n{line}")).unwrap().icon;
