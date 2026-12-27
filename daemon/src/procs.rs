@@ -24,6 +24,28 @@ use wheel_proto::ServerMsg;
 /// How often watched processes are sampled and sent.
 const PROCS_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// SIGKILL every process in group `pgid`; false when it reached none. macOS does not give a child
+/// still being forked the signal its group is sent, so it is sent again until the group has no
+/// live member (a group of zombies answers EPERM). Linux restarts such a fork, and answers 0 for
+/// zombies, so one signal is all it takes there. Async-signal-safe: a forked child may call it.
+pub(crate) fn kill_group(pgid: libc::pid_t) -> bool {
+    // SAFETY: kill takes two integers and touches no memory of ours.
+    let kill = || unsafe { libc::kill(-pgid, libc::SIGKILL) == 0 };
+    let reached = kill();
+    if cfg!(target_os = "macos") {
+        // A millisecond apart, and at most 5000 times: a member stuck in the kernel stays live
+        // until it leaves it, and must not hold the caller for good.
+        for _ in 0..5000 {
+            // SAFETY: poll with no descriptors only waits.
+            unsafe { libc::poll(std::ptr::null_mut(), 0, 1) };
+            if !kill() {
+                break;
+            }
+        }
+    }
+    reached
+}
+
 /// One line of `ps`: a running process before it is tied to a pane.
 #[derive(Debug, Clone, PartialEq)]
 struct Row {
@@ -459,6 +481,30 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_group_killed_while_it_forks_leaves_no_member() {
+        use std::io::Read as _;
+        use std::os::unix::process::CommandExt as _;
+        for round in 0..20u64 {
+            let mut leader = std::process::Command::new("/bin/sh")
+                .args(["-c", "echo; i=0; while [ $i -lt 100 ]; do sleep 30 & i=$((i+1)); done; wait"])
+                .stdout(std::process::Stdio::piped())
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let mut out = leader.stdout.take().unwrap();
+            out.read_exact(&mut [0]).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2 + round));
+            assert!(super::kill_group(leader.id() as libc::pid_t));
+            // Every member holds the pipe, so it ends only once all of them are dead.
+            let (ended, end) = std::sync::mpsc::channel();
+            std::thread::spawn(move || ended.send(out.read_to_end(&mut Vec::new()).is_ok()));
+            let gone = end.recv_timeout(std::time::Duration::from_secs(10));
+            leader.wait().unwrap();
+            assert_eq!(gone, Ok(true), "a member outlived the group's kill in round {round}");
+        }
+    }
+
     use super::*;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

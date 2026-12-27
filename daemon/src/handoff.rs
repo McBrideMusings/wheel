@@ -238,7 +238,11 @@ fn end_children(keep: &HashSet<u32>) -> Vec<u32> {
     let signal = |pid: u32, sig: libc::c_int| unsafe {
         let pid = pid as libc::pid_t;
         if libc::getpgid(pid) == pid {
-            libc::killpg(pid, sig);
+            if sig == libc::SIGKILL {
+                crate::procs::kill_group(pid);
+            } else {
+                libc::killpg(pid, sig);
+            }
         } else {
             libc::kill(pid, sig);
         }

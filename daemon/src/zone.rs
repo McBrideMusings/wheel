@@ -251,9 +251,7 @@ struct Group(u32);
 impl Drop for Group {
     fn drop(&mut self) {
         // Started with `process_group(0)`, so the group id is the shell's pid.
-        unsafe {
-            libc::killpg(self.0 as libc::pid_t, libc::SIGKILL);
-        }
+        crate::procs::kill_group(self.0 as libc::pid_t);
     }
 }
 
