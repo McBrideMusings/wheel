@@ -84,6 +84,7 @@ async fn start_in(name: &str, state: &str, project_exists: bool) -> (Scratch, Da
             .arg(&dir.0)
             .arg("--machine-file")
             .arg(dir.0.join("wheel.toml"))
+            .env("SHELL", "/bin/sh")
             .stderr(Stdio::null())
             .spawn()
             .unwrap(),
