@@ -2428,8 +2428,18 @@ impl AppState {
             }
             *title = None;
         }
-        if let Some((artifact, cwd)) = &watching {
-            self.show_artifact(pane, artifact, cwd);
+        let mut watching = watching;
+        while let Some((artifact, cwd)) = watching.take() {
+            // The system can take seconds to start a watch, and every status takes this lock.
+            drop(spaces);
+            self.show_artifact(pane, &artifact, &cwd);
+            spaces = self.spaces.lock().unwrap();
+            // The pane may have closed or changed meanwhile: watch what it shows now.
+            match spaces.spaces.iter().find_map(|s| space_find(s, pane)) {
+                Some(PaneKind::Web { artifact: now, .. }) if *now == artifact => {}
+                Some(PaneKind::Web { artifact: now, .. }) => watching = Some((now.clone(), cwd)),
+                _ => self.drop_artifact(pane),
+            }
         }
         // A new agent may have its conversation id already.
         self.sync_conversations(&mut spaces);
