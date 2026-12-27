@@ -92,9 +92,9 @@ impl AppState {
 
     /// Paste `text` into the agent's composer and submit it. Ok(true) when the agent was mid-turn,
     /// so the message is queued behind that turn.
-    pub(crate) async fn term_agent_send(&self, found: &TermAgentRef, text: &str) -> Result<bool, String> {
+    pub(crate) async fn term_agent_send(&self, found: &TermAgentRef, text: &str, by_child: bool) -> Result<bool, String> {
         let status = self.term_agent_status(&found.term_id);
-        if status == Some(ReportedStatus::NeedsYou) {
+        if status == Some(ReportedStatus::NeedsYou) || (by_child && self.child_typing_refusal(&found.term_id).is_some()) {
             return Err(format!(
                 "{}'s {} waits on a permission prompt, and typed text would answer it; answer it in the pane, then send again",
                 found.pane,
@@ -102,6 +102,9 @@ impl AppState {
             ));
         }
         let (paste, submit) = keystrokes(found.harness, text)?;
+        if !by_child {
+            self.waiting.remove(&found.term_id);
+        }
         // Held from the paste to the submit key, so a second send's paste never lands between them.
         let _typing = TYPING.lock().await;
         found.term.write(paste).map_err(|e| e.to_string())?;

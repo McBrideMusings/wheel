@@ -110,7 +110,9 @@ async fn start_daemon(instance: PathBuf, log: &str) -> (Ws, common::Daemon) {
 
 /// Send a request and return its reply, skipping broadcasts.
 async fn call(ws: &mut Ws, msg: ClientMsg) -> ServerMsg {
-    ws.send(Message::Text(serde_json::to_string(&msg).unwrap().into()))
+    let msg = serde_json::to_value(&msg).unwrap();
+    let req = msg["req"].as_u64().expect("a request that wants its reply carries a req");
+    ws.send(Message::Text(msg.to_string().into()))
         .await
         .unwrap();
     loop {
@@ -120,13 +122,10 @@ async fn call(ws: &mut Ws, msg: ClientMsg) -> ServerMsg {
             .unwrap()
             .unwrap();
         let Message::Text(text) = frame else { continue };
-        match serde_json::from_str(&text).unwrap() {
-            ServerMsg::Spaces { .. }
-            | ServerMsg::StatusChanged { .. }
-            | ServerMsg::TitleButtonsChanged { .. }
-            | ServerMsg::ViewsChanged { .. }
-            | ServerMsg::Settings { req: None, .. } => {}
-            reply => return reply,
+        let reply: ServerMsg = serde_json::from_str(&text).unwrap();
+        // Anything else is unprompted, and can arrive ahead of the reply.
+        if reply.req() == Some(req) {
+            return reply;
         }
     }
 }

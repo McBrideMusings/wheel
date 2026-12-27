@@ -21,7 +21,15 @@ P2="$(w pane split "$P1" right)"
 P3="$(w pane split "$P2" right)"
 P5="$(w pane split "$P1" down)"
 P6="$(w pane split "$P2" down)"
-for p in "$P1" "$P2" "$P3" "$P5"; do w pane start "$p" agent >/dev/null; done
+for p in "$P1" "$P3" "$P5"; do w pane start "$p" agent >/dev/null; done
+# The second page is a web pane: a canvas that takes drags over plain page that does not.
+mkdir -p "$SCR/wheel/site"
+cat >"$SCR/wheel/site/index.html" <<'EOF'
+<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>halves</title>
+<style>html,body{margin:0;height:100%}canvas{display:block;width:100%;height:50%;touch-action:none;background:#46a}</style><canvas></canvas><p>plain</p>
+EOF
+printf '[artifacts.site]\npath = "site"\n' >"$SCR/wheel/wheel.toml"
+w pane kind "$P2" web --artifact site >/dev/null
 w pane start "$P6" terminal >/dev/null
 w pane pop "$P3" >/dev/null
 P4="$(w pane split "$P3" down)"
@@ -55,6 +63,10 @@ for p in "$P1" "$P2" "$P3" "$P4"; do
   if step "page-$n"; then
     expect_phone "page $n shows $p" "$p"
     ack "page-$n"
+  fi
+  if [ "$n" = 1 ] && step web-pane; then
+    check "the phone loads the web pane $P2" poll 30 plog "web pane $P2 loaded, status 200"
+    ack web-pane
   fi
 done
 if step tray-list; then

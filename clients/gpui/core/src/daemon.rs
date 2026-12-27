@@ -114,6 +114,11 @@ impl Endpoint {
         };
         format!("{scheme}://{}", rest.split(['/', '?']).next().unwrap_or_default())
     }
+    /// The bytes wheeld serves at `target`, a path of its own. Blocks until answered.
+    pub fn get(&self, target: &str) -> Result<wheel_proto::fetch::Reply, String> {
+        let config = tls(&self.ws, self.pin()).map_err(|e| e.to_string())?;
+        wheel_proto::fetch::get_target_blocking(&self.ws, config, &self.token, target)
+    }
     /// Send `write` to this wheeld, secured as its socket is. Blocks until answered.
     pub fn put(&self, write: wheel_proto::fetch::Put) -> Result<wheel_proto::fetch::Reply, String> {
         let config = tls(&self.ws, self.pin()).map_err(|e| e.to_string())?;
@@ -125,7 +130,7 @@ impl Endpoint {
     }
     /// This wheeld as a page or a file is read from it.
     pub fn daemon(&self) -> crate::native::Daemon {
-        crate::native::Daemon { ws: self.ws.clone(), token: self.token.clone(), pin: self.pin().map(str::to_owned) }
+        crate::native::Daemon { ws: self.ws.clone(), token: self.token.clone(), pin: self.pin().map(str::to_owned), server: self.remote.as_ref().map(|r| r.id.clone()) }
     }
     /// The address without the token, for a log line.
     pub fn url(&self) -> &str {

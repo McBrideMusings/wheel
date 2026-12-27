@@ -497,7 +497,7 @@ mod tests {
             }
         });
 
-        let media = Daemon { ws, token: "t".into(), pin: None };
+        let media = Daemon { ws, token: "t".into(), pin: None, server: None };
         let (asset, _loader) = asset("/film.mp4", Some(&media)).unwrap();
         // SAFETY: a blocking load of a property, off the main thread.
         let duration = unsafe { asset.duration() };

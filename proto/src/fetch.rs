@@ -217,6 +217,24 @@ pub fn put_blocking(
     blocking(socket_url, tls, async |io, authority| put(io, authority, token, write).await)
 }
 
+/// `GET target` on the wheeld whose socket is at `socket_url`, with its token: a file wheeld
+/// serves at a path of its own, such as an MCP server's logo. Blocks until answered.
+pub fn get_target_blocking(
+    socket_url: &str,
+    tls: Option<rustls::ClientConfig>,
+    token: &str,
+    target: &str,
+) -> Result<Reply, String> {
+    blocking(socket_url, tls, async |io, authority| {
+        let request = hyper::Request::get(target)
+            .header("host", authority)
+            .header("authorization", format!("Bearer {token}"))
+            .body(http_body_util::Empty::<hyper::body::Bytes>::new())
+            .map_err(|e| e.to_string())?;
+        exchange(io, authority, request).await
+    })
+}
+
 /// Open a stream to the wheeld whose socket is at `socket_url` and run `request` on it, on a
 /// runtime of its own, within [`DEADLINE`].
 fn blocking<T>(

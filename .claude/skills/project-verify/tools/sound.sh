@@ -20,14 +20,16 @@ native() { curl -sf -X POST -H "Authorization: Bearer $(TOKEN)" -d "$1" "http://
 shot() { app_post "/window/snapshot?path=$SHOTS/sound-$1.png" >/dev/null && echo "     shot $SHOTS/sound-$1.png"; }
 
 # ---- what makes the sound
+# A page wheeld serves runs script from files only (ADR-0084), so tone.js goes wherever tone.html does.
 cat >"$SCR/tone.html" <<'HTML'
-<title>tone</title><body style="background:#223;color:#ccc;font:16px system-ui">a quiet tone<script>
+<title>tone</title><body style="background:#223;color:#ccc;font:16px system-ui">a quiet tone<script src="tone.js"></script>
+HTML
+cat >"$SCR/tone.js" <<'JS'
 let ctx;
 function play() { ctx = new AudioContext(); const o = ctx.createOscillator(), g = ctx.createGain(); g.gain.value = 0.0005; o.connect(g).connect(ctx.destination); o.start(); }
 function stop() { ctx.close(); }
 play();
-</script>
-HTML
+JS
 python3 - "$SCR/tone.wav" <<'PY'
 import math, struct, sys, wave
 with wave.open(sys.argv[1], "wb") as w:
@@ -59,11 +61,11 @@ w pane start "$QP" terminal >/dev/null
 w pane kind "$PB" browser --page "file://$SCR/tone.html" >/dev/null
 PA="$(w pane split "$PB" right)"; w pane start "$PA" agent >/dev/null
 FOLDER="$(w artifact new tone --space "$ART" | tail -1)"
-cp "$SCR/tone.html" "$FOLDER/index.html"
+cp "$SCR/tone.html" "$FOLDER/index.html"; cp "$SCR/tone.js" "$FOLDER/"
 w pane kind "$PW" web --artifact tone >/dev/null
 plugin "$SCR/plug" vid "ui.Video{ url = \"file://$SCR/tone.wav\", height = 120, playing = true, loop = true }"
 # A WebView on an address: one on an artifact closes off screen, and its sound with it.
-mkdir -p "$SCR/site"; cp "$SCR/tone.html" "$SCR/site/index.html"
+mkdir -p "$SCR/site"; cp "$SCR/tone.html" "$SCR/site/index.html"; cp "$SCR/tone.js" "$SCR/site/"
 SPORT="$(pick_port)"
 python3 -m http.server "$SPORT" --bind 127.0.0.1 --directory "$SCR/site" >"$SCR/site.log" 2>&1 &
 BG_PIDS+=($!)
@@ -82,7 +84,7 @@ function hush() { window.o.stop(); }
 HTML
 echo "registerProcessor('silent', class extends AudioWorkletProcessor { process() { return true } })" >"$SCR/site/silent.js"
 # A plugin pane that names a page (ADR-0080), served from its package.
-mkdir -p "$SCR/served/.wheel/plugins/paged"; cp "$SCR/tone.html" "$SCR/served/.wheel/plugins/paged/index.html"
+mkdir -p "$SCR/served/.wheel/plugins/paged"; cp "$SCR/tone.html" "$SCR/served/.wheel/plugins/paged/index.html"; cp "$SCR/tone.js" "$SCR/served/.wheel/plugins/paged/"
 printf '[plugin]\nid = "paged"\nversion = "1"\n\n[[pane]]\nid = "main"\ntitle = "paged"\npage = "index.html"\n' >"$SCR/served/.wheel/plugins/paged/wheel-plugin.toml"
 w pane kind "$PS" plugin --plugin paged --plugin-pane main >/dev/null
 

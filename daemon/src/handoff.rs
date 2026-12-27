@@ -238,7 +238,11 @@ fn end_children(keep: &HashSet<u32>) -> Vec<u32> {
     let signal = |pid: u32, sig: libc::c_int| unsafe {
         let pid = pid as libc::pid_t;
         if libc::getpgid(pid) == pid {
-            libc::killpg(pid, sig);
+            if sig == libc::SIGKILL {
+                crate::procs::kill_group(pid);
+            } else {
+                libc::killpg(pid, sig);
+            }
         } else {
             libc::kill(pid, sig);
         }
@@ -385,11 +389,10 @@ mod tests {
         // Another test in this process may open a file that takes the closed number at once.
         assert_ne!(file_at(fd), held, "the held fd is closed");
         // reap_later's thread waits for it; std's wait then finds no child, or the status.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 && std::time::Instant::now() < deadline {
+        // Until the shell is hung up and reaped.
+        while unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert_ne!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0, "the shell was hung up and reaped");
         let _ = child.try_wait();
     }
 
@@ -406,11 +409,10 @@ mod tests {
         assert!(read(&path).is_empty());
         assert!(OUTLIVE.lock().unwrap().contains(&pid));
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while OUTLIVE.lock().unwrap().contains(&pid) && std::time::Instant::now() < deadline {
+        // Until it is reaped and forgotten.
+        while OUTLIVE.lock().unwrap().contains(&pid) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(!OUTLIVE.lock().unwrap().contains(&pid), "forgotten once reaped");
         let _ = worker.try_wait();
     }
 

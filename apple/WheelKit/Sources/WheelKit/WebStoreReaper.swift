@@ -16,8 +16,8 @@ public struct WebStoreReaper: Sendable, Equatable {
     /// The store of the artifact `ref` in the space at `cwd` is no longer wanted. `cwd` is
     /// ignored for a `machine` artifact, as `WebPanes.store` ignores it.
     @discardableResult
-    public mutating func gone(scope: ArtifactScope, name: String, cwd: String?) -> UUID {
-        let store = WebPanes.store(cwd: cwd ?? "", artifact: ArtifactRef(scope: scope, name: name))
+    public mutating func gone(server: String?, scope: ArtifactScope, name: String, cwd: String?) -> UUID {
+        let store = WebPanes.store(server: server, cwd: cwd ?? "", artifact: ArtifactRef(scope: scope, name: name))
         pending.insert(store)
         return store
     }

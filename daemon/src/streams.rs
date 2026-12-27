@@ -298,9 +298,8 @@ impl Running {
         }
         let groups = self.groups.lock().unwrap().clone();
         for (source, group) in &groups {
-            // SAFETY: killpg only signals the group wheeld made for that source.
-            let rc = unsafe { libc::killpg(*group, libc::SIGKILL) };
-            tracing::info!(space = %self.space, group = %self.group, %source, pgid = group, rc, %why, "stream source killed");
+            let reached = crate::procs::kill_group(*group);
+            tracing::info!(space = %self.space, group = %self.group, %source, pgid = group, reached, %why, "stream source killed");
         }
         // The merger flushes what it holds, then ends the stream.
         self.stop.notify_one();
@@ -807,6 +806,7 @@ impl AppState {
             self.control.lock().unwrap().as_ref(),
             &self.instance_dir,
             &self.path(),
+            &crate::tokens::Child::Other,
         );
         for s in &info.sources {
             if s.kind == RUN {

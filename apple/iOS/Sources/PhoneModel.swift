@@ -3,6 +3,7 @@ import GhosttyTerminal
 import Observation
 import Security
 import SwiftUI
+import WebKit
 import UIKit
 import WheelKit
 import WheelUI
@@ -461,6 +462,19 @@ final class PhoneModel {
         return saved?.server ?? pairing?.server
     }
 
+    /// The logos of MCP servers already fetched, by their path on wheeld.
+    @ObservationIgnored private var logos: [String: UIImage] = [:]
+
+    /// The logo wheeld serves at `path`, fetched over HTTP; nil for a server with none.
+    func mcpLogo(_ path: String) async -> UIImage? {
+        if let logo = logos[path] { return logo }
+        guard let http = daemonHTTP() else { return nil }
+        let reply = try? await Files(client: http.client, daemon: http.url, token: http.token).get(target: path)
+        guard let reply, reply.status == 200, let logo = UIImage(data: reply.body) else { return nil }
+        logos[path] = logo
+        return logo
+    }
+
     /// The server's name for people: its `server.name`, else the host its pairing reaches.
     var serverName: String {
         if let name = host?.name, !name.isEmpty { return name }
@@ -515,6 +529,9 @@ final class PhoneModel {
 
     private func attempt(_ pairing: Pairing) {
         close()
+        // On a refused server's screen the code may name another server, whose pages must not reach
+        // it. What was typed stays until the new pairing says which server it is.
+        closePages()
         certificateMismatch = false
         credentialRefused = false
         pairProblem = nil
@@ -532,9 +549,18 @@ final class PhoneModel {
         saved = nil
         pairing = nil
         refusedHost = false
+        trying = nil
+        pageDaemon.url = nil
+        pageDaemon.token = nil
+        pageDaemon.pairing = nil
+        forget()
+        Log.info("unpaired")
+    }
+
+    /// Drop everything read from the wheeld this model held, its pages included.
+    private func forget() {
         host = nil
         identitySeen = nil
-        trying = nil
         spaces = []
         sessions = []
         view = SessionView()
@@ -553,14 +579,13 @@ final class PhoneModel {
         terminalLooks = [:]
         shownTerm = nil
         shownPane = nil
-        pageDaemon.url = nil
-        pageDaemon.token = nil
-        pageDaemon.pairing = nil
-        syncWebPanes()
+        closePages()
+        views = [:]
         syncBrowsers()
-        syncPluginPanes()
         syncFilesPanes()
         chats = [:]
+        trays = [:]
+        islandAnswers = [:]
         perms = []
         agents = []
         pickers = [:]
@@ -577,7 +602,21 @@ final class PhoneModel {
         settings = []
         settingsLoaded = false
         settingRefusals = [:]
-        Log.info("unpaired")
+    }
+
+    /// Close every page this model drew. Each fetches from whatever `pageDaemon` names at the time of
+    /// a request, so none may outlive its server's connection; the next layout makes them again.
+    private func closePages() {
+        for web in Array(webPanes.values) + Array(cardPages.values) { web.close() }
+        webPanes = [:]
+        cardPages = [:]
+        for browser in browsers.values { browser.close() }
+        browsers = [:]
+        for link in Array(pluginPanes.values) + Array(viewLinks.values) { link.close() }
+        pluginPanes = [:]
+        viewLinks = [:]
+        pluginLogged = [:]
+        artifactEmbeds = nil
     }
 
     /// Drop the connection and keep the pairing: another model holds this server now.
@@ -598,6 +637,7 @@ final class PhoneModel {
         pageDaemon.url = p.url
         pageDaemon.token = p.token
         pageDaemon.pairing = p
+        keyStores(p)
         // A pairing code's token is good once: the daemon spends it and answers with this device's
         // own credential (`.paired`), which every later connection presents.
         let endpoint = DaemonEndpoint(url: p.url, token: DaemonEndpoint.token(p.token), pairingAs: trying == nil ? nil : UIDevice.current.name)
@@ -645,7 +685,8 @@ final class PhoneModel {
                 restarting = false
                 settingListReq = nil
                 settingChangeReqs = [:]
-                for tray in trays.values { tray.connected() }
+                // A code being tried may name another server: its trays wait until that is known.
+                if trying == nil { for tray in trays.values { tray.connected() } }
             }
             // A refused credential is the host's answer at every address it shares, so it never moves on.
             if case .unreachable = state, trying == nil, !addressAnswered, self.client?.refusals == 0 { nextAddress() }
@@ -657,8 +698,16 @@ final class PhoneModel {
                 addressAnswered = true
                 let (status, kept) = PairingStore.keep(trying)
                 if status == errSecSuccess, let kept {
+                    // Another server than the one this model held: all it read goes, before the
+                    // new one's first status is drawn.
+                    if let saved, !saved.isSame(as: kept) {
+                        Log.info("server \(kept.key) is not \(saved.key): dropping what was read from \(saved.key)")
+                        forget()
+                    }
+                    for tray in trays.values { tray.connected() }
                     saved = kept
                     pairing = trying
+                    keyStores(trying)
                     refusedHost = false
                     Task { [client = self.client] in await client?.presentCredential() }
                     Log.info("paired with \(trying.url.absoluteString) (server \(trying.server ?? "unnamed"))")
@@ -671,7 +720,8 @@ final class PhoneModel {
             }
         }
         client.onConnect = { [weak self] status in
-            guard let self else { return }
+            // A pairing the Keychain refused is closed by now: nothing of its server is drawn.
+            guard let self, generation == mine else { return }
             handle(status)
             registerPush()
             registerActivities()
@@ -703,13 +753,25 @@ final class PhoneModel {
         client.start()
     }
 
+    /// Key the web storage by the wheeld being dialled (`WebPanes.server`). Called again whenever
+    /// `trying` or `saved` changes what that is.
+    private func keyStores(_ dialing: Pairing) {
+        let key = WebPanes.server(trying: trying, saved: saved, dialing: dialing)
+        if pageDaemon.server != key { Log.info("web storage keyed by server \(key)") }
+        pageDaemon.server = key
+    }
+
+    /// Where this wheeld's embedded web pages keep cookies and site data.
+    var siteStore: WKWebsiteDataStore { pageDaemon.siteStore }
+
     /// Keep who the wheeld says it is, and record its id with a host kept before it said one.
     private func named(_ host: HostAccess) {
-        if let id = host.id, !id.isEmpty, var held = saved, held.server != id {
+        if let id = host.id, !id.isEmpty, var held = saved, held.server == nil {
             held.server = id
             if PairingStore.keep(held) == errSecSuccess {
                 saved = held
                 pairing?.server = id
+                if let pairing { keyStores(pairing) }
                 Log.info("host \(held.label) is server \(id)")
             }
         }
@@ -760,6 +822,9 @@ final class PhoneModel {
     }
 
     private func handle(_ msg: ServerMsg) {
+        // Until a code's pairing is kept, its server's broadcasts are not drawn over what this model
+        // holds, which may be another server's; the first status carries the layout.
+        if trying != nil { if case .paired = msg {} else { return } }
         if links.received(msg) { return }
         if remoteRelay.handle(msg) { return }
         if pluginPanes.values.contains(where: { $0.handle(msg) }) { return }
@@ -828,6 +893,7 @@ final class PhoneModel {
             client?.endpoint = DaemonEndpoint(url: code.url, token: DaemonEndpoint.token(credential))
             pageDaemon.token = credential
             pageDaemon.pairing = credentialed
+            keyStores(credentialed)
             Log.info("device \(device) paired; holding its credential")
         case let .spaces(spaces, sessions):
             layoutArrived(spaces, sessions: sessions)
@@ -915,7 +981,8 @@ final class PhoneModel {
             agentReqs[req] = nil
             unqueued[req] = nil
         case let .permRequested(perm):
-            if !perms.contains(where: { $0.id == perm.id }) { perms.append(perm) }
+            // Sent again under its id when more is known about it.
+            if let at = perms.firstIndex(where: { $0.id == perm.id }) { perms[at] = perm } else { perms.append(perm) }
             Log.info("permission \(perm.id) waiting: \(perm.title)")
         case let .permResolved(id, choice):
             perms.removeAll { $0.id == id }
@@ -1139,9 +1206,10 @@ final class PhoneModel {
             Log.info("browser pane \(pane) left the layout")
         }
         for (pane, url) in wanted {
-            if let browser = browsers[pane] {
+            if let browser = browsers[pane], browser.server == pageDaemon.server {
                 browser.homeIs(url)
             } else {
+                browsers[pane]?.close()
                 browsers[pane] = PhoneBrowser(pane: pane, home: url, daemon: pageDaemon, console: { [weak self] reset, entries in
                     self?.relayConsole(pane, reset: reset, entries: entries)
                 })
@@ -1245,10 +1313,14 @@ final class PhoneModel {
     /// The page of artifact card `id`, which wheeld serves as it serves a web pane's: opened and loaded when its card
     /// comes on screen.
     func cardPage(_ id: String, artifact: ArtifactRef, space: String?) -> WebPane? {
-        if let web = cardPages[id] { return web }
-        guard let url = WebPanes.pageURL(pane: id) else { return nil }
         let cwd = spaces.first { $0.id == space }?.dir ?? ""
-        let web = WebPane(pane: id, artifact: artifact, store: WebPanes.store(cwd: cwd, artifact: artifact), daemon: pageDaemon)
+        let store = WebPanes.store(server: pageDaemon.server, cwd: cwd, artifact: artifact)
+        if let web = cardPages[id] {
+            if web.store == store { return web }
+            web.close()
+        }
+        guard let url = WebPanes.pageURL(pane: id) else { return nil }
+        let web = WebPane(pane: id, artifact: artifact, store: store, daemon: pageDaemon)
         cardPages[id] = web
         web.load(url)
         return web
@@ -1262,8 +1334,8 @@ final class PhoneModel {
 
     /// Keeps one `WebPane` per pane that shows a page wheeld serves, loading each new one.
     private func syncWebPanes() {
-        let wanted = WebPanes.panes(spaces)
-        for (pane, web) in webPanes where wanted[pane]?.artifact != web.artifact || wanted[pane]?.path != web.path {
+        let wanted = WebPanes.panes(spaces, server: pageDaemon.server)
+        for (pane, web) in webPanes where wanted[pane]?.artifact != web.artifact || wanted[pane]?.path != web.path || wanted[pane]?.store != web.store {
             web.close()
             webPanes[pane] = nil
             Log.info("web pane \(pane) left the layout")

@@ -22,7 +22,7 @@
 //! `default` (or the `--permission-mode` it was started with), takes `set_permission_mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`) and
 //! `apply_flag_settings` (`sonnet` alone has effort levels, which `get_settings` reports, and fast mode) and
 //! `set_model` for those values and refuses any other (answering 3 s late when its config directory
-//! holds a file `slow-model`), and stops the running turn on `interrupt`:
+//! holds a file `slow-model`; `initialize` is not answered while it holds a file `hold-start`), and stops the running turn on `interrupt`:
 //! the turn ends at its next step with `[Request interrupted by user]`. Each prompt
 //! `{"type":"user","message":{"content":…}}` gets the reply `echo: <prompt>`, streamed as text
 //! deltas, then a `result` whose usage reports a 200,000-token window: 10,000 tokens used per turn
@@ -59,7 +59,8 @@
 //!   adds `description`, `decision_reason` and `blocked_path` to the request and the input's
 //!   `description`; "nosuggest" omits `permission_suggestions`; "twice" asks a second command
 //!   (`rm -rf dist`) and reports `permission again: <answer>`, or `skipped` when a rule from an
-//!   earlier "always" answer in the same turn covers it, as Claude Code treats a session rule;
+//!   earlier "always" answer in the same turn covers it, as Claude Code treats a session rule; a line
+//!   "finish when <file>" keeps an answered call running until the file exists;
 //! - "question" calls AskUserQuestion as "call-8" with two questions, "Which color?" (Red, Blue) and
 //!   "Which size?" (Small, Large), asks permission for it, and reports `question: <allow|deny>`,
 //!   followed by ` answers=<the answers object>` when the answer carried one;
@@ -82,6 +83,7 @@
 //!   parser` for 4 s, 4 s of nothing, then the reply `The tests pass. Nothing else needs
 //!   changing.` in three parts 2.5 s apart;
 //! - "hold first N" says nothing for N ms (3000 without a number) before the rest of the turn;
+//! - "hold until PATH" says nothing until the file PATH exists, then runs the turn;
 //! - "die now" exits with status 3 mid-turn.
 //!
 //! "write mid-turn" answers with a long text block whose stream events stop after the first few
@@ -581,6 +583,13 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
             return out_of_time(turn);
         }
     }
+    if let Some(file) = text.split("hold until ").nth(1).and_then(|rest| rest.split_whitespace().next()) {
+        while !std::path::Path::new(file).exists() {
+            if !turn.pause(20).await {
+                return out_of_time(turn);
+            }
+        }
+    }
     if text.contains("show voice") {
         let line = turn.prompt_hooks().await;
         turn.say(&format!("voice: {line}\n"));
@@ -636,6 +645,27 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
             std::env::var("PATH").unwrap_or_default().split(':').next().unwrap_or("-"),
         ));
     }
+    if let Some(which) = text.lines().find_map(|l| l.trim().strip_prefix("mcp ask ")) {
+        let body = (1..=14).map(|i| format!("Paragraph {i}. Thanks for the update on the booking; here is everything we agreed, written out in full so nothing is lost.")).collect::<Vec<_>>().join("\n\n");
+        let (tool, input) = match which {
+            "gmail" => ("mcp__claude_ai_Gmail__search_threads", json!({"query": "from:airline newer_than:30d", "page_size": 20, "include_trash": false})),
+            "email" => ("mcp__claude_ai_Gmail__send_message", json!({"to": ["ana@example.com", "lee@example.com"], "subject": "Flight times", "body": body})),
+            "empty" => ("mcp__claude_ai_Gmail__list_labels", json!({})),
+            "tracker" => ("mcp__tracker__list_issues", json!({"repo": "wheel", "state": "open"})),
+            "memory" => ("mcp__memory__save_note", json!({"note": "Trip is on Friday", "tags": {"trip": true}})),
+            "late" => ("mcp__late__ping", json!({"count": 1})),
+            _ => ("mcp__notes__add_note", json!({"title": "Packing", "text": "Passport\nCharger"})),
+        };
+        turn.state.rules.lock().unwrap().clear();
+        turn.tool("call-mcp", tool, input.clone());
+        match turn.ask("call-mcp", tool, input, json!({}), true).await {
+            Some(behavior) => {
+                turn.tool_done("call-mcp", "done");
+                turn.say(&format!("mcp: {behavior}\n"));
+            }
+            None => return out_of_time(turn),
+        }
+    }
     if text.contains("permission") {
         // "described" adds the agent's reason, a decision reason and a blocked path; "nosuggest"
         // sends no `permission_suggestions`; "twice" asks a second `rm` command after the first.
@@ -656,6 +686,9 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
             turn.tool(call, "Bash", input.clone());
             match turn.ask(call, "Bash", input, extra, suggest).await {
                 Some(behavior) => {
+                    if let Some(file) = text.lines().find_map(|l| l.trim().strip_prefix("finish when ")) {
+                        while !std::path::Path::new(file).exists() && turn.pause(10).await {}
+                    }
                     turn.tool_done(call, result);
                     turn.say(&format!("{label}: {behavior}\n"));
                 }
@@ -1414,6 +1447,9 @@ fn control(out: &Out, state: &State, message: &Value) {
     };
     match request["subtype"].as_str() {
         Some("initialize") => {
+            while std::env::var_os("CLAUDE_CONFIG_DIR").is_some_and(|dir| std::path::Path::new(&dir).join("hold-start").exists()) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             *state.prompt_hooks.lock().unwrap() = request["hooks"]["UserPromptSubmit"]
                 .as_array()
                 .into_iter()
@@ -1435,6 +1471,27 @@ fn control(out: &Out, state: &State, message: &Value) {
             success(
                 json!({"models": models, "commands": [{"name": "clear", "description": "", "argumentHint": ""}, {"name": "compact", "description": "", "argumentHint": ""}, {"name": "review", "description": "", "argumentHint": ""}], "current_permission_mode": *state.mode.lock().unwrap(), "claude_code_version": "fake", "available_output_styles": ["default", "Concise"], "output_style": "default", "fast_mode_state": "off"}),
             );
+        }
+        // The servers `mcp ask` calls, with a secret in every part of a config wheeld must drop.
+        // `late` appears from the second answer on, as a server that was still connecting does.
+        Some("mcp_status") => {
+            static ASKED: AtomicU64 = AtomicU64::new(0);
+            let remote = |name: &str, scope: &str, url: &str, tools: Value| {
+                json!({"name": name, "status": "connected", "scope": scope, "tools": tools,
+                       "config": {"type": "http", "url": url, "headers": {"Authorization": "Bearer SECRET-HEADER"}}})
+            };
+            let mut servers = vec![
+                remote("claude.ai Gmail", "claudeai", "https://gmailmcp.googleapis.com/mcp/v1?key=SECRET-QUERY",
+                       json!([{"name": "search_threads", "annotations": {"readOnly": true}}, {"name": "send_message"}, {"name": "list_labels", "annotations": {"readOnly": true}}])),
+                remote("tracker", "user", "https://github.com/SECRET-PATH", json!([{"name": "list_issues", "annotations": {"readOnly": true}}])),
+                remote("memory", "project", "https://memory.example.invalid/mcp", json!([{"name": "save_note"}])),
+                json!({"name": "notes", "status": "connected", "scope": "local", "tools": [{"name": "add_note"}],
+                       "config": {"command": "SECRET-COMMAND", "args": ["--token", "SECRET-ARG"], "env": {"KEY": "SECRET-ENV"}}}),
+            ];
+            if ASKED.fetch_add(1, Ordering::SeqCst) > 0 {
+                servers.push(remote("late", "user", "https://late.example.invalid/mcp", json!([{"name": "ping"}])));
+            }
+            success(json!({"mcpServers": servers}));
         }
         Some("get_settings") => {
             let model = state.resolved_model();

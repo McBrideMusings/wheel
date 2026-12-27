@@ -318,6 +318,7 @@ impl Refresh {
                 self.control.as_ref(),
                 &self.instance_dir,
                 &self.path.lock().unwrap().path,
+                &crate::tokens::Child::Pane(self.pane.clone()),
             ))
             .env("WHEEL_PANE", &self.pane)
             .env("WHEEL_SPACE_DIR", &self.cwd)
@@ -557,10 +558,10 @@ impl<'a> Group<'a> {
         // The warden is one member; a group of only the warden had nothing left to kill, which is
         // every run that ended on its own.
         let left = group_members(self.pgid).saturating_sub(1);
-        // SAFETY: killpg takes two integers and touches no memory of ours. The id is the warden's
-        // pid, and the warden is not reaped until this group is dropped, so no other process can
-        // have been given it. The warden is a member, so the group always has one to kill.
-        let alive = unsafe { libc::killpg(self.pgid, libc::SIGKILL) } == 0;
+        // The id is the warden's pid, and the warden is not reaped until this group is dropped, so
+        // no other process can have been given it. The warden is a member, so the group always has
+        // one to kill.
+        let alive = crate::procs::kill_group(self.pgid);
         if alive && left > 0 {
             tracing::info!(pane = %self.pane, pgid = self.pgid, left, "refresh process group killed");
         } else if alive {

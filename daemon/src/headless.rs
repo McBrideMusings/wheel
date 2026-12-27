@@ -806,7 +806,7 @@ mod tests {
         let token = pass.token.clone();
         assert!(state.renders("p1", &token));
         assert!(!state.renders("p2", &token), "another pane");
-        assert!(!state.is_client_token(&token), "it is not a client token");
+        assert!(!state.is_wheel_token("p2", &token), "it is not a client token");
         drop(pass);
         assert!(!state.renders("p1", &token), "the render is over");
     }

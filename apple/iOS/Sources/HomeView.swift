@@ -67,7 +67,7 @@ struct HomeView: View {
         .preferredColorScheme(.dark)
         .onChange(of: shownSummary, initial: true) { _, summary in Log.info("home: shown, \(summary)") }
         .sheet(item: $requestShown) { shown in
-            RequestSheet(perm: shown.perm) { perm, choice in
+            RequestSheet(perm: shown.perm, mcp: shown.perm.mcpCard(machine: shown.model.serverName), logo: shown.model.mcpLogo) { perm, choice in
                 shown.model.answer(perm, choice)
                 requestShown = nil
             }
@@ -222,8 +222,14 @@ struct HomeView: View {
                         .frame(height: 36)
                         .background((on ? Racks.Tone.surfaceSelected : Racks.Tone.surfaceControl).color, in: Capsule())
                         .opacity(server.isConnected ? 1 : 0.5)
+                        .overlay(alignment: .topTrailing) {
+                            Circle().fill(Racks.Tone.needsYou.color).frame(width: 10, height: 10)
+                                .opacity(server.needsYouCount > 0 ? 1 : 0)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .buttonStyle(.plain)
+                    .accessibilityValue(server.needsYouCount > 0 ? "needs you" : "")
                     .accessibilityIdentifier("machine chip \(server.serverName)")
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
@@ -435,7 +441,7 @@ struct HomeView: View {
     }
 
     private func spaceActions(_ space: SpaceInfo, of server: PhoneModel) -> some View {
-        SpaceItems(model: server, space: space, rename: { renaming = SpaceRename(server: server, space: space.id, name: space.name) })
+        SpaceItems(model: server, space: space, rename: { renaming = SpaceRename(server: server, space: space.id, name: space.name) }, separatesClose: true)
     }
 
     // MARK: Bottom bar
@@ -451,6 +457,7 @@ struct HomeView: View {
 
     private var bottomBar: some View {
         let waiting = servers.servers.contains { $0.needsYouCount > 0 }
+        let finished = servers.servers.contains { $0.agentRows(scope: .all).contains { $0.rank == .done } }
         return HStack(spacing: Racks.Space.gapLarge) {
             barButton("gearshape", label: "Settings", id: "home settings") {
                 settingsShown = SettingsOpening(route: nil)
@@ -466,12 +473,14 @@ struct HomeView: View {
                 Log.info("home: \(agentMode ? "agents" : "panes"), \(waiting ? "something waits" : "nothing waits")")
             }
             .overlay(alignment: .topTrailing) {
-                Circle().fill(Racks.Tone.needsYou.color).frame(width: 10, height: 10)
-                    .offset(x: -4, y: 4)
-                    .opacity(waiting ? 1 : 0)
-                    .accessibilityHidden(true)
+                HStack(spacing: 3) {
+                    if finished { Circle().fill(Color.green).frame(width: 10, height: 10) }
+                    if waiting { Circle().fill(Racks.Tone.needsYou.color).frame(width: 10, height: 10) }
+                }
+                .offset(x: -4, y: 4)
+                .accessibilityHidden(true)
             }
-            .accessibilityValue(waiting ? "needs you" : "")
+            .accessibilityValue([waiting ? "needs you" : nil, finished ? "done" : nil].compactMap { $0 }.joined(separator: ", "))
         }
         .padding(.horizontal, Racks.Space.listSide + 4)
         .padding(.bottom, 8)

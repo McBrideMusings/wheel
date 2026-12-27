@@ -28,6 +28,7 @@ fn stops_on(signal: &str) {
         .arg(&dir.0)
         .arg("--machine-file")
         .arg(dir.0.join("wheel.toml"))
+        .env("SHELL", "/bin/sh")
         .stderr(Stdio::null())
         .spawn()
         .unwrap();

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # iPhone home (wheel-grl9.2.2, HANDOFF.md R1): the app opens on every session of the server and their spaces, a row's
-# ••• while an agent works and orange dot while one waits, the eye's dot, ⌄ collapse, search, a row opening its space
+# ••• while an agent works and orange dot while one waits, the eye's dots (orange waiting, green finished unseen), ⌄ collapse, search, a row opening its space
 # under that page's own header, back returning home and the eye's agents with Allow. Driven with real taps by
 # WheelPhoneUITests/HomeUITests against this script's own wheeld; the test writes `$SYNC/step-<name>` at each step and
 # waits for `$SYNC/ack-<name>`. Shots go to $WHEEL_SHOTS (default $SCR/shots).
@@ -51,12 +51,13 @@ if step quiet; then
   check "phone.log names home's sessions" plog "home: shown, .*\[Main:3,Mobile:1,Games:1\]"
   # chess sits in Games, a session the phone is not showing: the eye lists it all the same.
   for p in $AP1 $AP2 $BP1 $CP1; do bg w agent send "$p" "permission described"; done
+  bg w agent send "$WP3" "hello"
   for _ in $(seq 1 60); do [ "$(count_status needs_you)" = 4 ] && break; sleep 0.5; done
   eq "four agents wait on a permission, one in Games" "$(count_status needs_you)" 4
   ack quiet
 fi
 if step waiting; then
-  ok "alpha's row and the eye carry the orange dot (the UI test asserts both)"
+  ok "alpha's row and the eye carry the orange dot, the eye a green one too (the UI test asserts them)"
   ack waiting
 fi
 if step opened; then

@@ -64,9 +64,11 @@ class Pages(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path == "/web/stream":
             return self.stream(parse_qs(url.query)["codec"][0])
-        if url.path in ("/web/h264.html", "/web/hevc.html"):
+        kind = {"html": "text/html; charset=utf-8", "js": "text/javascript"}
+        stem, _, ext = url.path.rpartition(".")
+        if stem in ("/web/h264", "/web/hevc") and ext in kind:
             with open(HERE + url.path, "rb") as f:
-                return self.answer(200, f.read(), "text/html; charset=utf-8")
+                return self.answer(200, f.read(), kind[ext])
         self.answer(404, b"{}")
 
     def stream(self, codec):

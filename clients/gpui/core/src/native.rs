@@ -70,8 +70,9 @@ pub trait Host {
     fn facts(&self) -> (serde_json::Map<String, Value>, Option<[f64; 4]>);
     /// Show a browser on `url` (`browser`), else a web pane on the plain URL `url`, in `pane`'s
     /// slot. Opening a browser again makes `url` its home; a web pane again on another URL loads it.
-    /// `remote` says wheeld runs on another machine, so a file page names a path this Mac lacks.
-    fn open_page(&self, pane: &str, browser: bool, url: &str, remote: bool);
+    /// `server` is the paired wheeld the pane is on, None for this machine's: its cookies and site
+    /// data are kept apart, and a file page names a path this Mac lacks.
+    fn open_page(&self, pane: &str, browser: bool, url: &str, server: Option<&str>);
     /// Start the web content process before the first page needs it (a page's first view otherwise waits for the process to launch).
     fn warm_web(&self);
     /// Drop `pane`'s browser or web page, keeping its slot.
@@ -159,9 +160,9 @@ pub enum StreamTouch {
 /// What a plugin page's `WebView`, `Map`, `Video` or `VideoStream` shows in a slot of its own (wheel-4d1o.5, wheel-4d1o.6).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Embedded {
-    /// An http or https address in a WKWebView with the default data store. It navigates only to
-    /// http, https and about, and a link asking for a new window opens in place.
-    Web { url: String },
+    /// An http or https address in a WKWebView with `server`'s data store (`Daemon::server`). It
+    /// navigates only to http, https and about, and a link asking for a new window opens in place.
+    Web { url: String, server: Option<String> },
     /// Artifact `name` (`scope` project or machine) as wheeld's page `id` at `/artifacts/<id>/`,
     /// fetched from `daemon`, in the store of that artifact in the space at `cwd`. `fits`: the
     /// embed is as tall as its document (`height = "content"`), so a scroll over it scrolls the page around it.
@@ -192,13 +193,16 @@ pub struct Daemon {
     pub ws: String,
     pub token: String,
     pub pin: Option<String>,
+    /// The id this app keeps a paired wheeld under; None for the local one. Its web pages keep
+    /// their storage apart by it.
+    pub server: Option<String>,
 }
 
 impl Daemon {
     /// The wheeld whose socket is at `ws` (its token in the query), trusted by `pin`.
-    pub fn of(ws: &str, pin: Option<&str>) -> Self {
+    pub fn of(ws: &str, pin: Option<&str>, server: Option<&str>) -> Self {
         let token = crate::artifact_page::daemon_of(ws).map(|(_, t)| t).unwrap_or_default();
-        Daemon { ws: ws.to_owned(), token, pin: pin.map(str::to_owned) }
+        Daemon { ws: ws.to_owned(), token, pin: pin.map(str::to_owned), server: server.map(str::to_owned) }
     }
 
     /// `GET /file` there. Blocks until answered.
@@ -343,13 +347,13 @@ impl Native {
                 let pane = value["pane"].as_str().unwrap_or_default();
                 let browser = value["kind"] == "browser";
                 if browser || (value["kind"] == "web" && value["artifact"].is_null()) {
-                    h.open_page(pane, browser, value["url"].as_str().unwrap_or(if browser { "about:blank" } else { "" }), value["remote"] == true);
+                    h.open_page(pane, browser, value["url"].as_str().unwrap_or(if browser { "about:blank" } else { "" }), value["server"].as_str());
                     return self.status();
                 }
                 if value["kind"] == "web" {
                     let text = |k: &str| value[k].as_str().unwrap_or_default().to_owned();
                     let page = crate::layout::ServedPage { name: text("artifact"), scope: text("scope"), path: text("path") };
-                    h.open_artifact(pane, &page, &text("cwd"), &Daemon::of(&text("ws"), value["pin"].as_str()));
+                    h.open_artifact(pane, &page, &text("cwd"), &Daemon::of(&text("ws"), value["pin"].as_str(), value["server"].as_str()));
                     return self.status();
                 }
                 h.close_page(pane);
@@ -425,7 +429,7 @@ impl Native {
     /// Show the page wheeld serves for `pane`, an artifact's or a plugin's: its page in a WKWebView under the client's own `wheel-page` scheme, fetched from `daemon` and kept in the store of the
     /// artifact in the space at `cwd`.
     pub fn open_artifact(&self, pane: &str, page: &crate::layout::ServedPage, space: Option<&str>, cwd: &str, daemon: &Daemon) {
-        self.call(json!({"op":"open","pane":pane,"kind":"web","artifact":page.name,"scope":page.scope,"path":page.path,"space":space,"cwd":cwd,"ws":daemon.ws,"pin":daemon.pin,"slot":self.slot(pane)}));
+        self.call(json!({"op":"open","pane":pane,"kind":"web","artifact":page.name,"scope":page.scope,"path":page.path,"space":space,"cwd":cwd,"ws":daemon.ws,"pin":daemon.pin,"server":daemon.server,"slot":self.slot(pane)}));
     }
     /// Start the web content process now, so the first browser or web pane a space shows does not wait for it. Asking again does nothing.
     pub fn warm_web(&self) {
@@ -433,11 +437,12 @@ impl Native {
             h.warm_web();
         }
     }
-    /// Show a browser pane on `url` (ADR-0005), made by the window's host. `remote` says wheeld
-    /// runs on another machine, so a file page names a path this Mac does not have. Opening it
-    /// again makes `url` the pane's home.
-    pub fn open_browser(&self, pane: &str, url: &str, remote: bool) {
-        self.call(json!({"op":"open","pane":pane,"kind":"browser","url":url,"remote":remote,"slot":self.slot(pane)}));
+    /// Show a browser pane on `url` (ADR-0005), made by the window's host. `server` is the paired
+    /// wheeld the pane is on, None for this machine's: its cookies and site data are kept apart,
+    /// and a file page names a path this Mac does not have. Opening it again makes `url` the
+    /// pane's home.
+    pub fn open_browser(&self, pane: &str, url: &str, server: Option<&str>) {
+        self.call(json!({"op":"open","pane":pane,"kind":"browser","url":url,"server":server,"slot":self.slot(pane)}));
     }
     /// One of a browser pane's actions: `back`, `forward`, `reload`, `stop`, `clear_failure`,
     /// `go_home`, `open` (with `text`), `opened` and `home_is` (with `url`), `refused` (with `text` and

@@ -653,8 +653,7 @@ impl Backend {
     /// what the `/bin/sh` started does not outlive it.
     fn kill(&self) {
         if let Some(pgid) = *self.pgid.lock().unwrap() {
-            // SAFETY: a signal to the process group this backend started.
-            unsafe { libc::kill(-(pgid as i32), libc::SIGKILL) };
+            crate::procs::kill_group(pgid as libc::pid_t);
         }
     }
 
@@ -1991,9 +1990,10 @@ impl Backends {
             space_dir: space_dir.to_string(),
             env: {
                 let me = state.me.clone();
+                let child = crate::tokens::Child::Plugin(package.info.id.clone());
                 Arc::new(move || {
                     me.upgrade().map_or_else(Vec::new, |s| {
-                        crate::shell::command_env(s.control.lock().unwrap().as_ref(), &s.instance_dir, &s.path())
+                        crate::shell::command_env(s.control.lock().unwrap().as_ref(), &s.instance_dir, &s.path(), &child)
                     })
                 })
             },
@@ -3190,7 +3190,7 @@ mod tests {
         async fn quit(&self) {
             let (ack, done) = oneshot::channel();
             self.cmd.send(Cmd::Quit(ack)).unwrap();
-            tokio::time::timeout(Duration::from_secs(5), done).await.expect("quit is acknowledged").unwrap();
+            done.await.expect("quit is acknowledged");
         }
 
         /// The supervisor task has ended: its command channel is closed.

@@ -108,16 +108,14 @@ pub async fn term_attach(url: &str, token: &str, id: &str) -> TermWs {
     term_stream(url, token, &wheel_proto::term_stream_target(id, None, false)).await
 }
 
-/// The next frame of a terminal's stream, failing the test after ten seconds of silence.
+/// The next frame of a terminal's stream. A stream that goes silent is ended by nextest's limit
+/// on a whole test (`.config/nextest.toml`).
 #[allow(dead_code)]
 pub async fn term_next(ws: &mut TermWs) -> TermFrame {
     use futures_util::StreamExt as _;
     use tokio_tungstenite::tungstenite::Message;
     loop {
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(10), ws.next())
-            .await
-            .expect("the terminal's stream went silent");
-        match frame {
+        match ws.next().await {
             None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return TermFrame::Closed,
             Some(Ok(Message::Binary(bytes))) => return TermFrame::Bytes(bytes.to_vec()),
             Some(Ok(Message::Text(text))) => return TermFrame::Said(serde_json::from_str(&text).unwrap()),

@@ -50,13 +50,13 @@ if git -C "$R" worktree remove --force "$WHEEL_SNAPSHOT_ROOT/deploy-t" 2>/dev/nu
 [ -f "$WHEEL_SNAPSHOT_ROOT/deploy-t/target/cache" ] || fail "a forced remove deleted the target files"
 
 # A run that holds the lock refuses a second; the lock goes with the run that held it.
-lockf -s -t 0 "$WHEEL_SNAPSHOT_ROOT/deploy-t.lock" sleep 3 &
+lockf -s -t 0 "$WHEEL_SNAPSHOT_ROOT/deploy-t.lock" bash -c 'touch "$1/held"; while [ -d "$1" ] && [ ! -e "$1/release" ]; do sleep 0.05; done' _ "$T" &
 holder=$!
-sleep 0.5
+while [ ! -e "$T/held" ] && kill -0 "$holder" 2>/dev/null; do sleep 0.05; done
 set +e; bash "$R/tools/snapshot-run.sh" t true 2> "$T/err"; rc=$?; set -e
 [ "$rc" = 75 ] || fail "second run was not refused (exit $rc)"
 grep -q "another deploy-t runs" "$T/err" || fail "refusal does not say why: $(cat "$T/err")"
-kill "$holder"; wait "$holder" 2>/dev/null || true
+touch "$T/release"; wait "$holder"
 bash "$R/tools/snapshot-run.sh" t true > /dev/null || fail "the lock outlived the run that held it"
 
 # A kept worktree deleted by hand is made again.

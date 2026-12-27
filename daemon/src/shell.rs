@@ -10,6 +10,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::tokens::Child;
+
 const ZSHENV: &str = include_str!("shell/zshenv");
 const ZPROFILE: &str = include_str!("shell/zprofile");
 const ZSHRC: &str = include_str!("shell/zshrc");
@@ -32,6 +34,18 @@ pub struct Control {
     pub token_file: PathBuf,
     /// This daemon's `host.id`, so `wheel --server <id>` in a pane reaches it.
     pub server_id: String,
+    /// The token file's token, which each child's narrower one is derived from (ADR-0084).
+    pub secret: Secret,
+}
+
+/// A string no log prints.
+#[derive(Clone, PartialEq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("..")
+    }
 }
 
 /// How to start one process: the program (the user's login shell when None), its arguments and its
@@ -284,13 +298,19 @@ pub(crate) fn env(
     instance_dir: &Path,
     seat: Option<Seat>,
 ) -> Vec<(String, String)> {
+    let child = seat.map_or(Child::Other, |pane| Child::Pane(pane.to_string()));
+    env_for(control, instance_dir, seat, &child)
+}
+
+/// [`env`] with the token of `child`.
+fn env_for(control: &Control, instance_dir: &Path, seat: Option<Seat>, child: &Child) -> Vec<(String, String)> {
     let mut env = vec![
         ("WHEEL_ENV".to_string(), "1".to_string()),
         ("WHEEL_URL".to_string(), control.url.clone()),
         ("WHEEL_SERVER_ID".to_string(), control.server_id.clone()),
         (
             "WHEEL_TOKEN_FILE".to_string(),
-            control.token_file.display().to_string(),
+            child.write(&control.token_file, &control.secret.0).display().to_string(),
         ),
         (
             "WHEEL_BIN".to_string(),
@@ -397,8 +417,9 @@ pub(crate) fn command_env(
     control: Option<&Control>,
     instance_dir: &Path,
     path: &str,
+    child: &Child,
 ) -> Vec<(String, String)> {
-    let mut env = control.map_or_else(Vec::new, |c| self::env(c, instance_dir, None));
+    let mut env = control.map_or_else(Vec::new, |c| env_for(c, instance_dir, None, child));
     env.push(("PATH".into(), agent_path(instance_dir, path)));
     env
 }
@@ -412,6 +433,7 @@ mod tests {
             url: "ws://127.0.0.1:7420/ws".into(),
             token_file: "/s/token".into(),
             server_id: "id-1".into(),
+            secret: Secret("master".into()),
         }
     }
 
@@ -425,7 +447,7 @@ mod tests {
         assert_eq!(get(&env, "WHEEL_SPACE_DIR"), None);
         assert_eq!(get(&env, "WHEEL_ENV"), Some("1"));
         assert_eq!(get(&env, "WHEEL_URL"), Some("ws://127.0.0.1:7420/ws"));
-        assert_eq!(get(&env, "WHEEL_TOKEN_FILE"), Some("/s/token"));
+        assert_eq!(get(&env, "WHEEL_TOKEN_FILE"), Some("/s/token.pane.p4"));
         assert_eq!(get(&env, "WHEEL_SERVER_ID"), Some("id-1"));
         assert_eq!(get(&env, "WHEEL_SPACE"), None);
         assert_eq!(get(&env, "WHEEL_PANE"), Some("p4"));

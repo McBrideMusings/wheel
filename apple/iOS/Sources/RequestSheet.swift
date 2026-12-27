@@ -1,4 +1,5 @@
 import SwiftUI
+import WheelChat
 import WheelKit
 import WheelUI
 
@@ -6,6 +7,8 @@ import WheelUI
 /// folder, then Deny, Allow and Always allow, and the rule Always allow would add.
 struct RequestSheet: View {
     let perm: PermInfo
+    var mcp: McpCard? = nil
+    var logo: (String) async -> UIImage? = { _ in nil }
     let answer: (PermInfo, String) -> Void
 
     var body: some View {
@@ -17,6 +20,9 @@ struct RequestSheet: View {
                         .font(.system(size: Racks.TypeRole.sectionHeader.size, weight: .semibold))
                         .foregroundStyle(Racks.Tone.needsYou.color)
                 }
+                if let mcp {
+                    Text(mcp.heading).font(.headline)
+                }
                 if let reason = perm.reason { Text(reason).font(.callout) }
                 if let trigger = Self.triggerLine(perm) {
                     Text(trigger).racksFont(.caption).foregroundStyle(Racks.Tone.textSecondary.color)
@@ -26,7 +32,7 @@ struct RequestSheet: View {
                     Text(perm.title).font(.callout)
                     QuestionChoices(perm: perm, answer: answer).controlSize(.large)
                 } else {
-                    if let edit = perm.edit { diff(edit) } else { box(perm.title) }
+                    if let mcp { McpRequestView(card: mcp, logo: logo) } else if let edit = perm.edit { diff(edit) } else { box(perm.title) }
                     if let path = perm.blockedPath ?? perm.edit?.path {
                         Label(path, systemImage: "folder").racksFont(.caption).foregroundStyle(Racks.Tone.textSecondary.color)
                             .lineLimit(2).truncationMode(.middle)
@@ -113,7 +119,7 @@ struct PermissionStrip: View {
     var body: some View {
         HStack(spacing: Racks.Space.gapSmall) {
             PaneTile.agent(harness).image(size: 22).accessibilityHidden(true)
-            Text(perm.title)
+            Text(perm.shownTitle)
                 .racksFont(.monoInline)
                 .foregroundStyle(Racks.Tone.textCode.color)
                 .lineLimit(1).truncationMode(.tail)

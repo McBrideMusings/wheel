@@ -2,12 +2,17 @@ import Foundation
 import Testing
 @testable import WheelKit
 
-@Suite(.serialized) struct CrashGuardTests {
+/// On the main actor: a mark queues its own clearing on the main queue, which must not run before a test's signal.
+@MainActor @Suite(.serialized) struct CrashGuardTests {
     /// The test runner delivers a raised signal to another thread a few milliseconds later; a real
-    /// trap is synchronous. Wait for the handler's file.
-    private func raiseAndWait(_ sig: Int32, for file: URL) {
+    /// trap is synchronous. Wait for the handler's file, and for what it writes there when something is marked.
+    private func raiseAndWait(_ sig: Int32, for file: URL, marked: Bool = true) {
         raise(sig)
-        for _ in 0 ..< 200 where !FileManager.default.fileExists(atPath: file.path) { usleep(10_000) }
+        for _ in 0 ..< 200 {
+            // Two lines, the space's and the pane's, each written on its own: wait for both newlines.
+            if let data = try? Data(contentsOf: file), !marked || data.filter({ $0 == UInt8(ascii: "\n") }).count == 2 { break }
+            usleep(10_000)
+        }
     }
 
     private func scratch() -> URL {
@@ -39,7 +44,7 @@ import Testing
         let file = scratch()
         CrashGuard.reraises = false
         CrashGuard.install(file: file, signals: [SIGUSR2])
-        raiseAndWait(SIGUSR2, for: file)
+        raiseAndWait(SIGUSR2, for: file, marked: false)
         #expect(FileManager.default.fileExists(atPath: file.path))
         #expect(CrashGuard.Crash.read(file: file, reports: scratch()) == nil)
     }
@@ -76,7 +81,7 @@ import Testing
         CrashGuard.clear()
     }
 
-    @MainActor @Test func theQuarantineHoldsTheNamedPaneOrElseTheSpaceUntilReleased() {
+    @Test func theQuarantineHoldsTheNamedPaneOrElseTheSpaceUntilReleased() {
         let quarantine = Quarantine()
         quarantine.hold(.init(space: "s1", pane: "p2", report: nil))
         #expect(quarantine.isolates(pane: "p2") && !quarantine.isolates(space: "s1"))

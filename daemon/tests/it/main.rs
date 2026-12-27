@@ -15,6 +15,7 @@ mod reattach;
 mod refresh_warden;
 mod remote;
 mod shutdown;
+mod source_hash;
 mod spaces;
 mod stopping;
 mod term_size;

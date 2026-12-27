@@ -380,6 +380,12 @@ impl Devices {
             .map(|d| d.name.clone())
     }
 
+    /// Whether device `id` is still paired, and is tailnet node `node` when it came over the tailnet.
+    pub(crate) fn holds(&self, id: &str, node: Option<&str>) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.devices.iter().any(|d| d.id == id && !d.refused && !d.hash.is_empty() && d.node.as_deref() == node)
+    }
+
     /// Keep `token` as device `id`'s push token (`None` forgets it). False when no such device is
     /// paired or the file cannot be written.
     pub fn set_push_token(&self, id: &str, token: Option<String>) -> bool {

@@ -51,11 +51,19 @@ async fn a_second_start_on_a_pane_still_starting_is_refused_and_the_first_agent_
             Default::default(),
         )
     };
-    let (a, b) = tokio::join!(start(), start());
-    let (started, refused) = match (a, b) {
-        (Ok(started), Err(refused)) | (Err(refused), Ok(started)) => (started, refused),
-        (a, b) => panic!("one start should win and one be refused: {a:?} {b:?}"),
+    // The fake agent leaves `initialize` unanswered while this file exists, so the first start
+    // still holds its claim on the pane when the second arrives.
+    let hold = claude_home.join("hold-start");
+    std::fs::write(&hold, "").unwrap();
+    let first = start();
+    tokio::pin!(first);
+    let refused = tokio::select! {
+        biased;
+        done = &mut first => panic!("the held first start finished: {done:?}"),
+        second = start() => second.expect_err("a second start should be refused"),
     };
+    std::fs::remove_file(&hold).unwrap();
+    let started = first.await.expect("the first start");
     assert!(
         refused.contains("pane p2 is already starting an agent"),
         "{refused}"

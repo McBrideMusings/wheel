@@ -84,7 +84,7 @@ private struct AgentViewRow: View {
                         Text(card.subtitle).racksFont(.caption).lineLimit(1)
                             .foregroundStyle(Racks.Tone.textTertiary.color)
                         if needsYou {
-                            Text(row.perm?.title ?? row.rank.title).font(.system(size: 12.5, design: .monospaced)).lineLimit(1)
+                            Text(row.perm?.shownTitle ?? row.rank.title).font(.system(size: 12.5, design: .monospaced)).lineLimit(1)
                                 .foregroundStyle(Racks.Tone.needsYou.color)
                                 .accessibilityIdentifier("agent state")
                         }

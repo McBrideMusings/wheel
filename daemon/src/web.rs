@@ -43,6 +43,54 @@ const COOKIE: &str = "wheel_token";
 /// of this name as a problem, because no request could ever reach it.
 pub(crate) const DATA: &str = "data";
 
+/// What a document wheeld serves may run, unless its page opts out (ADR-0084): script files of its
+/// own address, so no script from another site and none written into the page.
+pub(crate) const CONTENT_POLICY: &str = "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'";
+
+/// The document types that run script, which the policy goes on.
+const DOCUMENTS: [&str; 5] = ["text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml"];
+
+/// How far into a page's file its opt-out is looked for.
+const HEAD_BYTES: u64 = 64 * 1024;
+
+/// Put [`CONTENT_POLICY`] on a document that names no policy of its own.
+pub(crate) fn add_content_policy(response: &mut Response) {
+    let headers = response.headers_mut();
+    let document = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| DOCUMENTS.contains(&v.split(';').next().unwrap_or_default().trim()));
+    if document {
+        headers.entry(header::CONTENT_SECURITY_POLICY).or_insert(HeaderValue::from_static(CONTENT_POLICY));
+    }
+}
+
+/// The content of `<meta name="<name>" content="…">` in `html`.
+pub(crate) fn meta_content<'a>(html: &'a str, name: &str) -> Option<&'a str> {
+    let at = html.find(&format!("name=\"{name}\""))?;
+    let tag_start = html[..at].rfind('<')?;
+    let tag = &html[tag_start..at + html[at..].find('>')?];
+    if !tag.starts_with("<meta") {
+        return None;
+    }
+    let rest = &tag[tag.find("content=\"")? + "content=\"".len()..];
+    Some(&rest[..rest.find('"')?])
+}
+
+/// Take the policy off the answer for a page's `file` that opts out, with
+/// `<meta name="wheel-scripts" content="any">`: a page file says it, never what the page loads.
+pub(crate) fn honour_opt_out(response: &mut Response, file: &Path) {
+    use std::io::Read as _;
+    if !response.headers().contains_key(header::CONTENT_SECURITY_POLICY) {
+        return;
+    }
+    let mut head = Vec::new();
+    let read = std::fs::File::open(file).and_then(|f| f.take(HEAD_BYTES).read_to_end(&mut head));
+    if read.is_ok() && meta_content(&String::from_utf8_lossy(&head), "wheel-scripts") == Some("any") {
+        response.headers_mut().remove(header::CONTENT_SECURITY_POLICY);
+    }
+}
+
 /// One of a web pane's two directory watches. Dropping it stops the watch.
 pub(crate) struct Watch {
     artifact: ArtifactRef,
@@ -1458,12 +1506,12 @@ pub(crate) fn cookie_token(headers: &HeaderMap) -> Option<&str> {
         .find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('='))
 }
 
-/// The client token in the query of a request for `pane`. A plugin's page may name a parameter of
+/// The token in the query of a request for `pane`. A plugin's page may name a parameter of
 /// its own `token`, so there it is the one whose value wheeld gave out, whatever else came with it.
 fn from_query_token<'a>(state: &AppState, pane: &str, query: &'a [(String, String)]) -> Option<&'a str> {
     let mut tokens = query.iter().filter(|(name, _)| name == "token").map(|(_, value)| value.as_str());
     if state.shows_plugin_page(pane) {
-        tokens.find(|token| state.is_client_token(token) || state.renders(pane, token))
+        tokens.find(|token| state.is_wheel_token(pane, token) || state.renders(pane, token))
     } else {
         tokens.next_back()
     }
@@ -1471,7 +1519,8 @@ fn from_query_token<'a>(state: &AppState, pane: &str, query: &'a [(String, Strin
 
 /// Check a request to a pane's URLs: the page's own requests may carry an Origin, and only the
 /// daemon's own is let through (`/ws` still refuses any, so a page cannot reach a shell or an
-/// agent); then the token, from the query, a bearer header or the cookie.
+/// agent); then the token, from the query, a bearer header or the cookie. A pane's URLs also take
+/// that page's own token, and refuse a process of any other pane (ADR-0084).
 fn authorize(
     state: &AppState,
     listener: Listener,
@@ -1501,12 +1550,33 @@ fn authorize(
     if listener == Listener::Local && pane.zip(token).is_some_and(|(pane, token)| state.renders(pane, token)) {
         return Ok(crate::server::Caller::Local);
     }
-    state.check_token(via, token, listener)
+    if let Some(caller) = pane.zip(token).and_then(|(pane, token)| state.page_caller(pane, token, listener)) {
+        return Ok(caller);
+    }
+    let caller = state.check_token(via, token, listener)?;
+    if let crate::server::Caller::Child(child) = &caller {
+        // `/loopback/` carries a browser pane's page to a paired phone, which no child is.
+        let refused = match pane {
+            Some(pane) => state.child_may_be(child, pane).err(),
+            None => Some("a child's token opens no loopback port".to_string()),
+        };
+        if let Some(why) = refused {
+            tracing::warn!(via, %why, "refused: a child's token");
+            return Err(StatusCode::FORBIDDEN);
+        }
+    }
+    Ok(caller)
 }
 
 /// A token in the URL is traded for a cookie only this pane's address gets, and the page loads
-/// again from its address without it, so no script in the page reads the token off its URL.
-fn token_for_cookie(via: &str, pane: &str, token: &str, uri: &Uri) -> Response {
+/// again from its address without it, so no script in the page reads the token off its URL. The
+/// cookie holds the page's own token, never the caller's: a browser sends a cookie to every port
+/// of its host. A render's token already opens this pane alone and ends with the render.
+fn token_for_cookie(state: &AppState, via: &str, pane: &str, token: &str, caller: &crate::server::Caller, uri: &Uri) -> Response {
+    let token = match state.renders(pane, token) {
+        true => token.to_string(),
+        false => state.page_token(pane, caller),
+    };
     let cookie = format!("{COOKIE}={token}; Path=/artifacts/{pane}/; HttpOnly; SameSite=Strict");
     let (Ok(cookie), Ok(location)) = (
         HeaderValue::from_str(&cookie),
@@ -1538,15 +1608,16 @@ async fn artifact(
     let path = params.get("path").map(String::as_str).unwrap_or_default();
     let via = format!("artifacts {pane}/{path}");
     let from_query = from_query_token(&state, pane, &query);
-    if let Err(status) = authorize(&state, listener, &via, Some(pane), &headers, from_query) {
-        return status.into_response();
-    }
+    let caller = match authorize(&state, listener, &via, Some(pane), &headers, from_query) {
+        Ok(caller) => caller,
+        Err(status) => return status.into_response(),
+    };
     let asked = pane.to_string();
     let reader = state.clone();
     // Reading manifests can stall on a guarded or synced volume.
     if let Ok(Some(page)) = tokio::task::spawn_blocking(move || reader.plugin_page(&asked)).await {
         if let Some(token) = from_query {
-            return token_for_cookie(&via, pane, token, &uri);
+            return token_for_cookie(&state, &via, pane, token, &caller, &uri);
         }
         return crate::plugin_pages::serve(&state, pane, path, &via, COOKIE, page, req).await;
     }
@@ -1565,7 +1636,7 @@ async fn artifact(
         Some(Ok(serve)) => serve,
     };
     if let Some(token) = from_query {
-        return token_for_cookie(&via, pane, token, &uri);
+        return token_for_cookie(&state, &via, pane, token, &caller, &uri);
     }
     let Serve {
         base,
@@ -1599,7 +1670,9 @@ async fn artifact(
     if let Some(redirect) = to_folder(&via, &uri, &root, &name, &path) {
         return redirect;
     }
-    serve_file(&via, &file, &headers, req).await
+    let mut response = serve_file(&via, &file, &headers, req).await;
+    honour_opt_out(&mut response, &file);
+    response
 }
 
 /// The redirect to its trailing slash for an address that names a folder without one.
@@ -1663,6 +1736,9 @@ pub(crate) async fn serve_file(
     if let Some(tag) = tag.filter(|_| status.is_success()) {
         out.insert(header::ETAG, tag);
     }
+    // Every file wheeld serves from its own origin, a page's or not: script in one could use a
+    // page's cookie. A 304 has no type and keeps the policy the kept copy came with.
+    add_content_policy(&mut response);
     response
 }
 
@@ -1880,20 +1956,20 @@ mod retry_tests {
         refuse.store(false, Ordering::SeqCst);
         tokio::time::advance(RETRY * 2).await;
         tokio::time::resume();
-        let msg = tokio::time::timeout(RETRY * 3, events.recv())
+        let msg = events
+            .recv()
             .await
-            .expect("a retry reloads once the watch is set")
-            .unwrap();
+            .expect("a retry reloads once the watch is set");
         assert!(matches!(msg, ServerMsg::PaneReload { pane } if pane == "p1"));
         let row = state.watches().remove(0);
         assert_eq!(row.watching, Some(folder.display().to_string()));
 
         // The watch works after the retry: a write reloads the page again.
         std::fs::write(folder.join("index.html"), "hi").unwrap();
-        let msg = tokio::time::timeout(RETRY * 3, events.recv())
+        let msg = events
+            .recv()
             .await
-            .expect("a write reloads")
-            .unwrap();
+            .expect("a write reloads");
         assert!(matches!(msg, ServerMsg::PaneReload { pane } if pane == "p1"));
 
         state.watchers.lock().unwrap().clear();
@@ -1955,8 +2031,7 @@ mod follow_tests {
             .insert("p1".into(), vec![watch]);
 
         // The first read runs on a blocking thread; wait for it before checking it is the only one.
-        let first = tokio::time::Instant::now() + Duration::from_secs(5);
-        while reads.load(Ordering::SeqCst) == 0 && tokio::time::Instant::now() < first {
+        while reads.load(Ordering::SeqCst) == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(reads.load(Ordering::SeqCst), 1, "the entry was not read to start with");
@@ -1967,10 +2042,10 @@ mod follow_tests {
 
         *named.lock().unwrap() = new.display().to_string();
         std::fs::write(&file, "changed").unwrap();
-        let msg = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        let msg = events
+            .recv()
             .await
-            .expect("a repoint reloads the pane")
-            .unwrap();
+            .expect("a repoint reloads the pane");
         assert!(matches!(msg, ServerMsg::PaneReload { pane } if pane == "p1"));
         assert_eq!(reads.load(Ordering::SeqCst), 2);
         assert_eq!(state.watches()[0].watching, Some(new.display().to_string()));

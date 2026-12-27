@@ -1,9 +1,10 @@
 //! The request card an agent page draws above its composer (HANDOFF.md §4.5): what is asked, why,
 //! the request, and its buttons. The model and its measures are `wheel_gpui_core::perms`.
 use crate::chat::Press;
-use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px, rgb, rgba};
+use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px, rgb, rgba, img, ObjectFit, StyledImage as _};
 use std::rc::Rc;
-use wheel_gpui_core::perms::{self, ANSWER_GAP, ANSWER_PAD, GAP, HEADER, Hands, LINE, Look, MARGIN, PADDING, TOUCH_GAP, ToolLine};
+use std::sync::Arc;
+use wheel_gpui_core::perms::{self, ANSWER_GAP, ANSWER_PAD, GAP, HEADER, Hands, LINE, Look, MARGIN, MCP_ACTION, MCP_GAP, MCP_LINE, MCP_NAME, MCP_PAD, MCP_SUB, MCP_TILE, McpBlock, PADDING, TOUCH_GAP, ToolLine};
 use wheel_gpui_core::racks::*;
 use wheel_plugin_view::tooltip::tip;
 use wheel_proto::{PermInfo, PermOption};
@@ -24,6 +25,9 @@ pub struct PermCard<'a> {
     pub perm: &'a PermInfo,
     /// The asking agent's tool line (`perms::tool_line`).
     pub tool: Option<&'a ToolLine>,
+    /// An MCP request's card (`perms::mcp_block`), and the server's logo once it has arrived.
+    pub mcp: Option<&'a McpBlock>,
+    pub logo: Option<Arc<gpui::Image>>,
     /// Which of how many requests this is.
     pub position: usize,
     pub count: usize,
@@ -47,6 +51,43 @@ pub struct PermCard<'a> {
 /// One line of the card, exactly `LINE` tall, cut with `…` when it is too wide.
 fn line(text: &str, color: u32) -> gpui::Div {
     div().h(px(LINE)).line_height(px(LINE)).truncate().text_color(rgb(color)).child(text.to_owned())
+}
+
+/// An MCP call: the logo beside the action and where the server is, then a row per argument.
+fn mcp_body(mcp: &McpBlock, logo: Option<Arc<gpui::Image>>, mark: &dyn Fn(&str) -> Option<AnyElement>) -> gpui::Div {
+    let tile = div().flex_none().size(px(MCP_TILE)).rounded(px(10.)).overflow_hidden().flex().items_center().justify_center();
+    let tile = match logo {
+        // White, as the logos are drawn for: a dark one would vanish into the card.
+        Some(logo) => tile.bg(rgb(ON_ACCENT)).p(px(5.)).child(img(logo).size_full().object_fit(ObjectFit::Contain)),
+        None => tile.bg(rgb(SURFACE_RAISED)).text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT_PRIMARY)).child(mcp.card.letter.clone()),
+    };
+    let mut words = div().flex_1().min_w_0().flex().flex_col()
+        .child(line(&mcp.card.action, TEXT_PRIMARY).h(px(MCP_ACTION)).line_height(px(MCP_ACTION)).text_size(px(16.)).font_weight(FontWeight::SEMIBOLD));
+    for text in &mcp.subtitle {
+        words = words.child(div().min_h(px(MCP_SUB)).line_height(px(MCP_SUB)).text_size(px(12.)).text_color(rgb(TEXT_SECONDARY)).child(text.clone()));
+    }
+    let mut head = div().flex().flex_none().items_center().gap(px(14.)).h(px(mcp.head_height())).child(tile).child(words);
+    if mcp.card.read_only {
+        head = head.child(div().flex_none().self_start().h(px(22.)).px(px(10.)).rounded_full().bg(rgba((DONE << 8) | 0x2e)).flex().items_center().text_size(px(12.)).text_color(rgb(DONE)).child("Read only"));
+    }
+    let mut block = div().relative().flex().flex_col().flex_none().gap(px(MCP_GAP)).p(px(MCP_PAD)).rounded(px(CODE_RADIUS)).bg(rgb(BG_PANE)).children(mark("perm-mcp")).child(head);
+    if !mcp.rows.is_empty() {
+        block = block.child(div().flex_none().h(px(1.)).bg(rgba((TEXT_TERTIARY << 8) | 0x40)));
+    }
+    let lines = |texts: &[String], color: u32| {
+        div().flex().flex_col().children(texts.iter().map(|text| div().min_h(px(MCP_LINE)).line_height(px(MCP_LINE)).text_color(rgb(color)).child(text.clone())))
+    };
+    for row in &mcp.rows {
+        let mut value = lines(&row.value, TEXT_CODE).flex_1().min_w_0().font_family("Menlo");
+        if let Some(note) = &row.note {
+            value = value.child(div().h(px(MCP_LINE)).line_height(px(MCP_LINE)).font_family(".SystemUIFont").text_color(rgb(NEEDS_YOU)).child(note.clone()));
+        }
+        block = block.child(div().flex().flex_none().items_start().child(lines(&row.name, TEXT_SECONDARY).flex_none().w(px(MCP_NAME))).child(value));
+    }
+    if let Some(more) = &mcp.card.more {
+        block = block.child(line(more, NEEDS_YOU).h(px(MCP_LINE)).line_height(px(MCP_LINE)));
+    }
+    block
 }
 
 /// The card, `c.height` tall: an orange dot and "Wants to run" (a question: "Asks"), with how many
@@ -101,7 +142,10 @@ pub fn perm_card(c: PermCard) -> gpui::Div {
         .items_center()
         .gap(px(8.))
         .child(div().w(px(DOT)).h(px(DOT)).flex_none().rounded_full().bg(rgb(NEEDS_YOU)))
-        .child(div().flex_none().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(NEEDS_YOU)).child(if question { "Asks" } else { "Wants to run" }));
+        .child(div().flex_none().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(NEEDS_YOU)).child(match c.mcp {
+            Some(mcp) => mcp.card.heading.clone(),
+            None => if question { "Asks" } else { "Wants to run" }.to_owned(),
+        }));
     if let Some(who) = c.foreign {
         header = header.child(line(&format!("· {who}"), TEXT_SECONDARY).min_w_0());
     }
@@ -109,7 +153,7 @@ pub fn perm_card(c: PermCard) -> gpui::Div {
     if c.count > 1 {
         header = header.child(div().flex_none().text_size(px(13.)).text_color(rgb(TEXT_TERTIARY)).child(format!("+{} more", c.count - 1)));
     }
-    if let Some(tool) = c.tool {
+    if let Some(tool) = c.tool.filter(|_| c.mcp.is_none()) {
         header = header.child(div().relative().flex_none().text_size(px(12.)).text_color(rgb(TEXT_TERTIARY)).child(tool.action).children((c.mark)("perm-tool")));
     }
     // Never shrunk by the page's column: the transcript above gives up the room instead.
@@ -150,12 +194,14 @@ pub fn perm_card(c: PermCard) -> gpui::Div {
             col = col.child(button(option, false, true));
         }
         middle = middle.child(title).child(col);
+    } else if let Some(mcp) = c.mcp {
+        middle = middle.child(mcp_body(mcp, c.logo.clone(), c.mark));
     } else {
         let mut block = div()
             .flex()
             .flex_col()
             .flex_none()
-            .h(px(perms::request_height(perm, c.tool)))
+            .h(px(perms::request_height(perm, c.tool, None)))
             .py(px(perms::CODE_PAD))
             .px(px(CODE_SIDE))
             .rounded(px(CODE_RADIUS))

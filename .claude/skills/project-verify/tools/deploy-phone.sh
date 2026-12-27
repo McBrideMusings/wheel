@@ -11,13 +11,11 @@ DEVICE="${WHEEL_IOS_DEVICE:-}"
 [ -n "$DEVICE" ] || { echo "set WHEEL_IOS_DEVICE to the phone's device id (xcrun devicectl list devices)" >&2; exit 2; }
 [ -n "${IOS_DEVELOPMENT_TEAM:-}" ] || { echo "set IOS_DEVELOPMENT_TEAM (the Apple team id)" >&2; exit 2; }
 DD="${WHEEL_IOS_DERIVED_DATA:-$root/DerivedData-phone}"
-# One SwiftPM clone directory for every checkout: each keeps its own DerivedData (a shared one locks build.db).
-SPM="${WHEEL_SPM_CLONES:-$HOME/Library/Developer/Xcode/SharedSourcePackages/wheel}"
 
 bash "$root/tools/build-chat-lib.sh" || exit 1
 xcodegen generate --spec "$root/apple/project.yml" --project "$root/apple" || exit 1
 xcodebuild -project "$root/apple/Wheel.xcodeproj" -scheme WheelPhone -configuration Debug \
-  -destination "id=$DEVICE" -derivedDataPath "$DD" -clonedSourcePackagesDirPath "$SPM" -allowProvisioningUpdates \
+  -destination "id=$DEVICE" -derivedDataPath "$DD" -allowProvisioningUpdates \
   DEVELOPMENT_TEAM="$IOS_DEVELOPMENT_TEAM" LOGSHIP_ENDPOINT="${WHEEL_LOGSHIP_ENDPOINT:-}" build || exit 1
 xcrun devicectl device install app --device "$DEVICE" "$DD/Build/Products/Debug-iphoneos/Wheel.app" || exit 1
 out="$(xcrun devicectl device process launch --terminate-existing --device "$DEVICE" "$BUNDLE" 2>&1)"; code=$?
