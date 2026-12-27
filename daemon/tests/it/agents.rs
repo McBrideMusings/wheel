@@ -2195,6 +2195,7 @@ enum Stored {
     Nothing,
     AllButTheRunningMessage,
     All,
+    AllAsACommand,
 }
 
 /// An agent with `earlier` finished turns, one running and a message queued behind it, through a
@@ -2236,6 +2237,17 @@ async fn messages_after_restart(name: &str, earlier: &[&str], stored: Stored) ->
             }
         }
         Stored::All => {}
+        // As Claude Code records a slash command run with no arguments.
+        Stored::AllAsACommand => {
+            for project in std::fs::read_dir(&projects).unwrap() {
+                for file in std::fs::read_dir(project.unwrap().path()).unwrap() {
+                    let file = file.unwrap().path();
+                    let text = std::fs::read_to_string(&file).unwrap();
+                    let recorded = r"<command-message>needs-permission</command-message>\n<command-name>/needs-permission</command-name>";
+                    std::fs::write(&file, text.replace("\"needs permission\"", &format!("\"{recorded}\""))).unwrap();
+                }
+            }
+        }
     }
 
     let (url, _, _second) = start_daemon_with(fake, Some(state_file.clone())).await;
@@ -2243,8 +2255,15 @@ async fn messages_after_restart(name: &str, earlier: &[&str], stored: Stored) ->
     // connection of its own, so none is read past while the transcript is asked for.
     let mut perms = connect(&url).await;
     let allowing = tokio::spawn(async move {
+        // One asked for before this connection is in the status, not on the stream.
+        send(&mut perms, ClientMsg::Status { req: Some(899) }).await;
         loop {
-            if let ServerMsg::PermRequested { perm } = recv(&mut perms).await {
+            let asked = match recv(&mut perms).await {
+                ServerMsg::PermRequested { perm } => vec![perm],
+                ServerMsg::Status { perms, .. } => perms,
+                _ => continue,
+            };
+            for perm in asked {
                 send(&mut perms, ClientMsg::PermAnswer { req: None, id: perm.id, choice: "allow".into() }).await;
             }
         }
@@ -2288,6 +2307,13 @@ async fn a_last_message_the_harness_did_not_save_is_sent_again() {
 async fn a_saved_turn_is_told_it_ended_before_the_queued_message() {
     let sent = messages_after_restart("all-saved", &[], Stored::All).await;
     assert_eq!(sent, ["needs permission", "turn ended", "and after that"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_command_with_no_arguments_is_not_run_again() {
+    let sent = messages_after_restart("saved-command", &[], Stored::AllAsACommand).await;
+    let command = "<command-message>needs-permission</command-message>\n<command-name>/needs-permission</command-name>";
+    assert_eq!(sent, [command, "turn ended", "and after that"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

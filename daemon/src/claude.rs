@@ -344,7 +344,7 @@ enum Pending {
     Withdraw { turn: u64 },
     /// A steered message pulled out of the agent's queue to be sent again as an interrupt, when the
     /// agent still held it.
-    SendNow { turn: u64 },
+    SendNow { turn: u64, id: String },
 }
 
 /// A message written to the agent mid-turn that it has not taken in yet.
@@ -537,17 +537,16 @@ impl Driver {
 
     async fn input(&mut self, input: Input) -> Result<(), String> {
         match input {
-            Input::Prompt(text) => {
+            Input::Prompt { id: uuid, text } => {
                 self.in_turn = true;
                 self.interrupted = false;
                 // Sent under an id so the agent's echo says whether it took the prompt in.
-                let uuid = new_conversation_id();
                 self.prompt = Some(uuid.clone());
                 self.write(json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": text}}))
                     .await
             }
-            Input::Steer { turn, text } => {
-                self.write_steered(turn, text, false).await
+            Input::Steer { turn, id, text } => {
+                self.write_steered(turn, id, text, false).await
             }
             Input::Withdraw { turns } => {
                 for turn in turns {
@@ -559,12 +558,12 @@ impl Driver {
                 }
                 Ok(())
             }
-            Input::SendNow { turn } => {
+            Input::SendNow { turn, id } => {
                 let Some(held) = self.steered.get(&turn) else {
                     return Ok(());
                 };
                 let uuid = held.uuid.clone();
-                self.request_cancel(Pending::SendNow { turn }, &uuid).await
+                self.request_cancel(Pending::SendNow { turn, id }, &uuid).await
             }
             Input::Cancel => {
                 if !self.in_turn || self.interrupted {
@@ -614,8 +613,7 @@ impl Driver {
 
     /// Write a user message the agent takes in mid-turn, under a new id it echoes back. `now` has
     /// the agent abort what it is doing and run the message first.
-    async fn write_steered(&mut self, turn: u64, text: String, now: bool) -> Result<(), String> {
-        let uuid = new_conversation_id();
+    async fn write_steered(&mut self, turn: u64, uuid: String, text: String, now: bool) -> Result<(), String> {
         let mut message = json!({
             "type": "user",
             "uuid": uuid,
@@ -649,7 +647,7 @@ impl Driver {
         let Some(turn) = self.steered.iter().find(|(_, held)| held.uuid == uuid).map(|(turn, _)| *turn) else {
             return;
         };
-        let asked = self.pending.values().any(|p| matches!(p, Pending::Withdraw { turn: t } | Pending::SendNow { turn: t } if *t == turn));
+        let asked = self.pending.values().any(|p| matches!(p, Pending::Withdraw { turn: t } | Pending::SendNow { turn: t, .. } if *t == turn));
         if asked {
             if let Some(held) = self.steered.get_mut(&turn) {
                 held.dropped = true;
@@ -1201,12 +1199,12 @@ impl Driver {
                     self.steered.remove(&turn);
                 }
             }
-            Pending::SendNow { turn } => {
+            Pending::SendNow { turn, id } => {
                 let held = response["response"]["cancelled"] == true;
                 tracing::info!(pid = self.pid, turn, held, "steered message sent now");
                 if held {
                     if let Some(Steered { text, .. }) = self.steered.remove(&turn) {
-                        self.write_steered(turn, text, true).await?;
+                        self.write_steered(turn, id, text, true).await?;
                     }
                 } else if self.steered.get(&turn).is_some_and(|s| s.dropped) {
                     // Dropped by the agent before the cancel reached it: back to the queue.
@@ -1918,6 +1916,17 @@ pub fn new_conversation_id() -> String {
 pub struct History {
     pub before: Vec<AgentEvent>,
     pub turns: Vec<(String, Vec<AgentEvent>)>,
+    /// How each message of the person's is known again, in order.
+    pub said: Vec<Said>,
+}
+
+/// What a harness stored of a message of the person's besides its text.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Said {
+    /// The id it was handed over under.
+    Id(String),
+    /// When it was stored, in Unix milliseconds: a harness that takes no id.
+    At(u64),
 }
 
 /// Whether a user entry is Claude Code's note that a background task ended, not something the
@@ -1956,6 +1965,32 @@ fn prompt_text(entry: &Value) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// The text of a message the person wrote that this entry holds, and the id it was sent under: a
+/// prompt, or one the running turn took in, which Claude Code stores as a `queued_command`
+/// attachment.
+fn person_prompt(entry: &Value) -> Option<(String, Option<&str>)> {
+    match entry["type"].as_str() {
+        Some("user") => Some((prompt_text(entry)?, entry["uuid"].as_str())),
+        Some("attachment") => {
+            let queued = &entry["attachment"];
+            let theirs = queued["type"] == "queued_command"
+                && queued["commandMode"] == "prompt"
+                && queued["isMeta"] != true
+                && matches!(queued["origin"]["kind"].as_str(), None | Some("human"));
+            if !theirs {
+                return None;
+            }
+            let text = match &queued["prompt"] {
+                Value::String(text) => text.clone(),
+                Value::Array(blocks) => blocks.iter().filter_map(|b| b["text"].as_str()).collect(),
+                _ => return None,
+            };
+            (!text.is_empty()).then(|| (text, queued["source_uuid"].as_str()))
+        }
+        _ => None,
+    }
+}
+
 /// The message a fork of conversation `id` through its first `turns` turns stops at: the uuid of
 /// the last message before turn `turns + 1` starts. A turn is counted as `history` counts it, by
 /// the prompts the person wrote. None when the fork holds the whole conversation, because there is
@@ -1976,7 +2011,7 @@ pub fn fork_point(home: &Path, cwd: &Path, id: &str, turns: usize) -> Result<Opt
             continue;
         }
         let kind = entry["type"].as_str();
-        if kind == Some("user") && prompt_text(&entry).is_some() {
+        if person_prompt(&entry).is_some() {
             seen += 1;
             if seen > turns {
                 return Ok(last);
@@ -2015,17 +2050,13 @@ pub fn history(home: &Path, cwd: &Path, id: &str) -> Option<History> {
         if entry["isSidechain"] == true {
             continue;
         }
+        if let Some((prompt, id)) = person_prompt(&entry) {
+            history.said.extend(id.map(|id| Said::Id(id.into())));
+            history.turns.push((prompt, Vec::new()));
+            continue;
+        }
         let events = match entry["type"].as_str() {
-            Some("user") => {
-                if is_task_notification(&entry) {
-                    continue;
-                } else if let Some(prompt) = prompt_text(&entry) {
-                    history.turns.push((prompt, Vec::new()));
-                    continue;
-                } else {
-                    tool_results(&entry["message"]["content"], &calls)
-                }
-            }
+            Some("user") if !is_task_notification(&entry) => tool_results(&entry["message"]["content"], &calls),
             Some("assistant") => entry["message"]["content"]
                 .as_array()
                 .into_iter()
@@ -2391,6 +2422,33 @@ mod tests {
         let entry = user(text);
         assert!(!is_task_notification(&entry));
         assert_eq!(prompt_text(&entry).as_deref(), Some(text));
+    }
+
+    #[test]
+    fn history_holds_every_message_of_the_persons_under_the_id_it_was_sent_with() {
+        use super::{claude_project_dir, fork_point, history, store_cwd, Said};
+        use serde_json::json;
+        use std::path::Path;
+        let dir = crate::test_support::scratch();
+        let cwd = Path::new("/nowhere");
+        let home = dir.join("home");
+        let store = claude_project_dir(&home, &store_cwd(cwd));
+        std::fs::create_dir_all(&store).unwrap();
+        // A command run with no arguments, then a message the turn took in, then one Claude
+        // Code queued for itself.
+        let command = "<command-message>orchestrate</command-message>\n<command-name>/orchestrate</command-name>";
+        let lines = [
+            json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": command}}),
+            json!({"type": "assistant", "uuid": "a1", "message": {"content": [{"type": "text", "text": "ok"}]}}),
+            json!({"type": "attachment", "uuid": "x1", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "also B", "source_uuid": "u2"}}),
+            json!({"type": "attachment", "uuid": "x2", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "a report", "source_uuid": "u3", "isMeta": true, "origin": {"kind": "peer"}}}),
+        ];
+        std::fs::write(store.join("c1.jsonl"), lines.map(|l| format!("{l}\n")).concat()).unwrap();
+        let found = history(&home, cwd, "c1").unwrap();
+        assert_eq!(found.said, [Said::Id("u1".into()), Said::Id("u2".into())]);
+        assert_eq!(found.turns.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), [command, "also B"]);
+        assert_eq!(fork_point(&home, cwd, "c1", 1), Ok(Some("a1".into())));
+        assert_eq!(fork_point(&home, cwd, "c1", 2), Ok(None));
     }
 
     #[test]

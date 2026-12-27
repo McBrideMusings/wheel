@@ -271,6 +271,11 @@ fn claude_tui() -> std::io::Result<()> {
         };
         match (entry["type"].as_str(), &entry["message"]["content"]) {
             (Some("user"), Value::String(prompt)) => writeln!(out, "> {prompt}")?,
+            (Some("attachment"), _) => {
+                if let Some(prompt) = entry["attachment"]["prompt"].as_str() {
+                    writeln!(out, "> {prompt}")?;
+                }
+            }
             (Some("assistant"), Value::Array(blocks)) => {
                 for text in blocks.iter().filter_map(|b| b["text"].as_str()) {
                     writeln!(out, "{text}")?;
@@ -1306,6 +1311,7 @@ async fn main() {
             }
         }
         let seq = next.seq;
+        let uuid = next.uuid.clone();
         let Some(text) = taken(&out, &state, &session, next) else {
             state.gate.lock().unwrap().1 = None;
             continue;
@@ -1339,7 +1345,9 @@ async fn main() {
         } else if text == "/compact" {
             out.send(json!({"type": "user", "message": {"role": "user", "content": "<local-command-stdout>Compacted </local-command-stdout>"}, "session_id": session}));
         } else {
-            keep(&session, user_entry(json!(text)));
+            let mut entry = user_entry(json!(text));
+            entry["uuid"] = json!(uuid);
+            keep(&session, entry);
             answer(&mut turn, &args, &text).await;
             // Messages that arrived during the turn join it, unless it was interrupted.
             while !state.interrupted.load(Ordering::SeqCst) {
@@ -1350,10 +1358,13 @@ async fn main() {
                     ahead.push_back(more);
                     break;
                 }
+                let uuid = more.uuid.clone();
                 let Some(more) = taken(&out, &state, &session, more) else {
                     continue;
                 };
-                keep(&session, user_entry(json!(more)));
+                // Claude Code stores a message the running turn takes in as an attachment.
+                let queued = json!({"type": "queued_command", "commandMode": "prompt", "prompt": more, "source_uuid": uuid});
+                keep(&session, json!({"type": "attachment", "attachment": queued}));
                 answer(&mut turn, &args, &more).await;
             }
             keep(&session, turn_over());

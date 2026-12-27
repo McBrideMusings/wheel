@@ -89,6 +89,8 @@ struct State {
     steered: Mutex<Vec<(String, String)>>,
     /// The last turn's `additionalContext`.
     context: Mutex<Value>,
+    /// The running turn's `clientUserMessageId`.
+    client_id: Mutex<Value>,
 }
 
 fn home() -> PathBuf {
@@ -147,8 +149,10 @@ fn task_started(id: &str, cwd: &str) {
 }
 
 /// A turn that answered: what was said, then the turn's end.
-fn task_complete(id: &str, cwd: &str, prompt: &str, reply: &str) {
-    event(id, cwd, json!({"type": "user_message", "message": prompt}));
+fn task_complete(id: &str, cwd: &str, messages: &[(Value, &str)], reply: &str) {
+    for (client_id, message) in messages {
+        event(id, cwd, json!({"type": "user_message", "message": message, "client_id": client_id}));
+    }
     event(id, cwd, json!({"type": "agent_message", "message": reply}));
     event(id, cwd, json!({"type": "task_complete"}));
 }
@@ -156,7 +160,7 @@ fn task_complete(id: &str, cwd: &str, prompt: &str, reply: &str) {
 /// The thread's kept turns, as `thread/resume` reports them.
 fn turns(id: &str) -> Option<Vec<Value>> {
     let text = std::fs::read_to_string(rollout(id)?).ok()?;
-    let mut prompt = String::new();
+    let mut said = Vec::new();
     let mut turns = Vec::new();
     for entry in text
         .lines()
@@ -165,14 +169,14 @@ fn turns(id: &str) -> Option<Vec<Value>> {
         let payload = &entry["payload"];
         match (entry["type"].as_str(), payload["type"].as_str()) {
             (Some("event_msg"), Some("user_message")) => {
-                prompt = payload["message"].as_str().unwrap_or_default().to_string();
+                let n = said.len();
+                said.push(json!({"type": "userMessage", "id": format!("u{}-{n}", turns.len()), "clientId": payload["client_id"], "content": [{"type": "text", "text": payload["message"]}]}));
             }
             (Some("event_msg"), Some("agent_message")) => {
                 let n = turns.len();
-                turns.push(json!({"id": format!("turn-{n}"), "status": "completed", "items": [
-                    {"type": "userMessage", "id": format!("u{n}"), "content": [{"type": "text", "text": prompt}]},
-                    {"type": "agentMessage", "id": format!("m{n}"), "text": payload["message"], "phase": "final_answer"},
-                ]}));
+                let mut items = std::mem::take(&mut said);
+                items.push(json!({"type": "agentMessage", "id": format!("m{n}"), "text": payload["message"], "phase": "final_answer"}));
+                turns.push(json!({"id": format!("turn-{n}"), "status": "completed", "items": items}));
             }
             _ => {}
         }
@@ -238,6 +242,7 @@ pub async fn main() {
         voice: AtomicBool::new(false),
         steered: Mutex::new(Vec::new()),
         context: Mutex::new(Value::Null),
+        client_id: Mutex::new(Value::Null),
     });
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Ok(Some(line)) = lines.next_line().await {
@@ -333,6 +338,7 @@ pub async fn main() {
                 let turn = format!("turn-{}", state.turns.load(Ordering::SeqCst));
                 out.send(json!({"id": id, "result": {"turn": {"id": turn, "status": "inProgress", "items": []}}}));
                 *state.context.lock().unwrap() = params["additionalContext"].clone();
+                *state.client_id.lock().unwrap() = params["clientUserMessageId"].clone();
                 let prompt: String = params["input"]
                     .as_array()
                     .into_iter()
@@ -668,7 +674,9 @@ async fn run_turn(state: Arc<State>, turn: String, prompt: String, policy: Strin
     if interrupted {
         event(&thread, &cwd, json!({"type": "turn_aborted"}));
     } else {
-        task_complete(&thread, &cwd, &prompt, &reply);
+        let mut messages = vec![(state.client_id.lock().unwrap().clone(), prompt.as_str())];
+        messages.extend(steered.iter().map(|(id, text)| (json!(id), text.as_str())));
+        task_complete(&thread, &cwd, &messages, &reply);
     }
     out.notify(
         "turn/completed",
@@ -758,7 +766,7 @@ pub fn tui() -> std::io::Result<()> {
             std::thread::sleep(Duration::from_secs(3));
         }
         let reply = format!("echo: {prompt}");
-        task_complete(&session, &cwd, &prompt, &reply);
+        task_complete(&session, &cwd, &[(Value::Null, prompt.as_str())], &reply);
         writeln!(out, "{reply}")?;
         out.flush()?;
     }

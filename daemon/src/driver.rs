@@ -239,13 +239,15 @@ pub enum DriverEvent {
 
 /// What an agent sends its agent process.
 pub(crate) enum Input {
-    Prompt(String),
+    /// `id` is new for each handoff, and a harness that takes one stores the message under it.
+    Prompt { id: String, text: String },
     /// A message written while a turn runs, for an agent that takes input mid-turn.
-    Steer { turn: u64, text: String },
+    Steer { turn: u64, id: String, text: String },
     /// Take back steered messages the agent has not taken in yet.
     Withdraw { turns: Vec<u64> },
     /// Make a steered message the agent has not taken in yet interrupt the running turn.
-    SendNow { turn: u64 },
+    /// `id` is the one it is stored under if this sends it again.
+    SendNow { turn: u64, id: String },
     Cancel,
     /// `choice` is the option id the person picked, or none when the request was withdrawn.
     /// `message` is what a refusal tells the agent, when wheeld refused by a rule.
@@ -278,16 +280,16 @@ impl DriverInput {
 
     /// Start a turn with `text`. The agent runs one turn at a time; the agent sends the next
     /// only once this one has ended.
-    pub fn prompt(&self, text: String) -> Result<(), String> {
-        self.put(Input::Prompt(text))
+    pub fn prompt(&self, id: String, text: String) -> Result<(), String> {
+        self.put(Input::Prompt { id, text })
     }
 
     /// Hand the agent `text` while a turn runs, as its terminal does when a message is typed
     /// mid-turn: the agent takes it in after the tool call it is on, into the same turn, and
     /// answers both with one `TurnEnd`. It reports taking it in as `Steered { turn }`. Only for a
     /// handle whose `steers` is true.
-    pub fn steer(&self, turn: u64, text: String) -> Result<(), String> {
-        self.put(Input::Steer { turn, text })
+    pub fn steer(&self, turn: u64, id: String, text: String) -> Result<(), String> {
+        self.put(Input::Steer { turn, id, text })
     }
 
     /// Take back the steered messages of `turns` the agent has not taken in; a turn it already
@@ -299,8 +301,8 @@ impl DriverInput {
     /// Have the steered message of `turn` run at once, unless the agent already took it in: it
     /// interrupts the running turn, as the agent's terminal does for a message sent with its force
     /// key.
-    pub fn send_now(&self, turn: u64) -> Result<(), String> {
-        self.put(Input::SendNow { turn })
+    pub fn send_now(&self, turn: u64, id: String) -> Result<(), String> {
+        self.put(Input::SendNow { turn, id })
     }
 
     /// Stop the running turn; it still ends with a `TurnEnd`.

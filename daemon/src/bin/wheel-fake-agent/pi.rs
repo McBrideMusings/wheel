@@ -74,7 +74,10 @@ struct State {
 
 impl State {
     /// Add `message` to the session, writing the file with its header the first time.
-    fn keep(&self, message: Value) {
+    fn keep(&self, mut message: Value) {
+        message["timestamp"] = json!(std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64));
         let mut messages = self.messages.lock().unwrap();
         let mut file = std::fs::OpenOptions::new()
             .create(true)
