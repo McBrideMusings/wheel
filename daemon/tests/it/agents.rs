@@ -1947,12 +1947,13 @@ async fn transcript_when(
 }
 
 /// A daemon with an agent whose first task has finished, then a second daemon restarted on the
-/// same state file, after `between` runs; returns the second daemon's url and the agent's name.
+/// same state file, after `between` runs; returns the second daemon's url, the agent's name and
+/// the conversation id the pane held before the second daemon could change it.
 async fn restart_with_an_agent(
     command: &str,
     dir: &std::path::Path,
     between: impl FnOnce(),
-) -> (String, String) {
+) -> (String, String, String) {
     let state_file = dir.join("spaces.json");
     let (url, _, first_daemon) = start_daemon_with(command, Some(state_file.clone())).await;
     let (_, pane) = space(&url, "/tmp").await;
@@ -1970,17 +1971,13 @@ async fn restart_with_an_agent(
         serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
     let pane = &saved["spaces"][0]["root"];
     assert_eq!(pane["agent"], serde_json::json!(agent));
-    assert!(
-        pane["conversation"]
-            .as_str()
-            .is_some_and(|id| id.len() == 36),
-        "{pane}"
-    );
+    let conversation = saved_conversation(&state_file).expect("the pane saved its conversation");
+    assert_eq!(conversation.len(), 36, "{pane}");
     drop(ws);
     first_daemon.abort();
     between();
     let (url, _, _) = start_daemon_with(command, Some(state_file)).await;
-    (url, agent)
+    (url, agent, conversation)
 }
 
 /// Send `text` to `agent` and collect its reply until the turn ends.
@@ -2032,7 +2029,7 @@ impl Drop for Scratch {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restored_agent_pane_resumes_its_conversation() {
     let dir = Scratch::new("resume");
-    let (url, agent) =
+    let (url, agent, _) =
         restart_with_an_agent(env!("CARGO_BIN_EXE_wheel-fake-agent"), &dir.0, || {}).await;
 
     // The agent resumed the conversation, and its transcript is the agent's, as whole turns.
@@ -2077,7 +2074,7 @@ async fn a_restore_starts_one_agent_in_a_conversation_two_panes_name() {
     let dir = Scratch::new("one-holder");
     let state_file = dir.0.join("spaces.json");
     // A hand-edited layout gives a second pane the first pane's conversation.
-    let (url, agent) = restart_with_an_agent(env!("CARGO_BIN_EXE_wheel-fake-agent"), &dir.0, || {
+    let (url, agent, _) = restart_with_an_agent(env!("CARGO_BIN_EXE_wheel-fake-agent"), &dir.0, || {
         let mut saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
         let pane = saved["spaces"][0]["root"].clone();
@@ -2321,7 +2318,7 @@ async fn a_load_that_fails_leaves_only_the_notice() {
     let dir = Scratch::new("failed-load");
     // The agent's store has lost this conversation.
     let store = dir.0.join("agent-home").join("projects");
-    let (url, agent) =
+    let (url, agent, _) =
         restart_with_an_agent(env!("CARGO_BIN_EXE_wheel-fake-agent"), &dir.0, || {
             std::fs::remove_dir_all(&store).unwrap()
         })
@@ -3438,11 +3435,10 @@ async fn an_agent_pane_whose_saved_conversation_is_not_in_the_store_saves_the_ne
     let store = dir.0.join("agent-home").join("projects");
     let command = env!("CARGO_BIN_EXE_wheel-fake-agent").to_string();
     let state_file = dir.0.join("spaces.json");
-    let (url, agent) = restart_with_an_agent(&command, &dir.0, || {
+    let (url, agent, saved) = restart_with_an_agent(&command, &dir.0, || {
         std::fs::remove_dir_all(&store).unwrap();
     })
     .await;
-    let saved = saved_conversation(&state_file).expect("the pane saved its conversation");
     let mut ws = connect(&url).await;
     let (notice, events) = notice_when_up(&mut ws, &agent).await;
     assert_eq!(notice, wheel_proto::AGENT_NOT_REOPENED);
@@ -3482,7 +3478,7 @@ async fn an_agent_pane_whose_saved_conversation_will_not_read_keeps_the_saved_id
     let store = dir.0.join("agent-home").join("projects");
     let command = env!("CARGO_BIN_EXE_wheel-fake-agent").to_string();
     let state_file = dir.0.join("spaces.json");
-    let (url, agent) = restart_with_an_agent(&command, &dir.0, || {
+    let (url, agent, saved) = restart_with_an_agent(&command, &dir.0, || {
         let mut found = Vec::new();
         transcripts(&store, &mut found);
         assert!(!found.is_empty(), "the agent wrote no transcript");
@@ -3491,7 +3487,6 @@ async fn an_agent_pane_whose_saved_conversation_will_not_read_keeps_the_saved_id
         }
     })
     .await;
-    let saved = saved_conversation(&state_file).expect("the pane saved its conversation");
     let mut ws = connect(&url).await;
     let (notice, events) = notice_when_up(&mut ws, &agent).await;
     assert_eq!(notice, wheel_proto::AGENT_NOT_REOPENED);
@@ -3509,7 +3504,7 @@ async fn a_dismissed_notice_comes_down_for_every_client_and_stays_down() {
     // The agents keep their conversations in the instance's Claude config directory.
     let store = dir.0.join("agent-home").join("projects");
     let command = env!("CARGO_BIN_EXE_wheel-fake-agent").to_string();
-    let (url, agent) = restart_with_an_agent(&command, &dir.0, || {
+    let (url, agent, _) = restart_with_an_agent(&command, &dir.0, || {
         std::fs::remove_dir_all(&store).unwrap();
     })
     .await;
@@ -3694,7 +3689,7 @@ async fn attached_context(ws: &mut Ws, agent: &str, req: u64) -> Option<wheel_pr
 async fn an_agent_panes_context_use_follows_its_turns_and_survives_a_restart() {
     let dir = Scratch::new("context");
     let command = env!("CARGO_BIN_EXE_wheel-fake-agent").to_string();
-    let (url, agent) = restart_with_an_agent(&command, &dir.0, || {}).await;
+    let (url, agent, _) = restart_with_an_agent(&command, &dir.0, || {}).await;
 
     // The first turn reported 10,000 of 200,000 tokens; the pane saved it, and the restarted
     // daemon shows it before the agent has spoken.
