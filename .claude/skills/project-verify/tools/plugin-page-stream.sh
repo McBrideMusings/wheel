@@ -64,7 +64,10 @@ for c in h264 hevc; do
 <video></video>
 <pre></pre>
 <script src="../.wheel/stream.js"></script>
-<script>
+<script src="$c.js"></script>
+</html>
+HTML
+  cat >"$PKG/web/$c.js" <<JS
 const codec = "$c", video = document.querySelector("video");
 const lags = [];
 let state = "", why = "", presented = 0;
@@ -83,9 +86,7 @@ setInterval(async () => {
   document.querySelector("pre").textContent = JSON.stringify(report, null, 1);
   fetch("seen", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(report) });
 }, 500);
-</script>
-</html>
-HTML
+JS
 done
 
 w space new --dir "$PROJ" >/dev/null

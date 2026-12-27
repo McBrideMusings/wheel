@@ -156,7 +156,10 @@ and there is no Width control. Never offer all widths by default.
 
 Build it as a **prototype** (`spike build --kind prototype`, one `<template data-variant>` per option and
 a top-level `<script>`) when the person has to try it: hover, click, right-click and drag all run live
-in the frame, and the Option tabs switch between the variants. A static `--kind mockup` page shows
+in the frame, and the Option tabs switch between the variants. A page wheeld serves runs script from
+files only, so split the built prototype first (`spike page <absolute built.html> <absolute folder>`),
+rename the folder's `index.html` to `mockup.html`, and post it with every `page-N.js` beside it
+(`wheel artifact new look --renderer mockup mockup.html page-*.js`). A static `--kind mockup` page shows
 screens only; use it for looks, never for behaviour.
 
 ## Showing a change, and getting line comments: the `diff` built-in
