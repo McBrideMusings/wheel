@@ -20,7 +20,7 @@ use wheel_proto::{
     ServerMsg, ViewInfo,
 };
 
-use crate::plugin_interest::Interest;
+use crate::plugin_interest::{Changed, Interest};
 use crate::server::AppState;
 use crate::spaces::{space_panes, Spaces};
 use wheel_proto::PaneKind;
@@ -457,7 +457,7 @@ fn package(text: Result<String, String>, fallback_id: &str, scope: PluginScope, 
 }
 
 /// Every package folder under `root`, by folder name. A folder with no manifest is not a package.
-pub(crate) fn scan(root: &Path, scope: PluginScope) -> Vec<Package> {
+fn scan(root: &Path, scope: PluginScope) -> Vec<Package> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
@@ -467,18 +467,19 @@ pub(crate) fn scan(root: &Path, scope: PluginScope) -> Vec<Package> {
         .filter(|p| p.is_dir())
         .collect();
     dirs.sort();
-    dirs.into_iter()
-        .filter_map(|dir| {
-            let name = dir.file_name()?.to_str()?.to_string();
-            let manifest = dir.join(MANIFEST);
-            if !manifest.is_file() {
-                return None;
-            }
-            let text = std::fs::read_to_string(&manifest)
-                .map_err(|e| format!("{} cannot be read: {e}", manifest.display()));
-            Some(package(text, &name, scope, Files::Dir(dir)))
-        })
-        .collect()
+    dirs.into_iter().filter_map(|dir| load(dir, scope)).collect()
+}
+
+/// The package in folder `dir`; none with no manifest.
+pub(crate) fn load(dir: PathBuf, scope: PluginScope) -> Option<Package> {
+    let name = dir.file_name()?.to_str()?.to_string();
+    let manifest = dir.join(MANIFEST);
+    if !manifest.is_file() {
+        return None;
+    }
+    let text = std::fs::read_to_string(&manifest)
+        .map_err(|e| format!("{} cannot be read: {e}", manifest.display()));
+    Some(package(text, &name, scope, Files::Dir(dir)))
 }
 
 fn builtin_packages() -> Vec<Package> {
@@ -833,7 +834,7 @@ struct TooLarge;
 
 /// Folders a package's modules are never looked for in: hidden ones, and the ones a backend
 /// installs packages or writes its build into.
-pub(crate) fn skipped_folder(name: &str) -> bool {
+fn skipped_folder(name: &str) -> bool {
     name.starts_with('.') || matches!(name, "node_modules" | "target" | "build" | "dist" | "vendor")
 }
 
@@ -962,6 +963,8 @@ struct Target {
 /// The running watch: the folders it covers, and the task that owns its watchers.
 pub(crate) struct Watch {
     targets: Vec<Target>,
+    /// What the task reads next, as an event tells it.
+    wake: mpsc::UnboundedSender<Changed>,
     task: JoinHandle<()>,
 }
 
@@ -986,12 +989,14 @@ fn inode(path: &Path) -> u64 {
 }
 
 /// `path` with symlinks resolved as far as it exists; the part that does not exist stays as it is.
-fn real_path(path: &Path) -> PathBuf {
+pub(crate) fn real_path(path: &Path) -> PathBuf {
     let Some(ancestor) = path.ancestors().find(|a| a.exists()) else {
         return path.to_path_buf();
     };
     let rest = path.strip_prefix(ancestor).unwrap_or(Path::new(""));
-    ancestor.canonicalize().unwrap_or_else(|_| ancestor.to_path_buf()).join(rest)
+    let real = ancestor.canonicalize().unwrap_or_else(|_| ancestor.to_path_buf());
+    // Joining nothing would end the path in a `/`.
+    if rest.as_os_str().is_empty() { real } else { real.join(rest) }
 }
 
 /// The real folders the package links in `plugins` point to.
@@ -1260,14 +1265,14 @@ impl AppState {
             return;
         };
         if let Some(state) = self.me.upgrade() {
-            drop(runtime.spawn_blocking(move || state.plugin_sync()));
+            drop(runtime.spawn_blocking(move || state.plugin_sync(false)));
         }
     }
 
     /// [`AppState::sync_plugin_watch`], returning when the watch is up to date.
     pub async fn sync_plugin_watch_now(&self) {
         if let Some(state) = self.me.upgrade() {
-            let _ = tokio::task::spawn_blocking(move || state.plugin_sync()).await;
+            let _ = tokio::task::spawn_blocking(move || state.plugin_sync(false)).await;
         }
     }
 
@@ -1312,8 +1317,10 @@ impl AppState {
 
     /// Forget closed panes, remember the script each new plugin pane shows, and restart the watch
     /// when the folders to watch are not the ones being watched. Blocking. Returns whether a new
-    /// watch started, which reads every script once the folders are quiet.
-    fn plugin_sync(&self) -> bool {
+    /// watch started, which reads every script once the folders are quiet. A caller that does not
+    /// send what changed itself (`broadcasts`) has the watch do it when a folder or package
+    /// differs from the last sync's: the event for it then finds nothing new.
+    fn plugin_sync(&self, broadcasts: bool) -> bool {
         // One sync at a time; the guard also serializes the swap of the watch.
         let mut watch = self.plugin_watch.lock().unwrap();
         // The layout or a plugin folder changed: a pane may be gone, of another kind, or no
@@ -1321,7 +1328,7 @@ impl AppState {
         let _ = self.grants_changed.send(());
         // Read before the panes and views: an event ignored under the last interest is then
         // already in what they read.
-        let wanted = self.plugin_interest_read();
+        let (wanted, differs) = self.plugin_interest_read();
         self.plugin_census(false);
         let panes = plugin_panes_of(&self.spaces.lock().unwrap());
         {
@@ -1350,13 +1357,16 @@ impl AppState {
         };
         let targets = watch_targets(&wanted);
         if watch.as_ref().map_or(targets.is_empty(), |w| w.targets == targets) {
+            if let Some(watch) = watch.as_ref().filter(|_| differs && !broadcasts) {
+                let _ = watch.wake.send(Changed::all());
+            }
             return false;
         }
         if targets.is_empty() {
             *watch = None;
             return false;
         }
-        let (mut watchers, mut rx) = match watch_targets_start(&targets, self.plugin_interest.clone()) {
+        let (mut watchers, wake, mut rx) = match watch_targets_start(&targets, self.plugin_interest.clone()) {
             Ok(w) => w,
             Err(e) => {
                 tracing::warn!(error = %e, "could not watch the plugin folders; a saved script shows only after the pane reopens");
@@ -1369,26 +1379,32 @@ impl AppState {
             let _watchers = &mut watchers;
             // The first read takes no event: a save between the last read and this watch raised
             // none.
-            let mut first = true;
+            let mut first = Some(Changed::all());
             loop {
-                if !first && rx.recv().await.is_none() {
-                    return;
-                }
-                first = false;
+                let mut changed = match first.take() {
+                    Some(all) => all,
+                    None => match rx.recv().await {
+                        Some(changed) => changed,
+                        None => return,
+                    },
+                };
                 // Read once the folders have been quiet for DEBOUNCE: a save is often several
                 // events, and a read inside one can find a file truncated and not yet written. A
                 // folder that is never quiet (a backend's log under it) is read after QUIET_MAX.
-                crate::fswatch::settle(&mut rx, DEBOUNCE, QUIET_MAX).await;
+                for more in crate::fswatch::settle(&mut rx, DEBOUNCE, QUIET_MAX).await {
+                    changed.add(more);
+                }
                 let Some(state) = me.upgrade() else { return };
-                let _ = tokio::task::spawn_blocking(move || state.plugin_files_changed()).await;
+                let _ = tokio::task::spawn_blocking(move || state.plugin_files_changed(changed)).await;
             }
         });
-        *watch = Some(Watch { targets, task });
+        *watch = Some(Watch { targets, wake, task });
         true
     }
 
-    /// The folders to watch for plugins, after noting which changes under them matter.
-    fn plugin_interest_read(&self) -> Vec<PathBuf> {
+    /// The folders to watch for plugins, after noting which changes under them matter, and
+    /// whether what is noted differs from before.
+    fn plugin_interest_read(&self) -> (Vec<PathBuf>, bool) {
         let cwds: Vec<String> = self.spaces.lock().unwrap().spaces.iter().map(|s| s.dir()).collect();
         let mut folders: Vec<PathBuf> = cwds.iter().flat_map(|cwd| project_plugin_dirs(cwd)).collect();
         if !folders.is_empty() {
@@ -1404,25 +1420,60 @@ impl AppState {
         // Events name real paths (/private/var, not /var), so compare against those.
         let real = |paths: &[PathBuf]| paths.iter().map(|p| real_path(p)).collect();
         let interest = Interest::read(real(&folders), real(&wanted));
-        *self.plugin_interest.write().unwrap() = interest;
-        wanted
+        let mut noted = self.plugin_interest.write().unwrap();
+        let differs = *noted != interest;
+        *noted = interest;
+        (wanted, differs)
     }
 
-    /// Something under a watched folder changed: re-point the watch (a folder may have appeared,
-    /// or been removed and made again), then send what changed. A new watch does the read itself.
-    fn plugin_files_changed(&self) {
+    /// Something under a watched folder changed. A change inside packages whose manifests stand
+    /// is read for those alone. Else: re-point the watch (a folder may have appeared, or been
+    /// removed and made again), then send what changed. A new watch does the read itself.
+    fn plugin_files_changed(&self, changed: Changed) {
+        if !changed.all && self.plugin_packages_changed(&changed.packages) {
+            return;
+        }
         self.plugin_census(true);
         self.link_cache.invalidate_all();
-        if !self.plugin_sync() {
-            self.plugin_broadcast_changes();
+        if !self.plugin_sync(true) {
+            self.plugin_broadcast_changes(None);
         }
     }
 
-    /// Read each plugin pane's script and modules and send every client the ones that now differ
-    /// from what the last broadcast carried.
-    fn plugin_broadcast_changes(&self) {
+    /// Send what changed of the packages in `roots`, reading no other. False, having sent
+    /// nothing, when one's manifest changed.
+    fn plugin_packages_changed(&self, roots: &BTreeSet<PathBuf>) -> bool {
+        let mut plugins = BTreeSet::new();
+        {
+            // As a sync holds it, which also reads the packages and the views.
+            let _watch = self.plugin_watch.lock().unwrap();
+            let (mut links, mut views) = (false, false);
+            for root in roots {
+                let Some(manifest) = self.plugin_interest.write().unwrap().reread(root) else { return false };
+                if let Some(info) = manifest {
+                    links |= !info.links.is_empty();
+                    views |= !info.views.is_empty();
+                    plugins.insert(info.id);
+                }
+            }
+            if links {
+                self.link_cache.invalidate_all();
+            }
+            if views {
+                self.views_broadcast();
+            }
+        }
+        if !plugins.is_empty() {
+            self.plugin_broadcast_changes(Some(&plugins));
+        }
+        true
+    }
+
+    /// Read each plugin pane's script and modules, of the `only` plugins when given, and send
+    /// every client the ones that now differ from what the last broadcast carried.
+    fn plugin_broadcast_changes(&self, only: Option<&BTreeSet<String>>) {
         let panes = plugin_panes_of(&self.spaces.lock().unwrap());
-        for p in panes {
+        for p in panes.into_iter().filter(|p| only.is_none_or(|ids| ids.contains(&p.plugin))) {
             let shown = match self.plugin_shown(&p) {
                 Ok(read) => read,
                 Err(e) => {
@@ -1460,11 +1511,14 @@ impl AppState {
     }
 }
 
-/// Start a watcher per target, sending `()` for each event that can change what a plugin shows.
+/// The watchers, and both ends of what they send the reader.
+type Watching = (Vec<crate::fswatch::Handle>, mpsc::UnboundedSender<Changed>, mpsc::UnboundedReceiver<Changed>);
+
+/// Start a watcher per target, sending what each event calls for reading again, when anything.
 fn watch_targets_start(
     targets: &[Target],
     interest: Arc<RwLock<Interest>>,
-) -> Result<(Vec<crate::fswatch::Handle>, mpsc::UnboundedReceiver<()>), String> {
+) -> Result<Watching, String> {
     let (tx, rx) = mpsc::unbounded_channel();
     let mut watchers = Vec::new();
     for target in targets {
@@ -1476,10 +1530,12 @@ fn watch_targets_start(
                 return;
             }
             let interest = interest.read().unwrap();
-            // A rescan says changes under a folder were dropped, so it is read whatever changed.
-            let relevant = |p: &PathBuf| interest.relevant(p) || (event.need_rescan() && interest.covers(p));
-            if event.paths.iter().any(relevant) {
-                let _ = tx.send(());
+            let mut changed = Changed::default();
+            for path in &event.paths {
+                changed.add(interest.touched(path, event.need_rescan()));
+            }
+            if !changed.is_empty() {
+                let _ = tx.send(changed);
             }
         })
         .map_err(|e| e.to_string())?;
@@ -1493,7 +1549,7 @@ fn watch_targets_start(
             .map_err(|e| format!("{}: {e}", target.path.display()))?;
         watchers.push(watcher);
     }
-    Ok((watchers, rx))
+    Ok((watchers, tx, rx))
 }
 
 /// What a plugin pane shows, as clients last had it.
@@ -1621,9 +1677,9 @@ pub(crate) type Seen = HashMap<String, ((String, String), Shown)>;
 
 #[cfg(test)]
 mod tests {
-    /// Each `()` the watch sends is one re-read of every plugin.
+    /// A build writing under a package reads that package alone, never everything.
     #[tokio::test]
-    async fn a_build_writing_under_a_linked_package_wakes_no_read_and_a_saved_script_does() {
+    async fn a_write_under_a_package_reads_that_package_and_one_outside_reads_nothing() {
         let root = std::env::temp_dir().join(format!("wheel-plugin-build-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (folder, package) = (root.join("plugins"), root.join("package"));
@@ -1636,27 +1692,77 @@ mod tests {
         let (folder, package) = (real_path(&folder), real_path(&package));
         let wanted = vec![folder.clone(), package.clone()];
         let interest = Arc::new(RwLock::new(Interest::read(vec![folder], wanted.clone())));
-        let (_watchers, mut rx) = watch_targets_start(&watch_targets(&wanted), interest).unwrap();
+        let (_watchers, _wake, mut rx) = watch_targets_start(&watch_targets(&wanted), interest).unwrap();
         // The events of making the fixture can arrive after the watch starts.
         let second = std::time::Duration::from_secs(1);
         tokio::time::sleep(second).await;
         while rx.try_recv().is_ok() {}
 
+        std::fs::write(root.join("unrelated"), "x").unwrap();
+        assert!(tokio::time::timeout(second, rx.recv()).await.is_err(), "a write outside every package woke a read");
+
         std::fs::create_dir_all(package.join("target/debug")).unwrap();
         std::fs::create_dir_all(package.join("node_modules/dep")).unwrap();
-        std::fs::create_dir_all(package.join(".git")).unwrap();
-        for i in 0..20 {
-            std::fs::write(package.join(format!("target/debug/unit{i}.o")), "x").unwrap();
-            std::fs::write(package.join("node_modules/dep/index.luau"), format!("return {i}")).unwrap();
-            std::fs::write(package.join(".git/index"), "x").unwrap();
-            std::fs::write(package.join("backend.log"), format!("line {i}")).unwrap();
-        }
-        assert!(tokio::time::timeout(second, rx.recv()).await.is_err(), "a build's writes woke a read");
-
+        std::fs::write(package.join("target/debug/unit.o"), "x").unwrap();
+        std::fs::write(package.join("node_modules/dep/index.js"), "x").unwrap();
         std::fs::write(package.join("main.luau"), "-- two").unwrap();
-        let woke = tokio::time::timeout(5 * second, rx.recv()).await;
-        assert_eq!(woke, Ok(Some(())), "a saved script woke no read");
+        let mut changed = tokio::time::timeout(5 * second, rx.recv()).await.unwrap().unwrap();
+        for more in crate::fswatch::settle(&mut rx, second, 5 * second).await {
+            changed.add(more);
+        }
+        assert!(!changed.all, "writes inside a package read everything");
+        assert_eq!(changed.packages, BTreeSet::from([package]));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A package's link repointed, then a layout change before its event: the change's sync
+    /// records the new link, so it has to send what it points to.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_package_repointed_just_before_a_sync_still_reaches_its_pane() {
+        let base = crate::test_support::scratch();
+        let dir = base.join("space");
+        let plugins = project_plugins(dir.to_str().unwrap());
+        let make = |folder: &Path, source: &str| {
+            std::fs::create_dir_all(folder).unwrap();
+            let manifest = "[plugin]\nid = \"p\"\nversion = \"1\"\n[[pane]]\nid = \"a\"\ntitle = \"A\"\nscript = \"main.luau\"\n";
+            std::fs::write(folder.join(MANIFEST), manifest).unwrap();
+            std::fs::write(folder.join("main.luau"), source).unwrap();
+        };
+        // Made and linked now, so that every one is watched and the repoint changes no watch.
+        std::fs::create_dir_all(&plugins).unwrap();
+        for round in 0..=5 {
+            make(&base.join(format!("v{round}")), &format!("-- {round}"));
+            std::os::unix::fs::symlink(base.join(format!("v{round}")), plugins.join(format!("z{round}"))).unwrap();
+        }
+        std::os::unix::fs::symlink(base.join("v0"), plugins.join("p")).unwrap();
+        std::fs::write(dir.join("wheel.toml"), "").unwrap();
+        let state = AppState::new("/dev/null".into(), "t".into(), base.join("inst"), "/bin/false".into());
+        let space = state.space_create(Some(dir.to_str().unwrap().into()), None, None, None).unwrap();
+        let wheel_proto::Node::Pane { id: pane, .. } = space.root else { panic!("a new space is one pane") };
+        let shows = wheel_proto::PluginPaneRef { plugin: "p".into(), pane: "a".into() };
+        state.pane_set_kind(&pane, wheel_proto::NewPaneKind::Plugin, None, None, None, Some(shows)).await.unwrap();
+        state.sync_plugin_watch_now().await;
+        let mut events = state.global.subscribe();
+        for round in 1..=5 {
+            // The watch's first read and the last round's events are done.
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            let new = base.join(format!("v{round}"));
+            let source = format!("-- {round}");
+            std::os::unix::fs::symlink(&new, base.join("next")).unwrap();
+            std::fs::rename(base.join("next"), plugins.join("p")).unwrap();
+            state.sync_plugin_watch_now().await;
+            let sent = async {
+                loop {
+                    if let ServerMsg::PluginSource { source: got, .. } = events.recv().await.unwrap() {
+                        if got == source {
+                            return;
+                        }
+                    }
+                }
+            };
+            let sent = tokio::time::timeout(std::time::Duration::from_secs(5), sent).await;
+            assert!(sent.is_ok(), "round {round}: the repointed package's script never reached the pane");
+        }
     }
 
     #[test]
