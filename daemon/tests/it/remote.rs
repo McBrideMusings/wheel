@@ -643,14 +643,45 @@ async fn local_req(ws: &mut Local, frame: serde_json::Value) -> serde_json::Valu
     panic!("no reply to {req}");
 }
 
-/// `local_req` for a request a scripted peer answers while it waits.
+/// `local_req` for a request a scripted peer answers while it waits. An error reply while the peer
+/// still waits fails the test: wheeld is not going to send the frame the peer waits for.
 async fn local_req_after(
     ws: &mut Local,
     frame: serde_json::Value,
     peer: impl std::future::Future<Output = ()>,
 ) -> serde_json::Value {
-    let (reply, ()) = tokio::join!(local_req(ws, frame), peer);
-    reply
+    let (reply, peer) = (local_req(ws, frame), std::pin::pin!(peer));
+    let reply = std::pin::pin!(reply);
+    match futures_util::future::select(peer, reply).await {
+        futures_util::future::Either::Left(((), reply)) => reply.await,
+        futures_util::future::Either::Right((reply, peer)) => {
+            assert_ne!(reply["ev"], "error", "{reply}");
+            peer.await;
+            reply
+        }
+    }
+}
+
+/// Offer to render, and return once wheeld has taken the offer. wheeld answers nothing to it but
+/// handles one connection's frames in order, so the reply to a `status` sent after it is the proof.
+async fn offer_render<S>(ws: &mut S, kind: &str)
+where
+    S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
+        + futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+        + Unpin,
+{
+    let offer = serde_json::json!({"op":"render_offer","kind":kind});
+    ws.send(Message::text(offer.to_string())).await.unwrap();
+    ws.send(Message::text(r#"{"op":"status","req":0}"#)).await.unwrap();
+    while let Some(msg) = ws.next().await {
+        if let Message::Text(text) = msg.unwrap() {
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            if value["ev"] == "status" && value["req"] == 0 {
+                return;
+            }
+        }
+    }
+    panic!("the connection closed before wheeld took the {kind} offer");
 }
 
 #[tokio::test]
@@ -714,7 +745,7 @@ async fn page_commands_reach_the_phone_while_it_is_attached() {
         .await
         .unwrap();
     next_event(&mut phone, "paired").await.unwrap();
-    phone.send(Message::text(r#"{"op":"render_offer","kind":"phone"}"#)).await.unwrap();
+    offer_render(&mut phone, "phone").await;
 
     let console = |req: u64, reset: bool, text: &str| {
         serde_json::json!({"op":"pane_console","req":req,"pane":pane,"reset":reset,
@@ -752,7 +783,7 @@ async fn page_commands_reach_the_phone_while_it_is_attached() {
         tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{local}/ws?token={token}"))
             .await
             .unwrap();
-    mac.send(Message::text(r#"{"op":"render_offer","kind":"mac"}"#)).await.unwrap();
+    offer_render(&mut mac, "mac").await;
     assert_eq!(local_req(&mut mac, console(20, true, "from mac")).await["ev"], "ok");
     phone.send(Message::text(console(21, true, "from phone").to_string())).await.unwrap();
     next_event(&mut phone, "ok").await.unwrap();
@@ -856,7 +887,7 @@ async fn a_page_command_moves_the_one_browser_it_names_and_typed_text_moves_none
 
     // The Mac app: a local connection that offers to render.
     let mut mac = connect().await;
-    mac.send(Message::text(r#"{"op":"render_offer","kind":"mac"}"#)).await.unwrap();
+    offer_render(&mut mac, "mac").await;
 
     // With no `on`, wheeld only resolves the text and replies; no browser is asked.
     let opened = local_req(&mut cli, open(4, "example.test/a b", None)).await;
@@ -894,7 +925,7 @@ async fn a_page_command_moves_the_one_browser_it_names_and_typed_text_moves_none
         .await
         .unwrap();
     next_event(&mut phone, "paired").await.unwrap();
-    phone.send(Message::text(r#"{"op":"render_offer","kind":"phone"}"#)).await.unwrap();
+    offer_render(&mut phone, "phone").await;
     let opened = local_req_after(&mut cli, open(7, "example.test/four", Some("phone")), async {
         let asked = next_event(&mut phone, "inspect_pane").await.unwrap();
         assert_eq!(asked["action"], "open");
@@ -1852,9 +1883,7 @@ async fn a_paired_mac_draws_mac_shots_and_only_a_phone_offer_counts_as_a_phone()
 
     // The Mac app attached to this wheeld remotely: a paired device that offers as the Mac.
     let (mut mac, mac_credential) = pair("Remote%20Mac").await;
-    mac.send(Message::text(r#"{"op":"render_offer","kind":"mac"}"#)).await.unwrap();
-    mac.send(Message::text(r#"{"op":"status","req":1}"#)).await.unwrap();
-    next_event(&mut mac, "status").await.unwrap();
+    offer_render(&mut mac, "mac").await;
 
     // A plain shot is the Mac's, so the remote Mac draws it.
     let out = dir.0.join("mac.png");
@@ -1898,9 +1927,7 @@ async fn a_paired_mac_draws_mac_shots_and_only_a_phone_offer_counts_as_a_phone()
 
     // A paired phone offers as the phone: it answers only `--on phone`; a plain shot stays the Mac's.
     let (mut phone, phone_credential) = pair("Test%20phone").await;
-    phone.send(Message::text(r#"{"op":"render_offer","kind":"phone"}"#)).await.unwrap();
-    phone.send(Message::text(r#"{"op":"status","req":1}"#)).await.unwrap();
-    next_event(&mut phone, "status").await.unwrap();
+    offer_render(&mut phone, "phone").await;
     let out = dir.0.join("phone.png");
     let reply = local_req_after(&mut cli, shot(20, &out, Some("phone")), draw(&mut phone, remote, &fingerprint, &phone_credential)).await;
     assert_eq!(reply["ev"], "pane_shot", "{reply}");
