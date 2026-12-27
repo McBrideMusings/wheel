@@ -269,14 +269,12 @@ fn attempt(job: Start, running: &mut HashMap<u64, SendRef>, events: &mpsc::Sende
     if !job.wanted.load(Ordering::SeqCst) {
         return None;
     }
+    #[cfg(not(test))]
     let started = start(&job, events);
     #[cfg(test)]
-    let started = match started {
-        Ok(stream) if test_system::refused(&job.dir) => {
-            stop(stream);
-            Err(notify::Error::generic("refused by the test"))
-        }
-        other => other,
+    let started = match test_system::refused(&job.dir) {
+        true => Err(notify::Error::generic("refused by the test")),
+        false => start(&job, events),
     };
     match started {
         Ok(stream) => {
