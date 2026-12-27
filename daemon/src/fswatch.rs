@@ -50,6 +50,12 @@ fn hub() -> &'static Mutex<Hub> {
     })
 }
 
+/// Stand in for a system slow to start a watch: none starts while this is held.
+#[cfg(test)]
+pub(crate) fn hold() -> impl Drop {
+    hub().lock().unwrap()
+}
+
 /// Whether `path` is in the folder `dir` a handle watches with `mode`: the folder itself or what
 /// sits in it, and for a recursive watch anything below it.
 fn holds(dir: &Path, mode: RecursiveMode, path: &Path) -> bool {

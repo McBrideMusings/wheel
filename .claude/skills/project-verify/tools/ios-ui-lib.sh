@@ -20,7 +20,8 @@ SHOTS="${WHEEL_SHOTS:-$SCR/shots}"
 SYNC="$SCR/sync"
 mkdir -p "$SHOTS" "$SYNC"
 
-# ios_ui_start <test> [VAR=value ...]: pair a fresh install on a pool simulator and start the test.
+# ios_ui_start <test> [VAR=value ...]: pair a fresh install on a pool simulator and start the test. A script with a
+# second daemon exports SECOND_DAEMON_URL and SECOND_DAEMON_TOKEN: its code reaches the test as WHEEL_PAIR_SECOND.
 ios_ui_start() {
   local test="$1" kv; shift
   UDID="$("$SIM" acquire)"
@@ -35,7 +36,12 @@ ios_ui_start() {
   local gate=(); command -v turnstile >/dev/null && gate=(turnstile run --)
   rm -f "$SCR/started"
   env "${envs[@]}" ${gate[@]+"${gate[@]}"} bash -c 'code="$("$1" --url "$2" --token-file "$3" remote pair --address 127.0.0.1)" || exit 1
-    : >"$4"; shift 4; TEST_RUNNER_WHEEL_PAIR_JSON="$code" exec xcodebuild "$@"' _ "$WHEEL" "ws://127.0.0.1:$PORT/ws" "$INST/token" "$SCR/started" \
+    : >"$4"
+    if [ -n "${SECOND_DAEMON_URL:-}" ]; then
+      TEST_RUNNER_WHEEL_PAIR_SECOND="$("$1" --url "$SECOND_DAEMON_URL" --token-file "$SECOND_DAEMON_TOKEN" remote pair --address 127.0.0.1)" || exit 1
+      export TEST_RUNNER_WHEEL_PAIR_SECOND
+    fi
+    shift 4; TEST_RUNNER_WHEEL_PAIR_JSON="$code" exec xcodebuild "$@"' _ "$WHEEL" "ws://127.0.0.1:$PORT/ws" "$INST/token" "$SCR/started" \
     test-without-building -xctestrun "$xrun" -destination "id=$UDID" \
     -only-testing:"WheelPhoneUITests/$test" >"$SCR/xcodebuild.log" 2>&1 &
   TPID=$!

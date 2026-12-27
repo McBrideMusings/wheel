@@ -2398,6 +2398,8 @@ impl AppState {
         new: PaneKind,
         watching: Option<(ArtifactRef, String)>,
     ) -> Result<PaneKind, String> {
+        // One swap at a time: a pane's page state is keyed by its id, so a late one would act on a newer one's.
+        let _swap = self.swaps.lock().unwrap();
         let mut spaces = self.spaces.lock().unwrap();
         // The pane may have closed while the shell started.
         let Some(slot) = spaces
@@ -2429,7 +2431,14 @@ impl AppState {
             *title = None;
         }
         if let Some((artifact, cwd)) = &watching {
+            // The system can take seconds to start a watch, and every status takes this lock.
+            drop(spaces);
             self.show_artifact(pane, artifact, cwd);
+            spaces = self.spaces.lock().unwrap();
+            // The pane may have closed meanwhile; no other swap runs until this one returns.
+            if !matches!(spaces.spaces.iter().find_map(|s| space_find(s, pane)), Some(PaneKind::Web { .. })) {
+                self.drop_artifact(pane);
+            }
         }
         // A new agent may have its conversation id already.
         self.sync_conversations(&mut spaces);
@@ -4206,6 +4215,36 @@ fn save(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_status_does_not_wait_for_a_web_panes_watch() {
+        use wheel_proto::{ArtifactRef, ArtifactScope, PaneKind};
+        let scratch = crate::test_support::scratch().canonicalize().unwrap();
+        let state = crate::server::AppState::new("/dev/null".into(), "t".into(), scratch.join("inst"), "/bin/false".into());
+        state.space_create(Some(scratch.display().to_string()), None, None, None).unwrap();
+        let pane = super::space_panes(&state.listing().spaces[0])[0].0.to_string();
+        let artifact = ArtifactRef::new(ArtifactScope::Machine, "x").unwrap();
+        let held = crate::fswatch::hold();
+        let (swapping, id, runtime) = (state.clone(), pane.clone(), tokio::runtime::Handle::current());
+        let cwd = scratch.display().to_string();
+        let swap = std::thread::spawn(move || {
+            let _in = runtime.enter();
+            let web = PaneKind::Web { artifact: artifact.clone(), extra: Default::default() };
+            swapping.install(&id, web, Some((artifact, cwd)))
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let listing = state.clone();
+        std::thread::spawn(move || {
+            while !matches!(super::space_find(&listing.listing().spaces[0], &pane), Some(PaneKind::Web { .. })) {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            tx.send(())
+        });
+        let listed = rx.recv_timeout(std::time::Duration::from_secs(5));
+        drop(held);
+        assert_eq!(listed, Ok(()), "the listing waited for the watch");
+        swap.join().unwrap().unwrap();
+    }
+
     #[test]
     fn a_projects_files_are_its_own_then_every_one_above_it_but_the_machines() {
         let root = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("wheel-files-{}", std::process::id()));
