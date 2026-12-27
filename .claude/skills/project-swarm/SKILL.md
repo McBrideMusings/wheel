@@ -17,7 +17,7 @@ Turnstile queues these across the machine. Call `cargo`, `swift`, `xcodebuild` a
 - `python3 clients/gpui/tools/build.py dev` for the Mac app
 - `xcodegen generate` followed by `xcodebuild … build` for the iOS app
 - `xcodebuild -scheme WheelUI -destination 'generic/platform=iOS Simulator' build` from `apple/WheelUI` (no simulator is booted; give it `-derivedDataPath $DD-ios`)
-- every `xcodebuild` takes `-clonedSourcePackagesDirPath ~/Library/Developer/Xcode/SharedSourcePackages/wheel`, which `ios-checks.sh` and `deploy-phone.sh` pass themselves: the SwiftPM clones are shared safely, so a worker's first build skips cloning them; its `-derivedDataPath` stays its own, since two builds in one fail with `build.db: database is locked`
+- every `xcodebuild` takes a `-derivedDataPath` of this worktree's own and no `-clonedSourcePackagesDirPath`, so its SwiftPM checkouts sit in `<derived data>/SourcePackages`: a checkout folder holds one version of each package, and checkouts resolve different versions (`Package.resolved` is gitignored), so a second worktree resolving into a shared folder removes source files from under the first one's build. Two builds in one `-derivedDataPath` fail with `build.db: database is locked`
 - a check script that starts its own wheeld and drives it for more than a few seconds
 
 Run the full `cargo test` once per round of edits, not after every file.
