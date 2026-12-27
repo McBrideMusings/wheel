@@ -669,7 +669,9 @@ async fn term_send_presses_named_keys() {
     .await;
     assert_eq!(read.status.code(), Some(0));
     // Ctrl-C ends a foreground sleep, so the prompt takes the next command.
-    ok(&d, &["term", "send", &id, "sleep 30", "--key", "enter"]).await;
+    ok(&d, &["term", "send", &id, "sh -c 'echo go-$((1+2)); exec sleep 30'", "--key", "enter"]).await;
+    // Only once the foreground child runs: an earlier Ctrl-C can leave the sleep to run.
+    ok(&d, &["term", "read", &id, "--until", "go-3", "--timeout", "10"]).await;
     ok(&d, &["term", "send", &id, "", "--key", "ctrl-c"]).await;
     ok(
         &d,
