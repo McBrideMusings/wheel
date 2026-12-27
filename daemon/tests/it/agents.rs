@@ -1169,14 +1169,8 @@ async fn running_background_tasks_reach_clients_with_command_call_and_live_outpu
 
     // Stopping the command asks the agent; it leaves the running list for the finished one,
     // stopped, with the last lines it wrote.
-    send(&mut ws, ClientMsg::TaskStop { req: Some(43), agent: agent.clone(), task: "bash-1".into() }).await;
-    loop {
-        match recv(&mut ws).await {
-            ServerMsg::Ok { req: 43 } => break,
-            ServerMsg::Error { req: Some(43), message, .. } => panic!("task stop failed: {message}"),
-            _ => {}
-        }
-    }
+    // The footer the stop causes can arrive before the reply, so `client_op` keeps it.
+    client_op(&mut ws, 43, ClientMsg::TaskStop { req: Some(43), agent: agent.clone(), task: "bash-1".into() }).await;
     let footer = footer_until(&mut ws, &agent, |f| f.tasks.len() == 2 && f.finished.len() == 1).await;
     assert!(footer.stops_tasks, "Claude Code stops one task on request");
     let stopped = &footer.finished[0];
