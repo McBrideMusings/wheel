@@ -42,6 +42,20 @@ expect_exit_out 6 "person's to answer" "it answers no permission request" c perm
 expect_exit_out 6 "person's to answer" "it sets no permission mode" c agent config nosuch mode bypassPermissions
 expect_exit_out 6 "device is let in" "it enrols no tailnet" c config set server.tailnet.enabled true
 expect_exit 0 "it reports its own pane" c pane report working --pane "$P"
+expect_exit_out 6 "device is let in" "it opens no remote listener" c config set remote.listen 0.0.0.0:7999 --machine
+expect_exit_out 6 "device is let in" "it admits no tailnet login" c config set server.tailnet.allow someone --machine
+# toast <pane>: a child of pane P asks for a notification button's command to run as <pane>.
+toast() {
+  node -e '
+    const [url, pane, out] = process.argv.slice(1);
+    const ws = new WebSocket(url);
+    ws.onopen = () => ws.send(JSON.stringify({ op: "toast_run", req: 1, label: "x", command: `echo ran >>${out}`, pane }));
+    ws.onmessage = (m) => { const r = JSON.parse(m.data); if (r.req === 1) { console.log(r.ev || r.op, r.message || ""); ws.close(); } };
+  ' "ws://127.0.0.1:$PORT/ws?token=$(cat "$CHILD")" "$1" "$SCR/toasted"
+}
+expect_out "may not act as $W2" "it runs no notification button as another pane" toast "$W2"
+check "and the command did not run" test ! -e "$SCR/toasted"
+expect_out "ok" "it runs one as its own pane" toast "$P"
 expect_exit_out 6 "may not act as $W2" "it reports no other pane" c pane report working --pane "$W2"
 expect_exit_out 6 "may not act as $W2" "it invokes no action as another pane" c plugin action "$W2" wheel.store.put --args '{}'
 expect_exit 0 "it still opens panes" c pane split "$P" down
@@ -58,9 +72,19 @@ check "the fake agent is adopted" grep -q '"agent": *{' <<<"$(w space ls)"
 w pane report needs_you --pane "$P"
 : >"$SCR/typed"
 expect_exit_out 6 "waits on a permission prompt" "it types nothing into a waiting agent" c term send "$P" y
+expect_exit 0 "it may report its own agent working" c pane report working --pane "$P"
+expect_exit_out 6 "waits on a permission prompt" "and still types nothing" c term send "$P" y --enter
+expect_exit_out 6 "waits on a permission prompt" "nor sends it a message" c agent send "$P" y
+expect_exit 0 "it may restart wheeld" c restart
+sleep 1
+for _ in $(seq 1 50); do c status >/dev/null 2>&1 && break; sleep 0.2; done
+expect_exit_out 6 "waits on a permission prompt" "after the restart it still types nothing" c term send "$P" y
+w term send "$P" $'\e[I' >/dev/null
+expect_exit_out 6 "waits on a permission prompt" "a focus report does not end the wait" c term send "$P" y
 sleep 0.3
-eq "and nothing arrived" "$(cat "$SCR/typed")" ""
-expect_exit 0 "the person's token types" w term send "$P" y
+eq "and nothing of the child's arrived" "$(tr -d '\033[I' <"$SCR/typed")" ""
+expect_exit 0 "the person's token types" w term send "$P" 1
+expect_exit 0 "and the child types once the person has answered" c term send "$P" y
 w term send "$P" --key ctrl-c >/dev/null
 
 # --- the page's own token ----------------------------------------------------------------

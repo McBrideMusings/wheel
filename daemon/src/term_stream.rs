@@ -110,6 +110,9 @@ async fn stream(socket: WebSocket, state: Arc<AppState>, term: Arc<Term>, from: 
                             }
                             std::future::pending::<()>().await;
                         }
+                        if !child && crate::tokens::answers_a_prompt(&bytes) {
+                            state.waiting.remove(&term.id);
+                        }
                         state.term_input_answers_prompt(&term.id, &bytes);
                         // Input is logged by size only: it carries whatever the person types, passwords included.
                         tracing::debug!(term = %term.id, bytes = bytes.len(), "input");

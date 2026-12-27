@@ -3117,6 +3117,9 @@ impl AppState {
             }
             term.clone()
         };
+        if status == wheel_proto::ReportedStatus::NeedsYou {
+            self.waiting.add(&term);
+        }
         let new = crate::server::Report { status, reason };
         let old = self.reports.lock().unwrap().insert(term.clone(), new.clone());
         if old.as_ref() != Some(&new) {
@@ -3838,6 +3841,9 @@ impl AppState {
                     } else if new_cwd != *cwd || new_agent != *agent {
                         tracing::info!(%term, cwd = ?new_cwd, agent = ?new_agent, "terminal pane saves its directory and agent");
                         // The agent quit: what it last reported goes with it.
+                        if new_agent.is_none() {
+                            self.waiting.remove(term);
+                        }
                         if new_agent.is_none()
                             && self.reports.lock().unwrap().remove(term).is_some()
                         {
@@ -3860,6 +3866,7 @@ impl AppState {
                 _ => None,
             })
             .collect();
+        self.waiting.retain(&live);
         self.reports
             .lock()
             .unwrap()

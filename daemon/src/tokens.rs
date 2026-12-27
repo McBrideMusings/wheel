@@ -4,7 +4,9 @@
 //! page's token, which opens that pane's addresses alone. Both are derived from the token file's
 //! token, so neither is stored by wheeld and both outlive a re-exec.
 
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 use wheel_proto::{ClientMsg, ReportedStatus};
@@ -109,7 +111,102 @@ pub(crate) fn same(a: &str, b: &str) -> bool {
 
 /// The settings that let another device reach wheeld and be admitted.
 fn admits_devices(key: &str) -> bool {
-    key == crate::settings::TAILNET_ENABLED
+    use crate::settings::{REMOTE_LISTEN, TAILNET_ALLOW, TAILNET_ENABLED};
+    [REMOTE_LISTEN, TAILNET_ALLOW, TAILNET_ENABLED].contains(&key)
+}
+
+/// The file in the instance folder that keeps [`Waiting`].
+const WAITING: &str = "waiting-on-person";
+
+/// The terminals whose agent asked the person something that no key of theirs has answered. A
+/// child cannot take a terminal off this list by reporting another status, and the list is kept
+/// in a file so a restart of wheeld, which a child may ask for, does not empty it.
+pub(crate) struct Waiting {
+    path: PathBuf,
+    terms: Mutex<BTreeSet<String>>,
+}
+
+impl Waiting {
+    pub(crate) fn load(instance_dir: &Path) -> Self {
+        let path = instance_dir.join(WAITING);
+        let terms = std::fs::read_to_string(&path).unwrap_or_default().lines().map(String::from).collect();
+        Self { path, terms: Mutex::new(terms) }
+    }
+
+    fn change(&self, change: impl FnOnce(&mut BTreeSet<String>)) {
+        let mut terms = self.terms.lock().unwrap();
+        let before = terms.clone();
+        change(&mut terms);
+        if *terms != before {
+            let text: String = terms.iter().map(|t| format!("{t}\n")).collect();
+            if let Err(e) = crate::private_file::write(&self.path, text.as_bytes()) {
+                tracing::warn!(path = %self.path.display(), error = %e, "cannot keep which agents wait on the person");
+            }
+        }
+    }
+
+    pub(crate) fn add(&self, term: &str) {
+        self.change(|terms| {
+            terms.insert(term.to_string());
+        });
+    }
+
+    pub(crate) fn remove(&self, term: &str) {
+        self.change(|terms| {
+            terms.remove(term);
+        });
+    }
+
+    pub(crate) fn retain(&self, live: &HashSet<&str>) {
+        self.change(|terms| terms.retain(|t| live.contains(t.as_str())));
+    }
+
+    pub(crate) fn holds(&self, term: &str) -> bool {
+        self.terms.lock().unwrap().contains(term)
+    }
+}
+
+/// Whether terminal input holds a key that can answer a prompt. A client also sends what the
+/// terminal reports by itself (focus, mouse, cursor position, colours), and arrows only move the
+/// choice: none of those answers. A key is any byte outside an escape sequence, Esc alone, or a
+/// key in the kitty protocol (`CSI ... u`).
+pub(crate) fn answers_a_prompt(bytes: &[u8]) -> bool {
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != 0x1b {
+            return true;
+        }
+        match bytes.get(at + 1) {
+            None => return true,
+            // CSI: parameters, then one final byte.
+            Some(b'[') => {
+                let mut end = at + 2;
+                while bytes.get(end).is_some_and(|b| (0x20..0x40).contains(b)) {
+                    end += 1;
+                }
+                match bytes.get(end) {
+                    Some(b'u') if bytes.get(at + 2).is_some_and(u8::is_ascii_digit) => return true,
+                    // The old mouse report carries three more bytes.
+                    Some(b'M') if end == at + 2 => end += 3,
+                    _ => {}
+                }
+                at = end + 1;
+            }
+            // OSC, DCS and APC run to BEL or `ESC \`.
+            Some(b']' | b'P' | b'_') => {
+                at += 2;
+                while at < bytes.len() && bytes[at] != 0x07 && !bytes[at..].starts_with(b"\x1b\\") {
+                    at += 1;
+                }
+                at += if bytes.get(at) == Some(&0x07) { 1 } else { 2 };
+            }
+            // SS3, the other spelling of an arrow.
+            Some(b'O') => at += 3,
+            // Alt and a key.
+            Some(_) => return true,
+        }
+    }
+    false
 }
 
 /// The agent settings that decide which requests are asked of the person at all.
@@ -146,7 +243,9 @@ impl AppState {
                 refused(req, PAIRING)
             }
             ClientMsg::SettingSet { req, key, .. } if admits_devices(key) => refused(req, PAIRING),
-            ClientMsg::PaneReport { req, pane, .. }
+            // A button's command runs with the token of the pane the message names.
+            ClientMsg::ToastRun { req, pane: Some(pane), .. }
+            | ClientMsg::PaneReport { req, pane, .. }
             | ClientMsg::PaneReportConversation { req, pane, .. }
             | ClientMsg::PaneReportContext { req, pane, .. }
             | ClientMsg::PluginAction { req, pane, .. }
@@ -183,7 +282,7 @@ impl AppState {
     /// Why `child` may not type into terminal `term`: its agent waits on the person, so a key
     /// would answer for them.
     pub(crate) fn child_typing_refusal(&self, term: &str) -> Option<&'static str> {
-        (self.term_agent_status(term) == Some(ReportedStatus::NeedsYou))
+        (self.term_agent_status(term) == Some(ReportedStatus::NeedsYou) || self.waiting.holds(term))
             .then_some("the agent here waits on a permission prompt, which only the person answers")
     }
 }
@@ -207,6 +306,19 @@ mod tests {
         assert_eq!(Child::of(&token, "master"), None, "a page token is no child token");
         assert_eq!(page_of(&page("p3", Some("d1"), "master"), "p3", "master"), Some(Some("d1")));
         assert_eq!(page_of(&token.replace("~-~", "~d1~"), "p3", "master"), None);
+    }
+
+    #[test]
+    fn only_a_key_answers_a_prompt() {
+        for keys in [&b"1"[..], b"y", b"\r", b"\x1b", b"\x03", b"\x1b[13u", b"\x1b[27;1u", b"\x1b[I1", b"\x1by"] {
+            assert!(answers_a_prompt(keys), "{keys:?}");
+        }
+        for report in [
+            &b"\x1b[I"[..], b"\x1b[O", b"\x1b[A", b"\x1bOB", b"\x1b[<0;3;4M", b"\x1b[M !!", b"\x1b[12;40R",
+            b"\x1b[?62;22c", b"\x1b[?1u", b"\x1b]11;rgb:0000/0000/0000\x07", b"\x1bP1$r0m\x1b\\", b"",
+        ] {
+            assert!(!answers_a_prompt(report), "{report:?}");
+        }
     }
 
     #[test]

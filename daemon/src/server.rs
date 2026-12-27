@@ -431,6 +431,8 @@ pub struct AppState {
     /// What the agent in each terminal says it is doing, by terminal id: the last report, kept
     /// until the sampler sees the agent is no longer there.
     pub(crate) reports: Mutex<std::collections::HashMap<String, Report>>,
+    /// The terminals whose agent waits on the person, as a child is held to it (ADR-0084).
+    pub(crate) waiting: crate::tokens::Waiting,
     /// The context window each terminal's agent says it has, by terminal id; kept and dropped
     /// like `reports`.
     pub(crate) context_reports: Mutex<std::collections::HashMap<String, ContextUse>>,
@@ -618,6 +620,7 @@ impl AppState {
             saves: AtomicU64::new(0),
             layout_rev: AtomicU64::new(0),
             requests: Mutex::default(),
+            waiting: crate::tokens::Waiting::load(&instance_dir),
             instance_dir,
             machine_file,
             instance: std::sync::OnceLock::new(),
@@ -2429,10 +2432,11 @@ async fn handle(
             tracing::info!(%peer, %agent, chars = text.len(), "agent send to a terminal pane");
             // On a task of its own: the submit key waits for the TUI to read the paste.
             let (state, out) = (state.clone(), out.clone());
+            let by_child = matches!(caller, Caller::Child(_));
             tokio::spawn(async move {
                 let sent = match found {
                     Ok(found) => state
-                        .term_agent_send(&found, &text)
+                        .term_agent_send(&found, &text, by_child)
                         .await
                         .map(|queued| (found.pane, found.harness.name().to_string(), queued)),
                     Err(message) => Err(message),

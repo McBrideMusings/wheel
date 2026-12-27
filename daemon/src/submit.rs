@@ -71,6 +71,7 @@ impl AppState {
         self: &Arc<Self>,
         pane: &str,
         mut value: Value,
+        by_child: bool,
     ) -> Result<Value, String> {
         let page = self.page(pane)?;
         let (artifact, cwd, _) = self
@@ -100,7 +101,7 @@ impl AppState {
                     MAX_MESSAGE,
                 )
             );
-            let result = self.type_into(target, &text).await;
+            let result = self.type_into(target, &text, by_child).await;
             tracing::info!(%pane, post = artifact.name(), %target, ok = result.is_ok(), chars = text.len(), "page send typed into the agent");
             delivered.insert(
                 "agent".into(),
@@ -128,9 +129,9 @@ impl AppState {
 
     /// Type `text` and Enter into agent pane `target`: a chat agent takes it as a message, a
     /// terminal as keystrokes.
-    async fn type_into(&self, target: &str, text: &str) -> Result<(), String> {
+    async fn type_into(&self, target: &str, text: &str, by_child: bool) -> Result<(), String> {
         if let Some(Ok(found)) = self.terminal_agent(target) {
-            return self.term_agent_send(&found, text).await.map(|_| ());
+            return self.term_agent_send(&found, text, by_child).await.map(|_| ());
         }
         let term = {
             let spaces = self.spaces.lock().unwrap();
