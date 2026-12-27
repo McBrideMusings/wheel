@@ -59,7 +59,8 @@
 //!   adds `description`, `decision_reason` and `blocked_path` to the request and the input's
 //!   `description`; "nosuggest" omits `permission_suggestions`; "twice" asks a second command
 //!   (`rm -rf dist`) and reports `permission again: <answer>`, or `skipped` when a rule from an
-//!   earlier "always" answer in the same turn covers it, as Claude Code treats a session rule;
+//!   earlier "always" answer in the same turn covers it, as Claude Code treats a session rule; a line
+//!   "finish when <file>" keeps an answered call running until the file exists;
 //! - "question" calls AskUserQuestion as "call-8" with two questions, "Which color?" (Red, Blue) and
 //!   "Which size?" (Small, Large), asks permission for it, and reports `question: <allow|deny>`,
 //!   followed by ` answers=<the answers object>` when the answer carried one;
@@ -677,6 +678,9 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
             turn.tool(call, "Bash", input.clone());
             match turn.ask(call, "Bash", input, extra, suggest).await {
                 Some(behavior) => {
+                    if let Some(file) = text.lines().find_map(|l| l.trim().strip_prefix("finish when ")) {
+                        while !std::path::Path::new(file).exists() && turn.pause(10).await {}
+                    }
                     turn.tool_done(call, result);
                     turn.say(&format!("{label}: {behavior}\n"));
                 }
