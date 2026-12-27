@@ -115,11 +115,12 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
 
     func show(id: String, scope: ArtifactScope) {
         error = nil
-        guard id != self.id || web == nil, let page = WebPanes.pageURL(pane: id) else { return }
+        let store = WebPanes.store(server: daemon.server, cwd: cwd, artifact: ArtifactRef(scope: scope, name: name))
+        guard id != self.id || web?.configuration.websiteDataStore.identifier != store, let page = WebPanes.pageURL(pane: id) else { return }
         self.id = id
         close()
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: WebPanes.store(cwd: cwd, artifact: ArtifactRef(scope: scope, name: name)))
+        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: store)
         let handler = PageSchemeHandler(pane: id, daemon: daemon)
         handler.onDocument = { [weak self] code in self?.status = code }
         config.setURLSchemeHandler(handler, forURLScheme: WebPanes.scheme)

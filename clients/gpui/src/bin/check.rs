@@ -7627,7 +7627,7 @@ async fn web_embeds_in_gpui(connection: &mut Connection, layouts: &mut usize, wi
         // Case 3: the fixture's artifact, opened from wheeld's page in that artifact's store.
         set(&url_field, "", cx)?;
         set(&artifact_field, "embedded", cx)?;
-        let store = wheel_gpui::artifact_page::store_id(&cwd, false, "embedded");
+        let store = wheel_gpui::artifact_page::store_id(None, &cwd, false, "embedded");
         let opened = until!("the artifact should open wheeld's page for it in its own store", |e: &Value| {
             let w = embed(e, "WebView");
             on_bounds(&w) && w["scope"] == "project" && w["id"].is_string() && w["slot"]["page"] == w["id"] && w["slot"]["store"] == store.as_str()

@@ -130,7 +130,7 @@ impl Endpoint {
     }
     /// This wheeld as a page or a file is read from it.
     pub fn daemon(&self) -> crate::native::Daemon {
-        crate::native::Daemon { ws: self.ws.clone(), token: self.token.clone(), pin: self.pin().map(str::to_owned) }
+        crate::native::Daemon { ws: self.ws.clone(), token: self.token.clone(), pin: self.pin().map(str::to_owned), server: self.remote.as_ref().map(|r| r.id.clone()) }
     }
     /// The address without the token, for a log line.
     pub fn url(&self) -> &str {

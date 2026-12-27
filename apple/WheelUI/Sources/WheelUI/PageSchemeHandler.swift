@@ -13,8 +13,16 @@ public final class PageDaemon {
     /// Set while the connected wheeld offers `page_watch`: a page's `.wheel/events` stream is answered from the
     /// connection's `pageData` instead of a request of its own.
     public var feed: PageFeed?
+    /// The id this client keeps the wheeld under, fixed when it paired; its web pages keep their
+    /// cookies and site data apart by it.
+    public var server: String?
 
     public init() {}
+
+    /// Where this wheeld's browser panes and embedded web pages keep cookies and site data.
+    public var siteStore: WKWebsiteDataStore {
+        server.map { WKWebsiteDataStore(forIdentifier: WebPanes.siteStore(server: $0)) } ?? .default()
+    }
 
     /// The address the phone's own browser opens `page` at (`BrowserPanes.externalPage`).
     public func externalPage(_ page: URL) -> URL? {

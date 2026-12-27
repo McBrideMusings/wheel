@@ -15,6 +15,9 @@ public extension EnvironmentValues {
     /// The hosting client's native view for an embedded pane. The host answers every pane of a kind it can show, with its own
     /// message for a pane that is gone; nil means this client cannot show that kind inside a page.
     @Entry var paneEmbed: (@MainActor (PaneEmbed) -> AnyView?)? = nil
+    /// Where a `WebView{url}` keeps cookies and site data: the hosting client's store for the page's
+    /// wheeld (`PageDaemon.siteStore`). A host that names none gets a store that keeps nothing.
+    @Entry var paneWebStore: WKWebsiteDataStore? = nil
 }
 
 /// `Terminal{pane, height?}` and `AgentChat{pane, height?}`: the host's view of that pane, `height` points tall (default 320).
@@ -49,6 +52,7 @@ struct PaneEmbedView: View {
 struct PaneWebViewView: View {
     let node: ViewNode
     @Environment(\.paneEmbed) private var embed
+    @Environment(\.paneWebStore) private var webStore
     @State private var measured: Double?
     var body: some View {
         let p = node.props
@@ -63,7 +67,9 @@ struct PaneWebViewView: View {
                 if let view = embed?(PaneEmbed(kind: .artifact, pane: artifact)) { view }
                 else { PaneEmbedNote(text: "This client cannot show an artifact inside a page") }
             } else if let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                EmbeddedWebView(url: url)
+                let store = webStore ?? .nonPersistent()
+                // A view keeps the store it was made with: another wheeld's is another view.
+                EmbeddedWebView(url: url, store: store).id(store.identifier)
             } else {
                 PaneEmbedNote(text: raw.isEmpty ? "WebView names no url" : "WebView shows only http and https addresses, not \(raw)")
             }
@@ -96,8 +102,10 @@ struct PaneEmbedNote: View {
 @MainActor
 final class EmbeddedWebLoader: NSObject, WKNavigationDelegate, WKUIDelegate {
     var loaded: URL?
-    func make(_ url: URL) -> WKWebView {
-        let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    func make(_ url: URL, store: WKWebsiteDataStore) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        let web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = self
         web.uiDelegate = self
         load(url, in: web)
@@ -122,16 +130,18 @@ final class EmbeddedWebLoader: NSObject, WKNavigationDelegate, WKUIDelegate {
 #if os(macOS)
 struct EmbeddedWebView: NSViewRepresentable {
     let url: URL
+    let store: WKWebsiteDataStore
     func makeCoordinator() -> EmbeddedWebLoader { EmbeddedWebLoader() }
-    func makeNSView(context: Context) -> WKWebView { context.coordinator.make(url) }
+    func makeNSView(context: Context) -> WKWebView { context.coordinator.make(url, store: store) }
     func updateNSView(_ web: WKWebView, context: Context) { context.coordinator.load(url, in: web) }
 }
 #else
 struct EmbeddedWebView: UIViewRepresentable {
     let url: URL
+    let store: WKWebsiteDataStore
     func makeCoordinator() -> EmbeddedWebLoader { EmbeddedWebLoader() }
     func makeUIView(context: Context) -> WKWebView {
-        let web = context.coordinator.make(url)
+        let web = context.coordinator.make(url, store: store)
         web.addGestureRecognizer(PageSwipeHold(page: web))
         return web
     }

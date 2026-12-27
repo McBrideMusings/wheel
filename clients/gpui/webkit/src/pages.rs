@@ -161,6 +161,8 @@ struct Page {
     artifact: Option<Artifact>,
     /// A plugin page's `WebView{url}`: it navigates only to http, https and about, a new window in place.
     embedded: bool,
+    /// The paired wheeld whose storage the view uses, None for the local one.
+    server: Option<String>,
     /// The page the view is on, or the one it was given before anything committed.
     url: String,
     /// Each finished load's title.
@@ -623,8 +625,10 @@ impl Pages {
     /// A browser on `url`, or a web pane on the plain URL `url`, in `slot`. Opening a browser
     /// again makes `url` its home; opening a web pane again on another URL loads it.
     /// With `loopback`, the browser reaches the loopback of the machine wheeld runs on through it.
-    pub fn open(&self, pane: &str, slot: &Slot, browser: bool, url: &str, remote: bool, loopback: Option<&Daemon>) {
-        let again = self.pages.borrow().get(pane).filter(|p| p.artifact.is_none() && !p.embedded).map(|p| (p.browser.is_some(), p.url.clone()));
+    /// `server` is the paired wheeld the pane is on, None for the local one: the page's cookies and
+    /// site data are that wheeld's alone, and a view made for another wheeld is never reused.
+    pub fn open(&self, pane: &str, slot: &Slot, browser: bool, url: &str, server: Option<&str>, loopback: Option<&Daemon>) {
+        let again = self.pages.borrow().get(pane).filter(|p| p.artifact.is_none() && !p.embedded && p.server.as_deref() == server).map(|p| (p.browser.is_some(), p.url.clone()));
         if again.is_none() {
             self.close(pane);
         }
@@ -651,6 +655,7 @@ impl Pages {
         let delegate = PageDelegate::new(pane, self.me.clone());
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
         no_popups_unasked(&configuration);
+        keep_apart(&configuration, server);
         let scheme = loopback.filter(|_| browser).map(|daemon| PageScheme::loopback(pane, daemon.clone(), self.me.clone()));
         if let Some(scheme) = &scheme {
             unsafe {
@@ -697,7 +702,7 @@ impl Pages {
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
         let model = browser.then(|| Browser {
-            remote,
+            remote: server.is_some(),
             home: url.to_owned(),
             title: String::new(),
             loading: false,
@@ -711,7 +716,7 @@ impl Pages {
         });
         self.pages
             .borrow_mut()
-            .insert(pane.to_owned(), Page { view, delegate, browser: model, artifact: None, embedded: false, url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
+            .insert(pane.to_owned(), Page { view, delegate, browser: model, artifact: None, embedded: false, server: server.map(str::to_owned), url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
         if browser {
             self.go(pane, url);
         } else if let (Some(view), Some(target)) = (self.view(pane), url_of(url)) {
@@ -720,9 +725,9 @@ impl Pages {
     }
 
     /// A plugin page's `WebView{url}` in `slot`, as WheelUI's `EmbeddedWebLoader` makes it: a WKWebView
-    /// with the default configuration, loading `url` once and again only when it names another.
-    pub fn open_embedded(&self, key: &str, slot: &Slot, url: &str) {
-        let again = self.pages.borrow().get(key).filter(|p| p.embedded).map(|p| p.url.clone());
+    /// with the wheeld's data store (`keep_apart`), loading `url` once and again only when it names another.
+    pub fn open_embedded(&self, key: &str, slot: &Slot, url: &str, server: Option<&str>) {
+        let again = self.pages.borrow().get(key).filter(|p| p.embedded && p.server.as_deref() == server).map(|p| p.url.clone());
         match again {
             Some(was) if was == url => return,
             Some(_) => {
@@ -737,6 +742,7 @@ impl Pages {
         let mtm = main_thread();
         let delegate = PageDelegate::new(key, self.me.clone());
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+        keep_apart(&configuration, server);
         let view = platform::pane_view(&configuration);
         unsafe {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -747,7 +753,7 @@ impl Pages {
         slot.addSubview(&view);
         self.pages
             .borrow_mut()
-            .insert(key.to_owned(), Page { view, delegate, browser: None, artifact: None, embedded: true, url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
+            .insert(key.to_owned(), Page { view, delegate, browser: None, artifact: None, embedded: true, server: server.map(str::to_owned), url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
         if let (Some(view), Some(target)) = (self.view(key), url_of(url)) {
             unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(&target))) };
         }
@@ -768,18 +774,16 @@ impl Pages {
         let pane = key;
         let ServedPage { name, scope, path } = page;
         // Another wheeld, or the same one trusted by another certificate, is another view.
-        let key = format!("{scope}/{name}\n{path}\n{cwd}\n{id}\n{}\n{}", daemon.ws.split('?').next().unwrap_or_default(), daemon.pin.as_deref().unwrap_or_default());
+        let key = format!("{scope}/{name}\n{path}\n{cwd}\n{id}\n{:?}\n{}\n{}", daemon.server, daemon.ws.split('?').next().unwrap_or_default(), daemon.pin.as_deref().unwrap_or_default());
         if self.pages.borrow().get(pane).and_then(|p| p.artifact.as_ref()).is_some_and(|a| a.key == key) {
             return;
         }
         self.close(pane);
         let mtm = main_thread();
-        let store = artifact_page::store_id(cwd, scope == "machine", name);
+        let store = artifact_page::store_id(daemon.server.as_deref(), cwd, scope == "machine", name);
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
         no_popups_unasked(&configuration);
-        if let Some(id) = NSUUID::from_string(&NSString::from_str(&store)) {
-            unsafe { configuration.setWebsiteDataStore(&WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm)) };
-        }
+        use_store(&configuration, &store);
         let scheme = PageScheme::new(pane, id, daemon.clone(), self.me.clone());
         unsafe { configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &NSString::from_str(artifact_page::SCHEME)) };
         let delegate = PageDelegate::new(pane, self.me.clone());
@@ -804,7 +808,7 @@ impl Pages {
         let url = artifact_page::page_url(id, path);
         self.pages.borrow_mut().insert(
             pane.to_owned(),
-            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), path: path.clone(), store, scheme }), embedded: false, url: url.clone(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] },
+            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), path: path.clone(), store, scheme }), embedded: false, server: daemon.server.clone(), url: url.clone(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] },
         );
         self.load_page(pane);
     }
@@ -1739,6 +1743,20 @@ impl Pages {
         let waiting: Vec<String> = self.waiting.borrow().iter().cloned().collect();
         let window = json!({"snapshots_pending": waiting.len(), "snapshots_waiting": waiting, "logs": self.logs.borrow().iter().collect::<Vec<_>>(), "errors": *self.errors.borrow()});
         (panes, window)
+    }
+}
+
+fn use_store(configuration: &WKWebViewConfiguration, id: &str) {
+    // Falling back to the default store would share it with every wheeld.
+    let id = NSUUID::from_string(&NSString::from_str(id)).expect("a store id is a UUID");
+    unsafe { configuration.setWebsiteDataStore(&WKWebsiteDataStore::dataStoreForIdentifier(&id, main_thread())) };
+}
+
+/// Give a paired wheeld's web view that wheeld's own cookies and site data; the local one's stay in
+/// the default store.
+fn keep_apart(configuration: &WKWebViewConfiguration, server: Option<&str>) {
+    if let Some(server) = server {
+        use_store(configuration, &artifact_page::site_store_id(server));
     }
 }
 

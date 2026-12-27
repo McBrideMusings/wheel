@@ -8,7 +8,7 @@ struct WebPanesTests {
         let site = ArtifactRef(scope: .project, name: "site")
         guard case let .spaces(spaces, _) = try ServerMsg.decode(text) else { Issue.record("wrong case"); return }
         #expect(spaces.first?.root.panes.first?.kind == .web(artifact: site))
-        #expect(WebPanes.panes(spaces).mapValues(\.artifact) == ["p2": site])
+        #expect(WebPanes.panes(spaces, server: nil).mapValues(\.artifact) == ["p2": site])
         // A web pane missing its name, carrying a scope this build does not know, or naming an
         // artifact the daemon would refuse, is unsupported, not a reason to drop the frame.
         for raw in [#"{"node":"pane","id":"p5","kind":"web"}"#,
@@ -31,7 +31,7 @@ struct WebPanesTests {
     @Test func aPluginPaneWithAPageIsServedAndOneWithAScriptIsNot() throws {
         let text = #"{"ev":"spaces","spaces":[{"id":"s1","name":"a","focus":"p2","root":{"node":"split","id":"x3","axis":"horizontal","ratio":0.5,"a":{"node":"pane","id":"p2","cwd":"/work/a","kind":"plugin","plugin":"demo","pane":"main","page":"web/index.html"},"b":{"node":"pane","id":"p4","cwd":"/work/a","kind":"plugin","plugin":"demo","pane":"old"}}}]}"#
         guard case let .spaces(spaces, _) = try ServerMsg.decode(text) else { Issue.record("wrong case"); return }
-        let served = WebPanes.panes(spaces)
+        let served = WebPanes.panes(spaces, server: nil)
         #expect(served.keys.sorted() == ["p2"])
         #expect(served["p2"]?.path == "web/index.html")
         #expect(WebPanes.pageURL(pane: "p2", path: "web/index.html")?.absoluteString == "wheel-page://pages/artifacts/p2/web/index.html")
@@ -41,20 +41,33 @@ struct WebPanesTests {
     @Test func keepsOneStoragePerArtifact() {
         let site = ArtifactRef(scope: .project, name: "site")
         let shared = ArtifactRef(scope: .machine, name: "site")
-        let here = WebPanes.store(cwd: "/work/a", artifact: site)
+        let here = WebPanes.store(server: nil, cwd: "/work/a", artifact: site)
         // Pinned: a change to how the id is made would open every artifact's storage empty after
         // the update. (SHA-256 of "project\n/work/a\nsite", computed outside Swift.)
         #expect(here.uuidString == "40CDFA28-991D-8A34-BF20-267AE15CA56D")
-        #expect(here != WebPanes.store(cwd: "/work/b", artifact: site), "another project's site")
-        #expect(here != WebPanes.store(cwd: "/work/a", artifact: ArtifactRef(scope: .project, name: "docs")))
-        #expect(here != WebPanes.store(cwd: "/work/a", artifact: shared), "a machine artifact of the same name")
-        #expect(WebPanes.store(cwd: "/work/a", artifact: shared) == WebPanes.store(cwd: "/work/b", artifact: shared))
+        #expect(here != WebPanes.store(server: nil, cwd: "/work/b", artifact: site), "another project's site")
+        #expect(here != WebPanes.store(server: nil, cwd: "/work/a", artifact: ArtifactRef(scope: .project, name: "docs")))
+        #expect(here != WebPanes.store(server: nil, cwd: "/work/a", artifact: shared), "a machine artifact of the same name")
+        #expect(WebPanes.store(server: nil, cwd: "/work/a", artifact: shared) == WebPanes.store(server: nil, cwd: "/work/b", artifact: shared))
 
         let text = #"{"ev":"spaces","spaces":[{"id":"s1","name":"a","focus":"p2","root":{"node":"split","id":"x3","axis":"horizontal","ratio":0.5,"a":{"node":"pane","id":"p2","cwd":"/work/a","kind":"web","scope":"project","name":"site"},"b":{"node":"pane","id":"p4","cwd":"/work/a","kind":"web","scope":"project","name":"site"}}},{"id":"s5","name":"b","focus":"p6","root":{"node":"pane","id":"p6","cwd":"/work/b","kind":"web","scope":"project","name":"site"}}]}"#
         guard case let .spaces(spaces, _) = try? ServerMsg.decode(text) else { Issue.record("wrong case"); return }
-        let stores = WebPanes.panes(spaces).mapValues(\.store)
+        let stores = WebPanes.panes(spaces, server: nil).mapValues(\.store)
         #expect(stores["p2"] == here && stores["p4"] == here, "two panes on one artifact share it")
-        #expect(stores["p6"] == WebPanes.store(cwd: "/work/b", artifact: site))
+        #expect(stores["p6"] == WebPanes.store(server: nil, cwd: "/work/b", artifact: site))
+    }
+
+    @Test func eachWheeldKeepsItsOwnStorage() {
+        // The same vectors as the GPUI client's `artifact_page` tests.
+        let site = ArtifactRef(scope: .project, name: "site")
+        #expect(WebPanes.siteStore(server: "aaaa").uuidString == "16A76F8A-A9F8-8B2B-8835-C0CF6AF09B8F")
+        #expect(WebPanes.store(server: "aaaa", cwd: "/work/a", artifact: site).uuidString == "DF6F4012-57B6-8D59-BBD4-DC73282FD1FB")
+        #expect(WebPanes.siteStore(server: "aaaa") != WebPanes.siteStore(server: "bbbb"))
+        for artifact in [site, ArtifactRef(scope: .machine, name: "site")] {
+            let own = WebPanes.store(server: "aaaa", cwd: "/work/a", artifact: artifact)
+            #expect(own != WebPanes.store(server: "bbbb", cwd: "/work/a", artifact: artifact))
+            #expect(own != WebPanes.store(server: nil, cwd: "/work/a", artifact: artifact))
+        }
     }
 
     @Test func opensThePageUnderOneOriginWhateverTheDaemonsPort() {
@@ -105,9 +118,9 @@ struct WebPanesTests {
         #expect((machineScope, machineName, machineCwd) == (.machine, "viewer", nil))
 
         var reaper = WebStoreReaper()
-        let store = reaper.gone(scope: scope, name: name, cwd: cwd)
-        #expect(store == WebPanes.store(cwd: "/work/a", artifact: ArtifactRef(scope: .project, name: "site")))
-        #expect(reaper.gone(scope: .machine, name: "viewer", cwd: nil) == WebPanes.store(cwd: "/anywhere", artifact: ArtifactRef(scope: .machine, name: "viewer")))
+        let store = reaper.gone(server: nil, scope: scope, name: name, cwd: cwd)
+        #expect(store == WebPanes.store(server: nil, cwd: "/work/a", artifact: ArtifactRef(scope: .project, name: "site")))
+        #expect(reaper.gone(server: nil, scope: .machine, name: "viewer", cwd: nil) == WebPanes.store(server: nil, cwd: "/anywhere", artifact: ArtifactRef(scope: .machine, name: "viewer")))
         #expect(reaper.start(shown: [store]).contains(store) == false, "a pane still shows it")
         #expect(reaper.start(shown: []).contains(store))
         #expect(reaper.start(shown: []).isEmpty, "already being deleted")
@@ -116,7 +129,7 @@ struct WebPanesTests {
         reaper.finished(store, deleted: true)
         #expect(reaper.start(shown: []).isEmpty)
         // A store that keeps refusing is left alone after the fifth failure, and tried afresh once a pane has shown it.
-        let held = reaper.gone(scope: .project, name: "held", cwd: "/work/a")
+        let held = reaper.gone(server: nil, scope: .project, name: "held", cwd: "/work/a")
         for attempt in 1...5 {
             #expect(reaper.start(shown: []) == [held])
             #expect(reaper.finished(held, deleted: false) == (attempt == 5))
@@ -126,8 +139,43 @@ struct WebPanesTests {
         #expect(reaper.start(shown: []) == [held], "a pane held it and is gone: tries again")
         reaper.finished(held, deleted: true)
         // An artifact made again under the same name opens a pane on the same store: keep it.
-        let again = reaper.gone(scope: .project, name: "site", cwd: "/work/a")
+        let again = reaper.gone(server: nil, scope: .project, name: "site", cwd: "/work/a")
         reaper.wanted(again)
         #expect(reaper.start(shown: []).contains(again) == false)
+    }
+
+    @Test func aCodeBeingTriedNamesItsOwnServerNeverTheOneThatRefused() {
+        func pairing(_ address: String, server: String?) -> Pairing {
+            Pairing(url: URL(string: address)!, token: "t", certSha256: "c", server: server)
+        }
+        func key(trying: Pairing?, saved: SavedHost?, dialing: Pairing) -> String {
+            WebPanes.server(trying: trying, saved: saved, dialing: dialing)
+        }
+        let first = pairing("https://a.example:1", server: "aaaa")
+        let other = pairing("https://b.example:1", server: "bbbb")
+        let saved = SavedHost(first)
+        #expect(key(trying: other, saved: saved, dialing: other) == "bbbb")
+        #expect(key(trying: first, saved: saved, dialing: first) == "aaaa", "the same server keeps its store")
+        let unnamed = pairing("https://b.example:1", server: nil)
+        #expect(key(trying: unnamed, saved: saved, dialing: unnamed) == "https://b.example:1")
+        // Once kept, the host's key, whatever address is being dialled.
+        let moved = pairing("https://a.lan:1", server: nil)
+        #expect(key(trying: nil, saved: saved, dialing: moved) == "aaaa")
+        let kept = [saved].keeping(pairing("https://a.example:1", server: nil))
+        #expect(kept.map(\.key) == ["aaaa"], "a code without an id, tried at a kept address, is that host once kept")
+    }
+
+    @Test func aCodePastedAgainIsTheSameServerAndAnotherServersCodeIsNot() throws {
+        // What a wheeld prints: no server id. Its `paired` reply names it, and the host is kept then.
+        let pin = String(repeating: "a", count: 64)
+        let code = try Pairing.parse(#"{"url":"wss://127.0.0.1:7430/ws","token":"once","cert_sha256":"\#(pin)"}"#)
+        #expect(code.server == nil)
+        let held = SavedHost(Pairing(url: code.url, token: "old", certSha256: pin, server: "aaaa"))
+        func kept(answeredBy server: String) throws -> SavedHost {
+            let credentialed = Pairing(url: code.url, token: "new", certSha256: code.certSha256, server: server)
+            return try #require([held].keeping(credentialed).first { $0.isSame(as: SavedHost(credentialed)) })
+        }
+        #expect(held.isSame(as: try kept(answeredBy: "aaaa")), "its edits and drafts stay")
+        #expect(!held.isSame(as: try kept(answeredBy: "bbbb")), "what was read from the first goes")
     }
 }

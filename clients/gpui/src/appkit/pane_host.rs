@@ -581,10 +581,10 @@ impl Host for PaneHost {
         (panes, self.overlay.get().map(top))
     }
 
-    fn open_page(&self, pane: &str, browser: bool, url: &str, remote: bool) {
+    fn open_page(&self, pane: &str, browser: bool, url: &str, server: Option<&str>) {
         self.slot(pane);
         let Some(slot) = self.slots.borrow().get(pane).cloned() else { return };
-        self.pages.open(pane, &slot, browser, url, remote, None);
+        self.pages.open(pane, &slot, browser, url, server, None);
     }
 
     fn open_artifact(&self, pane: &str, page: &wheel_gpui_core::layout::ServedPage, cwd: &str, daemon: &wheel_gpui_core::native::Daemon) {
@@ -622,7 +622,7 @@ impl Host for PaneHost {
         }
         slot.ivars().passes_scroll.set(false);
         match what {
-            Embedded::Web { url } => self.pages.open_embedded(key, &slot, url),
+            Embedded::Web { url, server } => self.pages.open_embedded(key, &slot, url, server.as_deref()),
             Embedded::Artifact { id, name, scope, cwd, daemon, fits } => {
                 slot.ivars().passes_scroll.set(*fits);
                 let page = wheel_gpui_core::layout::ServedPage { name: name.clone(), scope: scope.clone(), path: String::new() };
