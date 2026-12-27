@@ -417,8 +417,7 @@ impl AppState {
             Ok(out) => out.map_err(|e| e.to_string()),
             Err(_) => {
                 if let Some(group) = group {
-                    // SAFETY: killpg only sends a signal to the group this run made.
-                    unsafe { libc::killpg(group as libc::pid_t, libc::SIGKILL) };
+                    crate::procs::kill_group(group as libc::pid_t);
                 }
                 Err(format!("still running after {} seconds; killed with its process group", RUN_LIMIT.as_secs()))
             }

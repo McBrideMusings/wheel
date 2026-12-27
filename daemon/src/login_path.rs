@@ -220,8 +220,7 @@ impl Asking {
         };
         // The shell may be done while something its startup files began is not; the child is not
         // reaped until after the signal, so its pid, and the group's, cannot have been reused.
-        // SAFETY: a signal to a process group this function made.
-        unsafe { libc::kill(-pid, libc::SIGKILL) };
+        crate::procs::kill_group(pid);
         let _ = child.wait();
         if let Some(watch) = watch {
             watch.stand_down();
@@ -253,7 +252,7 @@ impl Watchdog {
             libc::fcntl(read, libc::F_SETFD, libc::FD_CLOEXEC);
             libc::fcntl(write, libc::F_SETFD, libc::FD_CLOEXEC);
         }
-        // SAFETY: the child calls only close, read, kill and _exit, which are async-signal-safe,
+        // SAFETY: the child calls only close, read, kill, poll and _exit, which are async-signal-safe,
         // as fork in a process with other threads requires.
         match unsafe { libc::fork() } {
             -1 => {
@@ -276,7 +275,7 @@ impl Watchdog {
                         _ => break,
                     }
                 }
-                libc::kill(-group, libc::SIGKILL);
+                crate::procs::kill_group(group);
                 libc::_exit(0)
             },
             pid => {

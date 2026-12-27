@@ -653,8 +653,7 @@ impl Backend {
     /// what the `/bin/sh` started does not outlive it.
     fn kill(&self) {
         if let Some(pgid) = *self.pgid.lock().unwrap() {
-            // SAFETY: a signal to the process group this backend started.
-            unsafe { libc::kill(-(pgid as i32), libc::SIGKILL) };
+            crate::procs::kill_group(pgid as libc::pid_t);
         }
     }
 

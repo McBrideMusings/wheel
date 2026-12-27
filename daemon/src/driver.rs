@@ -490,9 +490,7 @@ pub(crate) struct ProcessGroup(pub(crate) u32);
 impl Drop for ProcessGroup {
     fn drop(&mut self) {
         // The group id is the agent's pid: it is started as the leader of a group of its own.
-        unsafe {
-            libc::killpg(self.0 as libc::pid_t, libc::SIGKILL);
-        }
+        crate::procs::kill_group(self.0 as libc::pid_t);
         tracing::info!(pid = self.0, "agent process group killed");
     }
 }

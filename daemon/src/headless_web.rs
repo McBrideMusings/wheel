@@ -136,8 +136,8 @@ struct Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        // SAFETY: kill takes no pointers; the group is the child's own (process_group(0)).
-        unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
+        // The group is the child's own (process_group(0)).
+        crate::procs::kill_group(self.child.id() as libc::pid_t);
         let _ = self.child.wait();
         // Its helpers may still be writing for a moment after the group is signalled.
         for _ in 0..20 {
