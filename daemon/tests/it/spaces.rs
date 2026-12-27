@@ -71,12 +71,17 @@ async fn connect(url: &str) -> Ws {
 const REPLIES: Duration = Duration::from_secs(60);
 
 async fn recv(ws: &mut Ws) -> ServerMsg {
+    recv_within(ws, Some(REPLIES)).await
+}
+
+/// [`recv`], giving each frame `limit` to arrive, or waiting as long as it takes with none.
+async fn recv_within(ws: &mut Ws, limit: Option<Duration>) -> ServerMsg {
     loop {
-        let frame = tokio::time::timeout(REPLIES, ws.next())
-            .await
-            .expect("daemon replied")
-            .unwrap()
-            .unwrap();
+        let frame = match limit {
+            Some(limit) => tokio::time::timeout(limit, ws.next()).await.expect("daemon replied"),
+            None => ws.next().await,
+        };
+        let frame = frame.unwrap().unwrap();
         if let Message::Text(text) = frame {
             return serde_json::from_str(&text).unwrap();
         }
@@ -90,11 +95,16 @@ async fn call(ws: &mut Ws, msg: ClientMsg) -> ServerMsg {
 
 /// [`call`] for a request written as JSON, for a frame no [`ClientMsg`] can say.
 async fn call_json(ws: &mut Ws, msg: serde_json::Value) -> ServerMsg {
+    call_json_within(ws, msg, Some(REPLIES)).await
+}
+
+/// [`call_json`], giving each frame `limit` as [`recv_within`] does.
+async fn call_json_within(ws: &mut Ws, msg: serde_json::Value, limit: Option<Duration>) -> ServerMsg {
     ws.send(Message::Text(msg.to_string().into()))
         .await
         .unwrap();
     loop {
-        match recv(ws).await {
+        match recv_within(ws, limit).await {
             // The broadcasts: every connection gets them whether or not it asked for anything, so
             // a reply can arrive behind one. A test that wants one reads it with `recv` itself.
             ServerMsg::Spaces { .. }
@@ -9132,10 +9142,12 @@ async fn pane_render_pictures_web_plugin_and_browser_panes_with_no_client() {
     let blank = ClientMsg::PaneSetKind { files: None, home: None, req: Some(11), pane: browser.clone(), kind: NewPaneKind::Browser, artifact: None, scope: None, url: Some("about:blank".into()), plugin: None };
     ok(&mut ws, blank).await;
 
-    let render = |pane: &str, profile: &str, scale: f32| ClientMsg::PaneRender { req: Some(80), pane: pane.into(), width: None, height: None, scale: Some(scale), profile: Some(profile.into()), wait: None };
+    let render = |pane: &str, profile: &str, scale: f32| serde_json::to_value(ClientMsg::PaneRender { req: Some(80), pane: pane.into(), width: None, height: None, scale: Some(scale), profile: Some(profile.into()), wait: None }).unwrap();
+    // No ceiling on these replies: wheeld ends every render itself and answers, and a web render's
+    // deadline plus its browser's start and end is longer than [`REPLIES`].
     for (pane, colour) in [(&plugin, [255, 0, 0, 255]), (&web, [0, 255, 0, 255])] {
         for (profile, size, top) in [("phone", (390, 844), 47), ("desktop", (1440, 900), 0)] {
-            match call(&mut ws, render(pane, profile, 1.)).await {
+            match call_json_within(&mut ws, render(pane, profile, 1.), None).await {
                 ServerMsg::PaneRendered { path, width, height, .. } => {
                     assert_eq!((width, height), size);
                     let picture = image::open(&path).unwrap().into_rgba8();
@@ -9149,7 +9161,7 @@ async fn pane_render_pictures_web_plugin_and_browser_panes_with_no_client() {
     // The browser's pass ends with its render and leaves no profile behind.
     assert_eq!(std::fs::read_dir(dir.join("inst/render-browsers")).unwrap().count(), 0);
     // A page that draws one flat colour is an error, never a blank picture.
-    let refused = call(&mut ws, render(&browser, "desktop", 0.5)).await;
+    let refused = call_json_within(&mut ws, render(&browser, "desktop", 0.5), None).await;
     assert!(matches!(&refused, ServerMsg::Error { message, .. } if message.contains("drew nothing but the colour")), "{refused:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
