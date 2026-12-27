@@ -68,16 +68,17 @@ final class TranscriptScroller: NSObject, UICollectionViewDelegate, ChatLayoutDe
         layout.keepContentAtBottomOfVisibleArea = true
         layout.supportSelfSizingInvalidation = true
         layout.delegate = self
-        layout.shift = { [unowned self] in shift(from: $0, to: $1) }
+        // The view and its layout can lay out once more after SwiftUI has let this go.
+        layout.shift = { [weak self] in self?.shift(from: $0, to: $1) ?? 0 }
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
         view.allowsSelection = false
         view.isPrefetchingEnabled = false
         view.selfSizingInvalidation = .enabledIncludingConstraints
         view.delegate = self
-        view.laidOut = { [unowned self] in settle() }
-        let registration = UICollectionView.CellRegistration<TranscriptCell, TranscriptEntry> { [unowned self] cell, _, entry in
-            fill(cell, with: entry)
+        view.laidOut = { [weak self] in self?.settle() }
+        let registration = UICollectionView.CellRegistration<TranscriptCell, TranscriptEntry> { [weak self] cell, _, entry in
+            self?.fill(cell, with: entry)
         }
         source = ChatLayoutDiffableDataSource(collectionView: view) { view, path, entry in
             view.dequeueConfiguredReusableCell(using: registration, for: path, item: entry)
