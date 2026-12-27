@@ -758,14 +758,16 @@ pub struct Script {
 
 /// The pane's script and the package's other `.luau` files, together at most [`MAX_SCRIPT`]
 /// bytes. A file a symlink carries out of the package is never read: the script is refused, a
-/// module left out.
-fn read_script(package: &Package, pane: &PluginPaneInfo) -> Result<Script, String> {
+/// module left out. The flag is true when a file read may still be being written
+/// ([`just_written`]), so what was read must not be sent on.
+fn read_script(package: &Package, pane: &PluginPaneInfo) -> Result<(Script, bool), String> {
     if pane.page.is_some() {
         return Err(format!("{}/{} is a web page and runs no script", package.info.id, pane.id));
     }
     let chunk = format!("{}/{}", package.info.id, pane.script);
     let too_large = || format!("cannot read {chunk}: the script and the package's Luau files are larger than 1 MB");
     let want = Path::new(&pane.script);
+    let mut unsettled = false;
     let (source, modules) = match &package.files {
         Files::Builtin(files) => {
             let source = files
@@ -793,6 +795,7 @@ fn read_script(package: &Package, pane: &PluginPaneInfo) -> Result<Script, Strin
                 return Err(format!("cannot read {chunk}: it is outside the package folder"));
             }
             let source = read_capped(&real, MAX_SCRIPT).map_err(|e| format!("cannot read {chunk}: {e}"))?;
+            unsettled = just_written(&real);
             if source.len() as u64 > MAX_SCRIPT {
                 return Err(too_large());
             }
@@ -802,8 +805,10 @@ fn read_script(package: &Package, pane: &PluginPaneInfo) -> Result<Script, Strin
                 script: &real,
                 left: MAX_SCRIPT - source.len() as u64,
                 entries: 0,
+                unsettled: false,
             };
             walk.folder(&root, 0, &mut modules).map_err(|TooLarge| too_large())?;
+            unsettled |= walk.unsettled;
             if walk.entries > MODULE_ENTRIES {
                 tracing::warn!(%chunk, "the package has more than {MODULE_ENTRIES} entries; modules past them are left out");
             }
@@ -813,12 +818,23 @@ fn read_script(package: &Package, pane: &PluginPaneInfo) -> Result<Script, Strin
     if (source.len() + modules.values().map(String::len).sum::<usize>()) as u64 > MAX_SCRIPT {
         return Err(too_large());
     }
-    Ok(Script {
+    let script = Script {
         chunk,
         title: pane.title.clone(),
         source,
         modules,
-    })
+    };
+    Ok((script, unsettled))
+}
+
+/// Whether `path` changed less than [`DEBOUNCE`] ago: a writer may have truncated it and not
+/// filled it yet, with no event for that delivered. A time in the future counts as settled.
+fn just_written(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age < DEBOUNCE)
 }
 
 /// Reads at most `cap + 1` bytes of `path`, so an oversized file is noticed without reading it all.
@@ -853,6 +869,8 @@ struct Walk<'a> {
     left: u64,
     /// Folder entries visited.
     entries: usize,
+    /// Whether a module read was [`just_written`].
+    unsettled: bool,
 }
 
 impl Walk<'_> {
@@ -893,7 +911,10 @@ impl Walk<'_> {
             let Ok(key) = path.strip_prefix(self.root) else { continue };
             let key: Vec<&str> = key.components().filter_map(|c| c.as_os_str().to_str()).collect();
             let key = key.join("/");
-            let text = match read_capped(&real, self.left) {
+            let read = read_capped(&real, self.left);
+            // Also on a failed read: a half-written file can end inside a character.
+            self.unsettled |= just_written(&real);
+            let text = match read {
                 Ok(text) => text,
                 Err(e) => {
                     tracing::warn!(module = %key, error = %e, "a plugin module cannot be read; it is left out");
@@ -1154,7 +1175,8 @@ impl AppState {
     fn plugin_script(&self, cwd: &str, plugin: &str, entry: &str, view: bool) -> Result<Script, String> {
         let packages = discover(Some(cwd), &self.machine_plugins());
         let package = resolve(&packages, plugin)?;
-        read_script(package, &find_entry(package, view, entry)?)
+        // Sent as read: the watch pushes the script again if the file changes under it.
+        read_script(package, &find_entry(package, view, entry)?).map(|(script, _)| script)
     }
 
     /// Every space's views now, by space id, for the `status` reply.
@@ -1180,8 +1202,9 @@ impl AppState {
     /// each view whose script or modules changed since it was last read. A view read for the first
     /// time is remembered, not sent: a client asks `plugin_source` when it shows the view. A view
     /// whose script cannot be read keeps the last one, so the next good read is sent. A view no
-    /// space lists any more ends its embedded pages. Blocking.
-    fn views_broadcast(&self) {
+    /// space lists any more ends its embedded pages. Blocking. Returns whether a script was
+    /// [`just_written`] and so neither kept nor sent: it must be read again.
+    fn views_broadcast(&self) -> bool {
         let spaces: Vec<(String, String)> = self
             .spaces
             .lock()
@@ -1193,6 +1216,7 @@ impl AppState {
         let machine = self.machine_plugins();
         let mut lists = Vec::new();
         let mut scripts = Vec::new();
+        let mut unsettled = false;
         for (space, cwd) in &spaces {
             let packages = discover(Some(cwd), &machine);
             let views = views_of(space, &packages);
@@ -1200,7 +1224,12 @@ impl AppState {
                 let read = resolve(&packages, &view.plugin)
                     .and_then(|p| read_script(p, &find_entry(p, true, &view.id)?));
                 match read {
-                    Ok(script) => scripts.push((view.clone(), script)),
+                    Ok((script, false)) => scripts.push((view.clone(), script)),
+                    Ok((_, true)) => {
+                        unsettled = true;
+                        // Never read before: the settled read is sent, as a client may have asked meanwhile.
+                        self.view_seen.lock().unwrap().entry(view.address.clone()).or_insert(None);
+                    }
                     Err(e) => tracing::warn!(view = %view.address, error = %e, "a view's script cannot be read; clients keep the last source"),
                 }
             }
@@ -1237,10 +1266,10 @@ impl AppState {
         seen.retain(|address, _| listed.contains(address));
         for (view, script) in scripts {
             let first = !seen.contains_key(&view.address);
-            if seen.get(&view.address) == Some(&script) {
+            if seen.get(&view.address).and_then(Option::as_ref) == Some(&script) {
                 continue;
             }
-            seen.insert(view.address.clone(), script.clone());
+            seen.insert(view.address.clone(), Some(script.clone()));
             if first {
                 continue;
             }
@@ -1255,6 +1284,7 @@ impl AppState {
                 modules: script.modules,
             });
         }
+        unsettled
     }
 
     /// Bring the plugin watch up to date with the panes that exist now, on a blocking thread
@@ -1277,13 +1307,14 @@ impl AppState {
     }
 
     /// What a plugin pane shows, read now: its script, or its page and the files that reload it.
-    fn plugin_shown(&self, p: &PluginPane) -> Result<Shown, String> {
+    /// The flag is [`read_script`]'s.
+    fn plugin_shown(&self, p: &PluginPane) -> Result<(Shown, bool), String> {
         let packages = discover(Some(&p.cwd), &self.machine_plugins());
         let package = resolve(&packages, &p.plugin)?;
         let entry = find_pane(package, &p.plugin_pane)?;
         match &entry.page {
-            None => read_script(package, entry).map(Shown::Script),
-            Some(page) => Ok(Shown::Page { title: entry.title.clone(), page: page.clone(), files: page_files(package, entry) }),
+            None => read_script(package, entry).map(|(script, unsettled)| (Shown::Script(script), unsettled)),
+            Some(page) => Ok((Shown::Page { title: entry.title.clone(), page: page.clone(), files: page_files(package, entry) }, false)),
         }
     }
 
@@ -1340,7 +1371,7 @@ impl AppState {
         for p in &panes {
             let known = self.plugin_seen.lock().unwrap().contains_key(&p.pane);
             if !known {
-                if let Ok(shown) = self.plugin_shown(p) {
+                if let Ok((shown, _)) = self.plugin_shown(p) {
                     self.mark_shown(p, &shown);
                     self.plugin_seen
                         .lock()
@@ -1351,13 +1382,13 @@ impl AppState {
             }
         }
         // Every space may offer views, so every space's packages are read and watched.
-        self.views_broadcast();
+        let unsettled = self.views_broadcast();
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return false;
         };
         let targets = watch_targets(&wanted);
         if watch.as_ref().map_or(targets.is_empty(), |w| w.targets == targets) {
-            if let Some(watch) = watch.as_ref().filter(|_| differs && !broadcasts) {
+            if let Some(watch) = watch.as_ref().filter(|_| unsettled || differs && !broadcasts) {
                 let _ = watch.wake.send(Changed::all());
             }
             return false;
@@ -1379,10 +1410,10 @@ impl AppState {
             let _watchers = &mut watchers;
             // The first read takes no event: a save between the last read and this watch raised
             // none.
-            let mut first = Some(Changed::all());
+            let mut again = Some(Changed::all());
             loop {
-                let mut changed = match first.take() {
-                    Some(all) => all,
+                let mut changed = match again.take() {
+                    Some(changed) => changed,
                     None => match rx.recv().await {
                         Some(changed) => changed,
                         None => return,
@@ -1395,7 +1426,7 @@ impl AppState {
                     changed.add(more);
                 }
                 let Some(state) = me.upgrade() else { return };
-                let _ = tokio::task::spawn_blocking(move || state.plugin_files_changed(changed)).await;
+                again = tokio::task::spawn_blocking(move || state.plugin_files_changed(changed)).await.ok().flatten();
             }
         });
         *watch = Some(Watch { targets, wake, task });
@@ -1429,27 +1460,30 @@ impl AppState {
     /// Something under a watched folder changed. A change inside packages whose manifests stand
     /// is read for those alone. Else: re-point the watch (a folder may have appeared, or been
     /// removed and made again), then send what changed. A new watch does the read itself.
-    fn plugin_files_changed(&self, changed: Changed) {
-        if !changed.all && self.plugin_packages_changed(&changed.packages) {
-            return;
+    /// Returns what to read again, with no new event, when a script was [`just_written`].
+    fn plugin_files_changed(&self, changed: Changed) -> Option<Changed> {
+        if !changed.all {
+            if let Some(unsettled) = self.plugin_packages_changed(&changed.packages) {
+                return unsettled.then_some(changed);
+            }
         }
         self.plugin_census(true);
         self.link_cache.invalidate_all();
-        if !self.plugin_sync(true) {
-            self.plugin_broadcast_changes(None);
-        }
+        let unsettled = !self.plugin_sync(true) && self.plugin_broadcast_changes(None);
+        unsettled.then(Changed::all)
     }
 
-    /// Send what changed of the packages in `roots`, reading no other. False, having sent
-    /// nothing, when one's manifest changed.
-    fn plugin_packages_changed(&self, roots: &BTreeSet<PathBuf>) -> bool {
+    /// Send what changed of the packages in `roots`, reading no other. None, having sent
+    /// nothing, when one's manifest changed; else whether a script was [`just_written`].
+    fn plugin_packages_changed(&self, roots: &BTreeSet<PathBuf>) -> Option<bool> {
         let mut plugins = BTreeSet::new();
+        let mut unsettled = false;
         {
             // As a sync holds it, which also reads the packages and the views.
             let _watch = self.plugin_watch.lock().unwrap();
             let (mut links, mut views) = (false, false);
             for root in roots {
-                let Some(manifest) = self.plugin_interest.write().unwrap().reread(root) else { return false };
+                let manifest = self.plugin_interest.write().unwrap().reread(root)?;
                 if let Some(info) = manifest {
                     links |= !info.links.is_empty();
                     views |= !info.views.is_empty();
@@ -1460,22 +1494,28 @@ impl AppState {
                 self.link_cache.invalidate_all();
             }
             if views {
-                self.views_broadcast();
+                unsettled |= self.views_broadcast();
             }
         }
         if !plugins.is_empty() {
-            self.plugin_broadcast_changes(Some(&plugins));
+            unsettled |= self.plugin_broadcast_changes(Some(&plugins));
         }
-        true
+        Some(unsettled)
     }
 
     /// Read each plugin pane's script and modules, of the `only` plugins when given, and send
-    /// every client the ones that now differ from what the last broadcast carried.
-    fn plugin_broadcast_changes(&self, only: Option<&BTreeSet<String>>) {
+    /// every client the ones that now differ from what the last broadcast carried. Returns whether
+    /// a script was [`just_written`] and so neither kept nor sent.
+    fn plugin_broadcast_changes(&self, only: Option<&BTreeSet<String>>) -> bool {
+        let mut unsettled = false;
         let panes = plugin_panes_of(&self.spaces.lock().unwrap());
         for p in panes.into_iter().filter(|p| only.is_none_or(|ids| ids.contains(&p.plugin))) {
             let shown = match self.plugin_shown(&p) {
-                Ok(read) => read,
+                Ok((read, false)) => read,
+                Ok((_, true)) => {
+                    unsettled = true;
+                    continue;
+                }
                 Err(e) => {
                     tracing::warn!(pane = %p.pane, error = %e, "a plugin pane cannot be read; clients keep what they show");
                     continue;
@@ -1508,6 +1548,7 @@ impl AppState {
                 modules: script.modules,
             });
         }
+        unsettled
     }
 }
 
@@ -1980,7 +2021,7 @@ actions = ["go"]
         );
         assert_eq!(resolve(&all, "sample").unwrap().info.scope, PluginScope::Project);
         let pane = find_pane(resolve(&all, "demo").unwrap(), "main").unwrap();
-        assert_eq!(read_script(resolve(&all, "demo").unwrap(), pane).unwrap().source, "-- script");
+        assert_eq!(read_script(resolve(&all, "demo").unwrap(), pane).unwrap().0.source, "-- script");
         assert!(find_pane(resolve(&all, "demo").unwrap(), "nope").is_err());
         assert!(resolve(&all, "ghost").is_err());
     }
@@ -2055,7 +2096,7 @@ actions = ["go"]
         let board = resolve(&packages, "board").unwrap();
         let entry = find_entry(board, true, "main").unwrap();
         assert_eq!((entry.reads.as_slice(), entry.actions.as_slice()), (&["board.*".to_string()][..], &["board.move".to_string()][..]));
-        assert_eq!(read_script(board, &entry).unwrap().chunk, "board/main.luau");
+        assert_eq!(read_script(board, &entry).unwrap().0.chunk, "board/main.luau");
         assert!(find_entry(board, false, "main").is_err(), "a view is not a pane");
         assert!(find_entry(board, true, "nope").is_err());
     }
@@ -2093,7 +2134,7 @@ actions = ["go"]
         let all = discover(None, Path::new("/nonexistent"));
         let sample = resolve(&all, "sample").unwrap();
         let pane = find_pane(sample, "counter").unwrap();
-        let script = read_script(sample, pane).unwrap();
+        let script = read_script(sample, pane).unwrap().0;
         assert_eq!(script.chunk, "sample/main.luau");
         assert!(!script.source.is_empty());
     }
@@ -2161,7 +2202,7 @@ actions = ["go"]
         let all = discover(None, &machine);
         let demo = resolve(&all, "demo").unwrap();
         let pane = find_pane(demo, "main").unwrap();
-        assert_eq!(read_script(demo, pane).unwrap().source.len() as u64, MAX_SCRIPT);
+        assert_eq!(read_script(demo, pane).unwrap().0.source.len() as u64, MAX_SCRIPT);
         std::fs::write(&script, vec![b'-'; MAX_SCRIPT as usize + 1]).unwrap();
         let err = read_script(demo, pane).unwrap_err();
         assert!(err.contains("larger than 1 MB"), "{err}");
@@ -2189,7 +2230,7 @@ actions = ["go"]
         std::os::unix::fs::symlink(root.join("outside.luau"), dir.join("lib/leak.luau")).unwrap();
         let all = discover(None, &machine);
         let demo = resolve(&all, "demo").unwrap();
-        let script = read_script(demo, find_pane(demo, "main").unwrap()).unwrap();
+        let script = read_script(demo, find_pane(demo, "main").unwrap()).unwrap().0;
         assert_eq!(script.source, "-- script");
         let keys: Vec<&str> = script.modules.keys().map(String::as_str).collect();
         assert_eq!(keys, ["lib/deep/x.luau", "lib/ui.luau"]);
@@ -2207,10 +2248,34 @@ actions = ["go"]
         std::os::unix::fs::symlink(root.join("repo-package"), machine.join("demo")).unwrap();
         let all = discover(None, &machine);
         let demo = resolve(&all, "demo").unwrap();
-        let script = read_script(demo, find_pane(demo, "main").unwrap()).unwrap();
+        let script = read_script(demo, find_pane(demo, "main").unwrap()).unwrap().0;
         assert_eq!(script.source, "-- script");
         let keys: Vec<&str> = script.modules.keys().map(String::as_str).collect();
         assert_eq!(keys, ["lib/ui.luau"]);
+    }
+
+    #[test]
+    fn a_script_just_written_is_unsettled_and_an_old_one_is_settled() {
+        let root = crate::test_support::scratch();
+        let machine = root.join("machine");
+        write_plugin(&machine, "demo", GOOD);
+        let all = discover(None, &machine);
+        let demo = resolve(&all, "demo").unwrap();
+        let unsettled = || read_script(demo, find_pane(demo, "main").unwrap()).unwrap().1;
+        let now = std::time::SystemTime::now();
+        let age = |name: &str, at| {
+            std::fs::File::options().write(true).open(machine.join("demo").join(name)).unwrap().set_modified(at).unwrap()
+        };
+        let hour = std::time::Duration::from_secs(3600);
+        std::fs::write(machine.join("demo/ui.luau"), "return 1").unwrap();
+        // "Now" is taken as each time is set, so a slow machine cannot age it before the read.
+        for (script, module, expect) in [(true, false, true), (false, true, true), (false, false, false)] {
+            age("main.luau", if script { std::time::SystemTime::now() } else { now - hour });
+            age("ui.luau", if module { std::time::SystemTime::now() } else { now - hour });
+            assert_eq!(unsettled(), expect, "script {script}, module {module}");
+        }
+        age("main.luau", now + hour);
+        assert!(!unsettled(), "a time in the future");
     }
 
     #[test]
