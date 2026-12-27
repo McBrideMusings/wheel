@@ -20,13 +20,22 @@ LOCK="$TMP/home/Library/Application Support/Wheel Lock Test/Server/.lock"
 mkdir -p "$(dirname "$LOCK")"
 
 failed=0
-/usr/bin/lockf -k "$LOCK" sleep 2 &
+# The holder keeps the lock until the test releases it (or removes $TMP on exit).
+/usr/bin/lockf -k "$LOCK" bash -c 'touch "$1/held"; while [ -d "$1" ] && [ ! -e "$1/release" ]; do sleep 0.05; done' _ "$TMP" &
 holder=$!
-sleep 0.3
-start=$(perl -MTime::HiRes=time -e 'printf "%.0f", time*1000')
-out="$(HOME="$TMP/home" bash "$RES/wheel-server.sh" rollbackable 2>&1 || true)"
-waited=$(( $(perl -MTime::HiRes=time -e 'printf "%.0f", time*1000') - start ))
+while [ ! -e "$TMP/held" ] && kill -0 "$holder" 2>/dev/null; do sleep 0.05; done
+HOME="$TMP/home" bash "$RES/wheel-server.sh" rollbackable >"$TMP/out" 2>&1 &
+run=$!
+# The run execs lockf on the held lock, or, taking no lock, ends on its own.
+waiting=0
+while kill -0 "$run" 2>/dev/null; do
+  if [[ "$(ps -o command= -p "$run" || true)" == *"lockf -k $LOCK "* ]]; then waiting=1; break; fi
+  sleep 0.05
+done
+if [ "$waiting" = 1 ] && [ ! -s "$TMP/out" ]; then echo "ok   a run waits for the one holding the lock"; else echo "FAIL a run did not wait for the lock"; failed=1; fi
+touch "$TMP/release"
 wait "$holder"
-if [ "$waited" -ge 1500 ]; then echo "ok   a run waits for the one holding the lock (${waited} ms)"; else echo "FAIL a run did not wait for the lock (${waited} ms)"; failed=1; fi
+wait "$run" || true
+out="$(cat "$TMP/out")"
 if [[ "$out" == *"is not loaded"* ]]; then echo "ok   the run goes on once the lock is free"; else echo "FAIL the run printed '$out'"; failed=1; fi
 [ "$failed" = 0 ] && echo "2 passed" || exit 1
