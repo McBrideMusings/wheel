@@ -323,18 +323,22 @@ private struct SpeechList: View {
     private var content: some View {
         Form {
             Section {
-                HStack {
-                    Picker("Voice", selection: Binding(get: { models.pickedVoice ?? "" }, set: { models.chooseVoice($0) })) {
+                HStack(spacing: 12) {
+                    Picker("Voice",selection: Binding(get: { models.pickedVoice ?? "" }, set: { models.chooseVoice($0) })) {
                         ForEach(models.voices) { Text("\($0.name) (\($0.detail(models.language)))").tag($0.id) }
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("speech-voice")
-                    Button { models.hearVoice() } label: { Image(systemName: "speaker.wave.2") }
+                    Button { models.hearVoice() } label: {
+                        Image(systemName: "speaker.wave.2").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
                         .buttonStyle(.borderless)
                         .disabled(Voice.shared.phase != .off)
                         .accessibilityLabel("Hear the voice")
                         .accessibilityIdentifier("speech-hear-voice")
                 }
+                // The 44 pt target takes the row's insets, so the row is as tall as a plain one and the icon stays by the edge.
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 6))
             } header: {
                 Text("Voice")
             } footer: {

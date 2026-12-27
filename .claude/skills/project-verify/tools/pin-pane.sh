@@ -97,7 +97,8 @@ plugin() {
   printf '[plugin]\nid = "pinpage"\nversion = "1.0.0"\n' > "$1/.wheel/plugins/pinpage/wheel-plugin.toml"
   for n in kept closed unseen; do
     printf '[[pane]]\nid = "%s"\ntitle = "%s"\npage = "web/%s.html"\n' "$n" "$n" "$n" >> "$1/.wheel/plugins/pinpage/wheel-plugin.toml"
-    printf '<!doctype html><title>%s</title><p>%s</p><script>new Image().src = "http://127.0.0.1:%s/beat?load-%s&" + Date.now()</script>\n' "$n" "$n" "$WEB" "$n" > "$1/.wheel/plugins/pinpage/web/$n.html"
+    printf '<!doctype html><title>%s</title><p>%s</p><script src="%s.js"></script>\n' "$n" "$n" "$n" > "$1/.wheel/plugins/pinpage/web/$n.html"
+    printf 'new Image().src = "http://127.0.0.1:%s/beat?load-%s&" + Date.now()\n' "$WEB" "$n" > "$1/.wheel/plugins/pinpage/web/$n.js"
   done
 }
 plugin "$T/a"

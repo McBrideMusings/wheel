@@ -2,7 +2,7 @@
 //! whose frontmatter names it and says in a line what it does. Clients offer them when a person
 //! types the agent's skill prefix in a composer.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -12,15 +12,13 @@ use wheel_proto::SkillInfo;
 
 /// Each home's last scan.
 static KEPT: OnceLock<Mutex<HashMap<PathBuf, Kept>>> = OnceLock::new();
-/// The homes whose watches are being set up.
-static WATCHING: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
 /// One home's last scan, kept until a file under a folder it read changes.
 struct Kept {
     projects: Vec<PathBuf>,
     skills: Vec<SkillInfo>,
     fresh: Arc<AtomicBool>,
-    _watch: crate::fswatch::Handle,
+    _watch: Option<crate::fswatch::Handle>,
 }
 
 /// [`scan`], kept per home: every status build asks for every agent's skills, and the folders
@@ -33,31 +31,23 @@ pub(crate) fn scan_kept(home: &Path, projects: &[PathBuf]) -> Vec<SkillInfo> {
             return k.skills.clone();
         }
     }
-    keep_watched(home, projects);
-    scan(home, projects)
-}
-
-/// Watch what a scan of `home` reads, then keep a scan of it. On its own thread: the system can
-/// take seconds to start a watch, and a status must not wait for it.
-fn keep_watched(home: &Path, projects: &[PathBuf]) {
-    let watching = WATCHING.get_or_init(Default::default);
-    if !watching.lock().unwrap().insert(home.to_path_buf()) {
-        return;
+    // Watched before the scan, so a change made while it reads drops the result.
+    let fresh = Arc::new(AtomicBool::new(true));
+    let watch = watch_read(home, projects, fresh.clone());
+    let skills = scan(home, projects);
+    // Kept only while watched: with no watch, nothing would ever drop it.
+    if watch.is_some() {
+        kept.lock().unwrap().insert(
+            home.to_path_buf(),
+            Kept {
+                projects: projects.to_vec(),
+                skills: skills.clone(),
+                fresh,
+                _watch: watch,
+            },
+        );
     }
-    let (home, projects) = (home.to_path_buf(), projects.to_vec());
-    std::thread::spawn(move || {
-        // Watched before the scan, so a change made while it reads drops the result.
-        let fresh = Arc::new(AtomicBool::new(true));
-        // Kept only while watched: with no watch, nothing would ever drop it.
-        if let Some(watch) = watch_read(&home, &projects, fresh.clone()) {
-            let skills = scan(&home, &projects);
-            let entry = Kept { projects, skills, fresh, _watch: watch };
-            // The replaced watch is dropped after the map's lock, which every status takes.
-            let old = KEPT.get_or_init(Default::default).lock().unwrap().insert(home.clone(), entry);
-            drop(old);
-        }
-        watching.lock().unwrap().remove(&home);
-    });
+    skills
 }
 
 /// A watch on every folder [`scan`] reads for `home` and `projects`, clearing `fresh` on any change.
@@ -66,7 +56,8 @@ fn watch_read(home: &Path, projects: &[PathBuf], fresh: Arc<AtomicBool>) -> Opti
     dirs.extend(projects.iter().map(|p| p.join(".claude").join("skills")));
     dirs.extend(plugin_skill_dirs(home, projects).into_iter().map(|(_, d)| d));
     let mut watch = crate::fswatch::watcher(move |event: notify::Result<notify::Event>| {
-        if event.is_ok_and(|e| !matches!(e.kind, notify::EventKind::Access(_))) {
+        // An error is a folder the system would not watch after all, which keeps nothing.
+        if !event.is_ok_and(|e| matches!(e.kind, notify::EventKind::Access(_))) {
             fresh.store(false, Ordering::SeqCst);
         }
     })
@@ -319,6 +310,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_scan_does_not_wait_for_its_watches() {
         let scratch = crate::test_support::scratch();

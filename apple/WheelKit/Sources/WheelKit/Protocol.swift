@@ -657,9 +657,11 @@ public struct PermInfo: Codable, Sendable, Equatable, Identifiable {
     public let subagent: String?
     /// For a file edit or write: the file and the text it replaces and puts in.
     public let edit: PermEdit?
+    /// For an MCP tool: the server, the tool and its arguments.
+    public let mcp: PermMcp?
 
     private enum CodingKeys: String, CodingKey {
-        case id, agent, title, options, reason, trigger, subagent, edit
+        case id, agent, title, options, reason, trigger, subagent, edit, mcp
         case hookEvent = "hook_event"
         case hookSource = "hook_source"
         case toolCall = "tool_call"

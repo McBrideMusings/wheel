@@ -15,6 +15,7 @@ pub mod svg;
 pub mod layout;
 pub mod links;
 pub mod marks;
+pub mod mcp;
 pub mod metrics;
 pub mod pane_chips;
 pub mod rows;

@@ -71,7 +71,10 @@ impl Filter {
         };
         match msg {
             ServerMsg::PermRequested { perm } => {
-                self.perms.insert(perm.id.clone(), perm.agent.clone());
+                // Sent again under its id when more is known about it: one request, one event.
+                if self.perms.insert(perm.id.clone(), perm.agent.clone()).is_some() {
+                    return None;
+                }
                 Some(Event {
                     agent: perm.agent.clone(),
                     kind: Kind::Permission,
@@ -212,6 +215,14 @@ mod tests {
                 perm: Some("q1".into()),
             })
         );
+    }
+
+    #[test]
+    fn a_request_announced_again_is_one_event() {
+        let mut filter = Filter::default();
+        assert!(filter.event(&perm("q1", "mcp__late__ping"), Instant::now()).is_some());
+        assert_eq!(filter.event(&perm("q1", "mcp__late__ping"), Instant::now()), None);
+        assert!(filter.event(&perm("q2", "mcp__late__ping"), Instant::now()).is_some(), "one the broadcast dropped is still new");
     }
 
     #[test]

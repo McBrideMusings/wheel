@@ -1239,7 +1239,11 @@ fn kept_guess(
     let watch = {
         let (fresh, known, real) = (fresh.clone(), known.clone(), real.clone());
         crate::fswatch::watcher(move |event: notify::Result<notify::Event>| {
-            let Ok(e) = event else { return };
+            // A folder the system would not watch after all keeps no guess.
+            let Ok(e) = event else {
+                fresh.store(false, Ordering::SeqCst);
+                return;
+            };
             let conversation_file = |p: &Path| {
                 p.extension().is_some_and(|x| x == "jsonl") && p.parent() == Some(real.as_path())
             };

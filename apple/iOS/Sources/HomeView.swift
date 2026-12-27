@@ -67,7 +67,7 @@ struct HomeView: View {
         .preferredColorScheme(.dark)
         .onChange(of: shownSummary, initial: true) { _, summary in Log.info("home: shown, \(summary)") }
         .sheet(item: $requestShown) { shown in
-            RequestSheet(perm: shown.perm) { perm, choice in
+            RequestSheet(perm: shown.perm, mcp: shown.perm.mcpCard(machine: shown.model.serverName), logo: shown.model.mcpLogo) { perm, choice in
                 shown.model.answer(perm, choice)
                 requestShown = nil
             }

@@ -1209,7 +1209,7 @@ mod tests {
         assert_eq!(l("grep addSuggestions in src/model_test.go", "search"), "Searched for addSuggestions in model_test.go");
         assert_eq!(l("Find **/*.go", "search"), "Searched for files matching **/*.go");
         assert_eq!(l("Skill implement", "skill"), "Used the implement skill");
-        assert_eq!(l("mcp__github__list_issues", "mcp"), "github: list_issues");
+        assert_eq!(l("mcp__github__list_issues", "mcp"), "GitHub: List issues");
         assert_eq!(ToolRow::new("cargo test", "execute", "completed", &[], Some("Run the tests")).label, "cargo test");
         // A row is one line, whatever the command holds.
         assert_eq!(l("python3 - <<EOF\nimport json\nEOF", "execute"), "Ran python3 - <<EOF import json EOF");
@@ -1329,6 +1329,7 @@ mod tests {
 /// `lines` lines of the agent's latest reply, else the pane's status.
 pub fn card_body(perm_title: Option<&str>, transcript: Option<&Transcript>, status: Option<&wheel_proto::PaneStatus>, lines: usize) -> String {
     if let Some(title) = perm_title {
+        let title = &wheel_chat::mcp::request_title(title.to_owned());
         return title.to_owned();
     }
     transcript.and_then(|t| latest_reply(t, lines)).or_else(|| status.map(crate::status::label)).unwrap_or_default()

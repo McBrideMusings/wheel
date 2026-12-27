@@ -71,12 +71,17 @@ async fn connect(url: &str) -> Ws {
 const REPLIES: Duration = Duration::from_secs(60);
 
 async fn recv(ws: &mut Ws) -> ServerMsg {
+    recv_within(ws, Some(REPLIES)).await
+}
+
+/// [`recv`], giving each frame `limit` to arrive, or waiting as long as it takes with none.
+async fn recv_within(ws: &mut Ws, limit: Option<Duration>) -> ServerMsg {
     loop {
-        let frame = tokio::time::timeout(REPLIES, ws.next())
-            .await
-            .expect("daemon replied")
-            .unwrap()
-            .unwrap();
+        let frame = match limit {
+            Some(limit) => tokio::time::timeout(limit, ws.next()).await.expect("daemon replied"),
+            None => ws.next().await,
+        };
+        let frame = frame.unwrap().unwrap();
         if let Message::Text(text) = frame {
             return serde_json::from_str(&text).unwrap();
         }
@@ -90,11 +95,16 @@ async fn call(ws: &mut Ws, msg: ClientMsg) -> ServerMsg {
 
 /// [`call`] for a request written as JSON, for a frame no [`ClientMsg`] can say.
 async fn call_json(ws: &mut Ws, msg: serde_json::Value) -> ServerMsg {
+    call_json_within(ws, msg, Some(REPLIES)).await
+}
+
+/// [`call_json`], giving each frame `limit` as [`recv_within`] does.
+async fn call_json_within(ws: &mut Ws, msg: serde_json::Value, limit: Option<Duration>) -> ServerMsg {
     ws.send(Message::Text(msg.to_string().into()))
         .await
         .unwrap();
     loop {
-        match recv(ws).await {
+        match recv_within(ws, limit).await {
             // The broadcasts: every connection gets them whether or not it asked for anything, so
             // a reply can arrive behind one. A test that wants one reads it with `recv` itself.
             ServerMsg::Spaces { .. }
@@ -1488,9 +1498,11 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
         response.contains(&format!("location: {page}\r\n")),
         "{response}"
     );
-    assert!(response.contains(&format!(
-        "set-cookie: wheel_token={TOKEN}; Path=/artifacts/{pane}/; HttpOnly; SameSite=Strict"
-    )));
+    let set = response.lines().find_map(|l| l.strip_prefix("set-cookie: wheel_token=")).expect("a cookie");
+    let (traded, attributes) = set.split_once("; ").unwrap();
+    assert!(traded.starts_with(&format!("page~-~{pane}~")), "{response}");
+    assert_eq!(attributes, format!("Path=/artifacts/{pane}/; HttpOnly; SameSite=Strict"));
+    assert_eq!(http_get(&addr, &page, &format!("Cookie: wheel_token={traded}\r\n")).await.0, 200);
     let cookie = format!("Cookie: wheel_token={TOKEN}\r\n");
     let (status, response) = http_get(&addr, &page, &cookie).await;
     assert_eq!(status, 200);
@@ -9119,7 +9131,8 @@ async fn an_edit_in_the_page_files_folder_reloads_the_plugin_pages_that_link_the
 async fn pane_render_pictures_web_plugin_and_browser_panes_with_no_client() {
     let (dir, package) = page_plugin("render", &page_manifest(""));
     // Without the viewport tag a phone lays the page out 980 points wide.
-    let red = "<meta name=viewport content='width=device-width'><body style='margin:0;background:#000'><canvas id=c width=100 height=100></canvas><script>const g=c.getContext('webgl2');g.clearColor(1,0,0,1);g.clear(g.COLOR_BUFFER_BIT)</script>";
+    // Its script is written in the page, which the file has to opt into (ADR-0084).
+    let red = "<meta name=\"wheel-scripts\" content=\"any\"><meta name=viewport content='width=device-width'><body style='margin:0;background:#000'><canvas id=c width=100 height=100></canvas><script>const g=c.getContext('webgl2');g.clearColor(1,0,0,1);g.clear(g.COLOR_BUFFER_BIT)</script>";
     std::fs::write(package.join("web/index.html"), red).unwrap();
     std::fs::create_dir_all(dir.join("a/site")).unwrap();
     std::fs::write(dir.join("a/site/index.html"), red.replace("1,0,0,1", "0,1,0,1")).unwrap();
@@ -9132,10 +9145,12 @@ async fn pane_render_pictures_web_plugin_and_browser_panes_with_no_client() {
     let blank = ClientMsg::PaneSetKind { files: None, home: None, req: Some(11), pane: browser.clone(), kind: NewPaneKind::Browser, artifact: None, scope: None, url: Some("about:blank".into()), plugin: None };
     ok(&mut ws, blank).await;
 
-    let render = |pane: &str, profile: &str, scale: f32| ClientMsg::PaneRender { req: Some(80), pane: pane.into(), width: None, height: None, scale: Some(scale), profile: Some(profile.into()), wait: None };
+    let render = |pane: &str, profile: &str, scale: f32| serde_json::to_value(ClientMsg::PaneRender { req: Some(80), pane: pane.into(), width: None, height: None, scale: Some(scale), profile: Some(profile.into()), wait: None }).unwrap();
+    // No ceiling on these replies: wheeld ends every render itself and answers, and a web render's
+    // deadline plus its browser's start and end is longer than [`REPLIES`].
     for (pane, colour) in [(&plugin, [255, 0, 0, 255]), (&web, [0, 255, 0, 255])] {
         for (profile, size, top) in [("phone", (390, 844), 47), ("desktop", (1440, 900), 0)] {
-            match call(&mut ws, render(pane, profile, 1.)).await {
+            match call_json_within(&mut ws, render(pane, profile, 1.), None).await {
                 ServerMsg::PaneRendered { path, width, height, .. } => {
                     assert_eq!((width, height), size);
                     let picture = image::open(&path).unwrap().into_rgba8();
@@ -9149,7 +9164,7 @@ async fn pane_render_pictures_web_plugin_and_browser_panes_with_no_client() {
     // The browser's pass ends with its render and leaves no profile behind.
     assert_eq!(std::fs::read_dir(dir.join("inst/render-browsers")).unwrap().count(), 0);
     // A page that draws one flat colour is an error, never a blank picture.
-    let refused = call(&mut ws, render(&browser, "desktop", 0.5)).await;
+    let refused = call_json_within(&mut ws, render(&browser, "desktop", 0.5), None).await;
     assert!(matches!(&refused, ServerMsg::Error { message, .. } if message.contains("drew nothing but the colour")), "{refused:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -9215,7 +9230,9 @@ async fn a_plugin_backends_page_is_proxied_behind_the_token() {
                 let (status, response) = http_get(&addr, &at(&format!("{path}?{query}")), with).await;
                 assert_eq!(status, 303, "{with:?} {path}?{query}: {response}");
                 assert!(response.contains(&format!("location: {}\r\n", at(path))), "{response}");
-                assert!(response.contains(&format!("set-cookie: wheel_token={TOKEN};")), "{response}");
+                // The cookie holds the page's own token, never the one in the URL.
+                assert!(response.contains(&format!("set-cookie: wheel_token=page~-~{pane}~")), "{response}");
+                assert!(!response.contains(TOKEN), "{response}");
             }
         }
     }
