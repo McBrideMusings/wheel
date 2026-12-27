@@ -23,7 +23,7 @@ public enum LoopbackCookies {
         return carried.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
     }
 
-    /// The name of the script message handler `cookieScript`'s setter posts to.
+    /// The name of the script message handler `script`'s setter posts to.
     public static let cookieHandler = "wheelCookie"
 
     /// Whether a cookie write posted to the handler is the loopback page's own: from the top
@@ -32,14 +32,28 @@ public enum LoopbackCookies {
     public nonisolated static func takesScriptCookie(mainFrame: Bool, originScheme: String) -> Bool {
         mainFrame && originScheme.lowercased() == BrowserPanes.loopbackScheme
     }
-    /// The page function `cookieScript` defines that replaces the page's cookies with the store's.
+    /// The `window.prompt` `script` asks for the page's cookies with, answered by the web view's
+    /// UI delegate with `jar(for:store:)`: the one call a page waits on, so its first script
+    /// already reads them.
+    public static let jarPrompt = "__wheelCookies"
+    /// The page function `script` defines that replaces the page's cookies with the store's.
     static let jarSetter = "__wheelSetCookies"
 
     /// Script that replaces the page's `document.cookie` with `cookies`, after the store changed
     /// (a response set a cookie, or the store refused one the page wrote).
     public static func refreshScript(_ cookies: [(name: String, value: String)]) -> String {
-        let pairs = (try? JSONSerialization.data(withJSONObject: cookies.map { [$0.name, $0.value] })).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        return "window.\(jarSetter) && window.\(jarSetter)(\(pairs)); 0"
+        "window.\(jarSetter) && window.\(jarSetter)(\(json(cookies))); 0"
+    }
+
+    /// The answer to `jarPrompt` from the page at `url` (an http URL, the Mac's page): its
+    /// script cookies, the writes queued before it among them.
+    public static func jar(for url: URL, store: WKWebsiteDataStore) async -> String {
+        await scriptWrites?.value
+        return json(await scriptCookies(for: url, store: store))
+    }
+
+    private static func json(_ cookies: [(name: String, value: String)]) -> String {
+        (try? JSONSerialization.data(withJSONObject: cookies.map { [$0.name, $0.value] })).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
     }
 
     /// The script cookie writes not yet in the store, in order; a request waits for them.
@@ -56,17 +70,17 @@ public enum LoopbackCookies {
         }
     }
 
-    /// A script that gives a page under a custom scheme the `document.cookie` WebKit gives it none
-    /// of: reading returns `cookies` (those `store` holds for the page, HttpOnly ones left out, as
-    /// `scriptCookies` reads them) and what the page set since; writing updates that and posts the
-    /// line to `cookieHandler`, whose owner keeps it with `keepScriptCookie`. Add it before the
-    /// page loads, made from the store as it is then.
-    public static func cookieScript(_ cookies: [(name: String, value: String)]) -> WKUserScript {
-        let pairs = cookies.map { [$0.name, $0.value] }
-        let initial = (try? JSONSerialization.data(withJSONObject: pairs)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    /// A script that gives a page under the loopback scheme the `document.cookie` WebKit gives it
+    /// none of, and does nothing on any other page: reading returns the cookies the answer to
+    /// `jarPrompt` named and what the page set since; writing updates that and posts the line to
+    /// `cookieHandler`, whose owner keeps it with `keepScriptCookie`. It is the same for every
+    /// page, so it is added once and never removed: a page or frame made while a web view's
+    /// scripts are swapped would run without them.
+    public static var script: WKUserScript {
         let source = """
         (() => {
-          const jar = new Map(\(initial));
+          if (location.protocol !== '\(BrowserPanes.loopbackScheme):') return;
+          const jar = new Map(JSON.parse(window.prompt('\(jarPrompt)') || '[]'));
           Object.defineProperty(window, '\(jarSetter)', {
             value: (pairs) => { jar.clear(); for (const [k, v] of pairs) jar.set(k, v); },
           });

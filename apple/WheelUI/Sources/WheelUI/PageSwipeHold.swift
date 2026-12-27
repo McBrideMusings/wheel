@@ -55,17 +55,12 @@ public final class PageSwipeHold: UIGestureRecognizer {
         delaysTouchesEnded = false
     }
 
-    /// What answers for the page. A view that empties its content controller's scripts adds this back.
-    public static var userScript: WKUserScript {
-        WKUserScript(source: PageSwipeScript.script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient)
-    }
-
     /// Holds `web`'s drags where the page under the finger uses them.
     public convenience init(page web: WKWebView) {
         self.init()
         self.web = web
         let controller = web.configuration.userContentController
-        controller.addUserScript(Self.userScript)
+        controller.addUserScript(WKUserScript(source: PageSwipeScript.script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
         controller.add(Answers(self), contentWorld: .defaultClient, name: PageSwipeScript.handlerName)
     }
 

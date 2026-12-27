@@ -50,6 +50,7 @@ printf '<!doctype html><title>two</title><h1>Tandem</h1>\n' >"$SITE/two.html"
 printf '<!doctype html><title>three</title><h1>Unicycle</h1>\n' >"$SITE/three.html"
 printf '<!doctype html><title>five</title><script>var k = 0; setInterval(function () { console.log("third " + (++k)) }, 1000)</script>\n' >"$SITE/five.html"
 printf '#styled { color: rgb(1, 2, 3) }\n' >"$SITE/assets/s.css"
+printf '<!doctype html><script>window.x_first = document.cookie; onmessage = function (e) { window.x_frame = e.data }</script><title>jar</title><h1>Jar</h1><iframe srcdoc="<script>parent.postMessage(String(prompt(&quot;__wheelCookies&quot;)), &quot;*&quot;)</script>"></iframe>\n' >"$SITE/jar.html"
 python3 -m http.server "$SPORT" --bind 127.0.0.1 --directory "$SITE" >"$SCR/site.log" 2>&1 &
 SITE_PID=$!
 check "the loopback page serves on 127.0.0.1:$SPORT" poll 20 curl -sf "http://127.0.0.1:$SPORT/"
@@ -239,6 +240,14 @@ XP=$P2 xfetch o1 "fetch('/cred', { credentials: 'omit' }).then(function (r) { re
 check "(a) a same-origin fetch with credentials: 'omit' sends no cookie" poll 20 sh -c "[ \"\$('$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane eval '$P2' 'window.x_o1' --on phone)\" = '\"ok cookie=none\"' ]"
 XP=$P2 xfetch o2 "fetch('/cred').then(function (r) { return r.text() })"
 check "(a) and without it sends the page's" poll 20 sh -c "[ \"\$('$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane eval '$P2' 'window.x_o2' --on phone)\" = '\"ok cookie=crosskey=1,fromb2=1\"' ]"
+
+# The cookies are there for a page's first script (the phone answers the cookie script's question
+# at document start), and a frame that asks the same gets nothing.
+w pane page "$PANE" "http://localhost:$SPORT/jar.html" --on phone >/dev/null
+check "a loaded page's first script reads the jar" poll 20 sh -c "[ \"\$('$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' pane eval '$PANE' 'window.x_first.split(\"; \").sort().join(\",\")' --on phone)\" = '\"crosskey=1,fromb2=1\"' ]"
+check "a frame on it asking for the cookies gets no answer" poll 20 xis frame null
+w pane page "$PANE" "http://localhost:$SPORT/" --on phone >/dev/null
+check "the phone's page is back on localhost:$SPORT after it" poll 20 dom_is h1 '<h1>Bicycle</h1>'
 
 # A CORS request's redirects: each passes the CORS check, and a preflighted one is preflighted
 # again for where it goes.
