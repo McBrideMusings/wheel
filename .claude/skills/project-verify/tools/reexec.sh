@@ -2,6 +2,7 @@
 # § 2b-reexec A restart that keeps the terminals (ADR-0063): `wheel restart` re-executes wheeld in
 # place, and every terminal keeps its id, shell, job and screen. Also: a handoff of another version
 # falls back to reopening the shells, a stale handoff is removed, and kill -9 keeps today's restore.
+# An agent's messages the harness had not saved are sent again after the restart.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 STATE="$SCR/spaces.json"
@@ -145,5 +146,22 @@ check "...the stale handoff was removed" test ! -e "$INST/handoff.json"
 has_log "removed a handoff file no re-exec handed this wheeld"
 NEWER_T1="$(w space ls | jget spaces.0.root.a.term)"
 check "...the pane's shell reopened under a new term id" test -n "$NEWER_T1" -a "$NEWER_T1" != "$NEW_T1"
+
+# An agent mid-turn with a message queued, whose harness saved nothing: both are sent again.
+w config set --machine agent.claude.command "$FAKE_AGENT" >/dev/null
+w config set --machine agent.claude.home "$SCR/claude-home" >/dev/null
+AS="$(w space new --dir "$PROJ")"
+AP="$(w space ls --json | plutil -convert json -o - - | python3 -c "import json,sys; print(next(s['panes'][0] for s in json.load(sys.stdin) if s['id']=='$AS'))")"
+w pane start "$AP" agent --agent claude >/dev/null
+w agent wait "$AP" --timeout 10 >/dev/null
+bg w agent send "$AP" "permission please"
+poll 10 sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' agent read '$AP' | grep -q 'rm -rf build'"
+bg w agent send "$AP" "and after that"
+poll 10 sh -c "'$WHEEL' --url ws://127.0.0.1:$PORT/ws --token-file '$INST/token' agent read '$AP' | grep -q 'and after that'"
+rm -rf "$SCR/claude-home/projects"
+w restart >/dev/null 2>&1 || fail "wheel restart exits 0"
+check "the agent is sent its unsaved messages again" poll 20 grep -Eq "unfinished messages taken over.*resumed.*false.*resent.*2" "$(LOG)"
+expect_out "permission please" "...the first one is back in the chat" w agent read "$AP"
+w agent read "$AP" | grep -q "wheeld restarted at" && fail "...and no turn-ended message" || ok "...and no turn-ended message"
 
 finish

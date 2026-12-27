@@ -2190,6 +2190,132 @@ async fn an_agent_in_a_turn_when_wheeld_stops_is_told_once_that_the_turn_ended()
     assert_eq!(events_later.len(), events.len(), "{events_later:?}");
 }
 
+/// What the harness had written of the conversation when wheeld stopped.
+enum Stored {
+    Nothing,
+    AllButTheRunningMessage,
+    All,
+    AllAsACommand,
+}
+
+/// An agent with `earlier` finished turns, one running and a message queued behind it, through a
+/// restart that finds `stored` in the agent's store: the messages the new wheeld runs, in order.
+async fn messages_after_restart(name: &str, earlier: &[&str], stored: Stored) -> Vec<String> {
+    let dir = Scratch::new(name);
+    let fake = env!("CARGO_BIN_EXE_wheel-fake-agent");
+    let state_file = dir.0.join("spaces.json");
+    let (url, _, first) = start_daemon_with(fake, Some(state_file.clone())).await;
+    let (pane, agent) = agent_pane(&url, None).await;
+    let mut ws = connect(&url).await;
+    attach(&mut ws, &agent, 1).await;
+    for text in earlier {
+        agent_reply(&mut ws, &agent, text).await;
+    }
+    for (req, text) in [(2, "needs permission"), (3, "and after that")] {
+        send(&mut ws, ClientMsg::AgentSend { req: Some(req), agent: agent.clone(), text: text.into() }).await;
+        if req == 2 {
+            while !matches!(recv(&mut ws).await, ServerMsg::PermRequested { .. }) {}
+        } else {
+            while !matches!(recv(&mut ws).await, ServerMsg::AgentQueued { .. }) {}
+        }
+    }
+    saved_mid_turn_when(&state_file, &[&pane]).await;
+    drop(ws);
+    first.abort();
+
+    let projects = dir.0.join("agent-home").join("projects");
+    match stored {
+        Stored::Nothing => std::fs::remove_dir_all(&projects).unwrap(),
+        Stored::AllButTheRunningMessage => {
+            for project in std::fs::read_dir(&projects).unwrap() {
+                for file in std::fs::read_dir(project.unwrap().path()).unwrap() {
+                    let file = file.unwrap().path();
+                    let text = std::fs::read_to_string(&file).unwrap();
+                    let kept: String = text.lines().take_while(|l| !l.contains("needs permission")).map(|l| format!("{l}\n")).collect();
+                    std::fs::write(&file, kept).unwrap();
+                }
+            }
+        }
+        Stored::All => {}
+        // As Claude Code records a slash command run with no arguments.
+        Stored::AllAsACommand => {
+            for project in std::fs::read_dir(&projects).unwrap() {
+                for file in std::fs::read_dir(project.unwrap().path()).unwrap() {
+                    let file = file.unwrap().path();
+                    let text = std::fs::read_to_string(&file).unwrap();
+                    let recorded = r"<command-message>needs-permission</command-message>\n<command-name>/needs-permission</command-name>";
+                    std::fs::write(&file, text.replace("\"needs permission\"", &format!("\"{recorded}\""))).unwrap();
+                }
+            }
+        }
+    }
+
+    let (url, _, _second) = start_daemon_with(fake, Some(state_file.clone())).await;
+    // The queued message runs once the turns ahead of it have: allow what they ask, on a
+    // connection of its own, so none is read past while the transcript is asked for.
+    let mut perms = connect(&url).await;
+    let allowing = tokio::spawn(async move {
+        // One asked for before this connection is in the status, not on the stream.
+        send(&mut perms, ClientMsg::Status { req: Some(899) }).await;
+        loop {
+            let asked = match recv(&mut perms).await {
+                ServerMsg::PermRequested { perm } => vec![perm],
+                ServerMsg::Status { perms, .. } => perms,
+                _ => continue,
+            };
+            for perm in asked {
+                send(&mut perms, ClientMsg::PermAnswer { req: None, id: perm.id, choice: "allow".into() }).await;
+            }
+        }
+    });
+    let mut ws = connect(&url).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let mut req = 900;
+    let events = loop {
+        req += 1;
+        let events = attach(&mut ws, &agent, req).await;
+        if events.iter().any(|e| matches!(e, AgentEvent::Text { text } if text.contains("echo: and after that"))) {
+            break events;
+        }
+        assert!(std::time::Instant::now() < deadline, "{events:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    allowing.abort();
+    events
+        .into_iter()
+        .filter_map(|e| match e {
+            AgentEvent::User { text, .. } if text.starts_with("wheeld restarted at ") => Some("turn ended".into()),
+            AgentEvent::User { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_a_harness_never_saved_are_sent_again_after_a_restart() {
+    let sent = messages_after_restart("never-saved", &[], Stored::Nothing).await;
+    assert_eq!(sent, ["needs permission", "and after that"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_last_message_the_harness_did_not_save_is_sent_again() {
+    let sent = messages_after_restart("last-unsaved", &["first task"], Stored::AllButTheRunningMessage).await;
+    assert_eq!(sent, ["first task", "needs permission", "and after that"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_turn_is_told_it_ended_before_the_queued_message() {
+    let sent = messages_after_restart("all-saved", &[], Stored::All).await;
+    assert_eq!(sent, ["needs permission", "turn ended", "and after that"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_command_with_no_arguments_is_not_run_again() {
+    let sent = messages_after_restart("saved-command", &[], Stored::AllAsACommand).await;
+    let command = "<command-message>needs-permission</command-message>\n<command-name>/needs-permission</command-name>";
+    assert_eq!(sent, [command, "turn ended", "and after that"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_load_that_fails_leaves_only_the_notice() {
     let dir = Scratch::new("failed-load");

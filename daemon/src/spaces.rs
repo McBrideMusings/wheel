@@ -20,7 +20,7 @@ use crate::pty::Term;
 use crate::reload::Before;
 use crate::render::Side;
 use crate::resume::Harness;
-use crate::server::{AgentStart, AppState, Owner};
+use crate::server::{AgentStart, AppState, Owner, Unfinisheds};
 use crate::settings::{page, HOMEPAGE, PLACEMENT, SESSIONS_CLOSE_EMPTY};
 
 /// A pane's place in `AppState::agent_starts` while its agent starts; dropping it frees the pane.
@@ -162,6 +162,10 @@ struct Saved {
     /// restore tells each one that the turn ended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mid_turn: Vec<String>,
+    /// By pane, the messages its agent had not finished ([`AppState::unfinished_messages`]), so a
+    /// restore sends again each one the harness never saved.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    unfinished: Unfinisheds,
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -174,6 +178,7 @@ impl Saved {
             next_id: 1,
             recent: Vec::new(),
             mid_turn: Vec::new(),
+            unfinished: Default::default(),
             extra: Default::default(),
         }
     }
@@ -1145,6 +1150,7 @@ impl AppState {
         }
         let spaces = &spaces;
         let mid_turn = self.mid_turn_panes(spaces);
+        let unfinished = self.unfinished_messages(spaces);
         let extra = self.saved_extra.lock().unwrap().clone();
         let recent = self.recent.lock().unwrap().clone();
         match save(
@@ -1153,15 +1159,33 @@ impl AppState {
             self.next_id.load(Ordering::SeqCst),
             recent,
             mid_turn.clone(),
+            unfinished.clone(),
             extra,
         ) {
             Ok(()) => {
                 *self.saved_mid_turn.lock().unwrap() = mid_turn;
+                *self.saved_unfinished.lock().unwrap() = unfinished;
                 self.saves.fetch_add(1, Ordering::SeqCst);
                 tracing::debug!(path = %path.display(), spaces = spaces.spaces.len(), "spaces saved")
             }
             Err(e) => tracing::error!(path = %path.display(), error = %e, "spaces save failed"),
         }
+    }
+
+    /// What each agent pane of `spaces` has not finished: read from its agent, or as the last
+    /// wheeld saved it while that agent is still to be spawned.
+    pub(crate) fn unfinished_messages(&self, spaces: &Spaces) -> Unfinisheds {
+        let kept = self.unfinished.lock().unwrap().clone();
+        spaces
+            .spaces
+            .iter()
+            .flat_map(|space| space_panes(space))
+            .filter_map(|(pane, kind)| {
+                let PaneKind::Agent { agent, .. } = kind else { return None };
+                let messages = self.agent(agent).map_or_else(|_| kept.get(pane).cloned().unwrap_or_default(), |a| a.unfinished());
+                (!messages.is_empty()).then(|| (pane.to_string(), messages))
+            })
+            .collect()
     }
 
     /// The panes of `spaces` whose agent is in a turn now, read live: an agent pane's agent in a
@@ -1180,7 +1204,7 @@ impl AppState {
                     || match kind {
                         PaneKind::Agent { agent, .. } => self
                             .agent(agent)
-                            .is_ok_and(|a| a.in_turn() || a.background() > 0),
+                            .is_ok_and(|a| a.in_turn() || a.background() > 0 || a.owes_turn_ended()),
                         PaneKind::Terminal { term, agent: Some(_), .. } => reports.get(term).is_some_and(|r| {
                             matches!(r.status, wheel_proto::ReportedStatus::Working | wheel_proto::ReportedStatus::NeedsYou)
                         }),
@@ -1201,6 +1225,8 @@ impl AppState {
     pub fn save_layout_now(&self) {
         self.sample_terminals();
         self.save_pending.store(false, Ordering::SeqCst);
+        // Before the save reads them, so none is accepted that the file lacks.
+        self.agents.lock().unwrap().values().for_each(|a| a.refuse_messages());
         let spaces = self.spaces.lock().unwrap();
         self.save_state(&spaces);
         self.layout_final.store(true, Ordering::SeqCst);
@@ -2796,35 +2822,7 @@ impl AppState {
                 env: picked_besides_home(place.env, harness),
             },
         )?;
-        if self.turn_ended.lock().unwrap().contains_key(&saved.pane) {
-            self.tell_turn_ended(&saved.pane, &saved.agent);
-        }
         Ok(())
-    }
-
-    /// Once agent `agent` of pane `pane` is ready, with its conversation loaded, send it the
-    /// message the restore kept for the pane, as the person's message is sent. The message stays
-    /// kept, and saved with the layout, until it is sent, so a wheeld that stops first tells the
-    /// agent on its next start; taken when sent, it is never sent twice.
-    fn tell_turn_ended(&self, pane: &str, agent: &str) {
-        let Ok(live) = self.agent(agent) else {
-            return;
-        };
-        let (me, pane, agent) = (self.me.clone(), pane.to_string(), agent.to_string());
-        tokio::spawn(async move {
-            if let Err(e) = live.started().await {
-                tracing::warn!(%pane, %agent, error = %e, "agent did not start; its turn-ended message waits for the next start");
-                return;
-            }
-            let Some(state) = me.upgrade() else { return };
-            let Some(message) = state.turn_ended.lock().unwrap().remove(&pane) else {
-                return;
-            };
-            match live.send(message) {
-                Ok(turn) => tracing::info!(%pane, %agent, turn, "agent told its turn ended when wheeld stopped"),
-                Err(e) => tracing::warn!(%pane, %agent, error = %e, "could not tell the agent its turn ended"),
-            }
-        });
     }
 
     /// Start the agent panes a restore kept as saved: one whose home only the login shell can say,
@@ -3351,6 +3349,7 @@ impl AppState {
             next_id,
             recent,
             mid_turn,
+            unfinished,
             mut extra,
         } = match std::fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<Saved>(&bytes) {
@@ -3421,6 +3420,7 @@ impl AppState {
         if !mid_turn.is_empty() {
             tracing::info!(panes = ?mid_turn, "panes whose agent was in a turn when wheeld stopped");
         }
+        *self.unfinished.lock().unwrap() = unfinished.into_iter().collect();
         *self.turn_ended.lock().unwrap() = mid_turn
             .into_iter()
             .map(|pane| (pane, turn_ended.clone()))
@@ -3563,7 +3563,7 @@ impl AppState {
                 match self.start_saved_agent(space, saved, Ok(home)) {
                     Ok(()) => {
                         agents += 1;
-                        let told = if told { ", telling it its turn ended once ready" } else { "" };
+                        let told = if told { ", taking over its turn once ready" } else { "" };
                         outcomes.insert(
                             pane,
                             format!("agent {agent} started, loading its saved conversation{told}"),
@@ -4204,6 +4204,7 @@ fn save(
     next_id: u64,
     recent: Vec<wheel_proto::RecentDir>,
     mid_turn: Vec<String>,
+    unfinished: Unfinisheds,
     extra: serde_json::Map<String, serde_json::Value>,
 ) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
@@ -4214,6 +4215,7 @@ fn save(
         next_id,
         recent,
         mid_turn,
+        unfinished,
         extra,
     };
     crate::private_file::write(path, &serde_json::to_vec_pretty(&saved)?)

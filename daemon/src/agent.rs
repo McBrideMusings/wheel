@@ -32,7 +32,7 @@ use wheel_proto::{
 use crate::driver::{self, DriverHandle, DriverEvent, DriverInput, Conversation, Launch};
 use crate::task_output::TaskOutputs;
 use crate::checkout;
-use crate::claude::{self, History};
+use crate::claude::{self, History, Said};
 use crate::perms::Perms;
 use crate::resume::Harness;
 
@@ -198,6 +198,14 @@ enum Cmd {
 }
 
 struct Inner {
+    /// The messages of the running turn, by turn: its prompt and those it took in since.
+    prompts: Vec<(u64, String)>,
+    /// What was given to the agent process of the running turn's and the waiting messages.
+    handed: HashMap<u64, Handed>,
+    /// What the last wheeld left unfinished, until the first agent process is ready.
+    carried: Option<Carried>,
+    /// wheeld is stopping and has saved the unfinished messages, so no other is taken.
+    stopping: bool,
     /// The conversation so far, capped at `TRANSCRIPT_CAP`.
     events: VecDeque<StampedEvent>,
     /// `event_bytes` summed over `events`.
@@ -281,6 +289,7 @@ pub struct Agent {
     /// that never took a turn cannot be loaded again, and saving its id would make the next start
     /// fail to reopen it.
     saved_id: Mutex<Option<String>>,
+    on_message: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Set when a saved conversation failed to load: the id stays saved, and the new conversation
     /// the agent works in meanwhile does not replace it until a switch.
     held: AtomicBool,
@@ -346,6 +355,9 @@ pub struct AgentConfig {
     /// Called each time the agent's saved state changes — a new conversation id worth saving, or
     /// a new context use — so its pane saves it.
     pub on_saved: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Called each time a message is queued, so the layout keeps it.
+    pub on_message: Option<Arc<dyn Fn() + Send + Sync>>,
+    pub carried: Carried,
     /// The context use saved with the agent, shown until the agent reports a fresh one. Only
     /// read for a restored agent that resumes its conversation.
     pub context: Option<ContextUse>,
@@ -364,6 +376,60 @@ pub struct AgentConfig {
     pub uploads: Option<PathBuf>,
     /// Where the program's model list is kept, so Settings offers it with no agent running.
     pub models_file: Option<PathBuf>,
+}
+
+/// A message the agent has not finished with, as the layout file keeps it across a restart.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Unfinished {
+    text: String,
+    /// Its turn had begun.
+    started: bool,
+    /// Set once it was given to the agent process, which may then have saved it.
+    handed: Option<Handed>,
+}
+
+/// The handoffs of one message to an agent process.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Handed {
+    /// One id per handoff; a harness that takes ids stored the message under one of them.
+    ids: Vec<String>,
+    /// When it was first handed over, in Unix milliseconds.
+    at_ms: u64,
+}
+
+/// Which of `messages` the history that holds `said` saved: one of its ids is there, or, for a
+/// harness that stores no id, a message stored since it was handed over, each counted once.
+fn saved_of(messages: &[Unfinished], said: &[Said]) -> Vec<bool> {
+    let mut taken = vec![false; said.len()];
+    messages
+        .iter()
+        .map(|message| {
+            let Some(handed) = &message.handed else {
+                return false;
+            };
+            let at = said.iter().zip(&taken).position(|(said, taken)| match said {
+                Said::Id(id) => handed.ids.contains(id),
+                Said::At(at) => !taken && *at >= handed.at_ms,
+            });
+            at.inspect(|&at| taken[at] = true).is_some()
+        })
+        .collect()
+}
+
+/// What a restored agent takes over from the last wheeld.
+#[derive(Clone, Default)]
+pub struct Carried {
+    pub messages: Vec<Unfinished>,
+    /// Told first, when the conversation comes back holding the turn that stopped.
+    pub turn_ended: Option<String>,
+    /// The turns `messages` are queued under, in the same order.
+    turns: Vec<u64>,
+}
+
+impl Carried {
+    pub fn new(messages: Vec<Unfinished>, turn_ended: Option<String>) -> Self {
+        Carried { messages, turn_ended, turns: Vec::new() }
+    }
 }
 
 /// What waits in the queue under a turn: a message for the agent, or a reload of its pane.
@@ -460,6 +526,10 @@ impl Agent {
                 events: VecDeque::new(),
                 event_bytes: 0,
                 queued: VecDeque::new(),
+                prompts: Vec::new(),
+                handed: HashMap::new(),
+                carried: None,
+                stopping: false,
                 running: None,
                 answered: false,
                 self_started: false,
@@ -506,9 +576,11 @@ impl Agent {
             env: config.env.clone(),
             launch_model: Mutex::new(config.model.clone()),
             permissions: Mutex::new(config.permissions.clone()),
+            on_message: config.on_message.clone(),
             voice: Arc::default(),
         });
         agent.pump_task_output(output_pings);
+        agent.queue_carried(config.carried.clone());
         let run = agent.clone();
         let pane = pane.unwrap_or_else(|| "-".into());
         let runner = tokio::spawn(async move {
@@ -812,6 +884,9 @@ impl Agent {
     /// events appear in the order their turns will run and always before their `turn_start`.
     pub fn send(&self, text: String) -> Result<u64, String> {
         let mut inner = self.inner.lock().unwrap();
+        if inner.stopping {
+            return Err("wheeld is restarting; send it again once it is back".into());
+        }
         // A message written while the agent is moving to another conversation was written for
         // the one on screen. Queueing it would show it under that conversation and then run it in
         // the next one, so it is refused and the person still has their text.
@@ -850,7 +925,123 @@ impl Agent {
         let event = StampedEvent::now(AgentEvent::User { turn, text });
         inner.queued.push_back(event.clone());
         let _ = self.tx.send(event);
+        drop(inner);
+        if let Some(kept) = &self.on_message {
+            kept();
+        }
         Ok(turn)
+    }
+
+    /// Queue what the last wheeld left unfinished, ahead of anything sent to this one. The runner
+    /// takes it up once ready ([`Agent::take_carried`]).
+    fn queue_carried(&self, mut carried: Carried) {
+        if carried.messages.is_empty() && carried.turn_ended.is_none() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        for message in &carried.messages {
+            let turn = self.next_turn.fetch_add(1, Ordering::SeqCst);
+            carried.turns.push(turn);
+            inner.queued.push_back(StampedEvent::now(AgentEvent::User { turn, text: message.text.clone() }));
+        }
+        inner.carried = Some(carried);
+    }
+
+    /// The conversation is open, holding its history when `resumed`: let go of the carried
+    /// messages the harness saved, and return what is still to be sent, in order. A turn the
+    /// history holds is answered with `turn_ended`; one it lacks is sent again as it was.
+    fn take_carried(&self, said: Option<&[Said]>) -> Vec<(u64, String)> {
+        let resumed = said.is_some();
+        let mut inner = self.inner.lock().unwrap();
+        let Some(carried) = inner.carried.take() else {
+            return Vec::new();
+        };
+        let held = saved_of(&carried.messages, said.unwrap_or_default());
+        let started = || carried.messages.iter().zip(&held).filter(|(m, _)| m.started);
+        let turn_saved = resumed && (started().next().is_none() || started().any(|(_, held)| *held));
+        let (mut send, mut saved) = (Vec::new(), Vec::new());
+        for ((message, turn), held) in carried.messages.iter().zip(&carried.turns).zip(&held) {
+            // One taken back while the agent started is no longer queued.
+            if !inner.queued.iter().any(|e| waits_as(&e.event, *turn)) {
+                continue;
+            }
+            if *held {
+                saved.push(*turn);
+            } else {
+                send.push((*turn, message.text.clone()));
+            }
+        }
+        inner.queued.retain(|e| !saved.iter().any(|turn| waits_as(&e.event, *turn)));
+        self.retracted_locked(&mut inner, &saved);
+        if inner.title.is_none() {
+            let first = send.first().and_then(|(_, text)| title_of(text));
+            self.set_title_locked(&mut inner, first);
+        }
+        tracing::info!(agent = %self.name, resumed, resent = send.len(), saved = saved.len(), "unfinished messages taken over");
+        // Never a title: it is wheeld's own text.
+        if let Some(text) = carried.turn_ended.filter(|_| turn_saved) {
+            let turn = self.next_turn.fetch_add(1, Ordering::SeqCst);
+            let event = StampedEvent::now(AgentEvent::User { turn, text: text.clone() });
+            inner.queued.push_front(event.clone());
+            let _ = self.tx.send(event);
+            send.insert(0, (turn, text));
+        }
+        send
+    }
+
+    /// What a restart must not lose: the running turn's messages, then those waiting.
+    pub fn unfinished(&self) -> Vec<Unfinished> {
+        let inner = self.inner.lock().unwrap();
+        let kept = |turn: u64, text: &str, started| Unfinished {
+            text: text.to_string(),
+            started,
+            handed: inner.handed.get(&turn).cloned(),
+        };
+        let mut unfinished = Vec::new();
+        let mut taken = Vec::new();
+        if let Some(carried) = &inner.carried {
+            unfinished.extend(carried.messages.iter().cloned());
+            taken.extend(&carried.turns);
+        } else if inner.running.is_some() && inner.unsent != inner.running {
+            unfinished.extend(inner.prompts.iter().map(|(turn, text)| kept(*turn, text, true)));
+        }
+        for e in &inner.queued {
+            let AgentEvent::User { turn, text } = &e.event else { continue };
+            if !taken.contains(turn) {
+                unfinished.push(kept(*turn, text, false));
+            }
+        }
+        unfinished
+    }
+
+    /// The id to give the agent process the message of `turn` under, recorded first so the layout
+    /// knows the agent may save it. None once wheeld is stopping and has saved the unfinished
+    /// messages: a handoff the file lacks would be sent twice.
+    fn hand_over(&self, turn: u64) -> Option<String> {
+        let id = claude::new_conversation_id();
+        let mut inner = self.inner.lock().unwrap();
+        if inner.stopping {
+            return None;
+        }
+        let at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        inner.handed.entry(turn).or_insert_with(|| Handed { ids: Vec::new(), at_ms }).ids.push(id.clone());
+        drop(inner);
+        if let Some(kept) = &self.on_message {
+            kept();
+        }
+        Some(id)
+    }
+
+    /// Whether a restored agent has still to be told its turn ended.
+    pub fn owes_turn_ended(&self) -> bool {
+        self.inner.lock().unwrap().carried.as_ref().is_some_and(|c| c.turn_ended.is_some())
+    }
+
+    /// Take no more messages: wheeld is stopping and saves the unfinished ones next.
+    pub fn refuse_messages(&self) {
+        self.inner.lock().unwrap().stopping = true;
     }
 
     /// The runner took up `turn`: its `user` event joins the transcript, then `turn_start`.
@@ -867,6 +1058,14 @@ impl Agent {
         let Some(user) = position.and_then(|i| inner.queued.remove(i)) else {
             return false;
         };
+        if let AgentEvent::User { text, .. } = &user.event {
+            if !merge {
+                inner.prompts.clear();
+                let Inner { handed, queued, .. } = &mut *inner;
+                handed.retain(|held, _| *held == turn || queued.iter().any(|e| waits_as(&e.event, *held)));
+            }
+            inner.prompts.push((turn, text.clone()));
+        }
         Self::record(&mut inner, user);
         if !merge {
             inner.running = Some(turn);
@@ -1036,6 +1235,14 @@ impl Agent {
     /// Tell every client the messages of `turns` are gone, and drop the title they alone gave the
     /// conversation.
     fn retracted_locked(&self, inner: &mut Inner, turns: &[u64]) {
+        if let Some(carried) = &mut inner.carried {
+            for turn in turns {
+                if let Some(at) = carried.turns.iter().position(|t| t == turn) {
+                    carried.turns.remove(at);
+                    carried.messages.remove(at);
+                }
+            }
+        }
         for &turn in turns {
             let _ = self
                 .tx
@@ -2101,7 +2308,8 @@ impl Agent {
             }
         }
         match history {
-            Some(history) => {
+            Some(mut history) => {
+                let said = std::mem::take(&mut history.said);
                 // A relaunch resumes the conversation the transcript already holds, so the history
                 // would be a second copy of it.
                 let events = if first {
@@ -2113,9 +2321,11 @@ impl Agent {
                 // A client can attach while the agent is still starting, so it is told the
                 // transcript the same way a switch tells it. Its owner saved this id already — it
                 // is the one that was read back.
+                queue.extend(self.take_carried(Some(&said)).into_iter().map(|(turn, text)| (turn, Waiting::Prompt(text))));
                 self.took_conversation(conversation.id(), true, None);
             }
             None => {
+                queue.extend(self.take_carried(None).into_iter().map(|(turn, text)| (turn, Waiting::Prompt(text))));
                 let load_failed = saved.is_some();
                 if load_failed {
                     tracing::info!(agent = %self.name, "agent not resumable");
@@ -2177,7 +2387,7 @@ impl Agent {
                     });
                     self.save_on_first_prompt(config);
                     tracing::info!(agent = %self.name, turn, chars = text.len(), "prompt start");
-                    if agent.input.prompt(text).is_err() {
+                    if self.hand_over(turn).is_some_and(|id| agent.input.prompt(id, text).is_err()) {
                         return Err(exit_reason(&mut agent).await.into());
                     }
                     running = Some(turn);
@@ -2193,7 +2403,7 @@ impl Agent {
                         // waits for the turn to end.
                         if agent.steers && agent.withdraws && running.is_some() && queue.is_empty() {
                             tracing::info!(agent = %self.name, turn, "prompt steered into the running turn");
-                            if agent.input.steer(turn, text.clone()).is_err() {
+                            if self.hand_over(turn).is_some_and(|id| agent.input.steer(turn, id, text.clone()).is_err()) {
                                 return Err(exit_reason(&mut agent).await.into());
                             }
                             steered.push((turn, text));
@@ -2222,7 +2432,7 @@ impl Agent {
                                     // Not interrupted: the agent takes the message into the turn,
                                     // and since it cannot give it back, it was kept here until now.
                                     tracing::info!(agent = %self.name, turn, "queued message steered now");
-                                    if agent.input.steer(*turn, text.clone()).is_err() {
+                                    if self.hand_over(*turn).is_some_and(|id| agent.input.steer(*turn, id, text.clone()).is_err()) {
                                         return Err(exit_reason(&mut agent).await.into());
                                     }
                                     steered.push((*turn, text.clone()));
@@ -2251,7 +2461,7 @@ impl Agent {
                             }
                         } else if steered.iter().any(|(t, _)| *t == turn) {
                             tracing::info!(agent = %self.name, turn, "steered message sent now");
-                            if agent.input.send_now(turn).is_err() {
+                            if self.hand_over(turn).is_some_and(|id| agent.input.send_now(turn, id).is_err()) {
                                 return Err(exit_reason(&mut agent).await.into());
                             }
                         }
@@ -2971,6 +3181,10 @@ mod tests {
                 events: VecDeque::new(),
                 event_bytes: 0,
                 queued: VecDeque::new(),
+                prompts: Vec::new(),
+                handed: HashMap::new(),
+                carried: None,
+                stopping: false,
                 running: None,
                 answered: false,
                 self_started: false,
@@ -3001,6 +3215,7 @@ mod tests {
             restored: AtomicBool::new(false),
             fork: Mutex::new(None),
             saved_id: Mutex::new(None),
+            on_message: None,
             held: AtomicBool::new(false),
             ready_this_run: AtomicBool::new(false),
             started: watch::Sender::new(None),
@@ -3026,6 +3241,66 @@ mod tests {
             content: vec![],
             detail: None,
         }
+    }
+
+    /// What a new wheeld sends of `left`, given a history that holds `said`.
+    fn resent(left: Vec<Unfinished>, said: &[Said]) -> Vec<String> {
+        let (agent, _rx) = idle_agent();
+        agent.queue_carried(Carried::new(left, Some("ended".into())));
+        agent.take_carried(Some(said)).into_iter().map(|(_, text)| text).collect()
+    }
+
+    #[test]
+    fn a_message_steered_into_a_saved_turn_is_sent_again_unless_it_was_saved_too() {
+        let (agent, _rx) = idle_agent();
+        agent.send("A".into()).unwrap();
+        agent.start_turn(1, false);
+        let a = agent.hand_over(1).unwrap();
+        agent.send("also B".into()).unwrap();
+        let b = agent.hand_over(2).unwrap();
+        agent.start_turn(2, true);
+        let left = agent.unfinished();
+        assert_eq!(resent(left.clone(), &[Said::Id(a.clone())]), ["ended", "also B"]);
+        assert_eq!(resent(left, &[Said::Id(a), Said::Id(b)]), ["ended"]);
+    }
+
+    #[test]
+    fn a_queued_message_with_the_text_of_an_earlier_one_is_sent_again_past_the_cap() {
+        let (agent, _rx) = idle_agent();
+        agent.send("go".into()).unwrap();
+        agent.start_turn(1, false);
+        let earlier = agent.hand_over(1).unwrap();
+        for n in 0..TRANSCRIPT_CAP + 100 {
+            agent.push(tool(n));
+        }
+        agent.send("next".into()).unwrap();
+        agent.start_turn(2, false);
+        let next = agent.hand_over(2).unwrap();
+        agent.send("go".into()).unwrap();
+        let said = [Said::Id(earlier), Said::Id(next)];
+        assert_eq!(resent(agent.unfinished(), &said), ["ended", "go"]);
+    }
+
+    #[test]
+    fn without_ids_each_message_stored_since_a_handoff_accounts_for_one() {
+        let (agent, _rx) = idle_agent();
+        agent.send("go".into()).unwrap();
+        agent.start_turn(1, false);
+        agent.hand_over(1).unwrap();
+        agent.send("go".into()).unwrap();
+        agent.hand_over(2).unwrap();
+        let left = agent.unfinished();
+        let after = left[0].handed.as_ref().unwrap().at_ms + 1000;
+        assert_eq!(resent(left.clone(), &[Said::At(1), Said::At(after)]), ["ended", "go"]);
+        assert_eq!(resent(left, &[Said::At(1)]), ["go", "go"]);
+    }
+
+    #[test]
+    fn nothing_is_handed_over_once_wheeld_has_saved_the_messages() {
+        let (agent, _rx) = idle_agent();
+        agent.send("go".into()).unwrap();
+        agent.refuse_messages();
+        assert!(agent.hand_over(1).is_none());
     }
 
     #[test]

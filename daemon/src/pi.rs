@@ -36,7 +36,7 @@ use wheel_proto::{
 use crate::driver::{
     self, DriverHandle, DriverEvent, DriverInput, Conversation, Input, Launch, Process, ProcessGroup,
 };
-use crate::claude::History;
+use crate::claude::{History, Said};
 use crate::resume::{self, Harness};
 
 /// The permission modes pi's `mode` control offers, with their names, in order. `never` is what
@@ -358,7 +358,7 @@ impl Driver {
 
     async fn input(&mut self, input: Input) -> Result<(), String> {
         match input {
-            Input::Prompt(text) => {
+            Input::Prompt { text, .. } => {
                 self.in_turn = true;
                 self.aborted = false;
                 self.failure = None;
@@ -367,7 +367,7 @@ impl Driver {
                 self.request(Pending::Prompt, json!({"type": "prompt", "message": text}))
                     .await
             }
-            Input::Steer { turn, text } => {
+            Input::Steer { turn, text, .. } => {
                 self.steered.push(Steered {
                     turn,
                     text: text.clone(),
@@ -383,7 +383,7 @@ impl Driver {
                 self.request(Pending::Withdraw { turns }, json!({"type": "clear_queue"}))
                     .await
             }
-            Input::SendNow { turn } => {
+            Input::SendNow { turn, .. } => {
                 self.request(Pending::SendNow { turn }, json!({"type": "clear_queue"}))
                     .await
             }
@@ -1218,6 +1218,7 @@ fn history(messages: &Value) -> History {
     for message in messages.as_array().into_iter().flatten() {
         match message["role"].as_str() {
             Some("user") => {
+                history.said.extend(message["timestamp"].as_u64().map(Said::At));
                 history
                     .turns
                     .push((user_text(&message["content"]), Vec::new()));

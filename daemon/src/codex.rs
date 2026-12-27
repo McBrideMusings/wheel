@@ -27,7 +27,7 @@ use wheel_proto::{
 use crate::driver::{
     self, DriverHandle, DriverEvent, DriverInput, Conversation, Input, Launch, Process, ProcessGroup,
 };
-use crate::claude::History;
+use crate::claude::{History, Said};
 
 /// Public selectable approval policies. Project trust may derive a stricter policy on its own.
 const POLICIES: [(&str, &str); 2] = [
@@ -292,7 +292,7 @@ struct Driver {
     /// Ordinary turns inherit Codex's complete settings, including restrictions that a legacy
     /// sandbox cannot express. Explicit changes go through `thread/settings/update`.
     profile: Option<String>,
-    deferred_prompt: Option<String>,
+    deferred_prompt: Option<(String, String)>,
     next_request: u64,
     pending: HashMap<u64, Pending>,
     thread: Option<String>,
@@ -417,9 +417,9 @@ impl Driver {
 
     async fn input(&mut self, input: Input) -> Result<(), String> {
         match input {
-            Input::Prompt(text) => {
+            Input::Prompt { id, text } => {
                 if self.pending.values().any(|p| matches!(p, Pending::Sandbox { .. } | Pending::Permission { .. })) {
-                    self.deferred_prompt = Some(text);
+                    self.deferred_prompt = Some((id, text));
                     return Ok(());
                 }
                 let Some(thread) = self.thread.clone() else {
@@ -433,6 +433,7 @@ impl Driver {
                 self.pad_text = false;
                 let mut params = json!({
                     "threadId": thread,
+                    "clientUserMessageId": id,
                     "input": [{"type": "text", "text": text, "text_elements": []}],
                     "additionalContext": voice_context(&self.launch.voice).0,
                 });
@@ -444,7 +445,7 @@ impl Driver {
                 }
                 self.request(Pending::TurnStart, "turn/start", params).await
             }
-            Input::Steer { turn, text } => {
+            Input::Steer { turn, id, text } => {
                 let (Some(thread), Some(running), true) =
                     (self.thread.clone(), self.turn.clone(), self.in_turn)
                 else {
@@ -452,7 +453,6 @@ impl Driver {
                     return Ok(());
                 };
                 // The id comes back on the `userMessage` item when Codex takes the message in.
-                let id = format!("wheel-steer-{turn}");
                 let (context, heard) = voice_context(&self.launch.voice);
                 self.steered.insert(id.clone(), (turn, heard));
                 self.request(
@@ -691,8 +691,8 @@ impl Driver {
                 }
                 Pending::Sandbox { reply, .. } | Pending::Permission { reply, .. } => {
                     let _ = reply.send(Err(said.to_string()));
-                    if let Some(text) = self.deferred_prompt.take() {
-                        return self.input(Input::Prompt(text)).await;
+                    if let Some((id, text)) = self.deferred_prompt.take() {
+                        return self.input(Input::Prompt { id, text }).await;
                     }
                     Ok(())
                 }
@@ -783,12 +783,20 @@ impl Driver {
                 Ok(())
             }
             Pending::ForkRead { from, turns } => {
-                let held = result["thread"]["turns"].as_array().map_or(0, Vec::len);
+                // The turns counted as `history` counts them.
+                let messages: Vec<usize> = result["thread"]["turns"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|turn| turn["items"].as_array().into_iter().flatten().filter(|i| i["type"] == "userMessage").count().max(1))
+                    .collect();
+                let held: usize = messages.iter().sum();
                 if held < turns {
                     return Err(format!("conversation {from} has {held} turn(s); a fork needs {turns}"));
                 }
-                let last = (held > turns)
-                    .then(|| result["thread"]["turns"][turns - 1]["id"].as_str().map(String::from))
+                let cut = turn_holding(&messages, turns);
+                let last = (cut + 1 < messages.len())
+                    .then(|| result["thread"]["turns"][cut]["id"].as_str().map(String::from))
                     .flatten();
                 let mut params = self.thread_params();
                 params["threadId"] = json!(from);
@@ -814,8 +822,8 @@ impl Driver {
                     _ => unreachable!("only permission settings are sent here"),
                 }
                 let _ = reply.send(Ok(self.options()));
-                if let Some(text) = self.deferred_prompt.take() {
-                    return self.input(Input::Prompt(text)).await;
+                if let Some((id, text)) = self.deferred_prompt.take() {
+                    return self.input(Input::Prompt { id, text }).await;
                 }
                 Ok(())
             }
@@ -830,8 +838,8 @@ impl Driver {
                         "thread/settings/update", params).await;
                 }
                 let _ = reply.send(Err("Codex did not return a standalone resolved sandbox policy; reopen the chat to use its configured profile".into()));
-                if let Some(text) = self.deferred_prompt.take() {
-                    return self.input(Input::Prompt(text)).await;
+                if let Some((id, text)) = self.deferred_prompt.take() {
+                    return self.input(Input::Prompt { id, text }).await;
                 }
                 Ok(())
             }
@@ -1394,22 +1402,38 @@ fn tool_update(item: &Value) -> Option<AgentEvent> {
     })
 }
 
+/// The thread's turn that holds message `n`, when turn `i` holds `messages[i]` of them: Codex
+/// cuts a fork only at the end of one of its own turns.
+fn turn_holding(messages: &[usize], n: usize) -> usize {
+    let mut through = 0;
+    messages.iter().take_while(|held| {
+        through += **held;
+        through < n
+    }).count()
+}
+
 /// A resumed thread's turns as history: each prompt with what the agent did after it.
 fn history(thread: &Value) -> History {
     let mut history = History::default();
     for turn in thread["turns"].as_array().into_iter().flatten() {
-        let mut prompt = String::new();
+        let mut prompt = None;
         let mut events = Vec::new();
         for item in turn["items"].as_array().into_iter().flatten() {
             match item["type"].as_str() {
                 Some("userMessage") => {
-                    prompt = item["content"]
+                    // One the running turn took in starts a turn of its own, as it showed live.
+                    if let Some(prompt) = prompt.take() {
+                        history.turns.push((prompt, std::mem::take(&mut events)));
+                    }
+                    history.said.extend(item["clientId"].as_str().map(|id| Said::Id(id.into())));
+                    let text: String = item["content"]
                         .as_array()
                         .into_iter()
                         .flatten()
                         .filter_map(|c| c["text"].as_str())
                         .collect::<Vec<_>>()
                         .join("");
+                    prompt = Some(text);
                 }
                 Some("agentMessage") => {
                     if let Some(text) = item["text"].as_str().filter(|t| !t.is_empty()) {
@@ -1436,7 +1460,7 @@ fn history(thread: &Value) -> History {
                 _ => {}
             }
         }
-        history.turns.push((prompt, events));
+        history.turns.push((prompt.unwrap_or_default(), events));
     }
     history
 }
@@ -1490,6 +1514,20 @@ mod tests {
         assert!(matches!(done("failed", json!(2)), Some(AgentEvent::ToolUpdate { exit_code: Some(2), .. })));
         assert!(matches!(done("completed", json!(1)), Some(AgentEvent::ToolUpdate { exit_code: Some(1), status: Some(s), .. }) if s == "failed"));
         assert!(matches!(done("failed", Value::Null), Some(AgentEvent::ToolUpdate { exit_code: None, .. })));
+    }
+
+    #[test]
+    fn a_message_a_turn_took_in_is_in_the_history_beside_its_prompt() {
+        let message = |id: &str, text: &str| json!({"type": "userMessage", "clientId": id, "content": [{"type": "text", "text": text}]});
+        let thread = json!({"turns": [{"items": [message("a", "A"), {"type": "agentMessage", "text": "ok"}, message("b", "B")]}]});
+        let found = history(&thread);
+        assert_eq!(found.said, [Said::Id("a".into()), Said::Id("b".into())]);
+        assert_eq!(found.turns.iter().map(|t| (t.0.as_str(), t.1.len())).collect::<Vec<_>>(), [("A", 1), ("B", 0)]);
+    }
+
+    #[test]
+    fn a_fork_counts_the_messages_a_turn_took_in() {
+        assert_eq!([1, 2, 3, 4].map(|n| turn_holding(&[1, 2, 1], n)), [0, 1, 1, 2]);
     }
 
     #[test]

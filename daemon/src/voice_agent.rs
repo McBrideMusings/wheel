@@ -284,7 +284,7 @@ async fn run(
         }
         if speaking.is_none() {
             if let Some(feed) = queue.pop_front() {
-                if voice.input.prompt(feed.prompt()).is_err() {
+                if voice.input.prompt(crate::claude::new_conversation_id(), feed.prompt()).is_err() {
                     break;
                 }
                 let now = Instant::now();
