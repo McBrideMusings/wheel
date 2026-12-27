@@ -13,8 +13,11 @@ struct PhoneApp: App {
         Log.start()
         UILog.sink = { Log.info($0) }
         #if DEBUG
-        FirstResponderLog.watch()
-        TestPasteboard.watch()
+        // Only a UI test asks: the phone's own install is a debug build too, and any app can post to these.
+        if ProcessInfo.processInfo.environment["WHEEL_TEST_HOOKS"] != nil {
+            FirstResponderLog.watch()
+            TestPasteboard.watch()
+        }
         #endif
     }
 
