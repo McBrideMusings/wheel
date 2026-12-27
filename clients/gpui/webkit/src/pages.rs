@@ -446,6 +446,22 @@ pub(crate) fn evaluate_text(view: &WKWebView, script: &str, done: impl FnOnce(Re
     evaluate(view, script, move |r| done(r.map(|v| v.and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string()))));
 }
 
+/// `body`, an async function's body, run in Wheel's own script world, which the page's scripts cannot
+/// reach; `done` gets the string it returns, or why it did not finish.
+#[cfg(target_os = "macos")]
+pub(crate) fn evaluate_apart(view: &WKWebView, body: &str, done: impl FnOnce(Result<Option<String>, String>) + 'static) {
+    let done = once(done);
+    let block = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+        // SAFETY: WebKit hands the block its result and error, each nil or alive for the call.
+        done(match unsafe { error.as_ref() } {
+            Some(error) => Err(script_message(error)),
+            None => Ok(unsafe { Retained::retain(value) }.and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string())),
+        });
+    });
+    let world = unsafe { WKContentWorld::defaultClientWorld(main_thread()) };
+    unsafe { view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&NSString::from_str(body), None, None, &world, Some(&block)) };
+}
+
 /// Waits for the page's next animation frame to be drawn (two `requestAnimationFrame`s: the first
 /// runs with the page's own frame callbacks, the second after that frame painted), or 250 ms when
 /// WebKit gives the page no frames (it counts it hidden). Run in Wheel's own script world, so it
@@ -1613,21 +1629,28 @@ impl Pages {
                 }
                 None => answer(refused("composite pictures are not on this device".into())),
             },
-            "observe" => evaluate_text(&view, &drive("observe()"), move |r| {
-                answer(match r {
-                    Ok(Some(json)) => text(json),
-                    Ok(None) => refused("the page returned no snapshot".into()),
-                    Err(message) => refused(message),
-                });
-            }),
+            // Held visible while it is read or driven, so a page no window shows lays out and runs.
+            "observe" => {
+                let seen = view.clone();
+                self.held(&view, move |hold| evaluate_text(&seen, &drive("observe()"), move |r| {
+                    answer(match r {
+                        Ok(Some(json)) => text(json),
+                        Ok(None) => refused("the page returned no snapshot".into()),
+                        Err(message) => refused(message),
+                    });
+                    drop(hold);
+                }));
+            }
             "click" | "type" | "set" | "key" | "scroll" => {
                 let request: Value = arg.and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
-                platform::act(action, request, view, Box::new(move |r| {
+                let (action, driven) = (action.to_owned(), view.clone());
+                self.held(&view, move |hold| platform::act(&action, request, driven, Box::new(move |r| {
                     answer(match r {
                         Ok(detail) => text(detail),
                         Err(message) => refused(message),
-                    })
-                }));
+                    });
+                    drop(hold);
+                })));
             }
             other => answer(refused(format!("unknown inspect op {other}"))),
         }

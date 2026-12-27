@@ -217,7 +217,7 @@ async fn put_render(
     body: Bytes,
 ) -> Response {
     let device = match &caller {
-        Caller::Local => None,
+        Caller::Local | Caller::Child(_) => None,
         Caller::Device(id) => Some(id.as_str()),
     };
     let number = |key: &str| query.get(key).and_then(|v| v.parse::<u64>().ok());

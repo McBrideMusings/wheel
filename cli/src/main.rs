@@ -1579,8 +1579,8 @@ enum PaneCommand {
     /// screen-recording permission and no window focus is needed. The picture
     /// is the page alone, without the pane's header. While it records, the page counts as visible
     /// at its screen's pixel density, whether or not a window shows it, so its animations run.
-    /// Fails when no client is connected, when no window has the pane open, when the pane is not a
-    /// browser pane, or when every frame came out one solid colour.
+    /// The pane needs no window showing it (see `eval`). Fails when no client is connected, when
+    /// the pane is not a browser pane, or when every frame came out one solid colour.
     Record {
         pane: String,
         /// The .mp4 file to write; a relative path is taken from this shell's directory.
@@ -1601,7 +1601,11 @@ enum PaneCommand {
     ///
     /// The script is evaluated as an expression or statements; the value of the last expression is
     /// the result. A thrown error prints its message and exits non-zero. Fails when the pane is
-    /// not a browser pane or no client shows it.
+    /// not a browser pane.
+    ///
+    /// No window has to show the pane, here or for `dom`, `record`, `observe`, `click`, `type`,
+    /// `set`, `key`, `scroll`, `where` and `page`: the Mac app runs them in the page a window
+    /// holds, and with none loads the pane's page at its home in a window nobody sees.
     Eval {
         pane: String,
         script: String,
@@ -3936,7 +3940,14 @@ async fn term_input(conn: &Conn, id: &str, chunks: Vec<Vec<u8>>) -> Result<(), F
         ws.send(Message::binary(bytes)).await.map_err(lost)?;
     }
     ws.close(None).await.map_err(lost)?;
-    while let Some(Ok(_)) = ws.next().await {}
+    while let Some(Ok(message)) = ws.next().await {
+        // wheeld closes with why when it types nothing.
+        if let Message::Close(Some(frame)) = message {
+            if frame.code == tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Policy {
+                return Err(Fail::Daemon(format!("terminal {id}: {}", frame.reason)));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -4085,6 +4096,8 @@ async fn agent_send(
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(timeout);
     let mut out = std::io::stdout();
+    // A request is sent again when more is known about it, and hinted once.
+    let mut hinted = std::collections::HashSet::new();
     // Our turn may wait behind others; it starts with the `turn_start` event carrying its id.
     let mut started = false;
     loop {
@@ -4128,7 +4141,7 @@ async fn agent_send(
                 }
                 _ => {}
             },
-            ServerMsg::PermRequested { perm } => print_perm_hint(&perm),
+            ServerMsg::PermRequested { perm } if hinted.insert(perm.id.clone()) => print_perm_hint(&perm),
             _ => {}
         }
     }

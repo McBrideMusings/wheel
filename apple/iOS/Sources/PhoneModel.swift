@@ -462,6 +462,19 @@ final class PhoneModel {
         return saved?.server ?? pairing?.server
     }
 
+    /// The logos of MCP servers already fetched, by their path on wheeld.
+    @ObservationIgnored private var logos: [String: UIImage] = [:]
+
+    /// The logo wheeld serves at `path`, fetched over HTTP; nil for a server with none.
+    func mcpLogo(_ path: String) async -> UIImage? {
+        if let logo = logos[path] { return logo }
+        guard let http = daemonHTTP() else { return nil }
+        let reply = try? await Files(client: http.client, daemon: http.url, token: http.token).get(target: path)
+        guard let reply, reply.status == 200, let logo = UIImage(data: reply.body) else { return nil }
+        logos[path] = logo
+        return logo
+    }
+
     /// The server's name for people: its `server.name`, else the host its pairing reaches.
     var serverName: String {
         if let name = host?.name, !name.isEmpty { return name }
@@ -968,7 +981,8 @@ final class PhoneModel {
             agentReqs[req] = nil
             unqueued[req] = nil
         case let .permRequested(perm):
-            if !perms.contains(where: { $0.id == perm.id }) { perms.append(perm) }
+            // Sent again under its id when more is known about it.
+            if let at = perms.firstIndex(where: { $0.id == perm.id }) { perms[at] = perm } else { perms.append(perm) }
             Log.info("permission \(perm.id) waiting: \(perm.title)")
         case let .permResolved(id, choice):
             perms.removeAll { $0.id == id }

@@ -1991,9 +1991,10 @@ impl Backends {
             space_dir: space_dir.to_string(),
             env: {
                 let me = state.me.clone();
+                let child = crate::tokens::Child::Plugin(package.info.id.clone());
                 Arc::new(move || {
                     me.upgrade().map_or_else(Vec::new, |s| {
-                        crate::shell::command_env(s.control.lock().unwrap().as_ref(), &s.instance_dir, &s.path())
+                        crate::shell::command_env(s.control.lock().unwrap().as_ref(), &s.instance_dir, &s.path(), &child)
                     })
                 })
             },

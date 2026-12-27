@@ -147,23 +147,15 @@ fn session(endpoint: &Endpoint, id: &str, number: u64, from: &mut Option<TermPos
             Ended::Done
         })
     };
-    let mut unsent = false;
+    let mut unsent;
     // Bytes of the current replay still to come, and where the output stands once they are in.
     // `from` moves there only when the whole replay has been read: a stream cut off inside it
     // resumes from before it (a resumed replay) or asks for a fresh one (a fresh replay).
     let mut replay_left = 0u64;
     let mut after_replay: Option<TermPosition> = None;
+    // Each turn reads before it waits: what came in with the handshake's reply is already inside
+    // tungstenite, where a poll of the socket does not see it.
     loop {
-        let mut fds = [
-            libc::pollfd { fd: socket_fd, events: libc::POLLIN | if unsent { libc::POLLOUT } else { 0 }, revents: 0 },
-            libc::pollfd { fd: woken.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-        ];
-        // SAFETY: two pollfds owned by this frame, for descriptors this session keeps open.
-        if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-            return Ended::Lost(format!("waiting on the socket: {}", std::io::Error::last_os_error()));
-        }
-        let mut buf = [0u8; 64];
-        while matches!(std::io::Read::read(&mut &*woken, &mut buf), Ok(n) if n > 0) {}
         loop {
             match typed.try_recv() {
                 // A frame the socket cannot take at once waits in tungstenite's buffer for the flush below.
@@ -228,9 +220,68 @@ fn session(endpoint: &Endpoint, id: &str, number: u64, from: &mut Option<TermPos
                 Err(e) => return Ended::Lost(e.to_string()),
             }
         }
+        let mut fds = [
+            libc::pollfd { fd: socket_fd, events: libc::POLLIN | if unsent { libc::POLLOUT } else { 0 }, revents: 0 },
+            libc::pollfd { fd: woken.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+        ];
+        // SAFETY: two pollfds owned by this frame, for descriptors this session keeps open.
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return Ended::Lost(format!("waiting on the socket: {}", std::io::Error::last_os_error()));
+        }
+        let mut buf = [0u8; 64];
+        while matches!(std::io::Read::read(&mut &*woken, &mut buf), Ok(n) if n > 0) {}
     }
 }
 
 fn would_block(e: &tungstenite::Error) -> bool {
     matches!(e, tungstenite::Error::Io(io) if io.kind() == std::io::ErrorKind::WouldBlock)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+
+    /// wheeld's replay can reach the client in the same read as the reply that opens the socket,
+    /// so it is already inside tungstenite and the socket has nothing left to poll.
+    #[test]
+    fn a_replay_that_arrives_with_the_handshake_is_read() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = vec![];
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let request = String::from_utf8(request).unwrap();
+            let key = request.lines().find_map(|l| l.split_once(": ").filter(|(name, _)| name.eq_ignore_ascii_case("sec-websocket-key"))).unwrap().1;
+            let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+            let mut reply = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").into_bytes();
+            // One unmasked binary frame, sent in the same write as the reply.
+            reply.extend_from_slice(&[0x82, 2, b'h', b'i']);
+            socket.write_all(&reply).unwrap();
+            // Say nothing more and keep the socket open until the client goes.
+            let _ = socket.read(&mut [0]);
+        });
+        let token = std::env::temp_dir().join(format!("wheel-term-stream-token-{}", std::process::id()));
+        std::fs::write(&token, "t").unwrap();
+        let endpoint = Endpoint::new(&format!("ws://127.0.0.1:{port}/ws"), &token).unwrap();
+        let (events, mut said) = fmpsc::unbounded();
+        let stream = TermStream::open(&endpoint, "t1", 7, None, events);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let got = loop {
+            match said.try_recv() {
+                Ok(got) => break Some(got),
+                Err(_) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+                Err(_) => break None,
+            }
+        };
+        drop(stream);
+        server.join().unwrap();
+        let _ = std::fs::remove_file(token);
+        assert_eq!(got, Some(("t1".to_owned(), 7, StreamEvent::Bytes(b"hi".to_vec()))));
+    }
 }

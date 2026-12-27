@@ -349,7 +349,12 @@ impl AppState {
                 let env = resume::process_args(row.pid).map(|(_, env)| env).unwrap_or_default();
                 let var = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
                 let tag = match (var("WHEEL_PANE"), var("WHEEL_TOKEN_FILE"), &token_file) {
-                    (Some(pane), Some(file), Some(ours)) if file == ours => Some(pane.to_string()),
+                    // Its own token file sits beside this wheeld's, named after it.
+                    (Some(pane), Some(file), Some(ours))
+                        if file == ours || file.strip_prefix(ours.as_str()).is_some_and(|rest| rest.starts_with('.')) =>
+                    {
+                        Some(pane.to_string())
+                    }
                     _ => None,
                 };
                 let ours = responsible(row.pid) == Some(wheeld);

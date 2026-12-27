@@ -169,24 +169,6 @@ pub(crate) fn words(command: &str) -> Vec<String> {
     words
 }
 
-/// Whether the folder's own Claude Code settings (`.claude/settings.json` or
-/// `settings.local.json`) allow `wheel perm answer` by name (ADR-0054): a CLI deny beats every
-/// settings allow, so wheeld leaves its deny off only there. A broader rule such as
-/// `Bash(wheel:*)` grants nothing.
-fn folder_grants_perm_answer(cwd: &Path) -> bool {
-    ["settings.json", "settings.local.json"].iter().any(|name| {
-        let Ok(text) = std::fs::read_to_string(cwd.join(".claude").join(name)) else { return false };
-        let Ok(settings) = serde_json::from_str::<Value>(&text) else { return false };
-        settings["permissions"]["allow"].as_array().is_some_and(|rules| {
-            rules.iter().filter_map(Value::as_str).any(|rule| {
-                rule.strip_prefix("Bash(")
-                    .and_then(|r| r.strip_suffix(')'))
-                    .is_some_and(|command| command.trim_start().starts_with("wheel perm answer"))
-            })
-        })
-    })
-}
-
 /// The arguments the driver adds after the command's own.
 fn arguments(launch: &Launch, fork_at: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
@@ -199,9 +181,7 @@ fn arguments(launch: &Launch, fork_at: Option<&str>) -> Vec<String> {
         );
     } else if launch.brief.is_some() {
         args.extend(["--allowedTools".into(), ALLOWED.into()]);
-        if !folder_grants_perm_answer(&launch.cwd) {
-            args.extend(["--disallowedTools".into(), DISALLOWED.into()]);
-        }
+        args.extend(["--disallowedTools".into(), DISALLOWED.into()]);
     }
     args.extend(
         [
@@ -307,6 +287,8 @@ pub fn launch(launch: Launch) -> Result<DriverHandle, String> {
         reset_from: None,
         steered: HashMap::new(),
         prompt: None,
+        mcp: Default::default(),
+        mcp_waiting: HashMap::new(),
         initialized: Value::Null,
         voice: launch.voice.clone(),
     };
@@ -347,6 +329,8 @@ enum Pending {
     /// `get_settings`: the configured model and effort. The first answer makes the agent ready.
     Settings { starting: bool },
     Interrupt,
+    /// `mcp_status`: the MCP servers and their tools.
+    McpStatus,
     StopTask {
         id: String,
         reply: oneshot::Sender<Result<(), String>>,
@@ -473,6 +457,11 @@ struct Driver {
     /// Set while each turn carries the voice line (ADR-0055), read when the agent's
     /// `UserPromptSubmit` hook asks.
     voice: Arc<crate::driver::VoiceContext>,
+    /// The MCP servers as the last `mcp_status` answer had them, without their configs.
+    mcp: crate::mcp::Servers,
+    /// MCP requests asked before the answer that describes their server, by tool call id: the
+    /// tool's name, its input and the agent's label.
+    mcp_waiting: HashMap<String, (String, Value, Option<String>)>,
 }
 
 impl Driver {
@@ -1112,8 +1101,12 @@ impl Driver {
         let updates = always_updates(tool, &input, &request["permission_suggestions"]);
         let always = request["suppress_always_allow_rule"] != true
             && updates.as_array().is_some_and(|u| !u.is_empty());
+        // An MCP tool's `description` is the server's or one of the arguments, not a reason.
+        let is_mcp = tool.starts_with("mcp__");
+        let label = text(&request["display_name"]);
+        let mcp = self.mcp.describe(tool, &input, label.clone()).map(Box::new);
         let why = wheel_proto::PermWhy {
-            reason: text(&request["description"]).or_else(|| text(&input["description"])),
+            reason: text(&request["description"]).or_else(|| text(&input["description"])).filter(|_| !is_mcp),
             decision_reason: text(&request["decision_reason"]),
             blocked_path: text(&request["blocked_path"]),
             always_rule: rule_names(&updates).filter(|_| always),
@@ -1122,7 +1115,14 @@ impl Driver {
             hook_source: text(&request["decision_reason_hook_source"]),
             subagent: text(&request["agent_id"]),
             edit: perm_edit(tool, &input),
+            mcp,
         };
+        // The card goes out now with what is known; a server the last answer did not name is
+        // asked about, and the answer is added to it.
+        let ask_servers = is_mcp && !self.mcp.knows(tool);
+        if let Some(call) = tool_call.as_ref().filter(|_| ask_servers) {
+            self.mcp_waiting.insert(call.clone(), (tool.to_string(), input.clone(), label));
+        }
         self.permissions.insert(id.clone(), (input.clone(), updates));
         self.emit(DriverEvent::Permission {
             request: id,
@@ -1131,6 +1131,9 @@ impl Driver {
             options: perm_options(always),
             why,
         });
+        if ask_servers && !self.pending.values().any(|p| matches!(p, Pending::McpStatus)) {
+            self.request(Pending::McpStatus, json!({"subtype": "mcp_status"})).await?;
+        }
         Ok(())
     }
 
@@ -1252,12 +1255,25 @@ impl Driver {
                 let settings = &response["response"];
                 if starting {
                     self.ready(settings);
+                    self.request(Pending::McpStatus, json!({"subtype": "mcp_status"})).await?;
                 } else if refused.is_none() {
                     // A refusal carries no settings; reading it would drop the effort control.
                     self.settings_changed(settings);
                 }
             }
             Pending::Interrupt => {}
+            Pending::McpStatus => {
+                // The answer holds server configs with their secrets: only `Servers` reads it,
+                // and nothing logs it.
+                if refused.is_none() {
+                    self.mcp = crate::mcp::Servers::from_status(&response["response"]);
+                }
+                for (tool_call, (tool, input, label)) in std::mem::take(&mut self.mcp_waiting) {
+                    if let Some(mcp) = self.mcp.describe(&tool, &input, label) {
+                        self.emit(DriverEvent::McpFacts { tool_call, mcp });
+                    }
+                }
+            }
             Pending::SetOption { id, value, reply } => {
                 let answer = match refused {
                     Some(e) => Err(e),
@@ -2640,37 +2656,6 @@ mod tests {
         assert_eq!(after("--model"), Some("haiku"));
         assert!(args.iter().any(|a| a == "--no-session-persistence") && args.iter().any(|a| a == "--strict-mcp-config"));
         assert!(!args.iter().any(|a| a == "--allowedTools" || a == "--append-system-prompt" || a == "--add-dir"), "{args:?}");
-    }
-
-    #[test]
-    fn a_folder_that_allows_perm_answer_by_name_drops_the_deny() {
-        use crate::driver::{Conversation, Launch};
-        let dir = crate::test_support::scratch();
-        std::fs::create_dir_all(dir.join(".claude")).unwrap();
-        let launch = Launch {
-            agent: crate::resume::Harness::Claude,
-            command: "claude".into(),
-            cwd: dir.to_path_buf(),
-            config_dir: None,
-            brief: Some("brief".into()),
-            env: Vec::new(),
-            conversation: Conversation::New("c".into()),
-            model: None,
-            permissions: Default::default(),
-            voice: Default::default(),
-            voice_agent: false,
-            uploads: None,
-        };
-        let denies = |rules: &str| {
-            std::fs::write(dir.join(".claude/settings.json"), format!(r#"{{"permissions":{{"allow":{rules}}}}}"#)).unwrap();
-            super::arguments(&launch, None).iter().any(|a| a == "--disallowedTools")
-        };
-        assert!(denies(r#"["Bash(wheel:*)"]"#), "a broad wheel rule grants nothing");
-        assert!(!denies(r#"["Bash(wheel:*)", "Bash(wheel perm answer:*)"]"#));
-        assert!(!denies(r#"["Bash(wheel perm answer *)"]"#));
-        std::fs::remove_file(dir.join(".claude/settings.json")).unwrap();
-        std::fs::write(dir.join(".claude/settings.local.json"), r#"{"permissions":{"allow":["Bash(wheel perm answer:*)"]}}"#).unwrap();
-        assert!(!super::arguments(&launch, None).iter().any(|a| a == "--disallowedTools"), "settings.local.json counts");
     }
 
     #[test]

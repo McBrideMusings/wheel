@@ -1343,13 +1343,14 @@ fn tool_call(item: &Value) -> Option<AgentEvent> {
                 .collect();
             (title, if deletes { "delete" } else { "edit" }, content)
         }
+        // Named as Claude Code names an MCP tool, so a chat row reads the same words for both.
         "mcpToolCall" => (
             format!(
-                "{}: {}",
+                "mcp__{}__{}",
                 item["server"].as_str().unwrap_or("mcp"),
                 item["tool"].as_str().unwrap_or("tool")
             ),
-            "other",
+            "mcp",
             Vec::new(),
         ),
         "webSearch" => (

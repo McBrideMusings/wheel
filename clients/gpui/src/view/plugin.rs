@@ -433,7 +433,7 @@ impl Client {
         let shown = if target.is_empty() {
             Err(format!("{SHOW} needs args {{pane, server?}}"))
         } else if self.solo.is_some() {
-            Err("a pane drawn alone for a shot shows nothing".to_owned())
+            Err("a pane no window shows cannot show another".to_owned())
         } else {
             crate::directory::show_pane_of(&self.window_id, &server, &target)
         };

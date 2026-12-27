@@ -1,4 +1,5 @@
 import SwiftUI
+import WheelChat
 import WheelKit
 import WheelUI
 
@@ -74,12 +75,13 @@ struct AgentPane: View {
                 Notice(text: notice) { model.dismissNotice(chat) }
                     .padding([.horizontal, .top], 10)
             }
-            if let perm = asking.first, !perm.isQuestion {
+            // An MCP call shows whole, so nothing is allowed without its arguments in view.
+            if let perm = asking.first, !perm.isQuestion, perm.mcp == nil {
                 PermissionStrip(perm: perm, harness: harness, answer: model.answer) { requestShown = perm }
                     .padding(.horizontal, Racks.Space.bottomSide)
                     .padding(.top, Racks.Space.gap)
             } else if let perm = asking.first {
-                PermissionCard(perm: perm, count: asking.count, answer: model.answer,
+                PermissionCard(perm: perm, count: asking.count, answer: model.answer, mcp: perm.mcpCard(machine: model.serverName), logo: model.mcpLogo,
                                asker: perm.agent == chat.name ? nil : "\(perm.agent) \(perm.isQuestion ? "asks" : "wants to run")")
                     .padding(.horizontal, Racks.Space.bottomSide)
                     .padding(.top, Racks.Space.gap)
@@ -130,7 +132,7 @@ struct AgentPane: View {
         // The Racks style is dark only (HANDOFF.md §1); the chat's system colours follow it.
         .environment(\.colorScheme, .dark)
         .sheet(item: $requestShown) { perm in
-            RequestSheet(perm: perm) { perm, choice in
+            RequestSheet(perm: perm, mcp: perm.mcpCard(machine: model.serverName), logo: model.mcpLogo) { perm, choice in
                 model.answer(perm, choice)
                 requestShown = nil
             }
@@ -216,6 +218,9 @@ struct PermissionCard: View {
     let perm: PermInfo
     let count: Int
     let answer: (PermInfo, String) -> Void
+    /// An MCP call's card and where its logo comes from.
+    var mcp: McpCard? = nil
+    var logo: (String) async -> UIImage? = { _ in nil }
     /// Who is asking, when the asker is not an agent: a web pane's refresh command.
     var asker: String?
 
@@ -223,7 +228,7 @@ struct PermissionCard: View {
         VStack(alignment: .leading, spacing: Racks.Space.gap) {
             HStack(spacing: Racks.Space.gapSmall) {
                 Circle().fill(Racks.Tone.needsYou.color).frame(width: Racks.Chat.permissionDot, height: Racks.Chat.permissionDot)
-                Text(asker ?? (perm.isQuestion ? "\(perm.agent) asks" : "Wants to run"))
+                Text(asker.map { mcp == nil ? $0 : "\(perm.agent) \(mcp!.heading.prefix(1).lowercased() + mcp!.heading.dropFirst())" } ?? mcp?.heading ?? (perm.isQuestion ? "\(perm.agent) asks" : "Wants to run"))
                     .font(.system(size: Racks.TypeRole.sectionHeader.size, weight: .semibold))
                     .foregroundStyle(Racks.Tone.needsYou.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -235,6 +240,9 @@ struct PermissionCard: View {
             if perm.isQuestion {
                 Text(perm.title).font(.callout).fixedSize(horizontal: false, vertical: true)
                 QuestionChoices(perm: perm, answer: answer).controlSize(.large)
+            } else if let mcp {
+                CappedScroll(cap: 340) { McpRequestView(card: mcp, logo: logo) }
+                PhonePermissionChoices(perm: perm, answer: answer)
             } else {
                 Text(perm.title)
                     .racksFont(.monoInline)

@@ -35,9 +35,9 @@ final class HomeUITests: XCTestCase {
         shot("quiet")
         sync("quiet")
 
-        // Four agents wait, one in Games: alpha's row and the eye carry the orange dot.
+        // Four agents wait, one in Games: alpha's row and the eye carry the orange dot. One finished unseen: a green one too.
         XCTAssertTrue(waitUntil { (rows[1].value as? String) == "needs you" }, "alpha needs you, has '\(rows[1].value as? String ?? "nil")'")
-        XCTAssertTrue(waitUntil { (eye.value as? String) == "needs you" }, "the eye has its dot")
+        XCTAssertTrue(waitUntil { (eye.value as? String) == "needs you, done" }, "the eye has both dots, has '\(eye.value as? String ?? "nil")'")
         shot("waiting")
         sync("waiting")
 
@@ -103,6 +103,8 @@ final class HomeUITests: XCTestCase {
         XCTAssertTrue(waitUntil { eye.isHittable }, "back goes home")
 
         // The eye switches home to the machine's agents; a needs-you row's request button opens the request, where Allow answers it.
+        // Home is still sliding back when the eye first reads hittable, and a tap then lands on a row under it.
+        XCTAssertTrue(app.pageBack.waitForNonExistence(timeout: 10), "the space page is gone")
         eye.tap()
         let request = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'request '")).firstMatch
         XCTAssertTrue(request.waitForExistence(timeout: 10), "the agent view shows a needs-you row's request button")
@@ -149,6 +151,28 @@ final class HomeUITests: XCTestCase {
         XCTAssertEqual(back.frame.minY, before, accuracy: 4, "\(id) is where it was")
         XCTAssertFalse(first.isHittable, "sp01 is still off screen")
         shot("scroll-after")
+    }
+
+    /// Two machines: the chip of the one with a waiting agent carries the orange dot, and the eye a green one for a
+    /// finished turn nobody saw. Script: `ios-home-dots.sh`.
+    func testHomeDots() throws {
+        let pair = try XCTUnwrap(env["WHEEL_PAIR_JSON"], "WHEEL_PAIR_JSON")
+        let second = try XCTUnwrap(env["WHEEL_PAIR_SECOND"], "WHEEL_PAIR_SECOND")
+        app = .paired("[\(pair),\(second)]")
+        app.launch()
+        allowNotifications()
+
+        let dev = app.buttons["machine chip dev"], mac = app.buttons["machine chip mac"]
+        XCTAssertTrue(dev.waitForExistence(timeout: 40) && mac.waitForExistence(timeout: 40), "a chip for each machine")
+        sync("paired")
+        let eye = app.buttons["home agents"]
+        XCTAssertTrue(waitUntil { (dev.value as? String) == "needs you" }, "dev's chip has the dot")
+        XCTAssertEqual(mac.value as? String ?? "", "", "nothing waits on mac: no dot on its chip")
+        XCTAssertTrue(waitUntil { (eye.value as? String) == "needs you, done" }, "the eye has both dots, has '\(eye.value as? String ?? "nil")'")
+        mac.tap()
+        XCTAssertTrue(waitUntil { mac.isSelected }, "mac is shown")
+        eye.tap()
+        shot("dots")
     }
 
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }

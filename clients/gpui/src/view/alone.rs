@@ -1,4 +1,4 @@
-//! `wheel pane shot` of a pane no window draws: in a space no window shows, in the tray, or in a
+//! `wheel pane shot` and the page commands (`eval`, `observe`, `click` and the rest) on a pane no window draws: in a space no window shows, in the tray, or in a
 //! window parked on another wheeld. The app opens a window nobody sees and nothing reaches (clear,
 //! past every screen's edge, behind every window, never key; `appkit::window::run_unseen`), whose
 //! client draws that one pane alone at the size it last had, cuts its picture once the pane and the
@@ -6,11 +6,16 @@
 //! sizes no terminal and answers no program's query, so nothing a person sees or a program reads
 //! changes.
 use super::*;
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 /// A pane a client draws alone, in a window nobody sees.
 pub struct Solo {
     pub pane: String,
+    /// The window stays for `wheel pane`'s commands, so its page reports its console and sound.
+    pub kept: bool,
+    /// wheeld's requests running in it, which keep it open until each is answered.
+    pub running: HashSet<u64>,
     /// The pane's size in window points, its title row included.
     pub size: (f32, f32),
 }
@@ -19,16 +24,57 @@ pub struct Solo {
 const DEFAULT_SIZE: (f32, f32) = (960., 640.);
 /// How long the pane has to load before it is drawn as it is: inside wheeld's 15 s for an answer.
 const LOAD_WAIT: Duration = Duration::from_secs(10);
+/// The same for `where`, inside wheeld's 3 s for its answer.
+const WHERE_WAIT: Duration = Duration::from_secs(2);
+/// How long a kept page stays after the last command that used it.
+const IDLE: Duration = Duration::from_secs(600);
+/// How often a kept page that nothing changes checks whether it is still wanted.
+const KEPT_TICK: Duration = Duration::from_secs(5);
 
 impl Client {
     /// Make this client draw `pane` alone, `size` big, keeping the window silent toward wheeld.
     pub fn start_solo(&mut self, pane: &str, size: (f32, f32)) {
-        self.solo = Some(Solo { pane: pane.to_owned(), size });
+        self.solo = Some(Solo { pane: pane.to_owned(), kept: false, running: HashSet::new(), size });
         self.win.sidebar_open = false;
         self.win.mode = "spaces".into();
     }
     pub fn is_solo(&self) -> bool {
         self.solo.is_some()
+    }
+    /// Whether this window has `pane`'s browser or served page loaded, shown or not.
+    fn holds_page(&self, pane: &str) -> bool {
+        self.opened.contains_key(pane)
+    }
+    /// wheeld's `id` runs in this window drawn alone, or has been answered.
+    fn running(&mut self, id: u64) {
+        if let Some(solo) = &mut self.solo {
+            solo.running.insert(id);
+        }
+    }
+    pub(super) fn ran(&mut self, id: u64) {
+        if let Some(solo) = &mut self.solo {
+            solo.running.remove(&id);
+        }
+    }
+    /// The pane a kept window draws is gone from the layout, or holds nothing a command reads.
+    fn lost_solo(&self) -> bool {
+        self.link == Link::Up && !self.awaiting_layout && !self.spaces.is_empty() && !self.solo_leaf().is_some_and(|l| l.kind == "browser" || l.kind == "plugin")
+    }
+    /// Run `wheel pane`'s `action` on this window's `pane` and answer wheeld's `id`.
+    fn inspect_here(&mut self, id: u64, pane: &str, action: &str, arg: Option<&str>, cx: &mut Context<Self>) {
+        self.open_waiting_view(pane);
+        if self.opened.get(pane).map(String::as_str) == Some("browser") {
+            self.native.inspect(id, pane, action, arg);
+        } else if self.plugins.contains_key(pane) {
+            // A plugin pane is read and driven from its view tree (`wheel_luau::drive`).
+            self.plugin_inspects.push((id, pane.to_owned(), action.to_owned(), arg.map(str::to_owned)));
+            self.run_plugin_inspects(cx);
+            self.ran(id);
+        } else {
+            self.ran(id);
+            self.send(&ClientMsg::RenderRefused { id, message: "not shown".into() });
+        }
+        cx.notify();
     }
     /// The leaf drawn alone, wherever its space holds it: grid, card or tray.
     pub(super) fn solo_leaf(&self) -> Option<&Leaf> {
@@ -140,25 +186,235 @@ fn first_unloaded<'a>(keys: &'a [String], panes: &serde_json::Value) -> Option<&
 }
 
 /// wheeld asked for a picture of `pane` (render `id`) and no window of `drawer`'s app draws it:
-/// draw it alone in a window nobody sees and answer through `drawer`, which the connection's
-/// router waits on for this `id`.
+/// picture the page some window holds, else draw the pane alone in a window nobody sees, and
+/// answer through `drawer`, which the connection's router waits on for this `id`.
 pub fn draw_alone(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: String, full: bool) {
-    let refuse = |cx: &mut App, message: String| {
-        drawer.update(cx, |c, _| {
-            c.log(format!("pane {pane}: shot {id} refused: {message}"));
-            c.send(&ClientMsg::RenderRefused { id, message });
-        });
+    let server = drawer.read(cx).server().to_owned();
+    let answer = move |cx: &mut gpui::AsyncApp, drawer: &gpui::Entity<Client>, result: Result<Vec<u8>, String>| {
+        drawer.update(cx, |c, _| c.answer_render(id, result));
     };
+    // A page a parked window holds is pictured where it is: a new one would not be the page driven.
+    if let Some(held) = holder(cx, &server, &pane).filter(|h| h.read(cx).holds_page(&pane)) {
+        cx.spawn(async move |cx| {
+            let receive = held.update(cx, |c, _| c.render_native_owned(&pane, full));
+            let result = receive.await.unwrap_or_else(|_| Err("the page view did not answer".into()));
+            answer(cx, &drawer, result);
+        })
+        .detach();
+        return;
+    }
+    // A shot uses the page kept for the commands; with none it opens a window for this picture only.
+    let kept = kept(&server, &pane);
+    let temporary = kept.is_none();
+    let (window, client) = match kept.map_or_else(|| open_alone(cx, &drawer, &pane, &format!("alone-{id}"), &format!("shot {id}")), Ok) {
+        Ok(opened) => opened,
+        Err(message) => {
+            return drawer.update(cx, |c, _| {
+                c.log(format!("pane {pane}: shot {id} refused: {message}"));
+                c.send(&ClientMsg::RenderRefused { id, message });
+            });
+        }
+    };
+    let any: gpui::AnyWindowHandle = window.into();
+    client.update(cx, |c, _| c.running(id));
+    if !temporary {
+        touch(&server, &pane);
+    }
+    cx.spawn(async move |cx| {
+        let started = Instant::now();
+        let result = match settle(&client, window, LOAD_WAIT, cx).await {
+            Err(message) => Err(message),
+            // Loaded, or out of time: what it draws now is the picture.
+            Ok(rest) => {
+                if let Some(what) = rest {
+                    drawer.update(cx, |c, _| c.log(format!("pane {pane}: drawn alone while still waiting for {what} after {}s", LOAD_WAIT.as_secs())));
+                }
+                picture(&client, any, &pane, full, cx).await
+            }
+        };
+        drawer.update(cx, |c, _| {
+            match &result {
+                Ok(png) => c.log(format!("pane {pane}: shot {id} drawn alone, {} bytes, in {} ms", png.len(), started.elapsed().as_millis())),
+                Err(message) => c.log(format!("pane {pane}: shot {id} refused: {message}")),
+            }
+        });
+        answer(cx, &drawer, result);
+        client.update(cx, |c, _| c.ran(id));
+        if temporary {
+            let _ = any.update(cx, |_, window, _| window.remove_window());
+        }
+    })
+    .detach();
+}
+
+/// `wheel pane eval|dom|shot --selector|record|observe|click|type|set|key|scroll|where` and `page`,
+/// asked of `drawer`: run in the window that holds the pane's page, shown or not, else in a page
+/// nobody sees that stays for the next command, so `observe` then `click` act on one page.
+pub fn inspect(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: String, action: String, arg: Option<String>) {
+    let server = drawer.read(cx).server().to_owned();
+    if let Some(held) = holder(cx, &server, &pane) {
+        // The window's page is the pane's now: a second, unseen one would run beside it.
+        close_kept(cx, &server, &pane);
+        held.update(cx, |c, cx| c.inspect_here(id, &pane, &action, arg.as_deref(), cx));
+        return;
+    }
+    let (window, client) = match kept(&server, &pane).map_or_else(|| keep(cx, &drawer, &server, &pane), Ok) {
+        Ok(kept) => kept,
+        Err(message) => {
+            return drawer.update(cx, |c, _| {
+                c.log(format!("pane {pane}: {action} {id} refused: {message}"));
+                c.send(&ClientMsg::RenderRefused { id, message });
+            });
+        }
+    };
+    touch(&server, &pane);
+    client.update(cx, |c, _| c.running(id));
+    cx.spawn(async move |cx| {
+        let ready = KEPT.with_borrow(|k| k.get(&(server.clone(), pane.clone())).is_some_and(|k| k.ready));
+        if !ready {
+            // wheeld gives `where` 3 s, so it answers with the page it is on its way to.
+            let wait = if action == "where" { WHERE_WAIT } else { LOAD_WAIT };
+            match settle(&client, window, wait, cx).await {
+                Err(message) => {
+                    client.update(cx, |c, _| c.ran(id));
+                    return drawer.update(cx, |c, _| c.send(&ClientMsg::RenderRefused { id, message }));
+                }
+                Ok(None) => mark_ready(&server, &pane),
+                Ok(Some(what)) => {
+                    drawer.update(cx, |c, _| c.log(format!("pane {pane}: {action} {id} run while still waiting for {what}")));
+                    if wait == LOAD_WAIT {
+                        mark_ready(&server, &pane);
+                    }
+                }
+            }
+        }
+        client.update(cx, |c, cx| c.inspect_here(id, &pane, &action, arg.as_deref(), cx));
+    })
+    .detach();
+}
+
+/// The app's client that holds `pane` of `server`'s wheeld: the window drawing it now, else any
+/// window, parked or showing another space, that has its page or its plugin's view.
+fn holder(cx: &App, server: &str, pane: &str) -> Option<gpui::Entity<Client>> {
+    let clients: Vec<_> = crate::window_handles()
+        .into_iter()
+        .flat_map(|(_, w)| w.shown(cx).ok().into_iter().chain(w.others(cx)))
+        .filter(|c| c.read(cx).server() == server)
+        .collect();
+    let drawn = clients.iter().find(|c| {
+        let c = c.read(cx);
+        !c.parked && c.drawn_now.contains(pane)
+    });
+    drawn.or_else(|| clients.iter().find(|c| c.read(cx).holds_page(pane) || c.read(cx).plugins.contains_key(pane))).cloned()
+}
+
+/// A page kept in a window nobody sees, for a pane no window holds.
+struct Kept {
+    window: ClientWindow,
+    client: gpui::Entity<Client>,
+    /// The window that asked first: its log outlives this one.
+    drawer: gpui::WeakEntity<Client>,
+    used: Instant,
+    /// The pane has loaded once, so a command runs at once.
+    ready: bool,
+}
+
+thread_local! {
+    /// By wheeld and pane.
+    static KEPT: RefCell<HashMap<(String, String), Kept>> = RefCell::default();
+}
+
+fn kept(server: &str, pane: &str) -> Option<(ClientWindow, gpui::Entity<Client>)> {
+    KEPT.with_borrow(|k| k.get(&(server.to_owned(), pane.to_owned())).map(|k| (k.window, k.client.clone())))
+}
+
+fn touch(server: &str, pane: &str) {
+    KEPT.with_borrow_mut(|k| {
+        if let Some(k) = k.get_mut(&(server.to_owned(), pane.to_owned())) {
+            k.used = Instant::now();
+        }
+    });
+}
+
+fn mark_ready(server: &str, pane: &str) {
+    KEPT.with_borrow_mut(|k| {
+        if let Some(k) = k.get_mut(&(server.to_owned(), pane.to_owned())) {
+            k.ready = true;
+        }
+    });
+}
+
+/// Close the page kept for `pane`, unless a request is still running in it; one that has had no
+/// command for [`IDLE`] closes all the same, so a page that never answers does not stay.
+fn close_kept(cx: &mut App, server: &str, pane: &str) {
+    let busy = KEPT.with_borrow(|k| k.get(&(server.to_owned(), pane.to_owned())).filter(|k| k.used.elapsed() < IDLE).map(|k| k.client.clone()))
+        .is_some_and(|c| c.read(cx).solo.as_ref().is_some_and(|s| !s.running.is_empty()));
+    if busy {
+        return;
+    }
+    let Some(kept) = KEPT.with_borrow_mut(|k| k.remove(&(server.to_owned(), pane.to_owned()))) else { return };
+    let _ = kept.drawer.update(cx, |c, _| c.log(format!("pane {pane}: its unseen page is closed")));
+    let _ = gpui::AnyWindowHandle::from(kept.window).update(cx, |_, window, _| window.remove_window());
+}
+
+/// Open the page kept for `pane`, and draw its window on every change until it goes unused for
+/// [`IDLE`], a window of the person's takes the pane, or the pane goes.
+fn keep(cx: &mut App, drawer: &gpui::Entity<Client>, server: &str, pane: &str) -> Result<(ClientWindow, gpui::Entity<Client>), String> {
+    let (window, client) = open_alone(cx, drawer, pane, &format!("kept-{pane}"), &format!("kept-{pane}"))?;
+    client.update(cx, |c, _| {
+        if let Some(solo) = &mut c.solo {
+            solo.kept = true;
+        }
+    });
+    let key = (server.to_owned(), pane.to_owned());
+    KEPT.with_borrow_mut(|k| k.insert(key.clone(), Kept { window, client: client.clone(), drawer: drawer.downgrade(), used: Instant::now(), ready: false }));
+    let (wake, mut woken) = futures::channel::mpsc::unbounded::<()>();
+    let watch = cx.observe(&client, move |_, _| {
+        let _ = wake.unbounded_send(());
+    });
+    let any: gpui::AnyWindowHandle = window.into();
+    let opened = (window, client.clone());
+    cx.spawn(async move |cx| {
+        let _watch = watch;
+        loop {
+            let tick = cx.background_executor().timer(KEPT_TICK);
+            futures::future::select(futures::StreamExt::next(&mut woken), tick).await;
+            // Changes that arrive together are drawn once.
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+            while woken.try_recv().is_ok() {}
+            let done = cx.update(|cx| {
+                let (server, pane) = &key;
+                let Some(used) = KEPT.with_borrow(|k| k.get(&key).filter(|k| k.window == window).map(|k| k.used)) else { return true };
+                let gone = client.read(cx).lost_solo();
+                if used.elapsed() >= IDLE || gone || holder(cx, server, pane).is_some() {
+                    close_kept(cx, server, pane);
+                    if kept(server, pane).is_none() {
+                        return true;
+                    }
+                }
+                draw(&client, any, cx).is_err()
+            });
+            if done {
+                break;
+            }
+        }
+    })
+    .detach();
+    Ok(opened)
+}
+
+/// Open a window nobody sees whose client draws `pane` alone, at the size it last had.
+fn open_alone(cx: &mut App, drawer: &gpui::Entity<Client>, pane: &str, name: &str, what: &str) -> Result<(ClientWindow, gpui::Entity<Client>), String> {
     let (endpoint, server) = {
         let c = drawer.read(cx);
         (c.endpoint.clone(), c.server().to_owned())
     };
-    let size = last_size(cx, &server, &pane).unwrap_or_else(|| drawer.read(cx).layout_size(&pane));
-    drawer.update(cx, |c, _| c.log(format!("pane {pane}: shot {id} drawn alone at {}x{}", size.0, size.1)));
+    let size = last_size(cx, &server, pane).unwrap_or_else(|| drawer.read(cx).layout_size(pane));
+    drawer.update(cx, |c, _| c.log(format!("pane {pane}: {what} drawn alone at {}x{}", size.0, size.1)));
     let (send, incoming) = crate::connection(&endpoint).subscribe();
-    let window_id = format!("gpui-{}-alone-{id}", std::process::id());
+    let window_id = format!("gpui-{}-{name}", std::process::id());
     let bounds = Bounds { origin: gpui::point(px(0.), px(0.)), size: gpui::size(px(size.0 + 32.), px(size.1 + HEADER + BOTTOM)) };
-    let opened = ClientWindow::open(
+    let window = ClientWindow::open(
         cx,
         gpui::WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
@@ -167,103 +423,98 @@ pub fn draw_alone(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: Str
             titlebar: Some(gpui::TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: None }),
             ..Default::default()
         },
-        |_, cx| crate::new_client(cx, window_id, send, endpoint, None, None, true, |c| c.start_solo(&pane, size)),
-    );
-    let window = match opened {
-        Ok(window) => window,
-        Err(e) => return refuse(cx, format!("no window to draw it in ({e})")),
-    };
-    let client = match window.shown(cx) {
-        Ok(client) => client,
-        Err(e) => return refuse(cx, format!("no window to draw it in ({e})")),
-    };
+        |_, cx| crate::new_client(cx, window_id, send, endpoint, None, None, true, |c| c.start_solo(pane, size)),
+    )
+    .map_err(|e| format!("no window to draw it in ({e})"))?;
+    let client = window.shown(cx).map_err(|e| format!("no window to draw it in ({e})"))?;
     if let Err(e) = crate::attach_host(cx, window, client.clone(), true) {
         let _ = window.update(cx, |_, w, _| w.remove_window());
-        return refuse(cx, format!("no pane host to draw it in ({e})"));
+        return Err(format!("no pane host to draw it in ({e})"));
     }
     // On screen where nobody sees it, so WebKit runs its pages' animation frames (a WebGL page draws only in them).
     crate::appkit::window::run_unseen(client.read(cx).native.ns_view());
     crate::pump(cx, window, client.clone(), incoming);
+    Ok((window, client))
+}
+
+/// Draw the window of a pane drawn alone, size it to the pane, and say what the pane still waits for.
+fn draw(client: &gpui::Entity<Client>, any: gpui::AnyWindowHandle, cx: &mut App) -> Result<Option<String>, String> {
+    any.update(cx, |_, window, cx| {
+        wheel_views::terminal::draw_whole(window, cx);
+        client.update(cx, |c, _| {
+            let waiting = c.solo_waiting()?;
+            if let Some((w, h)) = c.solo_viewport() {
+                let now = window.viewport_size();
+                if (f32::from(now.width) - w).abs() > 0.5 || (f32::from(now.height) - h).abs() > 0.5 {
+                    // AppKit applies it later; its bounds change wakes the drawing again.
+                    window.resize(gpui::size(px(w), px(h)));
+                    return Ok(Some("the window's size".to_owned()));
+                }
+            }
+            Ok(waiting)
+        })
+    })
+    .map_err(|e| format!("the window closed ({e})"))?
+}
+
+/// Draw until the pane has loaded, or for `wait`: Some is what it still waited for when time ran out.
+async fn settle(client: &gpui::Entity<Client>, window: ClientWindow, wait: Duration, cx: &mut gpui::AsyncApp) -> Result<Option<String>, String> {
     // Every change the client makes wakes the drawing: a never-shown window draws no frame of its own.
     let (wake, mut woken) = futures::channel::mpsc::unbounded::<()>();
     let on_change = wake.clone();
-    let watch = cx.observe(&client, move |_, _| {
-        let _ = on_change.unbounded_send(());
+    let watch = cx.update(|cx| {
+        cx.observe(client, move |_, _| {
+            let _ = on_change.unbounded_send(());
+        })
     });
     let on_bounds = wake.clone();
-    let _ = window.update(cx, |_, window, cx| {
+    let bounds = window.update(cx, |_, window, cx| {
         cx.observe_window_bounds(window, move |_, _, _| {
             let _ = on_bounds.unbounded_send(());
         })
-        .detach();
     });
     let any: gpui::AnyWindowHandle = window.into();
-    cx.spawn(async move |cx| {
-        let started = Instant::now();
-        let timer = cx.background_executor().timer(LOAD_WAIT);
-        let deadline = wake.clone();
-        cx.background_executor().spawn(async move {
+    let started = Instant::now();
+    let timer = cx.background_executor().timer(wait);
+    let deadline = wake.clone();
+    cx.background_executor()
+        .spawn(async move {
             timer.await;
             let _ = deadline.unbounded_send(());
-        }).detach();
-        let _ = wake.unbounded_send(());
-        let result: Result<Vec<u8>, String> = loop {
-            if futures::StreamExt::next(&mut woken).await.is_none() {
-                break Err("the drawing stopped".into());
-            }
-            while woken.try_recv().is_ok() {}
-            // Draw, size the window to the pane, and read what the pane still waits for.
-            let state = any.update(cx, |_, window, cx| {
-                wheel_views::terminal::draw_whole(window, cx);
-                let decoded = wake.clone();
-                client.update(cx, |c, cx| {
-                    let mut waiting = c.solo_waiting()?;
-                    if waiting.is_none() {
-                        // An img draws nothing until GPUI has decoded its picture: wake when every decode has.
-                        let decodes = c.images.decoding(cx);
-                        if !decodes.is_empty() {
-                            cx.background_executor().spawn(async move {
-                                futures::future::join_all(decodes).await;
-                                let _ = decoded.unbounded_send(());
-                            }).detach();
-                            waiting = Some("its pictures' decoding".to_owned());
-                        }
-                    }
-                    if let Some((w, h)) = c.solo_viewport() {
-                        let now = window.viewport_size();
-                        if (f32::from(now.width) - w).abs() > 0.5 || (f32::from(now.height) - h).abs() > 0.5 {
-                            // AppKit applies it later; its bounds change wakes the drawing again.
-                            window.resize(gpui::size(px(w), px(h)));
-                            return Ok(Some("the window's size".to_owned()));
-                        }
-                    }
-                    Ok(waiting)
-                })
-            });
-            match state {
-                Err(e) => break Err(format!("the window closed ({e})")),
-                Ok(Err(message)) => break Err(message),
-                Ok(Ok(Some(_))) if started.elapsed() < LOAD_WAIT => {}
-                // Loaded, or out of time: what it draws now is the picture.
-                Ok(Ok(rest)) => {
-                    if let Some(what) = rest {
-                        drawer.update(cx, |c, _| c.log(format!("pane {pane}: drawn alone while still waiting for {what} after {}s", LOAD_WAIT.as_secs())));
-                    }
-                    break picture(&client, any, &pane, full, cx).await;
+        })
+        .detach();
+    let _ = wake.unbounded_send(());
+    let result = loop {
+        if futures::StreamExt::next(&mut woken).await.is_none() {
+            break Err("the drawing stopped".into());
+        }
+        while woken.try_recv().is_ok() {}
+        let waiting = cx.update(|cx| {
+            let mut waiting = draw(client, any, cx)?;
+            if waiting.is_none() {
+                // An img draws nothing until GPUI has decoded its picture: wake when every decode has.
+                let decodes = client.update(cx, |c, cx| c.images.decoding(cx));
+                if !decodes.is_empty() {
+                    let decoded = wake.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            futures::future::join_all(decodes).await;
+                            let _ = decoded.unbounded_send(());
+                        })
+                        .detach();
+                    waiting = Some("its pictures' decoding".to_owned());
                 }
             }
-        };
-        drop(watch);
-        drawer.update(cx, |c, _| {
-            match &result {
-                Ok(png) => c.log(format!("pane {pane}: shot {id} drawn alone, {} bytes, in {} ms", png.len(), started.elapsed().as_millis())),
-                Err(message) => c.log(format!("pane {pane}: shot {id} refused: {message}")),
-            }
-            c.answer_render(id, result);
+            Ok::<_, String>(waiting)
         });
-        let _ = any.update(cx, |_, window, _| window.remove_window());
-    })
-    .detach();
+        match waiting {
+            Err(message) => break Err(message),
+            Ok(Some(_)) if started.elapsed() < wait => {}
+            Ok(rest) => break Ok(rest),
+        }
+    };
+    drop((watch, bounds));
+    result
 }
 
 /// The picture of the pane drawn alone in `any`: a page view's own render, a plugin page with its

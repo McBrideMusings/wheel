@@ -4,7 +4,7 @@
 //! terminal, web and browser pane. An agent pane draws its transcript, an empty pane offers
 //! what it can become; only a kind this build does not know is drawn as unimplemented.
 mod alone;
-pub use alone::draw_alone;
+pub use alone::{draw_alone, inspect};
 mod card_rows;
 mod body;
 pub(crate) use wheel_plugin_view::{scoped, timing};
@@ -689,6 +689,10 @@ pub struct Client {
     toast_runs: HashMap<u64, toasts::ToastRun>,
     /// The permission requests waiting, from `status` and `perm_requested`.
     pub perms: Vec<wheel_proto::PermInfo>,
+    /// Each MCP server's logo by its path on wheeld, `None` while fetching or when it has none,
+    /// and the width the last MCP card drew at.
+    mcp_logos: std::cell::RefCell<std::collections::HashMap<String, Option<std::sync::Arc<gpui::Image>>>>,
+    mcp_width: std::cell::Cell<f32>,
     /// The pairing window and the copied code.
     pub pairing: crate::pairing::Pairing,
     /// The spaces and panes the last crash named, held out until opened anyway.
@@ -815,7 +819,7 @@ impl Client {
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_pane_asked: None, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), settings_pane_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), shortcuts: wheel_gpui_core::prefs::Store::shared((!hidden).then(wheel_gpui_core::prefs::Store::<pane_picker::Shortcuts>::default_file)), shortcut_query: String::new(), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), usage_open: false, usage_refreshing: false,
-            session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], pairing: crate::pairing::Pairing::default(),
+            session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], mcp_logos: Default::default(), mcp_width: Default::default(), pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pane_feeds: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
@@ -974,7 +978,7 @@ impl Client {
                             return false;
                         }
                         // A parked client shows no pane and draws no frame: wheeld hears so at once.
-                        ServerMsg::RenderPane { id, .. } | ServerMsg::InspectPane { id, .. } if self.parked => {
+                        ServerMsg::RenderPane { id, .. } if self.parked => {
                             self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
                             return false;
                         }
@@ -997,19 +1001,6 @@ impl Client {
                                     self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
                                 }
                             } else if !(drawn && self.render_opened_for_wheeld(*id, pane)) {
-                                self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
-                            }
-                            return false;
-                        }
-                        // `wheel pane eval|dom|shot --selector|record|observe|click|type|set|key|scroll` on a browser pane's page, or `open` to send it to a page; `observe|click|type|set|scroll` on a plugin pane's view.
-                        ServerMsg::InspectPane { id, pane, action, arg } => {
-                            self.open_waiting_view(pane);
-                            if self.opened.get(pane).map(String::as_str) == Some("browser") {
-                                self.native.inspect(*id, pane, action, arg.as_deref());
-                            } else if self.plugins.contains_key(pane) {
-                                // A plugin pane is read and driven from its view tree (`wheel_luau::drive`), run where the window has a context.
-                                self.plugin_inspects.push((*id, pane.clone(), action.clone(), arg.clone()));
-                            } else {
                                 self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
                             }
                             return false;
@@ -1214,8 +1205,8 @@ impl Client {
             }
             // The sidebar draws it from the directory's record.
             Event::Failed(_) => false,
-            // `crate::deliver_to` hands it to `crate::shot` before any client hears it.
-            Event::DrawAlone { .. } => false,
+            // `crate::deliver_to` takes both before any client hears them (`alone.rs`).
+            Event::DrawAlone { .. } | Event::Inspect { .. } => false,
             Event::Refused { op } => {
                 // A feature sent an op without asking `server_has`: the connection held it back and
                 // answers its request with an error. The notice makes the missing gate seen.
@@ -1957,9 +1948,10 @@ impl Client {
                 self.open_reqs.insert(req, (pane.clone(), text.clone()));
                 self.send(&ClientMsg::PaneBrowserOpen { req: Some(req), pane, text, on: None });
             }
-            // The browser a person uses reports its console; a page drawn alone for a shot does not.
+            // The browser a person uses reports its console, as does a page kept for `wheel pane`'s
+            // commands, the pane's only one; a page drawn alone for a shot does not.
             Frame::Event(BrowserEvent::Console { pane, reset, entries }) => {
-                if self.solo.is_none() {
+                if self.solo.as_ref().is_none_or(|s| s.kept) {
                     self.send(&ClientMsg::PaneConsole { req: None, pane, reset, entries });
                 }
             }
@@ -1984,21 +1976,25 @@ impl Client {
             // What waits on a page's load (a pane drawn alone for a shot) reads it from the host's status; the frame wakes it.
             Frame::Event(BrowserEvent::Loaded { .. }) => {}
             Frame::Answer(Answer::Rendered { id, png }) => {
+                self.ran(id);
                 if !self.pane_images.answered_png(id, Ok(png.clone())) {
                     self.answer_render(id, Ok(png));
                 }
             }
             Frame::Answer(Answer::Inspected { id, text }) => {
+                self.ran(id);
                 if !self.pane_images.answered_text(id, Ok(text.clone())) {
                     self.send(&ClientMsg::Inspected { id, text });
                 }
             }
             Frame::Answer(Answer::Recorded { id, movie, frames, millis }) => {
+                self.ran(id);
                 if self.link == Link::Up {
                     self.out.put_render(id, Some((frames, millis)), movie);
                 }
             }
             Frame::Answer(Answer::Refused { id, message }) => {
+                self.ran(id);
                 if !self.pane_images.answered_text(id, Err(message.clone())) && !self.pane_images.answered_png(id, Err(message.clone())) {
                     self.send(&ClientMsg::RenderRefused { id, message });
                 }
@@ -3190,10 +3186,14 @@ impl Client {
         let menu = self.menu.clone().filter(|(a, _)| Some(a.as_str()) == agent).map(|(_, o)| o);
         // Directly above the composer, where a person answering has their hands: this agent's oldest waiting request.
         let body = r.h - TITLE - 2. * PAD;
-        let card_h = self.card_height(agent, body, fit.height);
+        let card_w = box_w - 2. * PAD;
+        let card_h = self.card_height(agent, body, fit.height, card_w);
         let card = agent.and_then(|a| self.composer_perm(a).map(|(position, perm)| (a, position, perm))).map(|(a, position, perm)| {
             let foreign = (perm.agent != a).then(|| self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(perm.agent.as_str())).map_or(perm.agent.clone(), |l| self.pane_label(l)));
-            perms::perm_card(perm, self.perm_tool(perm).as_ref(), position, self.perms.len(), focused, foreign.as_deref(), card_h, &self.controls, cx)
+            self.mcp_width.set(card_w);
+            let mcp = self.perm_mcp(perm, card_w);
+            let logo = self.mcp_logo(perm, cx);
+            perms::perm_card(perm, self.perm_tool(perm).as_ref(), position, self.perms.len(), focused, foreign.as_deref(), card_h, mcp.as_ref(), logo, &self.controls, cx)
         });
         let asking = card.is_some();
         let (rows, at, prefix) = agent.map(|a| self.command_matches(a, harness)).unwrap_or_default();
@@ -3404,7 +3404,9 @@ impl Client {
                     // Read at the press from what the body drew last, which a cached body did not redo.
                     let composer_h = this.bodies.composer_h.get(&id).copied().unwrap_or(COMPOSER);
                     let listed = agent.as_deref().map_or(0, |a| this.command_matches(a, &harness).0.len());
-                    let card_h = this.card_height(agent.as_deref(), r.h - TITLE - 2. * PAD, composer_h) + composer::command_list_height(listed) + agent.as_deref().map_or(0., |a| mention::list_height(this.mention_open(a, &harness)))
+                    let chat_w = this.chat_width(agent.as_deref(), r.w);
+                    let card_w = if chat_w < r.w { chat_w - 2. * TRANSCRIPT_SIDE } else { chat_w } - 2. * PAD;
+                    let card_h = this.card_height(agent.as_deref(), r.h - TITLE - 2. * PAD, composer_h, card_w) + composer::command_list_height(listed) + agent.as_deref().map_or(0., |a| mention::list_height(this.mention_open(a, &harness)))
                         + composer::dictation_prompt_height(&this.speech.dictation, agent.as_deref())
                         + this.above_composer_height(agent.as_deref(), r.w - 2. * PAD);
                     let footer_h = footer_height(agent.as_deref().and_then(|a| this.transcripts.get(a)));

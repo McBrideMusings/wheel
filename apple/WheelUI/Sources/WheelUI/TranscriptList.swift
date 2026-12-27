@@ -97,6 +97,8 @@ final class TranscriptScroller: NSObject, UICollectionViewDelegate, ChatLayoutDe
         chat.pinned = returning == nil
     }
 
+    func entry(at path: IndexPath) -> TranscriptEntry? { source.itemIdentifier(for: path) }
+
     /// The view goes off screen, or to another chat: scrolled back, the chat keeps where it was.
     func leave() {
         chat.returnTo = returning ?? (chat.pinned ? nil : visible().first)
@@ -238,13 +240,23 @@ final class TranscriptScroller: NSObject, UICollectionViewDelegate, ChatLayoutDe
     /// How far the view moves when the row at `path` goes from `old` to `height` tall.
     private func shift(from old: UICollectionViewLayoutAttributes, to height: CGFloat) -> CGFloat {
         let entry = source.itemIdentifier(for: old.indexPath)
+        let first = entry.map { chat.rowHeights[$0] == nil } ?? false
         if let entry { chat.rowHeights[entry] = height }
         let change = height - old.size.height
-        // At the end, `settle` follows it; a row starting below the view's top moves nothing above it.
-        guard !chat.pinned || scrolling, old.frame.minY < top else { return 0 }
+        // At the end, `settle` follows it.
+        guard !chat.pinned || scrolling else { return 0 }
+        // A row getting its first height, above rows already whole, moves none of them, wherever the
+        // view's top is: a quick scroll brings in several such rows at once.
+        if first, let read = lowestWholeRow(), old.indexPath < read { return change }
+        // A row starting below the view's top moves nothing above it.
+        guard old.frame.minY < top else { return 0 }
         // A row crossing the top that was already on screen keeps its top, and `settle` holds its text.
         if old.frame.maxY > top, let entry, shown.contains(entry) { return 0 }
         return change
+    }
+
+    private func lowestWholeRow() -> IndexPath? {
+        view.visibleCells.compactMap { ($0 as? TranscriptCell)?.isWhole == true ? view.indexPath(for: $0) : nil }.max()
     }
 
     func sizeForItem(_ chatLayout: CollectionViewChatLayout, at indexPath: IndexPath) -> ItemSize {
@@ -314,25 +326,29 @@ final class TranscriptCell: UICollectionViewCell {
         UIView.performWithoutAnimation { super.invalidateIntrinsicContentSize() }
     }
 
+    /// The cell is as tall as what its row drew.
+    var isWhole: Bool { drawn.map { abs($0 - bounds.height) <= 0.5 } ?? false }
+
     func show(_ new: TranscriptEntry) {
         if new != entry { drawn = nil }
         entry = new
     }
 
     func drew(_ height: CGFloat, of row: TranscriptEntry) {
-        guard row == entry, height != drawn else { return }
+        guard row == entry else { return }
         drawn = height
-        if abs(height - bounds.height) > 0.5 { invalidateIntrinsicContentSize() }
+        // Later: the report arrives inside a layout pass, and UIKit drops a resize asked for there.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let drawn, abs(drawn - bounds.height) > 0.5 else { return }
+            invalidateIntrinsicContentSize()
+        }
     }
 
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let fitted = attributes.copy() as! UICollectionViewLayoutAttributes
-        let measured = contentView.systemLayoutSizeFitting(
-            CGSize(width: attributes.size.width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height
-        fitted.size.height = drawn ?? measured
+        // Until the row has drawn, a fitting pass sees only part of it (a reply measures as its
+        // padding alone), so it keeps the height the layout already holds for it.
+        if let drawn { fitted.size.height = drawn }
         return fitted
     }
 }

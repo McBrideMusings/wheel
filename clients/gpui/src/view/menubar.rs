@@ -221,7 +221,7 @@ impl MenuBar {
                 false
             }
             // Only a window that offered to render is handed one.
-            Event::DrawAlone { .. } => false,
+            Event::DrawAlone { .. } | Event::Inspect { .. } => false,
             Event::Incompatible { .. } => {
                 (self.link, self.down_reason, self.incompatible) = (LinkKind::Connected, None, true);
                 self.copying = None;

@@ -4694,6 +4694,63 @@ pub struct PermWhy {
     /// For a file edit or write: the file and the text it replaces and puts in, so a client draws a diff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit: Option<PermEdit>,
+    /// For an MCP tool: the server, the tool and its arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<Box<PermMcp>>,
+}
+
+/// An MCP tool call a request asks for. Nothing of the server's config but its host is here:
+/// headers, tokens, environment and command arguments never leave wheeld.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PermMcp {
+    /// The server's name as the agent lists it (`claude.ai Gmail`), else as the tool's name has it.
+    pub server: String,
+    /// The tool's name on that server.
+    pub tool: String,
+    /// The agent's short label for the call, when it sent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// The host of a remote server's address, with no path or query.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// Where the server was set up, as the agent names it: `claudeai`, `user`, `project`, ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// The server is a command wheeld's machine runs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub command: bool,
+    /// The tool's own annotation says it changes nothing. A claim of the server's, shown only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
+    /// The call's arguments, in the order the agent gave them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<PermArg>,
+    /// Arguments past the most a request carries.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more_args: u64,
+    /// The path on wheeld's HTTP address holding the server's logo, when it may have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// One argument of an MCP call.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PermArg {
+    pub name: String,
+    /// Characters the size cap cut from the end of `name`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub name_cut: u64,
+    /// A string as it is, `true`, `false`, a number, or a list or object as indented JSON.
+    pub value: String,
+    /// `text`, `bool`, `number`, `json` or `null`.
+    pub kind: String,
+    /// Characters the size cap cut from the end of `value`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cut: u64,
 }
 
 /// One file change a request asks for: `old` is empty for a new file.

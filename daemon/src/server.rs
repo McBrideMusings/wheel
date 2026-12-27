@@ -170,6 +170,8 @@ impl axum::extract::FromRequestParts<Arc<AppState>> for Admitted {
 pub(crate) enum Caller {
     /// A client holding the token file.
     Local,
+    /// A process wheeld started, holding its narrower token (ADR-0084).
+    Child(crate::tokens::Child),
     /// A paired device, by id.
     Device(String),
 }
@@ -310,6 +312,8 @@ pub struct AppState {
     pub(crate) settings_seen: Mutex<crate::settings_watch::Seen>,
     /// The folders watched for plugin script saves, and the script each plugin pane last sent.
     pub(crate) plugin_watch: Mutex<Option<crate::plugins::Watch>>,
+    /// Which file events wake `plugin_watch`, as of its last sync.
+    pub(crate) plugin_interest: std::sync::Arc<std::sync::RwLock<crate::plugin_interest::Interest>>,
     pub(crate) plugin_seen: Mutex<crate::plugins::Seen>,
     /// The backend that last answered each plugin pane's page, by pane id.
     pub(crate) page_backends: Mutex<HashMap<String, crate::plugin_pages::Answered>>,
@@ -429,6 +433,8 @@ pub struct AppState {
     /// What the agent in each terminal says it is doing, by terminal id: the last report, kept
     /// until the sampler sees the agent is no longer there.
     pub(crate) reports: Mutex<std::collections::HashMap<String, Report>>,
+    /// The terminals whose agent waits on the person, as a child is held to it (ADR-0084).
+    pub(crate) waiting: crate::tokens::Waiting,
     /// The context window each terminal's agent says it has, by terminal id; kept and dropped
     /// like `reports`.
     pub(crate) context_reports: Mutex<std::collections::HashMap<String, ContextUse>>,
@@ -601,6 +607,7 @@ impl AppState {
             settings_watch: Mutex::new(None),
             settings_seen: Mutex::new(Default::default()),
             plugin_watch: Mutex::new(None),
+            plugin_interest: Default::default(),
             plugin_seen: Mutex::new(Default::default()),
             page_backends: Mutex::new(Default::default()),
             views_told: Mutex::new(HashMap::new()),
@@ -616,6 +623,7 @@ impl AppState {
             saves: AtomicU64::new(0),
             layout_rev: AtomicU64::new(0),
             requests: Mutex::default(),
+            waiting: crate::tokens::Waiting::load(&instance_dir),
             instance_dir,
             machine_file,
             instance: std::sync::OnceLock::new(),
@@ -783,7 +791,7 @@ impl AppState {
         };
         *self.shell_problem.lock().unwrap() = problem;
         tracing::info!(%url, token_file = %token_file.display(), cli = ?cli, "wheel control for terminals and agents");
-        *self.control.lock().unwrap() = Some(Control { url, token_file, server_id: self.server_id.clone() });
+        *self.control.lock().unwrap() = Some(Control { url, token_file, server_id: self.server_id.clone(), secret: crate::shell::Secret(self.token.clone()) });
     }
 
     /// How to start a terminal for `seat` (its space and pane), running `shell` or the login shell.
@@ -1244,7 +1252,8 @@ impl AppState {
     ) -> Result<Caller, StatusCode> {
         let admitted = match (listener, token) {
             (_, None) => None,
-            (Listener::Local, Some(t)) => self.is_local_token(t).then_some(Caller::Local),
+            (Listener::Local, Some(t)) if self.is_local_token(t) => Some(Caller::Local),
+            (Listener::Local, Some(t)) => crate::tokens::Child::of(t, &self.token).map(Caller::Child),
             (Listener::Remote(_), Some(t)) => self.devices.authenticate(t, None).map(Caller::Device),
             (Listener::Tailnet(connection), Some(t)) => self
                 .tailnet
@@ -1262,19 +1271,41 @@ impl AppState {
     }
 
     fn is_local_token(&self, token: &str) -> bool {
-        // Compare every byte, so the time taken says nothing about how much of a guess matched.
-        !token.is_empty()
-            && token.len() == self.token.len()
-            && token
-                .bytes()
-                .zip(self.token.bytes())
-                .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-                == 0
+        !token.is_empty() && crate::tokens::same(token, &self.token)
     }
 
-    /// Whether `token` is a client token of this wheeld's, whichever listener takes it.
-    pub(crate) fn is_client_token(&self, token: &str) -> bool {
-        self.is_local_token(token) || self.devices.issued(token)
+    /// The token a browser is given in place of `caller`'s for page `pane`.
+    pub(crate) fn page_token(&self, pane: &str, caller: &Caller) -> String {
+        let device = match caller {
+            Caller::Device(id) => Some(id.as_str()),
+            Caller::Local | Caller::Child(_) => None,
+        };
+        crate::tokens::page(pane, device, &self.token)
+    }
+
+    /// Who a page token for `pane` was given to, when `listener` takes it.
+    pub(crate) fn page_caller(&self, pane: &str, token: &str, listener: Listener) -> Option<Caller> {
+        let device = crate::tokens::page_of(token, pane, &self.token)?;
+        let caller = match (listener, device) {
+            (Listener::Local, None) => Caller::Local,
+            (Listener::Remote(_), Some(id)) if self.devices.holds(id, None) => Caller::Device(id.to_string()),
+            (Listener::Tailnet(connection), Some(id)) if self.devices.holds(id, Some(&self.tailnet.node_of(connection)?)) => {
+                Caller::Device(id.to_string())
+            }
+            _ => return None,
+        };
+        if let Caller::Device(id) = &caller {
+            self.links.bind(listener, id);
+        }
+        Some(caller)
+    }
+
+    /// Whether `token` is one of this wheeld's own, whichever listener takes it.
+    pub(crate) fn is_wheel_token(&self, pane: &str, token: &str) -> bool {
+        self.is_local_token(token)
+            || self.devices.issued(token)
+            || crate::tokens::Child::of(token, &self.token).is_some()
+            || crate::tokens::page_of(token, pane, &self.token).is_some()
     }
 
     /// Tell every client the paired devices changed.
@@ -1391,7 +1422,7 @@ impl AppState {
         msg
     }
 
-    async fn build_status(self: &Arc<Self>) -> ServerMsg {
+    pub(crate) async fn build_status(self: &Arc<Self>) -> ServerMsg {
         let req = None;
         let mut terms: Vec<_> = self
             .terms
@@ -1618,6 +1649,7 @@ pub(crate) fn app(state: Arc<AppState>, listener: Listener) -> Router {
         .merge(crate::pane_feed::router(state.clone()))
         .merge(crate::term_stream::router(state.clone()))
         .merge(crate::files::router(state.clone()))
+        .merge(crate::mcp::router(state.clone()))
         .merge(crate::store_feed::router(state.clone()));
     // The rewrite runs before `routes` routes, so a mirror's page requests reach its source's.
     let routed = Router::new()
@@ -1702,12 +1734,19 @@ async fn stream_relay(
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let via = format!("stream {peer}");
-    if let Err(status) = state.admit(&via, &headers, query.get("token").map(String::as_str), listener) {
-        return status.into_response();
-    }
+    let caller = match state.admit(&via, &headers, query.get("token").map(String::as_str), listener) {
+        Ok(caller) => caller,
+        Err(status) => return status.into_response(),
+    };
     let (Some(pane), Some(stream)) = (query.get("pane"), query.get("stream")) else {
         return (StatusCode::BAD_REQUEST, "pane= and stream= are required").into_response();
     };
+    if let Caller::Child(child) = &caller {
+        if let Err(why) = state.child_may_be(child, pane) {
+            tracing::warn!(%peer, ?caller, %why, "refused: a child's token");
+            return (StatusCode::FORBIDDEN, why).into_response();
+        }
+    }
     let path = match state.plugin_stream(pane, stream).await {
         Ok(path) => path,
         Err(why) => return (StatusCode::FORBIDDEN, why).into_response(),
@@ -1784,7 +1823,7 @@ async fn connection(
     // A local connection is mostly a short-lived `wheel` command, thousands a day; the Mac app
     // announces itself with its own "Mac app attached" line, and a paired device is worth a line.
     match &caller {
-        Caller::Local => tracing::debug!(%peer, ?caller, "ws connect"),
+        Caller::Local | Caller::Child(_) => tracing::debug!(%peer, ?caller, "ws connect"),
         Caller::Device(_) => tracing::info!(%peer, ?caller, "ws connect"),
     }
     let _open = state.connections.token();
@@ -1794,7 +1833,7 @@ async fn connection(
     let (out, mut out_rx) = mpsc::channel::<ServerMsg>(OUTBOX);
     let device = match &caller {
         Caller::Device(id) => Some(id.clone()),
-        Caller::Local => None,
+        Caller::Local | Caller::Child(_) => None,
     };
     // Subscribed before the device is counted as connected: a revoke from here on closes this
     // connection, and one that already happened is seen right below.
@@ -1934,12 +1973,12 @@ async fn connection(
                 };
                 let device = match &caller {
                     Caller::Device(id) => state.devices.name(id),
-                    Caller::Local => None,
+                    Caller::Local | Caller::Child(_) => None,
                 };
                 let client = match &caller {
                     Caller::Device(_) => "device",
                     Caller::Local if state.mac_apps.is_app(peer) => "mac",
-                    Caller::Local => "local",
+                    Caller::Local | Caller::Child(_) => "local",
                 };
                 let field = |key: &str| raw.get(key).and_then(|v| v.as_str());
                 *state
@@ -2028,12 +2067,18 @@ async fn handle(
     peer: SocketAddr,
     caller: &Caller,
 ) -> Option<ServerMsg> {
+    if let Caller::Child(child) = caller {
+        if let Some((req, why)) = state.child_refusal(child, &msg) {
+            tracing::warn!(%peer, ?caller, %why, "refused: a child's token");
+            return Some(failed(req, why));
+        }
+    }
     let reply = match msg {
-        ClientMsg::ServerReexec { req } if *caller != Caller::Local => {
+        ClientMsg::ServerReexec { req } if matches!(caller, Caller::Device(_)) => {
             tracing::warn!(%peer, ?caller, "refused: a restart is asked from this machine");
             Some(failed(req, "wheeld is restarted from the machine it runs on".to_string()))
         }
-        ClientMsg::ServerUpdate { req } if *caller != Caller::Local => {
+        ClientMsg::ServerUpdate { req } if matches!(caller, Caller::Device(_)) => {
             tracing::warn!(%peer, ?caller, "refused: an update is asked from this machine");
             Some(failed(req, "wheeld is updated from the machine it runs on or over ssh".to_string()))
         }
@@ -2066,7 +2111,7 @@ async fn handle(
         | ClientMsg::WindowOffer {}
         | ClientMsg::WindowAnswer { .. }
         | ClientMsg::Window { .. }
-            if *caller != Caller::Local =>
+            if matches!(caller, Caller::Device(_)) =>
         {
             let req = match &msg {
                 ClientMsg::PairingIssue { req }
@@ -2138,7 +2183,7 @@ async fn handle(
                 && token.len() <= 200
                 && token.chars().all(|c| c.is_ascii_hexdigit());
             match (caller, valid) {
-                (Caller::Local, _) => Some(failed(
+                (Caller::Local | Caller::Child(_), _) => Some(failed(
                     req,
                     "a push token belongs to a paired phone; register it from the phone".into(),
                 )),
@@ -2159,7 +2204,7 @@ async fn handle(
                 && token.len() <= 400
                 && token.chars().all(|c| c.is_ascii_hexdigit());
             match (caller, valid) {
-                (Caller::Local, _) => Some(failed(
+                (Caller::Local | Caller::Child(_), _) => Some(failed(
                     req,
                     "a Live Activity token belongs to a paired phone; register it from the phone".into(),
                 )),
@@ -2196,7 +2241,7 @@ async fn handle(
                 None
             }
         },
-        ClientMsg::PushSend { req, .. } if *caller != Caller::Local => {
+        ClientMsg::PushSend { req, .. } if matches!(caller, Caller::Device(_)) => {
             tracing::warn!(%peer, ?caller, "refused: push send from a remote client");
             Some(failed(req, "a push is sent from the machine wheeld runs on".to_string()))
         }
@@ -2391,10 +2436,11 @@ async fn handle(
             tracing::info!(%peer, %agent, chars = text.len(), "agent send to a terminal pane");
             // On a task of its own: the submit key waits for the TUI to read the paste.
             let (state, out) = (state.clone(), out.clone());
+            let by_child = matches!(caller, Caller::Child(_));
             tokio::spawn(async move {
                 let sent = match found {
                     Ok(found) => state
-                        .term_agent_send(&found, &text)
+                        .term_agent_send(&found, &text, by_child)
                         .await
                         .map(|queued| (found.pane, found.harness.name().to_string(), queued)),
                     Err(message) => Err(message),
@@ -3364,7 +3410,7 @@ async fn handle(
             let side = Side::of(kind);
             let (device, name) = match caller {
                 Caller::Device(id) => (Some(id.clone()), state.devices.name(id).unwrap_or_else(|| id.clone())),
-                Caller::Local => (None, side.as_str().to_string()),
+                Caller::Local | Caller::Child(_) => (None, side.as_str().to_string()),
             };
             state.renderers.offer(peer, out.clone(), device, side, name);
             None
@@ -3372,7 +3418,7 @@ async fn handle(
         offer @ (ClientMsg::FeedOffer {} | ClientMsg::FeedOfferPhone {}) => {
             let device = match caller {
                 Caller::Device(id) => Some(id.clone()),
-                Caller::Local => None,
+                Caller::Local | Caller::Child(_) => None,
             };
             let side = match offer {
                 ClientMsg::FeedOfferPhone {} => crate::render::Side::Phone,
@@ -3547,8 +3593,9 @@ async fn handle(
         }
         ClientMsg::PaneChangeDir { req, pane, dir, force } => {
             let (state, out) = (state.clone(), out.clone());
+            let by_child = matches!(caller, Caller::Child(_));
             tokio::spawn(async move {
-                if let Some(reply) = done(req, state.pane_change_dir(&pane, &dir, force).await) {
+                if let Some(reply) = done(req, state.pane_change_dir(&pane, &dir, force, by_child).await) {
                     let _ = out.send(reply).await;
                 }
             });

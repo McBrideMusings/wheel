@@ -381,7 +381,7 @@ impl AppState {
     /// `sh -c <run>` in the hook's folder, the event on stdin and its inbox file as `$1`, with the
     /// environment `wheel` needs.
     async fn hook_command(&self, job: &Job) -> Result<std::process::Output, String> {
-        let env = crate::shell::command_env(self.control.lock().unwrap().as_ref(), &self.instance_dir, &self.path());
+        let env = crate::shell::command_env(self.control.lock().unwrap().as_ref(), &self.instance_dir, &self.path(), &crate::tokens::Child::Other);
         let mut command = tokio::process::Command::new("/bin/sh");
         command.arg("-c").arg(&job.hook.run).arg("wheel-hook");
         if let Some(file) = &job.file {

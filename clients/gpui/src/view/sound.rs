@@ -11,8 +11,9 @@ const SPEAKER: &str = "speaker.wave.2";
 impl Client {
     /// The pane host heard the native view `key` start or stop.
     pub(super) fn sound_heard(&mut self, key: &str, playing: bool, cx: &mut Context<Self>) {
-        // A pane drawn alone for a shot is nobody's view.
-        if self.solo.is_some() {
+        // A pane drawn alone for a shot is nobody's view. A kept page plays on, so its pane and
+        // space carry the speaker, and opening the pane closes it.
+        if self.solo.as_ref().is_some_and(|s| !s.kept) {
             return;
         }
         // An artifact card's page has an id of its own: it counts for its agent's pane.

@@ -308,6 +308,10 @@ impl Phone {
             }
             Event::Message(message) => self.on_message(server, &message),
             Event::Refused { op } => log::error!("wheel-ios: wheeld does not offer {op}"),
+            Event::Inspect { id, pane, action, arg } => {
+                let asked = !self.render_asks.contains_key(&id) && crate::web::inspect(id, &plugin_key(server, &pane), &action, arg.as_deref());
+                self.answer_asked(server, id, asked);
+            }
             // The phone's home says a machine is down; it draws no connecting state.
             Event::Failed(_) | Event::DrawAlone { .. } => {}
         }
@@ -386,10 +390,6 @@ impl Phone {
             // `wheel pane shot|eval|dom|record --on phone`: a browser or web pane's page this phone keeps.
             ServerMsg::RenderPane { id, pane, full } => {
                 let asked = !self.render_asks.contains_key(id) && crate::web::render(*id, &plugin_key(server, pane), *full);
-                self.answer_asked(server, *id, asked);
-            }
-            ServerMsg::InspectPane { id, pane, action, arg } => {
-                let asked = !self.render_asks.contains_key(id) && crate::web::inspect(*id, &plugin_key(server, pane), action, arg.as_deref());
                 self.answer_asked(server, *id, asked);
             }
             ServerMsg::Opened { req, url, .. } if self.browser_reqs.contains_key(req) => {

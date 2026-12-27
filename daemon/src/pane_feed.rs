@@ -278,7 +278,7 @@ async fn phone_input(
 
 async fn watch_side(state: Arc<AppState>, listener: Listener, pane: String, headers: HeaderMap, side: Side) -> Response {
     let device = match admit(&state, &headers, listener) {
-        Ok(Caller::Local) => None,
+        Ok(Caller::Local | Caller::Child(_)) => None,
         Ok(Caller::Device(id)) => Some(id),
         Err(refused) => return *refused,
     };
@@ -353,7 +353,7 @@ async fn put_picture(
     body: Bytes,
 ) -> Response {
     let device = match &caller {
-        Caller::Local => None,
+        Caller::Local | Caller::Child(_) => None,
         Caller::Device(id) => Some(id.as_str()),
     };
     let Some(feed) = state.feeds.by_id(id).filter(|f| f.device.as_deref() == device) else {
@@ -401,7 +401,7 @@ fn terminal_bytes(events: &[FeedEvent]) -> Result<Vec<u8>, &'static str> {
 /// agent's chat this way (ADR-0054), and what was typed is never logged.
 async fn input(
     State(state): State<Arc<AppState>>,
-    _: Admitted,
+    Admitted(caller): Admitted,
     UrlPath(pane): UrlPath<String>,
     Json(events): Json<Vec<FeedEvent>>,
 ) -> Response {
@@ -435,6 +435,10 @@ async fn input(
         let Some(term) = term else {
             return (StatusCode::CONFLICT, "the pane's terminal is gone").into_response();
         };
+        if let Some(why) = matches!(caller, Caller::Child(_)).then(|| state.child_typing_refusal(&term.id)).flatten() {
+            tracing::warn!(pane, "feed input refused: a child's token, and the agent waits on the person");
+            return (StatusCode::FORBIDDEN, why).into_response();
+        }
         tracing::info!(pane, id = feed.id, events = events.len(), "feed input to a terminal");
         return match terminal_bytes(&events) {
             Err(why) => (StatusCode::CONFLICT, why).into_response(),

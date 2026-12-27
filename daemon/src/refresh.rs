@@ -318,6 +318,7 @@ impl Refresh {
                 self.control.as_ref(),
                 &self.instance_dir,
                 &self.path.lock().unwrap().path,
+                &crate::tokens::Child::Pane(self.pane.clone()),
             ))
             .env("WHEEL_PANE", &self.pane)
             .env("WHEEL_SPACE_DIR", &self.cwd)
