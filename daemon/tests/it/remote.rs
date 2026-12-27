@@ -64,6 +64,8 @@ fn start_as(dir: &Path, local: u16, instance: &str) -> Daemon {
         .arg("--machine-file")
         .arg(dir.join("wheel.toml"))
         .env("WHEELD_WHERE_WAIT_MS", "500")
+        // Not the person's login shell, whose startup files can outlast login_path::LIMIT under load.
+        .env("SHELL", "/bin/sh")
         .arg("--log-dir")
         .arg(dir)
         .stderr(Stdio::null())
@@ -461,6 +463,7 @@ async fn a_throwaway_daemon_never_binds_the_machines_listener() {
         .arg("--log-dir")
         .arg(&dir.0)
         .env("HOME", &dir.0)
+        .env("SHELL", "/bin/sh")
         .env("WHEELD_WHERE_WAIT_MS", "500")
         .stderr(Stdio::null())
         .spawn()
@@ -1165,7 +1168,7 @@ async fn a_phone_with_a_token_is_pushed_when_an_agent_needs_the_person() {
     let held = local_req(&mut cli, serde_json::json!({"op":"status","req":22})).await;
     assert_eq!(leaf_json(&held, &quiet)["quiet"], true, "the layout keeps the pane quiet: {held}");
     let started = local_req(&mut cli, serde_json::json!({"op":"pane_start","req":23,"pane":quiet,"kind":"agent"})).await;
-    let quiet_agent = started["agent"].as_str().unwrap().to_string();
+    let quiet_agent = started["agent"].as_str().unwrap_or_else(|| panic!("pane_start reply: {started}")).to_string();
     let queued = local_req(
         &mut cli,
         serde_json::json!({"op":"agent_send","req":24,"agent":quiet_agent,"text":"needs permission"}),
@@ -1189,7 +1192,7 @@ async fn a_phone_with_a_token_is_pushed_when_an_agent_needs_the_person() {
     )
     .await;
     assert_eq!(started["ev"], "started", "{started}");
-    let agent = started["agent"].as_str().unwrap().to_string();
+    let agent = started["agent"].as_str().unwrap_or_else(|| panic!("pane_start reply: {started}")).to_string();
     let queued = local_req(
         &mut cli,
         serde_json::json!({"op":"agent_send","req":10,"agent":agent,"text":"needs permission"}),
@@ -1260,7 +1263,7 @@ async fn a_sessions_live_activity_starts_with_a_waiting_agent_takes_its_answer_a
     let wheel_proto::ServerMsg::Status { spaces, .. } = status else { panic!("expected status") };
     let pane = wheeld::spaces::first_pane(&spaces[0].root).to_string();
     let started = local_req(&mut cli, serde_json::json!({"op":"pane_start","req":4,"pane":pane,"kind":"agent"})).await;
-    let agent = started["agent"].as_str().unwrap().to_string();
+    let agent = started["agent"].as_str().unwrap_or_else(|| panic!("pane_start reply: {started}")).to_string();
     let queued = local_req(&mut cli, serde_json::json!({"op":"agent_send","req":5,"agent":agent,"text":"needs permission"})).await;
     assert_eq!(queued["ev"], "agent_queued", "{queued}");
     let mut waits = false;
