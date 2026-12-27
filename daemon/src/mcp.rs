@@ -160,7 +160,8 @@ fn arguments(input: &Value) -> (Vec<PermArg>, u64) {
         let cut = value[end..].chars().count() as u64;
         let value = value[..end].to_string();
         left -= value.chars().count();
-        PermArg { name: name.chars().take(NAME_MAX).collect(), value, kind: kind.into(), cut }
+        let name_cut = name.chars().skip(NAME_MAX).count() as u64;
+        PermArg { name: name.chars().take(NAME_MAX).collect(), name_cut, value, kind: kind.into(), cut }
     });
     let args = args.collect();
     (args, object.len().saturating_sub(ARGS_MAX) as u64)
@@ -206,16 +207,21 @@ fn same_origin(from: &url::Url, location: &str) -> Option<url::Url> {
     (to.scheme() == "https" && to.host_str() == from.host_str() && to.port_or_known_default() == from.port_or_known_default()).then_some(to)
 }
 
-/// The favicon at `origin`: an image of at most `ICON_MAX_BYTES`, answered in `ICON_WAIT`.
+/// The favicon at `origin`.
 fn favicon(origin: &str) -> Option<Vec<u8>> {
+    let url = url::Url::parse(&format!("https://{origin}/favicon.ico")).ok()?;
+    fetch_icon(url, ICON_WAIT, true)
+}
+
+/// The picture at `url`: an image of at most `ICON_MAX_BYTES`, answered in `wait`.
+fn fetch_icon(mut url: url::Url, wait: Duration, https_only: bool) -> Option<Vec<u8>> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(ICON_WAIT))
-        .https_only(true)
+        .timeout_global(Some(wait))
+        .https_only(https_only)
         .max_redirects(0)
         .max_redirects_will_error(false)
         .build()
         .into();
-    let mut url = url::Url::parse(&format!("https://{origin}/favicon.ico")).ok()?;
     for _ in 0..=ICON_REDIRECTS {
         let mut response = agent.get(url.as_str()).call().ok()?;
         if response.status().is_redirection() {
@@ -331,6 +337,12 @@ mod tests {
     }
 
     #[test]
+    fn a_long_argument_name_is_capped_and_says_what_is_missing() {
+        let (args, _) = arguments(&json!({"é".repeat(NAME_MAX + 7): 1}));
+        assert_eq!((args[0].name.chars().count(), args[0].name_cut), (NAME_MAX, 7));
+    }
+
+    #[test]
     fn a_logo_is_chosen_by_host_never_by_name() {
         for host in ["gmailmcp.googleapis.com", "calendarmcp.googleapis.com", "drivemcp.googleapis.com", "sheetsmcp.googleapis.com", "mcp.slack.com", "mcp-gateway-external-pilot.spotify.net", "docs.claude.ai"] {
             assert!(picture(carried(host).unwrap()).is_some(), "{host}");
@@ -355,5 +367,40 @@ mod tests {
         image::DynamicImage::new_rgba8(400, 400).write_to(&mut Cursor::new(&mut big), image::ImageFormat::Png).unwrap();
         assert_eq!(image::load_from_memory(&picture(&big).unwrap()).unwrap().width(), ICON_SIDE);
         assert!(favicon("127.0.0.1:1").is_none());
+    }
+
+    /// The address of a server that answers one request with `body` as `content_type`, after
+    /// `delay`.
+    fn serve_once(content_type: &'static str, body: Vec<u8>, delay: Duration) -> url::Url {
+        use std::io::Write as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/favicon.ico", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            std::thread::sleep(delay);
+            let head = format!("HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&body));
+        });
+        url::Url::parse(&url).unwrap()
+    }
+
+    #[test]
+    fn a_favicon_is_an_image_under_the_size_cap_answered_in_time() {
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgba8(16, 16).write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let fetch = |content_type, body, delay, wait| fetch_icon(serve_once(content_type, body, delay), wait, false);
+        let soon = Duration::ZERO;
+        let long = Duration::from_secs(5);
+        // Bytes after a PNG's end still decode, so only the cap refuses the longer one.
+        let padded = |len: u64| {
+            let mut bytes = png.clone();
+            bytes.resize(len as usize, 0);
+            bytes
+        };
+        assert!(fetch("image/png", padded(ICON_MAX_BYTES), soon, long).is_some());
+        assert!(fetch("image/png", padded(ICON_MAX_BYTES + 1), soon, long).is_none());
+        assert!(fetch("text/html", png.clone(), soon, long).is_none());
+        assert!(fetch("image/png", png.clone(), Duration::from_secs(2), Duration::from_millis(200)).is_none());
     }
 }

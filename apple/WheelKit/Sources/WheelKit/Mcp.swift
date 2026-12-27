@@ -8,6 +8,12 @@ public struct PermMcp: Codable, Sendable, Equatable {
         public let value: String
         public let kind: String
         public let cut: UInt64?
+        public let nameCut: UInt64?
+
+        private enum CodingKeys: String, CodingKey {
+            case name, value, kind, cut
+            case nameCut = "name_cut"
+        }
     }
 
     public let server: String

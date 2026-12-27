@@ -191,8 +191,7 @@ impl Phone {
             let more = self.chats[&key].more.as_deref() == Some(perm.id.as_str());
             let tool = self.chats.get(&plugin_key(server, &perm.agent)).and_then(|c| perms::tool_line(&perm, &c.transcript.rows));
             // Its logo is the letter tile; the SwiftUI app is the iPhone's.
-            let machine = self.remotes[server].host_name.clone();
-            let mcp = perms::mcp_block(&perm, machine.as_deref(), f32::from(window.viewport_size().width) - 2. * CHAT_SIDE);
+            let mcp = perms::mcp_block(&perm, Some(self.remotes[server].name()), f32::from(window.viewport_size().width) - 2. * CHAT_SIDE);
             let height = perms::fitted(&perm, tool.as_ref(), mcp.as_ref(), room, Hands::Touch, more);
             (height, self.perm_card(server, &key, &perm, tool.as_ref(), mcp.as_ref(), position, count, height, agent, cx))
         });

@@ -4089,6 +4089,8 @@ async fn agent_send(
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(timeout);
     let mut out = std::io::stdout();
+    // A request is sent again when more is known about it, and hinted once.
+    let mut hinted = std::collections::HashSet::new();
     // Our turn may wait behind others; it starts with the `turn_start` event carrying its id.
     let mut started = false;
     loop {
@@ -4132,7 +4134,7 @@ async fn agent_send(
                 }
                 _ => {}
             },
-            ServerMsg::PermRequested { perm } => print_perm_hint(&perm),
+            ServerMsg::PermRequested { perm } if hinted.insert(perm.id.clone()) => print_perm_hint(&perm),
             _ => {}
         }
     }

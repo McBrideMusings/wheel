@@ -90,7 +90,7 @@ pub struct McpRow {
     pub name: String,
     /// The value, over as many lines as it has.
     pub value: String,
-    /// How much of the value the size cap left out.
+    /// How much of the name and the value the size cap left out.
     pub note: Option<String>,
 }
 
@@ -139,7 +139,9 @@ fn row(arg: &PermArg) -> McpRow {
         ("text", "") if arg.cut == 0 => "(empty)".into(),
         (_, value) => lines(value),
     };
-    McpRow { name: words(&arg.name), value, note: (arg.cut > 0).then(|| format!("{} not shown", counted(arg.cut, "character"))) }
+    let missing = [(arg.name_cut, "character of the name", "characters of the name"), (arg.cut, "character", "characters")];
+    let note = missing.iter().filter(|m| m.0 > 0).map(|&(n, one, many)| format!("{n} more {} not shown", if n == 1 { one } else { many })).collect::<Vec<_>>();
+    McpRow { name: words(&arg.name), value, note: (!note.is_empty()).then(|| note.join(", ")) }
 }
 
 /// The card for `mcp`. `machine` names wheeld's machine when it is not the one the app runs on.
@@ -180,7 +182,7 @@ mod tests {
     use super::*;
 
     fn arg(name: &str, value: &str, kind: &str, cut: u64) -> PermArg {
-        PermArg { name: name.into(), value: value.into(), kind: kind.into(), cut }
+        PermArg { name: name.into(), value: value.into(), kind: kind.into(), cut, ..PermArg::default() }
     }
 
     #[test]
@@ -232,5 +234,8 @@ mod tests {
         assert_eq!(c.rows[0].value, "ab\nc    d");
         assert_eq!(c.rows[1].note.as_deref(), Some("1 more character not shown"));
         assert_eq!(c.more.as_deref(), Some("2 more arguments not shown"));
+        let named = |name_cut, cut| row(&PermArg { name_cut, ..arg("n", "v", "text", cut) }).note.unwrap();
+        assert_eq!(named(1, 0), "1 more character of the name not shown");
+        assert_eq!(named(7, 2), "7 more characters of the name not shown, 2 more characters not shown");
     }
 }

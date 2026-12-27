@@ -311,6 +311,12 @@ pub fn wrap(text: &str, columns: usize) -> Vec<String> {
     out
 }
 
+/// The name `mcp_block` takes: none only for this machine's wheeld. A remote one goes by the name
+/// its `status` reported, else (until that arrives) the one the app knows it by.
+pub fn mcp_machine(remote: bool, reported: Option<&str>, known: impl FnOnce() -> String) -> Option<String> {
+    remote.then(|| reported.filter(|name| !name.is_empty()).map_or_else(known, str::to_owned))
+}
+
 /// The card of an MCP request `width` wide, or nothing for any other request. `machine` names
 /// wheeld's machine when it is another than this one.
 pub fn mcp_block(perm: &PermInfo, machine: Option<&str>, width: f32) -> Option<McpBlock> {
@@ -427,6 +433,15 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_wheeld_is_named_before_its_status_arrives() {
+        let known = || "dev".to_owned();
+        assert_eq!(mcp_machine(true, None, known).as_deref(), Some("dev"));
+        assert_eq!(mcp_machine(true, Some(""), known).as_deref(), Some("dev"));
+        assert_eq!(mcp_machine(true, Some("devbox"), known).as_deref(), Some("devbox"));
+        assert_eq!(mcp_machine(false, Some("mac"), known), None);
+    }
+
+    #[test]
     fn an_mcp_block_wraps_every_character_and_counts_every_line() {
         assert_eq!(wrap("one two three", 8), ["one two ", "three"]);
         assert_eq!(wrap("abcdefghij\n\nk", 4), ["abcd", "efgh", "ij", "", "k"]);
@@ -438,7 +453,7 @@ mod tests {
         assert!(mcp_block(&perm, None, 480.).is_none());
         perm.why.mcp = Some(wheel_proto::PermMcp {
             server: "claude.ai Gmail".into(), tool: "search_threads".into(), host: Some("gmailmcp.googleapis.com".into()),
-            args: vec![wheel_proto::PermArg { name: "query".into(), value: "a\nb".into(), kind: "text".into(), cut: 3 }],
+            args: vec![wheel_proto::PermArg { name: "query".into(), value: "a\nb".into(), kind: "text".into(), cut: 3, ..Default::default() }],
             ..Default::default()
         }.into());
         let block = mcp_block(&perm, None, 480.).unwrap();

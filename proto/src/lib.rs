@@ -4741,6 +4741,9 @@ fn is_zero(n: &u64) -> bool {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct PermArg {
     pub name: String,
+    /// Characters the size cap cut from the end of `name`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub name_cut: u64,
     /// A string as it is, `true`, `false`, a number, or a list or object as indented JSON.
     pub value: String,
     /// `text`, `bool`, `number`, `json` or `null`.

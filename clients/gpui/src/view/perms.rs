@@ -42,8 +42,9 @@ impl Client {
     }
     /// `perm`'s MCP card in a card `width` wide (`perms::mcp_block`).
     pub(super) fn perm_mcp(&self, perm: &PermInfo, width: f32) -> Option<perms::McpBlock> {
-        let machine = self.endpoint.remote.as_ref().and_then(|_| self.settings.host.as_ref()).map(|h| h.name.as_str());
-        perms::mcp_block(perm, machine, width)
+        let reported = self.settings.host.as_ref().map(|h| h.name.as_str());
+        let machine = perms::mcp_machine(self.endpoint.remote.is_some(), reported, || super::sidebar::host_name(&crate::directory::groups(), &self.endpoint.server()));
+        perms::mcp_block(perm, machine.as_deref(), width)
     }
     /// The logo wheeld serves for `perm`'s MCP server, once it has arrived. Fetched over HTTP the
     /// first time a card asks; the card draws a letter until then, and for a server with none.
