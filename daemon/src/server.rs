@@ -3589,8 +3589,9 @@ async fn handle(
         }
         ClientMsg::PaneChangeDir { req, pane, dir, force } => {
             let (state, out) = (state.clone(), out.clone());
+            let by_child = matches!(caller, Caller::Child(_));
             tokio::spawn(async move {
-                if let Some(reply) = done(req, state.pane_change_dir(&pane, &dir, force).await) {
+                if let Some(reply) = done(req, state.pane_change_dir(&pane, &dir, force, by_child).await) {
                     let _ = out.send(reply).await;
                 }
             });

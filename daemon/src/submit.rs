@@ -71,7 +71,6 @@ impl AppState {
         self: &Arc<Self>,
         pane: &str,
         mut value: Value,
-        by_child: bool,
     ) -> Result<Value, String> {
         let page = self.page(pane)?;
         let (artifact, cwd, _) = self
@@ -101,7 +100,7 @@ impl AppState {
                     MAX_MESSAGE,
                 )
             );
-            let result = self.type_into(target, &text, by_child).await;
+            let result = self.type_into(target, &text).await;
             tracing::info!(%pane, post = artifact.name(), %target, ok = result.is_ok(), chars = text.len(), "page send typed into the agent");
             delivered.insert(
                 "agent".into(),
@@ -128,10 +127,11 @@ impl AppState {
     }
 
     /// Type `text` and Enter into agent pane `target`: a chat agent takes it as a message, a
-    /// terminal as keystrokes.
-    async fn type_into(&self, target: &str, text: &str, by_child: bool) -> Result<(), String> {
+    /// terminal as keystrokes. A page's script sends with no act of the person, and a child may
+    /// write that script or hold its page's token, so every Send types as a child does.
+    async fn type_into(&self, target: &str, text: &str) -> Result<(), String> {
         if let Some(Ok(found)) = self.terminal_agent(target) {
-            return self.term_agent_send(&found, text, by_child).await.map(|_| ());
+            return self.term_agent_send(&found, text, true).await.map(|_| ());
         }
         let term = {
             let spaces = self.spaces.lock().unwrap();
@@ -147,6 +147,9 @@ impl AppState {
             let term = self
                 .term(&term)
                 .ok_or_else(|| format!("{target}'s terminal is gone"))?;
+            if let Some(why) = self.child_typing_refusal(&term.id) {
+                return Err(why.to_string());
+            }
             term.write(text.as_bytes().to_vec())
                 .map_err(|e| e.to_string())?;
             tokio::time::sleep(ENTER_DELAY).await;

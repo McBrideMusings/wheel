@@ -12,7 +12,7 @@ A page wheeld serves can run shell commands (`.wheel/run`, ADR-0016) and open ag
 
 Opening panes, running commands in them and sending to other agents stay open to agents, which is how one agent manages others. `[backend] needs` limits `wheel/call` alone: a backend runs `wheel` with a child's token. A command a backend starts in a pane holds that pane's token, which is not limited to the plugin's stored values.
 
-A terminal whose agent reports `needs_you` waits on the person until a caller that is not a child presses a key that can answer it (focus, mouse, arrows and the terminal's own replies are none) or sends it a message, or the agent exits. A report of another status does not end the wait, and wheeld keeps the list in a file (`waiting-on-person`) across a restart.
+A terminal whose agent reports `needs_you` waits on the person until a caller that is not a child presses a key that can answer it (focus, mouse, arrows and the terminal's own replies are none) or sends it a message, or the agent exits. A report of another status does not end the wait, and wheeld keeps the list in a file (`waiting-on-person`) across a restart. A page's Send is typed as a child's is, whoever holds the page's token, since a page's script sends with no act of the person: it types nothing into a waiting terminal and ends no wait.
 
 This stops a program from doing these things through `wheel`. It is no sandbox: a child runs as the person and can read the token file, so what keeps an agent from that file is its harness's own permission rules.
 

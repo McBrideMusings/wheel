@@ -85,7 +85,6 @@ sleep 0.3
 eq "and nothing of the child's arrived" "$(tr -d '\033[I' <"$SCR/typed")" ""
 expect_exit 0 "the person's token types" w term send "$P" 1
 expect_exit 0 "and the child types once the person has answered" c term send "$P" y
-w term send "$P" --key ctrl-c >/dev/null
 
 # --- the page's own token ----------------------------------------------------------------
 B="$(BASE)/artifacts/$W2"
@@ -97,6 +96,97 @@ eq "it opens no other pane" "$(http -H "Authorization: Bearer $PAGE" "$(BASE)/ar
 eq "it opens no file" "$(http -H "Authorization: Bearer $PAGE" "$(BASE)/file?path=/etc/hosts&any=1")" "401"
 eq "it opens no socket" "$(http -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$(BASE)/ws?token=$PAGE")" "401"
 eq "a child opens no other pane's page" "$(http -H "Authorization: Bearer $(cat "$CHILD")" "$B/")" "403"
+
+# --- a page's Send, a feed's input and a folder change --------------------------------------
+# A page's script sends with no act of the person, so no Send types into a waiting terminal or
+# ends the wait, whoever holds the page's token.
+# termof <pane>: the id of the terminal it holds.
+termof() {
+  w space ls | node -e '
+    const walk = (o) => !o || typeof o !== "object" ? undefined
+      : o.id === process.argv[1] && (o.term || o.kind?.term) ? o.term || o.kind.term
+      : Object.values(o).map(walk).find(Boolean);
+    console.log(walk(JSON.parse(require("fs").readFileSync(0))));
+  ' "$1"
+}
+# cd_as <token> <pane> <dir>: ask for the pane's folder change over the socket.
+cd_as() {
+  node -e '
+    const [url, pane, dir] = process.argv.slice(1);
+    const ws = new WebSocket(url);
+    ws.onopen = () => ws.send(JSON.stringify({ op: "pane_change_dir", req: 1, pane, dir, force: false }));
+    ws.onmessage = (m) => { const r = JSON.parse(m.data); if (r.req === 1) { console.log(r.ev || r.op, r.message || ""); ws.close(); } };
+  ' "ws://127.0.0.1:$PORT/ws?token=$1" "$2" "$3"
+}
+Q="$(w pane split "$P" down | tail -1)"
+w pane kind "$Q" terminal >/dev/null
+printf '[artifacts.send]\npath = "site"\nreply_to = "%s"\n[artifacts.plain]\npath = "site"\nreply_to = "%s"\n' "$P" "$Q" >>"$PROJ/wheel.toml"
+W3="$(w pane split "$P" right | tail -1)"
+w pane kind "$W3" web --artifact send >/dev/null
+W4="$(w pane split "$P" right | tail -1)"
+w pane kind "$W4" web --artifact plain >/dev/null
+# cookie_for <pane> <token>: the page token a browser is given for it.
+cookie_for() { curl -s -D - -o /dev/null "$(BASE)/artifacts/$1/index.html?token=$2" | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: wheel_token=\([^;]*\).*/\1/p'; }
+# page_send <pane> <page token>: the reply to a Send of SEND.
+page_send() { curl -s -X POST -H "Cookie: wheel_token=$2" -d '{"summary":"SEND"}' "$(BASE)/artifacts/$1/.wheel/submit"; }
+
+PERSONS="$(cookie_for "$W3" "$(TOKEN)")"
+# A page's command holds the page pane's child token, which buys a page token of its own.
+curl -s -o /dev/null -X POST -H "Cookie: wheel_token=$PERSONS" -d "{\"command\":\"true\",\"cwd\":\"$PROJ\"}" "$(BASE)/artifacts/$W3/.wheel/run"
+poll 5 test -s "$INST/token.pane.$W3"
+TRADED="$(cookie_for "$W3" "$(cat "$INST/token.pane.$W3")")"
+check "a child trades its token for a page token" test -n "$TRADED"
+w pane report needs_you --pane "$P"
+c pane report working --pane "$P"
+: >"$SCR/typed"
+expect_out "waits on a permission prompt" "a Send with the page token a child got types nothing" page_send "$W3" "$TRADED"
+expect_out "waits on a permission prompt" "nor does one with the person's page token" page_send "$W3" "$PERSONS"
+sleep 0.3
+eq "and nothing of the Sends arrived" "$(tr -d '\033[I' <"$SCR/typed")" ""
+expect_exit_out 6 "waits on a permission prompt" "and the wait is not ended" c term send "$P" y
+w term send "$P" 1 >/dev/null
+
+# A terminal where no agent is recognised, still on the list of those that wait. The person's
+# keys end a wait, so the list is written again after they start the reader.
+QTERM="$(termof "$Q")"
+# hold_q: put Q on the list, and restart wheeld so it reads it.
+hold_q() {
+  printf '%s\n' "$QTERM" >"$INST/waiting-on-person"
+  c restart >/dev/null
+  sleep 1
+  for _ in $(seq 1 50); do c status >/dev/null 2>&1 && break; sleep 0.2; done
+}
+hold_q
+expect_out "waits on a permission prompt" "a child's folder change types no cd" cd_as "$(cat "$CHILD")" "$Q" /
+w term send "$Q" "cat >$SCR/qtyped" --enter >/dev/null
+poll 5 test -e "$SCR/qtyped"
+hold_q
+expect_out "waits on a permission prompt" "a Send types nothing where no agent is recognised" page_send "$W4" "$(cookie_for "$W4" "$(TOKEN)")"
+# A client that pictures the pane, so someone watches it and its feed takes input.
+bg node -e '
+  const [port, token] = process.argv.slice(1);
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`);
+  ws.onopen = () => ws.send(JSON.stringify({ op: "feed_offer" }));
+  ws.onmessage = async (m) => {
+    const r = JSON.parse(m.data);
+    if (r.ev === "feed_start") await fetch(`http://127.0.0.1:${port}/feed-picture/${r.id}`,
+      { method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]) });
+  };
+' "$PORT" "$(TOKEN)"
+sleep 1
+bg curl -s -N -o "$SCR/feed.out" -H "Authorization: Bearer $(TOKEN)" "$(BASE)/feed/$Q/feed"
+check "the plain terminal is watched" poll 10 test -s "$SCR/feed.out"
+# feed_key <token> <key>: the status of one key sent to Q's feed.
+feed_key() { http -X POST -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d "[{\"type\":\"key\",\"key\":\"$2\"}]" "$(BASE)/feed/$Q/input"; }
+eq "a child's feed input is refused" "$(feed_key "$(cat "$CHILD")" z)" "403"
+sleep 0.3
+eq "and nothing arrived" "$(cat "$SCR/qtyped")" ""
+eq "the person's feed input is taken" "$(feed_key "$(TOKEN)" a)" "204"
+feed_key "$(TOKEN)" Enter >/dev/null
+poll 5 grep -q a "$SCR/qtyped"
+eq "and it arrives alone" "$(cat "$SCR/qtyped")" "a"
+w term send "$Q" --key ctrl-c >/dev/null
+w term send "$P" --key ctrl-c >/dev/null
 
 # --- the script policy --------------------------------------------------------------------
 policy() { curl -s -D - -o /dev/null -H "Authorization: Bearer $(TOKEN)" "$B/$1" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p'; }

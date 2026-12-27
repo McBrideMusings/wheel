@@ -951,9 +951,9 @@ fn page_for(
     pane: &str,
     via: &str,
     headers: &HeaderMap,
-) -> Result<(crate::server::Caller, Arc<crate::page::Page>), (StatusCode, String)> {
-    let caller = authorize(state, listener, via, Some(pane), headers, None).map_err(|status| (status, String::new()))?;
-    state.page(pane).map(|page| (caller, page)).map_err(|why| {
+) -> Result<Arc<crate::page::Page>, (StatusCode, String)> {
+    authorize(state, listener, via, Some(pane), headers, None).map_err(|status| (status, String::new()))?;
+    state.page(pane).map_err(|why| {
         tracing::warn!(via, %why, "page request refused");
         (StatusCode::NOT_FOUND, why)
     })
@@ -966,8 +966,6 @@ struct PageCall {
     pane: String,
     via: String,
     page: Arc<crate::page::Page>,
-    /// A process wheeld started asked, not the page in front of the person.
-    by_child: bool,
 }
 
 impl axum::extract::FromRequestParts<Arc<AppState>> for PageCall {
@@ -981,9 +979,8 @@ impl axum::extract::FromRequestParts<Arc<AppState>> for PageCall {
         let path = parts.uri.path().strip_prefix("/artifacts/").unwrap_or_default();
         let pane = path.split('/').next().unwrap_or_default().to_string();
         let via = format!("artifacts {path}");
-        let (caller, page) = page_for(state, listener, &pane, &via, &parts.headers)?;
-        let by_child = matches!(caller, crate::server::Caller::Child(_));
-        Ok(Self { pane, via, page, by_child })
+        let page = page_for(state, listener, &pane, &via, &parts.headers)?;
+        Ok(Self { pane, via, page })
     }
 }
 
@@ -1084,7 +1081,7 @@ async fn page_state(
 /// says what each delivery the artifact's entry asks for did (see `submit.rs`).
 async fn page_submit(
     State(state): State<Arc<AppState>>,
-    PageCall { pane, via, by_child, .. }: PageCall,
+    PageCall { pane, via, .. }: PageCall,
     body: axum::body::Bytes,
 ) -> Response {
     if body.len() > crate::page::MAX_VALUE {
@@ -1100,7 +1097,7 @@ async fn page_submit(
                 .into_response()
         }
     };
-    match state.page_submit(&pane, value, by_child).await {
+    match state.page_submit(&pane, value).await {
         Ok(delivered) => axum::Json(delivered).into_response(),
         Err(why) => {
             tracing::warn!(via, %why, "page send refused");
@@ -1243,7 +1240,7 @@ async fn page_events(
 ) -> Response {
     let via = format!("artifacts {pane}/.wheel/events");
     let page = match page_for(&state, listener, &pane, &via, &headers) {
-        Ok((_, page)) => page,
+        Ok(page) => page,
         Err(r) => return r.into_response(),
     };
     tracing::debug!(via, "page event stream opened");

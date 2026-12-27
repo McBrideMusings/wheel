@@ -94,7 +94,7 @@ impl AppState {
     /// so the message is queued behind that turn.
     pub(crate) async fn term_agent_send(&self, found: &TermAgentRef, text: &str, by_child: bool) -> Result<bool, String> {
         let status = self.term_agent_status(&found.term_id);
-        if status == Some(ReportedStatus::NeedsYou) || (by_child && self.waiting.holds(&found.term_id)) {
+        if status == Some(ReportedStatus::NeedsYou) || (by_child && self.child_typing_refusal(&found.term_id).is_some()) {
             return Err(format!(
                 "{}'s {} waits on a permission prompt, and typed text would answer it; answer it in the pane, then send again",
                 found.pane,

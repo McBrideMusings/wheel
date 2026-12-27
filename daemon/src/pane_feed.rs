@@ -401,7 +401,7 @@ fn terminal_bytes(events: &[FeedEvent]) -> Result<Vec<u8>, &'static str> {
 /// agent's chat this way (ADR-0054), and what was typed is never logged.
 async fn input(
     State(state): State<Arc<AppState>>,
-    _: Admitted,
+    Admitted(caller): Admitted,
     UrlPath(pane): UrlPath<String>,
     Json(events): Json<Vec<FeedEvent>>,
 ) -> Response {
@@ -435,6 +435,10 @@ async fn input(
         let Some(term) = term else {
             return (StatusCode::CONFLICT, "the pane's terminal is gone").into_response();
         };
+        if let Some(why) = matches!(caller, Caller::Child(_)).then(|| state.child_typing_refusal(&term.id)).flatten() {
+            tracing::warn!(pane, "feed input refused: a child's token, and the agent waits on the person");
+            return (StatusCode::FORBIDDEN, why).into_response();
+        }
         tracing::info!(pane, id = feed.id, events = events.len(), "feed input to a terminal");
         return match terminal_bytes(&events) {
             Err(why) => (StatusCode::CONFLICT, why).into_response(),
