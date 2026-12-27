@@ -14,6 +14,7 @@ struct PhoneApp: App {
         UILog.sink = { Log.info($0) }
         #if DEBUG
         FirstResponderLog.watch()
+        TestPasteboard.watch()
         #endif
     }
 

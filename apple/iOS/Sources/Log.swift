@@ -114,4 +114,37 @@ final class LogFile: @unchecked Sendable {
 private extension UIResponder {
     @objc func logAsFirstResponder() { Log.info("first responder: \(type(of: self))") }
 }
+
+/// For UI tests: each Darwin notification `wheel.debug.pasteboard.<picture|mixed|text>` puts that content on the
+/// pasteboard and answers `wheel.debug.pasteboard.set`. Pasting the app's own content raises no paste banner,
+/// which would hold the hardware keyboard.
+@MainActor enum TestPasteboard {
+    private static let prefix = "wheel.debug.pasteboard."
+
+    static func watch() {
+        for content in ["picture", "mixed", "text"] {
+            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, name, _, _ in
+                guard let name = name?.rawValue as String? else { return }
+                Task { @MainActor in TestPasteboard.set(name) }
+            }, (prefix + content) as CFString, nil, .deliverImmediately)
+        }
+    }
+
+    private static func set(_ name: String) {
+        switch name.dropFirst(prefix.count) {
+        case "picture": UIPasteboard.general.image = picture(.systemOrange)
+        case "mixed": UIPasteboard.general.items = [["public.png": picture(.systemPink).pngData()!, "public.utf8-plain-text": "and this"]]
+        default: UIPasteboard.general.string = "look at these"
+        }
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName((prefix + "set") as CFString), nil, nil, true)
+    }
+
+    private static func picture(_ color: UIColor) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 300, height: 200)).image { context in
+            color.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 300, height: 200))
+        }
+    }
+}
 #endif
