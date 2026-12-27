@@ -8,10 +8,10 @@
 //! stay read-only static content, and one machine artifact open in two projects reads and writes two
 //! separate directories. The pane watches both, and both send the same `pane_reload`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
@@ -117,6 +117,8 @@ struct Target {
     path: PathBuf,
     /// `path` is the nearest existing folder above a missing one, watched for it to appear.
     waiting: bool,
+    /// The folder's device and inode, so one removed and made again is another target.
+    id: Option<(u64, u64)>,
 }
 
 impl Target {
@@ -128,60 +130,160 @@ impl Target {
         } else {
             (dir.ancestors().skip(1).find(|a| a.is_dir())?, true)
         };
+        use std::os::unix::fs::MetadataExt;
         Some(Target {
             path: path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
             waiting,
+            id: std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino())),
         })
     }
 
     /// Whether a change at `path` is one a page in the folder could show.
-    fn shows(&self, path: &Path) -> bool {
-        !self.waiting && path.starts_with(&self.path) && !hidden(&self.path, path)
+    fn shows(&self, role: WatchRole, path: &Path) -> bool {
+        !self.waiting && path.starts_with(&self.path) && !unshown(&self.path, role, path)
     }
 }
 
-/// What each file a watch saw written held then, so a write of the same bytes reloads nothing.
+/// Whether `path`, below a watched folder `root`, is left out of what decides a reload: a hidden
+/// file, never served; a temporary file a write is renamed from; an artifact's own `data/`, which
+/// the pane's data directory answers for; the logs of the pane's own page runs, which are wheeld's
+/// bookkeeping and would rerun a page that runs a command as it loads.
+fn unshown(root: &Path, role: WatchRole, path: &Path) -> bool {
+    let temporary = path.strip_prefix(root).is_ok_and(|below| {
+        below.components().any(|c| {
+            let name = c.as_os_str().to_string_lossy();
+            name.ends_with('~') || name.ends_with(".tmp") || name.ends_with(".swp")
+        })
+    });
+    let elsewhere = match role {
+        WatchRole::Artifact => DATA,
+        WatchRole::Data => crate::page_run::RUNS,
+    };
+    temporary || hidden(root, path) || path.starts_with(root.join(elsewhere))
+}
+
+/// What each file under a watched folder held when last weighed, so a change that leaves every
+/// file as it was reloads nothing.
 #[derive(Default)]
-struct Seen(HashMap<PathBuf, Option<[u8; 32]>>);
+struct Seen {
+    /// None for a file whose bytes are not known, which counts as changed when next weighed.
+    files: BTreeMap<PathBuf, Option<[u8; 32]>>,
+    /// Some file under the folder is not in `files`, so one gone unrecorded may have been shown.
+    partial: bool,
+}
 
 impl Seen {
-    /// Past this many files the map starts over, so a script writing new names forever does not
-    /// grow it without end; a file forgotten reloads once more.
+    /// The most files kept, and the most one walk reads.
     const MOST: usize = 4096;
     /// A file larger than this is taken as changed unread: hashing it would cost more than the
     /// reload saves.
     const LARGEST: u64 = 256 << 20;
+    /// How far a file's change time may trail the clock.
+    const CLOCK_SLACK: Duration = Duration::from_millis(20);
 
-    /// Record what each of `paths` holds now (None when it is gone); true when any differs from
-    /// what was recorded, was never recorded, or cannot be read as a file.
-    fn changed(&mut self, paths: &[PathBuf]) -> bool {
-        if self.0.len() + paths.len() > Self::MOST {
-            self.0.clear();
+    /// What the folder of `target` holds now. A file changed at or after `shown` is not known: the
+    /// page may have loaded what it held before. None for a page about to be told to reload.
+    fn of(target: &Target, role: WatchRole, shown: Option<SystemTime>) -> Seen {
+        let mut seen = Seen::default();
+        if !target.waiting {
+            seen.weigh(target, role, &target.path, shown.map(|at| at - Self::CLOCK_SLACK));
         }
+        seen
+    }
+
+    /// Record what each of `paths` (files or folders, there or gone) holds now; true when any file
+    /// appeared, went or differs from what was recorded.
+    fn changed(&mut self, target: &Target, role: WatchRole, paths: &[PathBuf]) -> bool {
         let mut changed = false;
         for path in paths {
-            let now = match std::fs::metadata(path) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Ok(m) if m.is_file() && m.len() <= Self::LARGEST => match digest(path) {
-                    Some(d) => Some(d),
-                    None => {
-                        self.0.remove(path);
-                        changed = true;
-                        continue;
-                    }
-                },
-                _ => {
-                    self.0.remove(path);
-                    changed = true;
-                    continue;
-                }
-            };
-            if self.0.insert(path.clone(), now) != Some(now) {
-                changed = true;
-            }
+            changed |= self.weigh(target, role, path, None);
         }
         changed
     }
+
+    fn weigh(&mut self, target: &Target, role: WatchRole, path: &Path, since: Option<SystemTime>) -> bool {
+        let under: Vec<PathBuf> = self
+            .files
+            .range(path.to_path_buf()..)
+            .map(|(p, _)| p)
+            .take_while(|p| p.starts_with(path))
+            .cloned()
+            .collect();
+        let mut before: BTreeMap<PathBuf, Option<[u8; 32]>> =
+            under.into_iter().filter_map(|p| self.files.remove_entry(&p)).collect();
+        let mut now = Vec::new();
+        let whole = walk(target, role, path, since, &mut now);
+        let gone_unrecorded = before.is_empty() && self.partial && std::fs::symlink_metadata(path).is_err();
+        let mut changed = !whole || gone_unrecorded;
+        self.partial |= !whole;
+        for (file, held) in now {
+            changed |= held.is_none() || before.remove(&file) != Some(held);
+            if self.files.len() < Self::MOST {
+                self.files.insert(file, held);
+            } else {
+                self.partial = true;
+            }
+        }
+        changed || !before.is_empty()
+    }
+}
+
+/// Add each file at or under `path` to `found` with its digest, None where the bytes are not known.
+/// False when there are more than [`Seen::MOST`], and the rest were left.
+fn walk(
+    target: &Target,
+    role: WatchRole,
+    path: &Path,
+    since: Option<SystemTime>,
+    found: &mut Vec<(PathBuf, Option<[u8; 32]>)>,
+) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+        Err(_) => {
+            found.push((path.to_path_buf(), None));
+            return true;
+        }
+    };
+    if meta.is_dir() {
+        let Ok(entries) = std::fs::read_dir(path) else {
+            found.push((path.to_path_buf(), None));
+            return true;
+        };
+        let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        entries.sort_unstable();
+        return entries
+            .iter()
+            .filter(|p| target.shows(role, p))
+            .all(|p| walk(target, role, p, since, found));
+    }
+    if found.len() >= Seen::MOST {
+        return false;
+    }
+    let held = match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => {
+            let changed_at = SystemTime::UNIX_EPOCH
+                + Duration::new(m.ctime().try_into().unwrap_or_default(), m.ctime_nsec() as u32);
+            let unread = m.len() > Seen::LARGEST || since.is_some_and(|since| changed_at >= since);
+            (!unread).then(|| digest(path)).flatten()
+        }
+        // A link to a folder, or to nothing: what it names is what it holds.
+        _ => std::fs::read_link(path).ok().map(|to| {
+            use sha2::Digest;
+            sha2::Sha256::digest(to.as_os_str().as_encoded_bytes()).into()
+        }),
+    };
+    found.push((path.to_path_buf(), held));
+    true
+}
+
+/// [`Seen::of`] off the runtime's threads.
+async fn baseline(target: Option<Target>, role: WatchRole, shown: Option<SystemTime>) -> Seen {
+    let Some(target) = target else { return Seen::default() };
+    tokio::task::spawn_blocking(move || Seen::of(&target, role, shown))
+        .await
+        .unwrap_or_else(|_| Seen { partial: true, ..Seen::default() })
 }
 
 /// The SHA-256 of the file at `path`, read in pieces.
@@ -458,28 +560,12 @@ impl AppState {
         dir: &Path,
         follow: Option<Follow>,
     ) -> Option<Watch> {
-        // The logs of the pane's own page runs are wheeld's bookkeeping, not a change to what the
-        // page shows: reloading for them would rerun a page that runs a command as it loads.
-        let runs: Vec<PathBuf> = match role {
-            WatchRole::Data => [Some(dir.to_path_buf()), dir.canonicalize().ok()]
-                .into_iter()
-                .flatten()
-                .map(|d| d.join(crate::page_run::RUNS))
-                .collect(),
-            _ => Vec::new(),
-        };
         let dir = dir.display().to_string();
         let dir = dir.as_str();
         let (tx, rx) = mpsc::unbounded_channel::<notify::Event>();
         let watching = pane.to_string();
         let watcher =
             crate::fswatch::watcher(move |event: notify::Result<notify::Event>| match event {
-                Ok(event)
-                    if !event.paths.is_empty()
-                        && event
-                            .paths
-                            .iter()
-                            .all(|p| runs.iter().any(|r| p.starts_with(r))) => {}
                 Ok(event) if !matches!(event.kind, EventKind::Access(_)) => {
                     let _ = tx.send(event);
                 }
@@ -518,6 +604,8 @@ impl AppState {
     ) -> Watch {
         let Folder { dir, follow } = folder;
         let dir = dir.as_str();
+        // The page loads from now on, so a file changed later than this may not be what it got.
+        let asked = SystemTime::now();
         let first = arm(&mut watcher, None, pane, role, dir)
             .inspect_err(|e| tracing::warn!(%pane, ?role, %dir, error = %e, "could not watch the web pane's folder; retrying every second"))
             .ok();
@@ -535,7 +623,8 @@ impl AppState {
         let task = tokio::spawn(async move {
             // The entry is read once to start with, then whenever its file changes.
             let mut check = follow.is_some();
-            let mut seen = Seen::default();
+            let first = now.lock().unwrap().clone();
+            let mut seen = baseline(first, role, Some(asked)).await;
             loop {
                 // The entry was repointed: leave the old folder, watch the new one, and reload,
                 // since the page is a different one now.
@@ -560,7 +649,7 @@ impl AppState {
                         .inspect_err(|e| tracing::warn!(pane = %id, ?role, dir = %folder, error = %e, "could not watch the web pane's folder; retrying every second"))
                         .ok();
                     while rx.try_recv().is_ok() {}
-                    seen = Seen::default();
+                    seen = baseline(armed.clone(), role, None).await;
                     *now.lock().unwrap() = armed;
                     tracing::info!(pane = %id, ?role, path = %folder, changes = 0, appeared = false, "pane reload");
                     let _ = global.send(ServerMsg::PaneReload { pane: id.clone() });
@@ -572,7 +661,7 @@ impl AppState {
                         continue;
                     };
                     while rx.try_recv().is_ok() {}
-                    seen = Seen::default();
+                    seen = baseline(Some(next.clone()), role, None).await;
                     // Whatever changed while nothing watched is unknown, so the page reloads.
                     if !next.waiting {
                         tracing::info!(pane = %id, ?role, path = %folder, changes = 0, appeared = true, "pane reload");
@@ -614,12 +703,12 @@ impl AppState {
                 // file after file, and each would reload the page.
                 let mut events = vec![event];
                 events.extend(crate::fswatch::settle(&mut rx, DEBOUNCE, SETTLE_MOST).await);
-                // A hidden file is never served, so `.git` churn or an editor's swap file does not
-                // reload the page; the rename onto the real name does.
+                // What no page shows (`.git` churn, a temporary file) is left out; the rename onto
+                // the real name is not.
                 let mut touched: Vec<PathBuf> = events
                     .iter()
                     .flat_map(|e| e.paths.iter())
-                    .filter(|p| was.shows(p))
+                    .filter(|p| was.shows(role, p))
                     .cloned()
                     .collect();
                 touched.sort_unstable();
@@ -629,33 +718,36 @@ impl AppState {
                 // on it may have died with the old one, so any event on the folder itself re-arms.
                 let root_touched =
                     !was.waiting && events.iter().any(|e| e.paths.contains(&was.path));
-                let rearmed =
-                    root_touched || Target::of(Path::new(&folder)).as_ref() != Some(&was);
-                if rearmed {
+                let moved = Target::of(Path::new(&folder)).as_ref() != Some(&was);
+                if root_touched || moved {
                     let next = arm(&mut watcher, Some(&was), &id, role, &folder)
                         .inspect_err(|e| tracing::warn!(pane = %id, ?role, dir = %folder, error = %e, "could not watch the web pane's folder; retrying every second"))
                         .ok();
                     *now.lock().unwrap() = next;
                 }
-                let appeared =
-                    was.waiting && now.lock().unwrap().as_ref().is_some_and(|t| !t.waiting);
-                if shown.is_none() && !appeared {
+                let next = now.lock().unwrap().clone();
+                let appeared = was.waiting && next.as_ref().is_some_and(|t| !t.waiting);
+                if was.waiting && !appeared {
                     continue;
                 }
-                // A refresh that writes what is there already changes nothing the page shows.
-                // What the page got after a reload not weighed here is unknown, so it starts over.
-                if appeared || rearmed {
-                    seen = Seen::default();
+                // A folder that appeared, went or was replaced is another page. In the same one,
+                // only a file that differs from what was last seen is: a rescan or an event on the
+                // folder itself compares all of it.
+                if appeared || next.as_ref() != Some(&was) {
+                    seen = baseline(next, role, None).await;
                 } else {
+                    if touched.is_empty() {
+                        continue;
+                    }
                     let (back, changed) = tokio::task::spawn_blocking(move || {
-                        let changed = seen.changed(&touched);
+                        let changed = seen.changed(&was, role, &touched);
                         (seen, changed)
                     })
                     .await
-                    .unwrap_or_else(|_| (Seen::default(), true));
+                    .unwrap_or_else(|_| (Seen { partial: true, ..Seen::default() }, true));
                     seen = back;
                     if !changed {
-                        tracing::debug!(pane = %id, ?role, changes = events.len(), "files rewritten with the same bytes; no reload");
+                        tracing::debug!(pane = %id, ?role, changes = events.len(), "files left as they were; no reload");
                         continue;
                     }
                 }
@@ -1973,6 +2065,130 @@ mod retry_tests {
         assert!(matches!(msg, ServerMsg::PaneReload { pane } if pane == "p1"));
 
         state.watchers.lock().unwrap().clear();
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::*;
+
+    /// A watch the system never reports to: each test sends the events itself.
+    struct Silent;
+
+    impl Watcher for Silent {
+        fn new<F: notify::EventHandler>(_: F, _: notify::Config) -> notify::Result<Self> {
+            Ok(Silent)
+        }
+        fn watch(&mut self, _: &Path, _: RecursiveMode) -> notify::Result<()> {
+            Ok(())
+        }
+        fn unwatch(&mut self, _: &Path) -> notify::Result<()> {
+            Ok(())
+        }
+        fn kind() -> notify::WatcherKind {
+            notify::WatcherKind::NullWatcher
+        }
+    }
+
+    struct Watching {
+        folder: PathBuf,
+        tx: mpsc::UnboundedSender<notify::Event>,
+        messages: tokio::sync::broadcast::Receiver<ServerMsg>,
+        _watch: Watch,
+        _tmp: crate::test_support::Scratch,
+    }
+
+    impl Watching {
+        /// A watch of a folder holding `files`, written before the page was shown.
+        fn of(role: WatchRole, files: &[(&str, &str)]) -> Watching {
+            let tmp = crate::test_support::scratch();
+            let base = tmp.canonicalize().unwrap();
+            let folder = base.join("site");
+            std::fs::create_dir_all(&folder).unwrap();
+            for (name, body) in files {
+                let file = folder.join(name);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, body).unwrap();
+            }
+            std::thread::sleep(Seen::CLOCK_SLACK * 3);
+            let state = AppState::new(String::new(), "t".into(), base.join("inst"), PathBuf::new());
+            let messages = state.global.subscribe();
+            let (tx, rx) = mpsc::unbounded_channel();
+            let artifact = ArtifactRef::new(wheel_proto::ArtifactScope::Project, "site").unwrap();
+            let dir = folder.display().to_string();
+            let _watch = state.run_watch(Silent, rx, "p1", &artifact, role, Folder { dir, follow: None });
+            Watching { folder, tx, messages, _watch, _tmp: tmp }
+        }
+
+        /// Send one batch of events on `names` ("" is the folder) and say whether it reloaded.
+        /// Time is paused, so the sleep ends only once the watch has nothing left to do.
+        async fn reloads(&mut self, names: &[&str], rescan: bool) -> bool {
+            for name in names {
+                let path = match *name {
+                    "" => self.folder.clone(),
+                    name => self.folder.join(name),
+                };
+                let mut event = notify::Event::new(EventKind::Other).add_path(path);
+                if rescan {
+                    event = event.set_flag(notify::event::Flag::Rescan);
+                }
+                self.tx.send(event).unwrap();
+            }
+            tokio::time::sleep(SETTLE_MOST * 2).await;
+            let mut reloaded = false;
+            while self.messages.try_recv().is_ok() {
+                reloaded = true;
+            }
+            reloaded
+        }
+
+        fn write(&self, name: &str, body: &str) {
+            std::fs::write(self.folder.join(name), body).unwrap();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rescan_reloads_only_for_what_differs_and_forgets_nothing() {
+        let mut w = Watching::of(WatchRole::Data, &[("rows.json", "1"), ("deep/a", "a")]);
+        assert!(!w.reloads(&[""], true).await, "a rescan of an unchanged folder");
+        w.write("rows.json", "1");
+        assert!(!w.reloads(&["rows.json"], false).await, "the same bytes after a rescan");
+        w.write("rows.json", "2");
+        assert!(w.reloads(&[""], true).await, "a change the dropped events hid");
+        std::fs::remove_file(w.folder.join("deep/a")).unwrap();
+        assert!(w.reloads(&["deep"], true).await, "a file gone from a rescanned folder");
+        assert!(!w.reloads(&[""], true).await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_batch_ending_while_the_temporary_file_exists_reloads_nothing() {
+        let mut w = Watching::of(WatchRole::Data, &[("rows.json", "1")]);
+        w.write("rows.json.tmp", "1");
+        assert!(!w.reloads(&["rows.json.tmp"], false).await, "the temporary file alone");
+        std::fs::rename(w.folder.join("rows.json.tmp"), w.folder.join("rows.json")).unwrap();
+        assert!(!w.reloads(&["rows.json.tmp", "rows.json"], false).await, "renamed, same bytes");
+        w.write("rows.json.tmp", "2");
+        std::fs::rename(w.folder.join("rows.json.tmp"), w.folder.join("rows.json")).unwrap();
+        assert!(w.reloads(&["rows.json"], false).await, "renamed, new bytes");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_artifacts_own_data_folder_reloads_nothing() {
+        let mut w = Watching::of(WatchRole::Artifact, &[("index.html", "1")]);
+        std::fs::create_dir(w.folder.join("data")).unwrap();
+        w.write("data/rows.json", "1");
+        assert!(!w.reloads(&["data", "data/rows.json"], false).await);
+        assert!(!w.reloads(&[""], false).await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_folder_made_again_with_the_same_files_reloads() {
+        let mut w = Watching::of(WatchRole::Artifact, &[("index.html", "1")]);
+        // Kept, so the new folder cannot be given the old one's inode.
+        std::fs::rename(&w.folder, w.folder.with_file_name("old")).unwrap();
+        std::fs::create_dir(&w.folder).unwrap();
+        w.write("index.html", "1");
+        assert!(w.reloads(&[""], false).await);
     }
 }
 

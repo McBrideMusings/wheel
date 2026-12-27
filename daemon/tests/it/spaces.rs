@@ -1558,7 +1558,16 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     // there yet, so a file put there by hand is what the pane serves under `data/`.
     let data = inst.join("panes").join(&pane);
     assert!(data.is_dir(), "{} was not made", data.display());
+    // Listening before the first change to the pane's folders, so each reload below is matched to
+    // the one change made before it, however late its file event lands.
+    let mut watcher = connect(&url).await;
     std::fs::write(data.join("rows.json"), "{\"n\":1}").unwrap();
+    loop {
+        if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
+            assert_eq!(changed, pane);
+            break;
+        }
+    }
     std::fs::write(data.join(".env"), "SECRET=1").unwrap();
     let rows = format!("/artifacts/{pane}/data/rows.json");
     let (status, response) = http_get(&addr, &rows, &cookie).await;
@@ -1595,8 +1604,8 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
         assert_eq!(http_get(&addr, &target, &cookie).await.0, 404, "{why}");
     }
 
-    let mut watcher = connect(&url).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
+    while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(50), watcher.next()).await {}
     std::fs::write(site.join("index.html"), "<p>two</p>").unwrap();
     loop {
         if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
