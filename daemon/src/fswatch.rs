@@ -50,10 +50,24 @@ fn hub() -> &'static Mutex<Hub> {
     })
 }
 
-/// Stand in for a system slow to start a watch: none starts while this is held.
-#[cfg(test)]
+/// Stand in for a system slow to start a watch: no stream starts while this is held.
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) fn hold() -> impl Drop {
-    hub().lock().unwrap()
+    os::test_system::hold()
+}
+
+/// Tell each handle watching `dir` that the system would not watch it, though `watch` had
+/// returned: what was read of it may no longer be heard to change.
+#[cfg(target_os = "macos")]
+fn fail(dir: &Path, error: &notify::Error) {
+    let told: Vec<Handler> = {
+        let hub = hub().lock().unwrap();
+        hub.subs.values().filter(|sub| sub.watched.iter().any(|w| w.real == dir)).map(|sub| sub.handler.clone()).collect()
+    };
+    for handler in told {
+        let error = notify::Error::generic(&error.to_string()).add_path(dir.to_path_buf());
+        handler.lock().unwrap().handle_event(Err(error));
+    }
 }
 
 /// Whether `path` is in the folder `dir` a handle watches with `mode`: the folder itself or what
@@ -362,6 +376,118 @@ mod tests {
         std::fs::write(&after_move, "x").unwrap();
         assert!(seen(&rx, &after_move), "the folder made in place of a moved one went unwatched");
         drop(flat);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn running(dir: &Path) -> usize {
+        os::test_system::RUNNING.lock().unwrap().iter().filter(|(_, d)| d == dir).count()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn changes_between_watch_and_the_streams_start_are_reported_and_earlier_ones_are_not() {
+        let root = fresh("late");
+        let (old, gone, moved) = (root.join("old"), root.join("gone"), root.join("moved"));
+        std::fs::write(&old, "x").unwrap();
+        std::fs::write(&gone, "x").unwrap();
+        let outside = fresh("late-outside").join("moved");
+        std::fs::write(&outside, "x").unwrap();
+        // Longer ago than a change time may trail the clock.
+        std::thread::sleep(Duration::from_millis(1500));
+
+        let held = hold();
+        let (tx1, rx1) = mpsc::channel();
+        let (tx2, rx2) = mpsc::channel();
+        let (mut one, mut two) = (handle(tx1), handle(tx2));
+        one.watch(&root, RecursiveMode::NonRecursive).unwrap();
+        two.watch(&root, RecursiveMode::NonRecursive).unwrap();
+        assert_eq!(running(&root), 0);
+        let made = root.join("made");
+        std::fs::write(&made, "x").unwrap();
+        std::fs::remove_file(&gone).unwrap();
+        std::fs::rename(&outside, &moved).unwrap();
+        // Asked after them, so its stream running means both their turns have passed.
+        let after = fresh("late-after");
+        let (tx, _rx) = mpsc::channel();
+        let mut later = handle(tx);
+        later.watch(&after, RecursiveMode::NonRecursive).unwrap();
+        drop(held);
+
+        for rx in [&rx1, &rx2] {
+            let mut want: HashSet<PathBuf> = [made.clone(), gone.clone(), moved.clone()].into();
+            let mut got = HashSet::new();
+            while !want.is_empty() {
+                let (path, rescan) = rx.recv_timeout(Duration::from_secs(10)).expect("a change before the start was missed");
+                assert!(!rescan || path == root);
+                want.remove(&path);
+                got.insert(path);
+            }
+            assert!(!got.contains(&old), "a change from before the watch was reported");
+        }
+        // A stream delivers before it is listed.
+        wait_until("the later stream never started", || running(&after) == 1);
+        wait_until("the stream was never listed", || running(&root) > 0);
+        assert_eq!(running(&root), 1, "two handles on one folder share a stream");
+        drop(one);
+        drop(two);
+        wait_until("the stream outlived its handles", || running(&root) == 0);
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_dir_all(&after).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_handle_dropped_before_its_stream_started_leaves_no_stream() {
+        let (root, after) = (fresh("dropped"), fresh("dropped-after"));
+        let held = hold();
+        let (tx, _rx) = mpsc::channel();
+        let mut early = handle(tx);
+        early.watch(&root, RecursiveMode::NonRecursive).unwrap();
+        drop(early);
+        // Asked after it, so its stream running means the dropped one's turn has passed.
+        let (tx, _rx) = mpsc::channel();
+        let mut later = handle(tx);
+        later.watch(&after, RecursiveMode::NonRecursive).unwrap();
+        drop(held);
+        wait_until("the later stream never started", || running(&after) == 1);
+        assert_eq!(running(&root), 0);
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_dir_all(&after).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_refused_stream_is_told_to_its_watchers_and_tried_again() {
+        let root = fresh("refused");
+        os::test_system::REFUSED.lock().unwrap().get_or_insert_default().insert(root.clone());
+        let (tx, rx) = mpsc::channel();
+        let told = tx.clone();
+        let mut first = watcher(move |e: notify::Result<Event>| match e {
+            Ok(e) => e.paths.into_iter().for_each(|p| drop(tx.send(Ok(p)))),
+            Err(e) => drop(told.send(Err(e.paths))),
+        })
+        .unwrap();
+        first.watch(&root, RecursiveMode::NonRecursive).unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), Err(vec![root.clone()]));
+        let (tx2, _rx2) = mpsc::channel();
+        assert!(handle(tx2).watch(&root, RecursiveMode::NonRecursive).is_err(), "a watch counted on a refused stream");
+        let file = root.join("meanwhile");
+        std::fs::write(&file, "x").unwrap();
+
+        os::test_system::REFUSED.lock().unwrap().get_or_insert_default().remove(&root);
+        wait_until("never tried again", || running(&root) == 1);
+        while rx.recv_timeout(Duration::from_secs(10)).expect("a change while refused was missed") != Ok(file.clone()) {}
+        drop(first);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
