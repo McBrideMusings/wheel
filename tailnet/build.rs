@@ -14,6 +14,7 @@ const SUM: &str = "h1:aTsnYqdU2jkxL+WR2pgQzwEB75HD44XFLN9l8iODhMQ=";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/wheel_exec_darwin.go");
     println!("cargo:rerun-if-env-changed=WHEEL_GO");
     let go = std::env::var("WHEEL_GO").unwrap_or_else(|_| "go".into());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
@@ -86,6 +87,8 @@ fn quiet_copy(from: &Path, to: &Path) -> PathBuf {
         }
     }
     std::fs::write(to.join("wheel_quiet.go"), "package main\n\nimport (\n\t\"io\"\n\t\"log\"\n)\n\nfunc init() { log.SetOutput(io.Discard) }\n").unwrap();
+    // Wheel's own export, built into the same Go runtime (a macOS build only, by its name).
+    std::fs::write(to.join("wheel_exec_darwin.go"), include_str!("src/wheel_exec_darwin.go")).unwrap();
     to.to_path_buf()
 }
 

@@ -10493,7 +10493,7 @@ async fn moving_a_terminal_to_a_folder_keeps_an_idle_shell_and_restarts_a_busy_o
 #[test]
 fn a_terminal_that_cannot_be_taken_is_reported_on_the_third_descriptor() {
     let said = std::process::Command::new("/bin/sh")
-        .args(["-c", r#"exec "$0" "$@" 3>&1 >/dev/null"#, env!("CARGO_BIN_EXE_wheeld"), wheeld::TTY_ARG, "/bin/sh", "sh"])
+        .args(["-c", r#"exec "$0" "$@" 3>&1 >/dev/null"#, env!("CARGO_BIN_EXE_wheeld-tty"), "/bin/sh", "sh"])
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();

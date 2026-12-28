@@ -1086,15 +1086,8 @@ async fn replay(turn: &mut Turn, dump: &Value, secs: f64) -> bool {
     true
 }
 
-// Tests of another package give wheeld this binary as the program that takes a terminal.
-#[path = "../take_terminal.rs"]
-mod take_terminal;
-
 #[tokio::main]
 async fn main() {
-    if std::env::args().nth(1).as_deref() == Some(take_terminal::TTY_ARG) {
-        take_terminal::take_terminal();
-    }
     let all: Vec<String> = std::env::args().collect();
     let invoked = all.first().cloned().unwrap_or_default();
     let name = std::path::Path::new(&invoked)

@@ -31,9 +31,12 @@ SERVER="$CONTENTS/Helpers/$SERVER_NAME.wheelserver"
 rm -rf "$SERVER" "$CONTENTS/Helpers/$SERVER_NAME.app" "$CONTENTS/MacOS/wheeld" "$CONTENTS/Library/LaunchAgents"
 mkdir -p "$SERVER/Contents/MacOS" "$SERVER/Contents/Resources" "$CONTENTS/Resources"
 cp "$REPO/target/$PROFILE/wheeld" "$SERVER/Contents/MacOS/wheeld"
+# A new terminal's first step, which wheeld starts from beside itself.
+cp "$REPO/target/$PROFILE/wheeld-tty" "$SERVER/Contents/MacOS/wheeld-tty"
 cp "$HERE/server/ServerIcon.icns" "$SERVER/Contents/Resources/ServerIcon.icns"
 sed -e "s|@BUNDLE_ID@|$BUNDLE_ID|g" -e "s|@NAME@|$SERVER_NAME|g" "$REPO/daemon/Info.plist.in" > "$SERVER/Contents/Info.plist"
 plutil -lint "$SERVER/Contents/Info.plist" >/dev/null
+codesign --force --sign "${SIGN_IDENTITY:--}" "$SERVER/Contents/MacOS/wheeld-tty"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$SERVER/Contents/MacOS/wheeld"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$SERVER"
 # The `wheel` command: wheeld links it into the bin directory its terminals and agents put on

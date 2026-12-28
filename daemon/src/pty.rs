@@ -409,6 +409,8 @@ impl Term {
     /// while the shell runs, one reads its output.
     fn start(start: Start, (on_title, on_status): (OnTitle, OnStatus)) -> Result<Arc<Term>> {
         let Start { id, pid, cwd, master, killer, wait, cols, rows, screen: carried, kept } = start;
+        // One taken over from an earlier wheeld has been running; what it printed is not counted.
+        let adopted = carried.is_some();
         let mut reader = master.try_clone_reader().context("clone pty reader")?;
         let mut writer = master.take_writer().context("take pty writer")?;
         let (input, input_rx) = std_mpsc::channel::<Vec<u8>>();
@@ -486,6 +488,7 @@ impl Term {
         let stop = term.reader.stop.clone();
         let eof = term.reader.eof.clone();
         let done = term.reader.done.clone();
+        let mut printed = adopted;
         let handle = std::thread::Builder::new()
             .name(format!("pty-r-{}", t.id))
             .spawn(move || {
@@ -508,6 +511,7 @@ impl Term {
                             break;
                         }
                         Ok(n) => {
+                            printed = true;
                             backlog.reserve(n);
                             let _ = t.screen.send(ScreenMsg::Output(buf[..n].to_vec()));
                             // A program the shell started draws as it starts, so its output is
@@ -528,6 +532,10 @@ impl Term {
                     // A signal has no code; the stream says 1 for it, as a shell does.
                     let code = end.as_ref().map(|e| e.code.unwrap_or(1));
                     tracing::info!(term = %t.id, ?end, "pty exited");
+                    if let Some(why) = end.as_ref().filter(|_| !printed).and_then(never_started) {
+                        tracing::warn!(term = %t.id, %why, "terminal failed to start");
+                        t.notice(&format!("{why}\r\n"));
+                    }
                     *t.end.lock().unwrap() = end;
                     t.exited.store(true, Ordering::SeqCst);
                     t.program_events(vec![crate::program_status::Event::Exited]);
@@ -1200,6 +1208,14 @@ fn wait_end(pid: u32) -> Option<TermEnd> {
     }
 }
 
+/// Why a terminal that ended `end` without printing a byte failed to start: a crash signal, which
+/// neither a program leaving by itself nor a person stopping it sends. None for any other end.
+fn never_started(end: &TermEnd) -> Option<String> {
+    let crashes = [libc::SIGILL, libc::SIGBUS, libc::SIGSEGV, libc::SIGABRT, libc::SIGTRAP, libc::SIGFPE, libc::SIGSYS];
+    let signal = end.signal.as_ref().filter(|signal| crashes.iter().any(|&c| signal_name(c) == **signal))?;
+    Some(format!("wheel: this terminal did not start: it crashed ({signal}) before it printed anything"))
+}
+
 /// The person's login shell: `$SHELL` when it can be run, else the account's, named with a
 /// leading dash so it reads its login files. `given` is a `SHELL` the launch sets.
 fn login_shell(given: Option<&str>) -> Spawn {
@@ -1461,17 +1477,28 @@ mod tests {
         assert_eq!(cursor(&client), cursor(&daemon));
     }
 
+    #[test]
+    fn only_a_crash_is_a_failed_start() {
+        let signaled = |signal| TermEnd { how: TermEndHow::Signaled, code: None, signal: Some(signal_name(signal)) };
+        let why = never_started(&signaled(libc::SIGILL)).unwrap();
+        assert!(why.contains(&signal_name(libc::SIGILL)), "{why}");
+        for stopped in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM, libc::SIGKILL] {
+            assert_eq!(never_started(&signaled(stopped)), None);
+        }
+        assert_eq!(never_started(&TermEnd { how: TermEndHow::Exited, code: Some(1), signal: None }), None);
+    }
+
     fn callbacks() -> (OnTitle, OnStatus) {
         (Box::new(|_| {}), Box::new(|| {}))
     }
 
-    /// Stands in for `wheeld --take-terminal`, which a unit test has no binary of: `/bin/sh` is
+    /// Stands in for `wheeld-tty`, which a unit test has no binary of: `/bin/sh` is
     /// bash on macOS, which takes a terminal it holds as its controlling one.
     fn tty_helper() -> (crate::test_support::Scratch, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = crate::test_support::scratch();
-        let path = dir.join("take-terminal");
-        std::fs::write(&path, "#!/bin/sh\nshift\nprogram=$1\nshift 2\nprintf . >&3\nexec 3>&-\nexec \"$program\" \"$@\"\n").unwrap();
+        let path = dir.join("wheeld-tty");
+        std::fs::write(&path, "#!/bin/sh\nprogram=$1\nshift 2\nprintf . >&3\nexec 3>&-\nexec \"$program\" \"$@\"\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         (dir, path)
     }

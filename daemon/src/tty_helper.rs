@@ -1,21 +1,20 @@
-//! The step that gives a new terminal on macOS its controlling terminal. Its own file, with no
-//! dependency on the rest of wheeld, so `wheel-fake-agent` can stand in for `wheeld` in tests of
-//! another package.
+//! `wheeld-tty <program> <argv0> [args…]`: the step that gives a new terminal on macOS its
+//! controlling terminal. macOS gives a session one only when its leader asks, which posix_spawn
+//! cannot do for it. Started as a session leader with the terminal on stdin, it takes it and execs
+//! the program.
+//!
+//! A program of its own, so nothing but the main thread exists at that exec: a signal being
+//! delivered on another thread while a process execs kills the new program with SIGILL, and wheeld
+//! carries Go's runtime, whose threads send themselves SIGURG from its start. It must never link
+//! wheeld's library.
 
-use std::os::fd::RawFd;
+use std::os::unix::process::CommandExt as _;
 
-/// The argument that starts `wheeld` as [`take_terminal`]: macOS gives a session a controlling
-/// terminal only when its leader asks, which posix_spawn cannot do for it.
-pub const TTY_ARG: &str = "--take-terminal";
+mod tty_report;
+use tty_report::REPORT;
 
-/// Where [`take_terminal`] says it runs, then why it could not exec.
-pub(crate) const REPORT: RawFd = 3;
-
-/// `wheeld --take-terminal <program> <argv0> [args…]`, a session leader with a terminal on stdin:
-/// make it the controlling terminal and exec the program.
-pub fn take_terminal() -> ! {
-    use std::os::unix::process::CommandExt as _;
-    let mut args = std::env::args_os().skip(2);
+fn main() {
+    let mut args = std::env::args_os().skip(1);
     let (Some(program), Some(argv0)) = (args.next(), args.next()) else {
         std::process::exit(2);
     };

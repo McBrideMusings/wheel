@@ -52,6 +52,7 @@ CREDS="$APP_HOME/Library/Application Support/wheel-gpui/wheel-gpui-server-creden
 mkdir -p "$T/b/root/current" "$APP_HOME"
 echo '{"accounts": []}' > "$T/usage.json"
 cp "$WHEELD" "$T/b/root/current/wheeld"
+cp "$(dirname "$WHEELD")/wheeld-tty" "$T/b/root/current/"
 ln -s "versions/newer-0" "$T/b/root/staged"
 AL=$(port); BL=$(port); BR=$(port); DEBUG=$(port)
 start "$T/a" "$WHEELD" "$AL"

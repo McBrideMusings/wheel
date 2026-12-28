@@ -17,7 +17,7 @@ build-server: ## Build wheeld and the wheel CLI (cargo, debug)
 	cd $(ROOT) && cargo build
 
 dev: ## Run wheeld from source on its default port
-	cd $(ROOT) && cargo run --bin wheeld
+	cd $(ROOT) && cargo build --bin wheeld-tty && cargo run --bin wheeld
 
 test: test-rust test-wheelkit test-wheelui test-wheelluau test-scripts ## Run every test suite
 

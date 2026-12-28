@@ -53,8 +53,8 @@ mod pane_info;
 mod pi;
 mod private_file;
 mod posix_spawn;
-mod take_terminal;
-pub use take_terminal::{take_terminal, TTY_ARG};
+#[cfg(target_os = "macos")]
+mod tty_report;
 mod procs;
 mod program_status;
 mod proxy;

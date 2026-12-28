@@ -10,4 +10,4 @@ case "${1:-}" in
 esac
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # wheeld builds into the repo's own target directory, which the embed step reads.
-env -u CARGO_TARGET_DIR cargo build --manifest-path "$REPO/Cargo.toml" -p wheeld --bin wheeld -p wheel-cli --bin wheel -p wheel-commands --bin wheel-commands ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"}
+env -u CARGO_TARGET_DIR cargo build --manifest-path "$REPO/Cargo.toml" -p wheeld --bin wheeld --bin wheeld-tty -p wheel-cli --bin wheel -p wheel-commands --bin wheel-commands ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"}

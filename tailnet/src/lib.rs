@@ -24,6 +24,24 @@ extern "C" {
     fn tailscale_loopback(sd: tailscale, addr: *mut c_char, len: usize, proxy_cred: *mut c_char, api_cred: *mut c_char) -> c_int;
     fn tailscale_status_json(sd: tailscale, out: *mut *mut c_char) -> c_int;
     fn tailscale_errmsg(sd: tailscale, buf: *mut c_char, len: usize) -> c_int;
+    #[cfg(target_os = "macos")]
+    fn WheelExec(path: *const c_char, argv: *const *const c_char, envp: *const *const c_char) -> c_int;
+}
+
+/// Replace this process with `program`, given `args` (the first is what it is called) and `env` as
+/// `NAME=value`. An exec made while Go's runtime is running has to go through Go, which holds its
+/// own preemption signals off it (`wheel_exec_darwin.go`). Returns only when the exec failed.
+#[cfg(target_os = "macos")]
+pub fn exec(program: &[u8], args: &[Vec<u8>], env: &[Vec<u8>]) -> io::Error {
+    let strings = |list: &[Vec<u8>]| list.iter().map(|s| CString::new(s.as_slice())).collect::<Result<Vec<_>, _>>();
+    let (Ok(program), Ok(args), Ok(env)) = (CString::new(program), strings(args), strings(env)) else {
+        return io::Error::new(io::ErrorKind::InvalidInput, "nul byte found in provided data");
+    };
+    let ends = |list: &[CString]| list.iter().map(|s| s.as_ptr()).chain([std::ptr::null()]).collect::<Vec<_>>();
+    let (argv, envp) = (ends(&args), ends(&env));
+    // SAFETY: a NUL-terminated program and two null-terminated lists of strings, all alive for the
+    // call, which copies what it reads.
+    io::Error::from_raw_os_error(unsafe { WheelExec(program.as_ptr(), argv.as_ptr(), envp.as_ptr()) })
 }
 
 fn c_string(text: &str) -> io::Result<CString> {
@@ -167,4 +185,29 @@ fn remote_ip(listener: c_int, conn: BorrowedFd<'_>) -> io::Result<String> {
     }
     // An IPv6 address comes back in brackets.
     Ok(text(&buf).trim_matches(['[', ']']).to_owned())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod exec_tests {
+    /// The test runs itself again: an exec replaces the process that makes it.
+    #[test]
+    fn an_exec_through_go_hands_over_the_name_arguments_and_environment() {
+        if std::env::var_os("WHEEL_TEST_EXEC").is_some() {
+            let args = [b"called-this".to_vec(), b"-c".to_vec(), br#"echo "ran $0 $1 $GIVEN""#.to_vec(), b"sh".to_vec(), b"two words".to_vec()];
+            panic!("{}", super::exec(b"/bin/sh", &args, &[b"GIVEN=this".to_vec()]));
+        }
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "exec_tests::an_exec_through_go_hands_over_the_name_arguments_and_environment", "--nocapture"])
+            .env("WHEEL_TEST_EXEC", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(said.ends_with("ran sh two words this\n"), "{said}{}", String::from_utf8_lossy(&run.stderr));
+    }
+
+    #[test]
+    fn an_exec_of_nothing_says_why() {
+        let error = super::exec(b"/nowhere/wheeld", &[b"wheeld".to_vec()], &[]);
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    }
 }
