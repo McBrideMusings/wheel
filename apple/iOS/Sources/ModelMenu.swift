@@ -23,6 +23,8 @@ struct ModelButton: View {
                     Log.info("model pill: open settings for \(pane)")
                     model.requestPaneInfo(pane)
                     model.requestHeader(pane, refresh: true)
+                    // A keyboard left up squeezes the sheet until the rows below Model are off it.
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     open = true
                 } label: {
                     HStack(spacing: Racks.Chat.modelPillGap) {
