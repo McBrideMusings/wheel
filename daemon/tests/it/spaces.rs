@@ -51,14 +51,10 @@ async fn start_daemon_logging(state_file: Option<PathBuf>, log: String) -> (Stri
 /// land beside the layout. A run saving no layout gets a directory of its own, so two daemons in
 /// one test binary never make and remove each other's pane directories.
 fn instance_dir(state_file: Option<&std::path::Path>) -> PathBuf {
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     state_file
         .and_then(|p| p.parent())
         .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| {
-            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            std::env::temp_dir().join(format!("wheel-instance-{}-{n}", std::process::id()))
-        })
+        .unwrap_or_else(|| common::instance_dir("wheel-instance-"))
 }
 
 async fn connect(url: &str) -> Ws {
