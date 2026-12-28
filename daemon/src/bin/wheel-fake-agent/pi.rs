@@ -86,9 +86,9 @@ impl State {
             .unwrap();
         if std::fs::metadata(&self.file).map(|m| m.len()).unwrap_or(0) == 0 {
             let header = json!({"type": "session", "version": 3, "id": self.id, "cwd": self.cwd});
-            let _ = writeln!(file, "{header}");
+            crate::append_line(&mut file, &header);
         }
-        let _ = writeln!(file, "{}", json!({"type": "message", "message": message}));
+        crate::append_line(&mut file, &json!({"type": "message", "message": message}));
         messages.push(message);
     }
 

@@ -139,7 +139,7 @@ fn event(id: &str, cwd: &str, payload: Value) {
         path
     });
     if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {
-        let _ = writeln!(file, "{}", json!({"type": "event_msg", "payload": payload}));
+        crate::append_line(&mut file, &json!({"type": "event_msg", "payload": payload}));
     }
 }
 

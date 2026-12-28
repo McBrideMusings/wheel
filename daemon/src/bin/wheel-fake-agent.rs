@@ -204,8 +204,14 @@ fn keep(id: &str, mut entry: Value) {
         .append(true)
         .open(path)
     {
-        let _ = writeln!(file, "{entry}");
+        append_line(&mut file, &entry);
     }
+}
+
+/// One write per line: wheeld SIGKILLs a stand-in mid-turn, and `writeln!` writes a value piece
+/// by piece, so the kill would leave half a line for the next process to append to.
+fn append_line(file: &mut std::fs::File, entry: &Value) {
+    let _ = file.write_all(format!("{entry}\n").as_bytes());
 }
 
 fn user_entry(content: Value) -> Value {
