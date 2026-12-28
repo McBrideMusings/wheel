@@ -1930,20 +1930,22 @@ async fn notice_when_up(ws: &mut Ws, agent: &str) -> (String, Vec<AgentEvent>) {
     panic!("no notice came up over {agent}");
 }
 
-/// Attach to `agent` until its transcript satisfies `done`; returns that transcript.
+/// Attach to `agent`, and again after each thing it sends, until its transcript satisfies `done`;
+/// returns that transcript.
 async fn transcript_when(
     ws: &mut Ws,
     agent: &str,
     done: impl Fn(&[AgentEvent]) -> bool,
 ) -> Vec<AgentEvent> {
-    for req in 100..200 {
+    for req in 100.. {
         let events = attach(ws, agent, req).await;
         if done(&events) {
             return events;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // A resumed conversation's history arrives as a transcript of its own, asked by nobody.
+        while !matches!(recv(ws).await, ServerMsg::Agent { agent: from, .. } | ServerMsg::AgentAttached { agent: from, req: None, .. } if from == agent) {}
     }
-    panic!("{agent}'s transcript never got there");
+    unreachable!()
 }
 
 /// A daemon with an agent whose first task has finished, then a second daemon restarted on the
@@ -7427,17 +7429,20 @@ async fn reload_queued(ws: &mut Ws, msg: ClientMsg, req: u64) -> u64 {
     }
 }
 
-/// The agent `pane` names once it no longer names `old`, within 20 s.
+/// The agent the first pane names once it no longer names `old`, read from the layout and then
+/// from each layout the daemon sends after it.
 async fn agent_after(url: &str, old: &str) -> String {
-    for _ in 0..200 {
-        let listed = layout(url).await;
-        let named = listed["spaces"][0]["root"]["agent"].as_str().unwrap_or_default().to_string();
+    let mut ws = connect(url).await;
+    send(&mut ws, ClientMsg::Status { req: Some(9006) }).await;
+    loop {
+        let (ServerMsg::Status { spaces, .. } | ServerMsg::Spaces { spaces, .. }) = recv(&mut ws).await else {
+            continue;
+        };
+        let named = serde_json::json!(spaces)[0]["root"]["agent"].as_str().unwrap_or_default().to_string();
         if !named.is_empty() && named != old {
             return named;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("the pane still names agent {old}");
 }
 
 /// A reload asked while a turn runs waits in the agent's queue as a turn of its own: taken back by
@@ -7554,25 +7559,34 @@ async fn a_reload_asked_during_a_turn_waits_in_the_queue() {
     next_perm(&mut ws).await;
     queue(&mut ws, &reloaded, "ahead of the reload", 916).await;
     let turn = reload_queued(&mut ws, reload(914, &[], &["CLAUDE_CONFIG_DIR"]), 914).await;
-    let now = ClientMsg::AgentSendNow { req: Some(915), agent: reloaded.clone(), turn };
-    assert_eq!(ok_or_error(&mut ws, now, 915).await, ServerMsg::Ok { req: 915 });
+    send(&mut ws, ClientMsg::AgentSendNow { req: Some(915), agent: reloaded.clone(), turn }).await;
+    // The old agent's reply may arrive ahead of the `ok`: keep what it says.
+    let mut said = String::new();
+    loop {
+        match recv(&mut ws).await {
+            ServerMsg::Ok { req: 915 } => break,
+            ServerMsg::Error { req: Some(915), message, .. } => panic!("{message}"),
+            ServerMsg::Agent { agent: from, event: StampedEvent { event: AgentEvent::Text { text }, .. }, .. } if from == reloaded => said.push_str(&text),
+            _ => {}
+        }
+    }
     let again = agent_after(&url, &reloaded).await;
     assert_ne!(again, agent);
     let listed = layout(&url).await;
     assert!(listed["spaces"][0]["root"].get("env").is_none(), "{listed}");
-    let mut old_stream = String::new();
-    while let Ok(msg) = tokio::time::timeout(Duration::from_millis(300), recv(&mut ws)).await {
-        if let ServerMsg::Agent { agent: from, event: StampedEvent { event: AgentEvent::Text { text }, .. }, .. } = msg {
-            if from == reloaded {
-                old_stream.push_str(&text);
+    // The old agent answers the message, or the new one does: read both until it is answered.
+    send(&mut ws, ClientMsg::AgentAttach { req: Some(917), agent: again.clone() }).await;
+    while !said.contains("echo: ahead of the reload") {
+        match recv(&mut ws).await {
+            ServerMsg::AgentAttached { req: Some(917), events, .. } => {
+                said.extend(events.into_iter().filter_map(|e| match e.event {
+                    AgentEvent::Text { text } => Some(text),
+                    _ => None,
+                }))
             }
+            ServerMsg::Agent { agent: from, event: StampedEvent { event: AgentEvent::Text { text }, .. }, .. } if from == reloaded || from == again => said.push_str(&text),
+            _ => {}
         }
-    }
-    if !old_stream.contains("echo: ahead of the reload") {
-        transcript_when(&mut ws, &again, |events| {
-            events.iter().any(|e| matches!(e, AgentEvent::Text { text } if text.contains("echo: ahead of the reload")))
-        })
-        .await;
     }
 }
 
