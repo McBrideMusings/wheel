@@ -9982,7 +9982,7 @@ async fn a_pane_keeps_its_name_and_shows_the_title_its_program_sets() {
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &pane).expect("a terminal");
     // A login shell may set the title again at its next prompt, as Fedora's bash does.
-    common::term_type(&url, TOKEN, &term, "unset PROMPT_COMMAND; printf '\\033]2;\u{2733} Pane names\\007'\r".as_bytes()).await;
+    common::term_type(&url, TOKEN, &term, "unset PROMPT_COMMAND; printf '\\033]2;\\342\\234\\263 Pane names\\007'\r".as_bytes()).await;
     let mut title = None;
     for _ in 0..200 {
         let (spaces, _) = layout(&mut ws).await;
