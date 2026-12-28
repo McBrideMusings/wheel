@@ -98,6 +98,9 @@ staging="$(mktemp -d "$root/versions/.staging.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 tar -xf - -C "$staging"
 hash="$("$staging/wheeld" --source-hash)-$(cat "$staging/wheel" "$staging/wheel-restart" | sha256sum | cut -c1-8)"
+# Held until `staged` names the version, so wheel-restart's pruning never takes it in between.
+exec 9>"$root/.lock"
+flock 9
 [ -e "$root/versions/$hash" ] || mv -T "$staging" "$root/versions/$hash"
 ln -sfn "versions/$hash" "$root/staged.new" && mv -T "$root/staged.new" "$root/staged"
 echo "staged=$hash"
@@ -200,6 +203,7 @@ report="$(remote "$restart" "$LISTEN" "$UNIT" "$REEXEC" </dev/null)" || fail "re
 field() { sed -n "s/^$1=//p" <<<"$report"; }
 [ -z "$(field warning)" ] || say "warning: $(field warning)"
 [ -z "$(field unit)" ] || say "$(field unit)"
+[ -z "$(field pruned)" ] || say "deleted $(field pruned) old server version(s)"
 [ -z "$(field error)" ] || fail "$(field error)"
 source="$(field status | plutil -extract host.source raw -o - - 2>/dev/null || echo none)"
 version="$(field version)"
