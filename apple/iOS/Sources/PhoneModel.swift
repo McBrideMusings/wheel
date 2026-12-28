@@ -455,12 +455,9 @@ final class PhoneModel {
     /// changes them renames this server without a new status.
     @ObservationIgnored private var identitySeen: [String: String]?
 
-    /// The wheeld's id: what it said in `status.host`, else what its pairing code carried; nil until
+    /// The wheeld's id: the one kept when it paired, else what it said in `status.host`; nil until
     /// a pairing from before server ids connects.
-    var serverId: String? {
-        if let id = host?.id, !id.isEmpty { return id }
-        return saved?.server ?? pairing?.server
-    }
+    var serverId: String? { SavedHost.serverId(saved: saved, pairing: pairing, reported: host?.id) }
 
     /// The logos of MCP servers already fetched, by their path on wheeld.
     @ObservationIgnored private var logos: [String: UIImage] = [:]
@@ -774,6 +771,9 @@ final class PhoneModel {
                 if let pairing { keyStores(pairing) }
                 Log.info("host \(held.label) is server \(id)")
             }
+        }
+        if let id = host.id, !id.isEmpty, let held = saved?.server ?? pairing?.server, held != id {
+            Log.info("server \(held) reports id \(id) in its status; still routed as \(held)")
         }
         if self.host != host {
             self.host = host

@@ -107,6 +107,17 @@ import Testing
         #expect(throws: Pairing.Invalid.badFingerprint) { try Pairing.parse(#"{"url":"wss://box/ws","token":"t"}"#) }
     }
 
+    /// A wheeld whose status names another server is still routed by the id it paired with.
+    @Test func theKeptIdWinsOverTheReportedOne() {
+        let kept = SavedHost(server: "mine", label: "a", addresses: [])
+        let unnamed = SavedHost(server: nil, label: "a", addresses: [])
+        let paired = Pairing(url: URL(string: "wss://a/ws")!, token: "t", certSha256: nil, server: "mine")
+        #expect(SavedHost.serverId(saved: kept, pairing: nil, reported: "other") == "mine")
+        #expect(SavedHost.serverId(saved: unnamed, pairing: paired, reported: "other") == "mine")
+        #expect(SavedHost.serverId(saved: unnamed, pairing: nil, reported: "said") == "said")
+        #expect(SavedHost.serverId(saved: unnamed, pairing: nil, reported: "") == nil)
+    }
+
     /// Reordering the machines puts the kept list in the new order; a host the order leaves out stays last.
     @Test func ordersHostsLikeTheGivenList() {
         let host = { (id: String) in SavedHost(server: id, label: id, addresses: []) }
