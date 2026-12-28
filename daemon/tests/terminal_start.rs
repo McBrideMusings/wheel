@@ -33,7 +33,7 @@ fn every_new_terminal_runs_its_shell_while_signals_reach_the_step_before_it() {
     }
     let ended = tokio::runtime::Runtime::new().unwrap().block_on(exit_codes(&dir));
     let reached = dir.join("reached").exists();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
     assert!(reached, "the signal library never loaded into the step before the shell");
     let died: Vec<_> = ended.iter().enumerate().filter(|(_, code)| **code != Some(0)).collect();
     assert!(died.is_empty(), "{} of {STARTS} shells did not run `exit 0`: {died:?}", died.len());
@@ -44,7 +44,7 @@ async fn exit_codes(dir: &std::path::Path) -> Vec<Option<u32>> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/ws", listener.local_addr().unwrap());
     let state = wheeld::AppState::with_machine_file("/dev/null".into(), TOKEN.into(), dir.to_path_buf(), dir.join("wheel.toml"), env!("CARGO_BIN_EXE_wheeld").into());
-    tokio::spawn(wheeld::serve(listener, state));
+    let _daemon = common::Daemon::serve(listener, state);
     let mut control = tokio_tungstenite::connect_async(format!("{url}?token={TOKEN}")).await.unwrap().0;
     let mut ended = Vec::new();
     for req in 1..=STARTS {

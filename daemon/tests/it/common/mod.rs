@@ -90,6 +90,7 @@ impl Drop for Scratch {
 /// layout a last time, then stops serving and ends its agents, so the agent processes do not run
 /// on until the test process exits.
 pub struct Daemon {
+    #[allow(dead_code)]
     serving: JoinHandle<anyhow::Result<()>>,
     state: Arc<wheeld::AppState>,
 }
@@ -127,6 +128,7 @@ impl Daemon {
         &self.state
     }
 
+    #[allow(dead_code)]
     pub fn abort(&self) {
         self.state.save_layout_now();
         self.serving.abort();
