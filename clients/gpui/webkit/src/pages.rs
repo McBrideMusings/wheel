@@ -30,7 +30,7 @@ use objc2_foundation::{
 #[cfg(target_os = "macos")]
 use objc2_foundation::NSOperationQueue;
 use objc2_web_kit::{
-        WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
+        WKBackForwardListItem, WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate,
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
@@ -144,6 +144,9 @@ struct Browser {
     /// `download_asked` for the navigation last asked about, taken when it starts: a server
     /// redirect is asked about too and starts nothing, so it keeps the answer it began with.
     next_asked: bool,
+    /// Whether the navigation last asked about was Back or Forward.
+    back_forward: bool,
+    waiting: Option<Waiting>,
     /// The folder, ending in `/`, that holds every file the web content process was let read.
     granted: Option<String>,
     /// Each time the page's scripts are made again; an older making that finishes late is dropped.
@@ -245,6 +248,10 @@ define_class!(
             if p.reads_wider(pane, action) {
                 return handler.call((WKNavigationActionPolicy::Cancel,));
             }
+            if unsafe { action.targetFrame() }.is_none_or(|f: Retained<WKFrameInfo>| unsafe { f.isMainFrame() }) {
+                let back_forward = unsafe { action.navigationType() } == WKNavigationType::BackForward;
+                p.with_browser(pane, |_, b| b.back_forward = back_forward);
+            }
             // A loopback browser's page starts with the scripts its address wants, made before it loads.
             let handler = handler.copy();
             p.prepare(pane, action, move || handler.call((WKNavigationActionPolicy::Allow,)));
@@ -259,7 +266,14 @@ define_class!(
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn did_start(&self, _web: &WKWebView, _navigation: Option<&WKNavigation>) {
             if let Some(p) = self.pages() {
-                p.with_browser(&self.ivars().pane, |_, b| b.download_asked = b.next_asked);
+                p.started(&self.ivars().pane);
+            }
+        }
+
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn did_commit(&self, _web: &WKWebView, _navigation: Option<&WKNavigation>) {
+            if let Some(p) = self.pages() {
+                p.settled(&self.ivars().pane);
             }
         }
 
@@ -273,6 +287,7 @@ define_class!(
         #[unsafe(method(webView:didFailNavigation:withError:))]
         fn did_fail(&self, _web: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
             if let Some(p) = self.pages() {
+                p.settled(&self.ivars().pane);
                 p.failed(&self.ivars().pane, error, false);
             }
         }
@@ -280,6 +295,7 @@ define_class!(
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn did_fail_provisional(&self, _web: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
             if let Some(p) = self.pages() {
+                p.settled(&self.ivars().pane);
                 p.failed(&self.ivars().pane, error, true);
             }
         }
@@ -402,6 +418,21 @@ fn end_web_process(view: &WKWebView) {
 
 fn url_of(text: &str) -> Option<Retained<NSURL>> {
     NSURL::URLWithString(&NSString::from_str(text))
+}
+
+/// A navigation that started and has not committed: `WKWebView.reload()` would load the page it is leaving.
+struct Waiting {
+    /// The history entry Back or Forward is on the way to: going to it again keeps the pages ahead.
+    entry: Option<Retained<WKBackForwardListItem>>,
+}
+
+/// Whether `view`'s address is its current history entry's: false from a load's first moment, before
+/// the delegate hears it start.
+fn committed(view: &WKWebView) -> bool {
+    let current = unsafe { view.backForwardList().currentItem() };
+    let (Some(url), Some(item)) = (unsafe { view.URL() }, current) else { return false };
+    let item = unsafe { item.URL() };
+    absolute(&item) == absolute(&url)
 }
 
 fn absolute(url: &NSURL) -> String {
@@ -759,6 +790,8 @@ impl Pages {
             own_load: None,
             download_asked: false,
             next_asked: false,
+            back_forward: false,
+            waiting: None,
             granted: None,
             scripts: 0,
         });
@@ -998,7 +1031,10 @@ impl Pages {
         match action {
             "back" => unsafe { drop(view.goBack()) },
             "forward" => unsafe { drop(view.goForward()) },
-            "stop" => unsafe { view.stopLoading() },
+            "stop" => {
+                self.settled(pane);
+                unsafe { view.stopLoading() };
+            }
             "reload" => self.reload_browser(pane),
             "clear_failure" => {
                 self.with_browser(pane, |_, b| b.failure = None);
@@ -1094,12 +1130,31 @@ impl Pages {
                     self.load(pane, &target);
                 }
             }
-            None if unsafe { view.URL() }.is_none() => self.go(pane, &url),
-            None => {
-                self.log(format!("browser pane {pane} reloading"));
-                unsafe { drop(view.reload()) };
-            }
+            None => match self.with_browser(pane, |_, b| b.waiting.as_ref().map(|w| w.entry.clone())).flatten() {
+                Some(Some(entry)) => unsafe { drop(view.goToBackForwardListItem(&entry)) },
+                Some(None) => self.go(pane, &url),
+                None if !committed(&view) => self.go(pane, &url),
+                None => {
+                    self.log(format!("browser pane {pane} reloading"));
+                    unsafe { drop(view.reload()) };
+                }
+            },
         }
+    }
+
+    fn started(&self, pane: &str) {
+        let Some(view) = self.view(pane) else { return };
+        self.with_browser(pane, |_, b| {
+            b.download_asked = b.next_asked;
+            // WebKit has made Back's or Forward's entry current already.
+            let entry = if b.back_forward { unsafe { view.backForwardList().currentItem() } } else { None };
+            b.waiting = Some(Waiting { entry });
+        });
+    }
+
+    /// `pane`'s navigation committed, failed or was stopped.
+    fn settled(&self, pane: &str) {
+        self.with_browser(pane, |_, b| b.waiting = None);
     }
 
     /// `pane_reload`: a browser reloads the page it is on, a web pane its URL.
@@ -1142,6 +1197,7 @@ impl Pages {
         if let Some(page) = self.pages.borrow_mut().get_mut(pane) {
             page.lost_at = Some(Instant::now());
         }
+        self.settled(pane);
         self.lost(pane, "its web content process ended");
     }
 
