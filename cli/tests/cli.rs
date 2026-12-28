@@ -14,10 +14,18 @@ const TERMINAL_STARTER: &str = env!("CARGO_BIN_EXE_wheel-fake-agent");
 struct Daemon {
     url: String,
     token_file: PathBuf,
+    /// Holds the token and the daemon's instance folder until the test ends.
+    _dir: tempfile::TempDir,
+}
+
+/// An empty folder no other test or earlier run shares, removed when dropped. Never name one after
+/// the process id: macOS reuses ids, and the next run would find the last one's files in it.
+fn scratch() -> tempfile::TempDir {
+    tempfile::Builder::new().prefix("wheel-cli-").tempdir().unwrap()
 }
 
 async fn daemon() -> Daemon {
-    daemon_with(Some(std::env::temp_dir()), None, None).await
+    daemon_with(None, None, None).await
 }
 
 /// Every terminal here runs `/bin/sh` with an empty home: a test must not wait on, or depend on,
@@ -25,8 +33,16 @@ async fn daemon() -> Daemon {
 fn plain_shell() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let home = std::env::temp_dir().join(format!("wheel-cli-home-{}", std::process::id()));
-        std::fs::create_dir_all(&home).unwrap();
+        // Every test shares this one, so it goes when the process exits.
+        static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        extern "C" fn remove_home() {
+            if let Some(home) = HOME.get() {
+                let _ = std::fs::remove_dir_all(home);
+            }
+        }
+        let home = HOME.get_or_init(|| scratch().keep());
+        // SAFETY: `remove_home` is a plain function that lives as long as the process.
+        unsafe { libc::atexit(remove_home) };
         // wheeld reports a directory by its real path, and macOS's temp directory is behind a link.
         let home = std::fs::canonicalize(home).unwrap();
         // SAFETY: every test waits here before it starts anything that reads the environment, and
@@ -50,18 +66,13 @@ async fn daemon_with(
     plain_shell();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let dir = std::env::temp_dir().join(format!(
-        "wheel-cli-test-{}-{}",
-        std::process::id(),
-        addr.port()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let token_file = dir.join("token");
+    let dir = scratch();
+    let token_file = dir.path().join("token");
     std::fs::write(&token_file, TOKEN).unwrap();
     let state = wheeld::AppState::new(
         "/dev/null".into(),
         TOKEN.into(),
-        support.unwrap_or_else(|| dir.clone()),
+        support.unwrap_or_else(|| dir.path().to_path_buf()),
         TERMINAL_STARTER.into(),
     );
     if let Some(agent) = agent {
@@ -77,6 +88,7 @@ async fn daemon_with(
     Daemon {
         url: format!("ws://{addr}/ws"),
         token_file,
+        _dir: dir,
     }
 }
 
@@ -231,7 +243,7 @@ async fn exit_codes_tell_a_script_what_went_wrong() {
         String::from_utf8_lossy(&unknown.stderr)
     );
 
-    let bad_token = std::env::temp_dir().join(format!("wheel-cli-badtoken-{}", std::process::id()));
+    let bad_token = d.token_file.with_file_name("bad-token");
     std::fs::write(&bad_token, "wrong").unwrap();
     let refused = wheel_with_token(&d.url, &bad_token, &["status"]).await;
     assert_eq!(refused.status.code(), Some(5), "wrong token");
@@ -859,8 +871,8 @@ async fn perm_answer_takes_an_agent_pane_in_place_of_a_request_id() {
 async fn pane_start_dir_runs_an_agent_there_and_agent_send_messages_it() {
     let d = daemon_with_agents().await;
     let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-    let worktree = tmp.join(format!("wheel-cli-dir-{}", std::process::id()));
-    std::fs::create_dir_all(&worktree).unwrap();
+    let scratch = scratch();
+    let worktree = std::fs::canonicalize(scratch.path()).unwrap();
     ok(&d, &["space", "new", "--dir", tmp.to_str().unwrap()]).await;
     let pane = layout(&d).await["spaces"][0]["root"]["id"].as_str().unwrap().to_string();
     ok(&d, &["pane", "start", &pane, "agent", "--dir", worktree.to_str().unwrap()]).await;
@@ -870,7 +882,6 @@ async fn pane_start_dir_runs_an_agent_there_and_agent_send_messages_it() {
     assert!(!reply.is_empty());
     let relative = wheel(&d, &["pane", "start", &pane, "agent", "--dir", "some/where"]).await;
     assert!(!relative.status.success());
-    std::fs::remove_dir(&worktree).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -894,8 +905,8 @@ async fn skill_prints_the_guide_and_help_points_at_it_without_a_daemon() {
 
 #[test]
 fn install_links_this_wheel_and_status_reports_it() {
-    let dir = std::env::temp_dir().join(format!("wheel-install-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let scratch = scratch();
+    let dir = scratch.path().join("bin");
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_wheel"))
             .env("PATH", format!("{}:/usr/bin", dir.display()))
@@ -918,7 +929,7 @@ fn install_links_this_wheel_and_status_reports_it() {
         stdout(&after)
     );
     // A real file already there is left alone.
-    let other = std::env::temp_dir().join(format!("wheel-install-other-{}", std::process::id()));
+    let other = scratch.path().join("other");
     std::fs::create_dir_all(&other).unwrap();
     std::fs::write(other.join("wheel"), "mine").unwrap();
     let refused = run(&["install", "--dir", other.to_str().unwrap()]);
@@ -927,13 +938,11 @@ fn install_links_this_wheel_and_status_reports_it() {
         std::fs::read_to_string(other.join("wheel")).unwrap(),
         "mine"
     );
-    let _ = std::fs::remove_dir_all(&other);
     let target = std::fs::canonicalize(dir.join("wheel")).unwrap();
     assert_eq!(
         target,
         std::fs::canonicalize(env!("CARGO_BIN_EXE_wheel")).unwrap()
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `config watch` run in the background; `write` runs once the watcher says it is listening.
@@ -965,8 +974,8 @@ async fn watch_during(d: &Daemon, args: &[&str], write: &[&str]) -> Output {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn config_watch_prints_each_kind_of_settings_broadcast_and_times_out_without_one() {
-    let support = std::env::temp_dir().join(format!("wheel-cli-watch-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&support);
+    let scratch = scratch();
+    let support = scratch.path().to_path_buf();
     let project = support.join("proj");
     std::fs::create_dir_all(&project).unwrap();
     let d = daemon_with(Some(support.clone()), None, None).await;
@@ -1042,7 +1051,6 @@ async fn config_watch_prints_each_kind_of_settings_broadcast_and_times_out_witho
 
     let quiet = wheel(&d, &["config", "watch", "--timeout", "0.5"]).await;
     assert_eq!(quiet.status.code(), Some(3), "no broadcast is a timeout");
-    let _ = std::fs::remove_dir_all(&support);
 }
 
 struct FixedUsage(Result<wheeld::usage::RawUsage, wheeld::usage::UsageFailure>);
@@ -1112,9 +1120,8 @@ async fn usage_prints_the_reading_and_exits_3_when_it_is_missing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn pane_near_names_each_neighbour_with_its_side_kind_and_page() {
     let d = daemon().await;
-    let dir = std::env::temp_dir().join(format!("wheel-pane-near-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(dir).unwrap();
+    let scratch = scratch();
+    let dir = std::fs::canonicalize(scratch.path()).unwrap();
     let space = ok(&d, &["space", "new", "--dir", dir.to_str().unwrap()]).await;
     let left = first_pane(&d).await;
     let right = ok(&d, &["pane", "split", &left, "right"]).await;
@@ -1160,9 +1167,8 @@ async fn pane_near_names_each_neighbour_with_its_side_kind_and_page() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_defaults_to_the_space_holding_wheel_pane_now() {
     let d = daemon().await;
-    let root = std::fs::canonicalize(std::env::temp_dir())
-        .unwrap()
-        .join(format!("wheel-pane-space-{}", std::process::id()));
+    let scratch = scratch();
+    let root = std::fs::canonicalize(scratch.path()).unwrap();
     let (a, b) = (root.join("a"), root.join("b"));
     std::fs::create_dir_all(&a).unwrap();
     std::fs::create_dir_all(&b).unwrap();
@@ -1401,8 +1407,8 @@ async fn a_space_made_from_a_pane_joins_that_panes_session() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restarted_daemon_keeps_its_sessions_and_groups_an_old_layout_into_one() {
-    let root = std::env::temp_dir().join(format!("wheel-cli-sessions-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
+    let scratch = scratch();
+    let root = scratch.path().to_path_buf();
     let state = root.join("spaces.json");
     let dir = temp_dir_str();
 
@@ -1423,6 +1429,7 @@ async fn a_restarted_daemon_keeps_its_sessions_and_groups_an_old_layout_into_one
             Daemon {
                 url: format!("ws://{addr}/ws"),
                 token_file,
+                _dir: self::scratch(),
             },
             serving,
         )
@@ -1462,7 +1469,6 @@ async fn a_restarted_daemon_keeps_its_sessions_and_groups_an_old_layout_into_one
     assert_eq!(all[0]["spaces"], serde_json::json!([space, "s900"]));
     serving.abort();
     let _ = serving.await;
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[tokio::test(flavor = "multi_thread")]
