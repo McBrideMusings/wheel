@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # § Reload any pane (ADR-0065), in the Mac app: ⌘R and the pane menu's Reload on a page plugin pane, a
 # script plugin pane, a web pane, a browser, a mirror, a terminal idle and busy, and an agent, each seen
-# to have reloaded; the plugin's backend keeps running; ⌘R never reaches a terminal's program.
+# to have reloaded, a browser on a page
+# that never finishes loading too; the plugin's backend keeps running; ⌘R never reaches a terminal's program.
 #
 # Needs a built Mac app (mac-lib.sh). WHEEL_SHOTS=<dir> keeps the pictures.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -111,6 +112,37 @@ check "⌘R on a browser mirror reloads its source" wait_is 'js "$BROWSER" "docu
 check "and the mirror's own page" wait_is 'js "$FAR" "document.title + typeof window.mark"' farundefined
 eq "the keyboard stays on the mirror" "$(st --arg p "$FAR" '.panes[$p].focused')" true
 w pane close "$FAR" >/dev/null
+
+# --- a browser whose page never finishes loading ----------------------------------------------------
+LPORT="$(PORT=$((HPORT + 1)); while ! port_free "$PORT"; do PORT=$((PORT + 1)); done; echo "$PORT")"
+HITS="$SCR/hits"
+: >"$HITS"
+bg python3 "$CHECKS_DIR/hang-server.py" "$LPORT" "$HITS" 2>/dev/null
+hits() { grep -cx "$1" "$HITS"; }
+loading() { st --arg p "$1" '.panes[$p].browser.loading'; }
+# reloads <what> <pane> <path>: ⌘R, the menu's Reload and `wheel pane reload` each ask for <path> again.
+reloads() {
+  local n
+  wait_is "loading $2" true || fail "$1 is loading"
+  n="$(hits "$3")"; press "$2"
+  check "⌘R loads $1 again" wait_is "hits $3" "$((n + 1))"
+  n="$(hits "$3")"; menu "$2"
+  check "the menu's Reload loads $1 again" wait_is "hits $3" "$((n + 1))"
+  n="$(hits "$3")"; w pane reload "$2" >/dev/null
+  check "wheel pane reload loads $1 again" wait_is "hits $3" "$((n + 1))"
+  check "and $1 is still loading" wait_is "loading $2" true
+}
+w pane page "$BROWSER" "http://127.0.0.1:$LPORT/hang" >/dev/null || fail "pane page hang"
+wait_is 'hits /hang' 1 || fail "the browser asked for the hanging page"
+reloads "a page that never commits, over a loaded one" "$BROWSER" /hang
+w pane kind "$BROWSER" empty >/dev/null
+w pane kind "$BROWSER" browser --page "http://127.0.0.1:$LPORT/hang" >/dev/null || fail "pane kind browser hang"
+: >"$HITS"
+wait_is 'hits /hang' 1 || fail "the new browser asked for the hanging page"
+reloads "a new browser's first page that never commits" "$BROWSER" /hang
+w pane page "$BROWSER" "http://127.0.0.1:$LPORT/open" >/dev/null || fail "pane page open"
+wait_is 'js "$BROWSER" "document.title"' open || fail "the unfinished page committed"
+reloads "a page that never finishes" "$BROWSER" /open
 
 # --- a terminal ------------------------------------------------------------------------------------
 sleep 2

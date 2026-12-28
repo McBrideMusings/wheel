@@ -1173,7 +1173,7 @@ impl Client {
                     "opacity": self.grid_opacity(&leaf.id),
                     "native": self.native_panes.contains(&leaf.id), "holes": self.placed.get(&leaf.id).map(|(_, _, holes, _)| holes.clone()), "focused": self.focus.current.as_deref() == Some(leaf.id.as_str()),
                     "picker": self.picker_json(&leaf.id),
-                    "browser": self.browsers.get(&leaf.id).map(|b| json!({"address": b.address, "failure": b.failure})),
+                    "browser": self.browsers.get(&leaf.id).map(|b| json!({"address": b.address, "failure": b.failure, "loading": b.loading})),
                     "bridge": native["panes"][leaf.id.as_str()],
                     "mirror": leaf.mirror.as_ref().map(|m| json!({"source": m.source, "title": m.title})),
                 });

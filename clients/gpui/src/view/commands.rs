@@ -507,23 +507,20 @@ impl Client {
             self.run_pending(Pending::ReloadPane(pane.to_owned()));
         }
     }
-    /// Reload what `pane` shows. A browser reloads this Mac's page, as its row's button does, and no other
+    /// Reload what `pane` shows. A browser loads this Mac's page again, a loading one too, and no other
     /// client's. Any other kind sends `pane_reload` for the source; a mirror's own page is drawn under its own
     /// id, which that message does not name, so it is reloaded here.
     fn reload_now(&mut self, pane: &str) {
         let Some(leaf) = self.leaf(pane) else { return };
         let target = reload_target(&leaf).to_owned();
         if leaf.kind == "browser" {
-            let press = |loading| if loading { Press::Stop } else { Press::Reload };
             // A mirror's source is pressed without `browser_press`, which would move the keyboard to it.
-            if target != pane {
-                if let Some(loading) = self.browser_state(&target).map(|s| s.loading) {
-                    self.press(format!("browser {target} {:?}", press(loading)));
-                    self.native.browser(&target, if loading { "stop" } else { "reload" }, serde_json::json!({}));
-                }
+            if target != pane && self.browser_state(&target).is_some() {
+                self.press(format!("browser {target} {:?}", Press::Reload));
+                self.native.browser(&target, "reload", serde_json::json!({}));
             }
-            if let Some(loading) = self.browser_state(pane).map(|s| s.loading) {
-                self.browser_press(pane, press(loading));
+            if self.browser_state(pane).is_some() {
+                self.browser_press(pane, Press::Reload);
             }
             return;
         }

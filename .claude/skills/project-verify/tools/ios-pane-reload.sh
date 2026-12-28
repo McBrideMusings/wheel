@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # § Reload any pane (ADR-0065), on the iPhone, with real taps by WheelPhoneUITests/PaneReloadUITests: each pane
-# kind's ⋯ Reload, the busy terminal's question, a mirror, and a browser's menu holding one Reload.
+# kind's ⋯ Reload, the busy terminal's question, a mirror, a browser on a page
+# that never finishes loading, and a browser's menu holding one Reload.
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of the WheelPhone scheme for the simulator (see
 # project-verify § iPhone home). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
@@ -40,6 +41,12 @@ MIRROR="$(w pane mirror "$WEB" --space "$S")"
 term_of() { w space ls | jq -r --arg p "$1" '.. | objects | select(.id? == $p and .node? == "pane") | .term'; }
 w term send "$(term_of "$BUSY")" 'sleep 300' --enter >/dev/null
 
+HPORT="$(PORT=$((RPORT + 1)); while ! port_free "$PORT"; do PORT=$((PORT + 1)); done; echo "$PORT")"
+HITS="$SCR/hits"
+: >"$HITS"
+bg python3 "$CHECKS_DIR/hang-server.py" "$HPORT" "$HITS" 2>/dev/null
+hung() { poll 20 eval "[ \$(grep -cx /hang '$HITS') -ge $1 ]"; }
+
 count() { grep -cE "$1" "$(LOG)"; }
 # The pages the phone fetched for pane $1, from phone.log.
 fetched() { plog . ; grep -cE "web pane $1 page [^ ]+/artifacts/$1/ -> " "$PLOG"; }
@@ -75,6 +82,19 @@ changed() { [ "$(term_of "$1")" != "$2" ]; }
 if step idle; then check "an idle shell starts again with no question" poll 15 changed "$IDLE" "$T"; T="$(term_of "$BUSY")"; ack idle; fi
 if step cancelled; then eq "Cancel keeps the busy shell" "$(term_of "$BUSY")" "$T"; ack cancelled; fi
 if step confirmed; then check "yes starts a new shell" poll 15 changed "$BUSY" "$T"; ack confirmed; fi
+if step browser-loading; then
+  # wheeld forwards a loopback port only when a browser pane's home names it.
+  w pane home "$BROWSER" "http://127.0.0.1:$HPORT/" >/dev/null || fail "pane home"
+  w pane page "$BROWSER" "http://127.0.0.1:$HPORT/hang" --on phone >/dev/null || fail "pane page hang"
+  check "the phone's browser asked for the hanging page" hung 1
+  ack browser-loading
+fi
+if step browser-reloaded; then
+  check "the browser bar's Reload loads a page still loading again" hung 2
+  w pane reload "$BROWSER" >/dev/null
+  check "and so does wheel pane reload" hung 3
+  ack browser-reloaded
+fi
 
 ios_ui_finish reload
 finish

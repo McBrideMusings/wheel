@@ -404,6 +404,14 @@ fn url_of(text: &str) -> Option<Retained<NSURL>> {
     NSURL::URLWithString(&NSString::from_str(text))
 }
 
+/// Whether `view` is on a page that committed, rather than on its way to one.
+fn committed(view: &WKWebView) -> bool {
+    let current = unsafe { view.backForwardList().currentItem() };
+    let (Some(url), Some(item)) = (unsafe { view.URL() }, current) else { return false };
+    let item = unsafe { item.URL() };
+    absolute(&item) == absolute(&url)
+}
+
 fn absolute(url: &NSURL) -> String {
     url.absoluteString().map(|s| s.to_string()).unwrap_or_default()
 }
@@ -1094,7 +1102,8 @@ impl Pages {
                     self.load(pane, &target);
                 }
             }
-            None if unsafe { view.URL() }.is_none() => self.go(pane, &url),
+            // `reload` loads the committed page: a load still waiting to commit is started again by its address.
+            None if !committed(&view) => self.go(pane, &url),
             None => {
                 self.log(format!("browser pane {pane} reloading"));
                 unsafe { drop(view.reload()) };

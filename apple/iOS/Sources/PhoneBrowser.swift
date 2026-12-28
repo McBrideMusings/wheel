@@ -168,9 +168,10 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
         load(url)
     }
 
-    /// `pane_reload`: load the page the browser is on again, or the last one it was sent to when none committed.
+    /// `pane_reload`: load the page the browser is on again. `WKWebView.reload()` loads the committed page, so
+    /// one still waiting to commit is started again by its address.
     func reload() {
-        if view.url == nil { load(page) } else { view.reload() }
+        if let url = view.url, url == view.backForwardList.currentItem?.url { view.reload() } else { load(page) }
     }
 
     private func load(_ url: String) {

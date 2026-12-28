@@ -59,6 +59,11 @@ final class PaneReloadUITests: XCTestCase {
 
         try show("BROWSER")
         XCTAssertTrue(app.buttons["Pane menu"].firstMatch.waitForExistence(timeout: 20))
+        sync("browser-loading")
+        app.paneMenu.tap()
+        XCTAssertTrue(app.buttons["Pane info"].waitForExistence(timeout: 10))
+        reload()
+        sync("browser-reloaded")
         app.paneMenu.tap()
         XCTAssertTrue(app.buttons["Pane info"].waitForExistence(timeout: 10))
         let reloads = app.buttons.matching(NSPredicate(format: "label == 'Reload'")).allElementsBoundByIndex.filter { $0.isHittable }
