@@ -66,7 +66,7 @@ pub fn end_trees(roots: &[u32]) {
             // SAFETY: each call takes integers only. The watch is made before the signal, so the
             // exit cannot come between them.
             unsafe {
-                let watch = crate::refresh::watch_exit(pid);
+                let watch = crate::exit_watch::watch_exit(pid);
                 libc::kill(pid, libc::SIGKILL);
                 watch
             }
@@ -75,7 +75,7 @@ pub fn end_trees(roots: &[u32]) {
     for watch in watches {
         // SAFETY: `watch` is the descriptor `watch_exit` made, closed once.
         unsafe {
-            crate::refresh::wait_exit(watch);
+            crate::exit_watch::wait_exit(watch);
             libc::close(watch);
         }
     }

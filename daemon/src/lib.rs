@@ -53,6 +53,7 @@ mod pane_info;
 mod pi;
 mod private_file;
 mod posix_spawn;
+mod exit_watch;
 #[cfg(target_os = "macos")]
 mod tty_report;
 mod procs;
@@ -94,7 +95,6 @@ mod views;
 mod agent_events;
 mod hooks;
 
-pub use refresh::{warden, WARDEN_ARG};
 #[doc(hidden)]
 pub use procs::end_trees;
 pub use server::{serve, AgentTiming, AppState};

@@ -347,7 +347,7 @@ impl AppState {
             return Ok(());
         };
         tokio::spawn(async move {
-            match run(&command, &cwd, &key.0, PRESS_TIMEOUT, &state.warden).await {
+            match run(&command, &cwd, &key.0, PRESS_TIMEOUT, &state.wheeld).await {
                 Ok((status, _)) => {
                     tracing::info!(space = %key.0, button = %key.1, %status, "title button command finished")
                 }
@@ -535,7 +535,7 @@ impl AppState {
         for (space, id, command, cwd, run_id) in due {
             let state = self.me.upgrade()?;
             tokio::spawn(async move {
-                let printed = match run(&command, &cwd, &space, STATE_TIMEOUT, &state.warden).await {
+                let printed = match run(&command, &cwd, &space, STATE_TIMEOUT, &state.wheeld).await {
                     Ok((0, out)) => {
                         let line = out.lines().rev().find(|l| !l.trim().is_empty());
                         match line.map(serde_json::from_str::<Printed>) {
@@ -581,9 +581,9 @@ async fn run(
     cwd: &str,
     space: &str,
     limit: Duration,
-    warden: &Path,
+    wheeld: &Path,
 ) -> Result<(i32, String), String> {
-    let mut group = crate::refresh::Group::arm(space, warden).await?;
+    let mut group = crate::refresh::Group::arm(space, wheeld).await?;
     let mut child = tokio::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(command)

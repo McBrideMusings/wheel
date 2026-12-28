@@ -305,9 +305,9 @@ pub struct AppState {
     pub(crate) usage: crate::usage::Usage,
     /// Every Codex login's usage; `usage` above holds Claude's.
     pub(crate) codex_usage: crate::usage::Usage,
-    /// `wheeld` itself, which a refresh starts as its warden. A new terminal's first step on macOS
-    /// is [`crate::posix_spawn::TTY_HELPER`], the program beside it.
-    pub(crate) warden: PathBuf,
+    /// `wheeld` itself. [`crate::posix_spawn::TTY_HELPER`], the program beside it, is a new
+    /// terminal's first step on macOS and a command's warden.
+    pub(crate) wheeld: PathBuf,
     /// One writer at a time for a `wheel.toml`, whichever file: a settings write is a read, a
     /// change and a rename, and two of them interleaved would drop a key.
     pub(crate) settings_write: Mutex<()>,
@@ -509,16 +509,15 @@ impl AppState {
         }
     }
 
-    /// `warden` is the program a refresh starts as its warden ([`crate::refresh::WARDEN_ARG`]): the
-    /// `wheeld` binary, which a new terminal's helper lies beside.
+    /// `wheeld` is the `wheeld` binary, which [`crate::posix_spawn::TTY_HELPER`] lies beside.
     pub fn new(
         log_path: String,
         token: String,
         instance_dir: PathBuf,
-        warden: PathBuf,
+        wheeld: PathBuf,
     ) -> Arc<AppState> {
         let machine_file = instance_dir.join(crate::settings::FILE);
-        Self::with_machine_file(log_path, token, instance_dir, machine_file, warden)
+        Self::with_machine_file(log_path, token, instance_dir, machine_file, wheeld)
     }
 
     /// [`AppState::new`] with this machine's `wheel.toml` at `machine_file`. `new` keeps it inside
@@ -529,7 +528,7 @@ impl AppState {
         token: String,
         instance_dir: PathBuf,
         machine_file: PathBuf,
-        warden: PathBuf,
+        wheeld: PathBuf,
     ) -> Arc<AppState> {
         // The daemon's own directory: its machine settings are written there
         // whether or not anything else made it first.
@@ -641,7 +640,7 @@ impl AppState {
             instance: std::sync::OnceLock::new(),
             usage: crate::usage::Usage::claude(login_path.clone()),
             codex_usage: crate::usage::Usage::codex(),
-            warden,
+            wheeld,
             watchers: Mutex::new(HashMap::new()),
             pages: Mutex::new(HashMap::new()),
             card_pages: Mutex::new(HashMap::new()),
@@ -985,7 +984,7 @@ impl AppState {
         let launch = self.term_launch(shell, seat.map(|(pane, _)| pane), picked, exec);
         let callbacks = self.term_callbacks(&id);
         let spawned = {
-            let (id, cwd, helper) = (id.clone(), cwd.clone(), self.warden.with_file_name(crate::posix_spawn::TTY_HELPER));
+            let (id, cwd, helper) = (id.clone(), cwd.clone(), self.wheeld.with_file_name(crate::posix_spawn::TTY_HELPER));
             tokio::task::spawn_blocking(move || {
                 Term::spawn(id, cwd, launch, (cols.max(1), rows.max(1)), callbacks, &helper)
             })
