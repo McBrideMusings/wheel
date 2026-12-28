@@ -1978,7 +1978,9 @@ async fn restart_with_an_agent(
     (url, agent, conversation)
 }
 
-/// Send `text` to `agent` and collect its reply until the turn ends.
+/// Send `text` to `agent` and return its reply once the turn ends. The transcript is read as a
+/// client reads it: one sent again, as a restored conversation is once it loads, replaces it, and
+/// a turn that ended inside it has no live events to follow.
 async fn reply(ws: &mut Ws, agent: &str, text: &str) -> String {
     send(
         ws,
@@ -1990,20 +1992,42 @@ async fn reply(ws: &mut Ws, agent: &str, text: &str) -> String {
     )
     .await;
     let mut turn = None;
-    let mut reply = String::new();
+    let mut transcript = Vec::new();
     loop {
         match recv(ws).await {
             ServerMsg::AgentQueued {
                 req: 300, turn: t, ..
             } => turn = Some(t),
-            ServerMsg::Agent { agent: s, event } if s == agent => match event.event {
-                AgentEvent::Text { text } => reply.push_str(&text),
-                AgentEvent::TurnEnd { turn: t, .. } if Some(t) == turn => return reply,
-                _ => {}
-            },
+            ServerMsg::AgentAttached {
+                agent: s, events, ..
+            } if s == agent => transcript = events.into_iter().map(|e| e.event).collect(),
+            ServerMsg::Agent { agent: s, event } if s == agent => transcript.push(event.event),
+            ServerMsg::Error {
+                req: Some(300),
+                message,
+                ..
+            } => panic!("{message}"),
             _ => {}
         }
+        if let Some(reply) = turn.and_then(|turn| ended_reply(&transcript, turn)) {
+            return reply;
+        }
     }
+}
+
+/// The text of `turn` in `transcript`, once it has ended.
+fn ended_reply(transcript: &[AgentEvent], turn: u64) -> Option<String> {
+    let end = transcript
+        .iter()
+        .position(|e| matches!(e, AgentEvent::TurnEnd { turn: t, .. } if *t == turn))?;
+    let start = transcript[..end]
+        .iter()
+        .rposition(|e| matches!(e, AgentEvent::TurnStart { turn: t } if *t == turn))?;
+    let chunks = transcript[start..end].iter().filter_map(|e| match e {
+        AgentEvent::Text { text } => Some(text.as_str()),
+        _ => None,
+    });
+    Some(chunks.collect())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3712,14 +3736,17 @@ async fn an_agent_panes_context_use_follows_its_turns_and_survives_a_restart() {
     )
     .await;
     loop {
-        if let ServerMsg::AgentContext {
-            agent: s,
-            context: None,
-        } = recv(&mut ws).await
-        {
-            if s == agent {
-                break;
-            }
+        match recv(&mut ws).await {
+            ServerMsg::AgentContext {
+                agent: s,
+                context: None,
+            } if s == agent => break,
+            ServerMsg::Error {
+                req: Some(502),
+                message,
+                ..
+            } => panic!("{message}"),
+            _ => {}
         }
     }
     assert_eq!(attached_context(&mut ws, &agent, 503).await, None);
