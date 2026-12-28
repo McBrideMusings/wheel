@@ -497,6 +497,10 @@ struct ProtocolTests {
     @Test func asksWhatIsRunningAndReadsTheAnswer() throws {
         #expect(try ClientMsg.paneChangeDir(req: 6, pane: "p1", dir: "/w", force: true).json() == #"{"dir":"\/w","force":true,"op":"pane_change_dir","pane":"p1","req":6}"#)
         #expect(try ClientMsg.paneRunning(req: 5, panes: ["p1"]).json() == #"{"op":"pane_running","panes":["p1"],"req":5}"#)
+        #expect(try ClientMsg.paneReload(req: 6, pane: "p1").json() == #"{"op":"pane_reload","pane":"p1","req":6}"#)
+        for kind in ["plugin", "files", "settings"] { #expect(PaneKind.unknown(kind: kind, raw: [:]).offersReload) }
+        #expect(!PaneKind.unknown(kind: "later", raw: [:]).offersReload)
+        #expect(!PaneKind.empty.offersReload && !PaneKind.browser(url: "").offersReload)
         let reply = #"{"ev":"panes_running","req":5,"running":[{"pane":"p1","name":"claude","agent":true,"working":true},{"pane":"p2","name":"vim"}]}"#
         guard case let .panesRunning(req, running) = try ServerMsg.decode(reply) else { Issue.record("wrong case"); return }
         #expect(req == 5)

@@ -9981,12 +9981,13 @@ async fn a_pane_keeps_its_name_and_shows_the_title_its_program_sets() {
     ok(&mut ws, terminal(&pane)).await;
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &pane).expect("a terminal");
-    common::term_type(&url, TOKEN, &term, "printf '\\033]2;\u{2733} Pane names\\007'\r".as_bytes()).await;
+    // A login shell may set the title again at its next prompt, as Fedora's bash does.
+    common::term_type(&url, TOKEN, &term, "unset PROMPT_COMMAND; printf '\\033]2;\u{2733} Pane names\\007'\r".as_bytes()).await;
     let mut title = None;
     for _ in 0..200 {
         let (spaces, _) = layout(&mut ws).await;
         title = name_and_title_of(&spaces[0].root, &pane).and_then(|(_, t)| t);
-        if title.is_some() {
+        if title.as_deref() == Some("Pane names") {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

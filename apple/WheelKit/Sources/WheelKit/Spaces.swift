@@ -330,6 +330,12 @@ public enum PaneKind: Sendable, Equatable {
         }
     }
 
+    /// Whether a phone's pane menu offers Reload: every kind this build knows but an empty pane, and a browser,
+    /// whose panel has its own.
+    public var offersReload: Bool {
+        ["terminal", "web", "agent", "plugin", "files", "settings"].contains(name)
+    }
+
     public var name: String {
         switch self {
         case .empty: "empty"

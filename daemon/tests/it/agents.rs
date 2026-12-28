@@ -7065,7 +7065,9 @@ async fn a_voiced_codex_agent_gets_a_terra_voice_agent_that_speaks_for_it() {
 
     // Naming none while a voice agent is still starting wins over it, and the connection answers
     // other ops meanwhile.
-    send(&mut phone, voice(9, Some(&agent))).await;
+    // Both go in one write: sent apart, the second can reach wheeld after the fake agent is ready.
+    let naming = serde_json::to_string(&voice(9, Some(&agent))).unwrap();
+    phone.stream.feed(Message::Text(naming.into())).await.unwrap();
     op_result(&mut phone, 10, voice(10, None)).await.unwrap();
     let mut replaced = None;
     while replaced.is_none() {

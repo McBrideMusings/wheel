@@ -56,6 +56,7 @@ pub fn fixed() -> Vec<Action> {
         action("change-pane-folder", "Change Pane Folder…", Some("cmd+l")),
         action("zoom-pane", "Zoom Pane", Some("shift+cmd+enter")),
         action("switch-view", "Switch Agent Pane Between Chat and Terminal", Some("shift+cmd+t")),
+        action("reload-pane", "Reload Pane", Some("cmd+r")),
         action("duplicate-pane", "Duplicate Pane", None),
         action("pop-out-pane", "Pop Out Pane", None),
         action("background-pane", "Background Pane", None),
@@ -65,7 +66,6 @@ pub fn fixed() -> Vec<Action> {
         action("pane-info", "Pane Info", None),
         action("browser-back", "Browser Back", None),
         action("browser-forward", "Browser Forward", None),
-        action("browser-reload", "Browser Reload", None),
         action("browser-home", "Browser Home", None),
         action("voice-here", "Move Voice to This Pane", None),
         action("pane-terminal", "Show a Terminal in This Pane", None),
@@ -110,9 +110,9 @@ pub fn shortcut_groups() -> Vec<(&'static str, Vec<String>)> {
     spaces.push("last-space".into());
     vec![
         ("Panes", ["split-right", "split-down", "change-pane-folder", "close-pane", "focus-previous", "focus-next", "focus-left", "focus-right", "focus-up", "focus-down",
-            "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane", "duplicate-pane", "pop-out-pane", "background-pane", "pin-pane",
+            "resize-left", "resize-right", "resize-up", "resize-down", "equalize-splits", "zoom-pane", "reload-pane", "duplicate-pane", "pop-out-pane", "background-pane", "pin-pane",
             "copy-pane-image", "record-pane", "pane-info", "dictate"].map(String::from).to_vec()),
-        ("Browser", ["browser-back", "browser-forward", "browser-reload", "browser-home"].map(String::from).to_vec()),
+        ("Browser", ["browser-back", "browser-forward", "browser-home"].map(String::from).to_vec()),
         ("Spaces", spaces),
         ("Windows", ["new-session", "new-window", "close-window", "rename-window", "open-folder", "toggle-sidebar", "processes", "pin-on-top", "settings", "command-palette", "shortcuts"].map(String::from).to_vec()),
         ("Views", std::iter::once("mode-spaces".to_owned()).chain((1..=crate::view_pins::MAX).map(|n| format!("pin-{n}"))).collect()),
@@ -142,6 +142,7 @@ pub fn header_actions(control: crate::pane_header::Control) -> &'static [&'stati
     use crate::pane_header::Control;
     match control {
         Control::Info => &["pane-info"],
+        Control::Reload => &["reload-pane"],
         Control::SplitRight => &["split-right"],
         Control::SplitDown => &["split-down"],
         Control::Duplicate => &["duplicate-pane"],
@@ -173,6 +174,13 @@ mod tests {
                 assert!(fixed().iter().any(|a| a.id == *id) && listed.iter().any(|l| l == id), "{id} is not an action on the shortcut sheet");
             }
         }
+    }
+
+    #[test]
+    fn command_r_reloads_the_pane_and_nothing_else() {
+        let keyed: Vec<String> = fixed().into_iter().filter(|a| a.keys.as_deref() == Some("cmd+r")).map(|a| a.id).collect();
+        assert_eq!(keyed, ["reload-pane"]);
+        assert!(!fixed().iter().any(|a| a.id == "browser-reload"));
     }
 
     #[test]

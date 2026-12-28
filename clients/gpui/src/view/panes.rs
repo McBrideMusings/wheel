@@ -244,6 +244,9 @@ impl Client {
         }
         let offered = |control: Control| layout.in_menu(control, kind, level) && self.pinned_control(pane) != Some(control);
         let mut controls = vec![];
+        if offered(Control::Reload) {
+            controls.push(item("reload", "Reload", self.can_reload(&leaf)));
+        }
         if offered(Control::Pin) {
             controls.push(item("pin", pin_title(leaf.pinned), self.server_has("pane_pin")));
         }
@@ -303,6 +306,7 @@ impl Client {
                 self.split_focusing(pane, dir);
             }
             "duplicate" => self.duplicate_pane(&pane),
+            "reload" => self.ask_reload_pane(&pane),
             "pin" => {
                 let on = !self.leaf(&pane).is_some_and(|l| l.pinned);
                 self.log(format!("pane {pane}: pin {}", if on { "on" } else { "off" }));
@@ -561,6 +565,7 @@ impl Client {
                 Control::Record if self.recording(pane) => HeaderButton { id: control.id(), symbol: "stop.circle.fill", label: "Stop recording and copy the movie", enabled: true, on: true },
                 Control::Record => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Record pane", enabled: true, on: false },
                 Control::Pin => HeaderButton { id: control.id(), symbol: if leaf.pinned { "pin.fill" } else { control.symbol() }, label: if self.server_has("pane_pin") { pin_title(leaf.pinned) } else { "Pin Pane: restart Wheel Server first" }, enabled: self.server_has("pane_pin"), on: leaf.pinned },
+                Control::Reload => HeaderButton { id: control.id(), symbol: control.symbol(), label: if self.can_reload(leaf) { "Reload Pane (⌘R)" } else if self.link == Link::Up { "Reload Pane: restart Wheel Server first" } else { "Reload Pane: wheeld is not reachable" }, enabled: self.can_reload(leaf), on: false },
                 Control::Info => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Pane info", enabled: true, on: false },
                 Control::SplitRight => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Right", enabled: true, on: false },
                 Control::SplitDown => HeaderButton { id: control.id(), symbol: control.symbol(), label: "Split Down", enabled: true, on: false },
