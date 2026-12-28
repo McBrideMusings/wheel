@@ -191,6 +191,7 @@ impl Client {
         let mut el = div().absolute().left(px(card.x)).top(px(card.y)).w(px(card.w)).h(px(card.h)).rounded(px(racks::desktop::MENU_RADIUS)).bg(rgba(racks::MENU_BG_RGBA))
             .border_1().border_color(rgb(racks::MENU_BORDER)).shadow_lg().overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()));
+        el = el.child(super::holes::hole(racks::desktop::MENU_RADIUS));
         let (fx, fy) = rel(placed.field);
         el = el.child(div().absolute().left(px(fx)).top(px(fy)).w(px(placed.field.w)).h(px(placed.field.h)).rounded(px(8.)).bg(rgb(racks::SURFACE_RAISED)).px(px(8.)).flex().items_center().gap(px(6.))
             .text_size(rems(13. / 16.)).text_color(rgb(racks::TEXT_PRIMARY))

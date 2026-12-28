@@ -116,6 +116,7 @@ impl Client {
         }
         let card = div().w(px(380f32.min(width - 32.))).flex().flex_col().gap_2().p_3().rounded_md().bg(rgb(PANEL)).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT)).text_sm()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(super::holes::hole(6.))
             .child(div().w_full().flex().justify_between().items_center()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Processes"))
                 .child(div().px_2().rounded_sm().cursor_pointer().bg(rgb(BOX)).child("×").on_mouse_down(MouseButton::Left, click(cx, |this| this.close_processes()))))
@@ -124,7 +125,7 @@ impl Client {
         // The card hangs under its button, as the Swift popover does; a press on the dim closes it.
         let anchor = self.header_chips().into_iter().find(|c| c.hit == Hit::Processes).map(|c| c.rect)
             .unwrap_or(Rect { x: width - header::TRAILING - header::BUTTON_W, y: header::BUTTON_Y, w: header::BUTTON_W, h: header::BUTTON_H });
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA))
+        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).child(super::holes::scrim())
             .on_mouse_down(MouseButton::Left, click(cx, |this| this.close_processes()))
             .child(div().absolute().top(px(anchor.y + anchor.h + 6.)).right(px(width - anchor.x - anchor.w)).child(card))
     }

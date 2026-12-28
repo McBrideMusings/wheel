@@ -966,18 +966,19 @@ impl Client {
     pub(super) fn create_space_in(&mut self, dir: Option<&str>) {
         self.send(&ClientMsg::SpaceCreate { req: None, cwd: dir.map(str::to_owned), name: None, focus: true, pane: None, session: self.session_id.clone() });
     }
-    /// Tell the pane host where the window-wide overlay is, so the native views leave it a hole and
-    /// the GPUI view takes the keyboard while one is open.
+    /// While a popover or sheet is open, the native views take no press and the GPUI view takes the
+    /// keyboard. Its card calls `holes` to be seen over them.
     pub(super) fn sync_overlay(&mut self) {
         // The pane folder picker covers only its pane (`place_picker_card`), so it cuts no window
         // overlay: GPUI takes the keyboard from the pane.
         let in_pane = self.command_palette.as_ref().is_some_and(|p| p.for_pane);
         let open = self.name_edit.is_some() || (self.command_palette.is_some() && !in_pane) || self.shortcuts_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.conversations.open.is_some() || self.pane_info.is_some() || self.usage_open || self.title_menu.is_some();
+        // While one is open the native views take no press, so a press off its card reaches its
+        // backdrop. Each card cuts only itself out of them (`holes`).
+        self.native.shield(open);
         if open {
-            let (w, h) = self.win.viewport;
-            self.native.overlay(Some([0., 0., f64::from(w), f64::from(h)]));
+            self.native.focus("");
         } else {
-            self.native.overlay(None);
             if in_pane {
                 self.native.focus("");
             } else if let Some(pane) = self.focus.current.clone() {
@@ -1029,6 +1030,7 @@ pub fn command_palette_overlay(palette: &CommandPalette, pane: Option<(Rect, Rec
             .child(div().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("⌕"))
             .children(palette.moving_pane().map(|(_, name)| div().flex_none().px(px(7.)).py(px(2.)).rounded_md().bg(rgb(crate::racks::SURFACE_SELECTED)).text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).whitespace_nowrap().child(format!("Move “{name}” to"))))
             .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(field)));
+    card = card.child(super::holes::hole(PICKER_RADIUS));
     if palette.is_browsing() {
         let mut controls = div().px_3().py_2().flex().flex_wrap().items_center().gap_2()
             .border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE));
@@ -1113,7 +1115,7 @@ pub fn command_palette_overlay(palette: &CommandPalette, pane: Option<(Rect, Rec
         cx.notify();
     });
     let Some((rect, at)) = pane else {
-        return div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_start().pt(px(48.))
+        return div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).child(super::holes::scrim()).flex().justify_center().items_start().pt(px(48.))
             .on_mouse_down(MouseButton::Left, close)
             .child(card);
     };
@@ -1165,9 +1167,10 @@ pub fn shortcut_sheet_overlay(groups: &[(&'static str, Vec<actions::ShortcutRow>
     let card = div().w(px(820f32.min(width - 32.))).max_h(px(520f32.min(height - 32.))).flex().flex_col().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(crate::racks::LINE_DIVIDER))
         .text_color(rgb(crate::racks::TEXT_PRIMARY)).overflow_hidden()
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+        .child(super::holes::hole(6.))
         .child(div().p_3().font_weight(FontWeight::SEMIBOLD).border_b_1().border_color(rgb(crate::racks::LINE_HAIRLINE)).child("Keyboard Shortcuts"))
         .child(div().id("shortcut-sheet").overflow_y_scroll().flex_1().min_h_0().child(columns));
-    div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_center()
+    div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).child(super::holes::scrim()).flex().justify_center().items_center()
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
             this.close_shortcuts();
             cx.stop_propagation();
@@ -1187,6 +1190,7 @@ fn caret(at: f32) -> impl IntoElement {
         path.close();
         if let Ok(path) = path.build() {
             window.paint_path(path, rgb(crate::racks::SURFACE_SHEET));
+            super::holes::add(crate::layout::Rect { x: o.x.as_f32(), y: o.y.as_f32(), w: bounds.size.width.as_f32(), h: bounds.size.height.as_f32() }, 0.);
         }
     })
     .w(px(14.))
@@ -1211,6 +1215,7 @@ pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, wid
     let w = 300f32.min(width - 32.);
     let mut card = div().w(px(w)).flex().flex_col().gap(px(8.)).p(px(14.)).rounded(px(14.)).bg(rgb(racks::SURFACE_SHEET)).border_1().border_color(rgb(racks::LINE_DIVIDER)).shadow_lg().text_size(rems(13. / 16.)).text_color(rgb(racks::TEXT_PRIMARY))
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+        .child(super::holes::hole(14.))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(c.title.clone()));
     if !c.message.is_empty() {
         card = card.child(div().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).child(c.message.clone()));
@@ -1258,7 +1263,7 @@ pub fn confirmation_overlay(c: &Confirmation, marks: Vec<Option<gpui::Div>>, wid
                     .child(card)
             })
         }
-        None => backdrop.bg(rgba(racks::SCRIM_RGBA)).flex().justify_center().items_center()
+        None => backdrop.bg(rgba(racks::SCRIM_RGBA)).child(super::holes::scrim()).flex().justify_center().items_center()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(card),
     }

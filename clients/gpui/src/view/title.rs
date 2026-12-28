@@ -686,7 +686,7 @@ impl Client {
         let rename = self.rename.as_ref().filter(|r| r.pane.is_none())?;
         let error = rename.error.clone()?;
         let tab = self.header_chips().into_iter().find(|c| c.hit == Hit::Tab(rename.space.clone()))?.rect;
-        Some(div().absolute().left(px(tab.x)).top(px(tab.y + tab.h + 2.)).w(px(tab.w)).px(px(6.)).py(px(2.)).rounded_md().bg(rgb(racks::SURFACE_SHEET)).text_xs().text_color(rgb(racks::STOPPED)).child(error))
+        Some(div().absolute().left(px(tab.x)).top(px(tab.y + tab.h + 2.)).w(px(tab.w)).px(px(6.)).py(px(2.)).rounded_md().bg(rgb(racks::SURFACE_SHEET)).text_xs().text_color(rgb(racks::STOPPED)).child(super::holes::hole(6.)).child(error))
     }
 
     /// The open menu's card and its rows, each at its rectangle under the menu's button; what
@@ -767,7 +767,7 @@ impl Client {
                 cx.notify();
             })));
         }
-        Some(card)
+        Some(card.child(super::holes::hole(6.)))
     }
 
     /// The agents' popover: state headings over a card per agent, scrolling when it is long. Rows
@@ -848,6 +848,7 @@ impl Client {
         self.agents_ambient.set(animating);
         div().absolute().left(px(frame.x)).top(px(frame.y - (1. - open) * OPEN_RISE)).w(px(frame.w)).h(px(frame.h)).opacity(open).rounded(px(12.)).bg(rgb(CARD_BG)).border_1().border_color(rgb(LINE)).shadow_lg().overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(super::holes::hole(12.))
             .child(div().id("agents-popover").size_full().overflow_y_scroll().on_scroll_wheel(cx.listener(|_, _, _, cx| cx.stop_propagation())).child(inner))
     }
 
@@ -1065,8 +1066,8 @@ impl Client {
         }
         let card = div().w(px(USAGE_W.min(width - 40.))).h(px(USAGE_H.min(height - 40.))).rounded_lg().bg(rgb(PANEL)).border_1().border_color(rgb(LINE)).flex().flex_col().overflow_hidden().text_color(rgb(TEXT))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
-            .child(title).child(body);
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().items_center().justify_center()
+            .child(super::holes::hole(8.)).child(title).child(body);
+        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).child(super::holes::scrim()).flex().items_center().justify_center()
             .on_mouse_down(MouseButton::Left, click(cx, |this| this.close_usage()))
             .child(card)
     }

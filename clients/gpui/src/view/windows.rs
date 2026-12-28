@@ -278,7 +278,7 @@ impl Client {
     }
     /// The dimmed backdrop a card sits on; it takes every press under it.
     fn scrim(width: f32, height: f32, card: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_center()
+        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).child(super::holes::scrim()).flex().justify_center().items_center()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(card)
     }
@@ -297,6 +297,7 @@ impl Client {
         };
         let card = div().w(px(320f32.min(width - 32.))).flex().flex_col().gap_2().p_4().rounded_md().bg(rgb(crate::racks::SURFACE_SHEET)).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(super::holes::hole(6.))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(heading))
             .child(div().h(px(24.)).px(px(6.)).rounded_sm().bg(rgb(crate::racks::BG_PANE)).border_1().border_color(rgb(crate::racks::ACCENT)).overflow_hidden().whitespace_nowrap().flex().items_center().child(self.field_element(&super::fields::FieldId::WindowName, &edit.draft)))
             .child(div().flex().justify_end().gap_2().mt_2().child(button("Cancel", false, cx)).child(button("Rename", true, cx)));
@@ -498,6 +499,7 @@ impl Client {
         let panel = div().absolute().top(px(HEADER + 34.)).left(px(((width - 328.) / 2.).max(16.))).w(px(328f32.min(width - 32.))).p(px(4.))
             .rounded(px(racks::desktop::MENU_RADIUS)).bg(rgba(racks::MENU_BG_RGBA)).border_1().border_color(rgb(racks::MENU_BORDER)).shadow_lg()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(super::holes::hole(racks::desktop::MENU_RADIUS))
             .child(field)
             .child(hint);
         Some(div().absolute().left_0().top_0().w(px(width)).h(px(height))

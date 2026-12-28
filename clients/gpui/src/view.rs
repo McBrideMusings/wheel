@@ -25,6 +25,7 @@ mod diagrams;
 mod earlier;
 mod fields;
 mod files;
+mod holes;
 pub mod float;
 mod images;
 mod focus_ring;
@@ -341,6 +342,7 @@ pub struct Client {
     tray_store: Rc<RefCell<crate::tray::Store>>,
     /// Each notice's frame as last drawn and its corner radius, cut out of every native view.
     pub(super) toast_frames: Rc<RefCell<Vec<(Rect, f64)>>>,
+    popovers: Rc<RefCell<holes::Drawn>>,
     /// The popped cards' frames as the last frame placed the native views.
     card_frames: Vec<Rect>,
     /// Each notice on its way in, out or over, how wide each pill drew, and a hidden window's clock.
@@ -810,7 +812,7 @@ impl Client {
         let popped_frames = crate::popped::Frames::shared((!hidden).then(|| crate::popped::Frames::default_file(&endpoint.ws)));
         Self {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), ring: Default::default(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
-            popped_frames, card_drag: None, toast_frames: Rc::default(), card_frames: vec![], toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
+            popped_frames, card_drag: None, toast_frames: Rc::default(), popovers: Rc::default(), card_frames: vec![], toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: false, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), link_chips: Default::default(), link_icons: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), spoken_reqs: HashMap::new(), unsent: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
@@ -1588,7 +1590,11 @@ impl Client {
         let bar = self.edge_bar().map(|r| (r, 0.));
         let more = self.sidebar_more_rect().map(|r| (r, f64::from(MORE_MENU_RADIUS)));
         let picker = self.picker_card.as_ref().map(|c| (c.2, f64::from(PICKER_RADIUS)));
-        chip.into_iter().chain(list).chain(bar).chain(self.toast_frames.borrow().iter().copied()).chain(more).chain(picker).chain(self.window_feed_stop_rect()).chain(self.window_feed_frame_rects()).collect()
+        chip.into_iter().chain(list).chain(bar).chain(self.toast_frames.borrow().iter().copied()).chain(more).chain(picker).chain(self.window_feed_stop_rect()).chain(self.window_feed_frame_rects()).chain(self.popovers.borrow().rects.iter().copied()).collect()
+    }
+    /// How opaque a native view draws under a dimmed backdrop.
+    pub(super) fn scrim_dim(&self) -> f64 {
+        if self.popovers.borrow().scrim { 1. - f64::from(crate::racks::SCRIM_RGBA & 0xff) / 255. } else { 1. }
     }
     /// The corner radius of each of `holes` (window rects): the overlay's or popped card's it was
     /// cut for; any other hole is square.
@@ -2964,7 +2970,7 @@ impl Client {
                 // Under Reduce Motion a grid view fades as its pane does, and a faded-out one hides.
                 // The pane the folder picker is over dims under it.
                 let dim = if covered.as_deref() == Some(p.leaf.id.as_str()) { 0.35 } else { 1. };
-                let alpha = (if n == 0 { f64::from(self.grid_opacity(&p.leaf.id)) } else { 1. }) * f64::from(self.link_opacity()) * dim;
+                let alpha = (if n == 0 { f64::from(self.grid_opacity(&p.leaf.id)) } else { 1. }) * f64::from(self.link_opacity()) * dim * self.scrim_dim();
                 let failed = failed || gone || alpha <= 0.;
                 let rect = [f64::from(p.rect.x), f64::from(p.rect.y + top), f64::from(p.rect.w), f64::from((p.rect.h - top).max(1.))];
                 if self.host_plugin(&p.leaf.id) {
@@ -3586,6 +3592,7 @@ impl Render for Client {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_began = std::time::Instant::now();
         timing::begin_frame();
+        holes::begin();
         let mut stages = metrics::Stages::begin(frame_began);
         let v = window.viewport_size();
         self.win.viewport = (f32::from(v.width), f32::from(v.height));
@@ -3993,9 +4000,24 @@ stages.mark("chrome");
         let built_ms = frame_began.elapsed().as_secs_f64() * 1000.;
         let worst = if built_ms > metrics::SLOW_FRAME_MS { stages.worst() } else { String::new() };
         let (metrics, space) = (self.metrics.clone(), self.space_id.clone());
+        let (popovers, client) = (self.popovers.clone(), cx.entity().downgrade());
         // The last child, deferred past every popover's own deferred draw: its prepaint ends the
         // frame's layout and its paint ends the frame.
-        root = root.child(deferred(gpui::canvas(move |_, _, _| frame_began.elapsed().as_secs_f64() * 1000., move |_, prepainted_ms, _, _| {
+        root = root.child(deferred(gpui::canvas(move |_, _, _| frame_began.elapsed().as_secs_f64() * 1000., move |_, prepainted_ms, _, cx| {
+            // Known only once painted, a tooltip after this: a change draws the window again, so
+            // the next frame cuts it.
+            let (popovers, client) = (popovers.clone(), client.clone());
+            cx.defer(move |cx| {
+                let mut drawn = holes::take();
+                // A popover's tooltip reaches past its card.
+                if let Some(b) = crate::tooltip::take_box().filter(|_| !drawn.rects.is_empty()) {
+                    drawn.rects.push((Rect { x: b.origin.x.as_f32(), y: b.origin.y.as_f32(), w: b.size.width.as_f32(), h: b.size.height.as_f32() }, 4.));
+                }
+                if *popovers.borrow() != drawn {
+                    *popovers.borrow_mut() = drawn;
+                    let _ = client.update(cx, |_, cx| cx.notify());
+                }
+            });
             let lines = metrics.borrow_mut().painted(frame_began, built_ms, prepainted_ms, &worst, space.as_deref(), &timing::end_frame());
             for line in lines {
                 wheel_gpui_core::applog::warn(wheel_gpui_core::applog::area::UI, &line);

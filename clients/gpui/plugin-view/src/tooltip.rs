@@ -5,7 +5,7 @@
 //! move after that hides it until the pointer leaves the element and comes back. GPUI on its own
 //! shows a tooltip 500 ms after the pointer enters, moving or not, and keeps it while the pointer
 //! is anywhere over the element, so the view does both itself: GPUI builds it once per hover.
-use gpui::{App, Context, Pixels, Point, Render, Window, div, prelude::*, rgb};
+use gpui::{App, Bounds, Context, Pixels, Point, Render, Window, div, prelude::*, px, rgb};
 use std::cell::RefCell;
 use std::time::Duration;
 
@@ -17,6 +17,8 @@ const STILL: f32 = 2.;
 thread_local! {
     /// The text of the last tooltip painted, so a check can read what a hover shows.
     static SHOWN: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Where this frame painted a tooltip's box.
+    static BOX: RefCell<Option<Bounds<Pixels>>> = const { RefCell::new(None) };
 }
 
 /// Where a hover's tooltip stands.
@@ -103,6 +105,11 @@ pub fn take_shown() -> Option<String> {
     SHOWN.with(|s| s.borrow_mut().take())
 }
 
+/// Where the last frame painted a tooltip's box, cleared by the read.
+pub fn take_box() -> Option<Bounds<Pixels>> {
+    BOX.with(|b| b.borrow_mut().take())
+}
+
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
@@ -125,6 +132,7 @@ impl Render for Tip {
         let text = self.text.clone();
         div()
             .child(watch)
+            .child(gpui::canvas(|_, _, _| (), |bounds, _, _, _| BOX.with(|b| *b.borrow_mut() = Some(bounds))).absolute().top(px(-1.)).left(px(-1.)).right(px(-1.)).bottom(px(-1.)))
             .child(gpui::canvas(|_, _, _| (), move |_, _, _, _| SHOWN.with(|s| *s.borrow_mut() = Some(text.clone()))).absolute().size_0())
             .px_2()
             .py_1()
