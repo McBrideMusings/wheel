@@ -1,5 +1,6 @@
-//! A terminal whose process crashes says so on its screen, and a start whose process has already
-//! crashed by the reply is refused with the reason.
+//! A terminal whose process crashes says so on its screen, a start whose process has already
+//! crashed by the reply is refused with the reason, and a pane restored or reloaded into such a
+//! process keeps what it saved.
 
 use crate::common;
 
@@ -37,12 +38,20 @@ fn script(path: &Path, body: &str) {
 /// A daemon whose terminals start `shell`, `warden` naming the program the terminal helper lies
 /// beside.
 async fn run(name: &str, shell: &str, warden: impl FnOnce(&Path) -> PathBuf) -> Run {
+    run_on(name, shell, None, warden).await
+}
+
+/// [`run`] on a daemon that restores `layout`.
+async fn run_on(name: &str, shell: &str, layout: Option<serde_json::Value>, warden: impl FnOnce(&Path) -> PathBuf) -> Run {
     let dir = std::env::temp_dir().join(format!("wheel-crash-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let program = dir.join("shell");
     script(&program, shell);
     std::fs::write(dir.join("wheel.toml"), format!("[terminal]\nshell = {:?}\n", program.display().to_string())).unwrap();
+    if let Some(layout) = layout {
+        std::fs::write(dir.join("spaces.json"), layout.to_string()).unwrap();
+    }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/ws?token={TOKEN}", listener.local_addr().unwrap());
     let state = wheeld::AppState::new("/dev/null".into(), TOKEN.into(), dir.clone(), warden(&dir));
@@ -87,7 +96,12 @@ impl Run {
         let term = term_of(&spaces[0].root, &pane).expect("a terminal pane");
         // Lets the program crash, now that the start has been answered.
         std::fs::write(self.dir.join("go"), "").unwrap();
-        let mut stream = common::term_stream(&self.url, TOKEN, &wheel_proto::term_stream_target(&term, None, true)).await;
+        self.screen(&term, marker).await
+    }
+
+    /// Terminal `term`'s screen, read until it holds `marker` or the terminal closes.
+    async fn screen(&self, term: &str, marker: &str) -> String {
+        let mut stream = common::term_stream(&self.url, TOKEN, &wheel_proto::term_stream_target(term, None, true)).await;
         let mut text = String::new();
         let read = async {
             while !text.contains(marker) {
@@ -135,19 +149,63 @@ async fn a_program_that_ran_without_printing_is_not_said_never_to_have_started()
     assert!(text.contains(CRASHED) && !text.contains("did not start"), "{text:?}");
 }
 
+/// A `warden` whose terminal helper is dead before the daemon can ask after it: a child of it
+/// keeps the report pipe open until then.
+#[cfg(target_os = "macos")]
+fn dead_helper(dir: &Path) -> PathBuf {
+    script(
+        &dir.join("wheeld-tty"),
+        "printf . >&3\ntrap '' HUP\n( while case $(ps -o stat= -p $$) in Z*|'') false ;; esac; do :; done ) </dev/null >/dev/null 2>&1 &\nkill -ILL $$\n",
+    );
+    dir.join("wheeld")
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_or_reload_into_a_crashed_shell_keeps_what_the_pane_saved() {
+    let agent = serde_json::json!({ "name": "claude", "conversation": "c-1" });
+    let env = serde_json::json!({ "PICKED_FOR_THIS_PANE": "yes" });
+    let layout = serde_json::json!({
+        "next_id": 2,
+        "spaces": [{
+            "id": "s1",
+            "name": "kept",
+            "root": { "node": "pane", "id": "p1", "cwd": "/tmp", "kind": "terminal", "term": "t1", "agent": agent, "env": env, "command": "make dev" },
+        }],
+    });
+    let mut run = run_on("kept", "", Some(layout), dead_helper).await;
+    let kept = |dir: &Path, pane: &Node| {
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("spaces.json")).unwrap()).unwrap();
+        for (from, leaf) in [("status", serde_json::to_value(pane).unwrap()), ("spaces.json", saved["spaces"][0]["root"].clone())] {
+            assert_eq!(leaf["kind"], "terminal", "{from}: {leaf}");
+            assert_eq!(leaf["agent"], agent, "{from}: {leaf}");
+            assert_eq!(leaf["env"], env, "{from}: {leaf}");
+            assert_eq!(leaf["command"], "make dev", "{from}: {leaf}");
+        }
+    };
+
+    let ServerMsg::Status { spaces, .. } = run.call(ClientMsg::Status { req: Some(2) }).await else { panic!("no status") };
+    kept(&run.dir, &spaces[0].root);
+    let restored = term_of(&spaces[0].root, "p1").unwrap();
+    assert_ne!(restored, "t1");
+
+    let reloaded = run.call(ClientMsg::PaneReload { req: Some(8), pane: "p1".into(), set: Default::default(), unset: vec![] }).await;
+    let ServerMsg::Error { message, .. } = reloaded else { panic!("a dead shell was reported as reloaded: {reloaded:?}") };
+    assert!(message.contains("crashed (Illegal instruction"), "{message}");
+    let ServerMsg::Status { spaces, .. } = run.call(ClientMsg::Status { req: Some(9) }).await else { panic!("no status") };
+    kept(&run.dir, &spaces[0].root);
+    let new = term_of(&spaces[0].root, "p1").unwrap();
+    assert_ne!(new, restored);
+    let screen = run.screen(&new, CRASHED).await;
+    assert!(screen.contains(CRASHED), "{screen:?}");
+}
+
 /// The helper here dies before the daemon can reply: a child of it keeps the report pipe open
 /// until it is dead, so the start is not answered first. macOS, where a terminal has a helper.
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_whose_process_has_crashed_is_refused_with_the_reason() {
-    let mut run = run("refused", "", |dir| {
-        script(
-            &dir.join("wheeld-tty"),
-            "printf . >&3\ntrap '' HUP\n( while case $(ps -o stat= -p $$) in Z*|'') false ;; esac; do :; done ) </dev/null >/dev/null 2>&1 &\nkill -ILL $$\n",
-        );
-        dir.join("wheeld")
-    })
-    .await;
+    let mut run = run("refused", "", dead_helper).await;
     let pane = run.space().await;
     let open = run.call(ClientMsg::TermOpen { req: Some(5), cwd: Some("/tmp".into()), cols: 80, rows: 24 }).await;
     let kind = run

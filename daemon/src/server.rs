@@ -946,8 +946,29 @@ impl AppState {
 
     /// Start `shell`, else the login shell, on a new PTY and keep it until its owner ends it.
     /// `seat` is the pane the terminal belongs to and the directory of the space holding it, and
-    /// `picked` the environment values picked for the pane's shell.
+    /// `picked` the environment values picked for the pane's shell. A request for a new terminal:
+    /// one whose process has already crashed is refused with the reason and not kept.
     pub(crate) async fn open_term(
+        &self,
+        cwd: String,
+        shell: Option<String>,
+        (cols, rows): (u16, u16),
+        owner: Owner,
+        seat: Option<(Seat<'_>, &str)>,
+        picked: &BTreeMap<String, String>,
+        exec: Option<&str>,
+    ) -> Result<Arc<Term>, String> {
+        let term = self.spawn_term(cwd, shell, (cols, rows), owner, seat, picked, exec).await?;
+        if let Some(why) = term.crashed() {
+            self.terms.lock().unwrap().remove(&term.id);
+            return Err(why);
+        }
+        Ok(term)
+    }
+
+    /// [`Self::open_term`] keeping a terminal whose process has crashed, for a pane that already
+    /// holds what it saved and shows the crash on its screen: a restore and a reload.
+    pub(crate) async fn spawn_term(
         &self,
         cwd: String,
         shell: Option<String>,
@@ -973,9 +994,6 @@ impl AppState {
         match spawned {
             Ok(Ok(term)) => {
                 tracing::info!(term = %id, pid = ?term.pid, %cwd, cols, rows, ?owner, "pty spawned");
-                if let Some(why) = term.crashed() {
-                    return Err(why);
-                }
                 let held = Held {
                     term: term.clone(),
                     owner,

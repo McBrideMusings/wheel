@@ -870,7 +870,6 @@ impl Term {
         u32::try_from(leader).ok().filter(|pid| *pid > 0)
     }
 
-    /// How the process ended; None while it runs.
     /// Why the terminal's process has crashed, asking the kernel when the reader has not said yet:
     /// a start that is about to be reported asks this. None while it runs.
     pub(crate) fn crashed(&self) -> Option<String> {
@@ -881,6 +880,7 @@ impl Term {
         }
     }
 
+    /// How the process ended; None while it runs.
     pub fn end(&self) -> Option<TermEnd> {
         self.end.lock().unwrap().clone()
     }
