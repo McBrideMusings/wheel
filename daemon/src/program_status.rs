@@ -558,7 +558,7 @@ mod tests {
         leader.wait().unwrap();
         assert!(alive(pgid), "the sleep still runs in the leader's group");
         unsafe { libc::kill(-(pgid as libc::pid_t), libc::SIGKILL) };
-        let gone = (0..100).any(|_| {
+        let gone = crate::test_support::until_hung().any(|()| {
             std::thread::sleep(std::time::Duration::from_millis(20));
             !alive(pgid)
         });

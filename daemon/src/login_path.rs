@@ -311,7 +311,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
         let shell = shell.display().to_string();
-        let limit = Duration::from_secs(20);
+        let limit = crate::test_support::HANG;
         assert_eq!(
             probe_in(&shell, &routed, &["WHEEL_TEST_HOME", "WHEEL_TEST_UNSET"], limit).unwrap(),
             ["/routed/home", ""]
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn a_wheeld_killed_mid_probe_takes_the_shells_group_with_it() {
         if let Ok(shell) = std::env::var("WHEEL_LOGIN_PATH_PROBE_SHELL") {
-            if let Err(failed) = probe(&shell, Duration::from_secs(30)) {
+            if let Err(failed) = probe(&shell, crate::test_support::HANG) {
                 eprintln!("{}", failed.why);
             }
             return;
@@ -396,10 +396,10 @@ mod tests {
         unsafe { libc::kill(-group, 0) == 0 }
     }
 
-    /// Poll `check` until it returns `want` or 60s pass; whether it did.
+    /// Poll `check` until it returns `want` or [`crate::test_support::HANG`] passes; whether it did.
     fn wait_for(mut check: impl FnMut() -> bool, want: bool) -> bool {
         let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(60) {
+        while started.elapsed() < crate::test_support::HANG {
             if check() == want {
                 return true;
             }

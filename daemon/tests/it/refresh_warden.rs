@@ -1,5 +1,6 @@
 //! The refresh warden kills its process group when the process that started it exits.
 
+use crate::common;
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -49,7 +50,7 @@ fn the_group_dies_with_the_wardens_parent() {
 
     shell.kill().unwrap();
     shell.wait().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + common::HANG;
     while running(&sleep) {
         assert!(Instant::now() < deadline, "sleep {sleep} outlived the warden's parent");
         std::thread::sleep(Duration::from_millis(50));

@@ -1,6 +1,7 @@
 //! A terminal has one size: the newest client's request. When that client detaches or
 //! disconnects, the terminal returns to the size the client before it asked for.
 
+use crate::common;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -42,7 +43,7 @@ async fn send(ws: &mut Ws, msg: ClientMsg) {
 
 async fn recv(ws: &mut Ws) -> ServerMsg {
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(10), ws.next())
+        let frame = tokio::time::timeout(common::HANG, ws.next())
             .await
             .expect("daemon replied")
             .unwrap()
@@ -88,7 +89,7 @@ async fn resize(ws: &mut Ws, id: &str, cols: u16, rows: u16) {
 
 /// Poll until the terminal has this size: a disconnect is seen by the daemon a moment later.
 async fn settles_at(ws: &mut Ws, id: &str, want: (u16, u16)) {
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         if size_of(ws, id).await == want {
             return;
         }

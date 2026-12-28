@@ -7,9 +7,11 @@ import WheelKit
 @testable import WheelUI
 
 /// A stand-in wheeld for one artifact page: `/artifacts/p1/` is a page that opens its event stream, and
-/// `/artifacts/p1/.wheel/events` is that stream, held open until the client closes it. It counts the streams open now.
+/// `/artifacts/p1/.wheel/events` is that stream, held open until the client closes it. It counts the streams open now
+/// and signals `changes` when that count changes.
 private final class StandIn: @unchecked Sendable {
     let port: UInt16
+    let changes = Changes()
     private let listener: Int32
     private let lock = NSLock()
     private var open = 0
@@ -51,9 +53,11 @@ private final class StandIn: @unchecked Sendable {
         if head.hasPrefix("GET /artifacts/p1/.wheel/events") {
             write(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\ndata: hi\n\n")
             lock.withLock { open += 1; opened += 1 }
+            changes.signal()
             // Held until the client closes its end.
             while read(fd, &buffer, buffer.count) > 0 {}
             lock.withLock { open -= 1 }
+            changes.signal()
         } else {
             let page = "<html><body>page<script>new EventSource('.wheel/events').onmessage = (e) => { document.title = e.data }</script></body></html>"
             write(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)")
@@ -61,17 +65,7 @@ private final class StandIn: @unchecked Sendable {
     }
 }
 
-@MainActor @Suite struct PageSchemeHandlerCloseTests {
-    /// Waits up to 10 s for `done`.
-    private func until(_ done: () -> Bool) async -> Bool {
-        let end = Date().addingTimeInterval(10)
-        while Date() < end {
-            if done() { return true }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        return done()
-    }
-
+@MainActor @Suite(.timeLimit(.minutes(5))) struct PageSchemeHandlerCloseTests {
     /// A page web view that is dropped closes its event stream to wheeld: WebKit never stops the request of a view that is
     /// only removed, so `PageSchemeHandler.close` must.
     @Test func closingThePageEndsItsEventStream() async throws {
@@ -87,12 +81,12 @@ private final class StandIn: @unchecked Sendable {
         var web: WKWebView? = WKWebView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), configuration: config)
         window.contentView?.addSubview(web!)
         web!.load(URLRequest(url: WebPanes.pageURL(pane: "p1")!))
-        #expect(await until { server.streams.open == 1 }, "the page opened its event stream")
+        #expect(await server.changes.until { server.streams.open == 1 }, "the page opened its event stream")
 
         PageSchemeHandler.close(web!)
         web!.removeFromSuperview()
         web = nil
-        #expect(await until { server.streams.open == 0 }, "the stream is still open: \(server.streams)")
+        #expect(await server.changes.until { server.streams.open == 0 }, "the stream is still open: \(server.streams)")
         #expect(handler.runningCount == 0)
     }
 
@@ -104,7 +98,8 @@ private final class StandIn: @unchecked Sendable {
         daemon.url = URL(string: "ws://127.0.0.1:\(server.port)/ws")
         daemon.token = "t"
         var sent: [ClientMsg] = []
-        let feed = PageFeed { sent.append($0) }
+        let changes = Changes()
+        let feed = PageFeed { sent.append($0); changes.signal() }
         daemon.feed = feed
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -113,16 +108,18 @@ private final class StandIn: @unchecked Sendable {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
         var web: WKWebView? = WKWebView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), configuration: config)
         window.contentView?.addSubview(web!)
+        let titled = web!.observe(\.title) { _, _ in changes.signal() }
         web!.load(URLRequest(url: WebPanes.pageURL(pane: "p1")!))
-        #expect(await until { sent == [.pageWatch(req: nil, pane: "p1")] }, "the page's stream watched p1: \(sent)")
+        #expect(await changes.until { sent == [.pageWatch(req: nil, pane: "p1")] }, "the page's stream watched p1: \(sent)")
         feed.handle(.pageData(pane: "p1", data: #"{"n":1}"#))
-        #expect(await until { web?.title == #"{"n":1}"# }, "the page got the value: \(web?.title ?? "-")")
+        #expect(await changes.until { web?.title == #"{"n":1}"# }, "the page got the value: \(web?.title ?? "-")")
         #expect(server.streams.opened == 0, "the page opened its own stream: \(server.streams)")
 
+        titled.invalidate()
         PageSchemeHandler.close(web!)
         web!.removeFromSuperview()
         web = nil
-        #expect(await until { sent.last == .pageUnwatch(req: nil, pane: "p1") }, "the watch was not stopped: \(sent)")
+        #expect(await changes.until { sent.last == .pageUnwatch(req: nil, pane: "p1") }, "the watch was not stopped: \(sent)")
         #expect(feed.streams("p1") == 0)
     }
 }

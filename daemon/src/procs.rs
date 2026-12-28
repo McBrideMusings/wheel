@@ -534,7 +534,7 @@ mod tests {
             // Every member holds the pipe, so it ends only once all of them are dead.
             let (ended, end) = std::sync::mpsc::channel();
             std::thread::spawn(move || ended.send(out.read_to_end(&mut Vec::new()).is_ok()));
-            let gone = end.recv_timeout(std::time::Duration::from_secs(10));
+            let gone = end.recv_timeout(crate::test_support::HANG);
             leader.wait().unwrap();
             assert_eq!(gone, Ok(true), "a member outlived the group's kill in round {round}");
         }

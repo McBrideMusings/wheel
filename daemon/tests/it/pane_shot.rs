@@ -4,7 +4,6 @@
 
 use crate::common;
 
-use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -56,7 +55,7 @@ async fn send(ws: &mut Ws, msg: ClientMsg) {
 
 async fn recv(ws: &mut Ws) -> ServerMsg {
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(30), ws.next())
+        let frame = tokio::time::timeout(common::HANG, ws.next())
             .await
             .expect("daemon replied")
             .unwrap()

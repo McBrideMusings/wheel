@@ -5,9 +5,23 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
+
+/// How long a wait for something that must happen may last. It only stops a hang: a wait returns as
+/// soon as what it waits for comes, and a loaded Mac takes far longer than an idle one. Below
+/// nextest's 120 s kill, so the test says what it waited for.
+#[allow(dead_code)]
+pub const HANG: Duration = Duration::from_secs(60);
+
+/// One step for each look a polling loop takes, until [`HANG`] is over.
+#[allow(dead_code)]
+pub fn until_hung() -> impl Iterator<Item = ()> {
+    let end = Instant::now() + HANG;
+    std::iter::once(()).chain(std::iter::from_fn(move || (Instant::now() < end).then_some(())))
+}
 
 /// The runtime a test's daemons run on, apart from the test's own, so that every task of theirs can
 /// be ended while the test goes on: what a wheeld process exiting does to them.

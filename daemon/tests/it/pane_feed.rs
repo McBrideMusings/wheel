@@ -23,7 +23,7 @@ async fn send(ws: &mut Ws, msg: ClientMsg) {
 
 async fn recv(ws: &mut Ws) -> ServerMsg {
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(30), ws.next())
+        let frame = tokio::time::timeout(common::HANG, ws.next())
             .await
             .expect("daemon replied")
             .unwrap()
@@ -49,7 +49,7 @@ async fn request(addr: &str, method: &str, path: &str, body: &str) -> TcpStream 
 async fn read_until(tcp: &mut TcpStream, seen: &mut String, end: &str) {
     let mut buf = [0u8; 4096];
     while !seen.contains(end) {
-        let n = tokio::time::timeout(Duration::from_secs(30), tcp.read(&mut buf))
+        let n = tokio::time::timeout(common::HANG, tcp.read(&mut buf))
             .await
             .unwrap_or_else(|_| panic!("no {end:?} in {seen:?}"))
             .unwrap();
@@ -159,7 +159,7 @@ async fn a_watched_pane_is_pictured_by_its_client_and_takes_input() {
     drop(watcher);
     // The server notices the closed connection when it next writes to it.
     let mut stopped = false;
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         let _ = common::put(&url, TOKEN, &format!("/feed-picture/{id}"), JPEG).await;
         if let Ok(ServerMsg::FeedStop { id: of }) = tokio::time::timeout(Duration::from_millis(200), recv(&mut app)).await {
             assert_eq!(of, id);

@@ -1554,7 +1554,7 @@ mod tests {
         term.type_line("i=0; while [ $i -lt 3000 ]; do echo line-$i; i=$((i+1)); done; echo end-$((40+2))")
             .unwrap();
         // Frozen mid-output: the loop is still printing.
-        let (_, end) = term.read_text(Some("line-200"), std::time::Duration::from_secs(10)).await;
+        let (_, end) = term.read_text(Some("line-200"), crate::test_support::HANG).await;
         assert_eq!(end, ReadEnd::Matched);
         let frozen = {
             let term = term.clone();
@@ -1568,7 +1568,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(adopted.pid, pid);
-        let (read, end) = adopted.read_text(Some("end-42"), std::time::Duration::from_secs(20)).await;
+        let (read, end) = adopted.read_text(Some("end-42"), crate::test_support::HANG).await;
         assert_eq!(end, ReadEnd::Matched, "{}", String::from_utf8_lossy(&read));
         let text = String::from_utf8_lossy(&adopted.attach(true).await.unwrap().replay).into_owned();
         let numbers: Vec<u32> = text
@@ -1577,7 +1577,7 @@ mod tests {
             .collect();
         assert_eq!(numbers, (0..3000).collect::<Vec<_>>(), "every line once, in order");
         adopted.type_line("echo again-$((6*7))").unwrap();
-        let (_, end) = adopted.read_text(Some("again-42"), std::time::Duration::from_secs(10)).await;
+        let (_, end) = adopted.read_text(Some("again-42"), crate::test_support::HANG).await;
         assert_eq!(end, ReadEnd::Matched);
         adopted.kill();
     }
@@ -1595,7 +1595,7 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
-        let (_, end) = term.read_text(None, std::time::Duration::from_secs(10)).await;
+        let (_, end) = term.read_text(None, crate::test_support::HANG).await;
         assert_eq!(end, ReadEnd::Exited(Some(7)));
         let frozen = {
             let term = term.clone();
@@ -1608,7 +1608,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(!adopted.info().alive);
-        let (read, end) = adopted.read_text(None, std::time::Duration::from_secs(5)).await;
+        let (read, end) = adopted.read_text(None, crate::test_support::HANG).await;
         assert_eq!(end, ReadEnd::Exited(Some(7)));
         assert!(String::from_utf8_lossy(&read).contains("bye-42"));
     }

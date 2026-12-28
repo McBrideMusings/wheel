@@ -1,6 +1,7 @@
 //! The remote listener: TLS with a self-signed certificate a client pins by fingerprint, the same
 //! token check as the local listener, off unless `remote.listen` is set.
 
+use crate::common;
 use crate::common::{Scratch, Wheeld};
 use std::net::TcpListener;
 use std::path::Path;
@@ -273,7 +274,7 @@ async fn a_pairing_token_works_once_and_a_revoke_ends_only_that_device() {
         "ok",
     )
     .await;
-    let closed = tokio::time::timeout(Duration::from_secs(60), async {
+    let closed = tokio::time::timeout(common::HANG, async {
         while let Some(msg) = one.next().await {
             if msg.is_err() {
                 break;
@@ -285,7 +286,7 @@ async fn a_pairing_token_works_once_and_a_revoke_ends_only_that_device() {
         closed.is_ok(),
         "the revoked device's connection stayed open"
     );
-    let term_closed = tokio::time::timeout(Duration::from_secs(10), async {
+    let term_closed = tokio::time::timeout(common::HANG, async {
         while let Some(Ok(frame)) = one_term.next().await {
             if frame.is_close() {
                 break;
@@ -783,7 +784,7 @@ async fn page_commands_reach_the_phone_while_it_is_attached() {
     let started = Instant::now();
     let gone = loop {
         let reply = local_req(&mut cli, inspect(17, "phone")).await;
-        if reply["message"] == "the phone is not attached" || started.elapsed() > Duration::from_secs(10) {
+        if reply["message"] == "the phone is not attached" || started.elapsed() > common::HANG {
             break reply;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -874,7 +875,7 @@ async fn a_page_command_moves_the_one_browser_it_names_and_typed_text_moves_none
 
     // With `on` mac, the Mac's browser is asked to go to the resolved page.
     let opened = local_req_after(&mut cli, open(5, "example.test/two", Some("mac")), async {
-        let asked = local_event(&mut mac, "inspect_pane", Duration::from_secs(10))
+        let asked = local_event(&mut mac, "inspect_pane", common::HANG)
             .await
             .expect("the Mac was asked");
         assert_eq!(asked["pane"], pane);
@@ -945,7 +946,7 @@ async fn a_page_command_moves_the_one_browser_it_names_and_typed_text_moves_none
         &mut cli,
         serde_json::json!({"op":"pane_info","req":21,"pane":pane}),
         async {
-            let asked = local_event(&mut mac, "inspect_pane", Duration::from_secs(10))
+            let asked = local_event(&mut mac, "inspect_pane", common::HANG)
                 .await
                 .expect("the Mac was asked");
             assert_eq!(asked["action"], "where");
@@ -987,7 +988,7 @@ async fn a_page_command_moves_the_one_browser_it_names_and_typed_text_moves_none
         .map(|f| f["value"].as_str().unwrap().to_string()).collect();
     assert_eq!(texts, ["no answer within 500ms", "no answer within 500ms"], "{silent}");
     // The unanswered asks sit in each connection's queue; read them so later checks see only their own.
-    assert!(local_event(&mut mac, "inspect_pane", Duration::from_secs(60)).await.is_some());
+    assert!(local_event(&mut mac, "inspect_pane", common::HANG).await.is_some());
     next_event(&mut phone, "inspect_pane").await.unwrap();
 
     // Text no pane may open is refused before any browser is asked.
@@ -1072,9 +1073,9 @@ fn leaf_json(value: &serde_json::Value, pane: &str) -> serde_json::Value {
 }
 
 async fn next_push(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Pushed>) -> Pushed {
-    tokio::time::timeout(Duration::from_secs(20), rx.recv())
+    tokio::time::timeout(common::HANG, rx.recv())
         .await
-        .expect("a push within 20s")
+        .expect("a push")
         .expect("the fake push service is running")
 }
 
@@ -1184,7 +1185,7 @@ async fn a_phone_with_a_token_is_pushed_when_an_agent_needs_the_person() {
     .await;
     assert_eq!(queued["ev"], "agent_queued", "{queued}");
     let mut waits = false;
-    for _ in 0..200 {
+    for _ in common::until_hung() {
         let held = local_req(&mut cli, serde_json::json!({"op":"status","req":25})).await;
         if leaf_json(&held, &quiet)["status"]["kind"] == "needs_you" {
             waits = true;
@@ -1275,7 +1276,7 @@ async fn a_sessions_live_activity_starts_with_a_waiting_agent_takes_its_answer_a
     let queued = local_req(&mut cli, serde_json::json!({"op":"agent_send","req":5,"agent":agent,"text":"needs permission"})).await;
     assert_eq!(queued["ev"], "agent_queued", "{queued}");
     let mut waits = false;
-    for _ in 0..200 {
+    for _ in common::until_hung() {
         let held = local_req(&mut cli, serde_json::json!({"op":"status","req":6})).await;
         if leaf_json(&held, &pane)["status"]["kind"] == "needs_you" {
             waits = true;
@@ -2222,7 +2223,7 @@ async fn revoking_a_device_ends_its_link_download_in_progress() {
 
     let id = wheeld.saved()[0]["id"].as_str().unwrap().to_string();
     local_call(wheeld.local, &wheeld.token, &format!(r#"{{"op":"device_revoke","req":1,"id":"{id}"}}"#), "ok").await;
-    let rest = tokio::time::timeout(Duration::from_secs(30), async {
+    let rest = tokio::time::timeout(common::HANG, async {
         let (mut got, mut chunk) = (first.len() as u64, vec![0u8; 64 * 1024]);
         while let Ok(n @ 1..) = download.read(&mut chunk).await {
             got += n as u64;

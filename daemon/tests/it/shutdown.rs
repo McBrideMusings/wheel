@@ -1,5 +1,6 @@
 //! wheeld stops cleanly on SIGTERM and SIGINT: it exits 0 and its last log lines reach the file.
 
+use crate::common;
 use crate::common::Scratch;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -26,7 +27,7 @@ fn stops_on(signal: &str) {
     let started = Instant::now();
     while !std::fs::read_to_string(&log).is_ok_and(|text| text.contains("spaces restored")) {
         assert!(
-            started.elapsed() < Duration::from_secs(60),
+            started.elapsed() < common::HANG,
             "wheeld never started"
         );
         std::thread::sleep(Duration::from_millis(20));
@@ -42,9 +43,9 @@ fn stops_on(signal: &str) {
         if let Some(status) = daemon.try_wait().unwrap() {
             break status;
         }
-        if stopped.elapsed() > Duration::from_secs(60) {
+        if stopped.elapsed() > common::HANG {
             let _ = daemon.kill();
-            panic!("wheeld still running 60s after SIG{signal}");
+            panic!("wheeld still running long after SIG{signal}");
         }
         std::thread::sleep(Duration::from_millis(20));
     };
