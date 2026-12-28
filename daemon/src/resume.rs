@@ -1609,7 +1609,7 @@ mod tests {
         );
         assert_eq!(
             switch_line(&agent("claude", Some(&default))).unwrap(),
-            format!("CLAUDE_CONFIG_DIR={default} claude --resume {ID}")
+            format!("env -u CLAUDE_CONFIG_DIR claude --resume {ID}")
         );
         assert_eq!(
             switch_line(&agent("claude", Some("/data/my claude"))).unwrap(),
