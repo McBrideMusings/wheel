@@ -8,6 +8,8 @@ use std::process::{Command, Output};
 use std::sync::Arc;
 
 const TOKEN: &str = "cli-test-token";
+/// What wheeld runs to give a terminal its shell: it has no `wheeld` binary in this package.
+const TERMINAL_STARTER: &str = env!("CARGO_BIN_EXE_wheel-fake-agent");
 
 struct Daemon {
     url: String,
@@ -40,7 +42,7 @@ async fn daemon_with(
         "/dev/null".into(),
         TOKEN.into(),
         support.unwrap_or_else(|| dir.clone()),
-        "/usr/bin/false".into(),
+        TERMINAL_STARTER.into(),
     );
     if let Some(agent) = agent {
         state
@@ -1393,7 +1395,7 @@ async fn a_restarted_daemon_keeps_its_sessions_and_groups_an_old_layout_into_one
             "/dev/null".into(),
             TOKEN.into(),
             root,
-            "/usr/bin/false".into(),
+            TERMINAL_STARTER.into(),
         );
         app.restore_spaces(state).await.unwrap();
         let serving = tokio::spawn(wheeld::serve(listener, app));

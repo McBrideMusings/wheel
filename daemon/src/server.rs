@@ -305,7 +305,7 @@ pub struct AppState {
     pub(crate) usage: crate::usage::Usage,
     /// Every Codex login's usage; `usage` above holds Claude's.
     pub(crate) codex_usage: crate::usage::Usage,
-    /// The program a refresh starts as its warden: `wheeld` itself.
+    /// `wheeld` itself, which a refresh starts as its warden and a new terminal as its first step.
     pub(crate) warden: PathBuf,
     /// One writer at a time for a `wheel.toml`, whichever file: a settings write is a read, a
     /// change and a rename, and two of them interleaved would drop a key.
@@ -508,8 +508,8 @@ impl AppState {
         }
     }
 
-    /// `warden` is the program a refresh starts as its warden ([`crate::refresh::WARDEN_ARG`]):
-    /// the `wheeld` binary.
+    /// `warden` is the program a refresh starts as its warden ([`crate::refresh::WARDEN_ARG`]) and a
+    /// terminal as its first step ([`crate::TTY_ARG`]): the `wheeld` binary.
     pub fn new(
         log_path: String,
         token: String,
@@ -963,9 +963,9 @@ impl AppState {
         let launch = self.term_launch(shell, seat.map(|(pane, _)| pane), picked, exec);
         let callbacks = self.term_callbacks(&id);
         let spawned = {
-            let (id, cwd) = (id.clone(), cwd.clone());
+            let (id, cwd, wheeld) = (id.clone(), cwd.clone(), self.warden.clone());
             tokio::task::spawn_blocking(move || {
-                Term::spawn(id, cwd, launch, cols.max(1), rows.max(1), callbacks)
+                Term::spawn(id, cwd, launch, (cols.max(1), rows.max(1)), callbacks, &wheeld)
             })
             .await
         };

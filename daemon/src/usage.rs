@@ -899,7 +899,7 @@ impl Refresher {
             }
         }
         let path = self.path.lock().unwrap().path.clone();
-        let Some(claude) = program_on(&path, "claude") else {
+        let Some(claude) = crate::posix_spawn::resolve("claude", &path, &std::env::temp_dir()) else {
             return Err(format!("no `claude` on PATH {path}"));
         };
         let mut command = std::process::Command::new(&claude);
@@ -959,18 +959,6 @@ impl Refresher {
             (expires_at, Instant::now(), why.into()),
         );
     }
-}
-
-/// The first executable `name` on `path`, a colon-separated list.
-fn program_on(path: &str, name: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    path.split(':')
-        .filter(|d| !d.is_empty())
-        .map(|d| Path::new(d).join(name))
-        .find(|p| {
-            p.metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
 }
 
 /// The login JSON a login keeps: None when nothing holds it, an error when it could not be asked.

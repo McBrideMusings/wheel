@@ -10,12 +10,12 @@
 //! with no terminal and stdin on /dev/null, and its whole process group is killed with SIGKILL
 //! once it has printed PATH, after [`LIMIT`], or when it exits.
 
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::os::fd::AsRawFd as _;
-use std::os::unix::process::CommandExt as _;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::posix_spawn::{Child, Fd, Spawn};
 
 /// How long the shell has to print PATH. The first probe holds up restoring the layout, so a
 /// shell that hangs delays it this long; a Mac with hundreds of processes runnable takes seconds,
@@ -141,36 +141,35 @@ fn failed(why: String) -> Failed {
 struct Asking {
     name: String,
     child: Child,
+    out: std::io::PipeReader,
     watch: Option<Watchdog>,
 }
 
 impl Asking {
     fn start(shell: &str, cwd: Option<&Path>, script: &str) -> Result<Asking, Failed> {
         let name = Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or(shell).to_string();
-        let mut command = Command::new(shell);
-        command.args(["-ilc", script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let could_not = |e: std::io::Error| failed(format!("could not start {shell}: {e}"));
+        let program = crate::posix_spawn::resolve(shell, std::env::var_os("PATH").unwrap_or_default(), Path::new("."))
+            .ok_or_else(|| could_not(std::io::ErrorKind::NotFound.into()))?;
+        let mut command = Spawn::new(program);
+        command.args(["-ilc", script]);
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }
-        // SAFETY: setsid is async-signal-safe and touches no memory of this process. A new session
-        // makes the shell lead its own group, with no terminal to wait on.
-        unsafe {
-            command.pre_exec(|| match libc::setsid() {
-                -1 => Err(std::io::Error::last_os_error()),
-                _ => Ok(()),
-            });
-        }
-        let child = command.spawn().map_err(|e| failed(format!("could not start {shell}: {e}")))?;
+        let (out, theirs) = std::io::pipe().map_err(could_not)?;
+        // A session of its own makes the shell lead its own group, with no terminal to wait on.
+        let child = command
+            .spawn(&[(0, Fd::Null), (1, Fd::Copy(theirs.as_raw_fd())), (2, Fd::Null)])
+            .map_err(could_not)?;
         let watch = Watchdog::start(child.id() as libc::pid_t);
-        Ok(Asking { name, child, watch })
+        Ok(Asking { name, child, out, watch })
     }
 
     /// Wait up to `limit` for the `count` values, then stop the shell's group.
     fn answer(self, what: &str, count: usize, limit: Duration) -> Result<Vec<String>, Failed> {
-        let Asking { name, mut child, watch } = self;
+        let Asking { name, mut child, mut out, watch } = self;
         let start = Instant::now();
         let pid = child.id() as libc::pid_t;
-        let mut out = child.stdout.take().expect("stdout is piped");
 
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 4096];
@@ -229,73 +228,41 @@ impl Asking {
     }
 }
 
-/// A forked process that kills the shell's group if wheeld dies before [`Watchdog::stand_down`]:
-/// the shell leads a session of its own, so nothing else takes it down with wheeld.
+/// A shell that kills the probed shell's group if wheeld dies before [`Watchdog::stand_down`]:
+/// that shell leads a session of its own, so nothing else takes it down with wheeld. The watcher
+/// has its own session too, so it outlives whatever ends wheeld's group.
 struct Watchdog {
-    pid: libc::pid_t,
-    stop: libc::c_int,
+    child: Child,
+    stop: std::io::PipeWriter,
 }
 
+/// A line on stdin stands the watcher down; its end without one is wheeld's death. The kill is
+/// repeated because macOS does not give a member still being forked the signal its group is sent
+/// (see [`crate::procs::kill_group`]).
+const WATCH: &str = r#"read -r _ && exit 0
+n=0
+while kill -s KILL -- "-$1" 2>/dev/null && [ "$n" -lt 500 ]; do sleep 0.01; n=$((n+1)); done"#;
+
 impl Watchdog {
-    /// Fork the watcher of process group `group`; None when a pipe or the fork failed.
+    /// Start the watcher of process group `group`; None when it could not be started.
     fn start(group: libc::pid_t) -> Option<Watchdog> {
-        let mut ends = [0 as libc::c_int; 2];
-        // SAFETY: `ends` holds the two descriptors pipe writes.
-        if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
-            return None;
-        }
-        let [read, write] = ends;
-        // Close-on-exec keeps the write end out of every process wheeld starts later, which
-        // would otherwise hold the pipe open past wheeld's death.
-        // SAFETY: fcntl on descriptors this function just made.
-        unsafe {
-            libc::fcntl(read, libc::F_SETFD, libc::FD_CLOEXEC);
-            libc::fcntl(write, libc::F_SETFD, libc::FD_CLOEXEC);
-        }
-        // SAFETY: the child calls only close, read, kill, poll and _exit, which are async-signal-safe,
-        // as fork in a process with other threads requires.
-        match unsafe { libc::fork() } {
-            -1 => {
-                // SAFETY: closing the descriptors made above.
-                unsafe {
-                    libc::close(read);
-                    libc::close(write);
-                }
-                None
-            }
-            0 => unsafe {
-                libc::close(write);
-                let mut byte = 0u8;
-                loop {
-                    match libc::read(read, (&mut byte as *mut u8).cast(), 1) {
-                        1 => libc::_exit(0),
-                        0 => break,
-                        _ if std::io::Error::last_os_error().raw_os_error()
-                            == Some(libc::EINTR) => {}
-                        _ => break,
-                    }
-                }
-                crate::procs::kill_group(group);
-                libc::_exit(0)
-            },
-            pid => {
-                // SAFETY: closing the read end the parent does not use.
-                unsafe { libc::close(read) };
-                Some(Watchdog { pid, stop: write })
-            }
-        }
+        // Both ends are close-on-exec, so no process wheeld starts later holds the pipe open past
+        // wheeld's death.
+        let (read, stop) = std::io::pipe().ok()?;
+        let child = Spawn::new("/bin/sh")
+            .args(["-c", WATCH, "wheeld-watchdog"])
+            .arg(group.to_string())
+            .current_dir("/")
+            .spawn(&[(0, Fd::Copy(read.as_raw_fd())), (1, Fd::Null), (2, Fd::Null)])
+            .ok()?;
+        Some(Watchdog { child, stop })
     }
 
     /// The shell's group is already stopped: tell the watcher to leave it alone, and reap it.
-    fn stand_down(self) {
-        // SAFETY: writes one byte to, then closes, the descriptor this struct owns; waitpid
-        // reaps the child this struct forked.
-        unsafe {
-            libc::write(self.stop, [0u8].as_ptr().cast(), 1);
-            libc::close(self.stop);
-            let mut status = 0;
-            libc::waitpid(self.pid, &mut status, 0);
-        }
+    fn stand_down(mut self) {
+        let _ = self.stop.write_all(b"\n");
+        drop(self.stop);
+        let _ = self.child.wait();
     }
 }
 
@@ -358,31 +325,45 @@ mod tests {
     #[test]
     fn a_wheeld_killed_mid_probe_takes_the_shells_group_with_it() {
         if let Ok(shell) = std::env::var("WHEEL_LOGIN_PATH_PROBE_SHELL") {
-            let _ = probe(&shell, Duration::from_secs(30));
+            if let Err(failed) = probe(&shell, Duration::from_secs(30)) {
+                eprintln!("{}", failed.why);
+            }
             return;
         }
         let (shell, group_file) = sleeper_shell("wheel-login-kill");
-        let mut probing = Command::new(std::env::current_exe().unwrap())
+        let said = shell.with_extension("said");
+        let mut probing = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "login_path::tests::a_wheeld_killed_mid_probe_takes_the_shells_group_with_it",
+                "--nocapture",
             ])
             .env("WHEEL_LOGIN_PATH_PROBE_SHELL", &shell)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::fs::File::create(&said).unwrap())
             .spawn()
             .unwrap();
         // Under load the shell can take seconds to start, and the watcher seconds to kill its
         // group, so each wait polls up to a deadline that outlasts it.
+        let mut ended = None;
+        let started = wait_for(
+            || {
+                ended = probing.try_wait().unwrap();
+                ended.is_some() || read_group(&group_file).is_some()
+            },
+            true,
+        );
         assert!(
-            wait_for(|| read_group(&group_file).is_some(), true),
-            "the shell never started"
+            started && read_group(&group_file).is_some(),
+            "the shell never started; the probing process: {ended:?} {}",
+            std::fs::read_to_string(&said).unwrap_or_default()
         );
         let group = read_group(&group_file).unwrap();
         probing.kill().unwrap();
         probing.wait().unwrap();
         let gone = wait_for(|| group_alive(group), false);
         std::fs::remove_file(&shell).unwrap();
+        let _ = std::fs::remove_file(&said);
         let _ = std::fs::remove_file(&group_file);
         assert!(gone, "the shell's group outlived wheeld");
     }
@@ -416,7 +397,7 @@ mod tests {
     }
 
     /// Poll `check` until it returns `want` or 60s pass; whether it did.
-    fn wait_for(check: impl Fn() -> bool, want: bool) -> bool {
+    fn wait_for(mut check: impl FnMut() -> bool, want: bool) -> bool {
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(60) {
             if check() == want {

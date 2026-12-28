@@ -377,8 +377,16 @@ pub(crate) fn spawn(launch: &Launch, args: Vec<String>, home_var: &str) -> Resul
     let program = words
         .next()
         .ok_or_else(|| "the agent command is empty".to_string())?;
-    let mut command = tokio::process::Command::new(&program);
+    // Found here: std forks wheeld to search a PATH the launch sets.
+    let path = match launch.env.iter().rev().find(|(key, _)| key == "PATH") {
+        Some((_, path)) => path.into(),
+        None => std::env::var_os("PATH").unwrap_or_default(),
+    };
+    let found = crate::posix_spawn::resolve(&program, path, &launch.cwd)
+        .ok_or_else(|| format!("could not start {program}: {}", std::io::Error::from_raw_os_error(libc::ENOENT)))?;
+    let mut command = tokio::process::Command::new(found);
     command
+        .arg0(&program)
         .args(words)
         .args(args)
         .current_dir(&launch.cwd)
