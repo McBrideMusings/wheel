@@ -130,12 +130,14 @@ w server list | grep -q box && fail "remove drops the entry" || pass "remove dro
 if ssh -o BatchMode=yes -o ConnectTimeout=5 127.0.0.1 true > /dev/null 2>&1; then
   REPORT=$(local_w "$T/a" "$AL" remote local 2>&1)
   echo "$REPORT" | python3 -c "import json,sys; r=json.load(sys.stdin); sys.exit(not (r['port'] == $AL and r['server'] == '$NEW_ID' and r['token'] == open('$T/a/support/token').read().strip()))" && pass "remote local reports A's port, token and id" || fail "remote local: $REPORT"
+  # A temp folder of this run's own: a killed wheel's socket folder in the person's is not this run's.
+  mkdir -p "$T/tmp"; export TMPDIR="$T/tmp"
   export WHEEL_SSH_REMOTE_WHEEL="'$WHEEL' --url ws://127.0.0.1:$AL/ws --token-file '$T/a/support/token'"
   OUT=$(w server add ssh://127.0.0.1 --label viassh 2>&1)
   echo "$OUT" | grep -q "added viassh ($NEW_ID) the address ssh://127.0.0.1" && pass "server add ssh:// adds A by its id" || fail "server add ssh: $OUT"
   grep -q 'route = "ssh"' "$T/servers.toml" && pass "servers.toml lists the ssh address" || fail "servers.toml: $(cat "$T/servers.toml")"
   w --server viassh space ls 2>&1 | grep -q only-on-a && pass "--server reaches A over ssh" || fail "--server over ssh: $(w --server viassh space ls 2>&1)"
-  pgrep -f "wheel-ssh-[0-9]+-[0-9]+/wheeld.sock" > /dev/null && fail "the forward ends with the command" || pass "the forward ends with the command"
+  pgrep -f "wheel-ssh-[^/]+/wheeld.sock" > /dev/null && fail "the forward ends with the command" || pass "the forward ends with the command"
   ls -d "${TMPDIR:-/tmp}"/wheel-ssh-* > /dev/null 2>&1 && fail "the forward's socket folder is removed: $(ls -d "${TMPDIR:-/tmp}"/wheel-ssh-*)" || pass "the forward's socket folder is removed"
   OUT=$(WHEEL_SSH_REMOTE_WHEEL=/nonexistent/wheel w server add ssh://127.0.0.1 2>&1)
   echo "$OUT" | grep -q "has no \`wheel\`" && pass "a far end without wheel says so" || fail "no wheel: $OUT"
