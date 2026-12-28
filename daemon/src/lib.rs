@@ -78,7 +78,6 @@ mod snippets;
 mod plugin_pages;
 mod plugin_interest;
 mod plugins;
-pub use plugins::machine_listing;
 mod settings_watch;
 mod task_output;
 mod skills;

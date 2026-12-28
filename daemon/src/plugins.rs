@@ -496,12 +496,6 @@ fn builtin_packages() -> Vec<Package> {
         .collect()
 }
 
-/// The packages in a machine plugins folder, as `plugin_ls` lists them, read with no wheeld running:
-/// a deploy lists them while the installed CLI and the running server are at different levels.
-pub fn machine_listing(dir: &Path) -> Vec<PluginInfo> {
-    scan(dir, PluginScope::Machine).into_iter().map(|p| p.info).collect()
-}
-
 /// The folder of a project's plugin packages.
 pub(crate) fn project_plugins(space_dir: &str) -> PathBuf {
     Path::new(space_dir).join(".wheel").join("plugins")
@@ -1814,27 +1808,6 @@ mod tests {
         assert_eq!(icon("icon = \" rss \"").as_deref(), Some("rss"));
         assert_eq!(icon("icon = \"  \""), None);
         assert_eq!(icon(""), None);
-    }
-
-    #[test]
-    fn a_machine_folder_lists_its_linked_packages_with_their_backends() {
-        let tmp = tempfile::tempdir().unwrap();
-        let package = tmp.path().join("checkout/demo");
-        let machine = tmp.path().join("plugins");
-        std::fs::create_dir_all(&package).unwrap();
-        std::fs::create_dir_all(machine.join("not-a-package")).unwrap();
-        std::fs::write(
-            package.join(super::MANIFEST),
-            "[plugin]\nid = \"demo\"\nversion = \"0.1.0\"\n[backend]\ncommand = \"target/release/demo\"\n",
-        )
-        .unwrap();
-        std::os::unix::fs::symlink(&package, machine.join("demo")).unwrap();
-        let listed = serde_json::to_value(super::machine_listing(&machine)).unwrap();
-        assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
-        assert_eq!(listed[0]["id"], "demo");
-        assert_eq!(listed[0]["scope"], "machine");
-        assert_eq!(listed[0]["dir"], machine.join("demo").display().to_string());
-        assert_eq!(listed[0]["backend"]["command"], "target/release/demo", "{listed}");
     }
 
     use super::*;

@@ -49,7 +49,6 @@ test-scripts: ## The shell tests that need no daemon or app
 	bash $(ROOT)/artifacts/companion/sessions.test.sh
 	bash $(ROOT)/tools/tests/snapshot-run.sh
 	bash $(ROOT)/tools/tests/prune-objects.sh
-	bash $(ROOT)/tools/tests/linux-plugins.sh
 	bash $(ROOT)/tools/tests/linux-hosts.sh
 	bash $(ROOT)/tools/tests/linux-pages.sh
 	node --test $(ROOT)/daemon/tests/page_app.test.mjs $(ROOT)/daemon/tests/page_stream.test.mjs
@@ -99,7 +98,7 @@ restart-server: ## Restart Wheel.app's wheeld from its bundle, then restart-serv
 restart-server-dev: ## Restart Wheel Dev.app's wheeld from its bundle
 	bash $(ROOT)/tools/restart-server.sh dev
 
-deploy-linux: ## Cross-compile wheeld, stage it on each Linux host (WHEEL_LINUX_HOSTS) and run it there (restart-server-linux), then deploy-linux-plugins
+deploy-linux: ## Build wheeld on WHEEL_BUILD_HOST, stage it on each Linux host (WHEEL_LINUX_HOSTS) and run it there (restart-server-linux), then deploy-linux-plugins
 	bash $(ROOT)/tools/snapshot-run.sh release $(MAKE) snapshot-deploy-linux
 
 snapshot-deploy-linux:
@@ -108,10 +107,10 @@ snapshot-deploy-linux:
 	bash $(ROOT)/tools/linux-server.sh pages
 	bash $(ROOT)/tools/linux-server.sh plugins
 
-deploy-linux-plugins: ## Build this Mac's machine plugins (~/.wheel/plugins) for the Linux host and install them there
+deploy-linux-plugins: ## Copy this checkout's plugins (kennel, statusline) to each Linux host and link them there
 	bash $(ROOT)/tools/linux-server.sh plugins
 
-add-linux-host: ## Put Wheel on a new Linux host over ssh (HOST=user@box): deploy and start wheeld there, give it this Mac's plugins, list it in the CLI and the Mac app
+add-linux-host: ## Put Wheel on a new Linux host over ssh (HOST=user@box): deploy and start wheeld there, give it this checkout's plugins, list it in the CLI and the Mac app
 	bash $(ROOT)/tools/snapshot-run.sh release bash tools/add-linux-host.sh "$(HOST)"
 
 restart-server-linux: ## Run the staged wheeld on each Linux host: a running one re-executes in place and keeps its terminals; one that does not answer as the new version is rolled back

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Put Wheel on a Linux machine this Mac reaches over ssh (ADR-0058): `make add-linux-host HOST=user@box`.
-# It refuses a host ssh cannot reach, then runs the Linux deploy for that host alone (cross-compile
-# wheeld, stage it, install the systemd user unit and start it, give it this Mac's machine plugins),
+# It refuses a host ssh cannot reach, then runs the Linux deploy for that host alone (build
+# wheeld on WHEEL_BUILD_HOST, stage it, install the systemd user unit and start it, give it this
+# checkout's plugins),
 # then lists it in the `wheel` CLI's servers and in the Mac app's, which connects at once. Later
 # deploys reach it once it is in WHEEL_LINUX_HOSTS; the last line says whether it is.
 set -euo pipefail

@@ -1,7 +1,7 @@
 #!/bin/bash
 # wheeld on the Linux host, the Mac's second deploy target (ADR-0058), split like the Mac's
 # (ADR-0020):
-#   linux-server.sh deploy    cross-compile wheeld, wheel and wheel-commands and stage them on the
+#   linux-server.sh deploy    build wheeld, wheel and wheel-commands on WHEEL_BUILD_HOST and stage them on the
 #                             host as ~/.local/share/<instance>/server/versions/<source hash>-<cli>/
 #                             (<cli> is 8 hex of the sha256 of `wheel` and `wheel-restart`, so a
 #                             change to either stages a version of its own), never running them
@@ -22,11 +22,12 @@
 #                             and ~/.local/bin/wheel to `current`, so a Mac's ssh route finds `wheel`
 #   linux-server.sh pages     copy this Mac's page files (~/.wheel/page-files, what pages load from
 #                             `.wheel/`) to the host's, over what is there
-#   linux-server.sh plugins   give the host this Mac's machine plugins (~/.wheel/plugins): each is
-#                             built for the host and copied in its checkout's shape to
-#                             ~/.local/share/<instance>/plugins/<repo>/ (tools/linux-plugins.py),
-#                             linked from the host's ~/.wheel/plugins/<id>, and a backend running
-#                             there is restarted; a plugin the Mac no longer has is unlinked
+#   linux-server.sh plugins   give the host this checkout's own plugins (plugins/kennel, plugins/statusline):
+#                             copied to ~/.local/share/<instance>/plugins/wheel/, linked from the host's
+#                             ~/.wheel/plugins/<id>, and a backend running there is restarted
+# The Linux programs are compiled on WHEEL_BUILD_HOST (an ssh destination of a Linux machine with
+# cargo-zigbuild), never on this Mac: `deploy` pushes this checkout's HEAD to a repo of its own there
+# (~/.cache/wheel-linux-build), builds it, and stages the result on the host.
 # The hosts are WHEEL_LINUX_HOSTS (ssh destinations, space-separated: each step runs on every one,
 # and a failure on one does not keep it from the next), read from ~/.claude/.env when not already
 # set; with none, every step says so and does nothing. An unreachable host never fails the step: it
@@ -43,11 +44,11 @@ case "$STEP" in
   *) echo "usage: linux-server.sh deploy|restart|pages|plugins" >&2; exit 2 ;;
 esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-if [ -z "${WHEEL_LINUX_HOSTS+set}" ] && [ -f "$HOME/.claude/.env" ]; then
-  HOSTS="$(set -a; . "$HOME/.claude/.env"; printf '%s' "${WHEEL_LINUX_HOSTS:-}")"
-else
-  HOSTS="${WHEEL_LINUX_HOSTS:-}"
-fi
+setting() { # <name>: its value from the environment, else from ~/.claude/.env
+  if [ -n "${!1+set}" ] || [ ! -f "$HOME/.claude/.env" ]; then printf '%s' "${!1:-}"; return; fi
+  (set -a; . "$HOME/.claude/.env"; printf '%s' "${!1:-}")
+}
+HOSTS="$(setting WHEEL_LINUX_HOSTS)"
 read -r -a hosts <<<"$HOSTS"
 if [ "${#hosts[@]}" -gt 1 ]; then
   status=0
@@ -81,8 +82,29 @@ reach="$("${SSH[@]}" "$HOST" true 2>&1)" || { say "behind: unreachable ($(printf
 
 if [ "$STEP" = deploy ]; then
   BUILD_LOG="$LOG_DIR/deploy-linux-build.log"
-  say "building wheeld, wheel and wheel-commands for $TARGET; cargo's output is in $BUILD_LOG"
-  if ! (cd "$ROOT" && cargo zigbuild --release --target "$TARGET.2.41" -p wheeld -p wheel-cli -p wheel-commands) >"$BUILD_LOG" 2>&1; then
+  BUILD_HOST="$(setting WHEEL_BUILD_HOST)"
+  [ -n "$BUILD_HOST" ] || fail "set WHEEL_BUILD_HOST (in ~/.claude/.env) to the Linux build machine's ssh destination; this Mac compiles no Linux programs"
+  reach="$("${SSH[@]}" "$BUILD_HOST" true 2>&1)" || { say "behind: build machine $BUILD_HOST unreachable ($(printf '%s' "$reach" | tail -1))"; exit 0; }
+  commit="$(git -C "$ROOT" rev-parse HEAD)"
+  say "building ${commit:0:9} for $TARGET on $BUILD_HOST; cargo's output is in $BUILD_LOG"
+  # One checkout and target folder on the build machine, locked so two deploys never mix trees.
+  # Only the tar goes to stdout.
+  build="$(cat <<'EOF'
+set -eo pipefail
+cd "$HOME/.cache/wheel-linux-build"
+exec 9>.git/build.lock
+flock 9
+git checkout -q --detach --force "$1" >&2
+git clean -fdq >&2
+env -u CARGO_TARGET_DIR cargo zigbuild --release --target "$2.2.41" -p wheeld -p wheel-cli -p wheel-commands >&2
+tar -cf - -C "target/$2/release" wheeld wheeld-tty wheel wheel-commands -C "$PWD/daemon/linux" wheel-restart
+EOF
+)"
+  BUILT="$(mktemp)"
+  trap 'rm -f "$BUILT"' EXIT
+  if ! { "${SSH[@]}" "$BUILD_HOST" "git init -q .cache/wheel-linux-build" &&
+    GIT_SSH_COMMAND="${SSH[*]}" git -C "$ROOT" push -q -f "$BUILD_HOST:.cache/wheel-linux-build" "$commit:refs/heads/deploy" &&
+    "${SSH[@]}" "$BUILD_HOST" "bash -lc $(shq "$build" bash "$commit" "$TARGET")" >"$BUILT"; } 2>"$BUILD_LOG"; then
     tail -5 "$BUILD_LOG"
     fail "build failed (see $BUILD_LOG); nothing was staged"
   fi
@@ -108,7 +130,7 @@ echo "current=$(basename "$(readlink "$root/current" 2>/dev/null || echo none)")
 echo "pid=$(systemctl --user show -p MainPID --value "$1.service" 2>/dev/null || echo 0)"
 EOF
 )"
-  report="$(COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$ROOT/target/$TARGET/release" wheeld wheeld-tty wheel wheel-commands -C "$ROOT/daemon/linux" wheel-restart | remote "$stage")" ||
+  report="$(remote "$stage" <"$BUILT")" ||
     fail "staging on the host failed; nothing new was staged"
   staged="$(sed -n 's/^staged=//p' <<<"$report")"
   current="$(sed -n 's/^current=//p' <<<"$report")"
@@ -140,39 +162,26 @@ if [ "$STEP" = pages ]; then
 fi
 
 if [ "$STEP" = plugins ]; then
-  STAGING="$(mktemp -d)/plugins"
-  trap 'rm -rf "$(dirname "$STAGING")"' EXIT
-  BUILD_LOG="$LOG_DIR/deploy-linux-plugins-build.log"
-  say "building this Mac's machine plugins for $TARGET; the builds' output is in $BUILD_LOG"
-  # Read from the folder by this checkout's wheeld: during a deploy that raises the compatibility
-  # level the installed `wheel` refuses the server still running.
-  if ! listing="$(env -u CARGO_TARGET_DIR cargo run -q --release --manifest-path "$ROOT/Cargo.toml" -p wheeld --bin wheeld -- \
-    --list-plugins "$HOME/.wheel/plugins" 2>"$BUILD_LOG")"; then
-    tail -5 "$BUILD_LOG"
-    fail "listing this Mac's plugins failed; nothing was copied"
-  fi
-  if ! plan="$(printf '%s' "$listing" | python3 "$ROOT/tools/linux-plugins.py" "$STAGING" "$TARGET" "$BUILD_LOG")"; then
-    tail -5 "$BUILD_LOG"
-    fail "building the plugins failed; nothing was copied"
-  fi
-  links="$(python3 -c 'import json,sys; print(" ".join(f"{k}={v}" for k, v in json.load(sys.stdin)["links"].items()))' <<<"$plan")"
-  filters=()
-  while IFS= read -r p; do [ -n "$p" ] && filters+=("--filter=P $p"); done < <(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["protect"]))' <<<"$plan")
-  "${SSH[@]}" "$HOST" "mkdir -p .local/share/$INSTANCE/plugins" || fail "could not make the plugins folder on the host"
-  rsync -a --delete "${filters[@]}" -e "${SSH[*]}" "$STAGING/" "$HOST:.local/share/$INSTANCE/plugins/" ||
+  PLUGINS=(kennel statusline)
+  STAGING="$(mktemp -d)"
+  trap 'rm -rf "$STAGING"' EXIT
+  git -C "$ROOT" archive HEAD "${PLUGINS[@]/#/plugins/}" | tar -x -C "$STAGING"
+  "${SSH[@]}" "$HOST" "mkdir -p .local/share/$INSTANCE/plugins/wheel" || fail "could not make the plugins folder on the host"
+  # Compared by content, so an unchanged file keeps its time and reloads no pane.
+  rsync -rlpc --delete -e "${SSH[*]}" "$STAGING/" "$HOST:.local/share/$INSTANCE/plugins/wheel/" ||
     fail "copying the plugins to the host failed"
   link="$(cat <<'EOF'
 set -e
-store="$HOME/.local/share/$1/plugins"
+store="$HOME/.local/share/$1/plugins/wheel"
 dir="$HOME/.wheel/plugins"
 mkdir -p "$dir"
 shift 2
 keep=" "
-for pair in "$@"; do
-  id="${pair%%=*}"; keep="$keep$id "
+for id in "$@"; do
+  keep="$keep$id "
   # A folder someone installed by hand is theirs: never replaced.
   if [ -e "$dir/$id" ] && [ ! -L "$dir/$id" ]; then echo "kept=$id"; continue; fi
-  ln -sfn "$store/${pair#*=}" "$dir/$id.new" && mv -T "$dir/$id.new" "$dir/$id"
+  ln -sfn "$store/plugins/$id" "$dir/$id.new" && mv -T "$dir/$id.new" "$dir/$id"
 done
 for l in "$dir"/*; do
   [ -L "$l" ] || continue
@@ -181,18 +190,17 @@ for l in "$dir"/*; do
 done
 EOF
 )"
-  # shellcheck disable=SC2086
-  report="$(remote "$link" "$LISTEN" $links </dev/null)" || fail "linking the plugins on the host failed"
-  for u in $(sed -n 's/^unlinked=//p' <<<"$report"); do say "unlinked $u, which this Mac no longer has"; done
+  report="$(remote "$link" "$LISTEN" "${PLUGINS[@]}" </dev/null)" || fail "linking the plugins on the host failed"
+  for u in $(sed -n 's/^unlinked=//p' <<<"$report"); do say "unlinked $u, which this checkout no longer has"; done
   for k in $(sed -n 's/^kept=//p' <<<"$report"); do say "left $k alone: the host's ~/.wheel/plugins/$k is a folder, not a link this deploy made"; done
   # A backend already running keeps its old binary until restarted; one never started starts on first use.
   cli='"$HOME/.local/share/$1/server/current/wheel" --url "ws://$2/ws" --token-file "$HOME/.local/share/$1/token"'
   listing="$(remote "$cli plugin ls --json" "$LISTEN" </dev/null)" || fail "wheel plugin ls failed on the host"
-  for id in $(python3 -c 'import json,sys; print(" ".join(p["id"] for p in json.load(sys.stdin) if p.get("scope") == "machine" and (p.get("backend") or {}).get("state") in ("running", "starting")))' <<<"$listing"); do
+  for id in $(python3 -c 'import json,sys; print(" ".join(p["id"] for p in json.load(sys.stdin) if p["id"] in sys.argv[1:] and p.get("scope") == "machine" and (p.get("backend") or {}).get("state") in ("running", "starting")))' "${PLUGINS[@]}" <<<"$listing"); do
     remote "$cli plugin restart \"\$3\"" "$LISTEN" "$id" </dev/null >/dev/null || fail "restarting the $id backend on the host failed"
     say "restarted the $id backend"
   done
-  say "plugins on the host: ${links:-none}"
+  say "plugins on the host: ${PLUGINS[*]}"
   exit 0
 fi
 
