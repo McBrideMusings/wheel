@@ -47,8 +47,6 @@ fn start_as(dir: &Path, local: u16, instance: &str) -> Wheeld {
         .arg("--machine-file")
         .arg(dir.join("wheel.toml"))
         .env("WHEELD_WHERE_WAIT_MS", "500")
-        // Not the person's login shell, whose startup files can outlast login_path::LIMIT under load.
-        .env("SHELL", "/bin/sh")
         .arg("--log-dir")
         .arg(dir)
         .stderr(Stdio::null()),
@@ -445,7 +443,6 @@ async fn a_throwaway_daemon_never_binds_the_machines_listener() {
         .arg("--log-dir")
         .arg(&dir.0)
         .env("HOME", &dir.0)
-        .env("SHELL", "/bin/sh")
         .env("WHEELD_WHERE_WAIT_MS", "500")
         .stderr(Stdio::null()),
     );

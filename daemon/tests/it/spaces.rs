@@ -936,7 +936,7 @@ async fn a_restored_pane_runs_its_still_running_command_again_and_a_hand_made_on
     std::fs::create_dir_all(&dir).unwrap();
     let state_file = dir.join("spaces.json");
     let marker = dir.join("marker");
-    let command = format!("echo ran >> '{}'; sleep 30", marker.display());
+    let command = format!("echo ran >> '{}'; cat", marker.display());
 
     let (url, first_daemon) = start_daemon(Some(state_file.clone())).await;
     let mut ws = connect(&url).await;
@@ -981,8 +981,9 @@ async fn a_restore_does_not_type_again_a_command_that_runs_sudo_or_a_deny_rule_m
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let state_file = dir.join("spaces.json");
-    // A stand-in named sudo, so nothing runs as root.
-    let script = "#!/bin/sh\necho ran >> \"$1\"\nsleep 30\n";
+    // A stand-in named sudo, so nothing runs as root. It runs until its terminal closes: one that ended
+    // on its own would be dropped from its pane, and the restore would have no refusal to say.
+    let script = "#!/bin/sh\necho ran >> \"$1\"\nexec cat\n";
     for name in ["sudo", "serve"] {
         std::fs::write(dir.join(name), script).unwrap();
         std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -9982,7 +9983,7 @@ async fn a_pane_keeps_its_name_and_shows_the_title_its_program_sets() {
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &pane).expect("a terminal");
     // A login shell may set the title again at its next prompt, as Fedora's bash does.
-    common::term_type(&url, TOKEN, &term, "unset PROMPT_COMMAND; printf '\\033]2;\u{2733} Pane names\\007'\r".as_bytes()).await;
+    common::term_type(&url, TOKEN, &term, "unset PROMPT_COMMAND; printf '\\033]2;\\342\\234\\263 Pane names\\007'\r".as_bytes()).await;
     let mut title = None;
     for _ in 0..200 {
         let (spaces, _) = layout(&mut ws).await;
@@ -10354,7 +10355,7 @@ async fn an_exec_pane_reports_how_its_process_ended() {
         site: Some(wheel_proto::PaneSite::Backgrounded),
         exec: true,
     };
-    let slow = created(&mut ws, run(2, "sleep 30")).await;
+    let slow = created(&mut ws, run(2, "cat")).await;
     assert_eq!(exit_of(&mut ws, &slow, None).await, PaneExit::Running);
     // A wait that times out says it still runs.
     assert_eq!(exit_of(&mut ws, &slow, Some(200)).await, PaneExit::Running);
@@ -10402,7 +10403,7 @@ async fn a_restart_never_runs_an_exec_pane_again() {
         site: Some(wheel_proto::PaneSite::Backgrounded),
         exec: true,
     };
-    let running = created(&mut ws, run(2, format!("echo ran >> '{}'; sleep 30", marker.display()))).await;
+    let running = created(&mut ws, run(2, format!("echo ran >> '{}'; cat", marker.display()))).await;
     let done = created(&mut ws, run(3, "exit 5".into())).await;
     lines_when(&marker, 1).await;
     exit_of(&mut ws, &done, Some(10_000)).await;

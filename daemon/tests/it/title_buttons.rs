@@ -66,7 +66,6 @@ async fn start_in(name: &str, state: &str, project_exists: bool) -> (Scratch, Wh
             .arg(&dir.0)
             .arg("--machine-file")
             .arg(dir.0.join("wheel.toml"))
-            .env("SHELL", "/bin/sh")
             .stderr(Stdio::null()),
     );
     let log = dir.0.join("wheeld.log");
