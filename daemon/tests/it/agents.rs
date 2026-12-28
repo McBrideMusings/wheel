@@ -4377,7 +4377,7 @@ async fn an_artifact_lives_until_its_creator_ends_it_and_a_plain_one_never_ends(
         (now + 3590..=now + 3610).contains(&expires_at),
         "{expires_at} vs {now}"
     );
-    let soon = artifact_reply(&mut ws, lived("soon", None, Some(3)))
+    let soon = artifact_reply(&mut ws, lived("soon", None, Some(600)))
         .await
         .unwrap();
     assert!(soon.expires_at.is_some());
@@ -4408,7 +4408,7 @@ async fn an_artifact_lives_until_its_creator_ends_it_and_a_plain_one_never_ends(
     }
 
     // After its seconds, the expiring one goes and the rest stay.
-    daemon.sweep_artifacts_after(5);
+    daemon.sweep_artifacts_after(601);
     assert!(!folder("soon").exists());
     let entries = std::fs::read_to_string(dir.join("wheel.toml")).unwrap();
     assert!(!entries.contains("[artifacts.soon]"), "{entries}");
@@ -4460,7 +4460,7 @@ async fn an_expiring_artifact_in_a_closed_space_is_swept_after_a_restart() {
     .await;
     let (space_id, _) = space(&url, &project.to_string_lossy()).await;
     let mut ws = connect(&url).await;
-    artifact_reply(&mut ws, lived("short", None, Some(1)))
+    artifact_reply(&mut ws, lived("short", None, Some(600)))
         .await
         .unwrap();
     assert!(folder.is_dir());
@@ -4480,7 +4480,7 @@ async fn an_expiring_artifact_in_a_closed_space_is_swept_after_a_restart() {
     // tells it where to look.
     let (_, _, second) =
         start_daemon_with(env!("CARGO_BIN_EXE_wheel-fake-agent"), Some(state_file)).await;
-    second.sweep_artifacts_after(2);
+    second.sweep_artifacts_after(601);
     assert!(!folder.exists(), "{}", folder.display());
     let listed = std::fs::read_to_string(project.join("wheel.toml")).unwrap_or_default();
     assert!(!listed.contains("[artifacts.short]"), "{listed}");
