@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, bail};
 use serde::Deserialize;
 use std::path::PathBuf;
 use tungstenite::Message;
-use wheel_proto::hosts::{SshTarget, host_of, port_of, port_text, query_value as escape};
+use wheel_proto::hosts::{SshTarget, account_home, host_of, is_account_home, port_of, port_text, query_value as escape};
 use wheel_proto::{ClientMsg, ServerMsg};
 
 /// The Keychain service each credential is kept under, the account being the server's id.
@@ -39,12 +39,7 @@ pub struct Place {
 /// on the person's screen; an unbundled build under the account's home gets its own folder, so it
 /// never reads the hosts Wheel.app paired nor asks the Keychain for their credentials.
 pub fn place_for(home: Option<&std::path::Path>, account_home: Option<&std::path::Path>, bundled: bool) -> Place {
-    let same = |a: &std::path::Path, b: &std::path::Path| a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y);
-    let own = match (home, account_home) {
-        (None, _) => true,
-        (Some(h), Some(a)) => same(h, a),
-        (Some(_), None) => false,
-    };
+    let own = is_account_home(home, account_home);
     let base = home.or(account_home).unwrap_or(std::path::Path::new("")).join("Library/Application Support/wheel-gpui");
     match (own, bundled) {
         (true, true) => Place { store: Store::Keychain, dir: base },
@@ -62,19 +57,6 @@ fn bundled(exe: &std::path::Path) -> bool {
     let contents = macos.and_then(std::path::Path::parent);
     let app = contents.and_then(std::path::Path::parent);
     macos.and_then(|p| p.file_name()) == Some("MacOS".as_ref()) && contents.and_then(|p| p.file_name()) == Some("Contents".as_ref()) && app.and_then(|p| p.extension()) == Some("app".as_ref())
-}
-
-/// The account's home directory from the user database, whatever `HOME` says.
-fn account_home() -> Option<PathBuf> {
-    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut out: *mut libc::passwd = std::ptr::null_mut();
-    let mut buf = vec![0 as libc::c_char; 4096];
-    let rc = unsafe { libc::getpwuid_r(libc::getuid(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
-    if rc != 0 || out.is_null() || pw.pw_dir.is_null() {
-        return None;
-    }
-    let dir = unsafe { std::ffi::CStr::from_ptr(pw.pw_dir) };
-    Some(PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(dir.to_bytes())))
 }
 
 fn place() -> Place {

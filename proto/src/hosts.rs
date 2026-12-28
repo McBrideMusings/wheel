@@ -3,6 +3,31 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Whether `home` is the account's own, by the user database, whatever `HOME` says (unset counts as
+/// own). Only then does a client keep credentials in the Keychain: under any other HOME macOS finds
+/// no default keychain and puts a "Keychain Not Found" dialog on the person's screen.
+pub fn is_account_home(home: Option<&std::path::Path>, account_home: Option<&std::path::Path>) -> bool {
+    let same = |a: &std::path::Path, b: &std::path::Path| a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y);
+    match (home, account_home) {
+        (None, _) => true,
+        (Some(h), Some(a)) => same(h, a),
+        (Some(_), None) => false,
+    }
+}
+
+/// The account's home directory from the user database, whatever `HOME` says.
+pub fn account_home() -> Option<std::path::PathBuf> {
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0 as libc::c_char; 4096];
+    let rc = unsafe { libc::getpwuid_r(libc::getuid(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    if rc != 0 || out.is_null() || pw.pw_dir.is_null() {
+        return None;
+    }
+    let dir = unsafe { std::ffi::CStr::from_ptr(pw.pw_dir) };
+    Some(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(dir.to_bytes()).into())
+}
+
 /// How a client reaches a wheeld at an address (ADR-0062).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]

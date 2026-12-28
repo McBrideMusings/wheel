@@ -1,6 +1,7 @@
 //! The servers this `wheel` has added (ADR-0057), each a label and the addresses that reach it
-//! (ADR-0062, `wheel_proto::hosts`): the list in `~/.wheel/servers.toml`, each server's credential in the macOS Keychain (a `0600` file beside the list elsewhere). The local
-//! wheeld is built in and never listed.
+//! (ADR-0062, `wheel_proto::hosts`): the list in `~/.wheel/servers.toml`, each server's credential in the macOS Keychain
+//! (a `0600` file beside the list elsewhere, and on macOS under any HOME but the account's own). The local wheeld is
+//! built in and never listed.
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +11,9 @@ use serde::{Deserialize, Serialize};
 pub const LOCAL: &str = "local";
 
 pub use wheel_proto::hosts::{Address, Host as Server, Route};
+#[cfg(target_os = "macos")]
+use wheel_proto::hosts::is_account_home;
+use wheel_proto::hosts::account_home;
 
 #[derive(Default, Serialize, Deserialize)]
 struct ListFile {
@@ -161,87 +165,101 @@ pub fn label_of(name: &str) -> String {
 #[cfg(target_os = "macos")]
 const SERVICE: &str = "Wheel Server";
 
-/// Keep `credential` for server `id`.
-pub fn credential_set(list: &Path, id: &str, credential: &str) -> Result<(), String> {
+/// Where credentials are kept.
+#[derive(Debug, PartialEq)]
+enum Store {
     #[cfg(target_os = "macos")]
-    {
-        let _ = list;
-        security_framework::passwords::set_generic_password(SERVICE, id, credential.as_bytes())
-            .map_err(|e| format!("keep the credential in the Keychain: {e}"))
+    Keychain,
+    /// One `0600` file per server id in this folder, `credentials/` beside the list.
+    Files(PathBuf),
+}
+
+/// The Keychain only on macOS under the account's own HOME (`is_account_home`).
+fn store(list: &Path, home: Option<&Path>, account_home: Option<&Path>) -> Store {
+    #[cfg(target_os = "macos")]
+    if is_account_home(home, account_home) {
+        return Store::Keychain;
     }
     #[cfg(not(target_os = "macos"))]
-    {
-        use std::io::Write as _;
-        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
-        check_id(id)?;
-        let dir = credentials_dir(list);
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .map_err(|e| format!("create {}: {e}", dir.display()))?;
-        let path = dir.join(id);
-        let _ = std::fs::remove_file(&path);
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .and_then(|mut f| f.write_all(credential.as_bytes()))
-            .map_err(|e| format!("write {}: {e}", path.display()))
+    let _ = (home, account_home);
+    Store::Files(list.parent().unwrap_or(Path::new(".")).join("credentials"))
+}
+
+fn current_store(list: &Path) -> Store {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    store(list, home.as_deref(), account_home().as_deref())
+}
+
+/// Keep `credential` for server `id`.
+pub fn credential_set(list: &Path, id: &str, credential: &str) -> Result<(), String> {
+    match current_store(list) {
+        #[cfg(target_os = "macos")]
+        Store::Keychain => security_framework::passwords::set_generic_password(SERVICE, id, credential.as_bytes())
+            .map_err(|e| format!("keep the credential in the Keychain: {e}")),
+        Store::Files(dir) => file_set(&dir, id, credential),
     }
 }
 
 /// The credential kept for server `id`.
 pub fn credential_get(list: &Path, id: &str) -> Result<String, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = list;
-        security_framework::passwords::get_generic_password(SERVICE, id)
+    match current_store(list) {
+        #[cfg(target_os = "macos")]
+        Store::Keychain => security_framework::passwords::get_generic_password(SERVICE, id)
             .map_err(|e| format!("read the credential for {id} from the Keychain: {e}"))
-            .and_then(|b| String::from_utf8(b).map_err(|e| e.to_string()))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        check_id(id)?;
-        let path = credentials_dir(list).join(id);
-        std::fs::read_to_string(&path)
-            .map(|c| c.trim().to_string())
-            .map_err(|e| format!("read {}: {e}", path.display()))
+            .and_then(|b| String::from_utf8(b).map_err(|e| e.to_string())),
+        Store::Files(dir) => file_get(&dir, id),
     }
 }
 
 /// Forget the credential for server `id`; one already gone is no error.
 pub fn credential_delete(list: &Path, id: &str) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = list;
-        match security_framework::passwords::delete_generic_password(SERVICE, id) {
+    match current_store(list) {
+        #[cfg(target_os = "macos")]
+        Store::Keychain => match security_framework::passwords::delete_generic_password(SERVICE, id) {
             Ok(()) => Ok(()),
             // errSecItemNotFound
             Err(e) if e.code() == -25300 => Ok(()),
             Err(e) => Err(format!("remove the credential for {id} from the Keychain: {e}")),
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        check_id(id)?;
-        let path = credentials_dir(list).join(id);
-        match std::fs::remove_file(&path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(format!("remove {}: {e}", path.display()))
-            }
-            _ => Ok(()),
-        }
+        },
+        Store::Files(dir) => file_delete(&dir, id),
     }
 }
 
-/// Where credentials live off macOS: `credentials/` beside the list.
-#[cfg(not(target_os = "macos"))]
-fn credentials_dir(list: &Path) -> PathBuf {
-    list.parent()
-        .unwrap_or(Path::new("."))
-        .join("credentials")
+fn file_set(dir: &Path, id: &str, credential: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    check_id(id)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| format!("create {}: {e}", dir.display()))?;
+    let path = dir.join(id);
+    let _ = std::fs::remove_file(&path);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut f| f.write_all(credential.as_bytes()))
+        .map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+fn file_get(dir: &Path, id: &str) -> Result<String, String> {
+    check_id(id)?;
+    let path = dir.join(id);
+    std::fs::read_to_string(&path)
+        .map(|c| c.trim().to_string())
+        .map_err(|e| format!("read {}: {e}", path.display()))
+}
+
+fn file_delete(dir: &Path, id: &str) -> Result<(), String> {
+    check_id(id)?;
+    let path = dir.join(id);
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("remove {}: {e}", path.display())),
+        _ => Ok(()),
+    }
 }
 
 /// Whether `selector` names this machine's wheeld: `local`, or the id in `$WHEEL_SERVER_ID` that
@@ -354,6 +372,26 @@ mod tests {
         assert!(check_id("../../.profile").is_err());
         assert!(check_id("/etc/passwd").is_err());
         assert!(check_id("").is_err());
+    }
+
+    #[test]
+    fn a_scratch_home_keeps_credentials_in_a_file_and_never_the_keychain() {
+        let dir = tempfile::tempdir().unwrap();
+        let (list, own) = (dir.path().join("servers.toml"), Path::new("/Users/me"));
+        let files = Store::Files(dir.path().join("credentials"));
+        assert_eq!(store(&list, Some(dir.path()), Some(own)), files);
+        assert_eq!(store(&list, Some(dir.path()), None), files);
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(store(&list, Some(own), Some(own)), Store::Keychain);
+            assert_eq!(store(&list, None, Some(own)), Store::Keychain);
+        }
+        let folder = dir.path().join("credentials");
+        file_set(&folder, "ab-1", "secret").unwrap();
+        assert_eq!(file_get(&folder, "ab-1").unwrap(), "secret");
+        file_delete(&folder, "ab-1").unwrap();
+        file_delete(&folder, "ab-1").unwrap();
+        assert!(file_get(&folder, "ab-1").is_err());
     }
 
     #[test]

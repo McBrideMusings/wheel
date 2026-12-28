@@ -4,8 +4,8 @@
 # its id; `--server` reaches A's spaces and not B's; a renamed label still resolves by id; disable
 # refuses; a dead address ahead of a live one is passed over and the live one remembered (ADR-0062);
 # an address that now leads to B is refused naming both ids; `remove` forgets it. The list
-# goes to a scratch file (WHEEL_SERVERS_FILE); the credential goes to the login Keychain under
-# "Wheel Server" and the scratch server's id, and `remove` takes it out. Then the ssh:// route through
+# goes to a scratch file (WHEEL_SERVERS_FILE); `wheel` runs under a scratch HOME, where it keeps the
+# credential in a file beside the list and never the login Keychain. Then the ssh:// route through
 # this Mac's sshd (skipped when it needs a prompt). Prints PASS or FAIL per
 # check. Uses no GUI; kills what it starts by pid.
 #
@@ -21,7 +21,6 @@ pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
 port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 cleanup() {
-  [ -n "${A_ID:-}" ] && security delete-generic-password -s "Wheel Server" -a "$A_ID" > /dev/null 2>&1
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null && wait "$p" 2>/dev/null; done
 }
 trap cleanup EXIT
@@ -30,7 +29,7 @@ trap cleanup EXIT
 start() {
   mkdir -p "$1/support" "$1/logs"
   printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$3" > "$1/machine.toml"
-  "$WHEELD" --listen "127.0.0.1:$2" --support-dir "$1/support" --machine-file "$1/machine.toml" \
+  "$WHEELD" --usage-fixture "$T/usage.json" --listen "127.0.0.1:$2" --support-dir "$1/support" --machine-file "$1/machine.toml" \
     --log-dir "$1/logs" --cli "$WHEEL" >> "$1/wheeld.out" 2>&1 &
   PIDS+=($!)
   for _ in $(seq 1 100); do
@@ -42,11 +41,12 @@ start() {
 # local <dir> <port> <args...>: a command on that wheeld's local listener.
 local_w() { local d=$1 p=$2; shift 2; env -u WHEEL_PANE -u WHEEL_SPACE "$WHEEL" --url "ws://127.0.0.1:$p/ws" --token-file "$d/support/token" "$@"; }
 # w <args...>: a command that names its server with --server, from inside a pane's environment.
-w() { env WHEEL_SERVERS_FILE="$T/servers.toml" WHEEL_PANE=p999999 "$WHEEL" "$@"; }
+w() { env HOME="$T/home" WHEEL_SERVERS_FILE="$T/servers.toml" WHEEL_PANE=p999999 "$WHEEL" "$@"; }
 id_of() { local_w "$1" "$2" status --json | python3 -c "import json,sys; print(json.load(sys.stdin)['host']['id'])"; }
 
 rm -rf "$T"
-mkdir -p "$T"
+mkdir -p "$T/home"
+echo '{"accounts": []}' > "$T/usage.json"
 AL=$(port); AR=$(port); BL=$(port); BR=$(port)
 start "$T/a" "$AL" "$AR"
 start "$T/b" "$BL" "$BR"
@@ -60,7 +60,7 @@ OUT=$(w server add "$CODE" --label dev 2>&1)
 echo "$OUT" | grep -q "paired with dev ($A_ID)" && pass "server add pairs and records the id ($A_ID)" || fail "server add: $OUT"
 grep -q "id = \"$A_ID\"" "$T/servers.toml" && pass "servers.toml holds the id" || fail "servers.toml holds the id"
 grep -qi "credential" "$T/servers.toml" && fail "servers.toml holds no credential" || pass "servers.toml holds no credential"
-security find-generic-password -s "Wheel Server" -a "$A_ID" > /dev/null 2>&1 && pass "the credential is in the Keychain" || fail "the credential is in the Keychain"
+[ -s "$T/credentials/$A_ID" ] && pass "the credential is in a file beside the list" || fail "no credential file for $A_ID"
 local_w "$T/a" "$AL" remote devices | grep -q "wheel CLI on" && pass "A lists the CLI as a device" || fail "A lists the CLI as a device"
 
 SPACES=$(w --server dev space ls 2>&1)
@@ -82,22 +82,13 @@ echo "$STATUS" | grep -q "^box .*ok:" && pass "server status reports box ok" || 
 # one, fails on the dead one, reaches A on the third, and remembers it.
 DEAD=$(port)
 python3 - "$T/servers.toml" "wss://127.0.0.1:$DEAD/ws" <<'PY'
-import json, sys, tomllib
+import re, sys
 path, dead = sys.argv[1], sys.argv[2]
-with open(path, "rb") as f:
-    data = tomllib.load(f)
-server = data["server"][0]
-real = server["addresses"][0]
-server["addresses"] = [{"route": "ssh", "url": "ssh://me@127.0.0.1"}, {"route": "https", "url": dead, "fingerprint": real["fingerprint"]}, real]
-server["answered"] = dead
-value = lambda v: str(v).lower() if isinstance(v, bool) else json.dumps(v)
-lines = []
-for s in data["server"]:
-    lines += ["[[server]]"] + [f"{k} = {value(v)}" for k, v in s.items() if k != "addresses"]
-    for a in s["addresses"]:
-        lines += ["", "[[server.addresses]]"] + [f"{k} = {value(v)}" for k, v in a.items()]
-    lines.append("")
-open(path, "w").write("\n".join(lines))
+head, table, real = open(path).read().partition("[[server.addresses]]")
+fingerprint = re.search(r"^fingerprint = .*$", real, re.M).group(0)
+head = re.sub(r"^answered = .*\n", "", head, flags=re.M).rstrip()
+ahead = f'[[server.addresses]]\nroute = "ssh"\nurl = "ssh://me@127.0.0.1"\n\n[[server.addresses]]\nroute = "https"\nurl = "{dead}"\n{fingerprint}\n\n'
+open(path, "w").write(f'{head}\nanswered = "{dead}"\n\n{ahead}{table}{real}')
 PY
 REAL_URL="wss://127.0.0.1:$AR/ws"
 w server list | grep -q "ssh://me@127.0.0.1, wss://127.0.0.1:$DEAD/ws, $REAL_URL" && pass "server list shows the addresses in order" || fail "server list: $(w server list 2>&1)"
@@ -121,7 +112,7 @@ echo "$OUT" | grep -q "another wheeld" && echo "$OUT" | grep -q "$A_ID" && echo 
 echo "$OUT" | grep -q only-on-a && fail "the refused server's spaces are not listed" || pass "the refused server's spaces are not listed"
 
 w server remove box > /dev/null
-security find-generic-password -s "Wheel Server" -a "$A_ID" > /dev/null 2>&1 && fail "remove deletes the credential" || pass "remove deletes the credential"
+[ -e "$T/credentials/$A_ID" ] && fail "remove deletes the credential" || pass "remove deletes the credential"
 w server list | grep -q box && fail "remove drops the entry" || pass "remove drops the entry"
 
 # The ssh:// route (ADR-0062), through this Mac's own sshd and the person's keys: the far end's

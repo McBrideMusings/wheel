@@ -26,6 +26,6 @@ tls = ["dep:rustls", "dep:sha2", "dep:libc", "dep:webpki-roots"]
 # The pairing code `wheel remote pair` and `wheeld pair` print, and its QR (`pairing`).
 pairing = ["dep:qrcode"]
 # A saved remote host and its addresses (`hosts`), which the Mac app and the CLI keep.
-hosts = []
+hosts = ["dep:libc"]
 # A client's `GET /file` (`fetch`), which the Mac app and the CLI send.
 fetch = ["tls", "hosts", "dep:tokio", "dep:tokio-rustls", "dep:hyper", "dep:hyper-util", "dep:http-body-util"]
