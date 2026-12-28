@@ -129,6 +129,12 @@ public struct SavedHost: Codable, Sendable, Equatable {
         return host
     }
 
+    /// The id a client routes this wheeld by: the one kept when it paired, whatever its status
+    /// reports since; `reported` (`status.host.id`) only where none was kept.
+    public static func serverId(saved: SavedHost?, pairing: Pairing?, reported: String?) -> String? {
+        saved?.server ?? pairing?.server ?? reported.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// Whether `other` is this wheeld: the same server id, else, while either has none, a shared address.
     public func isSame(as other: SavedHost) -> Bool {
         if let id = server, let theirs = other.server { return id == theirs }

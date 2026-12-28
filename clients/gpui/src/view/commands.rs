@@ -7,6 +7,7 @@ use super::*;
 use crate::{actions::{self, Action}, command_palette::{CommandPalette, Item, Mode, MoveSpace, OpenPane, OpenSpace, PaletteAction, Verb}, keymap::{KeyChord, Keymap}};
 use gpui::Keystroke;
 use wheel_proto::{Dir, StartKind};
+use crate::browser::Press;
 use crate::layout::picker_card;
 
 /// Replacing a pane that runs nothing, asked only when it holds unsaved edits.
@@ -29,6 +30,8 @@ pub struct Confirmation {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
+    /// The pane pressed, which a mirror's source differs from.
+    ReloadPane(String),
     ClosePane(String),
     CloseSpace(String),
     /// Close Other Spaces in Window: every space listed goes.
@@ -155,6 +158,7 @@ impl Client {
             "switch-view" => self.focused_leaf().is_some_and(|l| self.other_view(&l).is_some()),
             // Voice talks to another agent and the keyboard is in an agent pane (spike voice-away-mac, Moved).
             "voice-here" => self.focused_leaf().and_then(|l| l.agent).is_some_and(|a| self.voice_slot(&a) == crate::voice::Slot::Hidden),
+            "reload-pane" => if routing { has_pane() } else { self.focused_leaf().is_some_and(|l| crate::pane_header::Control::Reload.applies(crate::pane_header::leaf_kind(&l)) && self.can_reload(&l)) },
             other if header_item(other).is_some() => {
                 let Some(leaf) = self.focused_leaf() else { return false };
                 let control = crate::pane_header::Control::ALL.into_iter().find(|c| crate::actions::header_actions(*c).contains(&other));
@@ -484,6 +488,50 @@ impl Client {
             _ => None,
         }
     }
+    /// Whether `leaf` can reload now: a browser reloads this client's own page; any other pane needs a wheeld that
+    /// answers and has the op.
+    pub(super) fn can_reload(&self, leaf: &Leaf) -> bool {
+        leaf.kind == "browser" || self.link == Link::Up && self.server_has("pane_reload")
+    }
+    /// ⌘R: reload `pane`. A mirror reloads its source; a terminal with a command running asks first.
+    pub fn ask_reload_pane(&mut self, pane: &str) {
+        let Some(leaf) = self.leaf(pane) else { return };
+        if !self.can_reload(&leaf) {
+            return self.log(format!("pane {pane}: reload not available"));
+        }
+        let target = reload_target(&leaf).to_owned();
+        self.log(format!("pane {pane}: reload {} {target}", leaf.kind));
+        if leaf.kind == "terminal" {
+            self.ask_ending(vec![target], "Did you mean to reload this pane?", "Reload Pane", Pending::ReloadPane(pane.to_owned()));
+        } else {
+            self.run_pending(Pending::ReloadPane(pane.to_owned()));
+        }
+    }
+    /// Reload what `pane` shows. A browser reloads this Mac's page, as its row's button does, and no other
+    /// client's. Any other kind sends `pane_reload` for the source; a mirror's own page is drawn under its own
+    /// id, which that message does not name, so it is reloaded here.
+    fn reload_now(&mut self, pane: &str) {
+        let Some(leaf) = self.leaf(pane) else { return };
+        let target = reload_target(&leaf).to_owned();
+        if leaf.kind == "browser" {
+            let press = |loading| if loading { Press::Stop } else { Press::Reload };
+            // A mirror's source is pressed without `browser_press`, which would move the keyboard to it.
+            if target != pane {
+                if let Some(loading) = self.browser_state(&target).map(|s| s.loading) {
+                    self.press(format!("browser {target} {:?}", press(loading)));
+                    self.native.browser(&target, if loading { "stop" } else { "reload" }, serde_json::json!({}));
+                }
+            }
+            if let Some(loading) = self.browser_state(pane).map(|s| s.loading) {
+                self.browser_press(pane, press(loading));
+            }
+            return;
+        }
+        if target != pane {
+            self.reload_shown(pane);
+        }
+        self.send_layout(|req| ClientMsg::PaneReload { req: Some(req), pane: target, set: Default::default(), unset: vec![] });
+    }
     /// ⌘W: close `pane`, asking first when it is running something.
     pub fn ask_close_pane(&mut self, pane: &str) {
         if self.leaf(pane).is_none() {
@@ -539,6 +587,7 @@ impl Client {
     }
     pub(super) fn run_pending(&mut self, run: Pending) {
         match run {
+            Pending::ReloadPane(pane) => self.reload_now(&pane),
             Pending::ClosePane(pane) => self.send_layout(|req| ClientMsg::PaneClose { req: Some(req), pane, force: true }),
             Pending::CloseSpace(id) => self.send_layout(|req| ClientMsg::SpaceClose { req: Some(req), id, if_empty: false }),
             Pending::CloseSpaces(ids) => {
@@ -1229,17 +1278,30 @@ fn header_item(action: &str) -> Option<&'static str> {
         "copy-pane-image" => "screenshot",
         "record-pane" => "record",
         "pane-info" => "info",
+        "reload-pane" => "reload",
         "browser-back" => "browser:back",
         "browser-forward" => "browser:forward",
-        "browser-reload" => "browser:reload",
         "browser-home" => "browser:home",
         _ => return None,
     })
 }
 
+/// The pane a reload of `leaf` is for: a mirror's source, else itself.
+fn reload_target(leaf: &Leaf) -> &str {
+    leaf.mirror.as_ref().map_or(&leaf.id, |m| &m.source)
+}
+
 #[cfg(test)]
 mod palette_name_tests {
     use super::*;
+
+    #[test]
+    fn a_mirror_reloads_its_source() {
+        let mut leaf = Leaf { id: "p2".into(), kind: "web".into(), label: "p2".into(), term: None, url: None, scope: None, agent: None, harness: None, name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, pinned: false, program: None, files: None, page: None };
+        assert_eq!(reload_target(&leaf), "p2");
+        leaf.mirror = Some(crate::layout::Mirror { source: "p1".into(), title: "a · web".into() });
+        assert_eq!(reload_target(&leaf), "p1");
+    }
 
     #[test]
     fn a_pane_is_called_what_its_header_shows() {

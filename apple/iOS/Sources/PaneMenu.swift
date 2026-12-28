@@ -101,6 +101,10 @@ struct PaneItems: View {
                     ask.showingInfo = true
                 }
             }
+            if kind.offersReload {
+                Button("Reload", systemImage: "arrow.clockwise") { ask.run { model.askReloadPane(pane) } }
+                    .disabled(!model.serverOffer.has("pane_reload"))
+            }
             // A submenu ignores `disabled`, so with no server it gives way to a button that is off.
             if model.isConnected {
                 Menu {
@@ -241,7 +245,7 @@ struct SpaceItems: View {
 
 enum PaneMenuDrive {
     /// Runs one menu item without the confirmation a finger would answer, for the debug launch
-    /// variable `WHEEL_MENU`: `wait:<seconds>`, `split-right`, `close`, `view-chat`, `view-terminal`,
+    /// variable `WHEEL_MENU`: `wait:<seconds>`, `split-right`, `close`, `reload`, `view-chat`, `view-terminal`,
     /// `kind-empty`, `kind-terminal`, `kind-agent:<name>`, `kind-web:<artifact name>`,
     /// `kind-browser[:<url>]`.
     @MainActor static func drive(_ item: String, model: PhoneModel, pane: String, kind: PaneKind) async {
@@ -251,6 +255,8 @@ enum PaneMenuDrive {
         switch parts.first ?? "" {
         case "split-right": model.split(pane, .right)
         case "close": model.closePane(pane)
+        // Asks first, as the menu does, for a terminal running a command.
+        case "reload": model.askReloadPane(pane)
         case "view-chat": model.switchView(pane, to: .agent)
         case "view-terminal": model.switchView(pane, to: .terminal)
         case "kind-empty": model.setKind(pane, .empty)

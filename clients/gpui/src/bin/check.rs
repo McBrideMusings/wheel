@@ -5306,6 +5306,11 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     let (ok, out, err) = run_pumped(&["space", "new", "--dir", &drag_dir.to_string_lossy(), "--name", "dragged"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space new for the drag failed: {err}");
     let dragged = out.trim().to_owned();
+    // The app's server directory offers to run window commands, `space move` into a window among
+    // them; it stays for `window_commands` and the server restart.
+    let local = Endpoint::new(&default_url(), &default_token_file())?;
+    cx.update(|cx| wheel_gpui::directory::start(cx, local, true));
+    pump(&mut connection, 1000, &mut layouts, window, cx).await?;
     let (ok, out, err) = run_pumped(&["space", "move", &dragged, &id1], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space move to window 1 failed: {err} {out}");
     let spaces_of = |c: &Client, session: &str| -> Vec<String> { c.layout_lists().0.into_iter().find(|s| s.id == session).map(|s| s.spaces).unwrap_or_default() };
@@ -5814,9 +5819,9 @@ async fn pane_drag_out_of_window(run: Run, f1: Vec<f32>, f2: Vec<f32>, id1: Stri
 async fn window_commands(run: Run, first_session: Option<String>, id1: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
     #[allow(unused_variables, unused_mut)]
     let Run { mut connection, mut layouts, window, native, markers, output } = run;
-    // `wheel window` and the window menus (wheel-ynjo.7.2; AppModel+Windows.swift): this app
-    // offers to run window commands; wheeld forwards each to the newest window that offered, which
-    // answers from the app's list of windows and acts on the others through their handles.
+    // `wheel window` and the window menus (wheel-ynjo.7.2; AppModel+Windows.swift): the app's
+    // server directory offers to run window commands, and answers each from the app's list of
+    // windows, acting on them through their handles.
     let window_ls = |out: &str| -> Result<Value> { serde_json::from_str(out).map_err(|e| anyhow::anyhow!("wheel window ls --json printed {out:?}: {e}")) };
     let (ok, out, err) = run_pumped(&["window", "ls", "--json"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel window ls failed: {err}");
@@ -10599,10 +10604,6 @@ async fn server_lifecycle_and_restart(run: Run, native_panes: Vec<(String, Strin
     let (word_before, control_log): (String, Vec<String>) = window.update(cx, |c, _, _| (c.server_status_word().word, log_lines(c, "daemon ")))?;
     ensure!(control_kind == "commands" && word_before == "Running", "over the fixture wheeld the control is {control_kind} and the word {word_before}");
     ensure!(control_log.is_empty(), "a bundled-server line over the fixture wheeld: {control_log:?}");
-    // The restart state every surface reads lives in the server directory, which the app starts at launch.
-    let local = Endpoint::new(&default_url(), &default_token_file())?;
-    cx.update(|cx| wheel_gpui::directory::start(cx, local));
-    pump(&mut connection, 1000, &mut layouts, window, cx).await?;
     std::fs::write(&request, "1.5")?;
     let (mut saw_down, mut down_reason, mut up_again) = (false, String::new(), false);
     let mut banner_while_down = String::new();

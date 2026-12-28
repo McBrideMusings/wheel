@@ -51,6 +51,17 @@ extension PhoneModel {
         askEnding(space.allPanes.map(\.id), title: "Close \(space.name)?", button: "Close Space") { [weak self] _ in self?.closeSpace(space.id) }
     }
 
+    /// Reload what `pane` shows (ADR-0065): a mirror reloads its source, and a terminal running a command asks first.
+    func askReloadPane(_ pane: String) {
+        guard isConnected, serverOffer.has("pane_reload"), let kind = kind(ofPane: pane) else {
+            return Log.info("reload \(pane): not available")
+        }
+        let source = mirror(pane)?.source ?? pane
+        Log.info("reload \(pane): \(kind.name) \(source)")
+        guard case .terminal = kind else { return reload(pane, source: source) }
+        askEnding([source], title: "Reload this pane?", button: "Reload Pane") { [weak self] _ in self?.reload(pane, source: source) }
+    }
+
     /// Move `pane` to `dir`, asking first when that ends what it runs.
     func askChangeDir(_ pane: String, to dir: String) {
         let empty = kind(ofPane: pane) == .empty

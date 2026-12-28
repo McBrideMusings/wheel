@@ -187,6 +187,8 @@ enum Handed {
 }
 
 thread_local! {
+    /// Whether the app runs hidden, for a window a command opens.
+    static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ENTRIES: RefCell<Vec<Entry>> = RefCell::default();
     static ASKS: RefCell<Option<mpsc::UnboundedSender<Ask>>> = RefCell::default();
     /// Watches the server list's folder for as long as the app runs.
@@ -207,7 +209,8 @@ fn log(line: String) {
 
 /// Start the directory on this Mac's wheeld and every enabled paired one, and the task that runs
 /// what windows ask.
-pub fn start(cx: &mut App, local: Endpoint) {
+pub fn start(cx: &mut App, local: Endpoint, hidden: bool) {
+    HIDDEN.set(hidden);
     let (asks, mut asked) = mpsc::unbounded();
     ASKS.with(|a| *a.borrow_mut() = Some(asks));
     add(cx, local, "This Mac".into());
@@ -398,6 +401,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
     let mut made: Option<(String, String)> = None;
     let mut failed: Option<(String, String)> = None;
     let shown = crate::window_shows(cx, key);
+    let mut owed = None;
     let changed = ENTRIES.with(|e| {
         let mut entries = e.borrow_mut();
         let Some(entry) = entries.iter_mut().find(|e| e.group.key == key) else { return false };
@@ -412,7 +416,11 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 entry.group.unpaired = false;
                 entry.group.behind = None;
                 entry.redialled_by = None;
-                // wheeld forgot every subscription with the old socket.
+                // wheeld forgot every offer and subscription with the old socket. The app offers
+                // here, once per wheeld, so one no window shows still has its panes pictured and
+                // takes `wheel window` commands.
+                send(entry, &ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac });
+                send(entry, &ClientMsg::WindowOffer {});
                 for i in 0..entry.relays.len() {
                     subscribe_relay(entry, i);
                 }
@@ -443,10 +451,15 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 lose_relays(entry, &mut handed);
             }
             Event::Refused { op } => log(format!("server {key}: refused `{op}`")),
-            // Only a window that offered to render is handed one.
-            Event::DrawAlone { .. } | Event::Inspect { .. } => {}
+            asked @ (Event::DrawAlone { .. } | Event::Inspect { .. }) => owed = Some(Owed::Page(asked)),
             Event::Message(message) => {
                 relay_message(entry, &message, &mut handed);
+                match message.as_ref() {
+                    // The directory draws no pane: a window that does answers, else one draws it alone.
+                    ServerMsg::RenderPane { id, .. } => send(entry, &ClientMsg::RenderRefused { id: *id, message: "not shown".into() }),
+                    ServerMsg::WindowRequest { id, command } => owed = Some(Owed::Window(*id, command.clone())),
+                    _ => {}
+                }
                 if let ServerMsg::Status { host, .. } = message.as_ref() {
                     if !host.name.is_empty() {
                         entry.group.name = host.name.clone();
@@ -519,6 +532,9 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
         forget_asker(&mut entry.group);
         before != entry.group
     });
+    if let Some(owed) = owed {
+        answer(cx, key, owed);
+    }
     if let Some((window, session)) = made {
         switch(cx, &window, key, &session);
     }
@@ -534,6 +550,42 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
     if changed {
         crate::refresh_windows(cx);
         serve_servers(cx);
+    }
+}
+
+/// What `key`'s wheeld asked of the app, run once the entries are free: it opens and reads windows.
+enum Owed {
+    Page(Event),
+    Window(u64, wheel_proto::WindowCommand),
+}
+
+fn answer(cx: &mut App, key: &str, owed: Owed) {
+    let Some((endpoint, out, sessions, spaces)) = ENTRIES.with(|e| e.borrow().iter().find(|e| e.group.key == key).map(|e| (e.endpoint.clone(), e.out.clone(), e.layout_sessions.clone(), e.spaces.clone()))) else { return };
+    let drawer = |cx: &App, pane: &str| crate::view::Drawer { endpoint: endpoint.clone(), out: out.clone(), size: crate::view::unshown_size(cx, &spaces, pane) };
+    match owed {
+        Owed::Page(Event::DrawAlone { id, pane, full }) => {
+            let drawer = drawer(cx, &pane);
+            crate::view::draw_alone(cx, drawer, id, pane, full);
+        }
+        Owed::Page(Event::Inspect { id, pane, action, arg }) => {
+            let drawer = drawer(cx, &pane);
+            crate::view::inspect(cx, drawer, id, pane, action, arg);
+        }
+        Owed::Page(_) => {}
+        Owed::Window(id, command) => {
+            let asked = crate::Asked { endpoint, sessions, spaces, hidden: HIDDEN.get() };
+            let answer = match crate::run_window_command(cx, asked, &command) {
+                Ok(data) => {
+                    log(format!("server {key}: window command {command:?} answered: {data}"));
+                    ClientMsg::WindowAnswer { id, data: Some(data), error: None }
+                }
+                Err(error) => {
+                    log(format!("server {key}: window command {command:?} refused: {error}"));
+                    ClientMsg::WindowAnswer { id, data: None, error: Some(error) }
+                }
+            };
+            let _ = out.send(crate::daemon::frame(&answer));
+        }
     }
 }
 
@@ -1107,6 +1159,19 @@ mod relay_tests {
             let status = serde_json::from_value(json!({"ev": "status", "version": "", "uptime_secs": 0, "log_path": "", "terms": [], "perms": [], "spaces": [], "host": {"exe": "", "folders": [], "id": "b", "name": "mac", "source": "old", "staged": "old"}})).unwrap();
             on_event(cx, "b", Event::Message(Box::new(status)));
             assert!(groups()[0].restart.kept_old());
+        });
+    }
+
+    #[gpui::test]
+    fn a_server_no_window_shows_still_has_the_app_s_offers(cx: &mut gpui::TestAppContext) {
+        let sent = server_b();
+        cx.update(|cx| {
+            on_event(cx, "b", Event::Up(Box::new(Endpoint::remote("wss://b/ws", "b", "t", ""))));
+            let ops: Vec<_> = frames(&sent).iter().map(|f| f["op"].clone()).collect();
+            assert_eq!(ops, ["render_offer", "window_offer"]);
+            on_event(cx, "b", Event::Message(Box::new(ServerMsg::RenderPane { id: 7, pane: "p1".into(), full: false })));
+            let out = frames(&sent);
+            assert_eq!((out[0]["op"].as_str(), out[0]["id"].as_u64()), (Some("render_refused"), Some(7)), "{out:?}");
         });
     }
 

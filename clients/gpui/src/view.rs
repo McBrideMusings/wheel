@@ -4,7 +4,7 @@
 //! terminal, web and browser pane. An agent pane draws its transcript, an empty pane offers
 //! what it can become; only a kind this build does not know is drawn as unimplemented.
 mod alone;
-pub use alone::{draw_alone, inspect};
+pub use alone::{Drawer, draw_alone, inspect, unshown_size};
 mod card_rows;
 mod body;
 pub(crate) use wheel_plugin_view::{scoped, timing};
@@ -919,12 +919,7 @@ impl Client {
                         // `pane_reload`: a web pane's page opens again, a browser reloads its page, a plugin pane runs its script from the top.
                         ServerMsg::PaneReload { .. } if self.parked => return false,
                         ServerMsg::PaneReload { pane } => {
-                            self.open_waiting_view(pane);
-                            self.reload_embedded_page(pane);
-                            if self.opened.contains_key(pane) {
-                                self.native.reload(pane);
-                            }
-                            self.reload_plugin(pane);
+                            self.reload_shown(pane);
                             return false;
                         }
                         ServerMsg::FileChanged { path, cwd, resolved, found } => {
@@ -1072,7 +1067,11 @@ impl Client {
                             }
                             return false;
                         }
-                        ServerMsg::AgentQueued { req, agent, turn } => self.on_queued(*req, agent, *turn),
+                        ServerMsg::AgentQueued { req, agent, turn } => {
+                            // A busy agent's reload is answered this way too.
+                            self.layout_reqs.remove(req);
+                            self.on_queued(*req, agent, *turn)
+                        }
                         ServerMsg::Ok { req } => self.on_agent_answer(*req, None),
                         ServerMsg::LeaseClaimed { req, owner, .. } => self.on_lease_claimed(*req, owner),
                         ServerMsg::Lease { key, owner } => self.on_lease(key, owner.as_deref()),
@@ -1171,13 +1170,11 @@ impl Client {
                 self.server_source_logged = None;
                 // The last connection's host says nothing about this wheeld until its `status`.
                 self.settings.host = None;
-                // This window draws its panes as PNGs for `wheel pane shot` and runs `wheel pane
-                // eval|dom|record` in its browser panes: wheeld may send it `render_pane` and `inspect_pane`.
-                // A pane drawn alone answers only the shot that opened it, through the window that asked.
+                // This window draws its panes as PNGs for `wheel pane shot`: the connection asks
+                // it for the ones it draws. The directory offers for the app whatever no window
+                // shows (`directory.rs`). A pane drawn alone answers only the shot that opened it.
                 if self.solo.is_none() {
                     self.send(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac });
-                    // This app owns its windows: wheeld may forward `wheel window` commands to it.
-                    self.send(&ClientMsg::WindowOffer {});
                 }
                 // Each term the panes draw streams again on this connection; its replay redraws it.
                 self.reattach_terms();
@@ -2897,6 +2894,21 @@ impl Client {
         let waiting = self.space().and_then(|s| s.shown().find(|l| l.id == pane)).filter(|l| self.native_view_waits(l)).cloned();
         if let Some(leaf) = waiting {
             self.open_native_view(&leaf);
+        }
+    }
+    /// Load what this window draws for `pane` again: its page, its plugin script, its file tree and file (unsaved
+    /// edits kept), or the settings.
+    pub(super) fn reload_shown(&mut self, pane: &str) {
+        self.log(format!("pane {pane}: reloading what this window shows"));
+        self.open_waiting_view(pane);
+        self.reload_embedded_page(pane);
+        if self.opened.contains_key(pane) {
+            self.native.reload(pane);
+        }
+        self.reload_plugin(pane);
+        self.files_reload(pane);
+        if self.leaf(pane).is_some_and(|l| l.kind == "settings") {
+            self.ask_settings();
         }
     }
     /// Close the view of a pane that left, switched to a kind with no page view, or was

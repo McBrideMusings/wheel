@@ -8,7 +8,6 @@ use super::settings::{DIM, LINE, TEXT};
 use crate::windows::{self, Record};
 use gpui::WindowBounds;
 use serde_json::{Value, json};
-use wheel_proto::WindowCommand;
 
 /// How long a space moved into this window's session waits to be shown, in ms (`pendingActive`).
 const PLACE_WAIT_MS: u64 = 10_000;
@@ -259,23 +258,6 @@ impl Client {
                 self.reveal_pane(&pane);
             }
         }
-    }
-
-    // MARK: Answering wheeld
-
-    /// Send what a window command came to back to wheeld, and log it.
-    pub fn window_answer(&mut self, id: u64, command: &WindowCommand, result: Result<Value, String>) {
-        let message = match result {
-            Ok(data) => {
-                self.log(format!("window command {command:?} answered: {data}"));
-                ClientMsg::WindowAnswer { id, data: Some(data), error: None }
-            }
-            Err(error) => {
-                self.log(format!("window command {command:?} refused: {error}"));
-                ClientMsg::WindowAnswer { id, data: None, error: Some(error) }
-            }
-        };
-        self.send(&message);
     }
 
     // MARK: Drawing

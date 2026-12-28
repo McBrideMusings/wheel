@@ -51,6 +51,8 @@ struct HomeView: View {
         .onAppear { if page == nil { page = ObjectIdentifier(servers.servers.first ?? servers.adding) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home")
+        // With no host the pages are zero points tall, which would squeeze the empty state to nothing.
+        .frame(maxHeight: .infinity)
         .background(Racks.Tone.bgList.color.ignoresSafeArea())
         .overlay {
             if servers.servers.isEmpty {
