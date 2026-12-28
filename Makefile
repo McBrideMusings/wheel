@@ -22,6 +22,8 @@ dev: ## Run wheeld from source on its default port
 test: test-rust test-wheelkit test-wheelui test-wheelluau test-scripts ## Run every test suite
 
 test-rust: ## Every Rust test through cargo-nextest (tools/nextest), then the doctests
+	cd $(ROOT) && tools/nextest run --no-run
+	$(ROOT)/tools/prune-objects.py
 	cd $(ROOT) && tools/nextest run
 	cd $(ROOT) && cargo test --doc
 
@@ -46,6 +48,7 @@ test-wheelluau: ## swift test on WheelLuau (the pane-script VM)
 test-scripts: ## The shell tests that need no daemon or app
 	bash $(ROOT)/artifacts/companion/sessions.test.sh
 	bash $(ROOT)/tools/tests/snapshot-run.sh
+	bash $(ROOT)/tools/tests/prune-objects.sh
 	bash $(ROOT)/tools/tests/linux-plugins.sh
 	bash $(ROOT)/tools/tests/linux-hosts.sh
 	bash $(ROOT)/tools/tests/linux-pages.sh
