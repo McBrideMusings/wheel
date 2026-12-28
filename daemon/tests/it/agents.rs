@@ -52,15 +52,11 @@ async fn start_daemon_timed(
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     // Its instance directory is the one holding the state file, as it is in production.
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let instance = state_file
         .as_ref()
         .and_then(|p| p.parent())
         .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| {
-            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            std::env::temp_dir().join(format!("wheel-agents-instance-{}-{n}", std::process::id()))
-        });
+        .unwrap_or_else(|| common::instance_dir("wheel-agents-instance-"));
     let state = wheeld::AppState::new(
         "/dev/null".into(),
         TOKEN.into(),

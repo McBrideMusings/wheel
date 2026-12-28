@@ -119,6 +119,13 @@ pub fn remove(dir: &Path) {
     std::fs::remove_dir_all(dir).unwrap_or_else(|e| panic!("cannot remove {}: {e}", dir.display()));
 }
 
+/// A new daemon instance directory on every call. A name built from the process id comes round
+/// again, and the folder an earlier run left there still holds its machine `wheel.toml`, hooks and all.
+#[allow(dead_code)]
+pub fn instance_dir(prefix: &str) -> PathBuf {
+    tempfile::Builder::new().prefix(prefix).tempdir().unwrap().keep()
+}
+
 /// A folder removed when the test ends. A test that fails keeps it, to be looked into.
 #[allow(dead_code)]
 pub struct Scratch(pub PathBuf);
