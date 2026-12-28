@@ -144,6 +144,17 @@ w pane page "$BROWSER" "http://127.0.0.1:$LPORT/open" >/dev/null || fail "pane p
 wait_is 'js "$BROWSER" "document.title"' open || fail "the unfinished page committed"
 reloads "a page that never finishes" "$BROWSER" /open
 
+# Back to a page that no longer answers: enough pages in between that WebKit's back/forward cache has let it go.
+address() { st --arg p "$1" '.panes[$p].browser.address'; }
+visit() { w pane page "$BROWSER" "http://127.0.0.1:$LPORT/$1" >/dev/null && wait_is 'js "$BROWSER" "location.pathname + location.search"' "/$1" || fail "pane page $1"; }
+for page in once next 'next?1' 'next?2' 'next?3' 'next?4' 'next?5'; do visit "$page"; done
+eq "one request for the page that answers once" "$(hits /once)" 1
+js "$BROWSER" 'history.go(-6)' >/dev/null
+check "Back asks the server for the page again" wait_is 'hits /once' 2
+reloads "a page Back is waiting on" "$BROWSER" /once
+eq "and the browser stays on it" "$(address "$BROWSER")" "http://127.0.0.1:$LPORT/once"
+eq "with the pages ahead still there" "$(st --arg p "$BROWSER" '.panes[$p].browser.can_go_forward')" true
+
 # --- a terminal ------------------------------------------------------------------------------------
 sleep 2
 T1="$(term_of "$TERM")"

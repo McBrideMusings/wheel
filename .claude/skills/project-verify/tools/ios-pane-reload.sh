@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # § Reload any pane (ADR-0065), on the iPhone, with real taps by WheelPhoneUITests/PaneReloadUITests: each pane
 # kind's ⋯ Reload, the busy terminal's question, a mirror, a browser on a page
-# that never finishes loading, and a browser's menu holding one Reload.
+# that never finishes loading and on Back to one, and a browser's menu holding one Reload.
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of the WheelPhone scheme for the simulator (see
 # project-verify § iPhone home). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
@@ -45,7 +45,10 @@ HPORT="$(PORT=$((RPORT + 1)); while ! port_free "$PORT"; do PORT=$((PORT + 1)); 
 HITS="$SCR/hits"
 : >"$HITS"
 bg python3 "$CHECKS_DIR/hang-server.py" "$HPORT" "$HITS" 2>/dev/null
-hung() { poll 20 eval "[ \$(grep -cx /hang '$HITS') -ge $1 ]"; }
+hits() { grep -cx "$1" "$HITS"; }
+asked() { poll 20 eval "[ \$(hits '$1') -ge $2 ]"; }
+at() { [ "$(w pane eval "$BROWSER" --on phone 'location.pathname + location.search' 2>/dev/null | jq -r . 2>/dev/null)" = "/$1" ]; }
+visit() { w pane page "$BROWSER" "http://127.0.0.1:$HPORT/$1" --on phone >/dev/null && poll 20 at "$1" || fail "pane page $1"; }
 
 count() { grep -cE "$1" "$(LOG)"; }
 # The pages the phone fetched for pane $1, from phone.log.
@@ -86,14 +89,29 @@ if step browser-loading; then
   # wheeld forwards a loopback port only when a browser pane's home names it.
   w pane home "$BROWSER" "http://127.0.0.1:$HPORT/" >/dev/null || fail "pane home"
   w pane page "$BROWSER" "http://127.0.0.1:$HPORT/hang" --on phone >/dev/null || fail "pane page hang"
-  check "the phone's browser asked for the hanging page" hung 1
+  check "the phone's browser asked for the hanging page" asked /hang 1
   ack browser-loading
 fi
 if step browser-reloaded; then
-  check "the browser bar's Reload loads a page still loading again" hung 2
+  check "the browser bar's Reload loads a page still loading again" asked /hang 2
   w pane reload "$BROWSER" >/dev/null
-  check "and so does wheel pane reload" hung 3
+  check "and so does wheel pane reload" asked /hang 3
   ack browser-reloaded
+fi
+if step browser-back-loading; then
+  # Back to a page that no longer answers, past what WebKit's back/forward cache keeps.
+  for page in once next 'next?1' 'next?2' 'next?3' 'next?4' 'next?5'; do visit "$page"; done
+  eq "one request for the page that answers once" "$(hits /once)" 1
+  w pane eval "$BROWSER" --on phone 'history.go(-6)' >/dev/null
+  check "Back asks the server for the page again" asked /once 2
+  ack browser-back-loading
+fi
+if step browser-back-reloaded; then
+  check "the browser bar's Reload loads the page Back is waiting on" asked /once 3
+  w pane reload "$BROWSER" >/dev/null
+  check "and so does wheel pane reload" asked /once 4
+  eq "and no other page was asked for again" "$(hits '/next?5')" 1
+  ack browser-back-reloaded
 fi
 
 ios_ui_finish reload

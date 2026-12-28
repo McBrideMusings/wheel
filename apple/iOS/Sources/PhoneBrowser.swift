@@ -35,6 +35,12 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
     @ObservationIgnored private let handler: PageSchemeHandler
     /// The page `load` sent the web view to, until its navigation starts: one the browser started.
     @ObservationIgnored private var browserLoad: URL?
+    /// Whether the latest main-frame navigation asked about was Back or Forward.
+    @ObservationIgnored private var backForward = false
+    /// A navigation that started and has not committed (`view.reload()` would load the page it is leaving), with
+    /// the history entry when Back or Forward is on the way to one: going to it again keeps the pages ahead.
+    @ObservationIgnored private var waiting: Waiting?
+    private struct Waiting { let entry: WKBackForwardListItem? }
     /// The pane's home as the layout last named it: where `goHome` goes.
     private(set) var home: String
     @ObservationIgnored private var watches: [NSKeyValueObservation] = []
@@ -168,10 +174,16 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
         load(url)
     }
 
-    /// `pane_reload`: load the page the browser is on again. `WKWebView.reload()` loads the committed page, so
-    /// one still waiting to commit is started again by its address.
+    /// `pane_reload`: load the page the browser is on again, one still on its way too.
     func reload() {
-        if let url = view.url, url == view.backForwardList.currentItem?.url { view.reload() } else { load(page) }
+        if let entry = waiting?.entry {
+            view.go(to: entry)
+        } else if waiting == nil, let url = view.url, url == view.backForwardList.currentItem?.url {
+            view.reload()
+        } else {
+            // A load that has not committed, or whose delegate has not heard it start yet, by its address.
+            load(page)
+        }
     }
 
     private func load(_ url: String) {
@@ -238,6 +250,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
             return .cancel
         }
         guard action.targetFrame?.isMainFrame != false else { return .allow }
+        backForward = action.navigationType == .backForward
         // Who started a loopback navigation decides the `SameSite` of its cookies: the browser
         // (its own load, back, forward, reload) or the page in the frame that started it.
         if url.scheme == BrowserPanes.loopbackScheme {
@@ -289,6 +302,12 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         failure = nil
         setCollapsed(false, by: "load")
+        // WebKit has made Back's or Forward's entry current already.
+        waiting = Waiting(entry: backForward ? view.backForwardList.currentItem : nil)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        waiting = nil
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -304,6 +323,7 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
     }
 
     private func failed(_ error: Error) {
+        waiting = nil
         let e = error as NSError
         // A navigation the page itself replaced (a link clicked mid-load) is no failure to show.
         if e.code == NSURLErrorCancelled { return }
