@@ -405,6 +405,7 @@ struct BrowserPage<Header: View>: View {
                 header()
                 Color.clear
             }
+            .padding(.top, top)
         }
     }
 

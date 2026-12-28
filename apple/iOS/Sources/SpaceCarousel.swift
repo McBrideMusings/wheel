@@ -22,8 +22,10 @@ struct SpaceCarousel: View {
     @State private var viewShown: String?
     /// The gear's Settings while it is open, a new sheet each time, so its opening page is its own.
     @State private var settingsShown: SettingsOpening?
-    /// The on-screen keyboard is up over a text field.
+    /// The on-screen keyboard is up over a web page's field.
     @State private var keyboardUp = false
+    /// The on-screen keyboard is up over any field.
+    @State private var keyboardCovers = false
     /// The pane on screen, set once a page change has closed the last page's keyboard: its picker may take it.
     @State private var keysPane: String?
 
@@ -35,11 +37,13 @@ struct SpaceCarousel: View {
             let landscape = geo.size.width > geo.size.height
             let pages = self.pages
             let panes = pages.panes
-            // While a browser page is on screen the pages run from the screen's top to its foot; any other page is laid
-            // out inside the safe area.
             let browser = shownBrowser(pages: pages)
-            let bleed = browser != nil
-            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top)
+            // While the space has a browser page the pages run from the screen's top to its foot, whichever one is on screen:
+            // a browser page is then laid out at its full height before it is shown, and nothing moves as a page slides in.
+            // The pager hands its pages no safe area of their own, so the others pad themselves clear of the bars. A keyboard
+            // already ends the pages above the home indicator.
+            let bleed = (panes + pages.tray).contains(where: isBrowser)
+            let frame = PageFrame(bleed: bleed, top: geo.safeAreaInsets.top, bottom: keyboardCovers ? 0 : geo.safeAreaInsets.bottom)
             // A plugin page runs under the home indicator, so a bar its script pins to the foot (`safeAreaInset`) can fill that
             // strip.
             let pluginFoot = !bleed && panes.contains { model.pluginPanes[$0.id] != nil }
@@ -73,7 +77,7 @@ struct SpaceCarousel: View {
                                     .tag(Optional(pane.id))
                             }
                             if !pages.tray.isEmpty {
-                                BackgroundedPage(model: model, tray: pages.tray, open: $openTray, keptTop: frame.keptTop, back: goHome) { paneView($0, frame) }
+                                BackgroundedPage(model: model, tray: pages.tray, open: $openTray, frame: frame, back: goHome) { paneView($0, frame) }
                                     .ignoresSafeArea(.container, edges: bleed ? .vertical : [])
                                     .background(PagerFinder(found: homeSwipe.attach))
                                     .tag(Optional(Pages.trayID))
@@ -90,7 +94,7 @@ struct SpaceCarousel: View {
             // Over the pager, not in it: the pager blurs what lies under the status bar.
             .overlay {
                 if !panesOpen, let browser, model.fed[browser.pane] != nil {
-                    WatchedFrame(foot: bleed ? geo.safeAreaInsets.bottom : 0) { model.endFeed(browser.pane, why: "stopped on the iPhone") }
+                    WatchedFrame(foot: geo.safeAreaInsets.bottom) { model.endFeed(browser.pane, why: "stopped on the iPhone") }
                 }
             }
             .allowsHitTesting(!panesOpen)
@@ -98,7 +102,7 @@ struct SpaceCarousel: View {
             .onChange(of: trayIDs) { _, ids in trayChanged(ids) }
             .onChange(of: shownPageName(pages: pages), initial: true) { _, name in Log.info("page name: \(name ?? "none")") }
             .onChange(of: panesOpen) { _, open in Log.info("panes list \(open ? "open" : "closed"): \(panes.count) panes") }
-            .modifier(KeyboardWatch(up: $keyboardUp))
+            .modifier(KeyboardWatch(up: $keyboardUp, covers: $keyboardCovers))
             .onChange(of: panesOpen ? nil : shownPane(pages: pages), initial: true) { _, shown in
                 // After this update's other changes, the page change's closing of the keyboard among them.
                 Task { @MainActor in keysPane = shown }
@@ -234,12 +238,15 @@ struct SpaceCarousel: View {
         } else if case .agent = pane.kind, model.mirror(pane.id) == nil {
             kindView(pane)
                 .padding(.top, frame.keptTop)
+                .padding(.bottom, frame.keptBottom)
         } else {
             VStack(spacing: 0) {
                 pageHeader(pane, title: model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id)
                 kindView(pane)
             }
             .padding(.top, frame.keptTop)
+            // A plugin page fills the strip over the home indicator itself.
+            .padding(.bottom, model.pluginPanes[pane.id] == nil ? frame.keptBottom : 0)
         }
     }
 
@@ -630,8 +637,9 @@ struct PageHeader<Menu: View>: View {
         .padding(.horizontal, Racks.Chat.headerSide)
         .padding(.bottom, Racks.Chat.headerFoot)
         .overlay(alignment: .bottom) { Racks.Tone.lineSeparator.color.frame(height: Racks.Chat.hairline) }
+        // A check reads these: every page's header stays at one height while pages slide.
+        .onGeometryChange(for: Int.self) { Int($0.frame(in: .global).minY.rounded()) } action: { Log.info("page header at y \($0)") }
     }
-
 }
 
 extension PageHeader where Menu == EmptyView {
@@ -928,7 +936,7 @@ private struct BackgroundedPage<Content: View>: View {
     let model: PhoneModel
     let tray: [(id: String, kind: PaneKind)]
     @Binding var open: String?
-    let keptTop: CGFloat
+    let frame: PageFrame
     /// The list's header back: home.
     let back: () -> Void
     @ViewBuilder let content: ((id: String, kind: PaneKind)) -> Content
@@ -947,7 +955,8 @@ private struct BackgroundedPage<Content: View>: View {
                     list
                 }
                 // The list is a page like any other; a pane open in it frames itself.
-                .padding(.top, keptTop)
+                .padding(.top, frame.keptTop)
+                .padding(.bottom, frame.keptBottom)
                 .transition(PageMotion.coveredPage)
                 .zIndex(0)
             }
@@ -1009,6 +1018,7 @@ enum SwipeArea {
 /// Keeps `up` true while a web page field's keyboard covers part of the screen: the browser's header steps aside for it.
 private struct KeyboardWatch: ViewModifier {
     @Binding var up: Bool
+    @Binding var covers: Bool
 
     func body(content: Content) -> some View {
         content
@@ -1018,9 +1028,10 @@ private struct KeyboardWatch: ViewModifier {
                 Log.info("keyboard up, top \(Int(frame.minY.rounded())), for \(responder.map { String(describing: type(of: $0)) } ?? "none")")
                 // A field on a web page answers as its `WKWebView`; the app's own fields, the browser panel's among them, do not count.
                 // A hardware keyboard reports a frame below the screen.
-                up = responder is WKWebView && Self.coversScreen(frame)
+                covers = Self.coversScreen(frame)
+                up = responder is WKWebView && covers
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in up = false }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in (up, covers) = (false, false) }
             .onChange(of: up) { _, up in Log.info("keyboard \(up ? "up over a page field" : "down")") }
     }
 
@@ -1053,10 +1064,13 @@ extension UIResponder {
     @MainActor @objc fileprivate func wheelReportFirstResponder() { FirstResponder.report(self) }
 }
 
-/// While the pages run edge to edge (`bleed`), what each page keeps clear of as it slides past.
+/// The status bar and home indicator, and what a page other than a browser keeps clear of them while the pages run edge
+/// to edge (`bleed`).
 private struct PageFrame {
     let bleed: Bool
     let top: CGFloat
+    let bottom: CGFloat
 
     var keptTop: CGFloat { bleed ? top : 0 }
+    var keptBottom: CGFloat { bleed ? bottom : 0 }
 }

@@ -732,6 +732,8 @@ A pass: the throwaway wheeld with `--usage-fixture` (one account, `five_hour` 42
 
 `tools/ios-browser-keyboard.sh` (needs `WHEEL_IOS_DERIVED_DATA`; a pool simulator) drives `WheelPhoneUITests/BrowserKeyboardUITests`: under the header, before the keyboard and after it closes, the page's `innerHeight` equals its `100dvh` with `scrollY` 0; a tap on a field of a browser pane's page raises the keyboard, the phone logs `keyboard up over a text field`, the page's `visualViewport.height` reaches the keyboard's top within 2 pt, and blurring the field logs `keyboard down` (`keyboard-up.png`, `keyboard-frames.txt`).
 
+`tools/ios-browser-beside.sh` (needs `WHEEL_IOS_DERIVED_DATA`; a pool simulator) drives `WheelPhoneUITests/BrowserBesideUITests`: a browser loaded while the agent page beside it is on screen has `innerHeight` equal to its `100dvh` and `scrollY` 0 before and after it is swiped to, as has a backgrounded browser opened from its list; the agent's composer stays above the home indicator and the keyboard; and every `page header at y N` in `phone.log` as the pages slide is one height.
+
 `tools/ios-browser-media.sh` (needs `WHEEL_IOS_APP` = the built WheelPhone `Wheel.app`, `ffmpeg` and a pool simulator; `WHEEL_SHOTS=<dir>` keeps `ios-browser-media-{loopback,network,refused}.png`) opens a silent MP4 as a phone browser pane's page, from the Mac's loopback (loaded while the phone shows another space, then switched to) and from its network address: each counts as loaded, shows no failure and plays in the pane, not in the full-screen player; the page loaded off screen has `scrollY` 0, before and after the header tucks away and comes back, and a page scrolled 10 pt stays there; an address nothing answers still fails.
 
 ## iPhone home (wheel-grl9.2.2)
