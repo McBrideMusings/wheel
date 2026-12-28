@@ -313,6 +313,8 @@ pub struct AppState {
     /// The watch on the `wheel.toml` files, and what clients were last told each scope resolves to.
     pub(crate) settings_watch: Mutex<Option<crate::settings_watch::Watch>>,
     pub(crate) settings_seen: Mutex<crate::settings_watch::Seen>,
+    #[cfg(test)]
+    pub(crate) after_resolve: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The folders watched for plugin script saves, and the script each plugin pane last sent.
     pub(crate) plugin_watch: Mutex<Option<crate::plugins::Watch>>,
     /// Which file events wake `plugin_watch`, as of its last sync.
@@ -613,6 +615,8 @@ impl AppState {
             settings_write: Mutex::new(()),
             settings_watch: Mutex::new(None),
             settings_seen: Mutex::new(Default::default()),
+            #[cfg(test)]
+            after_resolve: Default::default(),
             plugin_watch: Mutex::new(None),
             plugin_interest: Default::default(),
             plugin_seen: Mutex::new(Default::default()),
@@ -2200,8 +2204,8 @@ async fn handle(
             }
         }
         ClientMsg::TailnetSet { req, enabled } => {
-            let written = state.tailnet_set(enabled);
-            match settings_changed(state, req, written, "server.tailnet.enabled", &format!("tailnet set {enabled}")) {
+            let via = format!("tailnet set {enabled}");
+            match settings_changed(state, req, "server.tailnet.enabled", &via, || state.tailnet_set(enabled)) {
                 Some(ServerMsg::Settings { .. }) => req.map(|req| ServerMsg::Ok { req }),
                 other => other,
             }
@@ -3889,21 +3893,30 @@ async fn handle(
             space,
             machine,
         } => {
-            let written = state.setting_set(&key, &value, space.as_deref(), machine);
-            settings_changed(state, req, written, &key, &format!("setting set {key}"))
+            settings_changed(state, req, &key, &format!("setting set {key}"), || {
+                state.setting_set(&key, &value, space.as_deref(), machine)
+            })
         }
-        ClientMsg::Preset { req, action, area, name } => match state.preset(action, area, &name) {
-            Ok(presets) => {
-                if action == wheel_proto::PresetAction::Use {
-                    settings_changed(state, None, state.settings_ls(None), "chat.preset", "preset use");
+        ClientMsg::Preset { req, action, area, name } => {
+            let mut listed = Err(String::new());
+            if action == wheel_proto::PresetAction::Use {
+                // A refused use writes nothing, and `listed` says why.
+                settings_changed(state, None, "chat.preset", "preset use", || {
+                    listed = state.preset(action, area, &name);
+                    listed.as_ref().map_err(Clone::clone)?;
+                    state.settings_ls(None)
+                });
+            } else {
+                listed = state.preset(action, area, &name);
+            }
+            match listed {
+                Ok(presets) => req.map(|req| ServerMsg::Presets { req, presets }),
+                Err(message) => {
+                    tracing::warn!(?action, %message, "preset refused");
+                    Some(failed(req, message))
                 }
-                req.map(|req| ServerMsg::Presets { req, presets })
             }
-            Err(message) => {
-                tracing::warn!(?action, %message, "preset refused");
-                Some(failed(req, message))
-            }
-        },
+        }
         ClientMsg::SettingsFileEnsure {
             req,
             space,
@@ -3942,8 +3955,9 @@ async fn handle(
             space,
             machine,
         } => {
-            let removed = state.setting_unset(&key, space.as_deref(), machine);
-            settings_changed(state, req, removed, &key, &format!("setting unset {key}"))
+            settings_changed(state, req, &key, &format!("setting unset {key}"), || {
+                state.setting_unset(&key, space.as_deref(), machine)
+            })
         }
         ClientMsg::PluginLs { req, space, pane, dir } => {
             let state = state.clone();
@@ -4634,26 +4648,19 @@ fn settings_reply(
     }
 }
 
-/// The reply to a write or a removal of a setting, after every connection hears it, labelled with
-/// the space the list was resolved for — a machine-wide change alters what every space falls back
-/// to, so a client holding another space's view asks again for that space.
+/// Makes a write or a removal of a setting and replies to it, after every connection hears it,
+/// labelled with the space the list was resolved for — a machine-wide change alters what every
+/// space falls back to, so a client holding another space's view asks again for that space.
 fn settings_changed(
     state: &AppState,
     req: Option<u64>,
-    result: Result<(Option<String>, Vec<wheel_proto::SettingInfo>), String>,
     key: &str,
     via: &str,
+    write: impl FnOnce() -> Result<(Option<String>, Vec<wheel_proto::SettingInfo>), String>,
 ) -> Option<ServerMsg> {
-    if let Ok((space, settings)) = &result {
-        state.settings_told(space, settings);
-        if key.starts_with("usage.") {
-            state.usage_changed();
-        }
-        let _ = state.global.send(ServerMsg::Settings {
-            req: None,
-            space: space.clone(),
-            settings: settings.clone(),
-        });
+    let result = state.settings_write_and_tell(write);
+    if result.is_ok() && key.starts_with("usage.") {
+        state.usage_changed();
     }
     settings_reply(req, result, via)
 }
