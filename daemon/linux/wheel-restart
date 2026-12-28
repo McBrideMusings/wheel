@@ -77,7 +77,9 @@ prune() (
   for v in "$dir"/*; do
     [ -d "$v" ] || continue
     case "$keep" in *" ${v##*/} "*) continue ;; esac
-    ! grep -qF "$v/" <<<"$open" || continue
+    # Matched in the shell: a here-string can need a temp file, and on a full disk that fails,
+    # which reads as "not open".
+    [[ "$open" != *"$v/"* ]] || continue
     if rm -rf "$v"; then count=$((count + 1)); fi
   done
   [ "$count" = 0 ] || echo "pruned=$count"

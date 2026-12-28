@@ -98,13 +98,18 @@ prune_versions() {
   open="$(/usr/sbin/lsof -w -d txt,cwd -Fn 2>/dev/null | sed 's|$|/|' || true)"
   [ -n "$open" ] || return 0
   keep=" $HASH $(named "$CURRENT") $(named "$ROOT/Previous") "
+  # The open files are matched in the shell: a here-string writes a temp file, and on a full disk
+  # that fails, which reads as "not open". The C locale makes the match several times faster.
+  local LC_ALL=C
+  # Case-insensitive, as the disk is: lsof spells a folder as it was first created.
+  shopt -s nocasematch
   for v in "$dir"/*; do
     [ -d "$v" ] || continue
     [[ "$keep" != *" ${v##*/} "* ]] || continue
-    # Case-insensitive, as the disk is: lsof spells a folder as it was first created.
-    ! grep -qiF "n$v/" <<<"$open" || continue
+    [[ "$open" != *"n$v/"* ]] || continue
     if rm -rf "$v"; then count=$((count + 1)); fi
   done
+  shopt -u nocasematch
   [ "$count" = 0 ] || say "deleted $count old server version(s)"
 }
 

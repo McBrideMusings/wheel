@@ -43,6 +43,13 @@ left() { ls "$ROOT/Versions" | tr '\n' ' '; }
 bash "$S" start >/dev/null
 [ "$(left)" = "APP CUR PREV RUN " ] || fail "start left $(left)"
 
+# A shell that cannot write a here-string's temp file, as on a full disk, still keeps the running one.
+full() { sandbox-exec -p '(version 1)(allow default)(deny file-write* (regex #"/sh-thd"))' /bin/bash "$@"; }
+! full -c 'cat <<<x' >/dev/null 2>&1 || fail "the sandbox let a here-string through"
+mkdir -p "$ROOT/Versions/STALE/Wheel Test Server.app"
+full "$S" start >/dev/null 2>&1
+[ "$(left)" = "APP CUR PREV RUN " ] || fail "start with no temp files left $(left)"
+
 bash "$S" restart >/dev/null 2>&1
 [ "$(left)" = "APP CUR RUN " ] || fail "restart left $(left)"
 
