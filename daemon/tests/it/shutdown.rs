@@ -1,17 +1,8 @@
 //! wheeld stops cleanly on SIGTERM and SIGINT: it exits 0 and its last log lines reach the file.
 
-use std::path::PathBuf;
+use crate::common::Scratch;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-
-/// A scratch directory removed when the test ends, failed or not.
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn stops_on(signal: &str) {
     let dir = Scratch(
@@ -28,7 +19,6 @@ fn stops_on(signal: &str) {
         .arg(&dir.0)
         .arg("--machine-file")
         .arg(dir.0.join("wheel.toml"))
-        .env("SHELL", "/bin/sh")
         .stderr(Stdio::null())
         .spawn()
         .unwrap();

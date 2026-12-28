@@ -1,9 +1,10 @@
 //! The remote listener: TLS with a self-signed certificate a client pins by fingerprint, the same
 //! token check as the local listener, off unless `remote.listen` is set.
 
+use crate::common::{Scratch, Wheeld};
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,25 +13,6 @@ use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::Message;
-
-/// A scratch directory removed when the test ends, failed or not.
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// A running wheeld, killed when dropped.
-struct Daemon(Child);
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
@@ -41,22 +23,23 @@ fn free_port() -> u16 {
 }
 
 /// Wait until `log` says `daemon` is serving; fails when it exits first.
-fn started(daemon: &mut Daemon, log: &Path) {
+fn started(daemon: &mut Wheeld, log: &Path) {
     while !std::fs::read_to_string(log).is_ok_and(|t| t.contains("spaces restored")) {
-        let exited = daemon.0.try_wait().unwrap();
+        let exited = daemon.exited();
         assert!(exited.is_none(), "wheeld never started: {exited:?}");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
-fn start(dir: &Path, local: u16) -> Daemon {
+fn start(dir: &Path, local: u16) -> Wheeld {
     start_as(dir, local, "wheel")
 }
 
-fn start_as(dir: &Path, local: u16, instance: &str) -> Daemon {
+fn start_as(dir: &Path, local: u16, instance: &str) -> Wheeld {
     let log = dir.join("wheeld.log");
     let _ = std::fs::remove_file(&log);
-    let child = Command::new(env!("CARGO_BIN_EXE_wheeld"))
+    let mut daemon = Wheeld::spawn(
+        Command::new(env!("CARGO_BIN_EXE_wheeld"))
         .args(["--listen", &format!("127.0.0.1:{local}")])
         .args(["--instance", instance])
         .arg("--support-dir")
@@ -64,14 +47,10 @@ fn start_as(dir: &Path, local: u16, instance: &str) -> Daemon {
         .arg("--machine-file")
         .arg(dir.join("wheel.toml"))
         .env("WHEELD_WHERE_WAIT_MS", "500")
-        // Not the person's login shell, whose startup files can outlast login_path::LIMIT under load.
-        .env("SHELL", "/bin/sh")
         .arg("--log-dir")
         .arg(dir)
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut daemon = Daemon(child);
+        .stderr(Stdio::null()),
+    );
     started(&mut daemon, &log);
     daemon
 }
@@ -456,19 +435,17 @@ async fn a_throwaway_daemon_never_binds_the_machines_listener() {
     std::fs::write(&machine, format!("[remote]\nlisten = \"127.0.0.1:{port}\"\n")).unwrap();
     let local = free_port();
     let log = dir.0.join("wheeld.log");
-    let child = Command::new(env!("CARGO_BIN_EXE_wheeld"))
+    let mut daemon = Wheeld::spawn(
+        Command::new(env!("CARGO_BIN_EXE_wheeld"))
         .args(["--listen", &format!("127.0.0.1:{local}")])
         .arg("--support-dir")
         .arg(&dir.0)
         .arg("--log-dir")
         .arg(&dir.0)
         .env("HOME", &dir.0)
-        .env("SHELL", "/bin/sh")
         .env("WHEELD_WHERE_WAIT_MS", "500")
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut daemon = Daemon(child);
+        .stderr(Stdio::null()),
+    );
     started(&mut daemon, &log);
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(text.contains(&machine.display().to_string()), "{text}");
@@ -2043,7 +2020,7 @@ async fn revoking_a_device_ends_its_request_that_is_still_arriving() {
 /// A wheeld with a remote listener on a scratch folder, its token and its certificate's fingerprint.
 struct Listening {
     dir: Scratch,
-    daemon: Option<Daemon>,
+    daemon: Option<Wheeld>,
     local: u16,
     remote: u16,
     token: String,

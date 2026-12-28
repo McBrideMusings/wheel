@@ -72,8 +72,7 @@ async fn a_watched_pane_is_pictured_by_its_client_and_takes_input() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let state = wheeld::AppState::new("/dev/null".into(), TOKEN.into(), dir.clone(), env!("CARGO_BIN_EXE_wheeld").into());
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
-    let _daemon = common::Daemon::new(serving, state);
+    let _daemon = common::Daemon::serve(listener, state);
     let url = format!("ws://{addr}/ws?token={TOKEN}");
 
     let mut app = tokio_tungstenite::connect_async(&url).await.unwrap().0;
@@ -179,8 +178,7 @@ async fn the_mac_and_the_iphone_each_send_their_own_copy() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let state = wheeld::AppState::new("/dev/null".into(), TOKEN.into(), dir.clone(), env!("CARGO_BIN_EXE_wheeld").into());
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
-    let _daemon = common::Daemon::new(serving, state);
+    let _daemon = common::Daemon::serve(listener, state);
     let url = format!("ws://{addr}/ws?token={TOKEN}");
 
     let mut mac = tokio_tungstenite::connect_async(&url).await.unwrap().0;

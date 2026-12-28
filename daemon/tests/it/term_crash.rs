@@ -22,12 +22,7 @@ struct Run {
     url: String,
     ws: Ws,
     _daemon: common::Daemon,
-}
-
-impl Drop for Run {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    _scratch: common::Scratch,
 }
 
 fn script(path: &Path, body: &str) {
@@ -55,10 +50,10 @@ async fn run_on(name: &str, shell: &str, layout: Option<serde_json::Value>, ward
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/ws?token={TOKEN}", listener.local_addr().unwrap());
     let state = wheeld::AppState::new("/dev/null".into(), TOKEN.into(), dir.clone(), warden(&dir));
-    state.restore_spaces(dir.join("spaces.json")).await.unwrap();
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
+    common::restore(&state, dir.join("spaces.json")).await;
+    let daemon = common::Daemon::serve(listener, state);
     let ws = tokio_tungstenite::connect_async(&url).await.unwrap().0;
-    Run { dir, url, ws, _daemon: common::Daemon::new(serving, state) }
+    Run { _scratch: common::Scratch(dir.clone()), dir, url, ws, _daemon: daemon }
 }
 
 impl Run {

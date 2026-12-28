@@ -37,12 +37,12 @@ async fn start_daemon_logging(state_file: Option<PathBuf>, log: String) -> (Stri
         env!("CARGO_BIN_EXE_wheeld").into(),
     );
     if let Some(path) = state_file {
-        state.restore_spaces(path).await.unwrap();
+        common::restore(&state, path).await;
     }
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
+    let daemon = common::Daemon::serve(listener, state);
     (
         format!("ws://{addr}/ws?token={TOKEN}"),
-        common::Daemon::new(serving, state),
+        daemon,
     )
 }
 
@@ -710,7 +710,7 @@ async fn a_recent_folder_under_two_spellings_is_one_row_with_its_name_on_disk() 
     let (url, _) = start_daemon(Some(state_file)).await;
     let mut ws = connect(&url).await;
     assert_eq!(recent(call(&mut ws, ask).await), [real]);
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// The directory of `pane`, in whichever tree of `space` holds it.
@@ -900,7 +900,7 @@ async fn a_restarted_daemon_restores_the_layout_with_fresh_shells() {
     for id in [&new_term, &third] {
         assert!(num(id) > num(&closed), "{id} is numbered after {closed}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// The command terminal pane `pane` keeps, as the layout lists it.
@@ -936,7 +936,7 @@ async fn a_restored_pane_runs_its_still_running_command_again_and_a_hand_made_on
     std::fs::create_dir_all(&dir).unwrap();
     let state_file = dir.join("spaces.json");
     let marker = dir.join("marker");
-    let command = format!("echo ran >> '{}'; sleep 30", marker.display());
+    let command = format!("echo ran >> '{}'; cat", marker.display());
 
     let (url, first_daemon) = start_daemon(Some(state_file.clone())).await;
     let mut ws = connect(&url).await;
@@ -971,7 +971,7 @@ async fn a_restored_pane_runs_its_still_running_command_again_and_a_hand_made_on
     assert_eq!(lines_when(&marker, 2).await, ["ran", "ran"]);
     assert_eq!(command_of(&mut ws, &run).await.as_deref(), Some(command.as_str()));
     assert_eq!(command_of(&mut ws, &hand).await, None);
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -981,8 +981,9 @@ async fn a_restore_does_not_type_again_a_command_that_runs_sudo_or_a_deny_rule_m
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let state_file = dir.join("spaces.json");
-    // A stand-in named sudo, so nothing runs as root.
-    let script = "#!/bin/sh\necho ran >> \"$1\"\nsleep 30\n";
+    // A stand-in named sudo, so nothing runs as root. It runs until its terminal closes: one that ended
+    // on its own would be dropped from its pane, and the restore would have no refusal to say.
+    let script = "#!/bin/sh\necho ran >> \"$1\"\nexec cat\n";
     for name in ["sudo", "serve"] {
         std::fs::write(dir.join(name), script).unwrap();
         std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1038,7 +1039,7 @@ async fn a_restore_does_not_type_again_a_command_that_runs_sudo_or_a_deny_rule_m
     for at in [0, 2] {
         assert_eq!(lines_when(&commands[at].1, 1).await, ["ran"]);
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1085,7 +1086,7 @@ async fn a_command_that_ended_is_dropped_and_a_restore_does_not_run_it() {
     // Long enough for a shell to have read and run a typed line.
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(lines_when(&marker, 1).await, ["once"]);
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1137,7 +1138,7 @@ async fn a_pane_of_unknown_kind_survives_restore_and_save() {
     .await;
     let (spaces, _) = layout(&mut ws).await;
     assert!(matches!(&spaces[0].root, Node::Pane { id, .. } if id == "p2"));
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1168,7 +1169,7 @@ async fn a_restore_sweeps_pane_data_directories_no_layout_names() {
         "the named pane's directory is intact"
     );
     serving.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1201,7 +1202,7 @@ async fn without_an_agent_program_agent_panes_neither_start_nor_vanish() {
             true,
         )
         .unwrap();
-    state.restore_spaces(state_file.clone()).await.unwrap();
+    common::restore(&state, state_file.clone()).await;
     assert_eq!(
         serde_json::to_value(&state.spaces().spaces[0].root).unwrap(),
         held
@@ -1228,7 +1229,7 @@ async fn without_an_agent_program_agent_panes_neither_start_nor_vanish() {
         serde_json::to_value(&state.spaces().spaces[0].root).unwrap(),
         held
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1249,12 +1250,12 @@ async fn a_saved_agent_pane_with_a_mode_its_agent_lacks_is_kept_and_not_started(
         dir.clone(),
         env!("CARGO_BIN_EXE_wheel-fake-agent").into(),
     );
-    state.restore_spaces(state_file.clone()).await.unwrap();
+    common::restore(&state, state_file.clone()).await;
     // The pane is kept as saved, and no agent runs in it.
     let root = serde_json::to_value(&state.listing().spaces[0].root).unwrap();
     assert_eq!(root["permission_mode"], "yolo", "{root}");
     assert!(root.get("state").is_none(), "{root}");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1286,7 +1287,7 @@ async fn a_start_that_fails_leaves_the_person_where_they_were() {
             true,
         )
         .unwrap();
-    state.restore_spaces(state_file.clone()).await.unwrap();
+    common::restore(&state, state_file.clone()).await;
     let before = serde_json::to_value(state.spaces()).unwrap();
 
     // The agent's program is missing, so the agent cannot start. Splitting space one for it showed that
@@ -1301,7 +1302,7 @@ async fn a_start_that_fails_leaves_the_person_where_they_were() {
         .await
         .unwrap_err();
     assert_eq!(serde_json::to_value(state.spaces()).unwrap(), before);
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1337,7 +1338,7 @@ async fn a_known_pane_keeps_fields_a_newer_build_added() {
     let on_disk: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
     assert!(on_disk["spaces"][0]["root"]["b"].get("extra").is_none());
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// Make `name` an artifact in the `wheel.toml` in `dir`: an `[artifacts.<name>]` entry naming
@@ -1722,7 +1723,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
         inst.join("panes").join(&pane).is_dir(),
         "the other pane's data directory went with it"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    common::remove(&dir);
 }
 
 /// An entry can name a page anywhere on the machine — a folder whose page is `index.html`, or one
@@ -1832,7 +1833,7 @@ async fn an_entry_serves_a_page_from_anywhere_and_nothing_outside_its_folder() {
         names,
         [".git", "index.html", "lessons", "out.txt", "sheet.html"]
     );
-    std::fs::remove_dir_all(&base).unwrap();
+    common::remove(&base);
 }
 
 /// A page that already exists is registered where it is: `artifact add` writes its entry and
@@ -2072,7 +2073,7 @@ async fn an_existing_page_is_registered_and_removed_without_touching_it() {
     let machine = entries(&inst.join("wheel.toml"));
     assert!(machine.get("artifacts").is_none(), "{machine:?}");
     assert_eq!(machine["browser"]["homepage"].as_str(), Some("about:blank"));
-    std::fs::remove_dir_all(&base).unwrap();
+    common::remove(&base);
 }
 
 /// The record a request about one artifact replies with.
@@ -2223,7 +2224,7 @@ async fn every_artifact_is_offered_to_a_pane() {
         offered(all),
         ["project dash", "project scratch", "project viewer", "machine viewer"]
     );
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// Every artifact as the daemon lists them for `space`.
@@ -2533,7 +2534,7 @@ async fn artifacts_are_made_listed_and_shown_from_their_entries() {
     for name in ["dash", "viewer", "course", "title"] {
         assert!(!saved.contains(name), "{name} is in {saved}");
     }
-    std::fs::remove_dir_all(&base).unwrap();
+    common::remove(&base);
 }
 
 async fn watches(ws: &mut Ws) -> Vec<wheel_proto::WatchInfo> {
@@ -2756,7 +2757,7 @@ async fn a_web_pane_watch_follows_its_folder_and_stops_with_the_pane() {
             data(pane).display()
         );
     }
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 async fn refreshes(ws: &mut Ws) -> Vec<wheel_proto::RefreshInfo> {
@@ -2945,7 +2946,7 @@ async fn a_refresh_runs_for_a_pane_without_asking() {
         refreshes(&mut ws).await.is_empty(),
         "the pane stopped showing it"
     );
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// A browser pane carries the page it opens at: the homepage setting or a page a caller gives,
@@ -3175,7 +3176,7 @@ async fn a_browser_pane_carries_the_page_it_is_on() {
         }),
         "a restored browser pane opens at its page"
     );
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// A browser pane's home is the page its Mac and phone browsers open at, held in the layout as the
@@ -3321,7 +3322,7 @@ async fn a_browser_panes_home_is_opened_at_read_set_refused_and_kept() {
     assert_eq!(held(call(&mut ws, home(None)).await), "https://four.example");
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(browser_url(&spaces[0], &pane), "https://four.example");
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// A browser pane's console: entries reported by the page are kept, read back oldest first, told
@@ -3435,7 +3436,7 @@ async fn a_browser_panes_console_is_kept_read_followed_and_cleared_on_load() {
         panic!("a missing pane is refused");
     };
     assert!(message.contains("no such pane"), "{message}");
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// `status` counts every client message the daemon handled by client and op, which is how a check
@@ -3807,7 +3808,7 @@ async fn settings_resolve_project_over_machine_over_default() {
     // Nothing about settings is in the saved layout.
     let saved = std::fs::read_to_string(base.join("spaces.json")).unwrap();
     assert!(!saved.contains("homepage"), "{saved}");
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// Every setting as the daemon resolves it for `space`.
@@ -3915,7 +3916,7 @@ async fn chat_font_size_resolves_per_layer_and_refuses_out_of_range() {
     assert!(!std::fs::read_to_string(&machine_file)
         .unwrap_or_default()
         .contains("size"));
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// The terminal keys carry their kinds and bounds, the project's value wins over the machine's, and
@@ -3987,7 +3988,7 @@ async fn terminal_appearance_keys_resolve_per_layer_and_refuse_bad_values() {
         .await
         .unwrap_err();
     assert!(e.contains("default, solarized, gruvbox, github"), "{e}");
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// `terminal.shell` takes only an absolute path to an executable file: a write of anything else is
@@ -4042,7 +4043,7 @@ async fn terminal_shell_is_accepted_only_as_an_executable_path() {
     );
     let problem = one.problem.as_deref().unwrap_or_default();
     assert!(problem.contains("not executable"), "{problem:?}");
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// Write one setting; the settings it resolves to afterwards, or the daemon's refusal.
@@ -4328,7 +4329,7 @@ async fn every_runs_the_refresh_on_a_timer() {
         stopped,
         "no tick ran after the pane changed kind"
     );
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4378,7 +4379,7 @@ async fn repointing_an_artifacts_entry_moves_the_open_panes_watch() {
     );
     std::fs::write(new.join("index.html"), "<p>new</p>").unwrap();
     reloaded(&mut events, "p2").await;
-    std::fs::remove_dir_all(&base).unwrap();
+    common::remove(&base);
 }
 
 /// A post's renderer watch follows the entry: it waits while the renderer is missing when the pane
@@ -4435,7 +4436,7 @@ async fn a_posts_renderer_watch_follows_its_entry() {
         w.is_some_and(|w| w.watching == at(&moved) && !w.waiting)
     })
     .await;
-    std::fs::remove_dir_all(&base).unwrap();
+    common::remove(&base);
 }
 
 /// A project post drawn by a machine renderer follows the machine `wheel.toml`: the watch moves
@@ -4482,7 +4483,7 @@ async fn a_posts_renderer_watch_follows_the_other_scopes_wheel_toml() {
         w.is_some_and(|w| w.waiting && w.watching == at(&proj))
     })
     .await;
-    std::fs::remove_dir_all(&base).unwrap();
+    common::remove(&base);
 }
 
 /// A tree as text: a pane is its id, a horizontal split `(a|b)`, a vertical one `(a/b)`.
@@ -4844,7 +4845,7 @@ async fn a_terminal_holds_the_agent_grant_only_while_an_agent_runs_in_it() {
             other => panic!("expected a refusal, got {other:?}"),
         }
     }
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4953,7 +4954,7 @@ async fn a_terminal_restores_into_its_last_directory_and_resumes_its_agent() {
     for pane in ["p1", "p3", "p4", "p5"] {
         assert_eq!(agent_of(pane), None, "{pane} resumes nothing");
     }
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// The agent in a terminal pane says what it is doing, and the pane and its space follow, the
@@ -5153,7 +5154,7 @@ async fn a_terminal_pane_follows_what_its_agent_reports() {
         matches!(refused, ServerMsg::Error { ref message, .. } if message == "no pane p999"),
         "{refused:?}"
     );
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// A raw request with a body to the daemon's HTTP side: the status code and the whole response.
@@ -5378,7 +5379,7 @@ async fn a_page_stores_state_and_receives_pushed_data() {
     assert_ne!(status, 200, "the lightbox needs the token like the rest of .wheel/");
     let (status, _) = http_get(&addr, &format!("/artifacts/{pane}/.wheel/wheel.css"), "").await;
     assert_ne!(status, 200, "the stylesheet needs the token like the rest of .wheel/");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// `.wheel/` files come from the folder beside the machine `wheel.toml`: an edit there is served
@@ -5493,7 +5494,7 @@ async fn an_edit_in_the_page_files_folder_reloads_only_the_pages_that_link_the_f
     assert_eq!(std::fs::read_to_string(&mine).unwrap(), "body { color: teal }", "the person's file stays");
     assert!(!folder.join("wheel.css").is_symlink());
     assert!(std::fs::read_to_string(folder.join("wheel.css")).unwrap().contains(".counts"));
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// The panes told to reload by one change: a second of quiet ends the wait.
@@ -5590,7 +5591,7 @@ async fn a_page_opens_a_file_of_its_folder_in_a_browser_pane() {
         matches!(kind_of(&spaces[0], &pane), Some(PaneKind::Web { .. })),
         "the page that asked stays"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5646,7 +5647,7 @@ async fn dir_list_names_subfolders_and_says_why_it_cannot() {
     assert_eq!(path, home);
 
     std::fs::set_permissions(base.join("locked"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5751,7 +5752,7 @@ async fn a_file_opened_in_another_app_is_read_whole_saved_back_and_streamed_from
     assert!(send(plain("/file/link/0000/clip.mp4", ""), b"").await.0.starts_with("http/1.1 404"));
     let (head, _) = send(format!("POST /file/link?path={notes}&any=1 HTTP/1.1\r\nHost: {address}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), b"").await;
     assert!(head.starts_with("http/1.1 401"), "signing needs the token: {head}");
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5824,7 +5825,7 @@ async fn pane_open_makes_a_files_pane_and_fs_set_root_moves_its_folder() {
     };
     let reply = call(&mut ws, ClientMsg::FsSetRoot { req: Some(7), pane: fixed, path: "..".into() }).await;
     assert!(matches!(&reply, ServerMsg::Error { message, .. } if message.contains("fixed")), "{reply:?}");
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5881,7 +5882,7 @@ async fn a_chat_file_link_reuses_a_files_pane_unless_it_holds_unsaved_edits() {
         let kind = wheeld::spaces::find_pane(&spaces[0].root, &other).cloned();
         assert!(matches!(kind, Some(PaneKind::Browser { .. })), "{path}: {kind:?}");
     }
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -6072,7 +6073,7 @@ async fn a_files_pane_lists_reads_writes_and_watches_its_folder_and_nothing_outs
     })
     .await
     .expect("fs_changed for main.rs after the pane came back");
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -6147,7 +6148,7 @@ async fn file_peek_reads_lines_around_one_and_pane_open_shows_a_page_beside_a_pa
     ));
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(count(&spaces[0]), 2, "a refused open leaves no empty pane");
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -6358,7 +6359,7 @@ async fn a_project_wheel_toml_linking_outside_its_space_is_never_written() {
     assert!(std::fs::read_to_string(&elsewhere)
         .unwrap()
         .contains("[artifacts.wide]"));
-    std::fs::remove_dir_all(&base).unwrap();
+    common::remove(&base);
 }
 
 /// A post is a folder of data drawn by another artifact's page (ADR-0010): a pane on it serves the
@@ -6512,7 +6513,7 @@ async fn a_post_is_drawn_by_its_renderers_page_from_its_own_files() {
     )
     .await;
     assert_eq!(status, 404, "a post's data/ stays inside the post");
-    std::fs::remove_dir_all(&base).unwrap();
+    common::remove(&base);
 }
 
 /// An `artifact_new` request for a post of `files`, drawn by `renderer`.
@@ -6647,7 +6648,7 @@ async fn a_pages_send_is_stored_and_delivered_where_the_entry_says() {
         }
         other => panic!("expected the stored answer, got {other:?}"),
     }
-    std::fs::remove_dir_all(&dir).unwrap();
+    common::remove(&dir);
 }
 
 /// A page's verdict on a usage-review suggestion (`POST .wheel/review-flag`) lands in the usage
@@ -6733,7 +6734,7 @@ async fn a_pages_review_flag_is_journaled() {
     assert_eq!(flags[0]["verdict"], "bad");
     assert_eq!(flags[0]["note"], "already do this");
     assert_eq!(flags[0]["client"], "page");
-    std::fs::remove_dir_all(&dir).unwrap();
+    common::remove(&dir);
 }
 
 /// `chat.links.patterns` is a list in the file and JSON in the value; a project's list replaces
@@ -6850,7 +6851,7 @@ async fn link_patterns_resolve_per_layer_skip_a_bad_entry_and_run_beside_a_pane(
     )
     .await;
     assert!(matches!(refused, ServerMsg::Error { .. }), "{refused:?}");
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// A focus request is a request to every client to show something, and changes nothing the
@@ -7483,7 +7484,7 @@ async fn declared_work_shows_in_the_layout_survives_a_restart_and_goes_with_the_
         None,
         "a closed pane holds none"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 fn make_url(name: &str, url: &str, expires_in: Option<u64>) -> ClientMsg {
@@ -7670,7 +7671,7 @@ async fn promoting_an_ad_hoc_artifact_waits_for_a_person() {
     assert!(std::path::Path::new(&kept.dir).is_dir());
     let listed = artifact(&mut ws, show("scratch", None)).await;
     assert_eq!(listed.scope, ArtifactScope::Machine);
-    std::fs::remove_dir_all(&base).unwrap();
+    common::remove(&base);
 }
 
 /// A new space, split, open and run each ask clients to show nothing unless given `focus`, and
@@ -8244,7 +8245,7 @@ async fn a_returned_pane_is_placed_by_panes_placement() {
         assert_eq!(wheeld::spaces::panes(&space.root).last().unwrap().0, tray, "{value}: last in reading order");
         ok(&mut ws, set_site(40 + n as u64, &tray, Backgrounded)).await;
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// Case 5: popped trees and the tray are saved with the space and come back after a restart.
@@ -8279,7 +8280,7 @@ async fn popped_trees_and_the_tray_survive_a_restart() {
     let term = term_of(&after[0], &b);
     assert!(term.is_some(), "the popped terminal pane got a shell again");
     assert!(terms.iter().any(|t| Some(&t.id) == term.as_ref() && t.alive));
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// Case 7: a backgrounded pane whose agent needs the person reports it, and stays in the tray.
@@ -8332,7 +8333,7 @@ async fn a_backgrounded_pane_that_needs_the_person_still_says_so() {
     assert_eq!(spaces[0].status, Some(PaneStatus::NeedsYou { waiting: 1, reason: None }));
     assert_eq!(spaces[0].site_of("p1"), Some(Backgrounded), "it was not moved");
     assert_eq!(pane_ids(&spaces[0].root), vec![other]);
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// A space whose grid is one empty pane but whose tray holds a pane is not empty: an `if_empty`
@@ -8579,7 +8580,7 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
     ok(&mut ws, set_plugin(&pane_a, Some(("sample", "counter")))).await;
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(title_of(&spaces).as_deref(), Some("Sample counter"));
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// The next `views_changed` for `space` whose view ids are `ids`, within 10 s.
@@ -8700,7 +8701,7 @@ async fn a_plugin_view_is_listed_per_space_and_runs_as_a_pane_script() {
     next_views(&mut ws, &a, &[]).await;
     let (status, _) = http_get(&addr, &format!("/artifacts/{page}/"), &format!("Authorization: Bearer {TOKEN}\r\n")).await;
     assert_eq!(status, 404, "the view's embed page outlived the view");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test]
@@ -8747,7 +8748,7 @@ async fn a_plugin_address_reads_a_machine_plugins_feeds_by_its_panes_grants() {
     for (req, pane) in [(75, wheel_proto::plugin_address("board", "nope")), (76, wheel_proto::plugin_address("nope", "main"))] {
         assert!(matches!(call(&mut ws, subscribe(req, &pane, "wheel.spaces")).await, ServerMsg::Error { .. }), "{pane}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// Send `msg` and read frames until the reply to `req` and an unasked `plugin_source` of `want`
@@ -8883,7 +8884,7 @@ async fn pane_data_gives_what_a_plugin_pane_reads_with_no_client() {
 
     let refused = call(&mut ws, ask("p999999")).await;
     assert!(matches!(refused, ServerMsg::Error { .. }), "{refused:?}");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// Every feed is subscribed before any is waited for, so one a backend is slow to answer takes no
@@ -8941,7 +8942,7 @@ while True:
     let ServerMsg::PaneData { data, .. } = reply else { panic!("expected pane_data, got {reply:?}") };
     let read: Vec<_> = data.feeds.iter().map(|f| (f.value.clone(), f.error.clone())).collect();
     assert_eq!(read, [(Some("first".into()), None), (Some("second".into()), None)]);
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// A backend that serves its pane's page on `WHEEL_PLUGIN_PORT` and an action over JSON-RPC.
@@ -9119,7 +9120,7 @@ async fn an_edit_in_the_page_files_folder_reloads_the_plugin_pages_that_link_the
     while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
     std::fs::write(&file, "body { color: teal }").unwrap();
     assert_eq!(reloads(&mut ws).await, [artifact], "after the page became a script");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// `pane_render` pictures a web pane, a plugin's page and a browser pane with no client, in
@@ -9164,7 +9165,7 @@ async fn pane_render_pictures_web_plugin_and_browser_panes_with_no_client() {
     // A page that draws one flat colour is an error, never a blank picture.
     let refused = call_json_within(&mut ws, render(&browser, "desktop", 0.5), None).await;
     assert!(matches!(&refused, ServerMsg::Error { message, .. } if message.contains("drew nothing but the colour")), "{refused:?}");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -9258,7 +9259,7 @@ async fn a_plugin_backends_page_is_proxied_behind_the_token() {
         ServerMsg::PluginAction { result, .. } => assert_eq!(result, serde_json::json!({"went": {"n": 1}})),
         other => panic!("{other:?}"),
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -9295,7 +9296,7 @@ async fn a_plugin_page_loads_again_when_its_backend_does_and_says_why_it_cannot(
     let (status, body) = http_get(&addr, &at("web/index.html"), &bearer).await;
     assert_eq!(status, 404);
     assert!(body.contains("no plugin demo"), "{body}");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -9311,7 +9312,7 @@ async fn a_watched_file_reloads_a_plugin_page_and_restarts_nothing() {
     assert_eq!(body(http_get(&addr, &page, &bearer).await), first, "the backend restarted");
     std::fs::write(package.join("notes.txt"), "x").unwrap();
     assert!(!reloads_within(&mut ws, &pane, Duration::from_millis(1500)).await, "a file outside the watch reloaded the page");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// `[commands]` run in a process of Wheel's own, which serves no page.
@@ -9321,7 +9322,7 @@ async fn a_plugin_with_commands_and_no_backend_is_served_from_its_folder() {
     let (_ws, _daemon, pane, addr) = plugin_space_at(&dir, ("demo", "main")).await;
     let (status, response) = http_get(&addr, &format!("/artifacts/{pane}/web/index.html"), &format!("Authorization: Bearer {TOKEN}\r\n")).await;
     assert!(status == 200 && response.contains("from the folder"), "{response}");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -9376,7 +9377,7 @@ async fn a_plugin_with_pages_and_no_backend_is_served_from_its_folder() {
     next_push(&mut ws, &pane, "-- one").await;
     let (spaces, _) = layout(&mut ws).await;
     assert!(matches!(find_kind(&spaces[0].root, &pane), Some(PaneKind::Plugin { page: None, .. })));
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// Live video is a response that never ends: each chunk reaches the client before the backend
@@ -9408,7 +9409,7 @@ async fn a_response_that_never_ends_streams_through_a_plugin_page() {
     drop(video);
     let (_, response) = http_get(&addr, &at("left"), &bearer).await;
     assert!(response.ends_with("left True"), "{response}");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// wheeld starts neither an external backend nor one it attaches to, so it has no port of theirs:
@@ -9422,7 +9423,7 @@ async fn a_backend_wheeld_does_not_start_serves_no_page() {
     let (status, response) = http_get(&addr, &format!("/artifacts/{pane}/web/index.html"), &bearer).await;
     assert_eq!(status, 502, "{response}");
     assert!(response.contains("[[external_backend]]") && !response.contains("from the folder"), "{response}");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -9447,7 +9448,7 @@ async fn a_source_request_inside_the_debounce_does_not_stop_the_push() {
     )
     .await;
     assert!(reply == "-- one" || reply == "-- two");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -9478,7 +9479,7 @@ async fn a_save_reaches_clients_while_another_file_in_the_package_keeps_changing
     next_push(&mut ws, &pane, "-- two").await;
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     churn.join().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -9499,7 +9500,7 @@ async fn a_save_in_a_symlinked_package_reaches_clients() {
     next_push(&mut ws, &pane, "-- two").await;
     std::fs::write(repo.join("main.luau"), "-- three").unwrap();
     next_push(&mut ws, &pane, "-- three").await;
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -9525,7 +9526,7 @@ async fn a_plugin_folder_made_after_the_pane_opened_is_watched() {
     next_push(&mut ws, &pane, "-- project two").await;
     std::fs::write(plugins.join("sample/main.luau"), "-- project three").unwrap();
     next_push(&mut ws, &pane, "-- project three").await;
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// What `plugin_embed` answered: the page id and the scope the name resolved in, or the error.
@@ -9620,7 +9621,7 @@ async fn a_plugin_pane_embeds_an_artifact_served_as_a_web_panes_page() {
     .await;
     let (status, _) = http_get(&addr, &format!("/artifacts/{id}/"), &bearer).await;
     assert_eq!(status, 404, "the embed page outlived its plugin pane");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// A browser pane with a home, and the pane id, in a fresh daemon.
@@ -9724,7 +9725,7 @@ async fn pane_info_asks_the_mac_browser_where_it_is() {
         ServerMsg::Inspected { text, .. } => assert_eq!(text, "https://mac.example/page\tMac page"),
         other => panic!("expected inspected, got {other:?}"),
     }
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// A Mac client that never answers `where` makes `pane_info` return after the 3 s wait, with a
@@ -9742,7 +9743,7 @@ async fn pane_info_does_not_hang_on_a_silent_browser() {
     assert_eq!(field_of(&fields, "Mac"), Some("no answer within 3s"));
     assert_eq!(field_of(&fields, "Home"), Some("https://home.example/"));
     drop(renderer);
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// `pane_reload`'s `set` and `unset` on a terminal pane: the new shell has a picked value, the
@@ -9844,7 +9845,7 @@ async fn a_terminal_reload_picks_env_the_pane_keeps_across_a_restart() {
         "{refused:?}"
     );
     drop(second_daemon);
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 /// `pane_reload` starts each pane again on what it is on: an empty pane stays empty, a terminal
@@ -9956,7 +9957,7 @@ async fn a_reload_starts_each_pane_again_on_what_it_is_on() {
     .await;
     ok(&mut ws, reload(19, &browser)).await;
     reloaded(&mut other, &browser).await;
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 fn name_and_title_of(node: &Node, pane: &str) -> Option<(Option<String>, Option<String>)> {
@@ -9982,7 +9983,7 @@ async fn a_pane_keeps_its_name_and_shows_the_title_its_program_sets() {
     let (spaces, _) = layout(&mut ws).await;
     let term = term_of(&spaces[0], &pane).expect("a terminal");
     // A login shell may set the title again at its next prompt, as Fedora's bash does.
-    common::term_type(&url, TOKEN, &term, "unset PROMPT_COMMAND; printf '\\033]2;\u{2733} Pane names\\007'\r".as_bytes()).await;
+    common::term_type(&url, TOKEN, &term, "unset PROMPT_COMMAND; printf '\\033]2;\\342\\234\\263 Pane names\\007'\r".as_bytes()).await;
     let mut title = None;
     for _ in 0..200 {
         let (spaces, _) = layout(&mut ws).await;
@@ -10020,7 +10021,7 @@ async fn a_pane_keeps_its_name_and_shows_the_title_its_program_sets() {
     ok(&mut ws, rename("")).await;
     let (spaces, _) = layout(&mut ws).await;
     assert_eq!(name_and_title_of(&spaces[0].root, &pane).and_then(|(n, _)| n), None, "an empty name clears it");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -10064,7 +10065,7 @@ async fn a_mirror_of_a_web_pane_serves_its_sources_page() {
     let (status, response) = http_get(&addr, &format!("/artifacts/{mirror}/index.html"), &bearer).await;
     assert_eq!(status, 200, "{response}");
     assert!(response.ends_with("\r\n\r\n<p>source page</p>"), "{response}");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 fn quiet_of(spaces: &[SpaceInfo], pane: &str) -> bool {
@@ -10154,7 +10155,7 @@ async fn an_unreadable_layout_is_moved_aside_and_wheeld_starts_empty() {
         dir.clone(),
         env!("CARGO_BIN_EXE_wheeld").into(),
     );
-    state.restore_spaces(state_file.clone()).await.unwrap();
+    common::restore(&state, state_file.clone()).await;
     assert!(state.spaces().spaces.is_empty());
     let aside: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
@@ -10166,7 +10167,7 @@ async fn an_unreadable_layout_is_moved_aside_and_wheeld_starts_empty() {
         std::fs::read_to_string(dir.join(&aside[0])).unwrap(),
         "{\"spaces\": [{\"id\": 7}]"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// The status wheeld shows for `pane`.
@@ -10278,7 +10279,7 @@ async fn any_program_in_a_terminal_reports_its_status_in_band() {
     until(&mut ws, &pane, Some(PaneStatus::Working { progress: Some(40), note: None, phase: None }), "progress").await;
     typed(&mut ws, "\x03").await;
     until(&mut ws, &pane, None, "progress clears when its program is interrupted").await;
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -10354,7 +10355,7 @@ async fn an_exec_pane_reports_how_its_process_ended() {
         site: Some(wheel_proto::PaneSite::Backgrounded),
         exec: true,
     };
-    let slow = created(&mut ws, run(2, "sleep 30")).await;
+    let slow = created(&mut ws, run(2, "cat")).await;
     assert_eq!(exit_of(&mut ws, &slow, None).await, PaneExit::Running);
     // A wait that times out says it still runs.
     assert_eq!(exit_of(&mut ws, &slow, Some(200)).await, PaneExit::Running);
@@ -10402,7 +10403,7 @@ async fn a_restart_never_runs_an_exec_pane_again() {
         site: Some(wheel_proto::PaneSite::Backgrounded),
         exec: true,
     };
-    let running = created(&mut ws, run(2, format!("echo ran >> '{}'; sleep 30", marker.display()))).await;
+    let running = created(&mut ws, run(2, format!("echo ran >> '{}'; cat", marker.display()))).await;
     let done = created(&mut ws, run(3, "exit 5".into())).await;
     lines_when(&marker, 1).await;
     exit_of(&mut ws, &done, Some(10_000)).await;
@@ -10421,7 +10422,7 @@ async fn a_restart_never_runs_an_exec_pane_again() {
         exit_of(&mut ws, &done, None).await,
         PaneExit::Ended(TermEnd { how: TermEndHow::Exited, code: Some(5), signal: None })
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// `pane_change_dir` on a terminal: a shell at its prompt is sent `cd` and kept; one running a
@@ -10488,7 +10489,7 @@ async fn moving_a_terminal_to_a_folder_keeps_an_idle_shell_and_restarts_a_busy_o
     let (spaces, _) = layout(&mut ws).await;
     assert_ne!(term_of(&spaces[0], &pane).unwrap(), term, "a running program ends with its shell");
     assert_eq!(spaces[0].pane_cwd(&pane), Some(second.as_str()));
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove(&base);
 }
 
 #[test]

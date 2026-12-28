@@ -52,9 +52,8 @@ async fn daemon(dir: &Path) -> (String, common::Daemon) {
     state
         .setting_set("agent.claude.command", env!("CARGO_BIN_EXE_wheel-fake-agent"), None, true)
         .unwrap();
-    state.restore_spaces(dir.join("spaces.json")).await.unwrap();
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
-    (format!("ws://{addr}/ws?token={TOKEN}"), common::Daemon::new(serving, state))
+    common::restore(&state, dir.join("spaces.json")).await;
+    (format!("ws://{addr}/ws?token={TOKEN}"), common::Daemon::serve(listener, state))
 }
 
 /// The home the agent pane `pane` runs with, as `status` lists its login.
@@ -249,5 +248,5 @@ async fn a_restored_agent_asks_the_shell_for_any_home_it_did_not_pick() {
     assert_ne!(running_home(&url, &pane).await, routed, "an agent started with no answer from the shell");
     wait_home(&url, &pane, &routed).await;
     running.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }

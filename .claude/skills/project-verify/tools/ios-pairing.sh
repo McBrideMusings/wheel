@@ -79,7 +79,7 @@ check "the relaunch never dials the dead address" sh -c "! tail -n +$((M + 1)) '
 
 # 3. revoke
 w remote revoke d1 >/dev/null
-check "the daemon closes the revoked device's connection" wait_dlog "device revoked; closing its connection .*caller=Device(\"d1\")" 10
+check "the daemon closes the revoked device's connection" wait_dlog "device revoked .*device=d1 cut=[1-9]" 10
 stop_app
 M="$(phone_lines)"
 # The app that was running retries the closed connection until it is stopped, so only refusals

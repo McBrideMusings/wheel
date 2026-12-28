@@ -25,10 +25,10 @@ async fn start(dir: &std::path::Path) -> (String, common::Daemon) {
         dir.to_path_buf(),
         env!("CARGO_BIN_EXE_wheeld").into(),
     );
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
+    let daemon = common::Daemon::serve(listener, state);
     (
         format!("ws://{addr}/ws?token={TOKEN}"),
-        common::Daemon::new(serving, state),
+        daemon,
     )
 }
 
@@ -213,7 +213,7 @@ async fn a_shot_asks_the_newest_renderer_and_writes_the_file_whole() {
     assert_eq!(std::fs::read(&out).unwrap(), before);
 
     daemon.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// The reply to request `req`, skipping every other frame.
@@ -305,7 +305,7 @@ async fn a_pane_in_a_space_no_window_shows_is_shot_and_no_view_changes() {
     );
 
     daemon.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -326,5 +326,5 @@ async fn a_drawn_svg_is_a_png_file_the_client_reads_over_http() {
     assert!(std::fs::read(&path).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
 
     daemon.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
