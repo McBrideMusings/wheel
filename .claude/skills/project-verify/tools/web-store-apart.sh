@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # § Browser storage per wheeld: the hidden Mac app shows the same site in a browser pane of its own
 # wheeld (A) and of a paired one (B). A cookie and a localStorage value each pane's wheeld writes
-# through `pane eval` are read back by that wheeld alone.
+# through `pane eval` are read back by that wheeld alone. B then restarts reporting A's id, and the app
+# still knows it by the id it paired with.
 #
 #   .claude/skills/project-verify/tools/web-store-apart.sh
 #   # after `python3 clients/gpui/tools/build.py` and `cargo build -p wheeld -p wheel-cli`
@@ -25,9 +26,12 @@ SITE_PID=$!
 use_fake_agent
 start_daemon --state-file "$SCR/spaces.json"
 printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >"$SCR/b/machine.toml"
-"$WHEELD" --usage-fixture "$(dirname "${BASH_SOURCE[0]}")/no-usage.json" --listen "127.0.0.1:$BPORT" --support-dir "$SCR/b/support" \
-  --machine-file "$SCR/b/machine.toml" --log-dir "$SCR/b/logs" --cli "$WHEEL" >"$SCR/b/wheeld.out" 2>&1 &
-B_PID=$!
+start_b() {
+  "$WHEELD" --usage-fixture "$(dirname "${BASH_SOURCE[0]}")/no-usage.json" --listen "127.0.0.1:$BPORT" --support-dir "$SCR/b/support" \
+    --machine-file "$SCR/b/machine.toml" --log-dir "$SCR/b/logs" --cli "$WHEEL" >>"$SCR/b/wheeld.out" 2>&1 &
+  B_PID=$!
+}
+start_b
 b() { env -u WHEEL_PANE -u WHEEL_SPACE "$WHEEL" --url "ws://127.0.0.1:$BPORT/ws" --token-file "$SCR/b/support/token" "$@"; }
 poll 20 b status || { echo "the second wheeld never answered" >&2; exit 1; }
 B_ID="$(b status --json | jq -r .host.id)"
@@ -64,4 +68,14 @@ check "the local wheeld still reads only its own" holds w "$PA" 'who=a|a'
 # A build that keeps its storage under the account's home gets nothing of this run left in it.
 w pane eval "$PA" "localStorage.removeItem('who'); 1" >/dev/null
 b pane eval "$PB" "localStorage.removeItem('who'); 1" >/dev/null
+
+A_ID="$(w status --json | jq -r .host.id)"
+kill "$B_PID" && wait "$B_PID" 2>/dev/null
+check "the app sees the paired wheeld go down" wait_st --arg b "$B_ID" '.directory[] | select(.server == $b) | .up == false' 20
+printf '%s\n' "$A_ID" >"$SCR/b/support/server-id"
+start_b
+check "the paired wheeld now reports the local one's id" poll 20 sh -c "env -u WHEEL_PANE -u WHEEL_SPACE '$WHEEL' --url 'ws://127.0.0.1:$BPORT/ws' --token-file '$SCR/b/support/token' status --json | grep -qF '$A_ID'"
+check "the app is connected to it again" wait_st --arg b "$B_ID" '.directory[] | select(.server == $b) | .up' 40
+sleep 1
+check "and still knows it by the id it paired with" wait_st --arg b "$B_ID" '.directory[] | select(.server == $b) | .id == $b'
 finish
