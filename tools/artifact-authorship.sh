@@ -36,7 +36,7 @@ done
 rm -rf "$T"
 mkdir -p "$T/support" "$T/logs" "$T/proj"
 printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" > "$T/machine.toml"
-WHEEL_LOG=info,wheeld::authorship=debug SHELL=/bin/sh "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" \
+WHEEL_LOG=info,wheeld::authorship=debug SHELL=/bin/sh "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" \
   --machine-file "$T/machine.toml" --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=("$!")
 command -v portman > /dev/null && portman keep "$!" "artifact-authorship check" > /dev/null 2>&1

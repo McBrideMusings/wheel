@@ -42,7 +42,7 @@ printf '[plugin]\nid = "narrow"\nversion = "0.1.0"\n\n[[pane]]\nid = "main"\ntit
 echo 'return {}' > "$T/proj/.wheel/plugins/watcher/main.luau"
 echo 'return {}' > "$T/proj/.wheel/plugins/narrow/main.luau"
 
-SHELL=/bin/sh "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+SHELL=/bin/sh "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do

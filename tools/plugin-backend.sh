@@ -64,7 +64,7 @@ clock_copy "$T/proj13/.wheel/plugins/clock"
 sed -i '' -e "s|^command = .*|command = \"echo marker-one >\&2; exec $CLOCK_RUN\"|" -e 's|^watch = .*|watch = ["*"]|' \
   "$T/proj13/.wheel/plugins/clock/wheel-plugin.toml"
 
-"$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+"$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do

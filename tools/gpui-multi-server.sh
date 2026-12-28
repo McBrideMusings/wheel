@@ -13,7 +13,7 @@
 #     loaded again, no agent was attached again, nothing was reset, and what its agent said while
 #     the window showed B is there; its plugin pane keeps its script state; B dying while not shown
 #     touches only what is held of B.
-#   - (wheel-2aln.18) relaunched with B's credential gone from the Keychain, the app leaves B's
+#   - (wheel-2aln.18) relaunched with B's credential gone, the app leaves B's
 #     saved window closed and keeps its record in windows.json; relaunched with B unpaired, it
 #     drops the record.
 #   - the session menu (wheel-2aln.9): with one server today's rows then Add Remote Host… and no mark;
@@ -29,9 +29,9 @@
 #     https:// address for its code and pairs at the typed name under the code's pin, refuses an
 #     address already saved, keeps a cancelled attempt's result out of a later panel,
 #     adds an ssh:// login's address to B, and refuses an address already saved.
-# The server list goes to a scratch file (WHEEL_GPUI_SERVERS_FILE); the credential goes to the
-# login Keychain under "Wheel App Server" and B's id, and the cleanup deletes it. Prints PASS or
-# FAIL per check; kills what it starts by pid.
+# The server list goes to a scratch file (WHEEL_GPUI_SERVERS_FILE); the app runs under a scratch
+# HOME, where it keeps the credential in a file, never the login Keychain. Prints PASS or FAIL per
+# check; kills what it starts by pid.
 #
 # SHOTS=<dir> also draws B's window to <dir>/b-up.png before B is killed and b-down.png after, and
 # the first window's session menu with one server and with two, and its Settings with two.
@@ -47,11 +47,11 @@ FAKE=${FAKE:-$ROOT/target/debug/wheel-fake-agent}
 T=${MS_DIR:-/private/tmp/claude/wheel/gpui-multi-server}
 FAILS=0
 PIDS=()
+CREDS="$T/home/Library/Application Support/wheel-gpui/wheel-gpui-server-credentials.json"
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
 port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 cleanup() {
-  [ -n "${B_ID:-}" ] && security delete-generic-password -s "Wheel App Server" -a "$B_ID" > /dev/null 2>&1
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
   sleep 0.5
   for p in "${PIDS[@]}"; do kill -9 "$p" 2>/dev/null; done
@@ -64,7 +64,7 @@ start() {
   mkdir -p "$1/support" "$1/logs"
   if [ -n "${3:-}" ]; then printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$3" > "$1/machine.toml"; else : > "$1/machine.toml"; fi
   printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" >> "$1/machine.toml"
-  "$WHEELD" --listen "127.0.0.1:$2" --support-dir "$1/support" --machine-file "$1/machine.toml" \
+  "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$2" --support-dir "$1/support" --machine-file "$1/machine.toml" \
     --log-dir "$1/logs" --cli "$WHEEL" >> "$1/wheeld.out" 2>&1 &
   PIDS+=($!)
   for _ in $(seq 1 100); do
@@ -98,7 +98,7 @@ launch_app() {
   local log=$1; shift
   WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$AL/ws" WHEEL_TOKEN_FILE="$T/a/support/token" \
     WHEEL_GPUI_SERVERS_FILE="$T/servers.json" WHEEL_GPUI_WINDOWS_FILE="$T/windows.json" \
-    "$APP/Contents/MacOS/Wheel" "$@" > "$log" 2>&1 &
+    "$ROOT/tools/check-app.sh" "$T/home" "$APP" "$@" > "$log" 2>&1 &
   APP_PID=$!
   PIDS+=($APP_PID)
   for _ in $(seq 1 100); do debug GET /state > /dev/null 2>&1 && break; sleep 0.2; done
@@ -117,7 +117,7 @@ debug POST "/titlemenu?window=$W1&action=close" > /dev/null
 PAIRED=$(debug POST "/servers/pair?name=gpui-check" "$(on "$T/b" "$BL" remote pair --address 127.0.0.1)")
 [ "$(echo "$PAIRED" | field "d.get('id')")" = "$B_ID" ] && pass "the app pairs with B ($B_ID)" || fail "pairing: $PAIRED"
 grep -q "\"$B_ID\"" "$T/servers.json" && ! grep -qi credential "$T/servers.json" && pass "servers.json lists B and holds no credential" || fail "servers.json: $(cat "$T/servers.json" 2>&1)"
-security find-generic-password -s "Wheel App Server" -a "$B_ID" > /dev/null 2>&1 && pass "B's credential is in the Keychain" || fail "B's credential is in the Keychain"
+grep -q "\"$B_ID\"" "$CREDS" 2>/dev/null && pass "B's credential is in the file under the scratch HOME" || fail "no credential for B in $CREDS"
 
 # A server is a label and ordered addresses (ADR-0062). Relaunched with an ssh address (no route
 # built yet) and a dead one ahead of B's, the dead one marked as the last to answer, B's window
@@ -423,7 +423,7 @@ echo "$S2" | field "d['connection']" | grep -q unreachable && [ "$(echo "$S2" | 
 saved_on_b() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(sum(1 for w in d.get('windows', []) if w.get('server') == sys.argv[2]))" "$T/windows.json" "$B_ID" 2>/dev/null; }
 BEFORE=$(saved_on_b)
 kill "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null
-security delete-generic-password -s "Wheel App Server" -a "$B_ID" > /dev/null 2>&1
+rm -f "$CREDS"
 launch_app "$T/app-no-credential.out"
 debug POST "/action?id=new-window" > /dev/null
 for _ in $(seq 1 50); do [ "$(debug GET /state | field "len(d['window_info']['windows']['windows'])")" -ge 2 ] && break; sleep 0.2; done

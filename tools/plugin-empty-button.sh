@@ -35,7 +35,7 @@ mkdir -p "$T/support" "$T/logs" "$T/a/.wheel/plugins/onlya/panes" "$T/b"
 printf '[plugin]\nid = "onlya"\nversion = "0.1.0"\n\n[[pane]]\nid = "main"\ntitle = "Only A"\nscript = "panes/main.luau"\n' > "$T/a/.wheel/plugins/onlya/wheel-plugin.toml"
 printf 'return { init = function() return {} end, update = function() end, view = function() return ui.Text("only a") end }\n' > "$T/a/.wheel/plugins/onlya/panes/main.luau"
 
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+env -u WHEEL_SPACE -u WHEEL_PANE "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do
@@ -53,7 +53,7 @@ PANE_B=$(w pane ls | awk -v s="$SPACE_B" '$1 == s {print $2; exit}')
 launch() { # space debug-port
   env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$2 WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
     WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$1" \
-    "$APP/Contents/MacOS/Wheel" --space "$1" > "$T/app-$2.out" 2>&1 &
+    "$ROOT/tools/check-app.sh" "$T/home" "$APP" --space "$1" > "$T/app-$2.out" 2>&1 &
   PIDS+=($!)
 }
 launch "$SPACE_A" "$DEBUG_A"

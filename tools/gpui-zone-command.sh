@@ -52,7 +52,7 @@ lines = 2
 command = "printf '\\\\033[35mheader\\\\033[0m %s\\\\n' \$WHEEL_PANE"
 EOF
 printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" > "$T/machine.toml"
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+env -u WHEEL_SPACE -u WHEEL_PANE "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do
