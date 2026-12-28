@@ -3,7 +3,7 @@
 //! message a `setting_set` sends, so the chat's text size and the Settings window follow an
 //! editor, a `sed` or an agent without a restart.
 //!
-//! The change is found by comparing what each scope resolves to now with what clients were last
+//! The change is found by comparing what each scope's files say now with what clients were last
 //! told, so a write wheeld made itself (already broadcast by `setting_set`) and a save that changes
 //! nothing send nothing. The lock on `settings_seen` is held from reading the files until the
 //! record and the broadcast are done, and across wheeld's own writes, so one write is sent once. A file that no longer parses keeps the values clients last saw and
@@ -153,7 +153,7 @@ impl AppState {
                 Some(seen) => list
                     .iter()
                     .zip(seen.iter())
-                    .filter(|(a, b)| a != b)
+                    .filter(|(a, b)| files_differ(a, b))
                     .map(|(a, _)| a.key.clone())
                     .collect(),
                 None => Vec::new(),
@@ -244,6 +244,12 @@ impl AppState {
             hook();
         }
     }
+}
+
+/// Whether the files say something else about a setting. A default can move with no file written
+/// (`spaces.roots` follows the recent spaces), so neither it nor a value taken from it counts.
+fn files_differ(a: &SettingInfo, b: &SettingInfo) -> bool {
+    a.origin != b.origin || a.machine != b.machine || a.project != b.project || a.problem != b.problem
 }
 
 /// Watch the folders holding `files`, sending the path of each file touched. Folders rather than
@@ -384,6 +390,19 @@ mod tests {
         write.recv().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
         look(&state);
         assert_eq!(sent(&mut rx), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_default_that_moved_as_a_space_opened_is_not_a_write() {
+        let (state, dir) = state("roots");
+        set(&state);
+        let mut rx = state.global.subscribe();
+        let before = state.default_roots();
+        state.record_recent(&dir.join("proj").display().to_string());
+        assert_ne!(state.default_roots(), before);
+        look(&state);
+        assert_eq!(sent(&mut rx), 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 
