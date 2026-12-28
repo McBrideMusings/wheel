@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the WheelPhone app for the simulator, then runs the iOS check scripts with
-# WHEEL_IOS_APP pointing at it. Pass script names (ios-web ...) to run fewer than all.
+# Builds WheelPhone for testing on the simulator, then runs the iOS check scripts with
+# WHEEL_IOS_APP and WHEEL_IOS_DERIVED_DATA pointing at the build. Pass script names (ios-web ...) to run fewer than all.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../../.." && pwd)"
@@ -9,7 +9,8 @@ DD="${WHEEL_IOS_DERIVED_DATA:-$root/DerivedData-ios}"
 bash "$root/tools/build-chat-lib.sh" || exit 1
 xcodegen generate --spec "$root/apple/project.yml" --project "$root/apple" || exit 1
 xcodebuild -project "$root/apple/Wheel.xcodeproj" -scheme WheelPhone -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" build || exit 1
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" build-for-testing || exit 1
+export WHEEL_IOS_DERIVED_DATA="$DD"
 export WHEEL_IOS_APP="$DD/Build/Products/Debug-iphonesimulator/Wheel.app"
 [ -d "$WHEEL_IOS_APP" ] || { echo "no app at $WHEEL_IOS_APP" >&2; exit 1; }
 
