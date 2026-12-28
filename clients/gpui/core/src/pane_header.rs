@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     Info,
+    /// Start the pane again on what it is on (`pane_reload`); a browser reloads this client's page.
+    Reload,
     SplitRight,
     SplitDown,
     /// Keep the pane's page loaded while no window shows it (`pane_pin`).
@@ -27,9 +29,9 @@ pub enum Control {
 impl Control {
     /// The order the header draws the bar in. By default it holds copy pane image, record pane, pin, split right,
     /// split down, duplicate, maximize and close.
-    pub const BAR: [Control; 11] = [Control::Info, Control::Screenshot, Control::Record, Control::Pin, Control::Pop, Control::Background, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Zoom, Control::Close];
+    pub const BAR: [Control; 12] = [Control::Info, Control::Reload, Control::Screenshot, Control::Record, Control::Pin, Control::Pop, Control::Background, Control::SplitRight, Control::SplitDown, Control::Duplicate, Control::Zoom, Control::Close];
 
-    pub const ALL: [Control; 11] = [Control::Info, Control::SplitRight, Control::SplitDown, Control::Pin, Control::Duplicate, Control::Pop, Control::Background, Control::Zoom, Control::Screenshot, Control::Record, Control::Close];
+    pub const ALL: [Control; 12] = [Control::Info, Control::Reload, Control::SplitRight, Control::SplitDown, Control::Pin, Control::Duplicate, Control::Pop, Control::Background, Control::Zoom, Control::Screenshot, Control::Record, Control::Close];
 
     /// Where the control is offered while the person has chosen nothing for it (ADR-0060).
     pub fn default_placement(self) -> Placement {
@@ -43,6 +45,7 @@ impl Control {
     pub fn name(self) -> &'static str {
         match self {
             Control::Info => "info",
+            Control::Reload => "reload",
             Control::SplitRight => "splitRight",
             Control::SplitDown => "splitDown",
             Control::Duplicate => "duplicate",
@@ -61,6 +64,7 @@ impl Control {
     pub fn title(self) -> &'static str {
         match self {
             Control::Info => "Pane info",
+            Control::Reload => "Reload",
             Control::SplitRight => "Split right",
             Control::SplitDown => "Split down",
             Control::Duplicate => "Duplicate",
@@ -76,6 +80,7 @@ impl Control {
     pub fn symbol(self) -> &'static str {
         match self {
             Control::Info => "info.circle",
+            Control::Reload => "arrow.clockwise",
             Control::SplitRight => "square.split.2x1",
             Control::SplitDown => "square.split.1x2",
             Control::Duplicate => "plus.square.on.square",
@@ -99,7 +104,7 @@ impl Control {
     /// The header level at which a narrow header stops drawing this control.
     pub fn drop_level(self) -> u8 {
         match self {
-            Control::Info | Control::Pop | Control::Background | Control::Screenshot | Control::Record => 1,
+            Control::Info | Control::Reload | Control::Pop | Control::Background | Control::Screenshot | Control::Record => 1,
             Control::SplitRight | Control::SplitDown | Control::Duplicate | Control::Pin => 3,
             Control::Zoom => 4,
             Control::Close => u8::MAX,
@@ -109,6 +114,7 @@ impl Control {
     pub fn applies(self, kind: &str) -> bool {
         match self {
             Control::Info | Control::SplitRight | Control::SplitDown | Control::Duplicate => !opaque(kind),
+            Control::Reload => !matches!(kind, "empty" | "unknown"),
             // Only a pane that shows a web page has one to keep.
             Control::Pin => matches!(kind, "web" | "browser" | "plugin"),
             Control::Pop | Control::Background | Control::Zoom | Control::Screenshot | Control::Record | Control::Close => true,
@@ -130,12 +136,12 @@ pub fn kind_name(kind: &str) -> &str {
 /// A kind whose panes offer no split, duplicate, info or kind change: one this client does not
 /// know, and a plugin's.
 pub fn opaque(kind: &str) -> bool {
-    matches!(kind, "unknown" | "plugin")
+    matches!(kind, "unknown" | "plugin" | "script")
 }
 
-/// `kind_name` of `leaf`, a plugin pane that runs a script and shows no page reading `unknown`.
+/// `kind_name` of `leaf`, a plugin pane that runs a script and shows no page reading `script`.
 pub fn leaf_kind(leaf: &crate::layout::Leaf) -> &str {
-    if leaf.kind == "plugin" && leaf.page.is_none() { "unknown" } else { kind_name(&leaf.kind) }
+    if leaf.kind == "plugin" && leaf.page.is_none() { "script" } else { kind_name(&leaf.kind) }
 }
 
 /// Where a control is offered.
@@ -290,6 +296,18 @@ mod tests {
             assert!(!layout.in_bar(Control::Pin, kind, 0) && !layout.in_menu(Control::Pin, kind, 3), "{kind}");
         }
         assert!(!Control::SplitRight.applies("plugin") && !Control::Info.applies("plugin"));
+    }
+
+    #[test]
+    fn every_pane_but_an_empty_or_unknown_one_can_reload_from_the_menu() {
+        let layout = Layout::default();
+        for kind in ["plugin", "script", "terminal", "agent", "web", "browser", "files", "settings"] {
+            assert!(layout.in_menu(Control::Reload, kind, 0) && !layout.in_bar(Control::Reload, kind, 0), "{kind}");
+        }
+        for kind in ["empty", "unknown"] {
+            assert!(!Control::Reload.applies(kind), "{kind}");
+        }
+        assert!(!Control::Pin.applies("script") && !Control::SplitRight.applies("script"));
     }
 
     #[test]

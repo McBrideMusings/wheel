@@ -200,6 +200,13 @@ fn editor_takes(k: &gpui::Keystroke) -> bool {
 }
 
 impl Client {
+    /// Files pane `pane` lists its folders and reads its open file again, as on a new connection (unsaved edits kept).
+    pub(super) fn files_reload(&mut self, pane: &str) {
+        if let Some(p) = self.files.panes.get_mut(pane) {
+            (p.watched, p.tree_stale) = (None, true);
+        }
+    }
+
     /// Keep a state for every Files pane the spaces hold, the tray's included so a pane put away
     /// keeps its unsaved edits; on a new connection list each one's folder and watch it.
     pub(super) fn tick_files(&mut self, cx: &mut Context<Self>) {

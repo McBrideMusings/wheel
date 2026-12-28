@@ -919,12 +919,7 @@ impl Client {
                         // `pane_reload`: a web pane's page opens again, a browser reloads its page, a plugin pane runs its script from the top.
                         ServerMsg::PaneReload { .. } if self.parked => return false,
                         ServerMsg::PaneReload { pane } => {
-                            self.open_waiting_view(pane);
-                            self.reload_embedded_page(pane);
-                            if self.opened.contains_key(pane) {
-                                self.native.reload(pane);
-                            }
-                            self.reload_plugin(pane);
+                            self.reload_shown(pane);
                             return false;
                         }
                         ServerMsg::FileChanged { path, cwd, resolved, found } => {
@@ -1072,7 +1067,11 @@ impl Client {
                             }
                             return false;
                         }
-                        ServerMsg::AgentQueued { req, agent, turn } => self.on_queued(*req, agent, *turn),
+                        ServerMsg::AgentQueued { req, agent, turn } => {
+                            // A busy agent's reload is answered this way too.
+                            self.layout_reqs.remove(req);
+                            self.on_queued(*req, agent, *turn)
+                        }
                         ServerMsg::Ok { req } => self.on_agent_answer(*req, None),
                         ServerMsg::LeaseClaimed { req, owner, .. } => self.on_lease_claimed(*req, owner),
                         ServerMsg::Lease { key, owner } => self.on_lease(key, owner.as_deref()),
@@ -2897,6 +2896,21 @@ impl Client {
         let waiting = self.space().and_then(|s| s.shown().find(|l| l.id == pane)).filter(|l| self.native_view_waits(l)).cloned();
         if let Some(leaf) = waiting {
             self.open_native_view(&leaf);
+        }
+    }
+    /// Load what this window draws for `pane` again: its page, its plugin script, its file tree and file (unsaved
+    /// edits kept), or the settings.
+    pub(super) fn reload_shown(&mut self, pane: &str) {
+        self.log(format!("pane {pane}: reloading what this window shows"));
+        self.open_waiting_view(pane);
+        self.reload_embedded_page(pane);
+        if self.opened.contains_key(pane) {
+            self.native.reload(pane);
+        }
+        self.reload_plugin(pane);
+        self.files_reload(pane);
+        if self.leaf(pane).is_some_and(|l| l.kind == "settings") {
+            self.ask_settings();
         }
     }
     /// Close the view of a pane that left, switched to a kind with no page view, or was
