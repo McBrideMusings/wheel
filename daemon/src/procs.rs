@@ -542,7 +542,9 @@ mod tests {
 
     use super::*;
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    // The paused clock stands still while a round runs on its blocking thread, so the deadlines
+    // here count the sampler's own waits and not how long the machine takes to list processes.
+    #[tokio::test(start_paused = true)]
     async fn one_sampling_serves_every_watcher_and_stops_with_the_last() {
         let base = crate::test_support::scratch();
         let state = AppState::new(String::new(), "t".into(), base.join("inst"), std::path::PathBuf::new());
@@ -557,8 +559,7 @@ mod tests {
             let got = tokio::time::timeout(deadline, rx.recv()).await.expect("no sample").unwrap();
             assert!(matches!(got, ServerMsg::ProcsSample { ref space, .. } if space == want), "{got:?}");
         }
-        // Three watchers, two spaces: the next round brings each its sample from one scan. (The
-        // first round may have run before the last watcher joined, so it is not the one counted.)
+        // Three watchers, two spaces: the next round brings each its sample from one scan.
         let before = state.procs_scans.load(std::sync::atomic::Ordering::SeqCst);
         for rx in [&mut a_rx, &mut b_rx, &mut c_rx] {
             tokio::time::timeout(deadline, rx.recv()).await.expect("no second sample").unwrap();
