@@ -95,18 +95,27 @@ press shift+cmd+enter
 wait_st '.grid_motion.zoomed == null' 5
 eq "and again unzooms it" "$(st .grid_motion.zoomed)" "null"
 
-# Spaces.
+# Spaces. In an empty pane ⌘1…⌘5 press its picker's shortcuts, so the space keys go from a pane that is not empty.
+focus "$P2"
 press cmd+2
 wait_st ".active == \"$B\"" 5
 eq "⌘2 shows the second space" "$(st .active)" "$B"
 press shift+cmd+bracket_left
 wait_st ".active == \"$A\"" 5
 eq "⇧⌘[ shows the space before" "$(st .active)" "$A"
+focus "$P2"
 press cmd+9
 wait_st ".active == \"$B\"" 5
 eq "⌘9 shows the last space" "$(st .active)" "$B"
+PB="$(st --arg s "$B" '.spaces[] | select(.id==$s) | .panes[0]')"
+focus "$PB"
+press cmd+1
+wait_st ".panes[\"$PB\"].kind == \"terminal\"" 10
+eq "⌘1 in an empty pane picks its first shortcut, a terminal" "$(kind_of "$PB")" "terminal"
+eq "and stays in its space" "$(st .active)" "$B"
 press cmd+1
 wait_st ".active == \"$A\"" 5
+eq "⌘1 from a terminal shows the first space" "$(st .active)" "$A"
 
 # ⌘W on a terminal running a program asks; Esc keeps it, Return closes it.
 focus "$P2"
@@ -139,11 +148,15 @@ app_post "/confirm?answer=yes" >/dev/null
 wait_st ".panes[\"$P3\"].kind == \"terminal\"" 10
 eq "and yes replaces it" "$(kind_of "$P3")" "terminal"
 
-# ⌘T opens New Space.
+# ⌘T makes a space and shows it; ⌥⌘W closes it, without asking while its pane is empty.
 press cmd+t
-wait_st '.palette.open == true' 5
-eq "⌘T opens the palette in New Space mode" "$(st .palette.mode)" "new_space"
-app_post "/palette?action=close" >/dev/null
+wait_st ".spaces | length == 3" 10
+C="$(st --arg a "$A" --arg b "$B" '.spaces[] | select(.id != $a and .id != $b) | .id')"
+wait_st ".active == \"$C\"" 5
+eq "⌘T makes a space and shows it" "$(st .active)" "$C"
+press opt+cmd+w
+wait_st ".spaces | length == 2" 10
+eq "⌥⌘W closes the space" "$(st '.spaces | length')" "2"
 
 # The keybind setting: wheeld stores one spelling, the keymap follows.
 expect_exit_out 6 "not a modifier" "a malformed binding is refused" w config set keybind "hyper+k=split-right" --machine
