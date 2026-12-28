@@ -8,6 +8,9 @@ use std::process::{Command, Output};
 use std::sync::Arc;
 
 const TOKEN: &str = "cli-test-token";
+/// `--timeout` seconds for a wait that must succeed: only a guard against a hang, so a busy machine
+/// does not reach it.
+const HANG: &str = "60";
 /// What wheeld runs to give a terminal its shell: it has no `wheeld` binary in this package.
 const TERMINAL_STARTER: &str = env!("CARGO_BIN_EXE_wheel-fake-agent");
 
@@ -139,7 +142,7 @@ async fn open_send_and_read_a_terminal() {
     );
     let read = wheel(
         &d,
-        &["term", "read", &id, "--until", "cli-42", "--timeout", "10"],
+        &["term", "read", &id, "--until", "cli-42", "--timeout", HANG],
     )
     .await;
     assert_eq!(
@@ -175,7 +178,7 @@ async fn read_with_timeout_zero_prints_the_screen_as_it_is() {
     let d = daemon().await;
     let id = open(&d).await;
     wheel(&d, &["term", "send", &id, "echo zero-$((3*3))", "--enter"]).await;
-    let first = wheel(&d, &["term", "read", &id, "--until", "zero-9", "--timeout", "10"]).await;
+    let first = wheel(&d, &["term", "read", &id, "--until", "zero-9", "--timeout", HANG]).await;
     assert_eq!(first.status.code(), Some(0));
     let now = wheel(&d, &["term", "read", &id, "--timeout", "0"]).await;
     assert_eq!(now.status.code(), Some(0), "{}", String::from_utf8_lossy(&now.stderr));
@@ -189,7 +192,7 @@ async fn read_new_ignores_output_from_before_it_attached() {
     wheel(&d, &["term", "send", &id, "echo old-$((1+1))", "--enter"]).await;
     let first = wheel(
         &d,
-        &["term", "read", &id, "--until", "old-2", "--timeout", "10"],
+        &["term", "read", &id, "--until", "old-2", "--timeout", HANG],
     )
     .await;
     assert_eq!(first.status.code(), Some(0));
@@ -258,7 +261,7 @@ async fn exit_codes_tell_a_script_what_went_wrong() {
             "--until",
             "never-printed",
             "--timeout",
-            "10",
+            HANG,
         ],
     )
     .await;
@@ -442,7 +445,7 @@ async fn a_dropped_connection_exits_7() {
     let d = daemon().await;
     for args in [
         vec!["status"],
-        vec!["term", "read", "t1", "--until", "x", "--timeout", "10"],
+        vec!["term", "read", "t1", "--until", "x", "--timeout", HANG],
     ] {
         let o = wheel_with_token(&url, &d.token_file, &args).await;
         let stderr = String::from_utf8_lossy(&o.stderr);
@@ -484,7 +487,7 @@ async fn term_send_and_read_accept_a_pane_id() {
             "--until",
             "pane-42",
             "--timeout",
-            "10",
+            HANG,
         ],
     )
     .await;
@@ -517,7 +520,7 @@ async fn agent_pane(d: &Daemon, message: &str) -> String {
         .unwrap()
         .to_string();
     ok(d, &["pane", "start", &pane, "agent", "--message", message]).await;
-    ok(d, &["agent", "wait", &pane, "--timeout", "10"]).await;
+    ok(d, &["agent", "wait", &pane, "--timeout", HANG]).await;
     pane
 }
 
@@ -539,9 +542,9 @@ async fn agent_commands_accept_a_pane_id_and_wait_for_ready() {
     let agent = started["agent"].as_str().unwrap().to_string();
 
     // `wait` prints the pane, the agent and the state once the first turn is done.
-    let waited = ok(&d, &["agent", "wait", &pane, "--timeout", "10"]).await;
+    let waited = ok(&d, &["agent", "wait", &pane, "--timeout", HANG]).await;
     assert_eq!(waited, format!(r#"{pane} {agent} {{"phase":"ready"}}"#));
-    let by_name = ok(&d, &["agent", "wait", &agent, "--timeout", "10"]).await;
+    let by_name = ok(&d, &["agent", "wait", &agent, "--timeout", HANG]).await;
     assert_eq!(by_name, waited);
 
     let reply = ok(&d, &["agent", "send", &pane, "by pane"]).await;
@@ -618,7 +621,7 @@ async fn agent_read_marks_a_message_queued_behind_a_permission_request() {
         ],
     )
     .await;
-    ok(&d, &["perm", "wait", "--timeout", "10"]).await;
+    ok(&d, &["perm", "wait", "--timeout", HANG]).await;
 
     // The running turn waits on the person, so "second" queues behind it and `send` times out.
     wheel(&d, &["agent", "send", &pane, "second", "--timeout", "1"]).await;
@@ -629,14 +632,14 @@ async fn agent_read_marks_a_message_queued_behind_a_permission_request() {
         "{waiting}"
     );
 
-    let perm = ok(&d, &["perm", "wait", "--timeout", "10"]).await;
+    let perm = ok(&d, &["perm", "wait", "--timeout", HANG]).await;
     let perm: serde_json::Value = serde_json::from_str(&perm).unwrap();
     ok(
         &d,
         &["perm", "answer", perm["id"].as_str().unwrap(), "allow"],
     )
     .await;
-    ok(&d, &["agent", "wait", &pane, "--timeout", "10"]).await;
+    ok(&d, &["agent", "wait", &pane, "--timeout", HANG]).await;
     let done = ok(&d, &["agent", "read", &pane]).await;
     assert!(
         done.contains("> second") && !done.contains("(queued)"),
@@ -676,7 +679,7 @@ async fn a_pane_terminal_and_a_chat_agent_know_where_wheel_is() {
     let until = format!("seat=none/{pane}/1");
     let read = wheel(
         &d,
-        &["term", "read", &pane, "--until", &until, "--timeout", "10"],
+        &["term", "read", &pane, "--until", &until, "--timeout", HANG],
     )
     .await;
     assert_eq!(
@@ -698,14 +701,15 @@ async fn term_send_presses_named_keys() {
     .await;
     let read = wheel(
         &d,
-        &["term", "read", &id, "--until", "key-42", "--timeout", "10"],
+        &["term", "read", &id, "--until", "key-42", "--timeout", HANG],
     )
     .await;
     assert_eq!(read.status.code(), Some(0));
-    // Ctrl-C ends a foreground sleep, so the prompt takes the next command.
-    ok(&d, &["term", "send", &id, "sh -c 'echo go-$((1+2)); exec sleep 30'", "--key", "enter"]).await;
+    // Ctrl-C ends a foreground sleep, so the prompt takes the next command. The sleep outlasts HANG,
+    // so one that survives fails the test.
+    ok(&d, &["term", "send", &id, "sh -c 'echo go-$((1+2)); exec sleep 600'", "--key", "enter"]).await;
     // Only once the foreground child runs: an earlier Ctrl-C can leave the sleep to run.
-    ok(&d, &["term", "read", &id, "--until", "go-3", "--timeout", "10"]).await;
+    ok(&d, &["term", "read", &id, "--until", "go-3", "--timeout", HANG]).await;
     ok(&d, &["term", "send", &id, "", "--key", "ctrl-c"]).await;
     ok(
         &d,
@@ -714,10 +718,10 @@ async fn term_send_presses_named_keys() {
     .await;
     let read = wheel(
         &d,
-        &["term", "read", &id, "--until", "after-2", "--timeout", "10"],
+        &["term", "read", &id, "--until", "after-2", "--timeout", HANG],
     )
     .await;
-    assert_eq!(read.status.code(), Some(0));
+    assert_eq!(read.status.code(), Some(0), "screen: {:?}", stdout(&read));
     let bad = wheel(&d, &["term", "send", &id, "--key", "nonsense"]).await;
     assert_eq!(
         bad.status.code(),
@@ -757,7 +761,7 @@ async fn term_send_paste_wraps_text_in_bracketed_paste() {
             "--until",
             "second^[[201~",
             "--timeout",
-            "10",
+            HANG,
         ],
     )
     .await;
@@ -802,7 +806,7 @@ async fn space_status_prints_what_space_ls_carries() {
         ],
     )
     .await;
-    ok(&d, &["perm", "wait", "--timeout", "10"]).await;
+    ok(&d, &["perm", "wait", "--timeout", HANG]).await;
 
     let ls = layout(&d).await;
     let needs = serde_json::json!({"kind": "needs_you", "waiting": 1});
@@ -815,14 +819,14 @@ async fn space_status_prints_what_space_ls_carries() {
         "{status}"
     );
 
-    let perm = ok(&d, &["perm", "wait", "--timeout", "10"]).await;
+    let perm = ok(&d, &["perm", "wait", "--timeout", HANG]).await;
     let perm: serde_json::Value = serde_json::from_str(&perm).unwrap();
     ok(
         &d,
         &["perm", "answer", perm["id"].as_str().unwrap(), "allow"],
     )
     .await;
-    ok(&d, &["agent", "wait", &pane, "--timeout", "10"]).await;
+    ok(&d, &["agent", "wait", &pane, "--timeout", HANG]).await;
     let ls = layout(&d).await;
     assert_eq!(
         ls["spaces"][0]["status"],
@@ -858,11 +862,11 @@ async fn perm_answer_takes_an_agent_pane_in_place_of_a_request_id() {
         ],
     )
     .await;
-    ok(&d, &["perm", "wait", "--timeout", "10"]).await;
+    ok(&d, &["perm", "wait", "--timeout", HANG]).await;
     let none = wheel(&d, &["perm", "answer", "p999", "allow"]).await;
     assert!(!none.status.success());
     ok(&d, &["perm", "answer", &pane, "allow"]).await;
-    ok(&d, &["agent", "wait", &pane, "--timeout", "10"]).await;
+    ok(&d, &["agent", "wait", &pane, "--timeout", HANG]).await;
     let done = ok(&d, &["agent", "read", &pane]).await;
     assert!(done.contains("permission: allow"), "{done}");
 }
@@ -983,7 +987,7 @@ async fn config_watch_prints_each_kind_of_settings_broadcast_and_times_out_witho
     // With no space open, a machine write is resolved against none.
     let machine = watch_during(
         &d,
-        &["--timeout", "10"],
+        &["--timeout", HANG],
         &[
             "config",
             "set",
@@ -1009,7 +1013,7 @@ async fn config_watch_prints_each_kind_of_settings_broadcast_and_times_out_witho
     let space = ok(&d, &["space", "new", "--dir", project.to_str().unwrap()]).await;
     let project_text = watch_during(
         &d,
-        &["--timeout", "10"],
+        &["--timeout", HANG],
         &[
             "config",
             "set",
@@ -1033,7 +1037,7 @@ async fn config_watch_prints_each_kind_of_settings_broadcast_and_times_out_witho
     // A removal is broadcast too: the machine's value is back in force.
     let unset = watch_during(
         &d,
-        &["--timeout", "10", "--json"],
+        &["--timeout", HANG, "--json"],
         &["config", "unset", "browser.homepage", "--space", &space],
     )
     .await;
