@@ -443,6 +443,10 @@ impl Client {
         let Some(term) = self.terms.panes.get(pane).map(|p| p.term.clone()) else { return false };
         self.terms.blink_from = Some(Instant::now());
         self.dismiss_terminal_dictation(pane);
+        // ⌘R is Wheel's, even while the reload cannot run: the program never reads it.
+        if crate::keymap::KeyChord::from_keystroke(k).is_some_and(|chord| self.keymap.action(&chord) == Some("reload-pane")) {
+            return true;
+        }
         if m.platform && !m.control && !m.alt {
             let resize = |this: &mut Self, size: Option<f64>| {
                 if let Some(p) = this.terms.panes.get_mut(pane) {

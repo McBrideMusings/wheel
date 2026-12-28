@@ -82,6 +82,8 @@ public enum ClientMsg: Sendable, Equatable {
     case panesDirty(req: UInt64?, panes: [String])
     /// Which of `panes` would stop a running process if closed; the daemon answers `panesRunning`.
     case paneRunning(req: UInt64?, panes: [String])
+    /// Start `pane` again on what it is on (ADR-0065).
+    case paneReload(req: UInt64?, pane: String)
     /// Move `pane` to the folder `dir`; `force` ends what it runs, after the person's yes.
     case paneChangeDir(req: UInt64?, pane: String, dir: String, force: Bool = false)
     /// Run `command` in a new terminal pane split right of `pane`; the daemon answers `created` with the new pane's id.
@@ -350,6 +352,8 @@ public enum ClientMsg: Sendable, Equatable {
         case let .paneChangeDir(req, pane, dir, force):
             o = ["op": "pane_change_dir", "pane": pane, "dir": dir]; put(req)
             if force { o["force"] = true }
+        case let .paneReload(req, pane):
+            o = ["op": "pane_reload", "pane": pane]; put(req)
         case let .paneRunning(req, panes):
             o = ["op": "pane_running", "panes": panes]; put(req)
         case let .paneRun(req, pane, command, focus):

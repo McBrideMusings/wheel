@@ -101,7 +101,11 @@ impl Client {
     /// line, any other under the tab of the space holding the first pane; none (centred) when
     /// neither is drawn.
     fn close_anchor(&self, panes: &[String], run: &Pending) -> Option<(f32, f32)> {
-        let first = panes.first()?;
+        // A mirror's reload asks about its source, under the pane that was pressed.
+        let first = match run {
+            Pending::ReloadPane(pane) => pane,
+            _ => panes.first()?,
+        };
         let space = self.space_holding(first)?.id.clone();
         let tab = self.header_chips().into_iter().find(|c| c.hit == header::Hit::Tab(space.clone())).map(|c| {
             // A tab's close points at its ×, as Rex's does.
@@ -109,7 +113,7 @@ impl Client {
             (x.x + x.w / 2., c.rect.y + c.rect.h + 4.)
         });
         let pane = self.layers().iter().flat_map(|l| &l.leaves).find(|p| &p.leaf.id == first).map(|p| (p.rect.x + p.rect.w / 2., p.rect.y + 34.));
-        let one_pane = matches!(run, Pending::ClosePane(_) | Pending::SetKind(..) | Pending::StartAgent(..) | Pending::MovePane(..));
+        let one_pane = matches!(run, Pending::ClosePane(_) | Pending::ReloadPane(_) | Pending::SetKind(..) | Pending::StartAgent(..) | Pending::MovePane(..));
         if one_pane && self.space_id.as_deref() == Some(space.as_str()) { pane.or(tab) } else { tab.or(pane) }
     }
 

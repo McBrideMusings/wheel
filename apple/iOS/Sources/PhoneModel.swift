@@ -978,6 +978,8 @@ final class PhoneModel {
             Log.info("voice: the voice agent for \(agent) ended")
             voice.voiceGone(agent: agent, reply: chats[agent]?.transcript.lastReply ?? "", busy: busy(agent))
         case let .agentQueued(req, _, _), let .agentTyped(req, _):
+            // A busy agent's reload is answered this way too.
+            menuReqs.remove(req)
             agentReqs[req] = nil
             unqueued[req] = nil
         case let .permRequested(perm):
@@ -989,9 +991,7 @@ final class PhoneModel {
             islandWaits.removeValue(forKey: id)?.resume()
             Log.info("permission \(id) resolved: \(choice)")
         case let .paneReload(pane):
-            webPanes[pane]?.reload()
-            cardPages[pane]?.reload()
-            browsers[pane]?.reload()
+            reloadShown(pane)
         case let .feedStart(id, pane):
             startFeed(id, pane: pane)
         case let .feedStop(id):
@@ -2631,6 +2631,25 @@ final class PhoneModel {
         }
     }
     func split(_ pane: String, _ dir: Dir?) { menuOp(showing: .pane) { .paneSplit(req: $0, pane: pane, dir: dir, focus: false) } }
+    /// Send `pane_reload` for `source`. A mirror's own page is drawn under the mirror's id, which that message does
+    /// not name, so it is reloaded here.
+    func reload(_ pane: String, source: String) {
+        if source != pane {
+            _ = pluginPanes[pane]?.handle(.paneReload(pane: pane))
+            reloadShown(pane)
+        }
+        menuOp { .paneReload(req: $0, pane: source) }
+    }
+    /// Load what this phone draws for `pane` again: its page, its file tree and file (unsaved edits kept), or the
+    /// settings. A plugin pane's script runs again from its link.
+    private func reloadShown(_ pane: String) {
+        Log.info("reload: \(pane) shown here")
+        webPanes[pane]?.reload()
+        cardPages[pane]?.reload()
+        browsers[pane]?.reload()
+        filesPanes[pane]?.connected()
+        if kind(ofPane: pane)?.name == "settings" { askSettings(for: settingsSpace) }
+    }
     /// Closes waiting on `panes_running`, by request.
     private var closeWaits: [UInt64: PendingClose] = [:]
     /// False when there is no connection to ask over.

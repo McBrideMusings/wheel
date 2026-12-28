@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# § Reload any pane (ADR-0065), on the iPhone, with real taps by WheelPhoneUITests/PaneReloadUITests: each pane
+# kind's ⋯ Reload, the busy terminal's question, a mirror, and a browser's menu holding one Reload.
+#
+# Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of the WheelPhone scheme for the simulator (see
+# project-verify § iPhone home). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/ios-ui-lib.sh"
+source "$CHECKS_DIR/plugin-page-fixture.sh"
+
+PORT="$(pick_port)"; RPORT="$(PORT=$((PORT + 1)); while ! port_free "$PORT"; do PORT=$((PORT + 1)); done; echo "$PORT")"
+use_fake_agent
+printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
+WHEEL_LOG="info,wheeld::web=debug" start_daemon --state-file "$SCR/spaces.json"
+
+PROJ="$SCR/proj"
+mkdir -p "$PROJ/site"
+plugin_pages "$PROJ"
+cp "$REPO/daemon/plugins/sample/main.luau" "$PROJ/.wheel/plugins/script/main.luau"
+printf '<!doctype html><title>site</title><h1>Web artifact</h1>\n' >"$PROJ/site/index.html"
+printf '[artifacts.site]\npath = "site"\n' >"$PROJ/wheel.toml"
+
+S="$(w space new --dir "$PROJ")"
+export WHEEL_SPACE="$S"
+SERVED="$(w space ls | jq -r --arg s "$S" '[.spaces[] | select(.id==$s) | .root | .. | select(.node? == "pane")][0].id')"
+SCRIPT="$(w pane split "$SERVED" right)"
+WEB="$(w pane split "$SERVED" down)"
+BROWSER="$(w pane split "$SCRIPT" down)"
+AGENT="$(w pane split "$SCRIPT" right)"
+IDLE="$(w pane split "$AGENT" down)"
+BUSY="$(w pane split "$IDLE" down)"
+w pane start "$AGENT" agent --agent claude >/dev/null || fail "pane start agent"
+w pane start "$IDLE" terminal >/dev/null
+w pane start "$BUSY" terminal >/dev/null
+w pane kind "$SERVED" plugin --plugin served --plugin-pane main >/dev/null || fail "pane kind served"
+w pane kind "$SCRIPT" plugin --plugin script --plugin-pane main >/dev/null || fail "pane kind script"
+w pane kind "$WEB" web --artifact site >/dev/null || fail "pane kind web"
+w pane kind "$BROWSER" browser --page "$(BASE)/nothing" >/dev/null || fail "pane kind browser"
+MIRROR="$(w pane mirror "$WEB" --space "$S")"
+term_of() { w space ls | jq -r --arg p "$1" '.. | objects | select(.id? == $p and .node? == "pane") | .term'; }
+w term send "$(term_of "$BUSY")" 'sleep 300' --enter >/dev/null
+
+count() { grep -cE "$1" "$(LOG)"; }
+# The pages the phone fetched for pane $1, from phone.log.
+fetched() { plog . ; grep -cE "web pane $1 page [^ ]+/artifacts/$1/ -> " "$PLOG"; }
+fetched_over() { poll 15 eval "[ \$(fetched $1) -gt $2 ]"; }
+reloads() { count "reload.*pane=$1( |$)"; }
+ios_before_test() { xcrun simctl boot "$UDID" >/dev/null 2>&1; xcrun simctl ui "$UDID" appearance light; }
+ios_ui_start PaneReloadUITests/testPaneReload WHEEL_PANE_SERVED="$SERVED" WHEEL_PANE_SCRIPT="$SCRIPT" WHEEL_PANE_WEB="$WEB" \
+  WHEEL_PANE_MIRROR="$MIRROR" WHEEL_PANE_BROWSER="$BROWSER" WHEEL_PANE_AGENT="$AGENT" WHEEL_PANE_IDLE="$IDLE" WHEEL_PANE_BUSY="$BUSY"
+
+if step served-shown; then
+  check "the phone loaded the served page" saw 30 '.seen[-1].phone' true
+  sleep 2; N="$(seen '.seen | length')"; PID="$(w plugin ls --json | jq -r '.. | objects | select(.id? == "served") | .backend.pid')"
+  ack served-shown
+fi
+if step dark; then xcrun simctl ui "$UDID" appearance dark; sleep 2; ack dark; fi
+if step served; then
+  check "Reload loads the page plugin pane's page again" saw 20 '.seen | length' "$((N + 1))"
+  eq "the plugin's backend keeps running" "$(w plugin ls --json | jq -r '.. | objects | select(.id? == "served") | .backend.pid')" "$PID"
+  ack served
+fi
+if step web-shown; then sleep 2; W="$(fetched "$WEB")"; ack web-shown; fi
+if step web; then check "Reload loads the web pane's page again" fetched_over "$WEB" "$W"; ack web; fi
+if step mirror-shown; then sleep 2; M="$(fetched "$MIRROR")"; R="$(reloads "$WEB")"; ack mirror-shown; fi
+if step mirror; then
+  check "a mirror's Reload reloads its own page" fetched_over "$MIRROR" "$M"
+  check "and asks wheeld to reload its source" poll 10 sh -c "[ \$(grep -cE 'reload.*pane=$WEB( |\$)' '$(LOG)') -gt $R ]"
+  ack mirror
+fi
+if step agent-shown; then R="$(reloads "$AGENT")"; ack agent-shown; fi
+if step agent; then check "Reload reloads the agent" poll 15 sh -c "[ \$(grep -cE 'reload.*pane=$AGENT( |\$)' '$(LOG)') -gt $R ]"; ack agent; fi
+if step idle-shown; then T="$(term_of "$IDLE")"; ack idle-shown; fi
+changed() { [ "$(term_of "$1")" != "$2" ]; }
+if step idle; then check "an idle shell starts again with no question" poll 15 changed "$IDLE" "$T"; T="$(term_of "$BUSY")"; ack idle; fi
+if step cancelled; then eq "Cancel keeps the busy shell" "$(term_of "$BUSY")" "$T"; ack cancelled; fi
+if step confirmed; then check "yes starts a new shell" poll 15 changed "$BUSY" "$T"; ack confirmed; fi
+
+ios_ui_finish reload
+finish
