@@ -498,6 +498,8 @@ pub fn send_blocking(
         let mut body = reply.into_body();
         loop {
             let frame = tokio::select! {
+                // A stop wins over a connection that failed at the same moment.
+                biased;
                 // A connection left mid-body is dropped with its sender.
                 _ = stopped.fired() => return Ok(()),
                 frame = body.frame() => frame,
@@ -565,7 +567,8 @@ mod tests {
         send_blocking(&url, None, None, "tok", PageRequest { method: "GET".into(), target: "/e".into(), ..Default::default() }, &stopped, |s| {
             if matches!(s, Streamed::Chunk(_)) {
                 chunks += 1;
-                // The first event arrived: the page goes away.
+                // The first event arrived and the server hung up: the page goes away, and that is no error.
+                std::thread::sleep(std::time::Duration::from_millis(50));
                 drop(stop.lock().unwrap().take());
             }
         })
