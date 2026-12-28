@@ -155,6 +155,8 @@ struct Entry {
     next_req: u64,
     /// The `host.id` of its last `status`, so a paired server that reports another is logged once.
     reported: String,
+    /// This link was told the app can send feeds.
+    feeds_offered: bool,
     /// Feeds of this server that pane scripts on other servers read (`wheel.remote`).
     relays: Vec<Relay>,
     /// `plugin_action`s sent for those panes and not answered yet: req, who asked, the action.
@@ -385,7 +387,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
         log(format!("server {key} is listed already; its connection stays"));
         return;
     }
-    let (out, mut incoming) = crate::connection(&endpoint).subscribe();
+    let (out, mut incoming) = crate::connection(&endpoint).subscribe_directory();
     let held = key.clone();
     let pump = cx.spawn(async move |cx| {
         while let Some(event) = incoming.next().await {
@@ -394,7 +396,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
     let group = Group { key, id: String::new(), name, color: None, platform: String::new(), icon: String::new(), up: false, restart: Default::default(), asked: None, update: None, failed: false, unpaired: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, reported: String::new(), relays: vec![], relay_actions: vec![], _pump: pump }));
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, reported: String::new(), feeds_offered: false, relays: vec![], relay_actions: vec![], _pump: pump }));
     crate::refresh_windows(cx);
 }
 
@@ -419,6 +421,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 entry.group.unpaired = false;
                 entry.group.behind = None;
                 entry.redialled_by = None;
+                entry.feeds_offered = false;
                 // wheeld forgot every offer and subscription with the old socket. The app offers
                 // here, once per wheeld, so one no window shows still has its panes pictured and
                 // takes `wheel window` commands.
@@ -429,6 +432,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                 }
             }
             Event::Down(reason) => {
+                crate::view::drop_alone_feeds(key);
                 if entry.group.up {
                     log(format!("server {key}: down: {reason}"));
                 }
@@ -461,6 +465,13 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     // The directory draws no pane: a window that does answers, else one draws it alone.
                     ServerMsg::RenderPane { id, .. } => send(entry, &ClientMsg::RenderRefused { id: *id, message: "not shown".into() }),
                     ServerMsg::WindowRequest { id, command } => owed = Some(Owed::Window(*id, command.clone())),
+                    // Asked here only once no window can send the pane: it is fed drawn alone.
+                    ServerMsg::FeedStart { .. } | ServerMsg::FeedStop { .. } | ServerMsg::FeedInput { .. } => owed = Some(Owed::Feed(message.clone())),
+                    // `feed_offer` waits for the status that says wheeld knows it.
+                    ServerMsg::Status { .. } if !entry.feeds_offered && message.offer().is_some_and(|o| o.has("feed_offer")) => {
+                        entry.feeds_offered = true;
+                        send(entry, &ClientMsg::FeedOffer {});
+                    }
                     _ => {}
                 }
                 if let ServerMsg::Status { host, .. } = message.as_ref() {
@@ -568,6 +579,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
 enum Owed {
     Page(Event),
     Window(u64, wheel_proto::WindowCommand),
+    Feed(Box<ServerMsg>),
 }
 
 fn answer(cx: &mut App, key: &str, owed: Owed) {
@@ -583,6 +595,14 @@ fn answer(cx: &mut App, key: &str, owed: Owed) {
             crate::view::inspect(cx, drawer, id, pane, action, arg);
         }
         Owed::Page(_) => {}
+        Owed::Feed(message) => {
+            let pane = match message.as_ref() {
+                ServerMsg::FeedStart { pane, .. } => pane.as_str(),
+                _ => "",
+            };
+            let drawer = drawer(cx, pane);
+            crate::view::feed_alone(cx, drawer, &message);
+        }
         Owed::Window(id, command) => {
             let asked = crate::Asked { endpoint, sessions, spaces, hidden: HIDDEN.get() };
             let answer = match crate::run_window_command(cx, asked, &command) {
@@ -1113,7 +1133,7 @@ fn tell(cx: &mut App, window: &str, server: &str, text: String) {
 #[cfg(test)]
 pub fn seed(group: Group, endpoint: Endpoint, spaces: Vec<layout::Space>) {
     let (out, _) = Outbox::detached();
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces, layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, reported: String::new(), relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces, layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, reported: String::new(), feeds_offered: false, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
 }
 
 #[cfg(test)]
@@ -1132,7 +1152,7 @@ mod relay_tests {
         let (out, sent) = Outbox::detached();
         let group = Group { key: "b".into(), id: "b".into(), name: "mac".into(), color: None, platform: String::new(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, unpaired: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
         let endpoint = Endpoint::remote("wss://b/ws", "b", "t", "");
-        ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, reported: String::new(), relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
+        ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, reported: String::new(), feeds_offered: false, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
         sent
     }
 

@@ -83,6 +83,20 @@ impl Client {
         }
     }
 
+    /// Say `message` about a feed. A pane drawn alone is fed on behalf of the subscription wheeld
+    /// asked, which is the one it hears.
+    pub(super) fn send_feed(&mut self, message: &ClientMsg) {
+        match self.solo.as_ref().and_then(|s| s.feed_out.as_ref()) {
+            Some(out) => {
+                if let ClientMsg::FeedEnded { id, .. } = message {
+                    super::alone::forget_feed(self.endpoint.server(), *id);
+                }
+                let _ = out.send(crate::daemon::frame(message));
+            }
+            None => self.send(message),
+        }
+    }
+
     pub(super) fn on_feed_message(&mut self, message: &ServerMsg) -> bool {
         match message {
             ServerMsg::FeedStart { id, pane } => self.pane_feeds.starts.push((*id, pane.clone())),
@@ -97,7 +111,7 @@ impl Client {
                     Some(pane) => self.native.feed_input(&pane, events),
                     None => Err("the pane is not being fed".into()),
                 };
-                self.send(&ClientMsg::FeedInputDone { id: *id, input: *input, error: applied.err() });
+                self.send_feed(&ClientMsg::FeedInputDone { id: *id, input: *input, error: applied.err() });
             }
             _ => return false,
         }
@@ -128,7 +142,7 @@ impl Client {
     pub(super) fn end_feed(&mut self, pane: &str, why: &str) {
         let Some(id) = self.pane_feeds.live.get(pane).copied() else { return };
         self.forget_feed(pane);
-        self.send(&ClientMsg::FeedEnded { id, message: why.into() });
+        self.send_feed(&ClientMsg::FeedEnded { id, message: why.into() });
     }
 
     pub(super) fn end_feeds(&mut self, why: &str) {
@@ -156,7 +170,7 @@ impl Client {
             let drawn = match self.begin_feed(&pane) {
                 Ok(drawn) => drawn,
                 Err(message) => {
-                    self.send(&ClientMsg::FeedEnded { id, message });
+                    self.send_feed(&ClientMsg::FeedEnded { id, message });
                     continue;
                 }
             };
@@ -171,7 +185,9 @@ impl Client {
 
     /// Whether the feed of `pane` is cut from the window's drawing.
     fn begin_feed(&mut self, pane: &str) -> Result<bool, String> {
-        if self.parked {
+        // A parked client draws no window, but a page it holds is pictured where it is.
+        let held = matches!(self.opened.get(pane).map(String::as_str), Some("browser" | "web"));
+        if self.parked && !held {
             return Err("not shown".into());
         }
         if pane == APP {

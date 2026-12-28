@@ -4,7 +4,7 @@
 //! terminal, web and browser pane. An agent pane draws its transcript, an empty pane offers
 //! what it can become; only a kind this build does not know is drawn as unimplemented.
 mod alone;
-pub use alone::{Drawer, draw_alone, inspect, unshown_size};
+pub use alone::{Drawer, draw_alone, drop_alone_feeds, feed_alone, inspect, unshown_size};
 mod card_rows;
 mod body;
 pub(crate) use wheel_plugin_view::{scoped, timing};
