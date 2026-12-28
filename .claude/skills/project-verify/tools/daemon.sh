@@ -20,7 +20,7 @@ has_log "pty spawned term=t1 pid=Some\([0-9]+\).*owner=Client" "log: pty spawned
 w term send "$T" 'echo wheel-$((40+2))' --enter
 expect_exit 0 "term read --until sees the arithmetic marker, not the echoed input" \
   w term read "$T" --until 'wheel-42' --timeout 10
-has_log "attach .*term=t1 replay_bytes=[1-9]" "log: attach with replay_bytes > 0"
+has_log "term stream attached .*term=t1 replay_bytes=[1-9]" "log: attach with replay_bytes > 0"
 
 # A new connection (a fresh `term read`) is attached to the same terminal: the replay carries the marker.
 out="$(w term read "$T" --timeout 0.5 | tr -d '\033' )"
