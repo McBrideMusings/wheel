@@ -219,7 +219,7 @@ pub struct PaneHost {
     keys: Rc<super::keys::Keys>,
     frames: UnboundedSender<Frame>,
     slots: RefCell<HashMap<String, Retained<Slot>>>,
-    /// The rect cut out of every slot while the palette or a sheet is open, the root's coordinates.
+    /// The rect cut out of every slot while a menu or the preview card is open, the root's coordinates.
     overlay: Cell<Option<NSRect>>,
     /// A popover is open: every slot, one made under it included, takes no press.
     shielded: Cell<bool>,
