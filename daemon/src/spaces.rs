@@ -532,7 +532,7 @@ pub(crate) fn project_root(dir: &str) -> String {
     let up = || start.ancestors();
     let machine = MACHINE_FOLDERS.lock().unwrap().clone();
     up().find(|d| d.join("wheel.toml").is_file() && !machine.iter().any(|m| m == d))
-        .or_else(|| up().find(|d| d.join(".git").exists()))
+        .or_else(|| up().find(|d| crate::checkout::is_checkout_root(d)))
         .unwrap_or(start)
         .display()
         .to_string()
@@ -4276,6 +4276,7 @@ mod tests {
             std::fs::create_dir_all(d).unwrap();
         }
         std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         std::fs::write(repo.join("apps/wheel.toml"), "").unwrap();
         let of = |d: &std::path::Path| super::project_root(&d.display().to_string());
         assert_eq!(of(&nested), repo.display().to_string(), "the git root when no wheel.toml is above");

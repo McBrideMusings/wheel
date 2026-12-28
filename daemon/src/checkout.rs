@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 /// the root of the checkout `dir` is in otherwise, and `dir` itself outside any repository.
 pub fn primary(dir: &Path) -> PathBuf {
     for ancestor in dir.ancestors() {
+        if !is_checkout_root(ancestor) {
+            continue;
+        }
         let dot_git = ancestor.join(".git");
         if dot_git.is_dir() {
             return ancestor.to_path_buf();
@@ -29,6 +32,13 @@ pub fn primary(dir: &Path) -> PathBuf {
         return primary.unwrap_or(ancestor).to_path_buf();
     }
     dir.to_path_buf()
+}
+
+/// Whether `dir` is the root of a checkout: its `.git` is a file (a linked worktree or submodule)
+/// or a folder with a `HEAD`. As git does, an empty `.git` folder is not one.
+pub fn is_checkout_root(dir: &Path) -> bool {
+    let dot_git = dir.join(".git");
+    dot_git.is_file() || dot_git.join("HEAD").is_file()
 }
 
 /// Whether `dir` is the root of a linked git worktree: its own `.git` is a file that names a
@@ -54,6 +64,7 @@ mod tests {
         let root = crate::test_support::scratch();
         let primary_dir = root.join("Work/app");
         std::fs::create_dir_all(primary_dir.join(".git/worktrees/feat")).unwrap();
+        std::fs::write(primary_dir.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         let tree = root.join("worktrees/app/feat");
         std::fs::create_dir_all(tree.join("src")).unwrap();
         std::fs::write(
@@ -73,6 +84,9 @@ mod tests {
     async fn a_directory_outside_any_repository_is_its_own_primary() {
         let root = crate::test_support::scratch();
         assert_eq!(primary(&root), root);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        assert_eq!(primary(&root.join("sub")), root.join("sub"), "an empty .git is no repository");
     }
 }
 
