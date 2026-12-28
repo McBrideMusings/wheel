@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use tempfile::TempDir;
 use wheel_proto::hosts::{last_line, SshReport, SshTarget, FORWARD_WAIT};
 use wheel_proto::{ClientMsg, ServerMsg};
 
@@ -22,31 +23,19 @@ fn ssh(target: &SshTarget) -> tokio::process::Command {
 /// The ssh forwarding under a connection, and the folder holding its socket; both end with it.
 pub struct Tunnel {
     _child: tokio::process::Child,
-    _dir: SocketDir,
+    _dir: TempDir,
 }
 
-/// A folder only this user can enter, holding the forward's socket; removed when dropped, on
-/// every path out of `open`.
-struct SocketDir(PathBuf);
-
-impl SocketDir {
-    fn new() -> Result<SocketDir, Fail> {
-        use std::os::unix::fs::DirBuilderExt as _;
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("wheel-ssh-{}-{n}", std::process::id()));
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&dir)
-            .map_err(|e| Fail::Connect(format!("create {}: {e}", dir.display())))?;
-        Ok(SocketDir(dir))
-    }
-}
-
-impl Drop for SocketDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// A folder only this user can enter, for the forward's socket; removed when dropped, on every
+/// path out of `open`. Its name is random: a killed wheel leaves its folder, and pids come back.
+/// Short, since a Unix socket path holds at most 104 bytes on macOS.
+fn socket_dir() -> Result<TempDir, Fail> {
+    use std::os::unix::fs::PermissionsExt as _;
+    tempfile::Builder::new()
+        .prefix("wheel-ssh-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(|e| Fail::Connect(format!("create a folder for ssh's socket: {e}")))
 }
 
 /// Ask the far end of `url` for its wheeld's local listener.
@@ -65,8 +54,8 @@ pub async fn report(url: &str) -> Result<(SshTarget, SshReport), Fail> {
 /// A connection to the wheeld at the far end of `url`, through ssh's forwarding, and its report.
 pub async fn open(url: &str) -> Result<(Conn, SshReport), Fail> {
     let (target, report) = report(url).await?;
-    let dir = SocketDir::new()?;
-    let socket = dir.0.join("wheeld.sock");
+    let dir = socket_dir()?;
+    let socket = dir.path().join("wheeld.sock");
     let mut child = ssh(&target)
         .args(["-N", "-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindUnlink=yes", "-L"])
         .arg(format!("{}:127.0.0.1:{}", socket.display(), report.port))
@@ -162,5 +151,23 @@ fn start_wheeld(why: &str) -> Result<(), Fail> {
             args.join(" "),
             String::from_utf8_lossy(&out.stderr).trim()
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A killed wheel leaves its folder, and the system hands its pid to a later one.
+    #[test]
+    fn a_folder_an_earlier_run_left_does_not_stop_a_new_one() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let stale = std::env::temp_dir().join(format!("wheel-ssh-{}-0", std::process::id()));
+        std::fs::create_dir_all(&stale).unwrap();
+        let made = socket_dir();
+        std::fs::remove_dir_all(&stale).unwrap();
+        let dir = made.map_err(|e| e.to_string()).unwrap();
+        assert_eq!(std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777, 0o700);
+        std::os::unix::net::UnixListener::bind(dir.path().join("wheeld.sock")).unwrap();
     }
 }

@@ -8989,7 +8989,8 @@ mod patch_snapshot_tests {
 
     #[test]
     fn reads_utf8_files_under_the_root_and_skips_missing_binary_and_escaping_ones() {
-        let root = std::env::temp_dir().join(format!("wheel-snapshot-test-{}", std::process::id()));
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/a.rs"), "one\ntwo\n").unwrap();
         std::fs::write(root.join("bin"), [0xff, 0xfe]).unwrap();
@@ -8998,8 +8999,6 @@ mod patch_snapshot_tests {
         std::os::unix::fs::symlink(&outside, root.join("key")).unwrap();
         let paths = ["src/a.rs", "bin", "missing", "key"].map(String::from);
         let got = snapshot_of(&root, &paths);
-        std::fs::remove_dir_all(&root).unwrap();
-        std::fs::remove_file(&outside).unwrap();
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got["src/a.rs"], "one\ntwo\n");
     }
@@ -9107,9 +9106,8 @@ mod older_server_tests {
     }
 
     async fn open(url: &str) -> Conn {
-        let dir = std::env::temp_dir().join(format!("wheel-c4xq-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let token = dir.join("token");
+        let dir = tempfile::tempdir().unwrap();
+        let token = dir.path().join("token");
         std::fs::write(&token, "t").unwrap();
         Conn::open(url, Some(token)).await.unwrap()
     }
@@ -9119,10 +9117,9 @@ mod older_server_tests {
         // The kernel finishes the TCP handshake; nothing ever answers the WebSocket one.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/ws", listener.local_addr().unwrap());
-        let dir = std::env::temp_dir().join(format!("wheel-qdrj4-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("token"), "t").unwrap();
-        let err = Conn::open(&url, Some(dir.join("token"))).await.err().expect("it connected").to_string();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("token"), "t").unwrap();
+        let err = Conn::open(&url, Some(dir.path().join("token"))).await.err().expect("it connected").to_string();
         assert!(err.contains("took no connection within 10s"), "{err}");
         drop(listener);
     }
