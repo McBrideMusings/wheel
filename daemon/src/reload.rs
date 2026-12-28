@@ -109,15 +109,8 @@ impl EnvChange {
     /// login's folder when all it sets is an agent's login; else `Reload with` and each variable
     /// it sets, a value under the home directory written from `~`; `Reload` alone when it sets none.
     fn queued_text(&self) -> String {
-        if let (1, true, Some((name, value))) = (self.set.len(), self.unset.is_empty(), self.set.iter().next())
-            && let Some(harness) = [Harness::Claude, Harness::Codex].into_iter().find(|h| h.home_var() == name)
-        {
-            // An empty value picks the agent's own default folder.
-            let folder = Path::new(value).file_name().map(|f| f.to_string_lossy().into_owned());
-            let folder = folder.or_else(|| harness.default_home()?.file_name().map(|f| f.to_string_lossy().into_owned()));
-            if let Some(folder) = folder {
-                return format!("Switch to {folder}");
-            }
+        if let Some(folder) = self.login_folder() {
+            return format!("Switch to {folder}");
         }
         let home = std::env::var("HOME").ok().filter(|h| !h.is_empty());
         let shown = |value: &str| match home.as_deref().and_then(|h| value.strip_prefix(h)) {
@@ -129,6 +122,18 @@ impl EnvChange {
         }
         let set: Vec<String> = self.set.iter().map(|(name, value)| format!("{name}={}", shown(value))).collect();
         format!("Reload with {}", set.join(" "))
+    }
+
+    /// The folder name of the login this change picks, when picking a login is all it does.
+    fn login_folder(&self) -> Option<String> {
+        if self.set.len() != 1 || !self.unset.is_empty() {
+            return None;
+        }
+        let (name, value) = self.set.iter().next()?;
+        let harness = [Harness::Claude, Harness::Codex].into_iter().find(|h| h.home_var() == name)?;
+        let folder = |path: &Path| path.file_name().map(|f| f.to_string_lossy().into_owned());
+        // An empty value picks the agent's own default folder.
+        folder(Path::new(value)).or_else(|| folder(&harness.default_home()?))
     }
 
     /// `picked` with this change made.
