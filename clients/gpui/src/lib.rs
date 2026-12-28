@@ -913,11 +913,13 @@ pub fn deliver(cx: &mut App, window: view::ClientWindow, event: daemon::Event) -
 fn deliver_to(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view::Client>, event: daemon::Event) -> Result<bool> {
     // No window draws the pane wheeld wants a picture of: this one draws it alone, unseen.
     if let daemon::Event::DrawAlone { id, pane, full } = event {
-        view::draw_alone(cx, via.clone(), id, pane, full);
+        let drawer = via.read(cx).drawer(&pane);
+        view::draw_alone(cx, drawer, id, pane, full);
         return Ok(false);
     }
     if let daemon::Event::Inspect { id, pane, action, arg } = event {
-        view::inspect(cx, via.clone(), id, pane, action, arg);
+        let drawer = via.read(cx).drawer(&pane);
+        view::inspect(cx, drawer, id, pane, action, arg);
         return Ok(false);
     }
     // A window nobody sees, drawing one pane, follows no request to show something.
@@ -925,13 +927,6 @@ fn deliver_to(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view:
         && matches!(message.as_ref(), ServerMsg::SpaceFocused { .. })
         && via.read(cx).is_solo()
     {
-        return Ok(false);
-    }
-    if let daemon::Event::Message(message) = &event
-        && let ServerMsg::WindowRequest { id, command } = message.as_ref()
-    {
-        window.read(cx)?;
-        answer_window_command(cx, window, via, *id, command.clone());
         return Ok(false);
     }
     // A parked client is not what its window shows: a focus request for it names no window.
@@ -1019,22 +1014,19 @@ fn deliver_to(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view:
     Ok(layout)
 }
 
-/// Answer a window command wheeld forwarded to `via` (AppModel.answerWindowCommand): run it on
-/// the app's windows and send what it came to back through `via`'s connection.
-pub fn answer_window_command(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view::Client>, id: u64, command: WindowCommand) {
-    let result = run_window_command(cx, window, via, &command);
-    via.update(cx, |client, cx| {
-        client.window_answer(id, &command, result);
-        cx.notify();
-    });
+/// The wheeld a `wheel window` command came through: its windows, sessions and spaces are the
+/// ones it names.
+pub(crate) struct Asked {
+    pub endpoint: daemon::Endpoint,
+    pub sessions: Vec<wheel_gpui_core::layout::Session>,
+    pub spaces: Vec<wheel_gpui_core::layout::Space>,
+    pub hidden: bool,
 }
 
-fn run_window_command(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view::Client>, command: &WindowCommand) -> Result<serde_json::Value, String> {
+pub(crate) fn run_window_command(cx: &mut App, asked: Asked, command: &WindowCommand) -> Result<serde_json::Value, String> {
     let gone = |_| "the window wheeld asked has closed".to_owned();
-    let (sessions, spaces) = via.read(cx).layout_lists();
-    // The command came through one wheeld: it names that wheeld's windows, sessions and spaces.
-    let server = via.read(cx).server().to_owned();
-    window.read(cx).map_err(gone)?;
+    let Asked { endpoint, sessions, spaces, hidden } = asked;
+    let server = endpoint.server().to_owned();
     let target = |text: &str| -> Result<(String, view::ClientWindow), String> {
         let id = windows::with(|r| windows::window_id(r, &server, text, &spaces))?;
         window_handle(&id).map(|h| (id.clone(), h)).ok_or_else(|| format!("window {id} has closed"))
@@ -1045,8 +1037,7 @@ fn run_window_command(cx: &mut App, window: view::ClientWindow, via: &gpui::Enti
             let held = space.as_deref().map(|s| windows::space_id(s, &spaces)).transpose()?;
             // The session holding the space, else the one the focused window shows.
             let session = held.as_deref().and_then(|space| windows::session_holding(&sessions, space)).map(|s| s.id.clone());
-            let (endpoint, hidden) = via.read(cx).opener();
-            let handle = new_window(cx, endpoint, hidden, session, held, name.clone()).map_err(|e| format!("{e:#}"))?;
+            let handle = new_window(cx, endpoint.clone(), hidden, session, held, name.clone()).map_err(|e| format!("{e:#}"))?;
             let new_id = handle.read(cx).map(|c| c.window_id().to_owned()).map_err(gone)?;
             Ok(serde_json::json!({"window": new_id}))
         }

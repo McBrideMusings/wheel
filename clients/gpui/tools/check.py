@@ -56,7 +56,9 @@ def progress(log_path):
 
 
 with fixture() as (env, info):
-    env.update(WHEEL_MUTE='1', WHEEL_CLIENT_RESULTS=str(out),
+    # A server list of the check's own, empty: the app's directory never dials the person's hosts.
+    (out / 'servers.json').unlink(missing_ok=True)
+    env.update(WHEEL_MUTE='1', WHEEL_CLIENT_RESULTS=str(out), WHEEL_GPUI_SERVERS_FILE=str(out / 'servers.json'),
                # What Restart Server runs for a wheeld the client did not install: the check reads the two files.
                WHEEL_SERVER_STOP=f'touch {out / "server.stop"}', WHEEL_SERVER_START=f'touch {out / "server.start"}')
     for name in ['server.stop', 'server.start']:

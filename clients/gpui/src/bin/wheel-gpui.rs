@@ -58,7 +58,7 @@ fn main() -> Result<()> {
                 eprintln!("wheel-gpui: the last run quit while drawing {:?} / {:?}; holding it out", crash.space, crash.pane);
             }
             wheel_gpui::view::start_menu_bar(cx, endpoint.clone(), hidden);
-            wheel_gpui::directory::start(cx, endpoint.clone());
+            wheel_gpui::directory::start(cx, endpoint.clone(), hidden);
             let file = wheel_gpui::saved::default_file(&endpoint.ws, hidden);
             let windows = wheel_gpui::launch(cx, endpoint, space, hidden, file)?;
             if let (Some(debug), Some(window)) = (debug, windows.last()) {
