@@ -6,7 +6,6 @@ use crate::common;
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio_tungstenite::tungstenite::Message;
@@ -62,7 +61,7 @@ impl Run {
         let req = value["req"].as_u64();
         self.ws.send(Message::Text(value.to_string().into())).await.unwrap();
         loop {
-            let frame = tokio::time::timeout(Duration::from_secs(60), self.ws.next()).await.expect("daemon replied");
+            let frame = tokio::time::timeout(common::HANG, self.ws.next()).await.expect("daemon replied");
             let Message::Text(text) = frame.unwrap().unwrap() else { continue };
             let reply: ServerMsg = serde_json::from_str(&text).unwrap();
             if reply.req() == req {
@@ -107,7 +106,7 @@ impl Run {
                 }
             }
         };
-        let _ = tokio::time::timeout(Duration::from_secs(60), read).await;
+        let _ = tokio::time::timeout(common::HANG, read).await;
         text
     }
 }

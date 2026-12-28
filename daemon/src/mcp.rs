@@ -391,7 +391,7 @@ mod tests {
         image::DynamicImage::new_rgba8(16, 16).write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let fetch = |content_type, body, delay, wait| fetch_icon(serve_once(content_type, body, delay), wait, false);
         let soon = Duration::ZERO;
-        let long = Duration::from_secs(5);
+        let long = crate::test_support::HANG;
         // Bytes after a PNG's end still decode, so only the cap refuses the longer one.
         let padded = |len: u64| {
             let mut bytes = png.clone();

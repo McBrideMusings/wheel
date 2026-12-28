@@ -4253,7 +4253,7 @@ mod tests {
             let shown = super::space_find(&asking.listing().spaces[0], &pane).cloned();
             tx.send(matches!(shown, Some(PaneKind::Web { .. })))
         });
-        let answered = rx.recv_timeout(std::time::Duration::from_secs(30));
+        let answered = rx.recv_timeout(crate::test_support::HANG);
         drop(held);
         assert_eq!(answered, Ok(true), "a new space, a web pane or a status waited for a stream");
     }

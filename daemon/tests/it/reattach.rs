@@ -3,6 +3,7 @@
 //! closed terminal leaves `status`, one busy terminal holds up no other, and no shell for a client
 //! without the token or from a browser.
 
+use crate::common;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -296,7 +297,7 @@ async fn refused_with(url: &str, target: &str) -> u16 {
 /// Wait for `status` to stop listing every terminal.
 async fn until_none_listed(ws: &mut Ws, id: &str) {
     let mut left = listed(ws).await;
-    for _ in 0..2400 {
+    for _ in common::until_hung() {
         if left.is_empty() {
             break;
         }
@@ -326,7 +327,7 @@ async fn an_exit_nobody_saw_waits_for_the_next_attach() {
     let id = open_shell(&mut ws).await;
     term_type(&url, TOKEN, &id, b"exit 7\r").await;
     let mut alive = true;
-    for _ in 0..1200 {
+    for _ in common::until_hung() {
         send(&mut ws, ClientMsg::Status { req: None }).await;
         if let ServerMsg::Status { terms, .. } = recv(&mut ws).await {
             assert_eq!(terms.len(), 1, "an undelivered exit keeps the terminal listed");

@@ -519,7 +519,7 @@ mod tests {
         let mut watches = super::FileWatches::default();
         let first = watches.watch(1, "sub/a.rs".into(), Some(cwd.clone()), &out);
         assert!(matches!(first, wheel_proto::ServerMsg::FilePeek { found: true, watched: true, .. }));
-        let wait = std::time::Duration::from_secs(10);
+        let wait = crate::test_support::HANG;
         // Replaced whole, as an editor saves: still there, so nothing is said.
         std::fs::write(dir.path().join("sub/tmp"), "b").unwrap();
         std::fs::rename(dir.path().join("sub/tmp"), dir.path().join("sub/a.rs")).unwrap();
@@ -560,7 +560,7 @@ mod tests {
         let (out, mut rx) = tokio::sync::mpsc::channel(8);
         let mut watches = super::FileWatches::default();
         watches.watch(1, "a/b/f.rs".into(), Some(root.display().to_string()), &out);
-        let wait = std::time::Duration::from_secs(10);
+        let wait = crate::test_support::HANG;
         std::fs::rename(root.join("a"), root.join("x")).unwrap();
         let gone = tokio::time::timeout(wait, rx.recv()).await.unwrap().unwrap();
         assert!(matches!(gone, wheel_proto::ServerMsg::FileChanged { ref path, found: false, .. } if path == "a/b/f.rs"), "{gone:?}");

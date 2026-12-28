@@ -137,7 +137,7 @@ async fn recv(ws: &mut Ws) -> ServerMsg {
 /// The next message off the socket, ignoring `pending`.
 async fn recv_socket(ws: &mut Ws) -> ServerMsg {
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(60), ws.stream.next())
+        let frame = tokio::time::timeout(common::HANG, ws.stream.next())
             .await
             .expect("daemon replied")
             .unwrap()
@@ -986,12 +986,15 @@ async fn the_agents_config_options_arrive_and_a_set_moves_one() {
     config_set_refused(&mut ws, &agent, 6, "not-an-option", "x", "not-an-option").await;
 
     // The model now set takes effort levels, so their control arrives and takes a set.
-    let mut req = 7;
-    while !config_of(&mut ws, &agent, req).await.iter().any(|o| o.id == "effort") {
+    let mut shown = false;
+    for (req, ()) in (7..).zip(common::until_hung()) {
+        shown = config_of(&mut ws, &agent, req).await.iter().any(|o| o.id == "effort");
+        if shown {
+            break;
+        }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        req += 1;
-        assert!(req < 200, "no effort control after choosing a model with effort levels");
     }
+    assert!(shown, "no effort control after choosing a model with effort levels");
     let options = config_of(&mut ws, &agent, 299).await;
     assert_eq!(options.iter().filter(|o| o.id == "effort").count(), 1, "{options:?}");
     send_config_set(&mut ws, &agent, 300, "effort", "high").await;
@@ -1447,7 +1450,7 @@ async fn a_crashed_agent_is_restarted_and_keeps_working() {
             break;
         }
     }
-    let waited = agent_wait(&mut ws, &agent, 30.0, 19).await;
+    let waited = agent_wait(&mut ws, &agent, common::HANG.as_secs_f64(), 19).await;
     assert!(
         matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
         "{waited:?}"
@@ -1886,15 +1889,15 @@ async fn the_server_icon_setting_reaches_status_host() {
     assert_eq!(host_icon(&mut ws, 9703).await, "rack");
 }
 
-/// Everything a terminal's stream sends until it contains `needle`, or `secs` seconds pass.
-async fn output_until(stream: &mut common::TermWs, needle: &str, secs: u64) -> String {
+/// Everything a terminal's stream sends until it contains `needle`, or [`common::HANG`] passes.
+async fn output_until(stream: &mut common::TermWs, needle: &str) -> String {
     let mut text = String::new();
-    let until = tokio::time::Instant::now() + Duration::from_secs(secs);
-    // `term_next` panics after 10s of silence, so wait in slices shorter than that.
-    while !text.contains(needle) && tokio::time::Instant::now() < until {
-        let slice = until.min(tokio::time::Instant::now() + Duration::from_secs(5));
-        if let Ok(common::TermFrame::Bytes(bytes)) = tokio::time::timeout_at(slice, common::term_next(stream)).await {
-            text.push_str(&String::from_utf8_lossy(&bytes));
+    let until = tokio::time::Instant::now() + common::HANG;
+    while !text.contains(needle) {
+        match tokio::time::timeout_at(until, common::term_next(stream)).await {
+            Ok(common::TermFrame::Bytes(bytes)) => text.push_str(&String::from_utf8_lossy(&bytes)),
+            Ok(common::TermFrame::Said(_)) => {}
+            Ok(common::TermFrame::Closed) | Err(_) => break,
         }
     }
     text
@@ -1903,7 +1906,7 @@ async fn output_until(stream: &mut common::TermWs, needle: &str, secs: u64) -> S
 /// Attach to `agent` until a notice is up over it; returns the notice and the transcript that
 /// came with the attach.
 async fn notice_when_up(ws: &mut Ws, agent: &str) -> (String, Vec<AgentEvent>) {
-    for req in 100..200 {
+    for (req, ()) in (100..).zip(common::until_hung()) {
         let events = attach(ws, agent, req).await;
         let up = tokio::time::timeout(Duration::from_millis(300), async {
             loop {
@@ -2117,7 +2120,7 @@ fn saved_mid_turn(state_file: &std::path::Path) -> Vec<String> {
 
 /// Wait until the layout file at `state_file` names exactly `panes` as in a turn.
 async fn saved_mid_turn_when(state_file: &std::path::Path, panes: &[&str]) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + common::HANG;
     loop {
         let saved = saved_mid_turn(state_file);
         if saved == panes {
@@ -2270,7 +2273,7 @@ async fn messages_after_restart(name: &str, earlier: &[&str], stored: Stored) ->
         }
     });
     let mut ws = connect(&url).await;
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + common::HANG;
     let mut req = 900;
     let events = loop {
         req += 1;
@@ -2432,7 +2435,7 @@ fn saved_conversation(state_file: &std::path::Path) -> Option<String> {
 /// The conversation id the pane saves once it lets go of `old`, waiting up to five seconds.
 async fn saved_in_place_of(state_file: &std::path::Path, old: &str) -> Option<String> {
     let mut now = saved_conversation(state_file);
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         if now.as_deref() != Some(old) {
             break;
         }
@@ -2872,7 +2875,7 @@ async fn a_message_is_taken_back_from_the_queue_or_before_the_agent_answers_it()
     queue(&mut ws, &agent, "hold first 20000 work slowly 30", 2).await;
     let reply = unsend_and_retract(&mut ws, unsend(1, 3), 3, 1).await;
     assert_eq!(reply, ServerMsg::Ok { req: 3 });
-    let waited = agent_wait(&mut ws, &pane, 10.0, 4).await;
+    let waited = agent_wait(&mut ws, &pane, common::HANG.as_secs_f64(), 4).await;
     assert!(
         matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
         "{waited:?}"
@@ -2929,7 +2932,7 @@ async fn a_message_is_taken_back_from_the_queue_or_before_the_agent_answers_it()
     // Esc stops the running turn only; with nothing running a cancel is an error again.
     let stopped = agent_cancel(&mut ws, &agent, 25).await;
     assert_eq!(stopped, ServerMsg::Ok { req: 25 });
-    let waited = agent_wait(&mut ws, &pane, 10.0, 26).await;
+    let waited = agent_wait(&mut ws, &pane, common::HANG.as_secs_f64(), 26).await;
     assert!(
         matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
         "{waited:?}"
@@ -2991,7 +2994,7 @@ async fn a_message_sent_during_a_turn_goes_to_the_agent_and_joins_that_turn() {
         .filter(|e| matches!(e, AgentEvent::TurnEnd { .. }))
         .count();
     assert_eq!(ends, 2, "{events:?}");
-    let waited = agent_wait(&mut ws, &pane, 10.0, 4).await;
+    let waited = agent_wait(&mut ws, &pane, common::HANG.as_secs_f64(), 4).await;
     assert!(
         matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
         "{waited:?}"
@@ -3025,7 +3028,7 @@ async fn a_message_the_agent_drops_unread_runs_after_the_turn_instead_of_stallin
             .any(|e| matches!(e, AgentEvent::Text { text } if text.contains("echo: dropped by the agent"))),
         "{events:?}"
     );
-    let waited = agent_wait(&mut ws, &pane, 10.0, 4).await;
+    let waited = agent_wait(&mut ws, &pane, common::HANG.as_secs_f64(), 4).await;
     assert!(
         matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
         "{waited:?}"
@@ -3062,7 +3065,7 @@ async fn a_queued_message_sent_now_interrupts_the_turn_and_runs_first() {
         .iter()
         .any(|e| matches!(e, AgentEvent::Text { text } if text.contains("echo: two")));
     assert!(reply, "turn 2 ran: {events:?}");
-    let waited = agent_wait(&mut ws, &pane, 10.0, 6).await;
+    let waited = agent_wait(&mut ws, &pane, common::HANG.as_secs_f64(), 6).await;
     assert!(
         matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
         "{waited:?}"
@@ -3386,7 +3389,7 @@ async fn a_wait_on_an_agent_pane_reports_its_state_by_pane_id_or_agent_name() {
     )
     .await;
     for (target, req) in [(&agent, 3), (&pane, 4)] {
-        let waited = agent_wait(&mut ws, target, 10.0, req).await;
+        let waited = agent_wait(&mut ws, target, common::HANG.as_secs_f64(), req).await;
         let ServerMsg::AgentWaited {
             agent: s,
             pane: p,
@@ -3423,7 +3426,7 @@ async fn a_cancel_stops_an_agent_panes_turn_and_an_idle_cancel_is_an_error() {
     perm_from(&mut ws, &agent).await;
     let cancelled = agent_cancel(&mut ws, &agent, 3).await;
     assert_eq!(cancelled, ServerMsg::Ok { req: 3 });
-    let waited = agent_wait(&mut ws, &pane, 10.0, 4).await;
+    let waited = agent_wait(&mut ws, &pane, common::HANG.as_secs_f64(), 4).await;
     assert!(
         matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
         "{waited:?}"
@@ -3450,7 +3453,7 @@ async fn an_agent_pane_whose_saved_conversation_is_not_in_the_store_saves_the_ne
     // The agent still works, in a new conversation, and the pane saves that one.
     assert_eq!(reply(&mut ws, &agent, "fresh").await, "echo: fresh");
     let mut now = saved_conversation(&state_file);
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         if now.as_ref() != Some(&saved) {
             break;
         }
@@ -3656,7 +3659,7 @@ async fn aborting_a_daemon_leaves_none_of_its_agents_running() {
     assert!(mine() >= 1, "the agent is running");
     drop(ws);
     daemon.abort();
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         if mine() == 0 {
             return;
         }
@@ -3931,14 +3934,14 @@ async fn a_pane_shows_a_claude_conversation_as_a_terminal_or_a_chat_one_program_
     // Claude Code in the terminal takes a message.
     let mut shell = term_attach(&url, &term).await;
     type_line(&mut shell, &format!("claude --session-id {ID}")).await;
-    let shown = output_until(&mut shell, &format!("claude-fake {ID} ready"), 30).await;
+    let shown = output_until(&mut shell, &format!("claude-fake {ID} ready")).await;
     assert!(shown.contains("ready"), "{shown:?}");
     type_line(&mut shell, "first from the terminal").await;
-    let shown = output_until(&mut shell, "echo: first from the terminal", 10).await;
+    let shown = output_until(&mut shell, "echo: first from the terminal").await;
     assert!(shown.contains("echo: first from"), "{shown:?}");
     // The pane reads back that it shows that conversation once the daemon has seen the agent.
     let mut seen = None;
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         seen = pane_view(&mut ws, 402, &pane, None).await.unwrap().1;
         if seen.is_some() {
             break;
@@ -4019,7 +4022,7 @@ async fn a_pane_shows_a_claude_conversation_as_a_terminal_or_a_chat_one_program_
     let (term, term_agent) = term_of(pane_kind(&mut ws, &pane).await);
     assert_eq!(term_agent.map(|a| a.conversation).as_deref(), Some(ID));
     let mut shell = term_attach(&url, &term).await;
-    let shown = output_until(&mut shell, &format!("claude-fake {ID} ready"), 30).await;
+    let shown = output_until(&mut shell, &format!("claude-fake {ID} ready")).await;
     assert!(
         shown.contains("> second from the chat") && shown.contains("> first from the terminal"),
         "{shown:?}"
@@ -4048,7 +4051,7 @@ async fn a_pane_shows_a_claude_conversation_as_a_terminal_or_a_chat_one_program_
 
     // Back to the chat: the new agent view has the model and mode the pane had before.
     let mut seen = None;
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         seen = pane_view(&mut ws, 411, &pane, None).await.unwrap().1;
         if seen.is_some() {
             break;
@@ -4066,7 +4069,7 @@ async fn a_pane_shows_a_claude_conversation_as_a_terminal_or_a_chat_one_program_
     // The pane's visited list is carried through the terminal and back.
     assert_eq!(visited, [ID.to_string()]);
     let mut options = config_of(&mut ws, &again, 413).await;
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         if !options.is_empty()
             && current(&options, "model") == "sonnet"
             && current(&options, "mode") == "plan"
@@ -4083,12 +4086,12 @@ async fn a_pane_shows_a_claude_conversation_as_a_terminal_or_a_chat_one_program_
         Err(e) => panic!("{e}"),
     };
     let mut shell = term_attach(&url, &term).await;
-    output_until(&mut shell, &format!("claude-fake {ID} ready"), 30).await;
+    output_until(&mut shell, &format!("claude-fake {ID} ready")).await;
 
     // Quitting Claude Code leaves a plain terminal with no conversation, however briefly it ran.
     type_line(&mut shell, "/exit").await;
     let mut now = pane_view(&mut ws, 406, &pane, None).await;
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         if now == Ok((Some(PaneView::Terminal), None)) {
             break;
         }
@@ -4159,12 +4162,12 @@ async fn a_pane_shows_a_codex_conversation_as_a_terminal_or_a_chat_one_program_a
     // Codex in the terminal takes a message.
     let mut shell = term_attach(&url, &term).await;
     type_line(&mut shell, "codex").await;
-    output_until(&mut shell, " ready", 30).await;
+    output_until(&mut shell, " ready").await;
     type_line(&mut shell, "first from the terminal").await;
-    output_until(&mut shell, "echo: first from the terminal", 10).await;
+    output_until(&mut shell, "echo: first from the terminal").await;
     // The pane reads back the thread once the daemon has seen the agent.
     let mut seen = None;
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         seen = pane_view(&mut ws, 500, &pane, None).await.unwrap().1;
         if seen.is_some() {
             break;
@@ -4194,11 +4197,16 @@ async fn a_pane_shows_a_codex_conversation_as_a_terminal_or_a_chat_one_program_a
         );
     }
     type_line(&mut shell, "work slowly").await;
-    output_until(&mut shell, "echo: work slowly", 10).await;
+    output_until(&mut shell, "echo: work slowly").await;
     // Esc alone while it works is an interrupt: idle at once, so the switch below is allowed.
     report_status(&mut ws, 505, &pane, wheel_proto::ReportedStatus::Working).await;
     type_bytes(&mut shell, b"\x1b").await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    for _ in common::until_hung() {
+        if layout(&url).await["spaces"][0]["root"]["status"]["kind"] != "working" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     // As a chat: Codex quits, the app-server loads the thread, and both exchanges are in it.
     assert_eq!(
@@ -4272,7 +4280,7 @@ async fn a_pane_shows_a_codex_conversation_as_a_terminal_or_a_chat_one_program_a
         ("codex", thread.as_str())
     );
     let mut shell = term_attach(&url, &term).await;
-    let shown = output_until(&mut shell, &format!("codex-fake {thread} ready"), 30).await;
+    let shown = output_until(&mut shell, &format!("codex-fake {thread} ready")).await;
     assert!(
         shown.contains("> second from the chat") && shown.contains("> first from the terminal"),
         "{shown:?}"
@@ -4454,7 +4462,7 @@ async fn an_artifact_lives_until_its_creator_ends_it_and_a_plain_one_never_ends(
         },
     )
     .await;
-    for _ in 0..100 {
+    for _ in common::until_hung() {
         if !folder("agent").exists() {
             break;
         }
@@ -4819,7 +4827,7 @@ async fn a_crashed_agent_restarts_in_the_mode_it_was_in() {
             break;
         }
     }
-    let waited = agent_wait(&mut ws, &agent, 30.0, 9403).await;
+    let waited = agent_wait(&mut ws, &agent, common::HANG.as_secs_f64(), 9403).await;
     assert!(
         matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
         "{waited:?}"
@@ -4850,7 +4858,7 @@ async fn a_relaunched_agent_keeps_the_model_picked_mid_chat() {
             break;
         }
     }
-    let waited = agent_wait(&mut ws, &agent, 30.0, 9).await;
+    let waited = agent_wait(&mut ws, &agent, common::HANG.as_secs_f64(), 9).await;
     assert!(
         matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
         "{waited:?}"
@@ -5204,7 +5212,7 @@ async fn a_cancel_interrupts_a_codex_turn() {
     let mut ws = connect(&url).await;
     let agent = codex_agent(&url).await;
     attach_and_send(&mut ws, &agent, "work slowly").await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    until_turn_start(&mut ws, 1).await;
     send(
         &mut ws,
         ClientMsg::AgentCancel {
@@ -5436,7 +5444,7 @@ async fn a_cancel_aborts_a_pi_turn_and_a_failed_reply_fails_it() {
     let mut ws = connect(&url).await;
     let agent = pi_agent(&url).await;
     attach_and_send(&mut ws, &agent, "work slowly").await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    until_turn_start(&mut ws, 1).await;
     send(
         &mut ws,
         ClientMsg::AgentCancel {
@@ -5849,7 +5857,7 @@ async fn a_relaunched_agent_resumes_the_conversation_it_was_in() {
             break;
         }
     }
-    let waited = agent_wait(&mut ws, &agent, 30.0, 601).await;
+    let waited = agent_wait(&mut ws, &agent, common::HANG.as_secs_f64(), 601).await;
     assert!(
         matches!(waited, ServerMsg::AgentWaited { ready: true, .. }),
         "{waited:?}"
@@ -6133,7 +6141,7 @@ async fn a_codex_agent_pane_restarts_in_the_approval_policy_a_person_chose() {
     attach(&mut ws, &agent, 41).await;
     send_config_set(&mut ws, &agent, 42, "mode", "never").await;
     let mut saved = serde_json::Value::Null;
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         saved = serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
         if saved["spaces"][0]["root"]["permission_mode"] == "never" {
@@ -6487,7 +6495,7 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     let dir = path.parent().unwrap().to_path_buf();
     let mut ws = connect(&url).await;
     client_op(&mut ws, 72, ClientMsg::PaneClose { req: Some(72), pane: pane.clone(), force: false }).await;
-    for _ in 0..100 {
+    for _ in common::until_hung() {
         if !dir.exists() {
             break;
         }
@@ -6734,7 +6742,7 @@ fn alive(pid: u32) -> bool {
 
 /// Wait up to two seconds for process `pid` to end.
 async fn ended(pid: u32) -> bool {
-    for _ in 0..100 {
+    for _ in common::until_hung() {
         if !alive(pid) {
             return true;
         }
@@ -6994,7 +7002,7 @@ async fn a_voiced_claude_agent_gets_a_haiku_voice_agent_that_speaks_for_it() {
     }
     drop(mac);
     let mut cleared = (Some(String::new()), None);
-    for req in 218..260 {
+    for (req, ()) in (218..).zip(common::until_hung()) {
         cleared = status_voice(&mut chat, req).await;
         if cleared.0.is_none() {
             break;
@@ -7164,7 +7172,7 @@ async fn a_card_names_a_pane_or_an_artifact_and_lands_in_the_transcript() {
     assert_eq!(status, 404);
     // The card's page is watched as a web pane's is: a change to its files reloads it.
     std::fs::write(dir.join(".wheel/artifacts/board/index.html"), "<p>changed</p>").unwrap();
-    let reloaded = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    let reloaded = tokio::time::timeout(common::HANG, async {
         loop {
             if let ServerMsg::PaneReload { pane } = recv(&mut ws).await {
                 if pane == *id {
@@ -7614,7 +7622,7 @@ async fn a_reload_sent_now_takes_the_messages_ahead_of_it_to_the_new_agent() {
     let now = ClientMsg::AgentSendNow { req: Some(5), agent: agent.clone(), turn };
     assert_eq!(ok_or_error(&mut ws, now, 5).await, ServerMsg::Ok { req: 5 });
     let mut again = None;
-    for _ in 0..200 {
+    for _ in common::until_hung() {
         let listed = layout(&url).await;
         let named = listed["spaces"]
             .as_array()
@@ -7779,7 +7787,7 @@ async fn a_mirror_shows_its_terminal_source_takes_input_and_closes_with_it() {
     };
     let mut shell = term_attach(&url, &term).await;
     type_line(&mut shell, "echo before-mirror").await;
-    output_until(&mut shell, "before-mirror\r\n", 30).await;
+    output_until(&mut shell, "before-mirror\r\n").await;
 
     // Case 1: the mirror goes in another space's lone empty pane and shows the source's screen.
     let (other, empty) = space(&url, "/tmp").await;
@@ -7791,12 +7799,12 @@ async fn a_mirror_shows_its_terminal_source_takes_input_and_closes_with_it() {
     let wheel_proto::PaneKind::Terminal { term: through, .. } = kind else { panic!("{kind:?}") };
     assert_eq!(through, &term);
     let mut seen = term_attach(&url, through).await;
-    assert!(output_until(&mut seen, "before-mirror", 30).await.contains("before-mirror"));
+    assert!(output_until(&mut seen, "before-mirror").await.contains("before-mirror"));
 
     // Case 2 and 3: typed through the mirror, the line reaches the source, and both show its output.
     type_line(&mut seen, "echo typed-in-mirror").await;
-    assert!(output_until(&mut shell, "typed-in-mirror\r\n", 30).await.contains("typed-in-mirror"));
-    assert!(output_until(&mut seen, "typed-in-mirror\r\n", 30).await.contains("typed-in-mirror"));
+    assert!(output_until(&mut shell, "typed-in-mirror\r\n").await.contains("typed-in-mirror"));
+    assert!(output_until(&mut seen, "typed-in-mirror\r\n").await.contains("typed-in-mirror"));
 
     // Case 7: the listing carries the source and nothing else.
     let layout = layout(&url).await;
@@ -7896,7 +7904,7 @@ fn hook_log(path: &std::path::Path) -> Vec<serde_json::Value> {
 
 /// Wait until `path`'s log holds an event `event` about `agent`, and return it.
 async fn hook_logged(path: &std::path::Path, event: &str, agent: &str) -> serde_json::Value {
-    for _ in 0..200 {
+    for _ in common::until_hung() {
         if let Some(found) = hook_log(path).into_iter().find(|e| e["event"] == event && e["agent"] == agent) {
             return found;
         }
@@ -8031,7 +8039,7 @@ async fn hooks_reach_their_commands_and_a_decide_hook_answers() {
             break perm;
         }
     };
-    let answered = tokio::time::timeout(Duration::from_secs(10), async {
+    let answered = tokio::time::timeout(common::HANG, async {
         loop {
             if let ServerMsg::PermResolved { id, choice } = recv(&mut ws).await {
                 return (id, choice);
@@ -8055,7 +8063,7 @@ async fn hooks_reach_their_commands_and_a_decide_hook_answers() {
         }
     };
     hook_logged(&log, "permission", &agent).await;
-    for _ in 0..40 {
+    for _ in common::until_hung() {
         let both = [machine_dir.join("asked.json"), project.join("asked.json")];
         if both.iter().all(|f| std::fs::read(f).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).is_some_and(|a| a["perm"] == waiting.id.as_str())) {
             break;
@@ -8134,7 +8142,7 @@ async fn reading_wheel_spaces_and_an_agents_footer_at_once_never_stops_wheeld_an
     // when the test does not finish (a timeout) or unwinds (the sender is dropped).
     let (finished, waiting) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
-        if waiting.recv_timeout(Duration::from_secs(60)).is_err() {
+        if waiting.recv_timeout(common::HANG).is_err() {
             eprintln!("the feed lock test did not finish: if two feed subscribes deadlocked wheeld, its runtime cannot stop");
             // abort, not exit: exit runs handlers that wait on the locks the deadlocked threads hold.
             std::process::abort();
@@ -8152,7 +8160,7 @@ async fn reading_wheel_spaces_and_an_agents_footer_at_once_never_stops_wheeld_an
                 feed_answer(&mut footer_ws, &address, 2 + round * 2, "wheel.agent.footer", serde_json::json!({"agent": agent, "round": round})),
             )
         };
-        let (spaces, footer) = tokio::time::timeout(Duration::from_secs(10), both)
+        let (spaces, footer) = tokio::time::timeout(common::HANG, both)
             .await
             .unwrap_or_else(|_| panic!("wheeld stopped answering in round {round}: two feed subscribes deadlocked"));
         assert!(matches!(spaces, ServerMsg::FeedUpdate { value: Some(_), .. }), "{spaces:?}");

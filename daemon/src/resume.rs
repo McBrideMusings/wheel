@@ -1484,7 +1484,7 @@ mod tests {
             GUESSES.lock().unwrap().iter().find(|g| g.key.pid == key.pid).map(|g| g.fresh.load(std::sync::atomic::Ordering::SeqCst))
         };
         // Folder events from the setup may still arrive; once quiet, the guess is kept.
-        let quiet = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let quiet = std::time::Instant::now() + crate::test_support::HANG;
         while std::time::Instant::now() < quiet {
             ask();
             std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1506,7 +1506,7 @@ mod tests {
 
         std::fs::write(folder.join("new.jsonl"), "{}\n").unwrap();
         let wait_dropped = || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + crate::test_support::HANG;
             while fresh() == Some(true) && std::time::Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
@@ -1516,7 +1516,7 @@ mod tests {
 
         // Pi's guess goes by when each file was last written, so a write to one drops it.
         kind.set(Harness::Pi);
-        let quiet = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let quiet = std::time::Instant::now() + crate::test_support::HANG;
         while std::time::Instant::now() < quiet {
             ask();
             std::thread::sleep(std::time::Duration::from_millis(300));

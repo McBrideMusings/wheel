@@ -61,13 +61,8 @@ async fn connect(url: &str) -> Ws {
     tokio_tungstenite::connect_async(url).await.unwrap().0
 }
 
-/// How long a frame may take to arrive before the daemon counts as hung. Generous on purpose:
-/// every test in this binary runs its own daemon in parallel with the rest, so a tight ceiling
-/// here fails whichever test the machine happened to starve rather than finding a defect.
-const REPLIES: Duration = Duration::from_secs(60);
-
 async fn recv(ws: &mut Ws) -> ServerMsg {
-    recv_within(ws, Some(REPLIES)).await
+    recv_within(ws, Some(common::HANG)).await
 }
 
 /// [`recv`], giving each frame `limit` to arrive, or waiting as long as it takes with none.
@@ -91,7 +86,7 @@ async fn call(ws: &mut Ws, msg: ClientMsg) -> ServerMsg {
 
 /// [`call`] for a request written as JSON, for a frame no [`ClientMsg`] can say.
 async fn call_json(ws: &mut Ws, msg: serde_json::Value) -> ServerMsg {
-    call_json_within(ws, msg, Some(REPLIES)).await
+    call_json_within(ws, msg, Some(common::HANG)).await
 }
 
 /// [`call_json`], giving each frame `limit` as [`recv_within`] does.
@@ -346,7 +341,7 @@ async fn only_a_terminal_running_something_counts_as_running() {
     common::term_type(&url, TOKEN, &term, b"sleep 60 &\r").await;
     // The person's shell may run a prompt hook of its own beside it for a moment.
     let mut busy = Vec::new();
-    for _ in 0..100 {
+    for _ in common::until_hung() {
         busy = running_in(&mut ws, &pane).await;
         if busy.iter().any(|r| r.name == "sleep") {
             return;
@@ -358,7 +353,7 @@ async fn only_a_terminal_running_something_counts_as_running() {
 
 async fn wait_running(ws: &mut Ws, pane: &str, want: bool) -> Vec<wheel_proto::RunningPane> {
     let mut last = Vec::new();
-    for _ in 0..100 {
+    for _ in common::until_hung() {
         last = running_in(ws, pane).await;
         if last.is_empty() != want {
             return last;
@@ -457,7 +452,7 @@ async fn a_pane_keeps_its_exited_terminal_until_the_pane_goes() {
 
     common::term_type(&url, TOKEN, &term, b"exit 3\r").await;
     let mut alive = true;
-    for _ in 0..1200 {
+    for _ in common::until_hung() {
         let (_, terms) = layout(&mut ws).await;
         let info = terms
             .iter()
@@ -521,7 +516,7 @@ async fn a_space_lists_the_processes_its_panes_started_and_stops_one() {
     common::term_type(&url, TOKEN, &term, b"sleep 4242\r").await;
 
     let mut found = None;
-    for _ in 0..200 {
+    for _ in common::until_hung() {
         found = procs_of(&mut ws, &space)
             .await
             .into_iter()
@@ -562,7 +557,7 @@ async fn a_space_lists_the_processes_its_panes_started_and_stops_one() {
     )
     .await;
     let mut gone = false;
-    for _ in 0..200 {
+    for _ in common::until_hung() {
         if !procs_of(&mut ws, &space)
             .await
             .iter()
@@ -910,7 +905,7 @@ async fn command_of(ws: &mut Ws, pane: &str) -> Option<String> {
 
 /// The lines of `file`, once it holds `n` of them.
 async fn lines_when(file: &std::path::Path, n: usize) -> Vec<String> {
-    let deadline = std::time::Instant::now() + REPLIES;
+    let deadline = std::time::Instant::now() + common::HANG;
     loop {
         let lines: Vec<String> = std::fs::read_to_string(file)
             .unwrap_or_default()
@@ -1066,7 +1061,7 @@ async fn a_command_that_ended_is_dropped_and_a_restore_does_not_run_it() {
     )
     .await;
     lines_when(&marker, 1).await;
-    let deadline = std::time::Instant::now() + REPLIES;
+    let deadline = std::time::Instant::now() + common::HANG;
     while command_of(&mut ws, &run).await.is_some() {
         assert!(std::time::Instant::now() < deadline, "the ended command was never dropped");
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2555,7 +2550,7 @@ async fn watch_until(
     role: WatchRole,
     want: impl Fn(Option<&WatchInfo>) -> bool,
 ) {
-    for _ in 0..600 {
+    for _ in common::until_hung() {
         let all = watches(ws).await;
         if want(row(&all, pane, role).as_ref()) {
             return;
@@ -2763,9 +2758,9 @@ async fn refreshes(ws: &mut Ws) -> Vec<wheel_proto::RefreshInfo> {
     }
 }
 
-/// Poll `status` until `pane`'s runner has made `want` runs, for up to 5s; return its last run.
+/// Poll `status` until `pane`'s runner has made `want` runs, and return its last run.
 async fn ran(ws: &mut Ws, pane: &str, want: u64) -> wheel_proto::RunInfo {
-    for _ in 0..100 {
+    for _ in common::until_hung() {
         let all = refreshes(ws).await;
         match all.iter().find(|r| r.pane == pane) {
             Some(r) if r.runs >= want => return r.last.clone().expect("a finished run"),
@@ -4794,7 +4789,7 @@ async fn term_text(url: &str, term: &str, marker: &str) -> String {
     };
     // The tty echoes a typed command at once, but the shell reads it only when it has started; on
     // a busy machine that takes longer than 2 s, so the wait ends at the marker, not at a guess.
-    let _ = tokio::time::timeout(Duration::from_secs(15), read).await;
+    let _ = tokio::time::timeout(common::HANG, read).await;
     text
 }
 
@@ -5179,7 +5174,7 @@ async fn read_events(addr: &str, target: &str, headers: &str, want: &str) -> Str
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut seen = String::new();
     let mut buf = [0u8; 1024];
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + common::HANG;
     while !seen.contains(want) {
         let n = tokio::time::timeout_at(deadline, stream.read(&mut buf))
             .await
@@ -5265,7 +5260,7 @@ async fn a_page_stores_state_and_receives_pushed_data() {
                     req: Some(21),
                     pane,
                     key: Some("answer".into()),
-                    wait_ms: Some(10_000),
+                    wait_ms: Some(common::HANG.as_millis() as u64),
                 },
             )
             .await
@@ -5432,7 +5427,7 @@ async fn an_edit_in_the_page_files_folder_reloads_only_the_pages_that_link_the_f
     std::fs::write(folder.join("wheel.css"), "body { color: red }").unwrap();
     let mut reloaded = Vec::new();
     // Every reload of the edit arrives together; a second of quiet ends the wait.
-    while let Ok(msg) = tokio::time::timeout(Duration::from_secs(if reloaded.is_empty() { 20 } else { 1 }), recv(&mut ws)).await {
+    while let Ok(msg) = tokio::time::timeout(if reloaded.is_empty() { common::HANG } else { Duration::from_secs(1) }, recv(&mut ws)).await {
         if let ServerMsg::PaneReload { pane } = msg {
             reloaded.push(pane);
         }
@@ -5496,7 +5491,7 @@ async fn an_edit_in_the_page_files_folder_reloads_only_the_pages_that_link_the_f
 /// The panes told to reload by one change: a second of quiet ends the wait.
 async fn reloads(ws: &mut Ws) -> Vec<String> {
     let mut reloaded = Vec::new();
-    while let Ok(msg) = tokio::time::timeout(Duration::from_secs(if reloaded.is_empty() { 20 } else { 1 }), recv(ws)).await {
+    while let Ok(msg) = tokio::time::timeout(if reloaded.is_empty() { common::HANG } else { Duration::from_secs(1) }, recv(ws)).await {
         if let ServerMsg::PaneReload { pane } = msg {
             reloaded.push(pane);
         }
@@ -5990,7 +5985,7 @@ async fn a_files_pane_lists_reads_writes_and_watches_its_folder_and_nothing_outs
 
     // A write from outside wheeld reaches the watching connection as `fs_changed`.
     std::fs::write(root.join("src/main.rs"), "fn main() { changed() }\n").unwrap();
-    let paths = tokio::time::timeout(Duration::from_secs(20), async {
+    let paths = tokio::time::timeout(common::HANG, async {
         loop {
             if let ServerMsg::FsChanged { pane: changed, paths } = recv(&mut ws).await {
                 assert_eq!(changed, pane);
@@ -6019,7 +6014,7 @@ async fn a_files_pane_lists_reads_writes_and_watches_its_folder_and_nothing_outs
     // Watched again on its new folder, `root/src`, the paths are read against that folder.
     ok(&mut ws, ClientMsg::FsWatch { req: Some(6), pane: pane.clone() }).await;
     std::fs::write(root.join("src/main.rs"), "fn main() { again() }\n").unwrap();
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(common::HANG, async {
         loop {
             if let ServerMsg::FsChanged { paths, .. } = recv(&mut ws).await {
                 if paths.iter().any(|p| p == "main.rs") {
@@ -6057,7 +6052,7 @@ async fn a_files_pane_lists_reads_writes_and_watches_its_folder_and_nothing_outs
     std::fs::create_dir_all(root.join("src/deep")).unwrap();
     std::fs::write(root.join("src/deep/x.rs"), "x").unwrap();
     std::fs::write(root.join("src/main.rs"), "fn main() { back() }\n").unwrap();
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(common::HANG, async {
         loop {
             if let ServerMsg::FsChanged { paths, .. } = recv(&mut ws).await {
                 assert!(paths.iter().all(|p| !p.starts_with("deep/")), "a one-file pane watches below its folder: {paths:?}");
@@ -6713,7 +6708,7 @@ async fn a_pages_review_flag_is_journaled() {
     assert!(taken.starts_with("HTTP/1.1 204"), "{taken}");
     let journal = instance_dir(Some(&state_file)).join("usage.jsonl");
     let mut flags = Vec::new();
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         let text = std::fs::read_to_string(&journal).unwrap_or_default();
         flags = text
             .lines()
@@ -7682,11 +7677,14 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
     let dir = dir.to_str().unwrap();
 
     /// The `space_focused` requests the watcher has received so far.
-    async fn shown(watcher: &mut Ws) -> Vec<(String, Option<String>)> {
+    /// Waits for `due` of them, then for 300 ms of quiet, for any that should not have come.
+    async fn shown(watcher: &mut Ws, due: usize) -> Vec<(String, Option<String>)> {
         let mut found = Vec::new();
-        while let Ok(Some(Ok(Message::Text(text)))) =
-            tokio::time::timeout(Duration::from_millis(300), watcher.next()).await
-        {
+        loop {
+            let wait = if found.len() < due { common::HANG } else { Duration::from_millis(300) };
+            let Ok(Some(Ok(Message::Text(text)))) = tokio::time::timeout(wait, watcher.next()).await else {
+                break;
+            };
             if let ServerMsg::SpaceFocused { space, pane } = serde_json::from_str(&text).unwrap() {
                 found.push((space, pane));
             }
@@ -7703,7 +7701,7 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
         session: None,
     };
     let a = created(&mut ws, space_msg(9, false)).await;
-    assert!(shown(&mut watcher).await.is_empty(), "a new space is not shown unasked");
+    assert!(shown(&mut watcher, 0).await.is_empty(), "a new space is not shown unasked");
     let b = created(&mut ws, space_msg(10, false)).await;
     let (spaces, _) = layout(&mut ws).await;
     let b_first = first_pane(&spaces.iter().find(|s| s.id == b).unwrap().root);
@@ -7743,13 +7741,13 @@ async fn a_new_pane_or_space_is_shown_only_when_asked() {
         },
     )
     .await;
-    assert!(shown(&mut watcher).await.is_empty(), "a split, an open and a run show nothing unasked");
+    assert!(shown(&mut watcher, 0).await.is_empty(), "a split, an open and a run show nothing unasked");
 
     let focused = created(&mut ws, split(15, &b_first, true)).await;
-    assert_eq!(shown(&mut watcher).await, vec![(b.clone(), Some(focused))]);
+    assert_eq!(shown(&mut watcher, 1).await, vec![(b.clone(), Some(focused))]);
 
     let c = created(&mut ws, space_msg(16, true)).await;
-    assert_eq!(shown(&mut watcher).await, vec![(c, None)]);
+    assert_eq!(shown(&mut watcher, 1).await, vec![(c, None)]);
     let _ = a;
 }
 
@@ -7836,12 +7834,19 @@ async fn clients_report_views_that_do_not_reach_each_other() {
     assert_eq!(phone_view[0].pane.as_deref(), Some(pane_a.as_str()));
 
     drop(phone);
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let ServerMsg::Clients { clients, .. } =
-        call(&mut cli, ClientMsg::ClientLs { req: Some(43) }).await
-    else {
-        panic!("clients")
-    };
+    let mut clients = Vec::new();
+    for _ in common::until_hung() {
+        let ServerMsg::Clients { clients: listed, .. } =
+            call(&mut cli, ClientMsg::ClientLs { req: Some(43) }).await
+        else {
+            panic!("clients")
+        };
+        clients = listed;
+        if clients.len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(clients.len(), 1, "a closed connection's windows are gone: {clients:?}");
 }
 
@@ -7883,11 +7888,16 @@ async fn a_hand_edit_of_a_usage_setting_sends_the_board() {
     let base = std::env::temp_dir().join(format!("wheel-usage-edit-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
-    let (url, _daemon) = start_daemon(Some(base.join("spaces.json"))).await;
+    let (url, daemon) = start_daemon(Some(base.join("spaces.json"))).await;
     let machine_file = instance_dir(Some(&base.join("spaces.json"))).join("wheel.toml");
     let mut ws = connect(&url).await;
-    // Let the watch take its baseline.
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    // An edit made before the watch has its baseline is part of it, and says nothing.
+    for _ in common::until_hung() {
+        if daemon.state().settings_baselined() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     std::fs::write(&machine_file, "[usage]\nmeters = \"claude:weekly:meter\"\n").unwrap();
     loop {
@@ -7909,15 +7919,20 @@ async fn a_hand_edit_of_wheel_toml_reaches_a_connected_client() {
     let project = base.join("proj");
     std::fs::create_dir_all(&project).unwrap();
     let project = project.canonicalize().unwrap();
-    let (url, _daemon) = start_daemon(Some(base.join("spaces.json"))).await;
+    let (url, daemon) = start_daemon(Some(base.join("spaces.json"))).await;
     let machine_file = instance_dir(Some(&base.join("spaces.json"))).join("wheel.toml");
     let mut ws = connect(&url).await;
     let mut other = connect(&url).await;
     created(&mut ws, new_space(&project.to_string_lossy())).await;
     let (spaces, _) = layout(&mut ws).await;
     let space = spaces[0].id.clone();
-    // Let the watch take its baseline.
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    // An edit made before the watch has its baseline is part of it, and says nothing.
+    for _ in common::until_hung() {
+        if daemon.state().settings_baselined() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let size = |list: &[wheel_proto::SettingInfo]| {
         let one = list.iter().find(|s| s.key == "chat.font.size").unwrap();
         (one.value.clone(), one.origin, one.problem.clone())
@@ -8559,7 +8574,7 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
 
     // A new title in the manifest becomes the pane's title.
     std::fs::write(package.join("wheel-plugin.toml"), plugin_manifest("demo").replace("\"Main\"", "\"Renamed\"")).unwrap();
-    let renamed = tokio::time::timeout(Duration::from_secs(5), async {
+    let renamed = tokio::time::timeout(common::HANG, async {
         loop {
             if let ServerMsg::Spaces { spaces, .. } = recv(&mut ws).await {
                 if title_of(&spaces).as_deref() == Some("Renamed") {
@@ -8579,9 +8594,9 @@ async fn a_plugin_pane_resolves_serves_its_script_and_pushes_a_save() {
     common::remove(&dir);
 }
 
-/// The next `views_changed` for `space` whose view ids are `ids`, within 10 s.
+/// The next `views_changed` for `space` whose view ids are `ids`.
 async fn next_views(ws: &mut Ws, space: &str, ids: &[&str]) -> Vec<wheel_proto::ViewInfo> {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(common::HANG, async {
         loop {
             if let ServerMsg::ViewsChanged { space: s, views } = recv(ws).await {
                 if s == space && views.iter().map(|v| v.id.as_str()).eq(ids.iter().copied()) {
@@ -8765,7 +8780,7 @@ async fn reply_and_push(ws: &mut Ws, msg: ClientMsg, req: u64, pane: &str, want:
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(10), both)
+    tokio::time::timeout(common::HANG, both)
         .await
         .expect("both the reply and the push arrived");
     reply.unwrap()
@@ -8773,7 +8788,7 @@ async fn reply_and_push(ws: &mut Ws, msg: ClientMsg, req: u64, pane: &str, want:
 
 /// The next unasked `plugin_source` for `pane`: its source and modules.
 async fn next_push_modules(ws: &mut Ws, pane: &str) -> (String, std::collections::BTreeMap<String, String>) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(common::HANG, async {
         loop {
             if let ServerMsg::PluginSource { req: None, pane: p, source, modules, .. } = recv(ws).await {
                 if p == pane {
@@ -8802,7 +8817,7 @@ async fn next_push(ws: &mut Ws, pane: &str, want: &str) -> String {
             }
         }
     };
-    let found = tokio::time::timeout(Duration::from_secs(10), wanted).await;
+    let found = tokio::time::timeout(common::HANG, wanted).await;
     found.unwrap_or_else(|_| panic!("no push of {want:?} for {pane}; pushed: {seen:?}"))
 }
 
@@ -9142,7 +9157,7 @@ async fn pane_render_pictures_web_plugin_and_browser_panes_with_no_client() {
 
     let render = |pane: &str, profile: &str, scale: f32| serde_json::to_value(ClientMsg::PaneRender { req: Some(80), pane: pane.into(), width: None, height: None, scale: Some(scale), profile: Some(profile.into()), wait: None }).unwrap();
     // No ceiling on these replies: wheeld ends every render itself and answers, and a web render's
-    // deadline plus its browser's start and end is longer than [`REPLIES`].
+    // deadline plus its browser's start and end is longer than [`common::HANG`].
     for (pane, colour) in [(&plugin, [255, 0, 0, 255]), (&web, [0, 255, 0, 255])] {
         for (profile, size, top) in [("phone", (390, 844), 47), ("desktop", (1440, 900), 0)] {
             match call_json_within(&mut ws, render(pane, profile, 1.), None).await {
@@ -9274,7 +9289,7 @@ async fn a_plugin_page_loads_again_when_its_backend_does_and_says_why_it_cannot(
         }
     };
     assert_eq!(status, 502, "{body}");
-    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(10)).await, "no reload when the backend ran again");
+    assert!(reloads_within(&mut ws, &pane, common::HANG).await, "no reload when the backend ran again");
     let (status, second) = http_get(&addr, &at("web/index.html"), &bearer).await;
     assert_eq!(status, 200);
     assert_ne!(first.split("\r\n\r\n").nth(1), second.split("\r\n\r\n").nth(1), "the same process answered");
@@ -9282,7 +9297,7 @@ async fn a_plugin_page_loads_again_when_its_backend_does_and_says_why_it_cannot(
     // A backend that answers `initialize` and never listens is named, with the port.
     std::fs::write(package.join("backend.py"), PAGE_BACKEND.replace("threading.Thread(target=server.serve_forever, daemon=True).start()", "server.server_close()")).unwrap();
     assert_eq!(http_get(&addr, &at("crash"), &bearer).await.0, 502);
-    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(10)).await);
+    assert!(reloads_within(&mut ws, &pane, common::HANG).await);
     let (status, body) = http_get(&addr, &at("web/index.html"), &bearer).await;
     assert_eq!(status, 502);
     assert!(body.contains("nothing listens on 127.0.0.1:"), "{body}");
@@ -9304,7 +9319,7 @@ async fn a_watched_file_reloads_a_plugin_page_and_restarts_nothing() {
     let body = |answer: (u16, String)| answer.1.split("\r\n\r\n").nth(1).unwrap().to_string();
     let first = body(http_get(&addr, &page, &bearer).await);
     std::fs::write(package.join("web/style.css"), "p { color: red }").unwrap();
-    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(5)).await, "a watched file changed and nothing reloaded");
+    assert!(reloads_within(&mut ws, &pane, common::HANG).await, "a watched file changed and nothing reloaded");
     assert_eq!(body(http_get(&addr, &page, &bearer).await), first, "the backend restarted");
     std::fs::write(package.join("notes.txt"), "x").unwrap();
     assert!(!reloads_within(&mut ws, &pane, Duration::from_millis(1500)).await, "a file outside the watch reloaded the page");
@@ -9339,12 +9354,12 @@ async fn a_plugin_with_pages_and_no_backend_is_served_from_its_folder() {
     }
     assert_eq!(http_send("POST", &addr, &at("web/index.html"), &bearer, "x").await.0, 405);
     std::fs::write(package.join("web/index.html"), "<p>edited</p>").unwrap();
-    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(5)).await, "a saved page did not reload");
+    assert!(reloads_within(&mut ws, &pane, common::HANG).await, "a saved page did not reload");
 
     // Built files below the page reload it too.
     std::fs::create_dir_all(package.join("web/dist")).unwrap();
     std::fs::write(package.join("web/dist/app.js"), "1").unwrap();
-    assert!(reloads_within(&mut ws, &pane, Duration::from_secs(5)).await, "a rebuilt dist did not reload");
+    assert!(reloads_within(&mut ws, &pane, common::HANG).await, "a rebuilt dist did not reload");
 
     // A folder without its slash goes to the address its own relative links resolve from.
     std::fs::create_dir_all(package.join("web/docs")).unwrap();
@@ -9390,7 +9405,7 @@ async fn a_response_that_never_ends_streams_through_a_plugin_page() {
     let mut read = Vec::new();
     for n in 0..20u8 {
         // Every byte of chunk `n` arrives while the backend waits to be told so.
-        let whole = tokio::time::timeout(Duration::from_secs(20), async {
+        let whole = tokio::time::timeout(common::HANG, async {
             while read.iter().filter(|b| **b == n).count() < 20000 {
                 let mut some = [0; 16384];
                 let count = video.read(&mut some).await.unwrap();
@@ -9583,7 +9598,7 @@ async fn a_plugin_pane_embeds_an_artifact_served_as_a_web_panes_page() {
     assert!(browser_url(space, reply["pane"].as_str().unwrap()).ends_with("/notes.txt"));
     // Watched as a web pane's page: a change reloads it under its id.
     std::fs::write(site.join("index.html"), "<p>changed</p>").unwrap();
-    let reloaded = tokio::time::timeout(Duration::from_secs(10), async {
+    let reloaded = tokio::time::timeout(common::HANG, async {
         loop {
             if let ServerMsg::PaneReload { pane } = recv(&mut ws).await {
                 if pane == id {
@@ -9890,7 +9905,7 @@ async fn a_reload_starts_each_pane_again_on_what_it_is_on() {
     common::term_type(&url, TOKEN, &old, format!("cd '{inner}'\n").as_bytes()).await;
     // The pane saves the directory its shell is in once the shell has taken the `cd`.
     let mut moved = false;
-    for _ in 0..100 {
+    for _ in common::until_hung() {
         let (spaces, _) = layout(&mut ws).await;
         if spaces[0].pane_cwd(&term_pane) == Some(inner.as_str()) {
             moved = true;
@@ -9981,7 +9996,7 @@ async fn a_pane_keeps_its_name_and_shows_the_title_its_program_sets() {
     // A login shell may set the title again at its next prompt, as Fedora's bash does.
     common::term_type(&url, TOKEN, &term, "unset PROMPT_COMMAND; printf '\\033]2;\\342\\234\\263 Pane names\\007'\r".as_bytes()).await;
     let mut title = None;
-    for _ in 0..200 {
+    for _ in common::until_hung() {
         let (spaces, _) = layout(&mut ws).await;
         title = name_and_title_of(&spaces[0].root, &pane).and_then(|(_, t)| t);
         if title.as_deref() == Some("Pane names") {
@@ -10209,7 +10224,7 @@ async fn any_program_in_a_terminal_reports_its_status_in_band() {
     };
     async fn until(ws: &mut Ws, pane: &str, want: Option<PaneStatus>, what: &str) {
         let mut seen = None;
-        for _ in 0..300 {
+        for _ in common::until_hung() {
             seen = status_of(&layout(ws).await.0[0].root, pane);
             if seen == want {
                 return;
@@ -10293,7 +10308,7 @@ async fn a_close_of_a_pane_a_client_reports_unsaved_edits_in_needs_force_and_the
     ok(&mut editor, ClientMsg::PanesDirty { req: Some(13), panes: vec![pane.clone()] }).await;
     drop(editor);
     // The editor's connection is gone, and its report with it.
-    for _ in 0..50 {
+    for _ in common::until_hung() {
         if matches!(call(&mut caller, ClientMsg::PaneClose { req: Some(14), pane: pane.clone(), force: false }).await, ServerMsg::Ok { .. }) {
             return;
         }
@@ -10447,7 +10462,7 @@ async fn moving_a_terminal_to_a_folder_keeps_an_idle_shell_and_restarts_a_busy_o
         let url = url.clone();
         async move {
             let mut ws = connect(&url).await;
-            for _ in 0..100 {
+            for _ in common::until_hung() {
                 match call(&mut ws, msg.clone()).await {
                     ServerMsg::Error { message, .. } if message.contains("is running something") => {
                         tokio::time::sleep(Duration::from_millis(100)).await;

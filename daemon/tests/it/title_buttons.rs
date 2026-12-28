@@ -2,6 +2,7 @@
 //! wheeld: one still running when wheeld is killed is killed by its warden rather than left
 //! orphaned.
 
+use crate::common;
 use crate::common::{Scratch, Wheeld};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -71,7 +72,7 @@ async fn start_in(name: &str, state: &str, project_exists: bool) -> (Scratch, Wh
     let log = dir.0.join("wheeld.log");
     let started = Instant::now();
     while !std::fs::read_to_string(&log).is_ok_and(|t| t.contains("spaces restored")) {
-        assert!(started.elapsed() < Duration::from_secs(60), "wheeld never started");
+        assert!(started.elapsed() < common::HANG, "wheeld never started");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let token = std::fs::read_to_string(dir.0.join("token")).unwrap();
@@ -109,7 +110,7 @@ async fn a_state_command_runs_only_while_a_window_shows_its_space() {
 
     // A window shows the space: its state runs, and runs again each `every` while shown.
     view(&mut ws, Some("s1")).await;
-    assert!(written(&marks, Duration::from_secs(10)).await.is_some(), "the shown space never ran its state");
+    assert!(written(&marks, common::HANG).await.is_some(), "the shown space never ran its state");
     // It runs again on its timer.
     while std::fs::read_to_string(&marks).unwrap().lines().count() < 3 {
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -131,7 +132,7 @@ async fn a_state_command_in_flight_dies_with_wheeld() {
     let (_dir, daemon, mut ws) =
         start("warden", &format!("sleep 47 & echo $! > {}; wait", pid_file.display())).await;
     view(&mut ws, Some("s1")).await;
-    let sleep = written(&pid_file, Duration::from_secs(60))
+    let sleep = written(&pid_file, common::HANG)
         .await
         .expect("the state command never ran")
         .trim()
@@ -139,7 +140,7 @@ async fn a_state_command_in_flight_dies_with_wheeld() {
     assert!(running(&sleep));
 
     daemon.kill_alone();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + common::HANG;
     while running(&sleep) {
         if Instant::now() > deadline {
             let _ = Command::new("kill").args(["-9", &sleep]).status();
@@ -174,7 +175,7 @@ async fn a_saved_project_file_reaches_clients_without_a_poll() {
     )
     .unwrap();
     assert!(
-        changed_with(&mut ws, "s1", "added", Duration::from_secs(10)).await,
+        changed_with(&mut ws, "s1", "added", common::HANG).await,
         "a button added to the project's wheel.toml never reached the client"
     );
 }
@@ -192,7 +193,7 @@ async fn a_project_folder_made_after_wheeld_started_is_watched() {
     )
     .unwrap();
     assert!(
-        changed_with(&mut ws, "s1", "late", Duration::from_secs(10)).await,
+        changed_with(&mut ws, "s1", "late", common::HANG).await,
         "a button in a project folder made after wheeld started never reached the client"
     );
 }
@@ -223,7 +224,7 @@ async fn a_space_reaches_a_client_with_its_buttons_already_known() {
 
     // `status` carries every space's list, so the first frame showing `s1` has its buttons.
     ws.send(Message::Text(serde_json::json!({"op": "status", "req": 7}).to_string().into())).await.unwrap();
-    let frames = frames_until(&mut ws, Duration::from_secs(10), |v| v["req"] == 7).await;
+    let frames = frames_until(&mut ws, common::HANG, |v| v["req"] == 7).await;
     let status = frames.last().unwrap();
     assert_eq!(ids(&status["title_buttons"]["s1"]), ["probe"], "status: {status}");
 
@@ -233,7 +234,7 @@ async fn a_space_reaches_a_client_with_its_buttons_already_known() {
     std::fs::write(other.join("wheel.toml"), "[[title.button]]\nid = 'deploy'\nicon = 'bolt'\ncommand = 'true'\n").unwrap();
     let create = serde_json::json!({"op": "space_create", "req": 8, "cwd": other});
     ws.send(Message::Text(create.to_string().into())).await.unwrap();
-    let frames = frames_until(&mut ws, Duration::from_secs(10), |v| {
+    let frames = frames_until(&mut ws, common::HANG, |v| {
         v["ev"] == "spaces" && v["spaces"].as_array().unwrap().iter().any(|s| s["id"] != "s1")
     })
     .await;

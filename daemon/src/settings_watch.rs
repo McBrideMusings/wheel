@@ -98,6 +98,12 @@ impl AppState {
         *watch = Some(Watch { spaces: now, task });
     }
 
+    /// Whether the watch has its baseline for every scope: an edit from now on is told to clients.
+    pub fn settings_baselined(&self) -> bool {
+        let seen = self.settings_seen.lock().unwrap();
+        self.settings_scopes().iter().all(|scope| seen.contains_key(scope))
+    }
+
     /// Remember what every scope resolves to now, for scopes not yet remembered.
     fn settings_baseline(&self) {
         let mut seen = self.settings_seen.lock().unwrap();
@@ -359,7 +365,7 @@ mod tests {
                 written
             })
             .unwrap();
-        watch.unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+        watch.unwrap().recv_timeout(crate::test_support::HANG).unwrap();
         assert_eq!(sent(&mut rx), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -372,7 +378,7 @@ mod tests {
         let other = state.clone();
         *state.after_resolve.lock().unwrap() = Some(Box::new(move || tx.send(meanwhile(&other, set)).unwrap()));
         state.settings_baseline();
-        write.recv().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+        write.recv().unwrap().recv_timeout(crate::test_support::HANG).unwrap();
         look(&state);
         assert_eq!(sent(&mut rx), 1);
         let _ = std::fs::remove_dir_all(dir);
@@ -387,7 +393,7 @@ mod tests {
         let other = state.clone();
         *state.after_resolve.lock().unwrap() = Some(Box::new(move || tx.send(meanwhile(&other, set)).unwrap()));
         look(&state);
-        write.recv().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+        write.recv().unwrap().recv_timeout(crate::test_support::HANG).unwrap();
         look(&state);
         assert_eq!(sent(&mut rx), 1);
         let _ = std::fs::remove_dir_all(dir);
