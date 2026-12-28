@@ -4,7 +4,7 @@
 //! terminal, web and browser pane. An agent pane draws its transcript, an empty pane offers
 //! what it can become; only a kind this build does not know is drawn as unimplemented.
 mod alone;
-pub use alone::{draw_alone, inspect};
+pub use alone::{Drawer, draw_alone, inspect, unshown_size};
 mod card_rows;
 mod body;
 pub(crate) use wheel_plugin_view::{scoped, timing};
@@ -1171,13 +1171,11 @@ impl Client {
                 self.server_source_logged = None;
                 // The last connection's host says nothing about this wheeld until its `status`.
                 self.settings.host = None;
-                // This window draws its panes as PNGs for `wheel pane shot` and runs `wheel pane
-                // eval|dom|record` in its browser panes: wheeld may send it `render_pane` and `inspect_pane`.
-                // A pane drawn alone answers only the shot that opened it, through the window that asked.
+                // This window draws its panes as PNGs for `wheel pane shot`: the connection asks
+                // it for the ones it draws. The directory offers for the app whatever no window
+                // shows (`directory.rs`). A pane drawn alone answers only the shot that opened it.
                 if self.solo.is_none() {
                     self.send(&ClientMsg::RenderOffer { kind: wheel_proto::ClientKind::Mac });
-                    // This app owns its windows: wheeld may forward `wheel window` commands to it.
-                    self.send(&ClientMsg::WindowOffer {});
                 }
                 // Each term the panes draw streams again on this connection; its replay redraws it.
                 self.reattach_terms();

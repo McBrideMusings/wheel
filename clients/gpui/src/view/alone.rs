@@ -6,6 +6,7 @@
 //! sizes no terminal and answers no program's query, so nothing a person sees or a program reads
 //! changes.
 use super::*;
+use crate::daemon::Outbox;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -31,7 +32,39 @@ const IDLE: Duration = Duration::from_secs(600);
 /// How often a kept page that nothing changes checks whether it is still wanted.
 const KEPT_TICK: Duration = Duration::from_secs(5);
 
+/// Who answers wheeld for a pane drawn alone: a subscription to that wheeld, a window's or the
+/// server directory's, so a wheeld no window shows is answered too.
+#[derive(Clone)]
+pub struct Drawer {
+    pub endpoint: Endpoint,
+    pub out: Outbox,
+    /// The size the pane's layout gives it, for one no window has drawn.
+    pub size: (f32, f32),
+}
+
+impl Drawer {
+    fn server(&self) -> &str {
+        self.endpoint.server()
+    }
+    fn refuse(&self, id: u64, message: String) {
+        let _ = self.out.send(crate::daemon::frame(&ClientMsg::RenderRefused { id, message }));
+    }
+    fn answer(&self, id: u64, result: Result<Vec<u8>, String>) {
+        match result {
+            Ok(png) => self.out.put_render(id, None, png),
+            Err(message) => self.refuse(id, message),
+        }
+    }
+    fn log(&self, line: String) {
+        wheel_gpui_core::say!(wheel_gpui_core::applog::area::APP, "{line}");
+    }
+}
+
 impl Client {
+    /// This window as the one answering for `pane` drawn alone.
+    pub fn drawer(&self, pane: &str) -> Drawer {
+        Drawer { endpoint: self.endpoint.clone(), out: self.out.clone(), size: self.layout_size(pane) }
+    }
     /// Make this client draw `pane` alone, `size` big, keeping the window silent toward wheeld.
     pub fn start_solo(&mut self, pane: &str, size: (f32, f32)) {
         self.solo = Some(Solo { pane: pane.to_owned(), kept: false, running: HashSet::new(), size });
@@ -188,17 +221,14 @@ fn first_unloaded<'a>(keys: &'a [String], panes: &serde_json::Value) -> Option<&
 /// wheeld asked for a picture of `pane` (render `id`) and no window of `drawer`'s app draws it:
 /// picture the page some window holds, else draw the pane alone in a window nobody sees, and
 /// answer through `drawer`, which the connection's router waits on for this `id`.
-pub fn draw_alone(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: String, full: bool) {
-    let server = drawer.read(cx).server().to_owned();
-    let answer = move |cx: &mut gpui::AsyncApp, drawer: &gpui::Entity<Client>, result: Result<Vec<u8>, String>| {
-        drawer.update(cx, |c, _| c.answer_render(id, result));
-    };
+pub fn draw_alone(cx: &mut App, drawer: Drawer, id: u64, pane: String, full: bool) {
+    let server = drawer.server().to_owned();
     // A page a parked window holds is pictured where it is: a new one would not be the page driven.
     if let Some(held) = holder(cx, &server, &pane).filter(|h| h.read(cx).holds_page(&pane)) {
         cx.spawn(async move |cx| {
             let receive = held.update(cx, |c, _| c.render_native_owned(&pane, full));
             let result = receive.await.unwrap_or_else(|_| Err("the page view did not answer".into()));
-            answer(cx, &drawer, result);
+            drawer.answer(id, result);
         })
         .detach();
         return;
@@ -209,10 +239,8 @@ pub fn draw_alone(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: Str
     let (window, client) = match kept.map_or_else(|| open_alone(cx, &drawer, &pane, &format!("alone-{id}"), &format!("shot {id}")), Ok) {
         Ok(opened) => opened,
         Err(message) => {
-            return drawer.update(cx, |c, _| {
-                c.log(format!("pane {pane}: shot {id} refused: {message}"));
-                c.send(&ClientMsg::RenderRefused { id, message });
-            });
+            drawer.log(format!("pane {pane}: shot {id} refused: {message}"));
+            return drawer.refuse(id, message);
         }
     };
     let any: gpui::AnyWindowHandle = window.into();
@@ -227,18 +255,16 @@ pub fn draw_alone(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: Str
             // Loaded, or out of time: what it draws now is the picture.
             Ok(rest) => {
                 if let Some(what) = rest {
-                    drawer.update(cx, |c, _| c.log(format!("pane {pane}: drawn alone while still waiting for {what} after {}s", LOAD_WAIT.as_secs())));
+                    drawer.log(format!("pane {pane}: drawn alone while still waiting for {what} after {}s", LOAD_WAIT.as_secs()));
                 }
                 picture(&client, any, &pane, full, cx).await
             }
         };
-        drawer.update(cx, |c, _| {
-            match &result {
-                Ok(png) => c.log(format!("pane {pane}: shot {id} drawn alone, {} bytes, in {} ms", png.len(), started.elapsed().as_millis())),
-                Err(message) => c.log(format!("pane {pane}: shot {id} refused: {message}")),
-            }
-        });
-        answer(cx, &drawer, result);
+        match &result {
+            Ok(png) => drawer.log(format!("pane {pane}: shot {id} drawn alone, {} bytes, in {} ms", png.len(), started.elapsed().as_millis())),
+            Err(message) => drawer.log(format!("pane {pane}: shot {id} refused: {message}")),
+        }
+        drawer.answer(id, result);
         client.update(cx, |c, _| c.ran(id));
         if temporary {
             let _ = any.update(cx, |_, window, _| window.remove_window());
@@ -250,8 +276,8 @@ pub fn draw_alone(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: Str
 /// `wheel pane eval|dom|shot --selector|record|observe|click|type|set|key|scroll|where` and `page`,
 /// asked of `drawer`: run in the window that holds the pane's page, shown or not, else in a page
 /// nobody sees that stays for the next command, so `observe` then `click` act on one page.
-pub fn inspect(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: String, action: String, arg: Option<String>) {
-    let server = drawer.read(cx).server().to_owned();
+pub fn inspect(cx: &mut App, drawer: Drawer, id: u64, pane: String, action: String, arg: Option<String>) {
+    let server = drawer.server().to_owned();
     if let Some(held) = holder(cx, &server, &pane) {
         // The window's page is the pane's now: a second, unseen one would run beside it.
         close_kept(cx, &server, &pane);
@@ -261,10 +287,8 @@ pub fn inspect(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: String
     let (window, client) = match kept(&server, &pane).map_or_else(|| keep(cx, &drawer, &server, &pane), Ok) {
         Ok(kept) => kept,
         Err(message) => {
-            return drawer.update(cx, |c, _| {
-                c.log(format!("pane {pane}: {action} {id} refused: {message}"));
-                c.send(&ClientMsg::RenderRefused { id, message });
-            });
+            drawer.log(format!("pane {pane}: {action} {id} refused: {message}"));
+            return drawer.refuse(id, message);
         }
     };
     touch(&server, &pane);
@@ -277,11 +301,11 @@ pub fn inspect(cx: &mut App, drawer: gpui::Entity<Client>, id: u64, pane: String
             match settle(&client, window, wait, cx).await {
                 Err(message) => {
                     client.update(cx, |c, _| c.ran(id));
-                    return drawer.update(cx, |c, _| c.send(&ClientMsg::RenderRefused { id, message }));
+                    return drawer.refuse(id, message);
                 }
                 Ok(None) => mark_ready(&server, &pane),
                 Ok(Some(what)) => {
-                    drawer.update(cx, |c, _| c.log(format!("pane {pane}: {action} {id} run while still waiting for {what}")));
+                    drawer.log(format!("pane {pane}: {action} {id} run while still waiting for {what}"));
                     if wait == LOAD_WAIT {
                         mark_ready(&server, &pane);
                     }
@@ -312,8 +336,6 @@ fn holder(cx: &App, server: &str, pane: &str) -> Option<gpui::Entity<Client>> {
 struct Kept {
     window: ClientWindow,
     client: gpui::Entity<Client>,
-    /// The window that asked first: its log outlives this one.
-    drawer: gpui::WeakEntity<Client>,
     used: Instant,
     /// The pane has loaded once, so a command runs at once.
     ready: bool,
@@ -353,13 +375,13 @@ fn close_kept(cx: &mut App, server: &str, pane: &str) {
         return;
     }
     let Some(kept) = KEPT.with_borrow_mut(|k| k.remove(&(server.to_owned(), pane.to_owned()))) else { return };
-    let _ = kept.drawer.update(cx, |c, _| c.log(format!("pane {pane}: its unseen page is closed")));
+    wheel_gpui_core::say!(wheel_gpui_core::applog::area::APP, "pane {pane}: its unseen page is closed");
     let _ = gpui::AnyWindowHandle::from(kept.window).update(cx, |_, window, _| window.remove_window());
 }
 
 /// Open the page kept for `pane`, and draw its window on every change until it goes unused for
 /// [`IDLE`], a window of the person's takes the pane, or the pane goes.
-fn keep(cx: &mut App, drawer: &gpui::Entity<Client>, server: &str, pane: &str) -> Result<(ClientWindow, gpui::Entity<Client>), String> {
+fn keep(cx: &mut App, drawer: &Drawer, server: &str, pane: &str) -> Result<(ClientWindow, gpui::Entity<Client>), String> {
     let (window, client) = open_alone(cx, drawer, pane, &format!("kept-{pane}"), &format!("kept-{pane}"))?;
     client.update(cx, |c, _| {
         if let Some(solo) = &mut c.solo {
@@ -367,7 +389,7 @@ fn keep(cx: &mut App, drawer: &gpui::Entity<Client>, server: &str, pane: &str) -
         }
     });
     let key = (server.to_owned(), pane.to_owned());
-    KEPT.with_borrow_mut(|k| k.insert(key.clone(), Kept { window, client: client.clone(), drawer: drawer.downgrade(), used: Instant::now(), ready: false }));
+    KEPT.with_borrow_mut(|k| k.insert(key.clone(), Kept { window, client: client.clone(), used: Instant::now(), ready: false }));
     let (wake, mut woken) = futures::channel::mpsc::unbounded::<()>();
     let watch = cx.observe(&client, move |_, _| {
         let _ = wake.unbounded_send(());
@@ -404,13 +426,10 @@ fn keep(cx: &mut App, drawer: &gpui::Entity<Client>, server: &str, pane: &str) -
 }
 
 /// Open a window nobody sees whose client draws `pane` alone, at the size it last had.
-fn open_alone(cx: &mut App, drawer: &gpui::Entity<Client>, pane: &str, name: &str, what: &str) -> Result<(ClientWindow, gpui::Entity<Client>), String> {
-    let (endpoint, server) = {
-        let c = drawer.read(cx);
-        (c.endpoint.clone(), c.server().to_owned())
-    };
-    let size = last_size(cx, &server, pane).unwrap_or_else(|| drawer.read(cx).layout_size(pane));
-    drawer.update(cx, |c, _| c.log(format!("pane {pane}: {what} drawn alone at {}x{}", size.0, size.1)));
+fn open_alone(cx: &mut App, drawer: &Drawer, pane: &str, name: &str, what: &str) -> Result<(ClientWindow, gpui::Entity<Client>), String> {
+    let endpoint = drawer.endpoint.clone();
+    let size = last_size(cx, drawer.server(), pane).unwrap_or(drawer.size);
+    drawer.log(format!("pane {pane}: {what} drawn alone at {}x{}", size.0, size.1));
     let (send, incoming) = crate::connection(&endpoint).subscribe();
     let window_id = format!("gpui-{}-{name}", std::process::id());
     let bounds = Bounds { origin: gpui::point(px(0.), px(0.)), size: gpui::size(px(size.0 + 32.), px(size.1 + HEADER + BOTTOM)) };
@@ -549,22 +568,32 @@ fn last_size(cx: &App, server: &str, pane: &str) -> Option<(f32, f32)> {
 }
 
 impl Client {
-    /// The size `pane` gets from its space's layout in this window: its grid cell, its card, else
-    /// the tray's default.
-    pub(super) fn layout_size(&self, pane: &str) -> (f32, f32) {
-        let Some(space) = self.space_of(pane) else { return DEFAULT_SIZE };
-        let area = self.grid_area();
-        let (mut leaves, mut dividers) = (vec![], vec![]);
-        if space.root.holds(pane) {
-            crate::layout::place(&space.root, area, &HashMap::new(), &mut leaves, &mut dividers);
-        } else if let Some((index, tree)) = space.popped.iter().enumerate().find(|(_, t)| t.holds(pane)) {
-            let held = leaves_of(tree).iter().find_map(|l| space.frames.get(&l.id).copied());
-            let frame = crate::popped::frame(held.or_else(|| self.popped_frames.borrow().remembered(tree)), index, area.w, area.h);
-            let (_, body) = crate::popped::strip_and_body(Rect { x: 0., y: 0., w: frame.w, h: frame.h }, leaves_of(tree).len());
-            crate::layout::place(tree, body, &HashMap::new(), &mut leaves, &mut dividers);
-        }
-        leaves.into_iter().find(|p| p.leaf.id == pane).map_or(DEFAULT_SIZE, |p| (p.rect.w, p.rect.h))
+    /// The size `pane` gets from its space's layout in this window.
+    fn layout_size(&self, pane: &str) -> (f32, f32) {
+        size_in(&self.spaces, pane, self.grid_area(), |tree| self.popped_frames.borrow().remembered(tree))
     }
+}
+
+/// The size `pane` of `spaces` gets in a grid `area` big: its grid cell, its card (where
+/// `remembered` says a window left it), else the tray's default.
+fn size_in(spaces: &[Space], pane: &str, area: Rect, remembered: impl Fn(&Tree) -> Option<Rect>) -> (f32, f32) {
+    let Some(space) = spaces.iter().find(|s| s.all().any(|l| l.id == pane)) else { return DEFAULT_SIZE };
+    let (mut leaves, mut dividers) = (vec![], vec![]);
+    if space.root.holds(pane) {
+        crate::layout::place(&space.root, area, &HashMap::new(), &mut leaves, &mut dividers);
+    } else if let Some((index, tree)) = space.popped.iter().enumerate().find(|(_, t)| t.holds(pane)) {
+        let held = leaves_of(tree).iter().find_map(|l| space.frames.get(&l.id).copied());
+        let frame = crate::popped::frame(held.or_else(|| remembered(tree)), index, area.w, area.h);
+        let (_, body) = crate::popped::strip_and_body(Rect { x: 0., y: 0., w: frame.w, h: frame.h }, leaves_of(tree).len());
+        crate::layout::place(tree, body, &HashMap::new(), &mut leaves, &mut dividers);
+    }
+    leaves.into_iter().find(|p| p.leaf.id == pane).map_or(DEFAULT_SIZE, |p| (p.rect.w, p.rect.h))
+}
+
+/// [`size_in`] for a wheeld no window shows: the grid of any open window, whichever wheeld it shows.
+pub fn unshown_size(cx: &App, spaces: &[Space], pane: &str) -> (f32, f32) {
+    let area = crate::window_handles().into_iter().find_map(|(_, w)| w.shown(cx).ok().map(|c| c.read(cx).grid_area()));
+    area.map_or(DEFAULT_SIZE, |area| size_in(spaces, pane, area, |_| None))
 }
 
 #[cfg(test)]

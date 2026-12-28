@@ -25,7 +25,11 @@
 #      plugin pane with `observe`: one unseen page per pane answers every command, its timers run,
 #      a click lands once, and the views and terminal sizes stay as they were;
 #   8. after the window has shown B, clicks again: the window's own page answers and the unseen
-#      one is closed.
+#      one is closed;
+#   9. pairs the app with a second throwaway wheeld no window of it ever shows, then shoots a
+#      terminal and a browser pane there and reads that page: the app offers to draw once per
+#      wheeld, with or without a window on it.
+# The app runs under a scratch HOME, where it keeps the paired credential in a file.
 # SHOTS=<dir> keeps the PNGs.
 #
 #   tools/pane-shot-alone.sh [path to a Wheel*.app holding Contents/MacOS/Wheel]
@@ -42,6 +46,8 @@ free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1
 PORT=$(free_port)
 DEBUG=$(free_port)
 PAGE_PORT=$(free_port)
+B_LOCAL=$(free_port)
+B_REMOTE=$(free_port)
 PIDS=()
 FAILS=0
 cleanup() {
@@ -74,7 +80,8 @@ python3 -m http.server "$PAGE_PORT" --bind 127.0.0.1 --directory "$T/site" > "$T
 PIDS+=($!)
 printf 'return { init = function() return {} end, update = function() end, view = function() return ui.Column({ ui.Row({ ui.WebView({ artifact = "no-such-artifact", height = 40 }), ui.WebView({ url = "http://127.0.0.1:1/", height = 40 }) }), ui.Text("ALONE PLUGIN MARKER"), ui.Text("drawn with no window on its space") }) end }\n' > "$T/b/.wheel/plugins/alone/panes/main.luau"
 
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+printf '{"accounts":[]}\n' > "$T/usage.json"
+env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --usage-fixture "$T/usage.json" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do
@@ -123,7 +130,8 @@ w pane background "$TRAY_FORM_B" > /dev/null
 echo "space C $SPACE_C: plugin with a filling WebView $FILL_C; space A $SPACE_A: terminal $TERM_A; space B $SPACE_B: plugin $PLUGIN_B, plugin with a WebView $WEBVIEW_B, tray terminal $TRAY_B, web $WEB_B, browser $BROWSER_B, agent $AGENT_B, popped terminal $POP_B"
 w pane ls
 
-env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
+mkdir -p "$T/home"
+env -u WHEEL_SPACE -u WHEEL_PANE HOME="$T/home" WHEEL_GPUI_SERVERS_FILE="$T/servers.json" WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE_A" \
   "$APP/Contents/MacOS/Wheel" --space "$SPACE_A" > "$T/app.out" 2>&1 &
 PIDS+=($!)
@@ -180,12 +188,11 @@ echo "views after:"; echo "$AFTER_VIEWS"
 echo "terms after:"; echo "$AFTER_SIZES"
 [ "$BEFORE_VIEWS" = "$AFTER_VIEWS" ] && pass "2 wheel client ls lists the same windows and views before and after" || fail "2 the views changed"
 [ "$BEFORE_SIZES" = "$AFTER_SIZES" ] && pass "2 no terminal changed size" || fail "2 a terminal changed size"
-curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["log"]))' > "$T/client.log"
 for pane in "$PLUGIN_B" "$WEBVIEW_B" "$FILL_C" "$TRAY_B" "$WEB_B" "$BROWSER_B" "$AGENT_B" "$POP_B"; do
-  grep -q "pane $pane: shot .* drawn alone, " "$T/client.log" && pass "2 the app drew $pane alone" || fail "2 the app log has no 'pane $pane: shot … drawn alone'"
-  grep -q "pane $pane: drawn alone while still waiting" "$T/client.log" && fail "2 $pane did not finish loading: $(grep "pane $pane: drawn alone while" "$T/client.log")" || pass "2 $pane loaded before it was drawn"
+  grep -q "pane $pane: shot .* drawn alone, " "$T/app.out" && pass "2 the app drew $pane alone" || fail "2 the app log has no 'pane $pane: shot … drawn alone'"
+  grep -q "pane $pane: drawn alone while still waiting" "$T/app.out" && fail "2 $pane did not finish loading: $(grep "pane $pane: drawn alone while" "$T/app.out")" || pass "2 $pane loaded before it was drawn"
 done
-grep -q "pane $TERM_A: shot .* drawn alone" "$T/client.log" && fail "2 the shown terminal was drawn alone" || pass "2 the shown terminal came from the window's own frame"
+grep -q "pane $TERM_A: shot .* drawn alone" "$T/app.out" && fail "2 the shown terminal was drawn alone" || pass "2 the shown terminal came from the window's own frame"
 
 # 7. The page commands on panes no window shows.
 element() { # pane role
@@ -218,9 +225,8 @@ done
 says "$PLUGIN_B observes its plugin's view" "ALONE PLUGIN MARKER" observe "$PLUGIN_B"
 [ "$BEFORE_VIEWS" = "$(views)" ] && pass "7 the views are unchanged" || fail "7 the views changed"
 [ "$BEFORE_SIZES" = "$(sizes)" ] && pass "7 no terminal changed size" || fail "7 a terminal changed size"
-curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["log"]))' > "$T/client.log"
 for pane in "$FORM_B" "$TRAY_FORM_B" "$PLUGIN_B"; do
-  opened=$(grep -c "pane $pane: kept-$pane drawn alone" "$T/client.log")
+  opened=$(grep -c "pane $pane: kept-$pane drawn alone" "$T/app.out")
   [ "$opened" = 1 ] && pass "7 one unseen page answered every command of $pane" || fail "7 $pane had $opened unseen pages"
 done
 
@@ -249,16 +255,14 @@ fi
 curl -s -X POST -H "$AUTH" "http://127.0.0.1:$DEBUG/focus?space=$SPACE_A" > /dev/null
 for _ in $(seq 1 100); do views | grep -q "space $SPACE_A " && break; sleep 0.2; done
 shoot "$WEB_B" hidden-web
-curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["log"]))' > "$T/client.log"
-[ "$(grep -c "pane $WEB_B: shot .* drawn alone, " "$T/client.log")" = 1 ] && pass "4 the hidden web view drew its own page, not a page drawn alone" || fail "4 $WEB_B was drawn alone again"
+[ "$(grep -c "pane $WEB_B: shot .* drawn alone, " "$T/app.out")" = 1 ] && pass "4 the hidden web view drew its own page, not a page drawn alone" || fail "4 $WEB_B was drawn alone again"
 
 # 8. B's views are open now, hidden behind A: they answer, and the unseen page goes.
 says_8() { local got; got=$(w pane "$@" 2>&1); echo "$got"; }
 BUTTON=$(element "$FORM_B" button)
 says_8 click "$FORM_B" "$BUTTON" | grep -q clicked && pass "8 click on the hidden window's page" || fail "8 click on the hidden window's page"
 [ "$(w pane eval "$FORM_B" 'window.n')" = 1 ] && pass "8 the window's own page answered (one click, not the unseen page's two)" || fail "8 the click did not reach the window's own page"
-curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["log"]))' > "$T/client.log"
-grep -q "pane $FORM_B: its unseen page is closed" "$T/client.log" && pass "8 the unseen page closed" || fail "8 the unseen page stayed open"
+grep -q "pane $FORM_B: its unseen page is closed" "$T/app.out" && pass "8 the unseen page closed" || fail "8 the unseen page stayed open"
 
 # 5. The WebView's page is in the shot: its background and the canvas its animation frame painted.
 if [ -f "$SHOTS/unshown-plugin-webview.png" ]; then
@@ -276,7 +280,7 @@ fi
 # under the text to the pane's bottom edge, over three quarters of a pane more than 500 points tall.
 if [ -f "$SHOTS/unshown-plugin-fill.png" ]; then
   read -r _ _ FIRST LAST _ HEIGHT _ WIDTH <<< "$(python3 "$ROOT/tools/png-colours.py" --rows "$SHOTS/unshown-plugin-fill.png" 0,128,192)"
-  PANE=$(grep -o "pane $FILL_C: shot [0-9]* drawn alone at [0-9.]*x[0-9.]*" "$T/client.log" | tail -n 1 | awk '{print $NF}')
+  PANE=$(grep -o "pane $FILL_C: shot [0-9]* drawn alone at [0-9.]*x[0-9.]*" "$T/app.out" | tail -n 1 | awk '{print $NF}')
   echo "fill shot: ${WIDTH}x${HEIGHT} px, page colour on rows $FIRST..$LAST, pane ${PANE:-?} points"
   python3 - "$FIRST" "$LAST" "$HEIGHT" "$WIDTH" "${PANE:-0x0}" <<'PY'
 import sys
@@ -295,6 +299,36 @@ fi
 
 msg=$(w pane shot p999 "$SHOTS/p999.png" 2>&1) && fail "3 p999 was shot" || { echo "$msg" | grep -q "no pane p999" && pass "3 p999: $msg" || fail "3 p999: $msg"; }
 
-echo "app log lines about shots:"; grep -E "pane p[0-9]+: (shot|drawn alone)" "$T/client.log" | tail -n 16
+# 9. A wheeld no window shows.
+mkdir -p "$T/other/support" "$T/other/logs" "$T/other/dir"
+printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$B_REMOTE" > "$T/other/machine.toml"
+env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --usage-fixture "$T/usage.json" --listen "127.0.0.1:$B_LOCAL" --support-dir "$T/other/support" --machine-file "$T/other/machine.toml" \
+  --log-dir "$T/other/logs" --cli "$WHEEL" > "$T/other/wheeld.out" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 1 100); do
+  [ -f "$T/other/support/token" ] && nc -z 127.0.0.1 "$B_LOCAL" > /dev/null 2>&1 && nc -z 127.0.0.1 "$B_REMOTE" > /dev/null 2>&1 && break
+  sleep 0.2
+done
+o() { env -u WHEEL_SPACE -u WHEEL_PANE "$WHEEL" --url "ws://127.0.0.1:$B_LOCAL/ws" --token-file "$T/other/support/token" "$@"; }
+OTHER=$(o space new --dir "$T/other/dir")
+OTHER_TERM=$(o pane ls | awk -v s="$OTHER" '$1 == s {print $2; exit}')
+o pane kind "$OTHER_TERM" terminal > /dev/null
+OTHER_WEB=$(o pane split "$OTHER_TERM" right)
+printf '<!doctype html><title>other</title><h1>NO WINDOW MARKER</h1>\n' > "$T/site/other.html"
+o pane kind "$OTHER_WEB" browser --page "http://127.0.0.1:$PAGE_PORT/other.html" > /dev/null
+PAIRED=$(curl -s -X POST -H "$AUTH" --data-binary "$(o remote pair --address 127.0.0.1)" "http://127.0.0.1:$DEBUG/servers/pair?name=shot-check")
+for _ in $(seq 1 100); do grep -q "client offers to render panes" "$T"/other/logs/* "$T/other/wheeld.out" 2>/dev/null && break; sleep 0.2; done
+for pane in "$OTHER_TERM" "$OTHER_WEB"; do
+  if msg=$(o pane shot "$pane" "$SHOTS/no-window-$pane.png" 2>&1) && [ -n "$(png_size "$SHOTS/no-window-$pane.png")" ]; then
+    pass "9 $pane of a wheeld no window shows: $(png_size "$SHOTS/no-window-$pane.png") px, $SHOTS/no-window-$pane.png"
+  else
+    fail "9 $pane of a wheeld no window shows refused: $msg (pairing: $PAIRED)"
+  fi
+done
+got=$(o pane eval "$OTHER_WEB" 'document.querySelector("h1").textContent' 2>&1)
+case "$got" in *"NO WINDOW MARKER"*) pass "9 pane eval reads its page";; *) fail "9 pane eval: $got";; esac
+got=$(w window ls 2>&1) && pass "9 this machine's wheel window ls answers: $(echo "$got" | head -1)" || fail "9 wheel window ls: $got"
+
+echo "app log lines about shots:"; grep -E "pane p[0-9]+: (shot|drawn alone)" "$T/app.out" | tail -n 16
 [ "$FAILS" -eq 0 ] && echo "ALL PASS" || echo "$FAILS FAILED"
 exit "$FAILS"
