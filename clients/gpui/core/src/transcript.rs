@@ -322,12 +322,12 @@ impl Transcript {
         self.unanswered_turn
     }
 
-    /// The text of the person's message sent as `turn`.
     /// The turn of the reload waiting in the queue, if one is.
     pub fn queued_reload(&self) -> Option<u64> {
         self.rows.iter().rev().filter(|r| matches!(r.kind, Kind::Reload { .. })).find_map(|r| r.turn.filter(|t| self.queued_turns.contains(t)))
     }
 
+    /// The text of the person's message sent as `turn`.
     pub fn user_text(&self, turn: u64) -> Option<&str> {
         self.rows.iter().rev().find(|r| r.turn == Some(turn)).and_then(|r| match &r.kind {
             Kind::User { text, .. } => Some(text.as_str()),

@@ -413,6 +413,10 @@ pub(crate) fn spawn(launch: &Launch, args: Vec<String>, home_var: &str) -> Resul
     for (key, value) in &launch.env {
         command.env(key, value);
     }
+    // Naming the default folder in the variable is a different Keychain login from leaving it unset.
+    if launch.config_dir.as_deref().is_some_and(|dir| crate::resume::is_default_home(home_var, dir)) {
+        command.env_remove(home_var);
+    }
     let mut child = command
         .spawn()
         .map_err(|e| format!("could not start {program}: {e}"))?;

@@ -16,7 +16,7 @@ pub struct LoginFact {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct AccountChoice {
     pub name: String,
-    /// What `pane_reload` sets the harness's home variable to; empty is the harness's own default.
+    /// What `pane_reload` sets the harness's home variable to.
     pub value: String,
     pub current: bool,
     /// "82% of week"; empty while the reading has no weekly window.
@@ -44,13 +44,12 @@ pub fn account_variable(harness: String) -> Option<String> {
 #[uniffi::export]
 pub fn account_choices(harness: String, logins: Vec<LoginFact>, profile: Option<String>, user_home: Option<String>) -> Vec<AccountChoice> {
     let Some((_, folder)) = home_of(&harness) else { return vec![] };
-    // The default folder is picked by setting nothing: naming `~/.claude` in the variable is a
-    // different Keychain login.
+    // An account with several folders is picked by the default one, which wheeld runs with the variable unset.
     let default = user_home.map(|home| format!("{home}/{folder}"));
     let rows: Vec<AccountChoice> = logins
         .into_iter()
         .filter_map(|login| {
-            let value = if default.as_ref().is_some_and(|d| login.dirs.contains(d)) { String::new() } else { login.dirs.first()?.clone() };
+            let value = default.as_ref().filter(|d| login.dirs.contains(d)).or_else(|| login.dirs.first())?.clone();
             Some(AccountChoice {
                 current: profile.as_deref() == Some(login.name.as_str()),
                 weekly: login.weekly_pct.map(|p| format!("{}% of week", p.round())).unwrap_or_default(),
@@ -72,10 +71,10 @@ mod tests {
     }
 
     #[test]
-    fn rows_name_the_current_login_and_send_nothing_for_the_default_folder() {
+    fn rows_name_the_current_login_and_prefer_the_default_folder() {
         let logins = vec![login(".claude", "/h/.claude", 82.), login(".claude-work", "/h/.claude-work", 26.4)];
         let rows = account_choices("claude".into(), logins.clone(), Some(".claude".into()), Some("/h".into()));
-        assert_eq!(rows.iter().map(|r| (r.value.as_str(), r.current, r.weekly.as_str(), r.warn)).collect::<Vec<_>>(), [("", true, "82% of week", true), ("/h/.claude-work", false, "26% of week", false)]);
+        assert_eq!(rows.iter().map(|r| (r.value.as_str(), r.current, r.weekly.as_str(), r.warn)).collect::<Vec<_>>(), [("/h/.claude", true, "82% of week", true), ("/h/.claude-work", false, "26% of week", false)]);
         assert!(account_choices("pi".into(), logins.clone(), None, None).is_empty());
         assert!(account_choices("claude".into(), logins[..1].to_vec(), None, None).is_empty());
     }

@@ -1025,8 +1025,6 @@ final class PhoneModel {
             receivedUsage(board)
         case let .usageChanged(board):
             receivedUsage(board)
-            // A new reading changes the weekly figure of every login a header has asked about.
-            if let client { for pane in logins.keys { client.send(.paneInfo(req: client.req(), pane: pane)) } }
         case let .settings(req, space, list):
             receivedSettings(list, for: space, req: req)
             // A setting changed, here or elsewhere, so which preset is in force may have too.

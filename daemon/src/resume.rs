@@ -84,6 +84,13 @@ impl Harness {
     }
 }
 
+/// Whether `dir` is the folder the harness reading `home_var` uses with the variable unset.
+pub(crate) fn is_default_home(home_var: &str, dir: &Path) -> bool {
+    [Harness::Claude, Harness::Codex, Harness::Pi]
+        .into_iter()
+        .any(|h| h.home_var() == home_var && h.default_home().as_deref() == Some(dir))
+}
+
 /// The name of the program process `pid` runs: its first argument's last path component, without
 /// the leading `-` a login shell carries.
 pub fn process_name(pid: u32) -> Option<String> {
@@ -894,6 +901,8 @@ pub fn switch_line(agent: &TermAgent) -> Option<String> {
         .home
         .clone()
         .or_else(|| std::env::var_os(var).map(|v| v.to_string_lossy().into_owned()));
+    // The agent view ran with the variable unset for the default folder (`driver::spawn`).
+    let home = home.filter(|h| agent.home.is_none() || !is_default_home(var, Path::new(h)));
     Some(match home {
         Some(home) => format!("{var}={} {words}", shell_quote(&home)),
         None => format!("env -u {var} {words}"),
@@ -1456,6 +1465,14 @@ mod tests {
     use super::*;
 
     const ID: &str = "11111111-2222-3333-4444-555555555555";
+
+    #[test]
+    fn the_default_folder_is_the_unset_login() {
+        let default = Harness::Claude.default_home().unwrap();
+        assert!(is_default_home("CLAUDE_CONFIG_DIR", &default));
+        assert!(!is_default_home("CODEX_HOME", &default));
+        assert!(!is_default_home("CLAUDE_CONFIG_DIR", &default.with_file_name(".claude-work")));
+    }
 
     #[test]
     fn a_guess_is_kept_through_transcript_writes_and_redone_when_a_conversation_is_made() {

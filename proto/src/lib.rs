@@ -4532,7 +4532,8 @@ pub enum AgentEvent {
     /// A reload of the agent's pane (`pane_reload`) asked while a turn ran or messages waited. It
     /// waits in the queue as a `user` message does, under its own `turn`, and is taken back
     /// (`agent_unsend`), run at once (`agent_send_now`) or cleared (`agent_clear_queue`) the same
-    /// way. `text` says what it does: `Reload`, or `Reload with` and each variable it sets. Never
+    /// way. `text` says what it does: `Reload`, `Reload with` and each variable it sets, or
+    /// `Switch to <folder>` when all it sets is the agent's home variable. Never
     /// stored: when its turn comes it is retracted and the pane's agent starts again, with the
     /// messages queued behind it.
     Reload {

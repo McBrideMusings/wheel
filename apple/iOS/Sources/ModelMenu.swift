@@ -116,10 +116,12 @@ private struct AgentSettingsSheet: View {
 
     /// The login the agent runs under. A pick shows once the agent has started under it.
     @ViewBuilder private var accountRow: some View {
-        if let current = accounts.first(where: \.current) {
-            Picker("Account", selection: Binding(get: { current.name }, set: { name in
+        if !accounts.isEmpty {
+            // None is selected when the agent runs under a login the board does not list.
+            Picker("Account", selection: Binding(get: { accounts.first(where: \.current)?.name ?? "" }, set: { name in
                 if let row = accounts.first(where: { $0.name == name }) { pick(row) }
             })) {
+                if !accounts.contains(where: \.current) { Text("Unknown").tag("") }
                 ForEach(accounts, id: \.name) { Text($0.weekly.isEmpty ? $0.name : "\($0.name) · \($0.weekly)").tag($0.name) }
             }
             .pickerStyle(.menu)
