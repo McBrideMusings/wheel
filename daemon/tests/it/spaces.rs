@@ -10490,6 +10490,7 @@ fn a_terminal_that_cannot_be_taken_is_reported_on_the_third_descriptor() {
         .unwrap();
     assert_eq!(said.status.code(), Some(127));
     // The error number of the ioctl on /dev/null, which differs by system.
-    let code: [u8; 4] = said.stdout.as_slice().try_into().unwrap_or_else(|_| panic!("{:?} {}", said.stdout, String::from_utf8_lossy(&said.stderr)));
+    // It says it runs with one byte before the error.
+    let code: [u8; 4] = said.stdout.strip_prefix(b".").and_then(|c| c.try_into().ok()).unwrap_or_else(|| panic!("{:?} {}", said.stdout, String::from_utf8_lossy(&said.stderr)));
     assert!(i32::from_ne_bytes(code) > 0);
 }

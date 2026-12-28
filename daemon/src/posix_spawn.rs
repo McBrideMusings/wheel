@@ -16,42 +16,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
 #[cfg(target_os = "macos")]
+use crate::take_terminal::{REPORT, TTY_ARG};
+
+#[cfg(target_os = "macos")]
 const SETSID: libc::c_int = 0x0400;
 #[cfg(target_os = "linux")]
 const SETSID: libc::c_int = libc::POSIX_SPAWN_SETSID as libc::c_int;
-
-/// The argument that starts `wheeld` as [`take_terminal`]: macOS gives a session a controlling
-/// terminal only when its leader asks, which posix_spawn cannot do for it.
-pub const TTY_ARG: &str = "--take-terminal";
-
-/// Where [`take_terminal`] writes why it could not exec.
-const REPORT: RawFd = 3;
-
-/// `wheeld --take-terminal <program> <argv0> [args…]`, a session leader with a terminal on stdin:
-/// make it the controlling terminal and exec the program.
-pub fn take_terminal() -> ! {
-    use std::os::unix::process::CommandExt as _;
-    let mut args = std::env::args_os().skip(2);
-    let (Some(program), Some(argv0)) = (args.next(), args.next()) else {
-        std::process::exit(2);
-    };
-    // SAFETY: each call takes integers only. Close-on-exec makes the report end at the exec.
-    let taken = unsafe {
-        libc::fcntl(REPORT, libc::F_SETFD, libc::FD_CLOEXEC);
-        libc::ioctl(0, libc::TIOCSCTTY as _, 0)
-    };
-    let error = match taken {
-        // `exec` gives the program the default SIGPIPE, which Rust had set aside.
-        0 => std::process::Command::new(program).arg0(argv0).args(args).exec(),
-        _ => std::io::Error::last_os_error(),
-    };
-    let code = error.raw_os_error().unwrap_or(libc::EINVAL).to_ne_bytes();
-    // SAFETY: writes the four bytes of a local array.
-    unsafe {
-        libc::write(REPORT, code.as_ptr().cast(), code.len());
-        libc::_exit(127)
-    }
-}
 
 #[cfg(target_os = "linux")]
 extern "C" {
@@ -162,15 +132,16 @@ impl Spawn {
         let (mut report, theirs) = std::io::pipe()?;
         let mut child = through.spawn(&[(0, Fd::Open(tty)), (1, Fd::Copy(0)), (2, Fd::Copy(0)), (REPORT, Fd::Copy(theirs.as_raw_fd()))])?;
         drop(theirs);
-        let mut why = Vec::new();
-        report.read_to_end(&mut why)?;
-        match <[u8; 4]>::try_from(why.as_slice()) {
-            Ok(code) => {
-                let _ = child.wait();
-                Err(std::io::Error::from_raw_os_error(i32::from_ne_bytes(code)))
-            }
-            Err(_) => Ok(child),
-        }
+        let mut said = Vec::new();
+        report.read_to_end(&mut said)?;
+        // One byte when it starts, then the errno when it cannot exec.
+        let error = match said.as_slice() {
+            [_] => return Ok(child),
+            [_, code @ ..] if code.len() == 4 => std::io::Error::from_raw_os_error(i32::from_ne_bytes(code.try_into().expect("four bytes"))),
+            _ => std::io::Error::other(format!("{} ended without running {}", helper.display(), self.program.display())),
+        };
+        let _ = child.wait();
+        Err(error)
     }
 
     /// Start it with `fds`, each a number in the child and what it is there.
@@ -352,6 +323,15 @@ mod tests {
         assert_eq!(unsafe { libc::getsid(child.pid) }, child.pid);
         crate::procs::kill_group(child.pid);
         assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_helper_that_is_not_wheeld_fails_the_start() {
+        let pair = portable_pty::native_pty_system().openpty(portable_pty::PtySize::default()).unwrap();
+        let tty = pair.master.tty_name().unwrap();
+        let error = Spawn::new("/bin/sleep").arg("30").spawn_on(&tty, Path::new("/usr/bin/false")).unwrap_err();
+        assert_eq!(error.to_string(), "/usr/bin/false ended without running /bin/sleep");
     }
 
     // macOS needs `wheeld` as the helper: the integration tests' job control covers it there.

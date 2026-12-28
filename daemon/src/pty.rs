@@ -1471,7 +1471,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = crate::test_support::scratch();
         let path = dir.join("take-terminal");
-        std::fs::write(&path, "#!/bin/sh\nshift\nprogram=$1\nshift 2\nexec 3>&-\nexec \"$program\" \"$@\"\n").unwrap();
+        std::fs::write(&path, "#!/bin/sh\nshift\nprogram=$1\nshift 2\nprintf . >&3\nexec 3>&-\nexec \"$program\" \"$@\"\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         (dir, path)
     }
