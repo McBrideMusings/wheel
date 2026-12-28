@@ -4,7 +4,7 @@ quarter down, inside a 16 px margin that holds the pane's own edge. A notice dra
 
     tools/png-corner.py <file.png>
 
-Prints the share of the corner's pixels that are not its commonest colour, and exits 1 past 1%.
+Prints the share of the corner's pixels that are not its commonest colour, and exits 1 past 0.2%.
 """
 import collections
 import importlib.util
@@ -23,4 +23,4 @@ common = collections.Counter(corner).most_common(1)[0][0]
 # A JPEG's flat areas vary by a few levels.
 other = sum(any(abs(a - b) > 10 for a, b in zip(p, common)) for p in corner) / len(corner)
 print("%.2f%% of the corner differs from %d,%d,%d" % (100 * other, *common))
-sys.exit(0 if other < 0.01 else 1)
+sys.exit(0 if other < 0.002 else 1)

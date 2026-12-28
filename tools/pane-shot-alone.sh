@@ -376,13 +376,12 @@ watch_feed w "$T/support/token" "$FILL_C" unshown-plugin
 watch_feed w "$T/support/token" "$TRAY_B" tray-terminal
 watch_feed o "$T/other/support/token" "$OTHER_TERM" no-window-terminal
 watch_feed o "$T/other/support/token" "$OTHER_WEB" no-window-browser
-# The feed's first picture, whole, as a PNG.
+# The feed's last whole picture, as a PNG: one with a notice sliding in sends several.
 feed_picture() { # multipart png
   python3 -c 'import re, sys
 data = open(sys.argv[1], "rb").read()
-head = re.search(rb"Content-Length: (\d+)\r\n.*?\r\n\r\n", data, re.S)
-picture = data[head.end():head.end() + int(head[1])]
-assert len(picture) == int(head[1]), "the picture is cut off"
+heads = re.finditer(rb"Content-Length: (\d+)\r\n.*?\r\n\r\n", data, re.S)
+picture = [data[h.end():h.end() + int(h[1])] for h in heads if len(data) - h.end() >= int(h[1])][-1]
 open(sys.argv[2], "wb").write(picture)' "$1" "$2.jpg"
   sips -s format png "$2.jpg" --out "$2" > /dev/null 2>&1
 }
