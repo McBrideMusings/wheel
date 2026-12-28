@@ -1,4 +1,7 @@
-include!("../../source_hash.rs");
+//! A test binary of its own, not part of `it`: it builds `wheeld`, which on macOS rewrites the
+//! binary other tests start, and cargo runs one test binary at a time.
+
+include!("../source_hash.rs");
 
 #[test]
 fn only_files_wheeld_is_built_from_change_its_source_hash() {
@@ -32,6 +35,59 @@ fn only_files_wheeld_is_built_from_change_its_source_hash() {
     assert_ne!(hash(), before);
 }
 
+/// Builds `wheeld` and returns it, with a current dep-info file beside it: `cargo test` writes
+/// none, and one left by an earlier `cargo build` describes older source.
+fn build_wheeld(repo: &Path) -> PathBuf {
+    let tested = Path::new(env!("CARGO_BIN_EXE_wheeld"));
+    let dir = tested.parent().unwrap();
+    let profile = match dir.file_name().unwrap().to_str().unwrap() {
+        "debug" => "dev",
+        other => other,
+    };
+    // Naming a test target keeps the dev-dependencies' features, so what `cargo test` built is
+    // reused.
+    let mut cargo = std::process::Command::new(env!("CARGO"));
+    // What cargo sets to describe this test's package: build scripts that watch these (ring's)
+    // would rebuild here, and again in the next `cargo test`.
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        let described = [
+            "CARGO_MANIFEST_",
+            "CARGO_PKG_",
+            "CARGO_CRATE_",
+            "CARGO_BIN_",
+        ];
+        if described.iter().any(|prefix| text.starts_with(prefix)) || text == "OUT_DIR" {
+            cargo.env_remove(name);
+        }
+    }
+    let out = cargo
+        .current_dir(repo)
+        .args([
+            "build",
+            "-p",
+            "wheeld",
+            "--bin",
+            "wheeld",
+            "--test",
+            "source_hash",
+        ])
+        .args(["--profile", profile, "--message-format=json"])
+        .arg("--target-dir")
+        .arg(dir.parent().unwrap())
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "cargo build -p wheeld failed");
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|message| message["target"]["name"] == "wheeld" && message["executable"].is_string())
+        .map(|message| PathBuf::from(message["executable"].as_str().unwrap()))
+        .expect("cargo built no wheeld")
+}
+
 /// Cargo's dep-info beside the built `wheeld` names every local file it was compiled from, so a
 /// new path crate or included file that the hash does not cover fails here.
 #[test]
@@ -44,7 +100,7 @@ fn the_source_hash_covers_every_file_wheeld_is_built_from() {
         .into_iter()
         .map(|(_, path)| path.canonicalize().unwrap())
         .collect();
-    let binary = Path::new(env!("CARGO_BIN_EXE_wheeld"));
+    let binary = build_wheeld(&repo);
     let dep_info = std::fs::read_to_string(binary.with_extension("d")).unwrap();
     let (_, read) = dep_info.trim().split_once(": ").unwrap();
     // A space inside a path is written `\ `.

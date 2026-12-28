@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 /// The local crates wheeld is compiled from, from the repo root: each one's `Cargo.toml`, `src/`
-/// and `build.rs`. `tests/it/source_hash.rs` checks this file against what cargo read to build it.
+/// and `build.rs`. `tests/source_hash.rs` checks this file against what cargo read to build it.
 const CRATES: [&str; 11] = [
     "charts",
     "chat",
