@@ -4,8 +4,8 @@
 //! artifact, so it is not among them.
 //!
 //! Also names the server's source: `WHEELD_SOURCE_HASH` is a SHA-256 over every file that makes
-//! wheeld (its crate, the protocol crate and the embedded built-ins), path and bytes
-//! (`source_hash.rs`), so two builds of the same source carry the same hash. The app compares the
+//! wheeld (its local crates, the files compiled into them and the embedded built-ins), path and
+//! bytes (`source_hash.rs`), so two builds of the same source carry the same hash. The app compares the
 //! running wheeld's with the bundled one's to say a restart would change the server (ADR-0020).
 
 use std::fmt::Write as _;
@@ -80,7 +80,8 @@ fn main() {
     std::fs::write(dest, out).unwrap();
 
     let repo = manifest.join("..");
-    for path in TREES.iter().chain(&FILES) {
+    let (trees, files) = inputs(&repo);
+    for path in trees.iter().chain(&files) {
         println!("cargo:rerun-if-changed={}", repo.join(path).display());
     }
     println!(
