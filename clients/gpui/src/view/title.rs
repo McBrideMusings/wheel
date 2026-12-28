@@ -867,7 +867,7 @@ impl Client {
     /// Whether the window shows the Server stopped notice in place of its grid: Stop Server ran
     /// from the menu and Start Server has not since (ContentView's `model.serverStoppedByMenu`).
     pub fn server_stopped_notice(&self) -> bool {
-        super::server::with(|s| s.stopped_by_menu).unwrap_or(false)
+        self.solo.is_none() && super::server::with(|s| s.stopped_by_menu).unwrap_or(false)
     }
 
     /// How many panes the grid drew at the last render.

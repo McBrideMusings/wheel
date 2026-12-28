@@ -21,6 +21,10 @@ impl Client {
 
     /// Every notice now, in the order they stack from the top.
     pub fn toasts(&self) -> Vec<Toast> {
+        // A pane drawn alone is pictured and fed as the pane only.
+        if self.solo.is_some() {
+            return vec![];
+        }
         stack(&self.toast_sources, &self.posted, |pane| self.spaces.iter().any(|s| s.shown().any(|l| l.id == pane)))
     }
     /// Show `toast`, replacing one with the same id.
