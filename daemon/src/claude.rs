@@ -25,7 +25,7 @@ use wheel_proto::{
 };
 
 use crate::driver::{
-    self, DriverHandle, DriverEvent, DriverInput, Conversation, Input, Launch, Process, ProcessGroup,
+    self, DriverHandle, DriverEvent, DriverInput, Conversation, Input, Launch, OptionReply, Process, ProcessGroup,
 };
 use crate::resume::{between_turns, claude_project_dir, Harness};
 
@@ -338,7 +338,7 @@ enum Pending {
     SetOption {
         id: String,
         value: String,
-        reply: oneshot::Sender<Result<Vec<ConfigOption>, String>>,
+        reply: OptionReply,
     },
     /// A steered message's withdrawal: the answer says whether the agent still held it.
     Withdraw { turn: u64 },
@@ -1273,20 +1273,22 @@ impl Driver {
                 }
             }
             Pending::SetOption { id, value, reply } => {
-                let answer = match refused {
-                    Some(e) => Err(e),
+                let ok = refused.is_none();
+                let model_moved = id == "model" && ok;
+                tracing::info!(pid = self.pid, option = %id, %value, ok, "agent option set");
+                match refused {
+                    Some(e) => {
+                        let _ = reply.send(Err(e));
+                    }
                     None => {
                         set_current(&mut self.options, &id, &value);
                         if id == "fast_mode" {
                             self.fast_asked = value == "on";
                             self.fast_state = value.clone();
                         }
-                        Ok(self.options.clone())
+                        self.emit(DriverEvent::OptionSet { options: self.options.clone(), reply });
                     }
-                };
-                let model_moved = id == "model" && answer.is_ok();
-                tracing::info!(pid = self.pid, option = %id, %value, ok = answer.is_ok(), "agent option set");
-                let _ = reply.send(answer);
+                }
                 if model_moved {
                     self.request(Pending::Settings { starting: false }, json!({"subtype": "get_settings"}))
                         .await?;

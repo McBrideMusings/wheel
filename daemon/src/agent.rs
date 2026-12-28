@@ -29,7 +29,7 @@ use wheel_proto::{
     AgentEvent, AgentState, StampedEvent, ToolContent,
 };
 
-use crate::driver::{self, DriverHandle, DriverEvent, DriverInput, Conversation, Launch};
+use crate::driver::{self, DriverHandle, DriverEvent, DriverInput, OptionReply, Conversation, Launch};
 use crate::task_output::TaskOutputs;
 use crate::checkout;
 use crate::claude::{self, History, Said};
@@ -1804,6 +1804,17 @@ impl Agent {
         self.launch_model.lock().unwrap().clone()
     }
 
+    /// Hand `input` a config set. The loop never waits on the agent for it: a refusal answers
+    /// `reply` itself, and a change comes back as [`DriverEvent::OptionSet`].
+    fn send_config_set(&self, input: &DriverInput, config: String, value: String, reply: OptionReply) {
+        if !self.inner.lock().unwrap().config.iter().any(|option| option.id == config) {
+            let _ = reply.send(Err(format!("agent {} has no config option {config}", self.name)));
+            return;
+        }
+        // A stopped process drops `reply`, which its caller reads as the agent stopping.
+        let _ = input.set_option(config, value, reply);
+    }
+
     /// Store options a running agent process changed (a set's reply, or `/model` in the chat),
     /// keeping a changed model for the next process.
     fn change_config_options(&self, options: Vec<ConfigOption>) {
@@ -2567,7 +2578,7 @@ impl Agent {
                                     self.name
                                 )));
                             }
-                            None => spawn_config_set(agent.input.clone(), self.clone(), option, value, reply),
+                            None => self.send_config_set(&agent.input, option, value, reply),
                         }
                     }
                     Some(Cmd::Switch { reply, .. }) if running.is_some() || unprompted || !queue.is_empty() || !steered.is_empty() => {
@@ -2646,6 +2657,10 @@ impl Agent {
                     }
                     Some(DriverEvent::Ready { options, .. } | DriverEvent::Options(options)) => {
                         self.change_config_options(options);
+                    }
+                    Some(DriverEvent::OptionSet { options, reply }) => {
+                        self.change_config_options(options);
+                        let _ = reply.send(Ok(()));
                     }
                     Some(DriverEvent::SteerRefused { turn }) => {
                         // Not taken in: it goes back to the front of the queue, if its sender has
@@ -3055,49 +3070,6 @@ fn model_option(options: &[ConfigOption]) -> Option<&String> {
         (Some(c), ConfigKind::Select { current, .. }) if c == "model" => Some(current),
         _ => None,
     })
-}
-
-/// Run a config set beside the loop that reads commands rather than inside it. The set waits on
-/// the agent, and a slow agent must not stop a cancel from being heard.
-fn spawn_config_set(
-    input: DriverInput,
-    agent: Arc<Agent>,
-    config: String,
-    value: String,
-    reply: oneshot::Sender<Result<(), String>>,
-) {
-    let known = agent
-        .inner
-        .lock()
-        .unwrap()
-        .config
-        .iter()
-        .any(|option| option.id == config);
-    if !known {
-        let _ = reply.send(Err(format!(
-            "agent {} has no config option {config}",
-            agent.name
-        )));
-        return;
-    }
-    let conversation = agent.conversation_id();
-    tokio::spawn(async move {
-        let answer = match input.set_option(config, value).await {
-            // This task outlives the agent process it is talking to. If the agent has moved to
-            // another conversation while the reply was in flight, the list belongs to a process
-            // nobody is talking to any more.
-            Ok(_) if agent.conversation_id() != conversation => Err(format!(
-                "agent {} restarted before the agent answered",
-                agent.name
-            )),
-            Ok(options) => {
-                agent.change_config_options(options);
-                Ok(())
-            }
-            Err(e) => Err(e),
-        };
-        let _ = reply.send(answer);
-    });
 }
 
 /// What an event adds to the transcript budget: its text, including diff text, plus a flat 64 for

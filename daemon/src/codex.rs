@@ -25,7 +25,7 @@ use wheel_proto::{
 };
 
 use crate::driver::{
-    self, DriverHandle, DriverEvent, DriverInput, Conversation, Input, Launch, Process, ProcessGroup,
+    self, DriverHandle, DriverEvent, DriverInput, Conversation, Input, Launch, OptionReply, Process, ProcessGroup,
 };
 use crate::claude::{History, Said};
 
@@ -246,8 +246,8 @@ enum Pending {
     ForkRead { from: String, turns: usize },
     TurnStart,
     /// Resolve a legacy sandbox selection through Codex's own config loader.
-    Sandbox { value: String, reply: tokio::sync::oneshot::Sender<Result<Vec<ConfigOption>, String>> },
-    Permission { id: &'static str, value: String, reply: tokio::sync::oneshot::Sender<Result<Vec<ConfigOption>, String>> },
+    Sandbox { value: String, reply: OptionReply },
+    Permission { id: &'static str, value: String, reply: OptionReply },
     Unsubscribe,
     Interrupt,
     /// `turn/steer` for the message of `turn`, which comes back as the `userMessage` item `id`.
@@ -541,7 +541,12 @@ impl Driver {
                 }
                 let answer = self.set_option(&id, &value);
                 tracing::info!(pid = self.pid, option = %id, %value, ok = answer.is_ok(), "agent option set");
-                let _ = reply.send(answer);
+                match answer {
+                    Ok(options) => self.emit(DriverEvent::OptionSet { options, reply }),
+                    Err(e) => {
+                        let _ = reply.send(Err(e));
+                    }
+                }
                 Ok(())
             }
         }
@@ -821,7 +826,7 @@ impl Driver {
                     "sandbox" => self.sandbox = value,
                     _ => unreachable!("only permission settings are sent here"),
                 }
-                let _ = reply.send(Ok(self.options()));
+                self.emit(DriverEvent::OptionSet { options: self.options(), reply });
                 if let Some((id, text)) = self.deferred_prompt.take() {
                     return self.input(Input::Prompt { id, text }).await;
                 }

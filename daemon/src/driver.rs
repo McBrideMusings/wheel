@@ -166,6 +166,9 @@ pub fn check_permissions(
     check("sandbox", sandbox, &sandboxes)
 }
 
+/// Where a `set_option` is answered.
+pub type OptionReply = oneshot::Sender<Result<(), String>>;
+
 /// What an agent process tells its agent.
 #[derive(Debug)]
 pub enum DriverEvent {
@@ -205,6 +208,9 @@ pub enum DriverEvent {
     McpFacts { tool_call: String, mcp: wheel_proto::PermMcp },
     /// The agent changed its controls on its own.
     Options(Vec<ConfigOption>),
+    /// The agent took a [`DriverInput::set_option`]; `options` is the whole list after it. It comes
+    /// among the events, not on `reply`, so a list read before the change can never replace it.
+    OptionSet { options: Vec<ConfigOption>, reply: OptionReply },
     /// The agent began a turn no prompt of wheel's started, as Claude Code does when a subagent or
     /// a background task finishes. Its end arrives as `TurnEnd` or `TurnFailed`.
     TurnStart,
@@ -258,7 +264,7 @@ pub(crate) enum Input {
     SetOption {
         id: String,
         value: String,
-        reply: oneshot::Sender<Result<Vec<ConfigOption>, String>>,
+        reply: OptionReply,
     },
     /// Stop the running background task `id`.
     StopTask {
@@ -325,13 +331,10 @@ impl DriverInput {
             .map_err(|_| "the agent process stopped before it answered".to_string())?
     }
 
-    /// Change one option. The answer is the agent's whole list as it stands after the change.
-    pub async fn set_option(&self, id: String, value: String) -> Result<Vec<ConfigOption>, String> {
-        let (reply, answer) = oneshot::channel();
-        self.put(Input::SetOption { id, value, reply })?;
-        answer
-            .await
-            .map_err(|_| "the agent process stopped before it answered".to_string())?
+    /// Change one option. A refusal is sent on `reply`; a change arrives as `OptionSet`, whose
+    /// `reply` the reader of the events answers once it holds the new list.
+    pub fn set_option(&self, id: String, value: String, reply: OptionReply) -> Result<(), String> {
+        self.put(Input::SetOption { id, value, reply })
     }
 }
 

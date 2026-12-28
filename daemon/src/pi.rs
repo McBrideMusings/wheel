@@ -28,13 +28,13 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use wheel_proto::{
     ConfigChoice, ConfigKind, ConfigOption, ContextUse, PermOption, AgentEvent, ToolContent,
 };
 
 use crate::driver::{
-    self, DriverHandle, DriverEvent, DriverInput, Conversation, Input, Launch, Process, ProcessGroup,
+    self, DriverHandle, DriverEvent, DriverInput, Conversation, Input, Launch, OptionReply, Process, ProcessGroup,
 };
 use crate::claude::{History, Said};
 use crate::resume::{self, Harness};
@@ -205,7 +205,7 @@ enum Pending {
     },
     Thinking {
         level: String,
-        reply: oneshot::Sender<Result<Vec<ConfigOption>, String>>,
+        reply: OptionReply,
     },
     /// `get_available_models`, asked before the agent is ready.
     Models,
@@ -217,16 +217,16 @@ enum Pending {
     /// The `/wheel-permissions` command for a mode a person picked.
     Mode {
         mode: String,
-        reply: oneshot::Sender<Result<Vec<ConfigOption>, String>>,
+        reply: OptionReply,
     },
     /// `set_model`, for a model a person picked.
     Model {
         model: String,
-        reply: oneshot::Sender<Result<Vec<ConfigOption>, String>>,
+        reply: OptionReply,
     },
     /// The thinking levels the new model offers, asked after `set_model`.
     ModelLevels {
-        reply: oneshot::Sender<Result<Vec<ConfigOption>, String>>,
+        reply: OptionReply,
     },
 }
 
@@ -586,15 +586,16 @@ impl Driver {
                 Ok(())
             }
             Pending::Mode { mode, reply } => {
-                let answer = match error {
-                    Some(e) => Err(e),
-                    None => {
-                        self.mode = mode.clone();
-                        Ok(self.options())
+                tracing::info!(pid = self.pid, option = "mode", value = %mode, ok = error.is_none(), "agent option set");
+                match error {
+                    Some(e) => {
+                        let _ = reply.send(Err(e));
                     }
-                };
-                tracing::info!(pid = self.pid, option = "mode", value = %mode, ok = answer.is_ok(), "agent option set");
-                let _ = reply.send(answer);
+                    None => {
+                        self.mode = mode;
+                        self.emit(DriverEvent::OptionSet { options: self.options(), reply });
+                    }
+                }
                 Ok(())
             }
             Pending::Model { model, reply } => match error {
@@ -614,15 +615,16 @@ impl Driver {
                 }
             },
             Pending::ModelLevels { reply } => {
-                let answer = match error {
-                    Some(e) => Err(e),
+                tracing::info!(pid = self.pid, option = "model", value = %self.model, ok = error.is_none(), "agent option set");
+                match error {
+                    Some(e) => {
+                        let _ = reply.send(Err(e));
+                    }
                     None => {
                         self.levels = levels(data);
-                        Ok(self.options())
+                        self.emit(DriverEvent::OptionSet { options: self.options(), reply });
                     }
-                };
-                tracing::info!(pid = self.pid, option = "model", value = %self.model, ok = answer.is_ok(), "agent option set");
-                let _ = reply.send(answer);
+                }
                 Ok(())
             }
             Pending::Messages => {
@@ -729,15 +731,16 @@ impl Driver {
                 Ok(())
             }
             Pending::Thinking { level, reply } => {
-                let answer = match error {
-                    Some(e) => Err(e),
-                    None => {
-                        self.thinking = level.clone();
-                        Ok(self.options())
+                tracing::info!(pid = self.pid, option = "thinking", value = %level, ok = error.is_none(), "agent option set");
+                match error {
+                    Some(e) => {
+                        let _ = reply.send(Err(e));
                     }
-                };
-                tracing::info!(pid = self.pid, option = "thinking", value = %level, ok = answer.is_ok(), "agent option set");
-                let _ = reply.send(answer);
+                    None => {
+                        self.thinking = level;
+                        self.emit(DriverEvent::OptionSet { options: self.options(), reply });
+                    }
+                }
                 Ok(())
             }
         }
