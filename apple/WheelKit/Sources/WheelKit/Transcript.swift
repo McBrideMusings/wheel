@@ -13,7 +13,6 @@ public struct TranscriptRow: Identifiable, Equatable, Sendable {
         ///
         /// `detail` is what the call ran on when `title` is the agent's own description of it.
         case tool(title: String, kind: String, status: String, content: [ToolContent], detail: String? = nil)
-        case plan([PlanEntry])
         /// The agent switched its own mode and has no `mode` option to show it in; the value is the mode's id.
         case mode(String)
         /// A turn that stopped for a reason other than finishing.
@@ -114,8 +113,6 @@ public struct Transcript: Sendable, Equatable {
     /// Client clock minus daemon clock, as of the last `reset`.
     private var clockOffset: TimeInterval = 0
     private var toolRows: [String: Int] = [:]
-    /// A plan is always sent whole; the one plan row is replaced in place.
-    private var planRow: Int?
     /// The turns of the queued rows at the end of `rows`, in the same order.
     private var queuedTurns: [UInt64] = []
     /// The turn that has started and produced nothing yet, so its message can still be taken back.
@@ -141,7 +138,6 @@ public struct Transcript: Sendable, Equatable {
         clockOffset = received.timeIntervalSince(daemonNow)
         rows = []
         toolRows = [:]
-        planRow = nil
         queuedTurns = []
         unansweredTurn = nil
         for event in events { apply(event) }
@@ -241,12 +237,9 @@ public struct Transcript: Sendable, Equatable {
             rows[index].kind = .tool(title: title ?? oldTitle, kind: kind, status: status ?? oldStatus, content: content ?? oldContent, detail: detail)
             if let exitCode { rows[index].exitCode = exitCode }
             if let status, finalStatuses.contains(status), rows[index].open { close(index, at: at) }
-        case let .plan(entries):
-            if let index = planRow {
-                rows[index].kind = .plan(entries)
-            } else {
-                planRow = append(.plan(entries), at: at)
-            }
+        case .plan:
+            // The footer carries the steps, which stand above the composer.
+            break
         case let .mode(mode):
             append(.mode(mode), at: at)
         case let .notice(text):
@@ -347,7 +340,7 @@ public struct Transcript: Sendable, Equatable {
         row.started = at
         rows.insert(row, at: index)
         nextId += 1
-        // Inserting above the queued messages moves nothing a tool or plan index points at: those
+        // Inserting above the queued messages moves nothing a tool index points at: those
         // rows are all settled, above the insertion point.
         return index
     }

@@ -6,6 +6,7 @@ use super::*;
 use crate::running::{self, AgentTasks};
 use crate::tooltip::tip;
 use serde_json::{Value, json};
+use wheel_chat::steps::{StepList, StepMark};
 use wheel_chat::subagents::{SubagentRow, SubagentState, Subagents};
 use wheel_proto::{BackgroundTask, TaskKind};
 
@@ -170,7 +171,11 @@ impl Client {
         let subagents = list.map(|list| json!({"current": list.current, "state": format!("{:?}", list.state).to_lowercase(), "count": list.count, "open": state.subagents,
             "drawn": if self.control_bounds(agent, "subagents:corner").is_some() { "corner" } else if self.control_bounds(agent, "subagents:line").is_some() { "line" } else { "none" },
             "rows": list.rows.iter().map(|r| json!({"id": r.id, "name": r.name, "state": format!("{:?}", r.state).to_lowercase(), "time": r.time})).collect::<Vec<_>>()}));
-        json!({"subagents": subagents, "more": running::more_text(&strip_tasks(&footer.tasks, listed), state.all), "all_rows": state.all, "more_drawn": self.control_bounds(agent, "task-more").is_some(),
+        let steps = self.steps_of(agent).map(|(list, open)| json!({"count": list.count, "finished": list.finished, "open": open,
+            "at": self.control_bounds(agent, "steps:line").map(|(x, y, w, h)| [x + w / 2., y + h / 2.]),
+            "rows": wheel_chat::steps::step_rows(&list, open).iter().enumerate().map(|(i, r)| json!({"text": r.text, "mark": format!("{:?}", r.mark).to_lowercase(),
+                "drawn": self.control_bounds(agent, &format!("step:{i}")).is_some()})).collect::<Vec<_>>()}));
+        json!({"steps": steps, "subagents": subagents, "more": running::more_text(&strip_tasks(&footer.tasks, listed), state.all), "all_rows": state.all, "more_drawn": self.control_bounds(agent, "task-more").is_some(),
             "background_text": crate::footer::background_text(footer), "branch": footer.branch, "tasks": tasks, "full_task": state.full, "marks": marks, "ticking": self.redraw_due.is_some(),
             "full_view_drawn": state.full.as_ref().is_some_and(|task| self.control_bounds(agent, &format!("task-close:{task}")).is_some())})
     }
@@ -181,14 +186,17 @@ impl Client {
         let Some(agent) = agent else { return TaskParts::default() };
         let tasks = self.tasks_of(agent);
         let subagents = self.subagents_of(agent);
-        if tasks.is_empty() && subagents.is_none() {
+        let steps = self.steps_of(agent);
+        if tasks.is_empty() && subagents.is_none() && steps.is_none() {
             return TaskParts::default();
         }
         let none = AgentTasks::default();
         let state = self.running.agents.get(agent).unwrap_or(&none);
         let others = strip_tasks(tasks, subagents.is_some());
         let mut height = running::strip_height(&others, &state.expanded, state.all);
-        let mut strip = div().flex_none().flex().flex_col().when(!others.is_empty(), |d| d.child(self.strip(pane, agent, &others, state, height, cx)));
+        let steps_h = steps.as_ref().map_or(0., |(list, open)| running::steps_height(list, *open));
+        let mut strip = div().flex_none().flex().flex_col().children(steps.map(|(list, open)| self.step_box(agent, &list, open, cx))).when(!others.is_empty(), |d| d.child(self.strip(pane, agent, &others, state, height, cx)));
+        height += steps_h;
         let mut listed = None;
         if let Some(list) = &subagents {
             if corner {
@@ -213,6 +221,70 @@ impl Client {
         self.press(format!("subagents {agent}"));
         let state = self.running.agents.entry(agent.to_owned()).or_default();
         state.subagents = !state.subagents;
+    }
+
+    /// The steps `agent` lists for its work, and whether they are open to all of them.
+    fn steps_of(&self, agent: &str) -> Option<(StepList, bool)> {
+        let transcript = self.transcripts.get(agent)?;
+        let list = running::steps(&transcript.footer.as_ref()?.steps, transcript.busy())?;
+        let open = self.running.agents.get(agent).and_then(|s| s.steps.as_ref()) == Some(&list.key);
+        Some((list, open))
+    }
+
+    /// Open the step list to every step, or fold it.
+    pub fn toggle_steps(&mut self, agent: &str) {
+        let Some((list, open)) = self.steps_of(agent) else { return };
+        self.press(format!("steps {agent}"));
+        self.log(format!("steps {agent}: {} {}", if open { "folded" } else { "opened" }, list.count));
+        self.running.agents.entry(agent.to_owned()).or_default().steps = (!open).then_some(list.key);
+    }
+
+    fn step_mark(&self, mark: StepMark) -> gpui::Div {
+        let slate = wheel_gpui_core::design::DARK;
+        let icon = |name, color| self.symbol(name, 12., color).map_or_else(|| div().into_any_element(), IntoElement::into_any_element);
+        let mark = match mark {
+            StepMark::Done => icon("check", slate.ok),
+            StepMark::Working => crate::status::arc(slate.accent).into_any_element(),
+            StepMark::Paused => icon("circle", slate.accent),
+            StepMark::Waiting => icon("circle", slate.text_3),
+        };
+        div().flex_none().size(px(14.)).flex().items_center().justify_center().child(mark)
+    }
+
+    /// The steps above the composer: how many are done, the one the agent is on and the next; a
+    /// press opens them all. A finished list is its last step alone.
+    fn step_box(&self, agent: &str, list: &StepList, open: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let slate = wheel_gpui_core::design::DARK;
+        let a = agent.to_owned();
+        let head = div().id(gpui::ElementId::Name(format!("steps-{agent}").into())).relative().flex_none().h(px(running::ROW)).flex().items_center().gap_2().cursor_pointer().text_xs()
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                this.toggle_steps(&a);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(self.step_mark(list.mark))
+            .children(list.finished.clone().map(|last| div().min_w_0().truncate().text_color(rgb(slate.text)).child(last)))
+            .child(div().flex_none().text_color(rgb(slate.text_2)).child(if list.finished.is_some() { format!("\u{b7} {}", list.count) } else { list.count.clone() }))
+            .child(div().flex_1())
+            .children(self.symbol(if open { "chevron-down" } else { "chevron-up" }, 12., slate.text_2))
+            .child(recorded(agent, "steps:line", &self.controls));
+        let rows = wheel_chat::steps::step_rows(list, open);
+        let shown = rows.len().min(running::STEPS_SHOWN) as f32 * running::ROW;
+        div().flex_none().flex().flex_col().mt_1().px_2().rounded_md().border_1().border_color(rgb(slate.line)).bg(rgb(slate.surface)).overflow_hidden()
+            .child(head)
+            .child(div().id(gpui::ElementId::Name(format!("steps-rows-{agent}").into())).flex_none().h(px(shown)).flex().flex_col().overflow_y_scroll()
+                .children(rows.into_iter().enumerate().map(|(i, row)| {
+                    let color = match row.mark {
+                        StepMark::Working | StepMark::Paused => slate.text,
+                        StepMark::Done => slate.text_2,
+                        StepMark::Waiting => slate.text_3,
+                    };
+                    div().id(gpui::ElementId::Name(format!("step-{agent}-{i}").into())).relative().flex_none().h(px(running::ROW)).flex().items_center().gap_2().text_xs()
+                        .tooltip(tip(&row.text))
+                        .child(self.step_mark(row.mark))
+                        .child(div().flex_1().min_w_0().truncate().text_color(rgb(color)).child(row.text))
+                        .child(recorded(agent, &format!("step:{i}"), &self.controls))
+                })))
     }
 
     fn subagent_mark(&self, state: SubagentState) -> gpui::Div {

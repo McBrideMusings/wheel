@@ -10,21 +10,24 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
     public let tasks: [RunningTask]
     /// The background tasks that ended, newest first, each with its `end`.
     public let finished: [RunningTask]
+    /// The steps the agent lists for its work, in order; empty when it lists none.
+    public let steps: [PlanEntry]
     /// Whether the agent stops one running task on request (`task_stop`).
     public let stopsTasks: Bool
     /// The config directory the agent runs with (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
     /// `PI_CODING_AGENT_DIR`); nil when it runs with the agent's own default.
     public let home: String?
 
-    public init(directory: String, tasks: [RunningTask] = [], finished: [RunningTask] = [], stopsTasks: Bool = false, home: String? = nil) {
+    public init(directory: String, tasks: [RunningTask] = [], finished: [RunningTask] = [], steps: [PlanEntry] = [], stopsTasks: Bool = false, home: String? = nil) {
         self.directory = directory
         self.tasks = tasks
         self.finished = finished
+        self.steps = steps
         self.stopsTasks = stopsTasks
         self.home = home
     }
 
-    private enum CodingKeys: String, CodingKey { case directory, tasks, finished, home
+    private enum CodingKeys: String, CodingKey { case directory, tasks, finished, steps, home
         case stopsTasks = "stops_tasks" }
 
     public init(from decoder: Decoder) throws {
@@ -32,6 +35,7 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
         directory = try c.decode(String.self, forKey: .directory)
         tasks = try c.decodeIfPresent([RunningTask].self, forKey: .tasks) ?? []
         finished = try c.decodeIfPresent([RunningTask].self, forKey: .finished) ?? []
+        steps = try c.decodeIfPresent([PlanEntry].self, forKey: .steps) ?? []
         stopsTasks = try c.decodeIfPresent(Bool.self, forKey: .stopsTasks) ?? false
         home = try c.decodeIfPresent(String.self, forKey: .home)
     }
@@ -41,6 +45,11 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
     public var shownDirectory: String {
         let mine = home ?? NSHomeDirectory()
         return directory == mine || directory.hasPrefix(mine + "/") ? "~" + directory.dropFirst(mine.count) : directory
+    }
+
+    /// The steps as both apps draw them, whose turn runs while the agent is `busy`; nil when it lists none.
+    public func stepList(busy: Bool) -> StepList? {
+        WheelChat.stepList(entries: steps.map { StepEntry(text: $0.content, status: $0.status) }, turnRunning: busy)
     }
 }
 

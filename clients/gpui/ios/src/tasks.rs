@@ -9,6 +9,7 @@ use crate::{
     sheet::{Detent, Page, Sheet, section},
 };
 use gpui::{Context, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgb};
+use wheel_chat::steps::StepMark;
 use wheel_gpui_core::{racks, running};
 use wheel_proto::{BackgroundTask, ClientMsg, TaskKind, TaskStatus};
 
@@ -29,6 +30,8 @@ const TASK_DOT: f32 = 7.;
 /// How far a row's hit target reaches past it above and below, making 44 of its 34.
 const TASK_HIT_OUT: f32 = 5.;
 const GLYPH: f32 = 20.;
+/// Under the step list.
+const STEPS_GAP: f32 = 4.;
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -105,6 +108,60 @@ impl Phone {
             rows = rows.child(rule()).child(open("tasks-more".into(), key.to_owned(), cx).justify_center().text_color(rgb(racks::ACCENT)).child(label).children(chevron));
         }
         Some((height, rows))
+    }
+
+    /// The steps chat `key`'s agent lists, over its running tasks, and their height, or None when it
+    /// lists none: the count, the step it is on and the next. A press opens every step.
+    pub(crate) fn step_rows(&mut self, key: &str, cx: &mut Context<Self>) -> Option<(f32, gpui::Div)> {
+        let transcript = &self.chats.get(key)?.transcript;
+        let list = running::steps(&transcript.footer.as_ref()?.steps, transcript.busy())?;
+        let finished = list.finished.is_some();
+        let open = self.steps_open.get(key) == Some(&list.key);
+        let rows = wheel_chat::steps::step_rows(&list, open);
+        let shown = rows.len().min(running::STEPS_SHOWN) as f32 * TASK_ROW;
+        let line = || div().flex_none().h(px(TASK_ROW)).px(px(LIST_SIDE)).flex().items_center().gap(px(8.));
+        let icon = |name, color| wheel_plugin_view::symbols::symbol(&self.symbols, crate::symbols::symbol, name, 11., color);
+        let mark = |mark: StepMark| {
+            let slot = div().flex_none().w(px(TASK_DOT)).flex().items_center().justify_center();
+            match mark {
+                StepMark::Done => slot.children(icon("checkmark", racks::DONE)),
+                StepMark::Working => slot.child(wheel_views::status::drawn_arc(racks::ACCENT)),
+                StepMark::Paused => slot.children(icon("circle", racks::ACCENT)),
+                StepMark::Waiting => slot.children(icon("circle", racks::TEXT_TERTIARY)),
+            }
+        };
+        let (k, opened) = (key.to_owned(), list.key.clone());
+        let head = line()
+            .id(gpui::ElementId::Name(format!("steps-{key}").into()))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if open {
+                        this.steps_open.remove(&k);
+                    } else {
+                        this.steps_open.insert(k.clone(), opened.clone());
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(mark(list.mark))
+            .children(list.finished.clone().map(|last| div().min_w_0().truncate().text_color(rgb(racks::TEXT_PRIMARY)).child(last)))
+            .child(div().flex_none().child(if finished { format!("\u{b7} {}", list.count) } else { list.count.clone() }))
+            .child(div().flex_1())
+            .children(icon(if open { "chevron.down" } else { "chevron.up" }, racks::TEXT_SECONDARY));
+        let body = div().id(gpui::ElementId::Name(format!("steps-rows-{key}").into())).flex_none().h(px(shown)).flex().flex_col().overflow_y_scroll().children(rows.into_iter().map(|row| {
+            let color = match row.mark {
+                StepMark::Working | StepMark::Paused => racks::TEXT_PRIMARY,
+                StepMark::Done => racks::TEXT_SECONDARY,
+                StepMark::Waiting => racks::TEXT_TERTIARY,
+            };
+            line().child(mark(row.mark)).child(div().flex_1().min_w_0().truncate().text_color(rgb(color)).child(row.text))
+        }));
+        let height = TASK_ROW + shown;
+        let list = div().flex_none().h(px(height)).flex().flex_col().rounded(px(TASKS_RADIUS)).bg(rgb(racks::SURFACE_CARD)).overflow_hidden().text_size(px(13.)).text_color(rgb(racks::TEXT_SECONDARY));
+        Some((height + STEPS_GAP, list.mb(px(STEPS_GAP)).child(head).child(body)))
     }
 
     /// Redraws every second while chat `key` has running tasks, so their timers count.

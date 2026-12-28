@@ -1065,6 +1065,7 @@ impl AppState {
                     state,
                     model,
                     context,
+                    steps,
                     permissions,
                     place,
                     login,
@@ -1075,6 +1076,7 @@ impl AppState {
                     *state = running.as_ref().map(|s| Box::new(s.state()));
                     *model = running.as_ref().and_then(|s| s.model());
                     *context = running.as_ref().and_then(|s| s.context());
+                    *steps = running.as_ref().map(|s| s.steps()).unwrap_or_default();
                     // The saved id waits for the conversation to reach disk; a reader asking now
                     // wants the one the agent is in, as `pane info` reports it.
                     if let Some(live) = running.as_ref().and_then(|s| s.conversation_id()) {
@@ -2826,6 +2828,7 @@ impl AppState {
                 fork: None,
                 home,
                 context: saved.context,
+                steps: saved.steps,
                 model: saved.model,
                 permissions,
                 env: picked_besides_home(place.env, harness),
@@ -2940,6 +2943,7 @@ impl AppState {
             state: None,
             model,
             context: None,
+            steps: Vec::new(),
             // A fork picks the account its conversation is kept in, so a restart finds it there;
             // a home the login shell gave is asked for again on restart.
             place: wheel_proto::AgentPlace::boxed(picked),
@@ -3920,12 +3924,13 @@ impl AppState {
             self.sync_titles(space);
             each_space_kind_mut(space, &mut |kind| {
                 if let PaneKind::Agent {
-                    agent, context, ..
+                    agent, context, steps, ..
                 } = kind
                 {
-                    if let Ok(running) = self.agent(agent).map(|s| s.context()) {
-                        if *context != running {
-                            *context = running;
+                    if let Ok((used, listed)) = self.agent(agent).map(|s| (s.context(), s.steps())) {
+                        if *context != used || *steps != listed {
+                            *context = used;
+                            *steps = listed;
                             changed = true;
                         }
                     }
@@ -4069,6 +4074,7 @@ pub(crate) struct AgentPane {
     pub harness: String,
     pub conversation: Option<String>,
     pub context: Option<ContextUse>,
+    pub steps: Vec<wheel_proto::PlanItem>,
     pub model: Option<String>,
 }
 
@@ -4082,6 +4088,7 @@ pub(crate) fn agent_panes(space: &SpaceInfo) -> Vec<AgentPane> {
                 harness,
                 conversation,
                 context,
+                steps,
                 model,
                 ..
             } => Some(AgentPane {
@@ -4090,6 +4097,7 @@ pub(crate) fn agent_panes(space: &SpaceInfo) -> Vec<AgentPane> {
                 harness: harness.clone(),
                 conversation: conversation.clone(),
                 context: *context,
+                steps: steps.clone(),
                 model: model.clone(),
             }),
             _ => None,

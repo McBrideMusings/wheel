@@ -212,14 +212,21 @@ struct TranscriptTests {
         #expect(t.rows.map(\.kind) == [.notice("Turn ended: Cancelled"),.error("the agent exited; restarting it")])
     }
 
-    @Test func aPlanUpdateReplacesThePlanWhereverItSits() {
+    @Test func aPlanTakesNoRow() {
         var t = Transcript()
-        t.apply(.plan([PlanEntry(content: "read", status: "pending"), PlanEntry(content: "edit", status: "pending")]))
-        t.apply(.toolCall(id: "c1", title: "Read a.rs", kind: "read", status: "completed", content: []))
+        t.apply(.plan([PlanEntry(content: "read", status: "pending")]))
         t.apply(.text("Read it."))
-        t.apply(.plan([PlanEntry(content: "read", status: "completed"), PlanEntry(content: "edit", status: "in_progress")]))
-        #expect(t.rows.count == 3)
-        #expect(t.rows[0].kind == .plan([PlanEntry(content: "read", status: "completed"), PlanEntry(content: "edit", status: "in_progress")]))
+        #expect(t.rows.map(\.kind) == [.agent("Read it.")])
+    }
+
+    @Test func theFooterCarriesTheSteps() throws {
+        let json = #"{"ev":"agent_footer","agent":"w3","footer":{"directory":"/p","steps":[{"content":"read","status":"completed"},{"content":"edit","status":"in_progress"},{"content":"test","status":"pending"}]}}"#
+        guard case let .agentFooter(_, footer) = try ServerMsg.decode(json) else { Issue.record("wrong message"); return }
+        let list = try #require(footer.stepList(busy: true))
+        #expect(list.count == "1 of 3 done")
+        #expect(list.folded.map(\.text) == ["edit", "test"])
+        #expect(list.folded.map(\.mark) == [.working, .waiting])
+        #expect(AgentFooter(directory: "/p").stepList(busy: true) == nil)
     }
 
     @Test func anUpdateForAnUnknownToolIsIgnored() {

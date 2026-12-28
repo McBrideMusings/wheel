@@ -25,7 +25,7 @@ use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use wheel_proto::{
-    AgentFooter, AgentPermissions, BackgroundTask, ConfigKind, ConfigOption, ContextUse, ConversationInfo, ServerMsg,
+    AgentFooter, AgentPermissions, BackgroundTask, ConfigKind, ConfigOption, ContextUse, ConversationInfo, PlanItem, ServerMsg,
     AgentEvent, AgentState, StampedEvent, ToolContent,
 };
 
@@ -289,6 +289,8 @@ pub struct Agent {
     /// that never took a turn cannot be loaded again, and saving its id would make the next start
     /// fail to reopen it.
     saved_id: Mutex<Option<String>>,
+    /// The steps changed since the pane last saved them.
+    steps_unsaved: AtomicBool,
     on_message: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Set when a saved conversation failed to load: the id stays saved, and the new conversation
     /// the agent works in meanwhile does not replace it until a switch.
@@ -361,6 +363,8 @@ pub struct AgentConfig {
     /// The context use saved with the agent, shown until the agent reports a fresh one. Only
     /// read for a restored agent that resumes its conversation.
     pub context: Option<ContextUse>,
+    /// The steps saved with the agent, read as `context` is.
+    pub steps: Vec<PlanItem>,
     pub restart: Restart,
     /// The model the agent starts on, in the agent's own words; None leaves its own default.
     pub model: Option<String>,
@@ -536,6 +540,7 @@ impl Agent {
                 footer: AgentFooter {
                     directory: config.cwd.display().to_string(),
                     home: config.home.as_ref().map(|h| h.display().to_string()),
+                    steps: if config.restored { config.steps.clone() } else { Vec::new() },
                     ..AgentFooter::default()
                 },
                 unsent: None,
@@ -564,6 +569,7 @@ impl Agent {
             restored: AtomicBool::new(config.restored || config.fork.is_some()),
             fork: Mutex::new(config.fork.clone()),
             saved_id: Mutex::new(config.conversation.clone()),
+            steps_unsaved: AtomicBool::new(false),
             held: AtomicBool::new(false),
             ready_this_run: AtomicBool::new(false),
             started: watch::Sender::new(None),
@@ -1067,6 +1073,10 @@ impl Agent {
             inner.prompts.push((turn, text.clone()));
         }
         Self::record(&mut inner, user);
+        // A finished list stays only until the next message.
+        if inner.footer.steps.iter().all(|s| s.status == "completed") {
+            self.set_steps_locked(&mut inner, Vec::new());
+        }
         if !merge {
             inner.running = Some(turn);
             inner.answered = false;
@@ -1427,6 +1437,7 @@ impl Agent {
         inner.event_bytes = 0;
         inner.unsent = None;
         self.set_title_locked(&mut inner, None);
+        self.set_steps_locked(&mut inner, Vec::new());
         drop(inner);
         self.set_context(None);
         *self.ended.lock().unwrap() = EndedTasks::default();
@@ -1895,6 +1906,39 @@ impl Agent {
         self.push(event);
     }
 
+    /// The steps the agent lists for its work, from its last `plan` event; empty when it lists none.
+    pub(crate) fn steps(&self) -> Vec<PlanItem> {
+        self.inner.lock().unwrap().footer.steps.clone()
+    }
+
+    /// Hold `steps` as the agent's list and tell every client.
+    fn set_steps_locked(&self, inner: &mut Inner, steps: Vec<PlanItem>) {
+        if inner.footer.steps == steps {
+            return;
+        }
+        inner.footer.steps = steps;
+        self.steps_unsaved.store(true, Ordering::SeqCst);
+        let _ = self.global.send(ServerMsg::AgentFooter { agent: self.name.clone(), footer: inner.footer.clone() });
+    }
+
+    /// Have the pane save the steps when they changed since it last did.
+    fn save_steps(&self, config: &AgentConfig) {
+        if self.steps_unsaved.swap(false, Ordering::SeqCst) {
+            if let Some(saved) = &config.on_saved {
+                saved();
+            }
+        }
+    }
+
+    /// Post the list `change` makes of the agent's steps, reading and posting under one lock so
+    /// two changes at once both count.
+    pub(crate) fn change_steps(&self, change: impl FnOnce(Vec<PlanItem>) -> Result<Vec<PlanItem>, String>) -> Result<Vec<PlanItem>, String> {
+        let mut inner = self.inner.lock().unwrap();
+        let entries = change(inner.footer.steps.clone())?;
+        self.push_locked(&mut inner, AgentEvent::Plan { entries: entries.clone() });
+        Ok(entries)
+    }
+
     /// The build or test command `event` reports failing, if it does: a command call that ends
     /// `failed`, its command read from the call already in the transcript.
     fn failed_build(&self, event: &AgentEvent) -> Option<String> {
@@ -1972,6 +2016,9 @@ impl Agent {
             && !matches!(event, AgentEvent::TurnStart { .. })
         {
             inner.answered = true;
+        }
+        if let AgentEvent::Plan { entries } = &event {
+            self.set_steps_locked(inner, entries.clone());
         }
         let event = StampedEvent::now(event);
         Self::record(inner, event.clone());
@@ -2331,8 +2378,9 @@ impl Agent {
                     tracing::info!(agent = %self.name, "agent not resumable");
                     self.set_notice(Some(wheel_proto::AGENT_NOT_REOPENED.into()));
                 }
-                // A saved figure belongs to the conversation that did not come back.
+                // A saved figure and saved steps belong to the conversation that did not come back.
                 self.set_context(None);
+                self.set_steps_locked(&mut self.inner.lock().unwrap(), Vec::new());
                 *self.conversation_id.lock().unwrap() = Some(conversation.id().to_string());
                 // A conversation that would not reopen keeps its saved id: a transcript that is
                 // there but would not load may load next time, and overwriting would turn one
@@ -2557,7 +2605,8 @@ impl Agent {
                         if let Some(written) = &config.on_file_written {
                             self.written_files(&event).iter().for_each(|path| written(path));
                         }
-                        self.push_agent(event)
+                        self.push_agent(event);
+                        self.save_steps(config);
                     }
                     Some(DriverEvent::Permission { request, title, tool_call, options, why }) => {
                         if self.inner.lock().unwrap().unsent.is_some() {
@@ -2620,6 +2669,7 @@ impl Agent {
                         if queued && running.is_some() {
                             tracing::info!(agent = %self.name, turn, "steered message taken into the running turn");
                             self.start_turn(turn, true);
+                            self.save_steps(config);
                             merged.push(turn);
                         } else if queued && self.start_turn(turn, false) {
                             // The turn it was steered into ended first; the message started its own.
@@ -2700,6 +2750,7 @@ impl Agent {
     /// The agent writes the conversation out when a prompt reaches it, so from the first one its
     /// id is worth saving — unless a saved conversation that would not reopen is being held.
     fn save_on_first_prompt(&self, config: &AgentConfig) {
+        self.save_steps(config);
         if self.held.load(Ordering::SeqCst) {
             return;
         }
@@ -3216,6 +3267,7 @@ mod tests {
             restored: AtomicBool::new(false),
             fork: Mutex::new(None),
             saved_id: Mutex::new(None),
+            steps_unsaved: AtomicBool::new(false),
             on_message: None,
             held: AtomicBool::new(false),
             ready_this_run: AtomicBool::new(false),

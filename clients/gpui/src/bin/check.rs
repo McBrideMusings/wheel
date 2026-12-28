@@ -467,6 +467,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let (run, running_report) = running_strip(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, running_full_report) = running_full_view(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, running_workflow_report) = running_workflow(run, agent_pane.clone(), agent_name.clone(), cx).await?;
+    let (run, steps_report) = step_list(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, plus_menu_report) = plus_menu(run, agent_name.clone(), cx)?;
     let conversations_report = json!({"plus_menu": plus_menu_report, "reply_buttons": reply_buttons, "recent": recent_report, "earlier": earlier_report, "listed": listed, "new_id_differs": new_id_differs, "resumed_rows": resumed_rows, "codex_pane_streams": codex_pane_streams, "old_id": old_id, "new_id": new_id, "opened_from": conversations_from, "paging": paging_report});
     let composer_report = json!({"commands_listed": commands_listed, "picked_by_arrows": by_arrows, "co_listed": co_listed, "picked_by_tab": by_tab, "picked_by_click": by_click,
@@ -581,6 +582,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     report["running"] = running_report;
     report["running"]["full_view"] = running_full_report;
     report["running"]["workflow"] = running_workflow_report;
+    report["running"]["steps"] = steps_report;
     report["message_menu"] = message_menu_report;
     report["scroll"] = scroll_report;
     // Last: it closes every window.
@@ -1231,6 +1233,41 @@ fn plus_menu(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Va
     draw(window, None, cx)?;
     ensure!(window.update(cx, |c, _, _| c.open_menu())?.is_none(), "a second press on the + left the menu open");
     Ok((run, json!({"rows": ids, "keys": [opened_on, after_down, after_up], "clear": cleared})))
+}
+
+/// Runs `wheel agent steps` for `pane` with `args`.
+async fn agent_steps(pane: &str, args: &[&str], cx: &AsyncApp) -> Result<()> {
+    let out = {
+        let (cli, pane, args) = (std::env::var("WHEEL_CLIENT_CLI")?, pane.to_owned(), args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        cx.background_executor().spawn(async move { std::process::Command::new(cli).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy(), "agent", "steps", "--agent", &pane]).args(args).output() }).await?
+    };
+    ensure!(out.status.success(), "wheel agent steps: {}", String::from_utf8_lossy(&out.stderr));
+    Ok(())
+}
+
+/// The steps an agent lists (wheel-e916.28): the folded box, every step after a press, the last
+/// step alone once all are done, and nothing after the next message.
+async fn step_list(mut run: Run, agent_pane: String, agent_name: String, cx: &mut AsyncApp) -> Result<(Run, Value)> {
+    let (window, native, output) = (run.window, run.native.clone(), run.output.clone());
+    let marks = |f: &Value| f["steps"]["rows"].as_array().map(|r| r.iter().map(|r| format!("{} {} {}", r["text"].as_str().unwrap_or("?"), r["mark"].as_str().unwrap_or("?"), r["drawn"])).collect::<Vec<_>>()).unwrap_or_default();
+    agent_steps(&agent_pane, &["--at", "4", "read", "rules", "command", "Mac", "iPhone", "checks"], cx).await?;
+    let folded = wait_pane(&mut run, &agent_pane, "the folded steps", |f| f["steps"]["count"] == "3 of 6 done" && f["steps"]["at"].is_array() && marks(f) == ["Mac paused true", "iPhone waiting true"], cx).await?["steps"].clone();
+    draw(window, Some(output.join("client-steps.png")), cx)?;
+    press_named(&native, window, &agent_name, "steps:line", cx).await?;
+    let open = wait_pane(&mut run, &agent_pane, "every step", |f| f["steps"]["open"] == true && marks(f) == ["read done true", "rules done true", "command done true", "Mac paused true", "iPhone waiting true", "checks waiting true"], cx).await?["steps"].clone();
+    draw(window, Some(output.join("client-steps-open.png")), cx)?;
+    agent_steps(&agent_pane, &["--done"], cx).await?;
+    let done = wait_pane(&mut run, &agent_pane, "the finished list folded to its last step", |f| f["steps"]["finished"] == "checks" && f["steps"]["count"] == "6 of 6 done" && f["steps"]["open"] == false && marks(f).is_empty(), cx).await?["steps"].clone();
+    draw(window, Some(output.join("client-steps-done.png")), cx)?;
+    agent_send(&agent_pane, "hello", cx).await?;
+    wait_pane(&mut run, &agent_pane, "the finished list gone with the next message", |f| f["steps"].is_null(), cx).await?;
+    ensure!(window.update(cx, |c, _, _| c.control_bounds(&agent_name, "steps:line"))?.is_none(), "the step list is still drawn");
+    // The press that opened the last list opens no later one.
+    agent_steps(&agent_pane, &["next", "after", "last"], cx).await?;
+    wait_pane(&mut run, &agent_pane, "a new list folded", |f| f["steps"]["open"] == false && f["steps"]["count"] == "0 of 3 done" && marks(f).len() == 2, cx).await?;
+    agent_steps(&agent_pane, &["--clear"], cx).await?;
+    wait_pane(&mut run, &agent_pane, "the cleared list gone", |f| f["steps"].is_null(), cx).await?;
+    Ok((run, json!({"folded": folded, "open": open, "done": done})))
 }
 
 /// Background tasks (wheel-96jo): the fake agent starts a background shell and a subagent; the

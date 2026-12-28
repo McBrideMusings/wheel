@@ -23,6 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 use wheel_proto::hosts::query_value as escape;
 use wheel_proto::{
+    StepsChange,
     PresetAction, PresetArea,
     ArtifactScope, ClientMsg, ConfigKind, Dir, DirEntry, NewPaneKind,
     PaneView, ServerMsg, AgentEvent, AgentState, SettingInfo, SettingOrigin, StartKind,
@@ -1808,6 +1809,35 @@ enum AgentCommand {
         /// none, the agent in this pane.
         #[arg(long, env = "WHEEL_PANE")]
         agent: Option<String>,
+    },
+    /// Set the steps of an agent's work, or move through them; the apps show them above the
+    /// message box, with a spinner on the step in progress. Naming steps replaces the list and
+    /// starts the first. With no step and no option it changes nothing. Prints the list. Fails
+    /// when there is no list to move through.
+    #[command(group(clap::ArgGroup::new("change").args(["steps", "next", "done", "clear"])))]
+    Steps {
+        /// The steps, in order, each a short phrase.
+        #[arg(value_name = "STEP")]
+        steps: Vec<String>,
+        /// The step to start on, from 1; those before it are done.
+        #[arg(long, value_name = "N", requires = "steps", conflicts_with_all = ["next", "done", "clear"])]
+        at: Option<usize>,
+        /// The step in progress is done; start the next one.
+        #[arg(long)]
+        next: bool,
+        /// Every step is done.
+        #[arg(long)]
+        done: bool,
+        /// Remove the list.
+        #[arg(long)]
+        clear: bool,
+        /// The agent whose steps they are: an agent pane's id or its agent name; with none, the
+        /// agent in this pane.
+        #[arg(long, env = "WHEEL_PANE")]
+        agent: Option<String>,
+        /// Print a JSON array of `{content, status}`.
+        #[arg(long)]
+        json: bool,
     },
     /// Take back every queued message; the running turn is untouched. Fails when none is queued.
     ClearQueue {
@@ -4773,6 +4803,27 @@ async fn agent_unsend(conn: &mut Conn, agent: String, turn: u64) -> Result<(), F
         turn,
     })
     .await
+}
+
+/// Change an agent's steps, or only read them, and print the list.
+async fn agent_steps(conn: &mut Conn, agent: String, change: Option<StepsChange>, json: bool) -> Result<(), Fail> {
+    let req = conn.req();
+    let ServerMsg::AgentSteps { entries, .. } = conn.call(ClientMsg::AgentSteps { req: Some(req), agent, change }, req).await? else {
+        return Err(Fail::Other("unexpected reply to agent_steps".into()));
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&entries).map_err(other)?);
+        return Ok(());
+    }
+    for step in entries {
+        let mark = match step.status.as_str() {
+            "completed" => "[x]",
+            "in_progress" => "[>]",
+            _ => "[ ]",
+        };
+        println!("{mark} {}", step.content);
+    }
+    Ok(())
 }
 
 async fn agent_send_now(conn: &mut Conn, agent: String, turn: u64) -> Result<(), Fail> {
@@ -8617,6 +8668,21 @@ async fn run() -> ExitCode {
                     return Err(Fail::Other("no agent: give --agent, or run this in a Wheel pane".into()));
                 };
                 simple(&mut conn, |req| ClientMsg::AgentCard { req: Some(req), agent, pane, artifact }).await
+            }
+            Command::Agent(AgentCommand::Steps { steps, at, next, done, clear, agent, json }) => {
+                let Some(agent) = agent else {
+                    return Err(Fail::Other("no agent: give --agent, or run this in a Wheel pane".into()));
+                };
+                let change = if next {
+                    Some(StepsChange::Next)
+                } else if done {
+                    Some(StepsChange::Done)
+                } else if clear {
+                    Some(StepsChange::Clear)
+                } else {
+                    (!steps.is_empty()).then(|| StepsChange::Set { steps, at: at.unwrap_or(1) })
+                };
+                agent_steps(&mut conn, agent, change, json).await
             }
             Command::Agent(AgentCommand::SendNow { agent, turn }) => {
                 agent_send_now(&mut conn, agent, turn).await

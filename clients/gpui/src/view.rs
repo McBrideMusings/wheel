@@ -4254,13 +4254,6 @@ impl Client {
             }
             Kind::Thought(_) => self.line_ctx(agent, cx).thought_el(t, ix, &mut texts),
             Kind::Tool { .. } => self.line_ctx(agent, cx).tool_line(t, ix, &mut texts),
-            Kind::Plan(entries) => {
-                let mut plan = div().flex().flex_col().text_color(rgb(crate::racks::TEXT_SECONDARY));
-                for e in entries {
-                    plan = plan.child(texts.inline("plan", &self.linked_text(agent, &format!("{} {}", match e.status.as_str() { "completed" => "☑", "in_progress" => "◐", _ => "☐" }, e.content)), crate::racks::TEXT_SECONDARY));
-                }
-                plan
-            }
             Kind::Mode(m) => div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("Mode: {m}")),
             Kind::Card(card) => self.card_row(&key, ix, card, cx),
             Kind::Notice(x) => div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(texts.inline("notice", &self.linked_text(agent, x), crate::racks::TEXT_SECONDARY)),

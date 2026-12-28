@@ -59,7 +59,6 @@ struct ChatLayoutTests {
             case "agent": .agent("")
             case "thought": .thought("")
             case "tool": .tool(title: title ?? "", kind: self.kind ?? "", status: status ?? "", content: (content ?? []).map(\.content), detail: detail)
-            case "plan": .plan([])
             case "mode": .mode("")
             case "notice": .notice("")
             case "error": .error("")

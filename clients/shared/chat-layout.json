@@ -294,7 +294,7 @@
       {"id": 2, "row": "agent"},
       {"id": 3, "row": "thought"},
       {"id": 4, "row": "tool", "title": "Read /a", "kind": "read", "status": "completed", "content": []},
-      {"id": 5, "row": "plan"},
+      {"id": 5, "row": "mode"},
       {"id": 6, "row": "tool", "title": "x", "kind": "execute", "status": "completed", "content": []},
       {"id": 7, "row": "agent"}
      ],
@@ -303,7 +303,7 @@
       {"item": "work", "rows": [1], "words": "Worked"},
       {"item": "row", "rows": [2], "words": "agent"},
       {"item": "work", "rows": [3, 4], "words": "Worked"},
-      {"item": "row", "rows": [5], "words": "plan"},
+      {"item": "row", "rows": [5], "words": "mode"},
       {"item": "work", "rows": [6], "words": "Worked"},
       {"item": "row", "rows": [7], "words": "agent"}
      ]},

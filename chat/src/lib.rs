@@ -20,6 +20,7 @@ pub mod metrics;
 pub mod pane_chips;
 pub mod rows;
 pub mod sample;
+pub mod steps;
 pub mod subagents;
 pub mod tags;
 pub mod status_line;
@@ -66,7 +67,7 @@ pub struct ChatLine {
     pub rows: Vec<u32>,
     /// The line's words: a tool call's sentence and its counts, a work or run line's summary, a
     /// thought's length, an edits card's title, files and fold. A row with no words of the
-    /// layout's own (a message, a reply, a plan) reads as its kind.
+    /// layout's own (a message, a reply, a notice) reads as its kind.
     pub words: String,
 }
 
@@ -92,7 +93,6 @@ fn row_words(row: &ChatRow, now: f64) -> String {
                 None => line,
             }
         }
-        RowKind::Plan => "plan".into(),
         RowKind::Mode => "mode".into(),
         RowKind::Notice => "notice".into(),
         RowKind::Error => "error".into(),
