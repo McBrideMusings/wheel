@@ -25,7 +25,7 @@ eq "the sheet starts closed" "$(st .shortcuts.open)" "false"
 press cmd+slash
 wait_st '.shortcuts.open == true'
 eq "⌘/ opens the sheet" "$(st .shortcuts.open)" "true"
-eq "its groups" "$(st -c '[.shortcuts.groups[].name]')" '["Panes","Spaces","Windows","Agent"]'
+eq "its groups" "$(st -c '[.shortcuts.groups[].name]')" '["Panes","Browser","Spaces","Windows","Views","Agent"]'
 sleep 0.6
 shot open
 
