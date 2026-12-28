@@ -4,7 +4,7 @@
 //! client draws that one pane alone at the size it last had, cuts its picture once the pane and the
 //! web pages it holds have loaded, answers wheeld and closes. That client reports no view, offers to render nothing,
 //! sizes no terminal and answers no program's query, so nothing a person sees or a program reads
-//! changes.
+//! changes. `wheel pane feed` on such a pane is sent from the same kind of window (ADR-0083).
 use super::*;
 use crate::daemon::Outbox;
 use std::cell::RefCell;
@@ -17,6 +17,8 @@ pub struct Solo {
     pub kept: bool,
     /// wheeld's requests running in it, which keep it open until each is answered.
     pub running: HashSet<u64>,
+    /// Where word of a feed goes: the subscription wheeld asked to send it.
+    pub feed_out: Option<Outbox>,
     /// The pane's size in window points, its title row included.
     pub size: (f32, f32),
 }
@@ -27,6 +29,9 @@ const DEFAULT_SIZE: (f32, f32) = (960., 640.);
 const LOAD_WAIT: Duration = Duration::from_secs(10);
 /// The same for `where`, inside wheeld's 3 s for its answer.
 const WHERE_WAIT: Duration = Duration::from_secs(2);
+/// How long the pane has to load before it is fed as it is: inside wheeld's 10 s for a feed's
+/// first picture.
+const FEED_WAIT: Duration = Duration::from_secs(5);
 /// How long a kept page stays after the last command that used it.
 const IDLE: Duration = Duration::from_secs(600);
 /// How often a kept page that nothing changes checks whether it is still wanted.
@@ -67,7 +72,7 @@ impl Client {
     }
     /// Make this client draw `pane` alone, `size` big, keeping the window silent toward wheeld.
     pub fn start_solo(&mut self, pane: &str, size: (f32, f32)) {
-        self.solo = Some(Solo { pane: pane.to_owned(), kept: false, running: HashSet::new(), size });
+        self.solo = Some(Solo { pane: pane.to_owned(), kept: false, running: HashSet::new(), feed_out: None, size });
         self.win.sidebar_open = false;
         self.win.mode = "spaces".into();
     }
@@ -89,9 +94,10 @@ impl Client {
             solo.running.remove(&id);
         }
     }
-    /// The pane a kept window draws is gone from the layout, or holds nothing a command reads.
-    fn lost_solo(&self) -> bool {
-        self.link == Link::Up && !self.awaiting_layout && !self.spaces.is_empty() && !self.solo_leaf().is_some_and(|l| l.kind == "browser" || l.kind == "plugin")
+    /// The pane a kept window draws is gone from the layout, or holds nothing a command reads and
+    /// is not `fed`.
+    fn lost_solo(&self, fed: bool) -> bool {
+        self.link == Link::Up && !self.awaiting_layout && !self.spaces.is_empty() && !self.solo_leaf().is_some_and(|l| fed || l.kind == "browser" || l.kind == "plugin")
     }
     /// Run `wheel pane`'s `action` on this window's `pane` and answer wheeld's `id`.
     fn inspect_here(&mut self, id: u64, pane: &str, action: &str, arg: Option<&str>, cx: &mut Context<Self>) {
@@ -278,7 +284,8 @@ pub fn draw_alone(cx: &mut App, drawer: Drawer, id: u64, pane: String, full: boo
 /// nobody sees that stays for the next command, so `observe` then `click` act on one page.
 pub fn inspect(cx: &mut App, drawer: Drawer, id: u64, pane: String, action: String, arg: Option<String>) {
     let server = drawer.server().to_owned();
-    if let Some(held) = holder(cx, &server, &pane) {
+    // A fed pane's commands act on what its watcher sees: the page drawn alone.
+    if !feed_wants(&server, &pane) && let Some(held) = holder(cx, &server, &pane) {
         // The window's page is the pane's now: a second, unseen one would run beside it.
         close_kept(cx, &server, &pane);
         held.update(cx, |c, cx| c.inspect_here(id, &pane, &action, arg.as_deref(), cx));
@@ -315,6 +322,124 @@ pub fn inspect(cx: &mut App, drawer: Drawer, id: u64, pane: String, action: Stri
         client.update(cx, |c, cx| c.inspect_here(id, &pane, &action, arg.as_deref(), cx));
     })
     .detach();
+}
+
+/// A feed sent from a pane drawn alone.
+struct AloneFeed {
+    pane: String,
+    /// The pane has loaded and its client was told to send pictures.
+    started: bool,
+}
+
+thread_local! {
+    /// By wheeld and feed.
+    static FEEDS: RefCell<HashMap<(String, u64), AloneFeed>> = RefCell::default();
+}
+
+/// Feed `id` of `server`'s wheeld is over.
+pub(super) fn forget_feed(server: &str, id: u64) {
+    FEEDS.with_borrow_mut(|f| f.remove(&(server.to_owned(), id)));
+}
+
+fn feed_wants(server: &str, pane: &str) -> bool {
+    FEEDS.with_borrow(|f| f.iter().any(|((s, _), f)| s == server && f.pane == pane))
+}
+
+/// wheeld's word about a feed no window of `drawer`'s app can send: `feed_start`, `feed_stop` or
+/// `feed_input`.
+pub fn feed_alone(cx: &mut App, drawer: Drawer, message: &ServerMsg) {
+    let server = drawer.server().to_owned();
+    let of = |id: u64| FEEDS.with_borrow(|f| f.get(&(server.clone(), id)).map(|f| f.pane.clone())).and_then(|pane| kept(&server, &pane).map(|k| (pane, k.1)));
+    match message {
+        ServerMsg::FeedStart { id, pane } => start_feed(cx, drawer, *id, pane.clone()),
+        ServerMsg::FeedStop { id } => {
+            if let Some((pane, client)) = of(*id) {
+                client.update(cx, |c, _| c.on_feed_message(message));
+                touch(&server, &pane);
+            }
+            forget_feed(&server, *id);
+        }
+        ServerMsg::FeedInput { id, input, .. } => match of(*id) {
+            Some((_, client)) => {
+                client.update(cx, |c, _| c.on_feed_message(message));
+            }
+            None => {
+                let error = Some("the pane is not being fed".to_owned());
+                let _ = drawer.out.send(crate::daemon::frame(&ClientMsg::FeedInputDone { id: *id, input: *input, error }));
+            }
+        },
+        _ => {}
+    }
+}
+
+/// Draw `pane` alone, or take the page already kept for it, and send feed `id` from there.
+fn start_feed(cx: &mut App, drawer: Drawer, id: u64, pane: String) {
+    let server = drawer.server().to_owned();
+    let out = drawer.out.clone();
+    let end = move |message: String| {
+        let _ = out.send(crate::daemon::frame(&ClientMsg::FeedEnded { id, message }));
+    };
+    if pane == super::pane_feed::APP {
+        return end("no window of the app shows this wheeld".into());
+    }
+    let (window, client) = match kept(&server, &pane).map_or_else(|| keep(cx, &drawer, &server, &pane), Ok) {
+        Ok(kept) => kept,
+        Err(message) => {
+            drawer.log(format!("pane {pane}: feed refused: {message}"));
+            return end(message);
+        }
+    };
+    client.update(cx, |c, _| {
+        if let Some(solo) = &mut c.solo {
+            solo.feed_out = Some(drawer.out.clone());
+        }
+    });
+    let key = (server.clone(), id);
+    FEEDS.with_borrow_mut(|f| f.insert(key.clone(), AloneFeed { pane: pane.clone(), started: false }));
+    touch(&server, &pane);
+    cx.spawn(async move |cx| {
+        if !KEPT.with_borrow(|k| k.get(&(server.clone(), pane.clone())).is_some_and(|k| k.ready)) {
+            match settle(&client, window, FEED_WAIT, cx).await {
+                Err(message) => {
+                    if FEEDS.with_borrow_mut(|f| f.remove(&key)).is_some() {
+                        end(message);
+                    }
+                    return;
+                }
+                Ok(None) => mark_ready(&server, &pane),
+                // Fed as it is: the watcher sees the rest load.
+                Ok(Some(_)) => {}
+            }
+        }
+        cx.update(|cx| {
+            // Stopped, or its window closed, while the pane loaded.
+            if !FEEDS.with_borrow_mut(|f| f.get_mut(&key).map(|f| f.started = true).is_some()) {
+                return;
+            }
+            let started = window.with_client(cx, &client, |c, window, cx| {
+                c.on_feed_message(&ServerMsg::FeedStart { id, pane: pane.clone() });
+                c.run_pane_feeds(window, cx);
+            });
+            if let Err(e) = started {
+                FEEDS.with_borrow_mut(|f| f.remove(&key));
+                end(format!("the window closed ({e})"));
+            }
+        });
+    })
+    .detach();
+}
+
+/// The link to `server` went down, and every feed with it.
+pub fn drop_alone_feeds(server: &str) {
+    FEEDS.with_borrow_mut(|f| f.retain(|(s, _), _| s != server));
+}
+
+/// Whether a window of the app draws `pane` now or holds its page, so it can send the pane itself.
+fn window_has(cx: &App, server: &str, pane: &str) -> bool {
+    holder(cx, server, pane).is_some_and(|c| {
+        let c = c.read(cx);
+        c.holds_page(pane) || (!c.parked && c.drawn_now.contains(pane))
+    })
 }
 
 /// The app's client that holds `pane` of `server`'s wheeld: the window drawing it now, else any
@@ -375,6 +500,18 @@ fn close_kept(cx: &mut App, server: &str, pane: &str) {
         return;
     }
     let Some(kept) = KEPT.with_borrow_mut(|k| k.remove(&(server.to_owned(), pane.to_owned()))) else { return };
+    // A feed sent from it ends with it, started or still loading; the watcher asks again.
+    let fed: Vec<u64> = FEEDS.with_borrow_mut(|f| {
+        let ids = f.iter().filter(|((s, _), f)| s == server && f.pane == pane).map(|((_, id), _)| *id).collect::<Vec<_>>();
+        f.retain(|(s, _), f| s != server || f.pane != pane);
+        ids
+    });
+    kept.client.update(cx, |c, _| {
+        for id in fed {
+            c.send_feed(&ClientMsg::FeedEnded { id, message: "the app stopped drawing the pane out of sight; watch it again".into() });
+        }
+        c.drop_feeds();
+    });
     wheel_gpui_core::say!(wheel_gpui_core::applog::area::APP, "pane {pane}: its unseen page is closed");
     let _ = gpui::AnyWindowHandle::from(kept.window).update(cx, |_, window, _| window.remove_window());
 }
@@ -407,8 +544,12 @@ fn keep(cx: &mut App, drawer: &Drawer, server: &str, pane: &str) -> Result<(Clie
             let done = cx.update(|cx| {
                 let (server, pane) = &key;
                 let Some(used) = KEPT.with_borrow(|k| k.get(&key).filter(|k| k.window == window).map(|k| k.used)) else { return true };
-                let gone = client.read(cx).lost_solo();
-                if used.elapsed() >= IDLE || gone || holder(cx, server, pane).is_some() {
+                // A feed still loading, or one its client is sending.
+                let fed = FEEDS.with_borrow(|f| f.iter().any(|((s, _), f)| s == server && &f.pane == pane && (!f.started || client.read(cx).fed(pane))));
+                let gone = client.read(cx).lost_solo(fed);
+                // A hidden window's plugin host does not take a fed pane: it draws no picture of it.
+                let taken = if fed { window_has(cx, server, pane) } else { holder(cx, server, pane).is_some() };
+                if (!fed && used.elapsed() >= IDLE) || gone || taken {
                     close_kept(cx, server, pane);
                     if kept(server, pane).is_none() {
                         return true;
