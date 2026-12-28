@@ -23,8 +23,7 @@ async fn error_reply(name: &str, frame: &str) -> (Option<u64>, String) {
         dir.clone(),
         env!("CARGO_BIN_EXE_wheeld").into(),
     );
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
-    let daemon = common::Daemon::new(serving, state);
+    let daemon = common::Daemon::serve(listener, state);
     let url = format!("ws://{addr}/ws?token={TOKEN}");
     let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
     ws.send(Message::Text(frame.to_string().into()))
@@ -38,7 +37,7 @@ async fn error_reply(name: &str, frame: &str) -> (Option<u64>, String) {
         }
     };
     daemon.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
     reply
 }
 

@@ -1,8 +1,9 @@
 //! The remote listener: TLS with a self-signed certificate a client pins by fingerprint, the same
 //! token check as the local listener, off unless `remote.listen` is set.
 
+use crate::common::Scratch;
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,15 +13,6 @@ use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::Message;
-
-/// A scratch directory removed when the test ends, failed or not.
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// A running wheeld, killed when dropped.
 struct Daemon(Child);

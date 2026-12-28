@@ -24,10 +24,10 @@ async fn start(dir: &std::path::Path) -> (String, common::Daemon) {
         dir.to_path_buf(),
         env!("CARGO_BIN_EXE_wheeld").into(),
     );
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
+    let daemon = common::Daemon::serve(listener, state);
     (
         format!("ws://{addr}/ws?token={TOKEN}"),
-        common::Daemon::new(serving, state),
+        daemon,
     )
 }
 
@@ -170,5 +170,5 @@ async fn a_window_command_reaches_the_attached_mac_app_and_back() {
     .await;
     assert_eq!(reply(&mut cli).await.unwrap_err(), "no Mac app attached");
     daemon.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }

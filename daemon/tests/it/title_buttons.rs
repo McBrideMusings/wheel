@@ -2,6 +2,7 @@
 //! wheeld: one still running when wheeld is killed is killed by its warden rather than left
 //! orphaned.
 
+use crate::common::Scratch;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -13,15 +14,6 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
-
-/// A scratch directory removed when the test ends, failed or not.
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// Kills wheeld when dropped, so a test that fails part-way leaves no daemon running.
 struct Daemon(std::process::Child);

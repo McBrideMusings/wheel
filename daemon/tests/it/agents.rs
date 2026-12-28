@@ -3,7 +3,7 @@
 //! client, where the first answer resumes the agent and a second answer is refused, and a pane's
 //! conversation survives a restart and moves between its chat and its terminal.
 
-use crate::common;
+use crate::common::{self, Scratch};
 
 use std::time::Duration;
 
@@ -107,13 +107,13 @@ async fn start_daemon_timed(
         .unwrap();
     state.set_agent_timing(timing);
     if let Some(path) = state_file {
-        state.restore_spaces(path).await.unwrap();
+        common::restore(&state, path).await;
     }
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
+    let daemon = common::Daemon::serve(listener, state);
     (
         format!("ws://{addr}/ws?token={TOKEN}"),
         addr,
-        common::Daemon::new(serving, state),
+        daemon,
     )
 }
 
@@ -2007,24 +2007,6 @@ async fn reply(ws: &mut Ws, agent: &str, text: &str) -> String {
             },
             _ => {}
         }
-    }
-}
-
-/// A scratch directory removed when the test ends, failed or not.
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("wheel-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Scratch(dir)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -4307,8 +4289,7 @@ async fn status_reports_shell_integration_problem() {
         env!("CARGO_BIN_EXE_wheeld").into(),
     );
     state.set_control(format!("ws://{addr}/ws"), dir.join("token"), None);
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
-    let daemon = common::Daemon::new(serving, state);
+    let daemon = common::Daemon::serve(listener, state);
     let mut ws = connect(&format!("ws://{addr}/ws?token={TOKEN}")).await;
     send(&mut ws, ClientMsg::Status { req: Some(9200) }).await;
     loop {
@@ -4327,7 +4308,7 @@ async fn status_reports_shell_integration_problem() {
         }
     }
     daemon.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// An artifact request in the default folder: `ends_with_pane` and `expires_in` are its lifetime.
@@ -4463,7 +4444,7 @@ async fn an_artifact_lives_until_its_creator_ends_it_and_a_plain_one_never_ends(
         assert!(folder(name).is_dir(), "{name}");
     }
     daemon.abort();
-    std::fs::remove_dir_all(&dir).unwrap();
+    common::remove(&dir);
 }
 
 #[tokio::test]
@@ -4508,7 +4489,7 @@ async fn an_expiring_artifact_in_a_closed_space_is_swept_after_a_restart() {
     let listed = std::fs::read_to_string(project.join("wheel.toml")).unwrap_or_default();
     assert!(!listed.contains("[artifacts.short]"), "{listed}");
     second.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// The agents `status` lists, as JSON.
@@ -6363,7 +6344,7 @@ async fn a_chat_agent_sees_the_spaces_artifacts_in_its_brief_up_to_twenty() {
         .unwrap_or_else(|| panic!("{text:?}"));
     assert_eq!(line.matches("(project)").count(), 20, "{line}");
     assert!(line.contains("30 artifacts in all"), "{line}");
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -6525,7 +6506,7 @@ async fn an_agent_may_read_the_upload_directory_which_exists_when_it_starts() {
     let dir = std::path::Path::new(given[at + 1]);
     assert!(dir.ends_with("uploads") && dir.is_dir(), "{dir:?}");
     assert!(std::path::Path::new(stored["path"].as_str().unwrap()).starts_with(dir), "{stored} is outside {dir:?}");
-    let _ = std::fs::remove_dir_all(&scratch);
+    common::remove(&scratch);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -7185,7 +7166,7 @@ async fn a_card_names_a_pane_or_an_artifact_and_lands_in_the_transcript() {
     assert_eq!(both, "a card names exactly one of a pane and an artifact");
     assert!(card_reply(&mut ws, 806, &agent, None, None).await.is_err());
     daemon.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -8076,7 +8057,7 @@ async fn hooks_reach_their_commands_and_a_decide_hook_answers() {
     attach_and_send(&mut ws, &other, "die now").await;
     let failed = hook_logged(&log, "fail", &other).await;
     assert!(failed["text"].as_str().unwrap().starts_with(&format!("{other} ")), "{failed}");
-    let _ = std::fs::remove_dir_all(&project);
+    common::remove(&project);
 }
 
 /// The controls `agent` offers, read from a fresh attach on a connection of its own.
@@ -8155,7 +8136,7 @@ async fn reading_wheel_spaces_and_an_agents_footer_at_once_never_stops_wheeld_an
         assert!(matches!(footer, ServerMsg::FeedUpdate { .. }), "{footer:?}");
     }
     let _ = finished.send(());
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
 
 /// `.wheel/agents` lists the agents found on the machine and `.wheel/agent`, what `.wheel/prompt.js`

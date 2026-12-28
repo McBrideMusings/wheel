@@ -1,7 +1,90 @@
 //! Shared by the daemon's integration tests.
 
+use std::cell::RefCell;
+use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tokio::net::TcpListener;
+use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
+
+/// The runtime a test's daemons run on, apart from the test's own, so that every task of theirs can
+/// be ended while the test goes on: what a wheeld process exiting does to them.
+struct Runtime {
+    handle: Handle,
+    stop: tokio::sync::oneshot::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+thread_local! {
+    static RUNTIME: RefCell<Option<Runtime>> = const { RefCell::new(None) };
+}
+
+fn runtime() -> Handle {
+    RUNTIME.with_borrow_mut(|held| {
+        held.get_or_insert_with(|| {
+            let (made, handle) = std::sync::mpsc::channel();
+            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+            let thread = std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+                made.send(runtime.handle().clone()).unwrap();
+                // Ends when `stop` is sent or dropped; dropping the runtime then ends its tasks.
+                let _ = runtime.block_on(stopped);
+            });
+            Runtime { handle: handle.recv().unwrap(), stop, thread }
+        })
+        .handle
+        .clone()
+    })
+}
+
+/// Run `work` of an `AppState` where its daemon serves, so the tasks it starts end with the daemon's.
+#[allow(dead_code)]
+pub async fn on_daemon<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> T {
+    runtime().spawn(work).await.unwrap()
+}
+
+/// [`wheeld::AppState::restore_spaces`] as the daemon at `state` runs it, so the tasks it starts end
+/// with the daemon's.
+#[allow(dead_code)]
+pub async fn restore(state: &Arc<wheeld::AppState>, path: PathBuf) {
+    let state = state.clone();
+    on_daemon(async move { state.restore_spaces(path).await.unwrap() }).await;
+}
+
+/// Remove a test's folder once nothing of this test's daemons runs to write in it: a wheeld writes a
+/// page file back as soon as it is deleted. Every delete of a folder a daemon wrote in comes here.
+#[allow(dead_code)]
+pub fn remove(dir: &Path) {
+    if let Some(Runtime { stop, thread, .. }) = RUNTIME.take() {
+        drop(stop);
+        thread.join().unwrap();
+    }
+    std::fs::remove_dir_all(dir).unwrap_or_else(|e| panic!("cannot remove {}: {e}", dir.display()));
+}
+
+/// A folder removed when the test ends. A test that fails keeps it, to be looked into.
+#[allow(dead_code)]
+pub struct Scratch(pub PathBuf);
+
+impl Scratch {
+    /// An empty folder of this test process's own.
+    #[allow(dead_code)]
+    pub fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("wheel-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            remove(&self.0);
+        }
+    }
+}
 
 /// A daemon serving in this process. `abort` stops it as wheeld stops on SIGTERM: it writes the
 /// layout a last time, then stops serving and ends its agents, so the agent processes do not run
@@ -12,7 +95,13 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    pub fn new(serving: JoinHandle<anyhow::Result<()>>, state: Arc<wheeld::AppState>) -> Self {
+    /// Serve `state` on `listener`, on the runtime [`remove`] ends.
+    pub fn serve(listener: TcpListener, state: Arc<wheeld::AppState>) -> Self {
+        let listener = listener.into_std().unwrap();
+        let runtime = runtime();
+        let _on = runtime.enter();
+        let listener = TcpListener::from_std(listener).unwrap();
+        let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
         Self { serving, state }
     }
 
