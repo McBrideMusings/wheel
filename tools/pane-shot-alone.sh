@@ -28,7 +28,10 @@
 #      one is closed;
 #   9. pairs the app with a second throwaway wheeld no window of it ever shows, then shoots a
 #      terminal and a browser pane there and reads that page: the app offers to draw once per
-#      wheeld, with or without a window on it.
+#      wheeld, with or without a window on it;
+#  10. watches `wheel pane feed` of panes no window shows, on both wheelds: a JPEG arrives from a
+#      terminal, a plugin pane and a browser pane drawn alone, input to the browser's feed lands in
+#      its page, and `app` on the wheeld with no window is refused.
 # The app runs under a scratch HOME, where it keeps the paired credential in a file.
 # SHOTS=<dir> keeps the PNGs.
 #
@@ -328,6 +331,35 @@ done
 got=$(o pane eval "$OTHER_WEB" 'document.querySelector("h1").textContent' 2>&1)
 case "$got" in *"NO WINDOW MARKER"*) pass "9 pane eval reads its page";; *) fail "9 pane eval: $got";; esac
 got=$(w window ls 2>&1) && pass "9 this machine's wheel window ls answers: $(echo "$got" | head -1)" || fail "9 wheel window ls: $got"
+
+# 10. Feeds of panes no window shows.
+feed_url() { "$1" pane feed "$2" | head -1; }
+watch_feed() { # wheel-function token-file pane name
+  local url; url=$(feed_url "$1" "$3")
+  local out="$SHOTS/feed-$4.multipart"
+  curl -s -m 15 -H "Authorization: Bearer $(cat "$2")" "$url/feed" -o "$out" &
+  local reader=$!
+  for _ in $(seq 1 120); do grep -a -q "Content-Type: image/jpeg" "$out" 2>/dev/null && break; kill -0 $reader 2>/dev/null || break; sleep 0.1; done
+  if grep -a -q "Content-Type: image/jpeg" "$out" 2>/dev/null; then pass "10 $4 ($3) sends pictures"; else fail "10 $4 ($3) sent no picture: $(head -c 300 "$out" 2>/dev/null)"; fi
+  kill $reader 2>/dev/null; wait $reader 2>/dev/null
+}
+watch_feed w "$T/support/token" "$FILL_C" unshown-plugin
+watch_feed w "$T/support/token" "$TRAY_B" tray-terminal
+watch_feed o "$T/other/support/token" "$OTHER_TERM" no-window-terminal
+watch_feed o "$T/other/support/token" "$OTHER_WEB" no-window-browser
+# Input reaches the page the watcher sees, and `pane eval` reads that same page.
+o pane eval "$OTHER_WEB" 'window.heard = ""; addEventListener("keydown", e => window.heard += e.key)' > /dev/null 2>&1
+OTHER_AUTH="Authorization: Bearer $(cat "$T/other/support/token")"
+URL=$(feed_url o "$OTHER_WEB")
+curl -s -m 20 -H "$OTHER_AUTH" "$URL/feed" -o "$SHOTS/feed-input.multipart" &
+READER=$!
+for _ in $(seq 1 120); do grep -a -q "Content-Type: image/jpeg" "$SHOTS/feed-input.multipart" 2>/dev/null && break; sleep 0.1; done
+code=$(curl -s -o "$T/input.txt" -w '%{http_code}' -H "$OTHER_AUTH" -H 'Content-Type: application/json' --data '[{"type":"key","key":"z","x":0,"y":0}]' "$URL/input")
+got=$(o pane eval "$OTHER_WEB" 'window.heard' 2>&1)
+case "$code $got" in "204 "*z*) pass "10 a key sent to the feed reaches the page";; *) fail "10 feed input: HTTP $code $(cat "$T/input.txt"), page heard $got";; esac
+kill $READER 2>/dev/null; wait $READER 2>/dev/null
+refused=$(curl -s -m 15 -H "$OTHER_AUTH" "${URL%/*}/app/feed")
+case "$refused" in *"no window of the app shows this wheeld"*) pass "10 app feed with no window: $refused";; *) fail "10 app feed: $refused";; esac
 
 echo "app log lines about shots:"; grep -E "pane p[0-9]+: (shot|drawn alone)" "$T/app.out" | tail -n 16
 [ "$FAILS" -eq 0 ] && echo "ALL PASS" || echo "$FAILS FAILED"

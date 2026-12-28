@@ -368,6 +368,8 @@ impl Router {
             }
             ServerMsg::FeedStart { id, pane } => {
                 let mut rest: Vec<u32> = self.held.feed_offered.iter().copied().filter(|n| self.subscribers.get(n).is_some_and(|events| !events.is_closed())).collect();
+                // The one that draws a pane no window shows is asked last: every window first.
+                rest.sort_by_key(|n| self.held.render_offered.contains(n));
                 if rest.is_empty() {
                     self.back.push(crate::daemon::frame(&wheel_proto::ClientMsg::FeedEnded { id: *id, message: "no window of this app is open".into() }));
                     return vec![];
@@ -707,5 +709,18 @@ mod tests {
         assert_eq!(sent(r.outgoing(2, r#"{"op":"feed_input_done","id":3,"input":4}"#))["input"], 4);
         let undo = r.leave(2);
         assert!(undo.iter().any(|f| f.contains("feed_ended")), "{undo:?}");
+    }
+
+    #[test]
+    fn a_feed_asks_every_window_before_the_one_that_draws_alone() {
+        let (mut r, _rx) = router(2);
+        sent(r.outgoing(1, r#"{"op":"render_offer","kind":"mac"}"#));
+        for n in 1..=2 {
+            sent(r.outgoing(n, r#"{"op":"feed_offer"}"#));
+        }
+        let (start, raw) = msg(json!({"ev":"feed_start","id":3,"pane":"p1"}));
+        assert_eq!(r.incoming(start, &raw).into_iter().map(|(n, _)| n).collect::<Vec<_>>(), [2]);
+        assert_eq!(r.outgoing(2, r#"{"op":"feed_ended","id":3,"message":"not shown"}"#), Outgoing::Hold);
+        assert!(matches!(r.take_tells().as_slice(), [(1, Event::Message(_))]));
     }
 }
