@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -154,7 +155,9 @@ pub(crate) struct DirtyPanes {
 
 impl DirtyPanes {
     pub(crate) fn new(state: Arc<AppState>) -> Self {
-        let id = state.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // Its own counter: the layout's ids name what a person sees, and a connection is not one.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         Self { state, id }
     }
 

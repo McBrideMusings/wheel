@@ -441,3 +441,13 @@ async fn an_error_from_a_terminal_op_names_the_terminal() {
         }
     );
 }
+
+#[tokio::test]
+async fn connecting_takes_no_id_from_the_terminals() {
+    let url = start_daemon().await;
+    let mut earlier = connect(&url).await;
+    send(&mut earlier, ClientMsg::Status { req: Some(1) }).await;
+    recv(&mut earlier).await;
+    let mut ws = connect(&url).await;
+    assert_eq!(open_shell(&mut ws).await, "t1");
+}
