@@ -5,7 +5,8 @@
 //!
 //! The change is found by comparing what each scope resolves to now with what clients were last
 //! told, so a write wheeld made itself (already broadcast by `setting_set`) and a save that changes
-//! nothing send nothing. A file that no longer parses keeps the values clients last saw and
+//! nothing send nothing. The lock on `settings_seen` is held from reading the files until the
+//! record and the broadcast are done, and across wheeld's own writes, so one write is sent once. A file that no longer parses keeps the values clients last saw and
 //! carries the parse error as each setting's `problem`.
 use crate::spaces::SpaceDir;
 
@@ -99,14 +100,16 @@ impl AppState {
 
     /// Remember what every scope resolves to now, for scopes not yet remembered.
     fn settings_baseline(&self) {
+        let mut seen = self.settings_seen.lock().unwrap();
         let scopes = self.settings_scopes();
-        self.settings_seen.lock().unwrap().retain(|k, _| scopes.contains(k));
+        seen.retain(|k, _| scopes.contains(k));
         for scope in scopes {
-            if self.settings_seen.lock().unwrap().contains_key(&scope) {
+            if seen.contains_key(&scope) {
                 continue;
             }
             if let Ok((_, list)) = self.settings_ls(scope.as_deref()) {
-                self.settings_seen.lock().unwrap().insert(scope, list);
+                self.after_resolve();
+                seen.insert(scope, list);
             }
         }
     }
@@ -125,11 +128,12 @@ impl AppState {
         let mut changed_keys: BTreeSet<String> = BTreeSet::new();
         let mut problems: Vec<String> = Vec::new();
         let mut board_changed = false;
+        let mut seen_all = self.settings_seen.lock().unwrap();
         for scope in self.settings_scopes() {
             let Ok((_, fresh)) = self.settings_ls(scope.as_deref()) else {
                 continue;
             };
-            let mut seen_all = self.settings_seen.lock().unwrap();
+            self.after_resolve();
             let seen = seen_all.get(&scope).cloned();
             let list = match (&seen, self.settings_broken(scope.as_deref(), &machine)) {
                 // The file no longer parses: keep what clients last saw, and say why.
@@ -159,7 +163,6 @@ impl AppState {
                 list.iter().zip(seen).any(|(a, b)| a.key.starts_with("usage.") && a.value != b.value)
             });
             seen_all.insert(scope.clone(), list.clone());
-            drop(seen_all);
             if seen.is_some() && !differ.is_empty() {
                 changed_keys.extend(differ);
                 let _ = self.global.send(ServerMsg::Settings {
@@ -169,6 +172,7 @@ impl AppState {
                 });
             }
         }
+        drop(seen_all);
         // The board carries what the `usage.*` settings say, so it goes out with them.
         if board_changed {
             self.usage_changed();
@@ -207,21 +211,37 @@ impl AppState {
         })
     }
 
-    /// Record what a settings reply or broadcast told clients, so the watch does not tell them
-    /// again about a write wheeld made itself.
-    pub(crate) fn settings_told(&self, space: &Option<String>, settings: &[SettingInfo]) {
-        self.settings_seen
-            .lock()
-            .unwrap()
-            .insert(space.clone(), settings.to_vec());
+    /// Run a write of wheeld's own and tell every client its result. The watch cannot look at
+    /// the files in between, so it never sends the same write too.
+    pub(crate) fn settings_write_and_tell(
+        &self,
+        write: impl FnOnce() -> Result<(Option<String>, Vec<SettingInfo>), String>,
+    ) -> Result<(Option<String>, Vec<SettingInfo>), String> {
+        let mut seen = self.settings_seen.lock().unwrap();
+        let (space, settings) = write()?;
+        seen.insert(space.clone(), settings.clone());
         // A machine-wide write changes what every other space resolves to as well; they are
         // remembered as they now are, so the watch does not send the same write again.
         for scope in self.settings_scopes() {
-            if &scope != space {
+            if scope != space {
                 if let Ok((_, list)) = self.settings_ls(scope.as_deref()) {
-                    self.settings_seen.lock().unwrap().insert(scope, list);
+                    seen.insert(scope, list);
                 }
             }
+        }
+        let _ = self.global.send(ServerMsg::Settings {
+            req: None,
+            space: space.clone(),
+            settings: settings.clone(),
+        });
+        Ok((space, settings))
+    }
+
+    /// Where a test acts between reading the files and recording what they said.
+    fn after_resolve(&self) {
+        #[cfg(test)]
+        if let Some(hook) = self.after_resolve.lock().unwrap().take() {
+            hook();
         }
     }
 }
@@ -276,4 +296,106 @@ fn watch_paths(
         watchers.push(watcher);
     }
     Ok((watchers, rx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{channel, Receiver};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    const KEY: &str = "browser.homepage";
+    const URL: &str = "https://one.example";
+
+    fn state(name: &str) -> (Arc<AppState>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("wheel-settings-once-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::new("/dev/null".into(), "t".into(), dir.clone(), "/usr/bin/false".into());
+        (state, dir)
+    }
+
+    fn set(state: &AppState) {
+        state.settings_write_and_tell(|| state.setting_set(KEY, URL, None, true)).unwrap();
+    }
+
+    /// Start `run` on another thread, and give it time to finish if nothing holds it back.
+    fn meanwhile(state: &Arc<AppState>, run: fn(&AppState)) -> Receiver<()> {
+        let (done, finished) = channel();
+        let state = state.clone();
+        std::thread::spawn(move || {
+            run(&state);
+            done.send(()).unwrap();
+        });
+        let _ = finished.recv_timeout(Duration::from_millis(200));
+        finished
+    }
+
+    fn look(state: &AppState) {
+        state.settings_files_changed(&BTreeSet::new());
+    }
+
+    fn sent(rx: &mut tokio::sync::broadcast::Receiver<ServerMsg>) -> usize {
+        std::iter::from_fn(|| rx.try_recv().ok()).filter(|m| matches!(m, ServerMsg::Settings { .. })).count()
+    }
+
+    #[test]
+    fn the_watch_looking_between_a_write_and_its_broadcast_sends_nothing_more() {
+        let (state, dir) = state("watch-first");
+        state.settings_baseline();
+        let mut rx = state.global.subscribe();
+        let mut watch = None;
+        state
+            .settings_write_and_tell(|| {
+                let written = state.setting_set(KEY, URL, None, true);
+                watch = Some(meanwhile(&state, look));
+                written
+            })
+            .unwrap();
+        watch.unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(sent(&mut rx), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_write_during_the_baseline_is_not_sent_again() {
+        let (state, dir) = state("baseline");
+        let mut rx = state.global.subscribe();
+        let (tx, write) = channel();
+        let other = state.clone();
+        *state.after_resolve.lock().unwrap() = Some(Box::new(move || tx.send(meanwhile(&other, set)).unwrap()));
+        state.settings_baseline();
+        write.recv().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+        look(&state);
+        assert_eq!(sent(&mut rx), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_write_while_the_watch_is_looking_is_sent_once() {
+        let (state, dir) = state("watch-stale");
+        state.settings_baseline();
+        let mut rx = state.global.subscribe();
+        let (tx, write) = channel();
+        let other = state.clone();
+        *state.after_resolve.lock().unwrap() = Some(Box::new(move || tx.send(meanwhile(&other, set)).unwrap()));
+        look(&state);
+        write.recv().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+        look(&state);
+        assert_eq!(sent(&mut rx), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_hand_edit_is_broadcast() {
+        let (state, dir) = state("hand");
+        state.settings_baseline();
+        let mut rx = state.global.subscribe();
+        std::fs::write(state.machine_file(), format!("[browser]\nhomepage = \"{URL}\"\n")).unwrap();
+        look(&state);
+        look(&state);
+        assert_eq!(sent(&mut rx), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
