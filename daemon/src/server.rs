@@ -2371,7 +2371,7 @@ async fn handle(
             }
             // A pane names the agent but it has not started (a restore keeps it until the login
             // shell answers): the attach streams once it does.
-            Err(message) => match state.unstarted_pane_agent(&agent) {
+            Err(message) => match state.named_agent(&agent) {
                 Some(name) => {
                     tracing::info!(%peer, agent = %name, "agent attach waits for the agent to start");
                     let task = attach_when_started(state.clone(), name.clone(), req, out.clone(), peer);
@@ -2439,7 +2439,7 @@ async fn handle(
         ClientMsg::AgentDetach { agent } => {
             let agent = match state.resolve_agent(&agent) {
                 Ok(found) => found.agent.name.clone(),
-                Err(_) => state.unstarted_pane_agent(&agent).unwrap_or(agent),
+                Err(_) => state.named_agent(&agent).unwrap_or(agent),
             };
             if let Some(task) = forwards.remove(&format!("agent:{agent}")) {
                 task.abort();
@@ -4769,9 +4769,11 @@ fn attach_when_started(
         // A layout change on `global` can close the pane, which ends the wait.
         let mut global = state.global.subscribe();
         loop {
+            // Asked before the agent is looked up: asked after, one that starts in between reads as gone.
+            let named = state.named_agent(&name).is_some();
             match state.agent(&name) {
                 Ok(agent) => return stream_agent(agent, req, out, peer).await,
-                Err(message) if state.unstarted_pane_agent(&name).is_none() => {
+                Err(message) if !named => {
                     let _ = out.send(failed(req, message)).await;
                     return;
                 }
@@ -5070,6 +5072,38 @@ mod tests {
         // An ask after those builds finished gets a new one.
         state.status(None).await;
         assert_eq!(state.status_builds.load(Ordering::SeqCst), builds + 1);
+    }
+
+    /// A restore's agent can start at any moment of an attach that waits for it. Holding the layout
+    /// lock stops the waiter between asking for the agent and asking which pane names it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_attach_waiting_for_an_agent_streams_one_that_starts_while_it_looks() {
+        let base = crate::test_support::scratch();
+        let state = AppState::new("/dev/null".into(), "t".into(), base.join("inst"), "/bin/false".into());
+        // A stand-in agent: it ignores its flags and runs until its input closes.
+        let stand_in = base.join("agent");
+        std::fs::write(&stand_in, "#!/bin/sh\nexec cat >/dev/null\n").unwrap();
+        std::fs::set_permissions(&stand_in, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        state.setting_set("agent.claude.command", stand_in.to_str().unwrap(), None, true).unwrap();
+        // With a home set, the start never waits on this machine's login shell for one.
+        state.setting_set("agent.claude.home", base.to_str().unwrap(), None, true).unwrap();
+        let space = state.space_create(Some(base.display().to_string()), None, None, None).unwrap();
+        let Node::Pane { id: pane, .. } = space.root else { panic!("a new space is one pane") };
+        // The stand-in never reports ready, so the start is left once the agent exists.
+        let start = state.pane_start(&space.id, Some(pane), wheel_proto::StartKind::Agent, Default::default());
+        let _ = tokio::time::timeout(Duration::from_secs(1), start).await;
+        let name = state.agents.lock().unwrap().keys().next().cloned().unwrap();
+        // Back to not started, as a restore keeps it.
+        let agent = state.agents.lock().unwrap().remove(&name).unwrap();
+        let (out, mut sent) = mpsc::channel(64);
+        {
+            let _layout = state.spaces.lock().unwrap();
+            attach_when_started(state.clone(), name.clone(), None, out, "127.0.0.1:1".parse().unwrap());
+            std::thread::sleep(Duration::from_millis(300));
+            state.agents.lock().unwrap().insert(name.clone(), agent);
+        }
+        let first = tokio::time::timeout(Duration::from_secs(10), sent.recv()).await.unwrap().unwrap();
+        assert!(matches!(first, ServerMsg::AgentAttached { .. }), "{first:?}");
     }
 
     /// A status built before a layout change is sent with the layout as it is now, and a layout
