@@ -6,7 +6,6 @@
 mod common;
 
 use std::path::Path;
-use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -28,7 +27,7 @@ async fn op(url: &str, msg: ClientMsg, req: u64) -> ServerMsg {
     let mut ws: Ws = tokio_tungstenite::connect_async(url).await.unwrap().0;
     send(&mut ws, &msg).await;
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(60), ws.next())
+        let frame = tokio::time::timeout(common::HANG, ws.next())
             .await
             .expect("daemon replied")
             .unwrap()
@@ -176,12 +175,12 @@ async fn an_attach_to_a_kept_agent_streams_once_it_starts() {
     send(&mut ws, &ClientMsg::AgentAttach { req: None, agent: agent.clone() }).await;
 
     // The attach streams the agent's transcript once the agent starts.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let deadline = tokio::time::Instant::now() + common::HANG;
     let mut seen = vec![];
     loop {
         let frame = match tokio::time::timeout_at(deadline, ws.next()).await {
             Ok(frame) => frame.unwrap().unwrap(),
-            Err(_) => panic!("no agent_attached for {agent} within 20 s; the connection got {seen:#?}"),
+            Err(_) => panic!("no agent_attached for {agent} ; the connection got {seen:#?}"),
         };
         let Message::Text(text) = frame else { continue };
         let msg: serde_json::Value = serde_json::from_str(&text).unwrap();

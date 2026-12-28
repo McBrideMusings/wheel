@@ -5,7 +5,6 @@
 use crate::common;
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use sha2::{Digest, Sha256};
@@ -42,7 +41,7 @@ async fn call(ws: &mut Ws, msg: ClientMsg) -> ServerMsg {
         .await
         .unwrap();
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(10), ws.next())
+        let frame = tokio::time::timeout(common::HANG, ws.next())
             .await
             .expect("daemon replied")
             .unwrap()

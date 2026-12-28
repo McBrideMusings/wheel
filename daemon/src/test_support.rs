@@ -2,6 +2,17 @@
 
 use std::ops::Deref;
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// How long a wait for something that must happen may last: it only stops a hang, and a loaded Mac
+/// takes far longer than an idle one. Below nextest's 120 s kill, so the test says what it waited for.
+pub const HANG: Duration = Duration::from_secs(60);
+
+/// One step for each look a polling loop takes, until [`HANG`] is over.
+pub fn until_hung() -> impl Iterator<Item = ()> {
+    let end = Instant::now() + HANG;
+    std::iter::once(()).chain(std::iter::from_fn(move || (Instant::now() < end).then_some(())))
+}
 
 /// A fresh empty directory under the system temp dir, removed when dropped (also on panic).
 #[derive(Debug)]

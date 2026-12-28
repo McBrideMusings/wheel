@@ -7,7 +7,6 @@ use crate::common;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use axum::{extract::State, routing::post, Json, Router};
 use futures_util::{SinkExt, StreamExt};
@@ -116,7 +115,7 @@ async fn call(ws: &mut Ws, msg: ClientMsg) -> ServerMsg {
         .await
         .unwrap();
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(10), ws.next())
+        let frame = tokio::time::timeout(common::HANG, ws.next())
             .await
             .expect("daemon replied")
             .unwrap()
@@ -446,7 +445,7 @@ async fn lines_written_while_a_pass_pushes_wait_for_the_next_pass() {
     set_push_url(&mut ws, &url).await;
     // Setting the URL may start a pass of its own, so the count is a bound: one push per pass.
     for _ in 0..2 {
-        tokio::time::timeout(Duration::from_secs(10), ship(&daemon))
+        tokio::time::timeout(common::HANG, ship(&daemon))
             .await
             .expect("the pass ended");
     }

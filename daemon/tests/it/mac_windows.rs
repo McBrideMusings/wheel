@@ -43,7 +43,7 @@ async fn send(ws: &mut Ws, msg: ClientMsg) {
 
 async fn recv(ws: &mut Ws) -> ServerMsg {
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(30), ws.next())
+        let frame = tokio::time::timeout(common::HANG, ws.next())
             .await
             .expect("daemon replied")
             .unwrap()
@@ -159,16 +159,23 @@ async fn a_window_command_reaches_the_attached_mac_app_and_back() {
 
     // The app quits: commands fail again.
     drop(app);
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    send(
-        &mut cli,
-        ClientMsg::Window {
-            req: Some(7),
-            command: WindowCommand::Ls,
-        },
-    )
-    .await;
-    assert_eq!(reply(&mut cli).await.unwrap_err(), "no Mac app attached");
+    let mut gone = String::new();
+    for _ in common::until_hung() {
+        send(
+            &mut cli,
+            ClientMsg::Window {
+                req: Some(7),
+                command: WindowCommand::Ls,
+            },
+        )
+        .await;
+        gone = reply(&mut cli).await.unwrap_err();
+        if gone == "no Mac app attached" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(gone, "no Mac app attached");
     daemon.abort();
     common::remove(&dir);
 }

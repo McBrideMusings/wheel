@@ -341,7 +341,7 @@ mod tests {
         // The person answers the prompt: the look ends and the next reply says allowed.
         release.send(()).unwrap();
         let mut got = probe.access();
-        for _ in 0..100 {
+        for _ in crate::test_support::until_hung() {
             if !got.folders[1].waiting {
                 break;
             }

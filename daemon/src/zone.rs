@@ -381,8 +381,10 @@ mod tests {
         let pid: i32 = std::fs::read_to_string(std::env::temp_dir().join(&marker)).unwrap().trim().parse().unwrap();
         let _ = std::fs::remove_file(std::env::temp_dir().join(&marker));
         // SIGKILL is delivered at once; the child is gone or a zombie reaped by launchd.
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        let alive = unsafe { libc::kill(pid, 0) } == 0;
-        assert!(!alive, "the command's sleep {pid} outlived it");
+        let gone = crate::test_support::until_hung().any(|()| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            unsafe { libc::kill(pid, 0) != 0 }
+        });
+        assert!(gone, "the command's sleep {pid} outlived it");
     }
 }

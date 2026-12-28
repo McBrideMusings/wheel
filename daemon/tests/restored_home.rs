@@ -25,7 +25,7 @@ async fn op(url: &str, msg: ClientMsg, req: u64) -> ServerMsg {
         .await
         .unwrap();
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(60), ws.next())
+        let frame = tokio::time::timeout(common::HANG, ws.next())
             .await
             .expect("daemon replied")
             .unwrap()
@@ -72,7 +72,7 @@ async fn running_home(url: &str, pane: &str) -> String {
 /// Wait until the agent pane `pane` runs with `home`: one whose home the login shell gives starts
 /// once the shell answers, after the restore.
 async fn wait_home(url: &str, pane: &str, home: &str) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + common::HANG;
     while running_home(url, pane).await != home {
         assert!(std::time::Instant::now() < deadline, "{pane} never ran with {home}");
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -238,7 +238,7 @@ async fn a_restored_agent_asks_the_shell_for_any_home_it_did_not_pick() {
     std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
     std::fs::write(&fail, "").unwrap();
     let (url, running) = daemon(&dir).await;
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + common::HANG;
     while fail.exists() {
         assert!(std::time::Instant::now() < deadline, "the shell was never asked");
         tokio::time::sleep(Duration::from_millis(100)).await;

@@ -3178,7 +3178,7 @@ mod tests {
 
         /// Ask until the supervisor says the backend restarts later; that message.
         async fn until_waiting(&self, spec: impl Fn() -> Box<Spec>) -> String {
-            for _ in 0..200 {
+            for _ in crate::test_support::until_hung() {
                 if let Err(why) = self.ensure(spec()).await {
                     return why;
                 }
@@ -3195,7 +3195,7 @@ mod tests {
 
         /// The supervisor task has ended: its command channel is closed.
         async fn ended(&self) -> bool {
-            for _ in 0..100 {
+            for _ in crate::test_support::until_hung() {
                 if self.task.is_finished() && self.cmd.is_closed() {
                     return true;
                 }
@@ -3236,7 +3236,7 @@ mod tests {
     }
 
     async fn pgid_of(backend: &Backend) -> u32 {
-        for _ in 0..200 {
+        for _ in crate::test_support::until_hung() {
             if let Some(pid) = *backend.pgid.lock().unwrap() {
                 return pid;
             }

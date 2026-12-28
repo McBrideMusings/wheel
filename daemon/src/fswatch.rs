@@ -237,7 +237,7 @@ mod tests {
 
     /// Whether `want` changed: named itself, or covered by a rescan of a folder above it.
     fn seen(rx: &mpsc::Receiver<(PathBuf, bool)>, want: &Path) -> bool {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + crate::test_support::HANG;
         while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
             match rx.recv_timeout(left) {
                 Ok((p, rescan)) if p == want || (rescan && want.starts_with(&p)) => return true,
@@ -386,7 +386,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     fn wait_until(what: &str, done: impl Fn() -> bool) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + crate::test_support::HANG;
         while !done() {
             assert!(std::time::Instant::now() < deadline, "{what}");
             std::thread::sleep(Duration::from_millis(20));
@@ -427,7 +427,7 @@ mod tests {
             let mut want: HashSet<PathBuf> = [made.clone(), gone.clone(), moved.clone()].into();
             let mut got = HashSet::new();
             while !want.is_empty() {
-                let (path, rescan) = rx.recv_timeout(Duration::from_secs(10)).expect("a change before the start was missed");
+                let (path, rescan) = rx.recv_timeout(crate::test_support::HANG).expect("a change before the start was missed");
                 assert!(!rescan || path == root);
                 want.remove(&path);
                 got.insert(path);
@@ -478,7 +478,7 @@ mod tests {
         })
         .unwrap();
         first.watch(&root, RecursiveMode::NonRecursive).unwrap();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), Err(vec![root.clone()]));
+        assert_eq!(rx.recv_timeout(crate::test_support::HANG).unwrap(), Err(vec![root.clone()]));
         let (tx2, _rx2) = mpsc::channel();
         assert!(handle(tx2).watch(&root, RecursiveMode::NonRecursive).is_err(), "a watch counted on a refused stream");
         let file = root.join("meanwhile");
@@ -486,7 +486,7 @@ mod tests {
 
         os::test_system::REFUSED.lock().unwrap().get_or_insert_default().remove(&root);
         wait_until("never tried again", || running(&root) == 1);
-        while rx.recv_timeout(Duration::from_secs(10)).expect("a change while refused was missed") != Ok(file.clone()) {}
+        while rx.recv_timeout(crate::test_support::HANG).expect("a change while refused was missed") != Ok(file.clone()) {}
         drop(first);
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -530,7 +530,7 @@ mod tests {
         let written = writer.join().unwrap();
 
         let (mut got, mut rescanned) = (HashSet::new(), false);
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + crate::test_support::HANG;
         while !rescanned && !written.iter().all(|f| got.contains(f)) {
             let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else { break };
             match rx.recv_timeout(left) {

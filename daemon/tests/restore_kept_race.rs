@@ -25,7 +25,7 @@ async fn op(url: &str, msg: ClientMsg, req: u64) -> ServerMsg {
         .await
         .unwrap();
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(60), ws.next())
+        let frame = tokio::time::timeout(common::HANG, ws.next())
             .await
             .expect("daemon replied")
             .unwrap()
@@ -178,7 +178,7 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
         "the restore waited on the slow shell: the agent had started when status answered"
     );
     std::fs::remove_file(&slow).unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + common::HANG;
     while listed_home(&url, &pane).await != routed {
         assert!(
             std::time::Instant::now() < deadline,
@@ -202,7 +202,7 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
     start_kept(&third).await;
 
     let (url, running) = serve(third).await;
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + common::HANG;
     while listed_home(&url, &pane).await != routed {
         assert!(
             std::time::Instant::now() < deadline,

@@ -277,7 +277,7 @@ mod tests {
         let kept_now = || {
             KEPT.get().and_then(|k| k.lock().unwrap().get(&home).map(|k| k.fresh.load(Ordering::SeqCst)))
         };
-        let quiet = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let quiet = std::time::Instant::now() + crate::test_support::HANG;
         while std::time::Instant::now() < quiet {
             scan_kept(&home, &projects);
             std::thread::sleep(std::time::Duration::from_millis(300));
@@ -293,7 +293,7 @@ mod tests {
             (project.join(".claude/skills/p"), vec!["a", "b", "p"]),
         ] {
             // Kept and watched again first, so it is the watch that drops it.
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + crate::test_support::HANG;
             while kept_now() != Some(true) && std::time::Instant::now() < deadline {
                 scan_kept(&home, &projects);
                 std::thread::sleep(std::time::Duration::from_millis(100));
@@ -301,7 +301,7 @@ mod tests {
             assert_eq!(kept_now(), Some(true), "the scan was not kept again");
             let name = dir.file_name().unwrap().to_str().unwrap().to_string();
             write(dir, &name);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + crate::test_support::HANG;
             while kept_now() == Some(true) && std::time::Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
