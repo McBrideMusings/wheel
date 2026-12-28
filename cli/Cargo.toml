@@ -12,6 +12,11 @@ path = "src/main.rs"
 name = "wheel-fake-agent"
 path = "../daemon/src/bin/wheel-fake-agent.rs"
 
+# What a test's daemon starts a terminal through, beside the fake agent.
+[[bin]]
+name = "wheeld-tty"
+path = "../daemon/src/tty_helper.rs"
+
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true

@@ -305,7 +305,8 @@ pub struct AppState {
     pub(crate) usage: crate::usage::Usage,
     /// Every Codex login's usage; `usage` above holds Claude's.
     pub(crate) codex_usage: crate::usage::Usage,
-    /// `wheeld` itself, which a refresh starts as its warden and a new terminal as its first step.
+    /// `wheeld` itself, which a refresh starts as its warden. A new terminal's first step on macOS
+    /// is [`crate::posix_spawn::TTY_HELPER`], the program beside it.
     pub(crate) warden: PathBuf,
     /// One writer at a time for a `wheel.toml`, whichever file: a settings write is a read, a
     /// change and a rename, and two of them interleaved would drop a key.
@@ -508,8 +509,8 @@ impl AppState {
         }
     }
 
-    /// `warden` is the program a refresh starts as its warden ([`crate::refresh::WARDEN_ARG`]) and a
-    /// terminal as its first step ([`crate::TTY_ARG`]): the `wheeld` binary.
+    /// `warden` is the program a refresh starts as its warden ([`crate::refresh::WARDEN_ARG`]): the
+    /// `wheeld` binary, which a new terminal's helper lies beside.
     pub fn new(
         log_path: String,
         token: String,
@@ -945,8 +946,29 @@ impl AppState {
 
     /// Start `shell`, else the login shell, on a new PTY and keep it until its owner ends it.
     /// `seat` is the pane the terminal belongs to and the directory of the space holding it, and
-    /// `picked` the environment values picked for the pane's shell.
+    /// `picked` the environment values picked for the pane's shell. A request for a new terminal:
+    /// one whose process has already crashed is refused with the reason and not kept.
     pub(crate) async fn open_term(
+        &self,
+        cwd: String,
+        shell: Option<String>,
+        (cols, rows): (u16, u16),
+        owner: Owner,
+        seat: Option<(Seat<'_>, &str)>,
+        picked: &BTreeMap<String, String>,
+        exec: Option<&str>,
+    ) -> Result<Arc<Term>, String> {
+        let term = self.spawn_term(cwd, shell, (cols, rows), owner, seat, picked, exec).await?;
+        if let Some(why) = term.crashed() {
+            self.terms.lock().unwrap().remove(&term.id);
+            return Err(why);
+        }
+        Ok(term)
+    }
+
+    /// [`Self::open_term`] keeping a terminal whose process has crashed, for a pane that already
+    /// holds what it saved and shows the crash on its screen: a restore and a reload.
+    pub(crate) async fn spawn_term(
         &self,
         cwd: String,
         shell: Option<String>,
@@ -963,9 +985,9 @@ impl AppState {
         let launch = self.term_launch(shell, seat.map(|(pane, _)| pane), picked, exec);
         let callbacks = self.term_callbacks(&id);
         let spawned = {
-            let (id, cwd, wheeld) = (id.clone(), cwd.clone(), self.warden.clone());
+            let (id, cwd, helper) = (id.clone(), cwd.clone(), self.warden.with_file_name(crate::posix_spawn::TTY_HELPER));
             tokio::task::spawn_blocking(move || {
-                Term::spawn(id, cwd, launch, (cols.max(1), rows.max(1)), callbacks, &wheeld)
+                Term::spawn(id, cwd, launch, (cols.max(1), rows.max(1)), callbacks, &helper)
             })
             .await
         };

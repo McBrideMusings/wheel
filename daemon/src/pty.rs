@@ -524,11 +524,21 @@ impl Term {
                 }
                 // A frozen terminal's shell goes on under the next wheeld, which waits for it.
                 if !frozen {
+                    if let Some(pid) = t.pid {
+                        child_end(pid, false);
+                    }
+                    // Reaped under the lock, so `crashed` finds either the child or its end.
+                    let mut held = t.end.lock().unwrap();
                     let end = wait();
                     // A signal has no code; the stream says 1 for it, as a shell does.
                     let code = end.as_ref().map(|e| e.code.unwrap_or(1));
                     tracing::info!(term = %t.id, ?end, "pty exited");
-                    *t.end.lock().unwrap() = end;
+                    if let Some(why) = end.as_ref().and_then(crash) {
+                        tracing::warn!(term = %t.id, %why, "terminal crashed");
+                        t.notice(&format!("\r\nwheel: {why}\r\n"));
+                    }
+                    *held = end;
+                    drop(held);
                     t.exited.store(true, Ordering::SeqCst);
                     t.program_events(vec![crate::program_status::Event::Exited]);
                     // The pane's record of how its process ended is written on a status refresh,
@@ -858,6 +868,16 @@ impl Term {
     pub fn foreground(&self) -> Option<u32> {
         let leader = self.master.lock().unwrap().process_group_leader()?;
         u32::try_from(leader).ok().filter(|pid| *pid > 0)
+    }
+
+    /// Why the terminal's process has crashed, asking the kernel when the reader has not said yet:
+    /// a start that is about to be reported asks this. None while it runs.
+    pub(crate) fn crashed(&self) -> Option<String> {
+        let end = self.end.lock().unwrap();
+        match end.as_ref() {
+            Some(end) => crash(end),
+            None => child_end(self.pid?, true).as_ref().and_then(crash),
+        }
     }
 
     /// How the process ended; None while it runs.
@@ -1200,6 +1220,35 @@ fn wait_end(pid: u32) -> Option<TermEnd> {
     }
 }
 
+/// How child `pid` ended, leaving it to be reaped. With `now`, None while it still runs.
+fn child_end(pid: u32, now: bool) -> Option<TermEnd> {
+    let options = libc::WEXITED | libc::WNOWAIT | if now { libc::WNOHANG } else { 0 };
+    loop {
+        // SAFETY: all zeroes is a `siginfo_t`, and `waitid` writes only into it.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, options) } == 0 {
+            // SAFETY: `waitid` filled the fields of a child's end, or left them zero.
+            let (of, status) = unsafe { (info.si_pid(), info.si_status()) };
+            return (of != 0).then(|| match info.si_code {
+                libc::CLD_EXITED => TermEnd { how: TermEndHow::Exited, code: Some(status as u32), signal: None },
+                _ => TermEnd { how: TermEndHow::Signaled, code: None, signal: Some(signal_name(status)) },
+            });
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return None;
+        }
+    }
+}
+
+/// What to say of a terminal whose process ended `end` by crashing: a signal neither a program
+/// leaving by itself nor a person stopping it sends. None for any other end. It does not say
+/// whether the program ran: a death at its exec and one an hour later look the same.
+fn crash(end: &TermEnd) -> Option<String> {
+    let crashes = [libc::SIGILL, libc::SIGBUS, libc::SIGSEGV, libc::SIGABRT, libc::SIGTRAP, libc::SIGFPE, libc::SIGSYS];
+    let signal = end.signal.as_ref().filter(|signal| crashes.iter().any(|&c| signal_name(c) == **signal))?;
+    Some(format!("this terminal's program crashed ({signal})"))
+}
+
 /// The person's login shell: `$SHELL` when it can be run, else the account's, named with a
 /// leading dash so it reads its login files. `given` is a `SHELL` the launch sets.
 fn login_shell(given: Option<&str>) -> Spawn {
@@ -1461,17 +1510,28 @@ mod tests {
         assert_eq!(cursor(&client), cursor(&daemon));
     }
 
+    #[test]
+    fn only_a_crash_signal_is_a_crash() {
+        let signaled = |signal| TermEnd { how: TermEndHow::Signaled, code: None, signal: Some(signal_name(signal)) };
+        let why = crash(&signaled(libc::SIGILL)).unwrap();
+        assert!(why.contains(&signal_name(libc::SIGILL)), "{why}");
+        for stopped in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM, libc::SIGKILL] {
+            assert_eq!(crash(&signaled(stopped)), None);
+        }
+        assert_eq!(crash(&TermEnd { how: TermEndHow::Exited, code: Some(1), signal: None }), None);
+    }
+
     fn callbacks() -> (OnTitle, OnStatus) {
         (Box::new(|_| {}), Box::new(|| {}))
     }
 
-    /// Stands in for `wheeld --take-terminal`, which a unit test has no binary of: `/bin/sh` is
+    /// Stands in for `wheeld-tty`, which a unit test has no binary of: `/bin/sh` is
     /// bash on macOS, which takes a terminal it holds as its controlling one.
     fn tty_helper() -> (crate::test_support::Scratch, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = crate::test_support::scratch();
-        let path = dir.join("take-terminal");
-        std::fs::write(&path, "#!/bin/sh\nshift\nprogram=$1\nshift 2\nprintf . >&3\nexec 3>&-\nexec \"$program\" \"$@\"\n").unwrap();
+        let path = dir.join("wheeld-tty");
+        std::fs::write(&path, "#!/bin/sh\nprogram=$1\nshift 2\nprintf . >&3\nexec 3>&-\nexec \"$program\" \"$@\"\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         (dir, path)
     }

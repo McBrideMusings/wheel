@@ -28,6 +28,8 @@ pub(crate) struct Shell {
     pub(crate) command: Option<String>,
     pub(crate) command_root: bool,
     pub(crate) outcome: String,
+    /// Why the new shell has already crashed; the fields above are then the pane's saved ones.
+    pub(crate) crashed: Option<String>,
 }
 
 /// What a terminal pane ran before its shell ended, which its new shell starts again: the
@@ -575,7 +577,8 @@ impl AppState {
                 // The new shell is not the exec process, which the reload ended.
                 *exec = None;
                 *env = picked;
-                kept_home.map_or(Ok(()), Err)
+                let crashed = shell.crashed.map(|why| format!("{pane}'s new shell: {why}; the pane keeps what it saved"));
+                crashed.or(kept_home).map_or(Ok(()), Err)
             }
             // The old shell is gone and no new one started: the pane is empty, as a restore
             // leaves a pane whose shell cannot start.
@@ -632,7 +635,7 @@ impl AppState {
             None => crate::spaces::home_dir(),
         };
         let term = self
-            .open_term(
+            .spawn_term(
                 dir.clone(),
                 self.shell_in(&dir),
                 (PANE_COLS, PANE_ROWS),
@@ -642,6 +645,20 @@ impl AppState {
                 None,
             )
             .await?;
+        // Nothing can be typed into a shell that has crashed, so nothing saved is judged or
+        // dropped: the pane keeps it all for the next reload or restore.
+        if let Some(why) = term.crashed() {
+            tracing::warn!(%pane, term = %term.id, %why, "the pane's new shell crashed; the pane keeps what it saved");
+            return Ok(Shell {
+                term,
+                dir,
+                agent,
+                command,
+                command_root,
+                outcome: format!("{outcome}; {why}"),
+                crashed: Some(why),
+            });
+        }
         let mut kept = None;
         let mut kept_command = None;
         let ran_agent = agent.is_some();
@@ -706,6 +723,7 @@ impl AppState {
             command_root: command_root && kept_command.is_some(),
             command: kept_command,
             outcome,
+            crashed: None,
         })
     }
 }

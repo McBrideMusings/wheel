@@ -2361,6 +2361,11 @@ impl AppState {
             (NewPaneKind::Terminal, _) => self.new_terminal_kind(pane, None).await?,
         };
         let shown = self.install(pane, new, watching);
+        if kind == NewPaneKind::Terminal && shown.is_ok() {
+            if let Some(why) = self.pane_term(pane).and_then(|term| term.crashed()) {
+                return Err(why);
+            }
+        }
         if shown.is_ok() && kind == NewPaneKind::Plugin {
             // The watch is up before the reply, so a save right after it is seen.
             self.sync_plugin_watch_now().await;
@@ -2683,7 +2688,7 @@ impl AppState {
         let new = self
             .pane_split(pane, (!apart).then_some(Dir::Right), site)?
             .0;
-        let started = if exec {
+        let mut started = if exec {
             match self.new_terminal_kind(&new, Some(command)).await {
                 Ok(kind) => self.install(&new, kind, None).map(|_| ()),
                 Err(e) => Err(e),
@@ -2693,6 +2698,10 @@ impl AppState {
                 .await
                 .and_then(|_| self.start_command(&new, command, true))
         };
+        // It can die between its start and this reply.
+        if let Some(why) = self.pane_term(&new).and_then(|term| term.crashed()) {
+            started = Err(why);
+        }
         if let Err(e) = started {
             let _ = self.pane_close(&new);
             return Err(e);

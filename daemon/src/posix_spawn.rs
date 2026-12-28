@@ -16,7 +16,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
 #[cfg(target_os = "macos")]
-use crate::take_terminal::{REPORT, TTY_ARG};
+use crate::tty_report::REPORT;
+
+/// The program beside `wheeld` that gives a new terminal its controlling terminal on macOS
+/// (`tty_helper.rs`).
+pub(crate) const TTY_HELPER: &str = "wheeld-tty";
 
 #[cfg(target_os = "macos")]
 const SETSID: libc::c_int = 0x0400;
@@ -109,7 +113,7 @@ impl Spawn {
     }
 
     /// Start it with `tty` as its controlling terminal, stdin, stdout and stderr. `helper` is
-    /// `wheeld`, which [`take_terminal`]s on macOS.
+    /// [`TTY_HELPER`], which macOS needs for that.
     #[cfg(target_os = "linux")]
     pub(crate) fn spawn_on(&self, tty: &Path, _helper: &Path) -> std::io::Result<Child> {
         // A session leader that opens a terminal takes it as its controlling one.
@@ -117,20 +121,22 @@ impl Spawn {
     }
 
     /// Start it with `tty` as its controlling terminal, stdin, stdout and stderr. `helper` is
-    /// `wheeld`, which [`take_terminal`]s on macOS.
+    /// [`TTY_HELPER`], which macOS needs for that.
     #[cfg(target_os = "macos")]
     pub(crate) fn spawn_on(&self, tty: &Path, helper: &Path) -> std::io::Result<Child> {
         use std::io::Read as _;
         use std::os::fd::AsRawFd as _;
         let mut through = Spawn {
             program: helper.to_owned(),
-            args: vec![helper.into(), TTY_ARG.into(), self.program.clone().into()],
+            args: vec![helper.into(), self.program.clone().into()],
             env: self.env.clone(),
             cwd: self.cwd.clone(),
         };
         through.args(&self.args);
         let (mut report, theirs) = std::io::pipe()?;
-        let mut child = through.spawn(&[(0, Fd::Open(tty)), (1, Fd::Copy(0)), (2, Fd::Copy(0)), (REPORT, Fd::Copy(theirs.as_raw_fd()))])?;
+        let mut child = through
+            .spawn(&[(0, Fd::Open(tty)), (1, Fd::Copy(0)), (2, Fd::Copy(0)), (REPORT, Fd::Copy(theirs.as_raw_fd()))])
+            .map_err(|e| std::io::Error::new(e.kind(), format!("cannot start {}: {e}", helper.display())))?;
         drop(theirs);
         let mut said = Vec::new();
         report.read_to_end(&mut said)?;
@@ -327,14 +333,14 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_helper_that_is_not_wheeld_fails_the_start() {
+    fn a_helper_that_runs_nothing_fails_the_start() {
         let pair = portable_pty::native_pty_system().openpty(portable_pty::PtySize::default()).unwrap();
         let tty = pair.master.tty_name().unwrap();
         let error = Spawn::new("/bin/sleep").arg("30").spawn_on(&tty, Path::new("/usr/bin/false")).unwrap_err();
         assert_eq!(error.to_string(), "/usr/bin/false ended without running /bin/sleep");
     }
 
-    // macOS needs `wheeld` as the helper: the integration tests' job control covers it there.
+    // macOS needs the built `wheeld-tty` as the helper: the integration tests cover it there.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_program_that_never_opens_the_terminal_still_holds_it() {

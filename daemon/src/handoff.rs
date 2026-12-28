@@ -341,18 +341,37 @@ impl Exec {
     /// stays ignored across the exec until the next wheeld takes it. Returns only when the exec
     /// failed, after deleting the handoff.
     pub fn run(self) -> std::io::Error {
-        use std::os::unix::process::CommandExt;
         unsafe { libc::signal(libc::SIGUSR1, libc::SIG_IGN) };
         for fd in &self.fds {
             let _ = crate::pty::cloexec(*fd, false);
         }
-        let e = std::process::Command::new(&self.program)
+        let e = self.exec();
+        let _ = std::fs::remove_file(&self.handoff);
+        e
+    }
+
+    /// Through Go's runtime on macOS: an exec made around it can kill the next wheeld
+    /// (`wheel_tailnet::exec`).
+    #[cfg(target_os = "macos")]
+    fn exec(&self) -> std::io::Error {
+        use std::os::unix::ffi::OsStrExt as _;
+        let args: Vec<Vec<u8>> = self.args.iter().map(|a| a.as_bytes().to_vec()).collect();
+        let env: Vec<Vec<u8>> = std::env::vars_os()
+            .filter(|(name, _)| name != ENV)
+            .chain([(ENV.into(), self.handoff.clone().into_os_string())])
+            .map(|(name, value)| [name.as_bytes(), b"=", value.as_bytes()].concat())
+            .collect();
+        wheel_tailnet::exec(self.program.as_os_str().as_bytes(), &args, &env)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn exec(&self) -> std::io::Error {
+        use std::os::unix::process::CommandExt;
+        std::process::Command::new(&self.program)
             .arg0(&self.args[0])
             .args(&self.args[1..])
             .env(ENV, &self.handoff)
-            .exec();
-        let _ = std::fs::remove_file(&self.handoff);
-        e
+            .exec()
     }
 }
 
