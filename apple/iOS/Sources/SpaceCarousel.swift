@@ -228,7 +228,7 @@ struct SpaceCarousel: View {
     @ViewBuilder private func paneView(_ pane: (id: String, kind: PaneKind), _ frame: PageFrame) -> some View {
         if isBrowser(pane) {
             let source = model.mirror(pane.id)?.source ?? pane.id
-            BrowserPage(model: model, pane: source, top: frame.bleed ? frame.top : 0, pageTyping: keyboardUp) {
+            BrowserPage(model: model, pane: source, top: frame.top, pageTyping: keyboardUp) {
                 pageHeader(pane, title: browserTitle(pane.id, source: source), browserSource: source)
             }
         } else if case .agent = pane.kind, model.mirror(pane.id) == nil {
