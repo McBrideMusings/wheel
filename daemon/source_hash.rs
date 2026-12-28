@@ -4,41 +4,94 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-/// The source folders the hash covers, from the repo root.
-const TREES: [&str; 3] = ["daemon/src", "proto/src", "tailnet/src"];
-
-/// The single files it covers beside them.
-const FILES: [&str; 8] = [
-    "daemon/Cargo.toml",
-    "daemon/build.rs",
-    "daemon/source_hash.rs",
-    "daemon/Info.plist.in",
-    "proto/Cargo.toml",
-    "tailnet/Cargo.toml",
-    "tailnet/build.rs",
-    "Cargo.lock",
+/// The local crates wheeld is compiled from, from the repo root: each one's `Cargo.toml`, `src/`
+/// and `build.rs`. `tests/it/source_hash.rs` checks this file against what cargo read to build it.
+const CRATES: [&str; 11] = [
+    "charts",
+    "chat",
+    "clients/gpui/core",
+    "clients/gpui/luau",
+    "clients/gpui/plugin-view",
+    "daemon",
+    "diagrams",
+    "proto",
+    "sdk/rust",
+    "tailnet",
+    "workspace-hack",
 ];
 
-/// What lies in `TREES` and is not built into wheeld: the crate's other programs and its test
-/// helpers. A change there must not ask anyone to restart the server.
-const UNBUILT: [&str; 2] = ["daemon/src/bin/", "daemon/src/test_support.rs"];
+/// The folders outside any `src/` whose files are compiled into wheeld.
+const ASSETS: [&str; 3] = [
+    "clients/gpui/vendor/inter",
+    "daemon/mcp-logos",
+    "daemon/plugins",
+];
 
-/// 16 hex digits of SHA-256 over `TREES`, `FILES` and `extra` under the repo root `repo`, each
-/// file as its path from the root and its bytes.
-fn source_hash(repo: &Path, extra: Vec<(String, PathBuf)>) -> String {
-    let mut sources = extra;
-    for tree in TREES {
-        let dir = repo.join(tree);
-        let mut files = Vec::new();
-        walk(&dir, &dir, &mut files);
+/// The single files it covers beside them.
+const FILES: [&str; 6] = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "chat/icons/lucide.txt",
+    "chat/icons/wheel.txt",
+    "daemon/Info.plist.in",
+    "daemon/source_hash.rs",
+];
+
+/// What lies in those folders and is not built into wheeld: other programs, tests and their
+/// helpers. A change there must not ask anyone to restart the server.
+const UNBUILT: [&str; 7] = [
+    "charts/src/tests.rs",
+    "chat/src/bin/",
+    "chat/src/tests.rs",
+    "clients/gpui/plugin-view/src/shot.rs",
+    "clients/gpui/plugin-view/src/testdata/",
+    "daemon/src/bin/",
+    "daemon/src/test_support.rs",
+];
+
+/// The folders and the single files the hash covers under `repo`; `build.rs` watches the same.
+fn inputs(repo: &Path) -> (Vec<String>, Vec<String>) {
+    let mut trees: Vec<String> = ASSETS.map(String::from).to_vec();
+    let mut files: Vec<String> = FILES.map(String::from).to_vec();
+    for dir in CRATES {
+        trees.push(format!("{dir}/src"));
+        files.push(format!("{dir}/Cargo.toml"));
+        let script = format!("{dir}/build.rs");
+        if repo.join(&script).is_file() {
+            files.push(script);
+        }
+    }
+    (trees, files)
+}
+
+/// Every file the hash covers under `repo`, but for the built-ins, as (path from the root,
+/// absolute path).
+fn sources(repo: &Path) -> Vec<(String, PathBuf)> {
+    let (trees, files) = inputs(repo);
+    let mut sources = Vec::new();
+    for tree in trees {
+        let dir = repo.join(&tree);
+        let mut found = Vec::new();
+        walk(&dir, &dir, &mut found);
         sources.extend(
-            files
+            found
                 .into_iter()
                 .map(|(rel, abs)| (format!("{tree}/{rel}"), abs))
                 .filter(|(name, _)| !UNBUILT.iter().any(|u| name.starts_with(u))),
         );
     }
-    sources.extend(FILES.map(|name| (name.to_string(), repo.join(name))));
+    sources.extend(files.into_iter().map(|name| {
+        let path = repo.join(&name);
+        (name, path)
+    }));
+    sources
+}
+
+/// 16 hex digits of SHA-256 over `sources(repo)` and `extra`, each file as its path from the repo
+/// root and its bytes.
+fn source_hash(repo: &Path, extra: Vec<(String, PathBuf)>) -> String {
+    let mut sources = sources(repo);
+    sources.extend(extra);
     sources.sort();
     let mut hash = Sha256::new();
     for (name, file) in &sources {
@@ -56,11 +109,12 @@ fn source_hash(repo: &Path, extra: Vec<(String, PathBuf)>) -> String {
 fn walk(base: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) {
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
-        if entry.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
         // Links are not followed: what a built-in carries is what its folder holds.
         let kind = entry.file_type().unwrap();
+        // Hidden files are the machine's litter; a hidden folder can be compiled in.
+        if !kind.is_dir() && entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
         if kind.is_symlink() {
             panic!("{} is a link; the build reads only files", path.display());
         }
