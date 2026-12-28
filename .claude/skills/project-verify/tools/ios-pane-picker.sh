@@ -30,26 +30,33 @@ expect_kind() {
   eq "$1" "$(kind_of)" "$2"
 }
 # The last rect the app logged for the quick buttons and the field: "buttons X,Y WxH field X,Y WxH".
+# Fails when either was never logged.
 rects() {
   plog . # sets PLOG
   local b f
   b="$(grep -o "picker $P buttons at .*" "$PLOG" | tail -1 | sed 's/.* at //')"
   f="$(grep -o "picker $P field at .*" "$PLOG" | tail -1 | sed 's/.* at //')"
-  echo "buttons $b field $f"
+  [ -n "$b" ] && [ -n "$f" ] && echo "buttons $b field $f"
+}
+# same_rects <desc>: the app logged both rects and they are the ones at rest.
+same_rects() {
+  local now
+  if now="$(rects)"; then eq "$1" "$now" "$REST"; else fail "$1" "the app logged no position for the buttons or the field"; fi
 }
 
 ios_ui_start PanePickerUITests/testPanePicker
 if step rest; then
+  check "the app logs where the buttons and the field are" rects
   REST="$(rects)"; echo "at rest: $REST"
   check "the listing holds the gallery and built-in plugin panes, the three artifacts and the bookmark" plog "picker $P: query=\"\" .*plugins=2 artifacts=3 bookmarks=1"
   ack rest
 fi
 if step typing; then
-  eq "typing moves neither the buttons nor the field" "$(rects)" "$REST"
+  same_rects "typing moves neither the buttons nor the field"
   ack typing
 fi
 if step no-match; then
-  eq "no match moves neither" "$(rects)" "$REST"
+  same_rects "no match moves neither"
   eq "Return with no match left the pane empty" "$(kind_of)" empty
   ack no-match
 fi
@@ -103,7 +110,7 @@ w config set agent.pi.command /nonexistent/pi --machine >/dev/null
 "$SIM" release >/dev/null 2>&1; PLOG=""; rm -f "$SYNC"/*
 ios_ui_start PanePickerUITests/testNoAgents
 if step no-agents; then
-  eq "no agents moves neither" "$(rects)" "$REST"
+  same_rects "no agents moves neither"
   check "all three agents are off" plog "picker $P: .*off=agent:claude,agent:codex,agent:pi"
   ack no-agents
 fi
