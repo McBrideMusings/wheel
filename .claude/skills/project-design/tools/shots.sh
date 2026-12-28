@@ -11,7 +11,8 @@
 #            (the shared sample reply: cards, step boxes, chips, in a full pane, in the column of chat.limit_width, beside another
 #            pane, and there with its code block's wrap button on), subagents and
 #            subagents-limited (the line above the composer, the corner list beside a limited conversation), subagents-done and
-#            subagents-done-limited (both once every one has finished), working, request,
+#            subagents-done-limited (both once every one has finished), steps (three of six done while a turn runs), steps-open (all six),
+#            steps-long (fourteen long ones, opened), steps-idle (no turn running), steps-tasks (over the task strip and the subagents' line), steps-done, working, request,
 #            pane-chip (a sent message and the draft under it, each naming a pane)
 #
 # Runs its own daemon and the GPUI app from `python3 clients/gpui/tools/build.py` (project-verify's mac-lib.sh),
@@ -23,7 +24,7 @@ source "$VERIFY_TOOLS/lib.sh"
 SHOTS="${WHEEL_SHOTS:-/private/tmp/claude/wheel/shots}"
 mkdir -p "$SHOTS"
 
-ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:sidebar-sessions window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:markdown chat:tags chat:tags-limited chat:tags-narrow chat:tags-wrapped chat:subagents chat:subagents-limited chat:subagents-done chat:subagents-done-limited chat:working chat:request chat:pane-chip"
+ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:sidebar-sessions window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:markdown chat:tags chat:tags-limited chat:tags-narrow chat:tags-wrapped chat:subagents chat:subagents-limited chat:subagents-done chat:subagents-done-limited chat:steps chat:steps-open chat:steps-long chat:steps-idle chat:steps-tasks chat:steps-done chat:working chat:request chat:pane-chip"
 want=()
 if [ $# -eq 0 ]; then want=($ALL); else
   for a in "$@"; do
@@ -76,6 +77,17 @@ setup() {
     chat:subagents|chat:subagents-limited|chat:subagents-done|chat:subagents-done-limited)
       [[ "$state" = *-limited ]] && printf '[chat]\nlimit_width = true\n' > "$d/wheel.toml"
       s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent --message "start background$([[ "$state" = *-done* ]] && echo ", end background")" >/dev/null; FOCUS="$s" ;;
+    chat:steps*)
+      s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent --message "$([ "$state" = chat:steps-tasks ] && echo "start background" || echo "hello")" >/dev/null
+      w agent wait "$p" --timeout 20 >/dev/null
+      case "$state" in chat:steps|chat:steps-open|chat:steps-long) bg w agent send "$p" "work slowly 600" >/dev/null 2>&1; sleep 1 ;; esac
+      w agent steps --agent "$p" --at 4 "Read how the strip is drawn" "Write the shared rules" "Add the command" "Draw it on the Mac" "Draw it on the iPhone" "Run the checks" >/dev/null
+      if [ "$state" = chat:steps-long ]; then
+        long=(); for i in $(seq 14); do long+=("Step $i reads every caller of the shared layout and writes down which of them keeps a height of its own, on the Mac and on the iPhone"); done
+        w agent steps --agent "$p" --at 4 "${long[@]}" >/dev/null
+      fi
+      [ "$state" = chat:steps-done ] && w agent steps --agent "$p" --done >/dev/null
+      FOCUS="$s" ;;
     chat:working)  s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
                    bg w agent send "$p" "work slowly 600" >/dev/null 2>&1; FOCUS="$s" ;;
     chat:request)  s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
@@ -100,8 +112,15 @@ for state in "${want[@]}"; do
   case "$state" in
     chat:tags|chat:tags-limited|chat:tags-narrow|chat:tags-wrapped) app_post "/window/size?w=1360&h=1250" >/dev/null ;;
     chat:subagents|chat:subagents-limited|chat:subagents-done|chat:subagents-done-limited) app_post "/window/size?w=1360&h=800" >/dev/null ;;
+    chat:steps*) app_post "/window/size?w=760&h=620" >/dev/null ;;
   esac
   sleep 2
+  # The step list, pressed where the app says its first line is.
+  if [ "$state" = chat:steps-open ] || [ "$state" = chat:steps-long ]; then
+    at="$(st '[.. | .steps? | select(.at?)][0].at | "x=\(.[0])&y=\(.[1])"')"
+    app_post "/pane/click?$at" >/dev/null; sleep 1
+    [ "$(st '[.. | .steps? | select(.at?)][0].open')" = true ] || { echo "shots.sh: the step list at $at did not open" >&2; FAIL=$((FAIL + 1)); }
+  fi
   # Picked from the `@` list and typed on, sent once, then left in the composer.
   if [ "$state" = chat:pane-chip ]; then
     a="$(w space ls | jq -r --arg s "$FOCUS" '[.spaces[] | select(.id==$s) | .root | .. | objects | .agent? // empty] | first')"

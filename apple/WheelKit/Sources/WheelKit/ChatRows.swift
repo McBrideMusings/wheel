@@ -23,7 +23,6 @@ extension TranscriptRow.Kind {
         case .thought: .thought
         case let .tool(title, kind, status, content, detail):
             .tool(title: title, kind: kind, status: status, content: content.map(\.part), detail: detail)
-        case .plan: .plan
         case .mode: .mode
         case .notice: .notice
         case .error: .error

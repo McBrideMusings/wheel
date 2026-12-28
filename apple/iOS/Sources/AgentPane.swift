@@ -69,8 +69,12 @@ struct AgentPane: View {
             .overlay { TaskFullView(chat: chat) { model.readTaskOutput(chat, task: $0) } }
             StatusLine(waiting: !asking.isEmpty)
                 .padding(.horizontal, Racks.Space.chatSide)
-            TaskRows(running: chat.footer?.tasks ?? [], finished: chat.footer?.finished ?? [], askedMs: chat.transcript.askedMs) { tasksOpen = true }
-                .padding(.horizontal, Racks.Space.bottomSide)
+            // The gap stands only between the two boxes: one that draws nothing takes no spacing.
+            VStack(spacing: Racks.Chat.stepsGap) {
+                if let steps = chat.footer?.stepList(busy: chat.isBusy) { StepRows(list: steps) }
+                TaskRows(running: chat.footer?.tasks ?? [], finished: chat.footer?.finished ?? [], askedMs: chat.transcript.askedMs) { tasksOpen = true }
+            }
+            .padding(.horizontal, Racks.Space.bottomSide)
             if let notice = chat.notice {
                 Notice(text: notice) { model.dismissNotice(chat) }
                     .padding([.horizontal, .top], 10)

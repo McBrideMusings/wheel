@@ -4,9 +4,9 @@
 //! The fold mirrors WheelKit's `Transcript` (`apple/WheelKit/Sources/WheelKit/Transcript.swift`):
 //! a message the person sends sits at the bottom as queued until its `turn_start` moves it into
 //! place, the turn's rows follow it, a retract takes a message back, tool calls update in place
-//! by id, the one plan row is replaced whole, and a turn's end or an error closes everything open.
+//! by id, and a turn's end or an error closes everything open.
 use std::collections::HashMap;
-use wheel_proto::{AgentEvent, AgentFooter, CardRef, ConfigOption, ContextUse, PlanItem, ServerMsg, StampedEvent, ToolContent};
+use wheel_proto::{AgentEvent, AgentFooter, CardRef, ConfigOption, ContextUse, ServerMsg, StampedEvent, ToolContent};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -22,7 +22,6 @@ pub enum Kind {
     /// A tool call; later updates change its title, status and content in place. `detail` is what
     /// the call ran on when `title` is the agent's own description of it.
     Tool { id: String, title: String, kind: String, status: String, content: Vec<ToolContent>, detail: Option<String> },
-    Plan(Vec<PlanItem>),
     /// The agent switched its own mode and has no `mode` option to show it in.
     Mode(String),
     /// A pane or an artifact the agent put in its transcript (`wheel agent card`), drawn live.
@@ -73,7 +72,6 @@ impl Row {
                 content: content.iter().map(tool_part).collect(),
                 detail: detail.clone(),
             },
-            Kind::Plan(_) => RowKind::Plan,
             Kind::Mode(_) => RowKind::Mode,
             Kind::Card(_) => RowKind::Card,
             Kind::Notice(_) => RowKind::Notice,
@@ -132,7 +130,6 @@ pub struct Transcript {
     pub commands: Option<Vec<String>>,
     next_id: usize,
     tool_rows: HashMap<String, usize>,
-    plan_row: Option<usize>,
     /// The turns of the queued rows at the end of `rows`, in the same order.
     queued_turns: Vec<u64>,
     /// The turn that has started and produced nothing yet, so its message can still be taken back.
@@ -281,7 +278,6 @@ impl Transcript {
         self.touch(0);
         self.replaced = true;
         self.tool_rows.clear();
-        self.plan_row = None;
         self.queued_turns.clear();
         self.unanswered_turn = None;
     }
@@ -619,13 +615,8 @@ impl Transcript {
                 }
                 self.touch(row);
             }
-            AgentEvent::Plan { entries } => match self.plan_row {
-                Some(at) => {
-                    self.rows[at].kind = Kind::Plan(entries.clone());
-                    self.touch(at);
-                }
-                None => self.plan_row = Some(self.append(Kind::Plan(entries.clone()), at)),
-            },
+            // The footer carries the steps, which stand above the composer.
+            AgentEvent::Plan { .. } => {}
             AgentEvent::Mode { mode } => {
                 self.append(Kind::Mode(mode.clone()), at);
             }
@@ -1232,12 +1223,11 @@ mod tests {
         ev(&mut t, json!({"kind":"text","text":"Done."}));
         assert!(!t.rows[0].open);
         ev(&mut t, json!({"kind":"plan","entries":[{"content":"a","status":"pending"}]}));
-        ev(&mut t, json!({"kind":"plan","entries":[{"content":"a","status":"completed"}]}));
         ev(&mut t, json!({"kind":"mode","mode":"plan"}));
         ev(&mut t, json!({"kind":"turn_end","turn":1,"stop_reason":"max_tokens"}));
         ev(&mut t, json!({"kind":"error","message":"boom"}));
         assert_eq!(kinds(&t), vec![&Kind::Thought("Planning the change.".into()), &Kind::Reply("Done.".into()),
-            &Kind::Plan(vec![PlanItem { content: "a".into(), status: "completed".into() }]), &Kind::Mode("plan".into()),
+            &Kind::Mode("plan".into()),
             &Kind::Notice("Turn ended: Stopped at its length limit".into()), &Kind::Error("boom".into())]);
         assert_eq!(stop_reason_words("some_odd_reason").as_deref(), Some("Some Odd Reason"));
         assert_eq!(stop_reason_words("end_turn"), None);

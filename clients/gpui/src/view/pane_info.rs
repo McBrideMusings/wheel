@@ -192,6 +192,6 @@ impl Client {
                 this.close_pane_info();
                 cx.notify();
             }))
-            .child(div().absolute().left(px(left)).top(px(top)).child(card))
+            .child(div().absolute().left(px(left)).top(px(top)).child(card.child(super::holes::hole(6.))))
     }
 }

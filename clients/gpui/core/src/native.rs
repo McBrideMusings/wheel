@@ -36,6 +36,8 @@ pub trait Host {
     fn hole_radii(&self, pane: &str, radii: &[f64]);
     /// The pane's view takes no click or scroll.
     fn inert(&self, _pane: &str, _inert: bool) {}
+    /// Every slot, made now or later, takes no click or scroll.
+    fn shield(&self, _on: bool) {}
     /// Round `pane`'s slot itself, as the `clipShape` of the view it stands in for does (0 is square).
     fn corner_radius(&self, pane: &str, radius: f64);
     /// Cut `rect` (the palette's, a sheet's) out of every slot, or close the cut with None.
@@ -517,6 +519,12 @@ impl Native {
     /// Slot `id` lies under the card too.
     pub fn cover_also(&self, id: &str) {
         self.covered.borrow_mut().push(id.to_owned());
+    }
+    /// A popover is open over the window: no native view takes a press until it closes.
+    pub fn shield(&self, on: bool) {
+        if let Some(host) = self.host() {
+            host.shield(on);
+        }
     }
     /// Every slot placed from now on takes no click, and `focus` gives the keyboard to the GPUI view.
     pub fn freeze(&self, frozen: bool) {

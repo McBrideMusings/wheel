@@ -395,6 +395,7 @@ impl Client {
         let refused = self.conversations.errors.contains_key(&agent);
         let card = div().w(px(WIDTH)).flex().flex_col().gap(px(6.)).p(px(10.)).rounded_md().bg(rgb(PANEL)).border_1().border_color(rgb(LINE)).text_color(rgb(TEXT)).text_sm()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(super::holes::hole(6.))
             .child(div().relative().w_full().px_2().py_1().rounded_sm().bg(rgb(BOX)).border_1().border_color(rgb(LINE)).child(field).child(rec("conversations-search")))
             .child(new_row)
             .child(div().h(px(1.)).w_full().bg(rgb(LINE)))

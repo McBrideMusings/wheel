@@ -8257,3 +8257,110 @@ async fn moving_an_agent_pane_to_a_folder_starts_a_new_agent_there() {
     assert_ne!(again["agent"], agent.as_str(), "{again}");
     assert_eq!(again["cwd"], to.as_str(), "{again}");
 }
+
+/// What `agent_steps` answered: each step's words and state, or the error's message.
+async fn steps_reply(ws: &mut Ws, req: u64, agent: &str, change: Option<wheel_proto::StepsChange>) -> Result<Vec<(String, String)>, String> {
+    send(ws, ClientMsg::AgentSteps { req: Some(req), agent: agent.into(), change }).await;
+    loop {
+        match recv(ws).await {
+            ServerMsg::AgentSteps { req: r, entries, .. } if r == req => return Ok(entries.into_iter().map(|e| (e.content, e.status)).collect()),
+            ServerMsg::Error { req: Some(r), message, .. } if r == req => return Err(message),
+            _ => {}
+        }
+    }
+}
+
+fn states(steps: &[(String, String)]) -> Vec<&str> {
+    steps.iter().map(|(_, status)| status.as_str()).collect()
+}
+
+fn set_steps(steps: &[&str], at: usize) -> Option<wheel_proto::StepsChange> {
+    Some(wheel_proto::StepsChange::Set { steps: steps.iter().map(|s| s.to_string()).collect(), at })
+}
+
+/// The steps a client attaching now is told.
+async fn attached_steps(url: &str, agent: &str) -> Vec<String> {
+    let mut ws = connect(url).await;
+    send(&mut ws, ClientMsg::AgentAttach { req: Some(1), agent: agent.into() }).await;
+    footer_until(&mut ws, agent, |_| true).await.steps.into_iter().map(|s| s.status).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn any_harness_lists_its_steps_and_a_finished_list_goes_with_the_next_message() {
+    use wheel_proto::StepsChange;
+    let (url, _, _daemon) = start_daemon_with(env!("CARGO_BIN_EXE_wheel-fake-agent"), None).await;
+    let (_, pane) = space(&url, "/tmp").await;
+    let claude = start_agent(&url, &pane, None).await;
+    let codex = codex_agent(&url).await;
+    let mut ws = connect(&url).await;
+    for agent in [claude.as_str(), codex.as_str()] {
+        send(&mut ws, ClientMsg::AgentAttach { req: Some(899), agent: agent.into() }).await;
+        assert_eq!(steps_reply(&mut ws, 900, agent, None).await, Ok(vec![]));
+        assert_eq!(steps_reply(&mut ws, 901, agent, Some(StepsChange::Next)).await, Err("no steps are set; name them first".into()));
+        let set = steps_reply(&mut ws, 902, agent, set_steps(&["read", "edit", "test"], 2)).await.unwrap();
+        assert_eq!(states(&set), ["completed", "in_progress", "pending"]);
+        assert_eq!(attached_steps(&url, agent).await, ["completed", "in_progress", "pending"]);
+        // An unfinished list stays through the next message; a finished one goes.
+        reply(&mut ws, agent, "hello").await;
+        assert_eq!(states(&steps_reply(&mut ws, 903, agent, None).await.unwrap()), ["completed", "in_progress", "pending"]);
+        assert_eq!(states(&steps_reply(&mut ws, 904, agent, Some(StepsChange::Next)).await.unwrap()), ["completed", "completed", "in_progress"]);
+        steps_reply(&mut ws, 905, agent, Some(StepsChange::Done)).await.unwrap();
+        assert_eq!(attached_steps(&url, agent).await, ["completed"; 3]);
+        reply(&mut ws, agent, "hello again").await;
+        assert_eq!(steps_reply(&mut ws, 906, agent, None).await, Ok(vec![]));
+        steps_reply(&mut ws, 907, agent, set_steps(&["one"], 1)).await.unwrap();
+        assert_eq!(steps_reply(&mut ws, 908, agent, Some(StepsChange::Clear)).await, Ok(vec![]));
+    }
+    // Two agents' commands at once both count.
+    steps_reply(&mut ws, 910, &claude, set_steps(&["a", "b", "c"], 1)).await.unwrap();
+    let mut other = connect(&url).await;
+    let (one, two) = tokio::join!(steps_reply(&mut ws, 911, &claude, Some(StepsChange::Next)), steps_reply(&mut other, 912, &claude, Some(StepsChange::Next)));
+    assert!(one.is_ok() && two.is_ok());
+    assert_eq!(states(&steps_reply(&mut ws, 913, &claude, None).await.unwrap()), ["completed", "completed", "in_progress"]);
+    // A new conversation starts with none.
+    send(&mut ws, ClientMsg::AgentConversationNew { req: Some(914), agent: claude.clone() }).await;
+    while !matches!(recv(&mut ws).await, ServerMsg::Conversation { req: 914, .. }) {}
+    assert_eq!(steps_reply(&mut ws, 915, &claude, None).await, Ok(vec![]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_list_goes_with_a_message_the_running_turn_takes_in() {
+    let url = start_daemon().await;
+    let mut ws = connect(&url).await;
+    let (_, pane) = space(&url, "/tmp").await;
+    let agent = start_agent_as(&url, &pane, None, Some("codex")).await;
+    attach(&mut ws, &agent, 1).await;
+    queue(&mut ws, &agent, "work slowly", 2).await;
+    until_turn_start(&mut ws, 1).await;
+    let mut other = connect(&url).await;
+    steps_reply(&mut other, 3, &agent, set_steps(&["read"], 1)).await.unwrap();
+    steps_reply(&mut other, 4, &agent, Some(wheel_proto::StepsChange::Done)).await.unwrap();
+    queue(&mut ws, &agent, "two", 5).await;
+    assert_eq!(states(&steps_reply(&mut other, 6, &agent, None).await.unwrap()), ["completed"], "a message still waiting takes nothing away");
+    let now = ClientMsg::AgentSendNow { req: Some(7), agent: agent.clone(), turn: 2 };
+    assert_eq!(ok_or_error(&mut ws, now, 7).await, ServerMsg::Ok { req: 7 });
+    events_until_ended(&mut ws, &[1, 2]).await;
+    assert_eq!(steps_reply(&mut other, 8, &agent, None).await, Ok(vec![]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_wheeld_still_holds_an_agents_steps() {
+    let dir = Scratch::new("agent-steps-restart");
+    let state_file = dir.0.join("spaces.json");
+    let command = env!("CARGO_BIN_EXE_wheel-fake-agent");
+    let (url, _, first) = start_daemon_with(command, Some(state_file.clone())).await;
+    let (_, pane) = space(&url, "/tmp").await;
+    let agent = start_agent(&url, &pane, None).await;
+    let mut ws = connect(&url).await;
+    send(&mut ws, ClientMsg::AgentAttach { req: Some(919), agent: agent.clone() }).await;
+    reply(&mut ws, &agent, "first task").await;
+    steps_reply(&mut ws, 920, &agent, set_steps(&["read", "edit"], 2)).await.unwrap();
+    drop(ws);
+    first.abort();
+    let (url, _, _second) = start_daemon_with(command, Some(state_file)).await;
+    let mut ws = connect(&url).await;
+    send(&mut ws, ClientMsg::AgentAttach { req: Some(920), agent: agent.clone() }).await;
+    reply(&mut ws, &agent, "after restart").await;
+    let steps = steps_reply(&mut ws, 921, &agent, Some(wheel_proto::StepsChange::Next)).await.unwrap();
+    assert_eq!(states(&steps), ["completed", "completed"]);
+}

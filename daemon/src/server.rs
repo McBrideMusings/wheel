@@ -17,7 +17,7 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
-use wheel_proto::{AgentPermissions, ClientMsg, ContextUse, ServerMsg};
+use wheel_proto::{AgentPermissions, ClientMsg, ContextUse, PlanItem, ServerMsg};
 
 use crate::perms::Perms;
 use crate::pty::Term;
@@ -37,6 +37,7 @@ pub(crate) struct AgentStart {
     /// The agent's configuration directory, when it is not the one `agent.<name>.home` names.
     pub home: Option<String>,
     pub context: Option<ContextUse>,
+    pub steps: Vec<PlanItem>,
     pub model: Option<String>,
     pub permissions: AgentPermissions,
     /// Environment values picked for the agent (`pane_reload`'s `set`), other than its home
@@ -1141,6 +1142,7 @@ impl AppState {
             fork,
             home,
             context,
+            steps,
             model,
             permissions,
             env: picked,
@@ -1167,6 +1169,7 @@ impl AppState {
             conversation,
             fork,
             context,
+            steps,
             on_saved: Some(Arc::new({
                 let me = self.me.clone();
                 move || {
@@ -2560,6 +2563,27 @@ async fn handle(
                 Some(failed(req, message))
             }
         },
+        ClientMsg::AgentSteps { req, agent, change } => {
+            let what = change.as_ref().map(|c| match c {
+                wheel_proto::StepsChange::Set { .. } => "set",
+                wheel_proto::StepsChange::Next => "next",
+                wheel_proto::StepsChange::Done => "done",
+                wheel_proto::StepsChange::Clear => "clear",
+            });
+            match state.agent_steps(&agent, change) {
+                Ok((agent, entries)) => {
+                    if let Some(change) = what {
+                        let done = entries.iter().filter(|e| e.status == "completed").count();
+                        tracing::info!(%peer, %agent, change, done, total = entries.len(), "agent steps");
+                    }
+                    req.map(|req| ServerMsg::AgentSteps { req, agent, entries })
+                }
+                Err(message) => {
+                    tracing::warn!(%peer, %agent, change = what, %message, "agent steps refused");
+                    Some(failed(req, message))
+                }
+            }
+        }
         ClientMsg::AgentWait {
             req,
             agent,

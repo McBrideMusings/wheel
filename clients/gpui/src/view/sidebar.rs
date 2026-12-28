@@ -1519,9 +1519,6 @@ impl Client {
     }
     /// The pane host's hole for the menu or the preview, which sit over the grid's native views.
     pub(super) fn sync_sidebar_overlay(&mut self) {
-        if self.command_palette.is_some() || self.shortcuts_open || self.confirmation.is_some() || self.pairing.open || self.procs.open.is_some() || self.title_menu.is_some() {
-            return;
-        }
         // GPUI draws over the native views only inside one rect: the open menu, else the lit drop
         // zone, else the preview card.
         let rect = if let Some((space, x, y)) = self.space_menu.clone() {

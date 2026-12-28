@@ -173,7 +173,7 @@ impl Client {
             let placement = (at(b), hidden, holes);
             if self.card_views.get(&slot.id) != Some(&placement) {
                 self.native.hole_radii(&slot.id, &self.hole_radii(&placement.2));
-                self.native.place(&slot.id, placement.0, placement.1, &placement.2, if covered { 0.35 } else { 1. });
+                self.native.place(&slot.id, placement.0, placement.1, &placement.2, (if covered { 0.35 } else { 1. }) * self.scrim_dim());
                 self.card_views.insert(slot.id.clone(), placement);
             }
         }

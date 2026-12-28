@@ -314,9 +314,9 @@ def fixture():
             port = listener.getsockname()[1]
         url = f'ws://127.0.0.1:{port}/ws'
         token = root / 'support/token'
-        for executable in ['wheeld', 'wheel']:
+        for executable in ['wheeld', 'wheeld-tty', 'wheel']:
             shutil.copy2(built(executable), root / executable)
-        for executable in ['wheeld', 'wheel']:
+        for executable in ['wheeld', 'wheeld-tty', 'wheel']:
             subprocess.run(['codesign', '--force', '--sign', '-', str(root / executable)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
         def cli(*args):

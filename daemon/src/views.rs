@@ -208,6 +208,7 @@ impl AppState {
             state: None,
             model: None,
             context: None,
+            steps: Vec::new(),
             // The home Claude Code ran the conversation in is picked, so a restart finds it there;
             // the terminal's other picks stay the pane's.
             place: AgentPlace::boxed({

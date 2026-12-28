@@ -1093,6 +1093,17 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         artifact: Option<String>,
     },
+    /// Read or change the steps an agent lists for its work, whatever its harness. With no
+    /// `change` nothing is posted. A change arrives as a `plan` agent event holding the whole
+    /// list, in the turn running or between turns. Replies `agent_steps` with the list as it now
+    /// is; fails on a blank step, a list too long, or moving on in a list that is not there.
+    AgentSteps {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        agent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change: Option<StepsChange>,
+    },
     /// Wait until an agent is ready, up to `timeout_secs`. Replies `agent_waited`, whose
     /// `ready` is false when the time ran out first; an error when the agent gave up.
     AgentWait {
@@ -3094,6 +3105,12 @@ pub enum ServerMsg {
     UsageChanged {
         board: UsageBoard,
     },
+    /// The answer to `agent_steps`: the agent's steps, in order; none when it lists none.
+    AgentSteps {
+        req: u64,
+        agent: String,
+        entries: Vec<PlanItem>,
+    },
     /// The message is queued as `turn`; its `user`, `turn_start`, `turn_end` and `error` events
     /// carry this id.
     AgentQueued {
@@ -3942,6 +3959,7 @@ impl ServerMsg {
             | ServerMsg::Pairing { req, .. }
             | ServerMsg::WindowReply { req, .. }
             | ServerMsg::Devices { req, .. }
+            | ServerMsg::AgentSteps { req, .. }
             | ServerMsg::AgentQueued { req, .. }
             | ServerMsg::AgentInTerminal { req, .. }
             | ServerMsg::AgentTyped { req, .. }
@@ -4640,10 +4658,26 @@ pub enum CardRef {
     Unknown,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// A step of an agent's work; `status` is `pending`, `in_progress` or `completed`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PlanItem {
     pub content: String,
     pub status: String,
+}
+
+/// What `agent_steps` does to an agent's steps.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum StepsChange {
+    /// A new list in place of the old one, with step `at` (from 1) in progress and those before
+    /// it done.
+    Set { steps: Vec<String>, at: usize },
+    /// The step in progress is done and the next one begins; after the last, every step is done.
+    Next,
+    /// Every step is done.
+    Done,
+    /// No list.
+    Clear,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -5407,6 +5441,10 @@ pub struct AgentFooter {
     /// carries its `end`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub finished: Vec<BackgroundTask>,
+    /// The steps the agent lists for its work, in order: what `agent_steps` or the agent's own
+    /// `plan` event last set. A finished list goes when the next message starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<PlanItem>,
     /// Whether the agent stops one running task on request (`task_stop`); Claude Code does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stops_tasks: bool,
@@ -6195,6 +6233,8 @@ pub enum PaneKind {
         /// The conversation's context use as last reported, saved with the layout so a restarted
         /// daemon shows it before the agent speaks again.
         context: Option<ContextUse>,
+        /// The steps the agent lists for its work, saved for the same reason.
+        steps: Vec<PlanItem>,
         place: Option<Box<AgentPlace>>,
         /// The permission mode and sandbox the agent was started with; in a layout listing
         /// (`status`) `permission_mode` is the mode the running agent is in now.
@@ -6455,6 +6495,8 @@ enum KnownPaneKind {
         model: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         context: Option<ContextUse>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steps: Vec<PlanItem>,
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         env: std::collections::BTreeMap<String, String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6541,6 +6583,7 @@ impl Serialize for PaneKind {
                 state,
                 model,
                 context,
+                steps,
                 place,
                 permissions,
                 login,
@@ -6554,6 +6597,7 @@ impl Serialize for PaneKind {
                     state: state.as_deref().cloned(),
                     model: model.clone(),
                     context: *context,
+                    steps: steps.clone(),
                     env: place.as_ref().map(|p| p.env.clone()).unwrap_or_default(),
                     permission_mode: permissions.as_ref().and_then(|p| p.permission_mode.clone()),
                     sandbox: permissions.as_ref().and_then(|p| p.sandbox.clone()),
@@ -6661,6 +6705,7 @@ impl<'de> Deserialize<'de> for PaneKind {
                 state,
                 model,
                 context,
+                steps,
                 env,
                 permission_mode,
                 sandbox,
@@ -6675,6 +6720,7 @@ impl<'de> Deserialize<'de> for PaneKind {
                 state: state.map(Box::new),
                 model,
                 context,
+                steps,
                 place: AgentPlace::boxed(env),
                 permissions: AgentPermissions::boxed(
                     permission_mode,

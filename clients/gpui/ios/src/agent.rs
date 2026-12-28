@@ -199,7 +199,8 @@ impl Phone {
         let status = self.status_line(card.is_some());
         let status_h = if status.is_some() { crate::tasks::STATUS_LINE } else { 0. };
         let tasks = self.task_rows(&key, cx);
-        let tasks_h = tasks.as_ref().map_or(0., |t| t.0);
+        let steps = self.step_rows(&key, cx);
+        let tasks_h = tasks.as_ref().map_or(0., |t| t.0) + steps.as_ref().map_or(0., |s| s.0);
         let column_h = (h - composer.0 - COMPOSER_ABOVE - card_h - status_h - tasks_h).max(1.);
         let chat = &self.chats[&key];
         let column = div().flex_none().w_full().h(px(column_h));
@@ -219,6 +220,7 @@ impl Phone {
             .text_color(rgb(racks::TEXT_PRIMARY))
             .child(column)
             .children(status)
+            .children(steps.map(|s| s.1))
             .children(tasks.map(|t| t.1))
             .children(card.map(|c| c.1))
             .child(composer.1.mt(px(COMPOSER_ABOVE)))
@@ -494,18 +496,6 @@ impl Phone {
                 }
                 Kind::Thought(_) => lines.thought_el(t, ix, &mut texts),
                 Kind::Tool { .. } => lines.tool_line(t, ix, &mut texts),
-                Kind::Plan(entries) => {
-                    let mut plan = div().flex().flex_col().text_color(rgb(racks::TEXT_SECONDARY));
-                    for e in entries {
-                        let mark = match e.status.as_str() {
-                            "completed" => "☑",
-                            "in_progress" => "◐",
-                            _ => "☐",
-                        };
-                        plan = plan.child(texts.inline("plan", &Text { text: format!("{mark} {}", e.content), runs: vec![] }, racks::TEXT_SECONDARY));
-                    }
-                    plan
-                }
                 Kind::Mode(m) => div().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).child(format!("Mode: {m}")),
                 Kind::Card(card) => self.card_row(chat.server, ix, card, cx),
                 Kind::Notice(x) => div().text_xs().text_color(rgb(racks::TEXT_SECONDARY)).child(texts.inline("notice", &Text { text: x.clone(), runs: vec![] }, racks::TEXT_SECONDARY)),

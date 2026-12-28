@@ -89,6 +89,8 @@ pub struct SlotIvars {
     passes_scroll: Cell<bool>,
     /// Takes no click or scroll: its server is restarting.
     inert: Cell<bool>,
+    /// Takes no click or scroll: a popover is open over the window.
+    shielded: Cell<bool>,
 }
 
 define_class!(
@@ -108,7 +110,7 @@ define_class!(
         #[unsafe(method(hitTest:))]
         fn hit_test(&self, point: NSPoint) -> *mut NSView {
             let local = self.convertPoint_fromView(point, unsafe { self.superview() }.as_deref());
-            if self.ivars().inert.get() || self.ivars().holes.borrow().iter().any(|h| contains(*h, local)) {
+            if self.ivars().inert.get() || self.ivars().shielded.get() || self.ivars().holes.borrow().iter().any(|h| contains(*h, local)) {
                 return std::ptr::null_mut();
             }
             // SAFETY: NSView's own hitTest:, which returns an autoreleased view or nil.
@@ -219,6 +221,8 @@ pub struct PaneHost {
     slots: RefCell<HashMap<String, Retained<Slot>>>,
     /// The rect cut out of every slot while the palette or a sheet is open, the root's coordinates.
     overlay: Cell<Option<NSRect>>,
+    /// A popover is open: every slot, one made under it included, takes no press.
+    shielded: Cell<bool>,
     /// The view the check's last press or move reached: its drag and release go there too.
     mouse_target: RefCell<Option<Retained<NSView>>>,
     mouse_number: Cell<isize>,
@@ -251,6 +255,7 @@ impl PaneHost {
             frames,
             slots: RefCell::default(),
             overlay: Cell::new(None),
+            shielded: Cell::new(false),
             mouse_target: RefCell::default(),
             mouse_number: Cell::new(0),
             press_monitor: RefCell::default(),
@@ -368,6 +373,7 @@ impl Host for PaneHost {
         let mut slots = self.slots.borrow_mut();
         let slot = slots.entry(pane.to_owned()).or_insert_with(|| {
             let slot = Slot::new();
+            slot.ivars().shielded.set(self.shielded.get());
             self.root.addSubview(&slot);
             slot
         });
@@ -402,6 +408,13 @@ impl Host for PaneHost {
     fn inert(&self, pane: &str, inert: bool) {
         if let Some(slot) = self.slots.borrow().get(pane) {
             slot.ivars().inert.set(inert);
+        }
+    }
+
+    fn shield(&self, on: bool) {
+        self.shielded.set(on);
+        for slot in self.slots.borrow().values() {
+            slot.ivars().shielded.set(on);
         }
     }
 
@@ -549,7 +562,7 @@ impl Host for PaneHost {
             .map(|(id, s)| {
                 let facts = json!({
                     "hidden": s.isHidden(), "alpha": s.alphaValue(), "frame_top": top(s.frame()),
-                    "masked": s.layer().is_some_and(|l| l.mask().is_some()), "corner_radius": s.layer().map_or(0., |l| l.cornerRadius()), "holes": *s.ivars().holes_top.borrow(), "mask_rects": s.ivars().shown.get(),
+                    "masked": s.layer().is_some_and(|l| l.mask().is_some()), "corner_radius": s.layer().map_or(0., |l| l.cornerRadius()), "shielded": s.ivars().shielded.get(), "holes": *s.ivars().holes_top.borrow(), "mask_rects": s.ivars().shown.get(),
                 });
                 let mut facts = facts;
                 if let Some(map) = maps.get(id) {

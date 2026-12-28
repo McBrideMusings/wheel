@@ -4,6 +4,7 @@
 //! `RunningMark.swift`, `apple/WheelKit/Sources/WheelKit/AgentFooter.swift`'s `RunningTask`).
 //! The tasks come from the footer (`AgentFooter::tasks`); `task_output` reads a shell's output.
 use std::collections::{HashMap, HashSet};
+use wheel_chat::steps::{StepEntry, StepList};
 use wheel_chat::subagents::{SubagentTask, Subagents};
 use wheel_proto::{BackgroundTask, StepState, TaskKind, TaskStatus, TaskStep};
 
@@ -27,6 +28,8 @@ pub struct AgentTasks {
     pub full: Option<String>,
     /// The subagents' line above the composer is open to a row each.
     pub subagents: bool,
+    /// The key of the step list the person opened to every step.
+    pub steps: Option<String>,
     /// The output last read for each task, and whether earlier output was left out.
     pub outputs: HashMap<String, (String, bool)>,
     /// The `output_bytes` each task had when its output was last asked for.
@@ -93,6 +96,20 @@ pub fn corner_fits(pane: f32, chat: f32) -> bool {
 /// The height of the subagents above the composer: their line, and a row each while open.
 pub fn subagents_height(list: &Subagents, open: bool) -> f32 {
     4. + 2. + ROW + if open { list.rows.len() as f32 * ROW } else { 0. }
+}
+
+/// The steps an agent lists for its work, whose turn runs while it is `busy`.
+pub fn steps(steps: &[wheel_proto::PlanItem], busy: bool) -> Option<StepList> {
+    let entries = steps.iter().map(|s| StepEntry { text: s.content.clone(), status: s.status.clone() }).collect();
+    wheel_chat::steps::step_list(entries, busy)
+}
+
+/// The rows of an open list on screen before it scrolls.
+pub const STEPS_SHOWN: usize = 10;
+
+/// The height of the step list above the composer: its count, and the rows it shows under it.
+pub fn steps_height(list: &StepList, open: bool) -> f32 {
+    4. + 2. + (1 + wheel_chat::steps::step_rows(list, open).len().min(STEPS_SHOWN)) as f32 * ROW
 }
 
 /// Seconds the task has run at `now` (unix ms).
@@ -509,6 +526,17 @@ pub fn strip_height(tasks: &[BackgroundTask], open: &HashSet<String>, all: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_list_takes_a_row_for_its_count_and_each_step_it_shows() {
+        let step = |status: &str| wheel_proto::PlanItem { content: "s".into(), status: status.into() };
+        let of = |states: &[&str]| steps(&states.iter().map(|s| step(s)).collect::<Vec<_>>(), true).unwrap();
+        let list = of(&["completed", "in_progress", "pending", "pending"]);
+        assert_eq!((steps_height(&list, false), steps_height(&list, true)), (6. + 3. * ROW, 6. + 5. * ROW));
+        assert_eq!(steps_height(&of(&["completed"]), false), 6. + ROW);
+        assert_eq!(steps_height(&of(&["pending"; 40]), true), 6. + 11. * ROW);
+        assert!(steps(&[], true).is_none());
+    }
 
     #[test]
     fn a_workflow_lists_every_phase_and_opens_the_running_one() {

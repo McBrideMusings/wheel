@@ -5,7 +5,7 @@
 ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 PROJECT_TOOLS := $(ROOT)/.claude/skills/project-verify/tools
 
-.PHONY: help build-server dev test chat-lib test-rust test-fast test-wheelkit test-wheelui test-wheelluau test-scripts vet fmt kill \
+.PHONY: help build-server dev test test-land test-mac test-rust-remote chat-lib test-rust test-fast test-wheelkit test-wheelui test-wheelluau test-scripts vet fmt kill \
 	deploy-client deploy-dev restart-server restart-server-dev deploy-linux add-linux-host restart-server-linux deploy-linux-plugins deploy-phone deploy-phone-ota ios-check \
 	grid-motion idle-chat lsregister-prune icon-render \
 	snapshot-deploy-client snapshot-deploy-dev snapshot-deploy-linux
@@ -20,6 +20,16 @@ dev: ## Run wheeld from source on its default port
 	cd $(ROOT) && cargo build --bin wheeld-tty && cargo run --bin wheeld
 
 test: test-rust test-wheelkit test-wheelui test-wheelluau test-scripts ## Run every test suite
+
+# Only HEAD is tested, so commit first. The two halves run on different machines, at the same time.
+test-land: ## Every suite, as a landing runs it: the Rust tests on WHEEL_BUILD_HOST, the Swift and shell tests here
+	$(MAKE) -j2 test-rust-remote test-mac
+
+test-rust-remote: ## test-rust for HEAD on WHEEL_BUILD_HOST
+	$(ROOT)/tools/test-rust-remote.sh
+
+test-mac: ## The Swift and shell suites, one after another
+	$(MAKE) -j1 test-wheelkit test-wheelui test-wheelluau test-scripts
 
 test-rust: ## Every Rust test through cargo-nextest (tools/nextest), then the doctests
 	cd $(ROOT) && tools/nextest run --no-run
@@ -50,6 +60,7 @@ test-scripts: ## The shell tests that need no daemon or app
 	bash $(ROOT)/tools/tests/snapshot-run.sh
 	bash $(ROOT)/tools/tests/prune-objects.sh
 	bash $(ROOT)/tools/tests/linux-hosts.sh
+	bash $(ROOT)/tools/tests/test-rust-remote.sh
 	bash $(ROOT)/tools/tests/linux-pages.sh
 	[ "$$(uname -s)" != Linux ] || bash $(ROOT)/tools/tests/linux-plugins.sh
 	node --test $(ROOT)/daemon/tests/page_app.test.mjs $(ROOT)/daemon/tests/page_stream.test.mjs

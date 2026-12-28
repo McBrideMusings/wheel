@@ -127,14 +127,6 @@ public struct RowView: View {
             ReasoningLine(chat: chat, row: row, text: text, context: context)
         case let .tool(title, kind, status, content, detail):
             ToolLine(chat: chat, row: row, title: title, kind: kind, status: status, content: content, detail: detail, context: context)
-        case let .plan(entries):
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                    Label(entry.content, systemImage: entry.status == "completed" ? "checkmark.square" : "square")
-                        .font(look.line)
-                        .foregroundStyle(entry.status == "completed" ? .secondary : .primary)
-                }
-            }
         case let .mode(mode):
             Label("Mode: \(mode)", systemImage: "arrow.triangle.swap").font(look.meta).foregroundStyle(.secondary)
         case let .notice(text):

@@ -135,7 +135,7 @@ private struct TaskRow: View {
 }
 
 /// A row draws shorter than a hit target, and every row opens the same sheet, so neighbours may overlap.
-private struct TaskRowHit: Shape {
+struct TaskRowHit: Shape {
     func path(in rect: CGRect) -> Path {
         Path(rect.insetBy(dx: 0, dy: min(0, (rect.height - Racks.Space.hitTarget) / 2)))
     }

@@ -841,10 +841,26 @@ impl Term {
     }
 
     /// Hang up the shell (SIGHUP). Its exit arrives as usual once it is gone.
-    pub fn kill(&self) {
+    pub fn kill(self: &Arc<Self>) {
         if let Err(e) = self.killer.lock().unwrap().kill() {
             // ESRCH: the shell already exited.
             tracing::debug!(term = %self.id, error = %e, "kill");
+            return;
+        }
+        let Some(pid) = self.pid else { return };
+        let term = self.clone();
+        let again = std::thread::Builder::new().name(format!("pty-k-{}", self.id)).spawn(move || {
+            // bash at its prompt acts on a SIGHUP that came while it waits for a key. One that came
+            // just before is only noted, and the shell sits there until a second one.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            // The shell is reaped under this lock, so its pid cannot name another process here.
+            let end = term.end.lock().unwrap();
+            if end.is_none() && !term.exited.load(Ordering::SeqCst) {
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGHUP) };
+            }
+        });
+        if let Err(e) = again {
+            tracing::warn!(term = %self.id, error = %e, "no thread to hang the shell up again");
         }
     }
 
@@ -1580,6 +1596,25 @@ mod tests {
         let (_, end) = adopted.read_text(Some("again-42"), crate::test_support::HANG).await;
         assert_eq!(end, ReadEnd::Matched);
         adopted.kill();
+    }
+
+    /// A shell that only notes the first hang-up, as bash can, still ends.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shell_that_only_notes_its_hang_up_still_ends() {
+        let mut cmd = Spawn::new("/bin/sh");
+        cmd.args(["-c", "trap 'n=$((n+1)); [ $n -lt 2 ] || exit 3' HUP; sleep 30 </dev/null >/dev/null 2>&1 & echo ready-$((40+2)); while :; do wait; done"]);
+        let (_dir, helper) = tty_helper();
+        let term = tokio::task::spawn_blocking(move || {
+            Term::spawn_with("t3".into(), "/".into(), cmd, (80, 24), callbacks(), &helper)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let (_, end) = term.read_text(Some("ready-42"), crate::test_support::HANG).await;
+        assert_eq!(end, ReadEnd::Matched);
+        term.kill();
+        let (_, end) = term.read_text(None, std::time::Duration::from_secs(5)).await;
+        assert_eq!(end, ReadEnd::Exited(Some(3)));
     }
 
     /// A terminal whose shell exited before the freeze comes back exited, with its status and

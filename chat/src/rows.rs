@@ -43,7 +43,6 @@ pub enum RowKind {
         #[serde(default)]
         detail: Option<String>,
     },
-    Plan,
     Mode,
     Notice,
     Error,

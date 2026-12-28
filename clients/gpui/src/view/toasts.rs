@@ -570,7 +570,7 @@ impl Client {
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(div().w_full().flex().justify_between().items_center().child(div().font_weight(FontWeight::SEMIBOLD).child("Pair a device"))
                 .child(div().px_2().rounded_sm().cursor_pointer().bg(rgb(BOX)).child("×").on_mouse_down(MouseButton::Left, click(cx, |this| this.close_pairing_window()))))
-            .child(code).child(status).child(buttons).child(details_toggle);
+            .child(super::holes::hole(6.)).child(code).child(status).child(buttons).child(details_toggle);
         if p.details_open {
             let info = self.settings.devices.info.as_ref();
             let row = |label: &str, value: String| div().flex().gap_2().text_xs().child(div().w(px(88.)).flex_none().text_color(rgb(DIM)).child(label.to_owned())).child(div().flex_1().min_w(px(0.)).child(value));
@@ -588,7 +588,7 @@ impl Client {
             }
             card = card.child(details);
         }
-        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).flex().justify_center().items_center()
+        div().absolute().left_0().top_0().w(px(width)).h(px(height)).bg(rgba(crate::racks::SCRIM_RGBA)).child(super::holes::scrim()).flex().justify_center().items_center()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(card)
     }
