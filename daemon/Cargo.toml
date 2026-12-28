@@ -10,7 +10,7 @@ path = "src/lib.rs"
 name = "wheeld"
 path = "src/main.rs"
 
-# A new terminal's first step on macOS. Outside `src/bin`, so wheeld's source hash covers it.
+# A command's warden, and a new terminal's first step on macOS. Outside `src/bin`, so wheeld's source hash covers it.
 [[bin]]
 name = "wheeld-tty"
 path = "src/tty_helper.rs"

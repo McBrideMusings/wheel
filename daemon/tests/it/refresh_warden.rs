@@ -29,7 +29,7 @@ fn the_group_dies_with_the_wardens_parent() {
     let mut shell = Command::new("sh")
         .arg("-c")
         .arg(r#""$0" --refresh-warden & sleep 300 & echo "sleep $!"; read _"#)
-        .arg(env!("CARGO_BIN_EXE_wheeld"))
+        .arg(env!("CARGO_BIN_EXE_wheeld-tty"))
         .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

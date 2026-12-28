@@ -1,4 +1,10 @@
-//! `wheeld-tty <program> <argv0> [args…]`: the step that gives a new terminal on macOS its
+//! The small program beside `wheeld`, for what must not run as `wheeld` itself.
+//!
+//! `wheeld-tty --refresh-warden` is a command's warden ([`warden`]). It is this program because
+//! macOS holds a program it has not run before until it has scanned it, which takes seconds for a
+//! file the size of `wheeld`.
+//!
+//! `wheeld-tty <program> <argv0> [args…]` is the step that gives a new terminal on macOS its
 //! controlling terminal. macOS gives a session one only when its leader asks, which posix_spawn
 //! cannot do for it. Started as a session leader with the terminal on stdin, it takes it and execs
 //! the program.
@@ -10,12 +16,37 @@
 
 use std::os::unix::process::CommandExt as _;
 
+mod exit_watch;
 mod tty_report;
+use exit_watch::{wait_exit, watch_exit, ARMED, WARDEN_ARG};
 use tty_report::REPORT;
+
+/// Watch the parent that started this process, and when it exits, kill this process's group — the
+/// command and everything it started — and with it this process.
+fn warden() -> ! {
+    // SAFETY: each call takes integers or a descriptor this function made.
+    unsafe {
+        let parent = libc::getppid();
+        // The watch names a pid; the parent check after it is what says that pid is still the
+        // process that started this one, and not one handed the pid after wheeld already died.
+        let watch = if parent > 1 { watch_exit(parent) } else { None };
+        if let Some(watch) = watch.filter(|_| libc::getppid() == parent) {
+            println!("{ARMED}");
+            wait_exit(watch);
+        }
+        libc::killpg(libc::getpgrp(), libc::SIGKILL);
+        libc::_exit(1)
+    }
+}
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    let (Some(program), Some(argv0)) = (args.next(), args.next()) else {
+    let first = args.next();
+    // A terminal's program is an absolute path, so it is never this argument.
+    if first.as_deref() == Some(std::ffi::OsStr::new(WARDEN_ARG)) {
+        warden();
+    }
+    let (Some(program), Some(argv0)) = (first, args.next()) else {
         std::process::exit(2);
     };
     // SAFETY: writes one byte of a static; the other calls take integers only. Close-on-exec makes

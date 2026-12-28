@@ -23,6 +23,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wheel_proto::{ArtifactRef, ArtifactScope, RefreshInfo, RunInfo, TimerState};
 
 use crate::artifacts::Entry;
+use crate::exit_watch::{ARMED, WARDEN_ARG};
+use crate::posix_spawn::TTY_HELPER;
 use crate::server::AppState;
 
 /// How much of a run's standard error a reader gets, in bytes off the end: enough to say why a
@@ -109,8 +111,8 @@ pub(crate) struct Refresh {
     entry: PathBuf,
     /// The pane's data directory: the one place the command is given to write.
     data: PathBuf,
-    /// The program each run starts as its warden: `wheeld` itself.
-    warden: PathBuf,
+    /// `wheeld` itself, which each run's warden lies beside.
+    wheeld: PathBuf,
     /// The daemon's PATH, which each run's command is given as it starts.
     path: Arc<Mutex<wheel_proto::LoginPath>>,
     /// Where `wheel` reaches this daemon, and the instance directory holding its bin: what a run's
@@ -306,7 +308,7 @@ impl Refresh {
         // Declared before the run's future, so it drops after it: a pane that closes mid-run aborts
         // the task holding this, and the limit below drops the run, and either way the whole group
         // dies rather than writing on into a directory nothing serves.
-        let mut group = match Group::arm(&self.pane, &self.warden).await {
+        let mut group = match Group::arm(&self.pane, &self.wheeld).await {
             Ok(group) => group,
             Err(e) => return (None, Some(e), String::new()),
         };
@@ -488,7 +490,7 @@ impl Drop for Refresher {
 ///
 /// All of that runs inside wheeld, so a daemon killed with SIGKILL or crashing would leave the
 /// group running with nothing to stop it — macOS has no signal that tells a child its parent died.
-/// The warden covers that. It is wheeld itself, started as [`WARDEN_ARG`] before the shell exists,
+/// The warden covers that. It is `wheeld-tty` started with [`WARDEN_ARG`] before the shell exists,
 /// leading the group the shell then joins; it asks the kernel to wake it when its parent exits
 /// (kqueue's `NOTE_EXIT`) and kills its own group when that happens, at that moment and with no
 /// restart needed. It holds nothing of wheeld's — no pipe, no descriptor — so no other process
@@ -502,20 +504,16 @@ pub(crate) struct Group<'a> {
     _warden: tokio::process::Child,
 }
 
-/// The argument that starts `wheeld` as a refresh's warden rather than as the daemon.
-pub const WARDEN_ARG: &str = "--refresh-warden";
-
-/// What a warden prints once it is watching its parent, so a run never starts unwatched.
-const ARMED: &str = "armed";
-
-/// How long a warden has to say it is watching. It is one exec and two system calls.
+/// How long a warden has to say it is watching. It is one exec of a small program and two system
+/// calls: macOS holds a program it has not run before until it has scanned it, seconds for `wheeld`.
 const WARDEN_START: Duration = Duration::from_secs(5);
 
 impl<'a> Group<'a> {
-    /// Start a run's warden, `program` with [`WARDEN_ARG`], as the leader of a new group, and wait
-    /// for it to say it is watching wheeld.
-    pub(crate) async fn arm(pane: &'a str, program: &Path) -> Result<Group<'a>, String> {
-        let mut warden = tokio::process::Command::new(program)
+    /// Start a run's warden, the [`TTY_HELPER`] beside `wheeld` with [`WARDEN_ARG`], as the leader
+    /// of a new group, and wait for it to say it is watching wheeld.
+    pub(crate) async fn arm(pane: &'a str, wheeld: &Path) -> Result<Group<'a>, String> {
+        let program = wheeld.with_file_name(TTY_HELPER);
+        let mut warden = tokio::process::Command::new(&program)
             .arg(WARDEN_ARG)
             .current_dir("/")
             .stdin(Stdio::null())
@@ -603,68 +601,6 @@ impl Drop for Group<'_> {
         // The warden goes with the group; tokio reaps it in the background once it is dropped.
         self.kill();
     }
-}
-
-/// Run as a refresh's warden: watch the parent that started this process, and when it exits, kill
-/// this process's group — the refresh command and everything it started — and with it this process.
-/// `wheeld` calls this for [`WARDEN_ARG`] before it starts a runtime, a thread or anything else.
-pub fn warden() -> ! {
-    // SAFETY: each call takes integers or a descriptor this function made.
-    unsafe {
-        let parent = libc::getppid();
-        // The watch names a pid; the parent check after it is what says that pid is still the
-        // process that started this one, and not one handed the pid after wheeld already died.
-        let watch = if parent > 1 { watch_exit(parent) } else { None };
-        if let Some(watch) = watch.filter(|_| libc::getppid() == parent) {
-            println!("{ARMED}");
-            wait_exit(watch);
-        }
-        libc::killpg(libc::getpgrp(), libc::SIGKILL);
-        libc::_exit(1)
-    }
-}
-
-/// A kqueue that fires when `pid` exits, or None when the system refused the watch.
-#[cfg(target_os = "macos")]
-pub(crate) unsafe fn watch_exit(pid: libc::pid_t) -> Option<libc::c_int> {
-    let kq = libc::kqueue();
-    let change = libc::kevent {
-        ident: pid as libc::uintptr_t,
-        filter: libc::EVFILT_PROC,
-        flags: libc::EV_ADD,
-        fflags: libc::NOTE_EXIT,
-        data: 0,
-        udata: std::ptr::null_mut(),
-    };
-    // SAFETY: `change` is a `kevent` on this stack, valid for the call.
-    (kq >= 0 && libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) == 0)
-        .then_some(kq)
-}
-
-/// Block until the watch from [`watch_exit`] fires.
-#[cfg(target_os = "macos")]
-pub(crate) unsafe fn wait_exit(kq: libc::c_int) {
-    let mut fired: libc::kevent = std::mem::zeroed();
-    while libc::kevent(kq, std::ptr::null(), 0, &mut fired, 1, std::ptr::null()) < 0
-        && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
-    {}
-}
-
-/// A pidfd that becomes readable when `pid` exits, or None when the system refused it.
-#[cfg(target_os = "linux")]
-pub(crate) unsafe fn watch_exit(pid: libc::pid_t) -> Option<libc::c_int> {
-    let fd = libc::syscall(libc::SYS_pidfd_open, pid, 0) as libc::c_int;
-    (fd >= 0).then_some(fd)
-}
-
-/// Block until the watch from [`watch_exit`] fires.
-#[cfg(target_os = "linux")]
-pub(crate) unsafe fn wait_exit(fd: libc::c_int) {
-    let mut ready = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-    // SAFETY: `ready` is a `pollfd` on this stack, valid for the call.
-    while libc::poll(&mut ready, 1, -1) < 0
-        && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
-    {}
 }
 
 /// The end of a stream and how long the whole stream was. It keeps one byte more than
@@ -764,7 +700,7 @@ impl AppState {
             runs_in,
             entry,
             data,
-            warden: self.warden.clone(),
+            wheeld: self.wheeld.clone(),
             path: self.login_path.clone(),
             control: self.control.lock().unwrap().clone(),
             instance_dir: self.instance_dir.clone(),

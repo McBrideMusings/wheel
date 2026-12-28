@@ -165,10 +165,6 @@ Run `wheeld --help` for every option.
 ";
 
 fn main() -> anyhow::Result<()> {
-    // A refresh's warden is this binary, and it must be watching before anything else runs.
-    if std::env::args().nth(1).as_deref() == Some(wheeld::WARDEN_ARG) {
-        wheeld::warden();
-    }
     // Before any thread starts: the variable is only for this process.
     let handoff = wheeld::handoff::take_env();
     // A Linux wheeld is used from another machine: nothing it starts may reach this one's desktop
@@ -526,8 +522,8 @@ async fn start(
     let listener_addr = listener.local_addr()?;
     tracing::info!(listen = %args.listen, instance = %args.instance, log = %log_path.display(), token_file = %token_path.display(), "wheeld listening");
     tracing::info!(support = %support.display(), "instance directory");
-    let warden = std::env::current_exe()?;
-    tracing::info!(warden = %warden.display(), "refresh warden program");
+    let wheeld = std::env::current_exe()?;
+    tracing::info!(wheeld = %wheeld.display(), "helper programs lie beside");
     let machine_file = args
         .machine_file
         .unwrap_or_else(|| home().join(".wheel/wheel.toml"));
@@ -537,7 +533,7 @@ async fn start(
         token,
         support.clone(),
         machine_file,
-        warden,
+        wheeld,
     );
     tracing::info!(instance = %instance.name, throwaway = instance.throwaway, "instance; a throwaway reads neither logs.push_url nor remote.listen");
     state.set_instance(instance);

@@ -105,7 +105,7 @@ echo "current=$(basename "$(readlink "$root/current" 2>/dev/null || echo none)")
 echo "pid=$(systemctl --user show -p MainPID --value "$1.service" 2>/dev/null || echo 0)"
 EOF
 )"
-  report="$(COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$ROOT/target/$TARGET/release" wheeld wheel wheel-commands -C "$ROOT/daemon/linux" wheel-restart | remote "$stage")" ||
+  report="$(COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$ROOT/target/$TARGET/release" wheeld wheeld-tty wheel wheel-commands -C "$ROOT/daemon/linux" wheel-restart | remote "$stage")" ||
     fail "staging on the host failed; nothing new was staged"
   staged="$(sed -n 's/^staged=//p' <<<"$report")"
   current="$(sed -n 's/^current=//p' <<<"$report")"
