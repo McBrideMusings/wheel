@@ -2351,8 +2351,9 @@ impl Agent {
         }
         tracing::info!(agent = %self.name, conversation = %conversation.id(), start_ms, "agent ready");
         self.ready_this_run.store(true, Ordering::SeqCst);
-        self.settle(Ok(()));
+        // State first: whoever `settle` wakes reads the state.
         self.set_state(idle(queue.len() + steered.len()));
+        self.settle(Ok(()));
         self.refresh_git();
 
         // The turn the agent is working on.
