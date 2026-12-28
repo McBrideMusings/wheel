@@ -5306,6 +5306,11 @@ async fn second_window_and_space_drags(run: Run, saved_file: PathBuf, native_pan
     let (ok, out, err) = run_pumped(&["space", "new", "--dir", &drag_dir.to_string_lossy(), "--name", "dragged"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space new for the drag failed: {err}");
     let dragged = out.trim().to_owned();
+    // The app's server directory offers to run window commands, `space move` into a window among
+    // them; it stays for `window_commands` and the server restart.
+    let local = Endpoint::new(&default_url(), &default_token_file())?;
+    cx.update(|cx| wheel_gpui::directory::start(cx, local, true));
+    pump(&mut connection, 1000, &mut layouts, window, cx).await?;
     let (ok, out, err) = run_pumped(&["space", "move", &dragged, &id1], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel space move to window 1 failed: {err} {out}");
     let spaces_of = |c: &Client, session: &str| -> Vec<String> { c.layout_lists().0.into_iter().find(|s| s.id == session).map(|s| s.spaces).unwrap_or_default() };
@@ -5817,9 +5822,6 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
     // `wheel window` and the window menus (wheel-ynjo.7.2; AppModel+Windows.swift): the app's
     // server directory offers to run window commands, and answers each from the app's list of
     // windows, acting on them through their handles.
-    let local = Endpoint::new(&default_url(), &default_token_file())?;
-    cx.update(|cx| wheel_gpui::directory::start(cx, local, true));
-    pump(&mut connection, 1000, &mut layouts, window, cx).await?;
     let window_ls = |out: &str| -> Result<Value> { serde_json::from_str(out).map_err(|e| anyhow::anyhow!("wheel window ls --json printed {out:?}: {e}")) };
     let (ok, out, err) = run_pumped(&["window", "ls", "--json"], &mut connection, &mut layouts, window, cx).await?;
     ensure!(ok, "wheel window ls failed: {err}");
