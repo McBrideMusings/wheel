@@ -21,7 +21,8 @@ const NEW_SESSION_WAIT: Duration = Duration::from_secs(15);
 pub struct Group {
     /// `Endpoint::server()`: `local`, or a paired server's id.
     pub key: String,
-    /// The `host.id` it reported: what `wheel --server` takes. Empty until its first `status`.
+    /// What `wheel --server` takes and panes are routed by: the id a paired server is listed under,
+    /// and the `host.id` this Mac's wheeld reports. Empty until its first `status`.
     pub id: String,
     pub name: String,
     /// The `host.color` it reported, a macOS system colour's name.
@@ -104,7 +105,7 @@ pub enum Ask {
     Switch { window: String, server: String, session: String },
     /// `Switch`, landing on `space` of that session.
     Show { window: String, server: String, session: String, space: String },
-    /// Show the pane `pane` of the server whose `host.id` is `server_id` in `window`: its space, and the pane with the keyboard.
+    /// Show the pane `pane` of the server whose id is `server_id` in `window`: its space, and the pane with the keyboard.
     ShowPane { window: String, server_id: String, pane: String },
     /// Make a session on `server` and show it in `window`.
     NewSession { window: String, server: String },
@@ -152,6 +153,8 @@ struct Entry {
     /// The source a remote Restart Server set out to replace; answering on it again is a rollback.
     updating_from: Option<String>,
     next_req: u64,
+    /// The `host.id` of its last `status`, so a paired server that reports another is logged once.
+    reported: String,
     /// Feeds of this server that pane scripts on other servers read (`wheel.remote`).
     relays: Vec<Relay>,
     /// `plugin_action`s sent for those panes and not answered yet: req, who asked, the action.
@@ -391,7 +394,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
     });
     log(format!("server {key} ({name}): connecting to {}", endpoint.url()));
     let group = Group { key, id: String::new(), name, color: None, platform: String::new(), icon: String::new(), up: false, restart: Default::default(), asked: None, update: None, failed: false, unpaired: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: pump }));
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, reported: String::new(), relays: vec![], relay_actions: vec![], _pump: pump }));
     crate::refresh_windows(cx);
 }
 
@@ -464,7 +467,15 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     if !host.name.is_empty() {
                         entry.group.name = host.name.clone();
                     }
-                    entry.group.id = host.id.clone();
+                    // A paired wheeld that reports another server's id must not be taken for it.
+                    let id = if key == daemon::LOCAL { &host.id } else { key };
+                    if entry.reported != host.id {
+                        entry.reported = host.id.clone();
+                        if host.id != *id {
+                            log(format!("server {key}: its status reports id {:?}; keeping {key}", host.id));
+                        }
+                    }
+                    entry.group.id = id.to_owned();
                     entry.group.color = Some(host.color.clone()).filter(|c| !c.is_empty());
                     entry.group.platform = host.platform.clone();
                     entry.group.icon = host.icon.clone();
@@ -990,7 +1001,7 @@ fn switch(cx: &mut App, window: &str, server: &str, session: &str) {
     crate::switch_server(cx, handle, endpoint, session.to_owned());
 }
 
-/// Show `pane` of the server with `host.id` `server_id` in `window`, moving the window's connection there first.
+/// Show `pane` of the server with id `server_id` in `window`, moving the window's connection there first.
 fn show_pane(cx: &mut App, window: &str, server_id: &str, pane: &str) {
     let found = ENTRIES.with(|e| {
         e.borrow().iter().find(|e| e.group.id == server_id).and_then(|e| {
@@ -1102,7 +1113,7 @@ fn tell(cx: &mut App, window: &str, server: &str, text: String) {
 #[cfg(test)]
 pub fn seed(group: Group, endpoint: Endpoint, spaces: Vec<layout::Space>) {
     let (out, _) = Outbox::detached();
-    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces, layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
+    ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces, layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, reported: String::new(), relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
 }
 
 #[cfg(test)]
@@ -1121,7 +1132,7 @@ mod relay_tests {
         let (out, sent) = Outbox::detached();
         let group = Group { key: "b".into(), id: "b".into(), name: "mac".into(), color: None, platform: String::new(), icon: String::new(), up: true, restart: Default::default(), asked: None, update: None, failed: false, unpaired: false, behind: None, source: String::new(), sessions: vec![], tabs: vec![] };
         let endpoint = Endpoint::remote("wss://b/ws", "b", "t", "");
-        ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
+        ENTRIES.with(|e| e.borrow_mut().push(Entry { group, endpoint, out, spaces: vec![], layout_sessions: vec![], pending: vec![], updating: vec![], updating_from: None, redialled_by: None, next_req: 100, reported: String::new(), relays: vec![], relay_actions: vec![], _pump: Task::ready(()) }));
         sent
     }
 
@@ -1159,6 +1170,16 @@ mod relay_tests {
             let status = serde_json::from_value(json!({"ev": "status", "version": "", "uptime_secs": 0, "log_path": "", "terms": [], "perms": [], "spaces": [], "host": {"exe": "", "folders": [], "id": "b", "name": "mac", "source": "old", "staged": "old"}})).unwrap();
             on_event(cx, "b", Event::Message(Box::new(status)));
             assert!(groups()[0].restart.kept_old());
+        });
+    }
+
+    #[gpui::test]
+    fn a_paired_server_keeps_its_listed_id_whatever_its_status_reports(cx: &mut gpui::TestAppContext) {
+        let _sent = server_b();
+        cx.update(|cx| {
+            let status = serde_json::from_value(json!({"ev": "status", "version": "", "uptime_secs": 0, "log_path": "", "terms": [], "perms": [], "spaces": [], "host": {"exe": "", "folders": [], "id": "another", "name": "mac"}})).unwrap();
+            on_event(cx, "b", Event::Message(Box::new(status)));
+            assert_eq!(groups()[0].id, "b");
         });
     }
 
