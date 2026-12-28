@@ -1270,7 +1270,7 @@ impl Client {
         out["toast_motion"] = self.toast_motion_json();
         out["toasts_hidden"] = json!(crate::toasts::hidden(&self.toasts()).map(|h| json!({"count": h.count, "label": h.label(), "level": h.level.name()})));
         out["toasts_all"] = json!(self.toasts_all);
-        out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "restarting": g.restart.blocks(), "restart": format!("{:?}", g.restart.phase()), "update": g.update, "failed": g.failed, "unpaired": g.unpaired, "behind": g.behind, "mark": self.host_mark(g).map(|m| m.words()), "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());
+        out["directory"] = json!(crate::directory::groups().iter().map(|g| json!({"server": g.key, "id": g.id, "name": g.name, "color": g.color, "platform": g.platform, "up": g.up, "restarting": g.restart.blocks(), "restart": format!("{:?}", g.restart.phase()), "update": g.update, "failed": g.failed, "unpaired": g.unpaired, "behind": g.behind, "mark": self.host_mark(g).map(|m| m.words()), "sessions": g.sessions.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()})).collect::<Vec<_>>());
         out["link_opacity"] = json!(self.link_opacity());
                 out["modes"] = self.modes_json();
         out["last_link"] = json!(self.links.last);
