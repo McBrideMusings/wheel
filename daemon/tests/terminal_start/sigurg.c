@@ -1,6 +1,6 @@
 // Injected into the terminal helper only: a thread that sends SIGURG, the signal Go's runtime
 // preempts its threads with, to every thread but the main one, then lets the main thread go on to
-// its exec. With no other thread there is nothing to send it to.
+// its exec. Without Go's handler for SIGURG the kernel discards it, as these threads find.
 #include <crt_externs.h>
 #include <mach/mach.h>
 #include <pthread.h>

@@ -18,6 +18,7 @@ mod shutdown;
 mod source_hash;
 mod spaces;
 mod stopping;
+mod term_crash;
 mod term_size;
 mod title_buttons;
 mod unknown_op;

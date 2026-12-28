@@ -973,6 +973,9 @@ impl AppState {
         match spawned {
             Ok(Ok(term)) => {
                 tracing::info!(term = %id, pid = ?term.pid, %cwd, cols, rows, ?owner, "pty spawned");
+                if let Some(why) = term.crashed() {
+                    return Err(why);
+                }
                 let held = Held {
                     term: term.clone(),
                     owner,
