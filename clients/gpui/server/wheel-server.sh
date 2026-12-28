@@ -22,6 +22,8 @@
 # app running, as the login item did before. It names .../Server/Current/<name>.app, a symlink that
 # only `restart` moves, so a crash restart by KeepAlive never starts a version the owner has not
 # asked for. A version folder is written once and never changed, so a running server's files stay.
+# `start` and `restart` delete every version folder but the ones Current and Previous name, this
+# app's, and any a process runs from.
 set -euo pipefail
 
 RES="$(cd "$(dirname "$0")" && pwd)"
@@ -81,6 +83,29 @@ remember_previous() {
   [ -n "$now" ] && [ "$now" != "Versions/$HASH" ] || return 0
   ln -sfn "$now" "$ROOT/.Previous.new"
   mv -fh "$ROOT/.Previous.new" "$ROOT/Previous"
+}
+
+# The hash a Current or Previous link names; empty without one.
+named() { local to; to="$(readlink "$1" 2>/dev/null || true)"; echo "${to##*/}"; }
+
+# Deletes every version folder but the ones still needed: Current's, Previous's (what `rollback`
+# runs), this app's, and any a process has its program or working directory in. When lsof lists
+# nothing, nothing is deleted.
+prune_versions() {
+  [ -d "$ROOT/Versions" ] || return 0
+  local dir open keep v count=0
+  dir="$(cd "$ROOT/Versions" && pwd -P)"
+  open="$(/usr/sbin/lsof -w -d txt,cwd -Fn 2>/dev/null | sed 's|$|/|' || true)"
+  [ -n "$open" ] || return 0
+  keep=" $HASH $(named "$CURRENT") $(named "$ROOT/Previous") "
+  for v in "$dir"/*; do
+    [ -d "$v" ] || continue
+    [[ "$keep" != *" ${v##*/} "* ]] || continue
+    # Case-insensitive, as the disk is: lsof spells a folder as it was first created.
+    ! grep -qiF "n$v/" <<<"$open" || continue
+    if rm -rf "$v"; then count=$((count + 1)); fi
+  done
+  [ "$count" = 0 ] || say "deleted $count old server version(s)"
 }
 
 # Prints the hash `rollback` would run; returns 1 and says why when it cannot.
@@ -146,6 +171,8 @@ reexec() {
 
 case "${1:-}" in
   start)
+    # Before the copy, so a disk the old versions filled has room for it.
+    prune_versions
     install_version
     # Written even when a job runs (one the earlier app registered from inside its bundle, whose
     # program this build deleted), so a crash or the next login starts the copy. The running
@@ -163,6 +190,7 @@ case "${1:-}" in
     install_version
     remember_previous
     point_current_here
+    prune_versions
     changed=0
     write_plist && changed=1
     # A job started from inside an app bundle (the earlier arrangement) or from a plist that has

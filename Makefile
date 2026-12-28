@@ -56,6 +56,9 @@ test-scripts: ## The shell tests that need no daemon or app
 	bash $(ROOT)/tools/match-server-level.test.sh
 	bash $(ROOT)/tools/detached.test.sh
 	bash $(ROOT)/clients/gpui/server/wheel-server.test.sh
+	bash $(ROOT)/tools/tests/wheel-server-rollback.sh
+	bash $(ROOT)/tools/tests/wheel-server-prune.sh
+	bash $(ROOT)/tools/tests/wheel-restart-prune.sh
 
 vet: ## Clippy with warnings as errors, and the workspace-hack current (cargo install --locked cargo-hakari)
 	cd $(ROOT) && cargo clippy --all-targets -- -D warnings

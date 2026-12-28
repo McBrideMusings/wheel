@@ -1,0 +1,54 @@
+#!/bin/bash
+# `wheel-server.sh start` and `restart` delete old server versions, keeping Current's, Previous's,
+# the app's own and any a process runs from. Scratch HOME with a fake launchctl.
+#   bash tools/tests/wheel-server-prune.sh
+set -euo pipefail
+
+SRC="$(cd "$(dirname "$0")/../.." && pwd)/clients/gpui/server/wheel-server.sh"
+T="$(mktemp -d)"
+running=
+trap '[ -z "$running" ] || kill "$running"; rm -rf "$T"' EXIT
+export HOME="$T/home"
+APPDIR="$T/App/Contents"
+mkdir -p "$HOME" "$APPDIR/Resources" "$T/bin"
+cp "$SRC" "$APPDIR/Resources/wheel-server.sh"
+PLIST="$APPDIR/Resources/WheelDaemon.plist"
+plutil -create xml1 "$PLIST"
+plutil -insert Label -string com.test.daemon "$PLIST"
+plutil -insert Instance -string wheel-test "$PLIST"
+plutil -insert Listen -string 127.0.0.1:1 "$PLIST"
+plutil -insert SourceHash -string APP "$PLIST"
+plutil -insert ServerName -string "Wheel Test Server" "$PLIST"
+ROOT="$HOME/Library/Application Support/Wheel Test/Server"
+for v in OLDER PREV CUR APP RUN STALE; do mkdir -p "$ROOT/Versions/$v/Wheel Test Server.app"; done
+ln -s Versions/CUR "$ROOT/Current"
+ln -s Versions/PREV "$ROOT/Previous"
+cp /bin/sleep "$ROOT/Versions/RUN/wheeld"
+codesign -s - -f "$ROOT/Versions/RUN/wheeld" 2>/dev/null
+"$ROOT/Versions/RUN/wheeld" 60 &
+running=$!
+
+# launchctl: the job is loaded, and every other call succeeds. The re-exec CLI is absent.
+cat >"$T/bin/launchctl" <<'STUB'
+#!/bin/bash
+[ "$1" != print ] || echo "program = x"
+STUB
+chmod +x "$T/bin/launchctl"
+export PATH="$T/bin:$PATH"
+
+S="$APPDIR/Resources/wheel-server.sh"
+fail() { echo "FAIL: $*" >&2; exit 1; }
+left() { ls "$ROOT/Versions" | tr '\n' ' '; }
+
+bash "$S" start >/dev/null
+[ "$(left)" = "APP CUR PREV RUN " ] || fail "start left $(left)"
+
+bash "$S" restart >/dev/null 2>&1
+[ "$(left)" = "APP CUR RUN " ] || fail "restart left $(left)"
+
+kill "$running"
+wait "$running" 2>/dev/null || true
+running=
+bash "$S" start >/dev/null
+[ "$(left)" = "APP CUR " ] || fail "start after the process ended left $(left)"
+echo "ok: old versions deleted; Current, Previous, the app's and a running one kept"
