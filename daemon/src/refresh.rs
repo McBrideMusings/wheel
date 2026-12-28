@@ -626,7 +626,7 @@ pub fn warden() -> ! {
 
 /// A kqueue that fires when `pid` exits, or None when the system refused the watch.
 #[cfg(target_os = "macos")]
-unsafe fn watch_exit(pid: libc::pid_t) -> Option<libc::c_int> {
+pub(crate) unsafe fn watch_exit(pid: libc::pid_t) -> Option<libc::c_int> {
     let kq = libc::kqueue();
     let change = libc::kevent {
         ident: pid as libc::uintptr_t,
@@ -643,7 +643,7 @@ unsafe fn watch_exit(pid: libc::pid_t) -> Option<libc::c_int> {
 
 /// Block until the watch from [`watch_exit`] fires.
 #[cfg(target_os = "macos")]
-unsafe fn wait_exit(kq: libc::c_int) {
+pub(crate) unsafe fn wait_exit(kq: libc::c_int) {
     let mut fired: libc::kevent = std::mem::zeroed();
     while libc::kevent(kq, std::ptr::null(), 0, &mut fired, 1, std::ptr::null()) < 0
         && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
@@ -652,14 +652,14 @@ unsafe fn wait_exit(kq: libc::c_int) {
 
 /// A pidfd that becomes readable when `pid` exits, or None when the system refused it.
 #[cfg(target_os = "linux")]
-unsafe fn watch_exit(pid: libc::pid_t) -> Option<libc::c_int> {
+pub(crate) unsafe fn watch_exit(pid: libc::pid_t) -> Option<libc::c_int> {
     let fd = libc::syscall(libc::SYS_pidfd_open, pid, 0) as libc::c_int;
     (fd >= 0).then_some(fd)
 }
 
 /// Block until the watch from [`watch_exit`] fires.
 #[cfg(target_os = "linux")]
-unsafe fn wait_exit(fd: libc::c_int) {
+pub(crate) unsafe fn wait_exit(fd: libc::c_int) {
     let mut ready = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
     // SAFETY: `ready` is a `pollfd` on this stack, valid for the call.
     while libc::poll(&mut ready, 1, -1) < 0

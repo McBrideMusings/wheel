@@ -3,7 +3,8 @@
 use std::cell::RefCell;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::process::{Child, Command, ExitStatus};
+use std::sync::{Arc, Mutex, Weak};
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
@@ -18,6 +19,10 @@ struct Runtime {
 
 thread_local! {
     static RUNTIME: RefCell<Option<Runtime>> = const { RefCell::new(None) };
+    /// The states of this test's daemons in this process, whose terminals [`remove`] ends.
+    static STATES: RefCell<Vec<Arc<wheeld::AppState>>> = const { RefCell::new(Vec::new()) };
+    /// This test's wheeld processes, which [`remove`] ends.
+    static PROCESSES: RefCell<Vec<Weak<Mutex<Child>>>> = const { RefCell::new(Vec::new()) };
 }
 
 fn runtime() -> Handle {
@@ -48,17 +53,68 @@ pub async fn on_daemon<T: Send + 'static>(work: impl Future<Output = T> + Send +
 /// with the daemon's.
 #[allow(dead_code)]
 pub async fn restore(state: &Arc<wheeld::AppState>, path: PathBuf) {
+    STATES.with_borrow_mut(|states| states.push(state.clone()));
     let state = state.clone();
     on_daemon(async move { state.restore_spaces(path).await.unwrap() }).await;
 }
 
+/// A wheeld process of a test's own. It and every program it started are killed when this is
+/// dropped, and by [`remove`] before it deletes, whichever comes first.
+#[allow(dead_code)]
+pub struct Wheeld(Arc<Mutex<Child>>);
+
+impl Wheeld {
+    #[allow(dead_code)]
+    pub fn spawn(command: &mut Command) -> Wheeld {
+        let child = Arc::new(Mutex::new(command.spawn().unwrap()));
+        PROCESSES.with_borrow_mut(|all| all.push(Arc::downgrade(&child)));
+        Wheeld(child)
+    }
+
+    /// How wheeld exited, or None while it runs.
+    #[allow(dead_code)]
+    pub fn exited(&self) -> Option<ExitStatus> {
+        self.0.lock().unwrap().try_wait().unwrap()
+    }
+
+    /// SIGKILL wheeld and nothing it started, for a test of what outlives it.
+    #[allow(dead_code)]
+    pub fn kill_alone(&self) {
+        let mut child = self.0.lock().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+}
+
+impl Drop for Wheeld {
+    fn drop(&mut self) {
+        end(&self.0);
+    }
+}
+
+fn end(child: &Mutex<Child>) {
+    let mut child = child.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Ok(None) = child.try_wait() {
+        wheeld::end_trees(&[child.id()]);
+        let _ = child.wait();
+    }
+}
+
 /// Remove a test's folder once nothing of this test's daemons runs to write in it: a wheeld writes a
-/// page file back as soon as it is deleted. Every delete of a folder a daemon wrote in comes here.
+/// page file back as soon as it is deleted, and a program in one of its terminals writes its own
+/// files. Every delete of a folder a daemon wrote in comes here.
 #[allow(dead_code)]
 pub fn remove(dir: &Path) {
     if let Some(Runtime { stop, thread, .. }) = RUNTIME.take() {
         drop(stop);
         thread.join().unwrap();
+    }
+    // After the runtime, so no daemon starts a terminal once these are ended.
+    for state in STATES.take() {
+        state.end_terminals();
+    }
+    for child in PROCESSES.take().iter().filter_map(Weak::upgrade) {
+        end(&child);
     }
     std::fs::remove_dir_all(dir).unwrap_or_else(|e| panic!("cannot remove {}: {e}", dir.display()));
 }
@@ -103,6 +159,7 @@ impl Daemon {
         let _on = runtime.enter();
         let listener = TcpListener::from_std(listener).unwrap();
         let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
+        STATES.with_borrow_mut(|states| states.push(state.clone()));
         Self { serving, state }
     }
 

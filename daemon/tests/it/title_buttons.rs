@@ -2,7 +2,7 @@
 //! wheeld: one still running when wheeld is killed is killed by its warden rather than left
 //! orphaned.
 
-use crate::common::Scratch;
+use crate::common::{Scratch, Wheeld};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,16 +14,6 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
-
-/// Kills wheeld when dropped, so a test that fails part-way leaves no daemon running.
-struct Daemon(std::process::Child);
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 /// True while `pid` is a process that has not exited (a zombie counts as exited).
 fn running(pid: &str) -> bool {
@@ -43,12 +33,12 @@ fn scratch(name: &str) -> PathBuf {
 
 /// A scratch directory holding a machine file with one `[[title.button]]` whose `state` is
 /// `state`, and a saved layout of one space `s1`; wheeld started on it, and a connection to it.
-async fn start(name: &str, state: &str) -> (Scratch, Daemon, Ws) {
+async fn start(name: &str, state: &str) -> (Scratch, Wheeld, Ws) {
     start_in(name, state, true).await
 }
 
 /// [`start`], with the space's folder made only when `project` says so.
-async fn start_in(name: &str, state: &str, project_exists: bool) -> (Scratch, Daemon, Ws) {
+async fn start_in(name: &str, state: &str, project_exists: bool) -> (Scratch, Wheeld, Ws) {
     let dir = Scratch(scratch(name));
     let _ = std::fs::remove_dir_all(&dir.0);
     let project = dir.0.join("project");
@@ -67,7 +57,7 @@ async fn start_in(name: &str, state: &str, project_exists: bool) -> (Scratch, Da
     });
     std::fs::write(dir.0.join("spaces.json"), saved.to_string()).unwrap();
     let port = free_port();
-    let daemon = Daemon(
+    let daemon = Wheeld::spawn(
         Command::new(env!("CARGO_BIN_EXE_wheeld"))
             .args(["--listen", &format!("127.0.0.1:{port}")])
             .arg("--log-dir")
@@ -77,9 +67,7 @@ async fn start_in(name: &str, state: &str, project_exists: bool) -> (Scratch, Da
             .arg("--machine-file")
             .arg(dir.0.join("wheel.toml"))
             .env("SHELL", "/bin/sh")
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
+            .stderr(Stdio::null()),
     );
     let log = dir.0.join("wheeld.log");
     let started = Instant::now();
@@ -141,7 +129,7 @@ async fn a_state_command_runs_only_while_a_window_shows_its_space() {
 async fn a_state_command_in_flight_dies_with_wheeld() {
     let pid_file = scratch("warden").join("sleep.pid");
     // The state command backgrounds a long sleep, records its pid, and waits on it.
-    let (_dir, mut daemon, mut ws) =
+    let (_dir, daemon, mut ws) =
         start("warden", &format!("sleep 47 & echo $! > {}; wait", pid_file.display())).await;
     view(&mut ws, Some("s1")).await;
     let sleep = written(&pid_file, Duration::from_secs(60))
@@ -151,8 +139,7 @@ async fn a_state_command_in_flight_dies_with_wheeld() {
         .to_string();
     assert!(running(&sleep));
 
-    daemon.0.kill().unwrap();
-    daemon.0.wait().unwrap();
+    daemon.kill_alone();
     let deadline = Instant::now() + Duration::from_secs(10);
     while running(&sleep) {
         if Instant::now() > deadline {
