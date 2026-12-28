@@ -87,6 +87,9 @@ struct Render {
 pub struct Router {
     pub subscribers: BTreeMap<u32, fmpsc::UnboundedSender<Event>>,
     held: Held,
+    /// The app's server directory, asked for a feed only after every window: it draws the pane
+    /// alone, which would load a second copy of a page a window shows.
+    directory: Option<u32>,
     /// Frames the router itself owes wheeld in answer to what it received ([`Router::take_back`]).
     back: Vec<String>,
     /// Events the router owes a subscriber ([`Router::take_tells`]).
@@ -103,6 +106,12 @@ impl Router {
 
     pub fn join(&mut self, n: u32, events: fmpsc::UnboundedSender<Event>) {
         self.subscribers.insert(n, events);
+    }
+
+    /// Subscriber `n` is the server directory's.
+    pub fn join_directory(&mut self, n: u32, events: fmpsc::UnboundedSender<Event>) {
+        self.directory = Some(n);
+        self.join(n, events);
     }
 
     /// Subscriber `n` left. The frames that undo what only it held, for a live socket.
@@ -368,8 +377,7 @@ impl Router {
             }
             ServerMsg::FeedStart { id, pane } => {
                 let mut rest: Vec<u32> = self.held.feed_offered.iter().copied().filter(|n| self.subscribers.get(n).is_some_and(|events| !events.is_closed())).collect();
-                // The one that draws a pane no window shows is asked last: every window first.
-                rest.sort_by_key(|n| self.held.render_offered.contains(n));
+                rest.sort_by_key(|n| self.directory == Some(*n));
                 if rest.is_empty() {
                     self.back.push(crate::daemon::frame(&wheel_proto::ClientMsg::FeedEnded { id: *id, message: "no window of this app is open".into() }));
                     return vec![];
@@ -712,10 +720,14 @@ mod tests {
     }
 
     #[test]
-    fn a_feed_asks_every_window_before_the_one_that_draws_alone() {
-        let (mut r, _rx) = router(2);
-        sent(r.outgoing(1, r#"{"op":"render_offer","kind":"mac"}"#));
+    fn a_feed_asks_every_window_before_the_directory_that_draws_alone() {
+        let mut r = Router::default();
+        let (directory, _directory) = fmpsc::unbounded();
+        let (window, _window) = fmpsc::unbounded();
+        r.join_directory(1, directory);
+        r.join(2, window);
         for n in 1..=2 {
+            sent(r.outgoing(n, r#"{"op":"render_offer","kind":"mac"}"#));
             sent(r.outgoing(n, r#"{"op":"feed_offer"}"#));
         }
         let (start, raw) = msg(json!({"ev":"feed_start","id":3,"pane":"p1"}));

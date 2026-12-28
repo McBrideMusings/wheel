@@ -387,7 +387,7 @@ fn add(cx: &mut App, endpoint: Endpoint, name: String) {
         log(format!("server {key} is listed already; its connection stays"));
         return;
     }
-    let (out, mut incoming) = crate::connection(&endpoint).subscribe();
+    let (out, mut incoming) = crate::connection(&endpoint).subscribe_directory();
     let held = key.clone();
     let pump = cx.spawn(async move |cx| {
         while let Some(event) = incoming.next().await {

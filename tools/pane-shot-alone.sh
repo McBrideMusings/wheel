@@ -31,7 +31,8 @@
 #      wheeld, with or without a window on it;
 #  10. watches `wheel pane feed` of panes no window shows, on both wheelds: a JPEG arrives from a
 #      terminal, a plugin pane and a browser pane drawn alone, input to the browser's feed lands in
-#      its page, and `app` on the wheeld with no window is refused.
+#      its page, and `app` on the wheeld with no window is refused. A terminal and a browser pane the
+#      window shows stay fed by the window, with no page drawn alone for either.
 # The app runs under a scratch HOME, where it keeps the paired credential in a file.
 # SHOTS=<dir> keeps the PNGs.
 #
@@ -360,6 +361,24 @@ case "$code $got" in "204 "*z*) pass "10 a key sent to the feed reaches the page
 kill $READER 2>/dev/null; wait $READER 2>/dev/null
 refused=$(curl -s -m 15 -H "$OTHER_AUTH" "${URL%/*}/app/feed")
 case "$refused" in *"no window of the app shows this wheeld"*) pass "10 app feed with no window: $refused";; *) fail "10 app feed: $refused";; esac
+
+# A pane the window shows is fed by the window: the feed stays open and nothing is drawn alone.
+watch_shown() { # pane name
+  local url out="$SHOTS/feed-$2.multipart"; url=$(feed_url w "$1")
+  # Pane ids repeat across the two wheelds, so only lines this feed adds count.
+  local before; before=$(grep -c "pane $1: kept-$1 drawn alone" "$T/app.out")
+  curl -s -m 20 -H "$AUTH" "$url/feed" -o "$out" &
+  local reader=$!
+  sleep 6
+  if kill -0 $reader 2>/dev/null && grep -a -q "Content-Type: image/jpeg" "$out" 2>/dev/null; then pass "10 $2 ($1) is still fed after 6 s"; else fail "10 $2 ($1) feed ended or sent no picture: $(head -c 300 "$out" 2>/dev/null)"; fi
+  kill $reader 2>/dev/null; wait $reader 2>/dev/null
+  [ "$(grep -c "pane $1: kept-$1 drawn alone" "$T/app.out")" -gt "$before" ] && fail "10 $2 ($1) was drawn alone" || pass "10 $2 ($1) was not drawn alone"
+}
+SHOWN_WEB=$(w pane split "$TERM_A" right)
+w pane kind "$SHOWN_WEB" browser --page "http://127.0.0.1:$PAGE_PORT/other.html" > /dev/null
+for _ in $(seq 1 100); do w pane info "$SHOWN_WEB" 2>/dev/null | grep -q "Mac" && break; sleep 0.2; done
+watch_shown "$TERM_A" shown-terminal
+watch_shown "$SHOWN_WEB" shown-browser
 
 echo "app log lines about shots:"; grep -E "pane p[0-9]+: (shot|drawn alone)" "$T/app.out" | tail -n 16
 [ "$FAILS" -eq 0 ] && echo "ALL PASS" || echo "$FAILS FAILED"

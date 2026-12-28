@@ -88,6 +88,9 @@ impl Client {
     pub(super) fn send_feed(&mut self, message: &ClientMsg) {
         match self.solo.as_ref().and_then(|s| s.feed_out.as_ref()) {
             Some(out) => {
+                if let ClientMsg::FeedEnded { id, .. } = message {
+                    super::alone::forget_feed(self.endpoint.server(), *id);
+                }
                 let _ = out.send(crate::daemon::frame(message));
             }
             None => self.send(message),

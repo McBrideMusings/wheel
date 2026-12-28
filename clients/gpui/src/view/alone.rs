@@ -336,6 +336,11 @@ thread_local! {
     static FEEDS: RefCell<HashMap<(String, u64), AloneFeed>> = RefCell::default();
 }
 
+/// Feed `id` of `server`'s wheeld is over.
+pub(super) fn forget_feed(server: &str, id: u64) {
+    FEEDS.with_borrow_mut(|f| f.remove(&(server.to_owned(), id)));
+}
+
 fn feed_wants(server: &str, pane: &str) -> bool {
     FEEDS.with_borrow(|f| f.iter().any(|((s, _), f)| s == server && f.pane == pane))
 }
@@ -352,7 +357,7 @@ pub fn feed_alone(cx: &mut App, drawer: Drawer, message: &ServerMsg) {
                 client.update(cx, |c, _| c.on_feed_message(message));
                 touch(&server, &pane);
             }
-            FEEDS.with_borrow_mut(|f| f.remove(&(server.clone(), *id)));
+            forget_feed(&server, *id);
         }
         ServerMsg::FeedInput { id, input, .. } => match of(*id) {
             Some((_, client)) => {

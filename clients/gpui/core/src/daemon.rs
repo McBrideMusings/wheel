@@ -315,7 +315,8 @@ enum Out {
     Put { n: u32, id: u64, film: Option<(u64, u64)>, body: Vec<u8>, back: Outbox },
     /// One picture of feed `id`, `PUT /feed-picture/<id>`; `done` hears whether to go on.
     Feed { id: u64, query: String, body: Vec<u8>, done: futures::channel::oneshot::Sender<bool> },
-    Join(u32, fmpsc::UnboundedSender<Event>),
+    /// The last is set for the server directory's subscription.
+    Join(u32, fmpsc::UnboundedSender<Event>, bool),
     Leave(u32),
     /// Close the socket and read the server list again: its server was taken off the app's
     /// list, so the connection waits, every subscriber still joined, until it is listed again.
@@ -486,9 +487,18 @@ impl Connection {
     /// A new subscriber: its outbox and what the connection tells it. One that joins a link
     /// already up hears `Up` and then a `status` of its own.
     pub fn subscribe(&self) -> (Outbox, Events) {
+        self.subscribe_as(false)
+    }
+
+    /// The server directory's subscription ([`crate::route::Router::join_directory`]).
+    pub fn subscribe_directory(&self) -> (Outbox, Events) {
+        self.subscribe_as(true)
+    }
+
+    fn subscribe_as(&self, directory: bool) -> (Outbox, Events) {
         let n = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (events, incoming) = fmpsc::unbounded();
-        let _ = self.hub.put(Out::Join(n, events));
+        let _ = self.hub.put(Out::Join(n, events, directory));
         (Outbox { n, ..self.hub.clone() }, incoming)
     }
 }
@@ -588,8 +598,12 @@ impl Hub {
 /// What a socket's thread does with one thing a subscriber queued. `Err` when every outbox is gone.
 fn take(hub: &mut Hub, out: Out, live: Option<(&mut Socket, &wheel_proto::Offer, &mut bool)>) -> Result<(), Ended> {
     match out {
-        Out::Join(n, events) => {
-            hub.router.join(n, events);
+        Out::Join(n, events, directory) => {
+            if directory {
+                hub.router.join_directory(n, events);
+            } else {
+                hub.router.join(n, events);
+            }
             match (&hub.up, live) {
                 (Some(endpoint), Some((ws, _, unsent))) => {
                     let endpoint = endpoint.clone();
