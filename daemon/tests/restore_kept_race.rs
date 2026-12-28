@@ -54,11 +54,16 @@ fn state(dir: &Path, agent: &str) -> std::sync::Arc<wheeld::AppState> {
 async fn serve(state: std::sync::Arc<wheeld::AppState>) -> (String, common::Daemon) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
     (
         format!("ws://{addr}/ws?token={TOKEN}"),
-        common::Daemon::new(serving, state),
+        common::Daemon::serve(listener, state),
     )
+}
+
+/// Start the kept agents where the daemon serves, so what they start ends with it.
+async fn start_kept(state: &std::sync::Arc<wheeld::AppState>) {
+    let state = state.clone();
+    common::on_daemon(async move { state.start_kept_agents().await }).await;
 }
 
 /// The home the agent pane `pane` lists in `status`: the shell's route once its agent started.
@@ -111,7 +116,7 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
 
     // A saved layout with one agent pane.
     let first = state(&dir, fake);
-    first.restore_spaces(dir.join("spaces.json")).await.unwrap();
+    common::restore(&first, dir.join("spaces.json")).await;
     let (url, running) = serve(first).await;
     let ServerMsg::Created { id: space, .. } = op(
         &url,
@@ -165,10 +170,7 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
     std::fs::write(&slow, "10").unwrap();
     let routed = routed.display().to_string();
     let second = state(&dir, fake);
-    second
-        .restore_spaces(dir.join("spaces.json"))
-        .await
-        .unwrap();
+    common::restore(&second, dir.join("spaces.json")).await;
     let (url, running) = serve(second).await;
     let listed = listed_home(&url, &pane).await;
     assert_ne!(
@@ -191,13 +193,13 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
     // there.
     std::fs::write(&slow, "3").unwrap();
     let third = state(&dir, &dir.join("no-such-agent").display().to_string());
-    third.restore_spaces(dir.join("spaces.json")).await.unwrap();
-    third.start_kept_agents().await;
+    common::restore(&third, dir.join("spaces.json")).await;
+    start_kept(&third).await;
     std::fs::remove_file(&slow).unwrap();
     third
         .setting_set("agent.claude.command", fake, None, true)
         .unwrap();
-    third.start_kept_agents().await;
+    start_kept(&third).await;
 
     let (url, running) = serve(third).await;
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
@@ -209,5 +211,5 @@ async fn a_kept_agent_survives_a_start_during_the_restore() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     running.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }

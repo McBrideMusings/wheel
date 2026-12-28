@@ -95,6 +95,8 @@ mod agent_events;
 mod hooks;
 
 pub use refresh::{warden, WARDEN_ARG};
+#[doc(hidden)]
+pub use procs::end_trees;
 pub use server::{serve, AgentTiming, AppState};
 pub use settings::Instance;
 pub mod perms;

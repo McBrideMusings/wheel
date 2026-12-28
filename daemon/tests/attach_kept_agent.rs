@@ -57,10 +57,9 @@ fn state(dir: &Path, agent: &str) -> std::sync::Arc<wheeld::AppState> {
 async fn serve(state: std::sync::Arc<wheeld::AppState>) -> (String, common::Daemon) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
     (
         format!("ws://{addr}/ws?token={TOKEN}"),
-        common::Daemon::new(serving, state),
+        common::Daemon::serve(listener, state),
     )
 }
 
@@ -111,7 +110,7 @@ async fn an_attach_to_a_kept_agent_streams_once_it_starts() {
 
     // A saved layout with one agent pane.
     let first = state(&dir, fake);
-    first.restore_spaces(dir.join("spaces.json")).await.unwrap();
+    common::restore(&first, dir.join("spaces.json")).await;
     let (url, running) = serve(first).await;
     let ServerMsg::Created { id: space, .. } = op(
         &url,
@@ -164,10 +163,7 @@ async fn an_attach_to_a_kept_agent_streams_once_it_starts() {
     // as the Mac app does on a restart, and attaches to the agent the pane names, once.
     std::fs::write(&slow, "").unwrap();
     let second = state(&dir, fake);
-    second
-        .restore_spaces(dir.join("spaces.json"))
-        .await
-        .unwrap();
+    common::restore(&second, dir.join("spaces.json")).await;
     let (url, running) = serve(second).await;
     let listed = listed_pane(&url, &pane).await;
     let agent = listed["agent"].as_str().unwrap_or_else(|| panic!("no agent in {listed}")).to_string();
@@ -195,5 +191,5 @@ async fn an_attach_to_a_kept_agent_streams_once_it_starts() {
         seen.push(msg);
     }
     running.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }

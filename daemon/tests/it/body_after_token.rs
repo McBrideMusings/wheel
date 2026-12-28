@@ -30,8 +30,7 @@ async fn a_request_with_no_token_is_refused_with_its_body_unread() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let state = wheeld::AppState::new("/dev/null".into(), TOKEN.into(), dir.clone(), env!("CARGO_BIN_EXE_wheeld").into());
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
-    let _daemon = common::Daemon::new(serving, state);
+    let _daemon = common::Daemon::serve(listener, state);
 
     for (method, target) in [
         ("PUT", "/render/1"),
@@ -51,5 +50,5 @@ async fn a_request_with_no_token_is_refused_with_its_body_unread() {
     // A browser's request is refused as one, unread too.
     let origin = format!("Origin: http://evil.example\r\nAuthorization: Bearer {TOKEN}\r\n");
     assert_eq!(status_with_no_body(&addr, "PUT", "/render/1", &origin).await, Some(403));
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }

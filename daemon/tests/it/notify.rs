@@ -38,8 +38,7 @@ async fn a_notify_reaches_every_attached_connection_and_a_clear_follows() {
         dir.clone(),
         env!("CARGO_BIN_EXE_wheeld").into(),
     );
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
-    let daemon = common::Daemon::new(serving, state);
+    let daemon = common::Daemon::serve(listener, state);
     let url = format!("ws://{addr}/ws?token={TOKEN}");
     let (mut sender, _) = tokio_tungstenite::connect_async(url.clone()).await.unwrap();
     let (mut watcher, _) = tokio_tungstenite::connect_async(url.clone()).await.unwrap();
@@ -158,5 +157,5 @@ async fn a_notify_reaches_every_attached_connection_and_a_clear_follows() {
     .await;
     assert!(!matches!(heard, Ok(true)), "a late connection was sent a toast");
     daemon.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }

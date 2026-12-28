@@ -1275,6 +1275,21 @@ impl AppState {
         }
     }
 
+    /// Kill every terminal's shell and all that runs under it, returning once none does. For a
+    /// test about to remove the folder they write in: wheeld's own exit only hangs them up.
+    #[doc(hidden)]
+    pub fn end_terminals(&self) {
+        let shells: Vec<u32> = self
+            .terms
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|held| held.term.end().is_none())
+            .filter_map(|held| held.term.pid)
+            .collect();
+        crate::procs::end_trees(&shells);
+    }
+
     /// Let a request in, or say what to refuse it with. Browsers always send Origin and native
     /// clients never do, so no web page gets a shell or an agent; everyone else needs the
     /// token. `via` names the route in the log.

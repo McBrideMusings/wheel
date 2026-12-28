@@ -102,10 +102,10 @@ async fn start_daemon(instance: PathBuf, log: &str) -> (Ws, common::Daemon) {
         instance,
         env!("CARGO_BIN_EXE_wheeld").into(),
     );
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
+    let daemon = common::Daemon::serve(listener, state);
     let url = format!("ws://{addr}/ws?token={TOKEN}");
     let ws = tokio_tungstenite::connect_async(&url).await.unwrap().0;
-    (ws, common::Daemon::new(serving, state))
+    (ws, daemon)
 }
 
 /// Send a request and return its reply, skipping broadcasts.

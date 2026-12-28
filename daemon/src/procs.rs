@@ -46,6 +46,41 @@ pub(crate) fn kill_group(pgid: libc::pid_t) -> bool {
     reached
 }
 
+/// SIGKILL the processes `roots` and everything running under them, returning once all have
+/// exited, so none writes a file again. Each is stopped before its children are listed, so it
+/// starts no more meanwhile.
+#[doc(hidden)]
+pub fn end_trees(roots: &[u32]) {
+    let mut pids = roots.to_vec();
+    let mut next = 0;
+    while let Some(&pid) = pids.get(next) {
+        // SAFETY: kill takes two integers and touches no memory of ours.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGSTOP) };
+        pids.extend(crate::handoff::children_of(pid));
+        next += 1;
+    }
+    let watches: Vec<_> = pids
+        .into_iter()
+        .filter_map(|pid| {
+            let pid = pid as libc::pid_t;
+            // SAFETY: each call takes integers only. The watch is made before the signal, so the
+            // exit cannot come between them.
+            unsafe {
+                let watch = crate::refresh::watch_exit(pid);
+                libc::kill(pid, libc::SIGKILL);
+                watch
+            }
+        })
+        .collect();
+    for watch in watches {
+        // SAFETY: `watch` is the descriptor `watch_exit` made, closed once.
+        unsafe {
+            crate::refresh::wait_exit(watch);
+            libc::close(watch);
+        }
+    }
+}
+
 /// One line of `ps`: a running process before it is tied to a pane.
 #[derive(Debug, Clone, PartialEq)]
 struct Row {

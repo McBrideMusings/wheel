@@ -39,8 +39,7 @@ async fn every_client_gets_stopping_and_then_the_socket_closes() {
         dir.clone(),
         env!("CARGO_BIN_EXE_wheeld").into(),
     );
-    let serving = tokio::spawn(wheeld::serve(listener, state.clone()));
-    let daemon = common::Daemon::new(serving, state.clone());
+    let daemon = common::Daemon::serve(listener, state.clone());
     let url = format!("ws://{addr}/ws?token={TOKEN}");
     let (mut first, _) = tokio_tungstenite::connect_async(url.clone()).await.unwrap();
     let (mut second, _) = tokio_tungstenite::connect_async(url).await.unwrap();
@@ -62,5 +61,5 @@ async fn every_client_gets_stopping_and_then_the_socket_closes() {
     let seen = until_closed(&mut late).await;
     assert!(seen.contains(&ServerMsg::Stopping), "late client messages: {seen:?}");
     daemon.abort();
-    let _ = std::fs::remove_dir_all(&dir);
+    common::remove(&dir);
 }
