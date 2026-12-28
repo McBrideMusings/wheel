@@ -7,7 +7,8 @@ import WheelKit
 @testable import WheelUI
 
 /// A stand-in wheeld for one artifact page: `/artifacts/p1/` is a page that opens its event stream, and
-/// `/artifacts/p1/.wheel/events` is that stream, held open until the client closes it. It counts the streams open now and signals `changes` when that changes.
+/// `/artifacts/p1/.wheel/events` is that stream, held open until the client closes it. It counts the streams open now
+/// and signals `changes` when that count changes.
 private final class StandIn: @unchecked Sendable {
     let port: UInt16
     let changes = Changes()
