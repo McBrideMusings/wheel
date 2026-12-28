@@ -53,7 +53,7 @@ cat > "$T/machine-strip.toml" <<'TOML'
 command = 'printf "\033[35mmachine\033[0m %s\n" "$WHEEL_SPACE"'
 TOML
 machine "$(cat "$T/machine-strip.toml")"
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+env -u WHEEL_SPACE -u WHEEL_PANE "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do

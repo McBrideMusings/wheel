@@ -2,6 +2,7 @@
 # Scripted /clear: a stand-in claude (a node script, so the daemon detects it) runs the SessionStart
 # hook command with a new agent id; the pane must save it, and a view switch must keep it.
 set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
 T=${CARGO_TARGET_DIR:-$(cd "$(dirname "$0")/../../../.." && pwd)/target}/debug
 SCR=$(mktemp -d)
 PORT=$((7500 + $(printf %s "${SWARM_WORKER:-x}" | cksum | cut -d" " -f1) % 400))
@@ -31,7 +32,7 @@ export PATH=$SCR/run/bin:\$PATH CLAUDE_CONFIG_DIR=$SCR/run/cfg WHEEL_URL=ws://12
 exec /bin/sh -i
 SH
 chmod +x shell.sh
-$T/wheeld --listen 127.0.0.1:$PORT --support-dir inst --machine-file inst/wheel.toml --log-dir logs >daemon.out 2>&1 &
+$T/wheeld --usage-fixture "$HERE/no-usage.json" --listen 127.0.0.1:$PORT --support-dir inst --machine-file inst/wheel.toml --log-dir logs >daemon.out 2>&1 &
 D=$!
 trap 'kill $D 2>/dev/null; rm -rf $SCR' EXIT
 sleep 3

@@ -36,7 +36,7 @@ cp -R "$ROOT/plugins/gallery" "$T/proj/.wheel/plugins/gallery"
 cp -R "$ROOT/plugins/gallery" "$T/wide/.wheel/plugins/gallery"
 sed -i '' 's/^reads = .*/reads = ["gallery.*"]/' "$T/wide/.wheel/plugins/gallery/wheel-plugin.toml"
 
-"$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+"$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do

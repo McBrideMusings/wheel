@@ -21,7 +21,7 @@ hosts = [{"id": f"h{i}", "label": name, "addresses": [{"route": "ssh", "url": f"
          for i, (name, port) in enumerate([("dev", 1), ("agent", 1), ("studio", 1), ("tower", 1)])]
 json.dump(hosts, open(sys.argv[1], "w"))
 PY
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
+env -u WHEEL_SPACE -u WHEEL_PANE "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do [ -f "$T/support/token" ] && nc -z 127.0.0.1 "$PORT" > /dev/null 2>&1 && break; sleep 0.2; done
 w() { env -u WHEEL_SPACE -u WHEEL_PANE "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$T/support/token" "$@"; }

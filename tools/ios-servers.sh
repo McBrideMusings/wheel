@@ -31,7 +31,7 @@ start() {
   port=$(free_port); remote=$(free_port)
   mkdir -p "$T/$name/support" "$T/$name/logs"
   [ -f "$T/$name/machine.toml" ] || printf '[remote]\nlisten = "127.0.0.1:%s"\n[server]\nname = "%s"\ncolor = "%s"\n' "$remote" "$name" "$color" > "$T/$name/machine.toml"
-  "$WHEELD" --listen "127.0.0.1:$port" --support-dir "$T/$name/support" --machine-file "$T/$name/machine.toml" \
+  "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$port" --support-dir "$T/$name/support" --machine-file "$T/$name/machine.toml" \
     --log-dir "$T/$name/logs" --cli "$WHEEL" >> "$T/$name/wheeld.out" 2>&1 &
   local pid=$!
   PIDS+=("$pid")

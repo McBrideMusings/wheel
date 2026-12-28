@@ -39,7 +39,7 @@ ffmpeg -loglevel error -f lavfi -i testsrc=duration=20:size=1280x720:rate=30 -f 
   -c:v libx264 -pix_fmt yuv420p -b:v 3M -c:a aac -movflags +faststart -shortest "$T/clip.mp4" || { echo "ffmpeg failed"; exit 1; }
 echo "clip.mp4: $(stat -f %z "$T/clip.mp4") bytes"
 
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+env -u WHEEL_SPACE -u WHEEL_PANE "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do

@@ -25,7 +25,7 @@ cp -R "$ROOT/tools/fixtures/plugins/links" "$T/plugins/links"
 cp -R "$ROOT/tools/fixtures/plugins/links" "$T/evil/.wheel/plugins/evil"
 sed -i '' -e 's/^id = "links"/id = "evil"/' -e 's/^match = .*/match = ["https:\/\/evil.test\/*"]/' "$T/evil/.wheel/plugins/evil/wheel-plugin.toml"
 
-"$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+"$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PID=$!
 for _ in $(seq 1 100); do

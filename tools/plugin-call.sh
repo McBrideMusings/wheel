@@ -32,7 +32,7 @@ clock_copy "$T/proj/.wheel/plugins/clock"
 M="$T/proj/.wheel/plugins/clock/wheel-plugin.toml"
 sed -i '' -e 's/^actions = \[/actions = ["clock.call", /' -e 's/^watch = .*/&\nneeds = ["pane.open", "notify", "run:echo hi"]/' "$M"
 
-"$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+"$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do

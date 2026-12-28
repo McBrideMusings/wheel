@@ -34,7 +34,7 @@ mkdir -p "$T/support" "$T/logs" "$T/proj/.wheel/plugins"
 : > "$T/machine.toml"
 ln -s "$ROOT/sdk/ts/examples/ticker" "$T/proj/.wheel/plugins/ticker"
 
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+env -u WHEEL_SPACE -u WHEEL_PANE "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do
@@ -50,7 +50,7 @@ w pane kind "$PANE" plugin --plugin ticker --plugin-pane main > /dev/null
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \
-  "$APP/Contents/MacOS/Wheel" --space "$SPACE" > "$T/app.out" 2>&1 &
+  "$ROOT/tools/check-app.sh" "$T/home" "$APP" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do
   curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" > "$T/state.json" 2>/dev/null; [ -s "$T/state.json" ] && break; sleep 0.2

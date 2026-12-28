@@ -30,7 +30,7 @@ ln -s "$ROOT/tools/fixtures/plugins/rows" "$T/plugins/rows"
 : > "$T/machine.toml"
 
 
-HOME="$T/home" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+HOME="$T/home" "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do
@@ -44,7 +44,7 @@ PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w pane kind "$PANE" plugin --plugin rows --plugin-pane rows > /dev/null
 WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" WHEEL_TOKEN_FILE="$T/support/token" \
   WHEEL_CLIENT_SPACE="$SPACE" \
-  "$APP/Contents/MacOS/Wheel" --space "$SPACE" > "$T/app.out" 2>&1 &
+  "$ROOT/tools/check-app.sh" "$T/home" "$APP" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do curl -s -H "Authorization: Bearer $(cat "$T/support/token")" "http://127.0.0.1:$DEBUG/state" > /dev/null 2>&1 && break; sleep 0.2; done
 

@@ -44,7 +44,7 @@ printf '[plugin]\nid = "clock"\nversion = "0.1.0"\n\n[backend]\ncommand = "pytho
   > "$T/bad/.wheel/plugins/clock/wheel-plugin.toml"
 : > "$T/machine.toml"
 
-"$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+"$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 WHEELD_PID=$!
 PIDS+=($WHEELD_PID)
