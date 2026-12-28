@@ -12,10 +12,12 @@
 #   wheel-server.sh restart   make this app's version Current and run it: the owner's step. A running
 #                             wheeld that has the server_reexec op re-executes itself in place
 #                             (ADR-0063): terminals keep running, agents restart. Otherwise launchd
-#                             restarts the job, which ends every terminal and agent.
+#                             restarts the job, which ends every terminal and agent. Once wheeld
+#                             answers as this version, the one that ran before is deleted.
 #   wheel-server.sh stop      unload the agent and keep it from loading at login.
 #   wheel-server.sh rollbackable   print the version `rollback` would run and exit 0 when the agent
-#                             is loaded and an older version than Current is kept; else say why.
+#                             is loaded and an older version than Current is kept (a restart that has
+#                             not answered); else say why.
 #   wheel-server.sh rollback  make that older version Current and run it.
 #
 # The agent's plist is ~/Library/LaunchAgents/<label>.plist, so launchd loads it at login with no
@@ -156,6 +158,33 @@ wheel_cli() {
     --token-file "$HOME/Library/Application Support/$INSTANCE/token" "$@"
 }
 
+# Waits up to 30 s for wheeld to answer as this version; leaves what it last said in `source`.
+answers() {
+  for _ in $(seq 300); do
+    sleep 0.1
+    source="$(wheel_cli status 2>/dev/null | plutil -extract host.source raw -o - - 2>/dev/null || true)"
+    [ "$source" = "$HASH" ] && return 0
+  done
+  return 1
+}
+
+# wheeld answers as this version, so nothing rolls back to the one that ran before: delete Previous
+# and the versions only it kept.
+forget_previous() {
+  rm -f "$ROOT/Previous"
+  prune_versions
+}
+
+# After a launchd start: a wheeld that does not answer keeps Previous for `rollback`.
+forget_previous_once_answered() {
+  local source
+  if answers; then
+    forget_previous
+  else
+    echo "$LABEL has not answered as $HASH within 30 s (last: ${source:-no answer}); the earlier version is kept" >&2
+  fi
+}
+
 # Ask the running wheeld to re-execute itself, then wait for it to answer as this version. Returns 1
 # when it took no request (one built before server_reexec), so the caller restarts the job instead.
 reexec() {
@@ -165,11 +194,7 @@ reexec() {
     return 1
   fi
   local source
-  for _ in $(seq 300); do
-    sleep 0.1
-    source="$(wheel_cli status 2>/dev/null | plutil -extract host.source raw -o - - 2>/dev/null || true)"
-    [ "$source" = "$HASH" ] && return 0
-  done
+  answers && return 0
   echo "$LABEL took the re-exec but has not answered as $HASH within 30 s (last: ${source:-no answer})" >&2
   exit 1
 }
@@ -209,12 +234,15 @@ case "${1:-}" in
     fi
     if loaded && reexec; then
       say "$LABEL re-executed in place, running $HASH; terminals kept running"
+      forget_previous
     elif loaded; then
       launchctl kickstart -k "$DOMAIN/$LABEL"
       say "$LABEL restarted, running $HASH"
+      forget_previous_once_answered
     else
       bootstrap
       say "$LABEL loaded, running $HASH"
+      forget_previous_once_answered
     fi
     ;;
   rollbackable)

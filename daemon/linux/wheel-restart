@@ -7,8 +7,8 @@
 # a wheeld already running the staged source still re-executes. It points `current`
 # at `staged`, re-executes a running wheeld in place (every client hears `stopping`), and rolls
 # back to the version that ran before when the new one does not answer within 30 s. After a
-# restart that answered it deletes every version but `current`, `previous`, `staged` and any a
-# process runs from. It prints
+# restart that answered it deletes the `previous` link and every version but `current`, `staged`
+# and any a process runs from, the one that ran before included. It prints
 # `key=value` lines: how, before, after, version, status, and warning, unit, pruned or error.
 set -e
 root="$HOME/.local/share/$1/server"
@@ -29,7 +29,6 @@ fi
 before="$(systemctl --user show -p MainPID --value "$1.service")"
 old="$(readlink "$root/current" 2>/dev/null || true)"
 new="$(readlink "$root/staged")"
-if [ -n "$old" ] && [ "$old" != "$new" ]; then ln -sfn "$old" "$root/previous.new" && mv -T "$root/previous.new" "$root/previous"; fi
 ln -sfn "$new" "$root/current.new" && mv -T "$root/current.new" "$root/current"
 # The host's own instance puts `wheeld` and `wheel` on the login PATH (Debian's ~/.profile adds
 # ~/.local/bin): `wheeld pair` and `wheeld tailnet up` work as typed, and a Mac reaching the host over
@@ -59,9 +58,10 @@ answered() {
   echo "waited=${got:-no answer}"
   return 1
 }
-# Deletes every version but the ones `current`, `previous` (the rollback) and `staged` name and any
-# a process has its program or working directory in. The lock is the one staging holds
-# (tools/linux-server.sh), so a version it has not linked yet is never taken.
+# Deletes every version but the ones `current` and `staged` name and any a process has its program
+# or working directory in. Run only once wheeld answers, so the version that ran before goes too.
+# The lock is the one staging holds (tools/linux-server.sh), so a version it has not linked yet is
+# never taken.
 prune() (
   flock 9
   dir="$(cd "$root/versions" && pwd -P)" || exit 0
@@ -69,7 +69,7 @@ prune() (
   open="$(readlink /proc/[0-9]*/exe /proc/[0-9]*/cwd 2>/dev/null | sed 's|$|/|' || true)"
   [ -n "$open" ] || exit 0
   keep=" "
-  for link in current previous staged; do
+  for link in current staged; do
     to="$(readlink "$root/$link" 2>/dev/null || true)"
     keep="$keep${to##*/} "
   done
@@ -107,6 +107,7 @@ echo "version=$(basename "$new")"
 if [ "$how" = kept ] || answered "$1" "$2" "$new_source" "$([ "$how" = reexec ] && echo "${up_before:-0}")"; then
   echo "after=$(systemctl --user show -p MainPID --value "$1.service")"
   echo "status=$(wheel "$1" "$2" status --json 2>/dev/null | tr -d '\n')"
+  rm -f "$root/previous"
   prune
   exit 0
 fi

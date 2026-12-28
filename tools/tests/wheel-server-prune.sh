@@ -1,6 +1,7 @@
 #!/bin/bash
 # `wheel-server.sh start` and `restart` delete old server versions, keeping Current's, Previous's,
-# the app's own and any a process runs from. Scratch HOME with a fake launchctl.
+# the app's own and any a process runs from; a restart that answered drops Previous's too. Scratch
+# HOME with a fake launchctl and wheel CLI.
 #   bash tools/tests/wheel-server-prune.sh
 set -euo pipefail
 
@@ -10,7 +11,7 @@ running=
 trap '[ -z "$running" ] || kill "$running"; rm -rf "$T"' EXIT
 export HOME="$T/home"
 APPDIR="$T/App/Contents"
-mkdir -p "$HOME" "$APPDIR/Resources" "$T/bin"
+mkdir -p "$HOME" "$APPDIR/Resources" "$APPDIR/Helpers" "$T/bin"
 cp "$SRC" "$APPDIR/Resources/wheel-server.sh"
 PLIST="$APPDIR/Resources/WheelDaemon.plist"
 plutil -create xml1 "$PLIST"
@@ -28,12 +29,17 @@ codesign -s - -f "$ROOT/Versions/RUN/wheeld" 2>/dev/null
 "$ROOT/Versions/RUN/wheeld" 60 &
 running=$!
 
-# launchctl: the job is loaded, and every other call succeeds. The re-exec CLI is absent.
+# launchctl: the job is loaded, and every other call succeeds. wheel: no re-exec, and `status`
+# answers as the app's version.
 cat >"$T/bin/launchctl" <<'STUB'
 #!/bin/bash
 [ "$1" != print ] || echo "program = x"
 STUB
-chmod +x "$T/bin/launchctl"
+cat >"$APPDIR/Helpers/wheel" <<'STUB'
+#!/bin/bash
+case "$*" in *status) echo '{"host":{"source":"APP"}}' ;; *) exit 1 ;; esac
+STUB
+chmod +x "$T/bin/launchctl" "$APPDIR/Helpers/wheel"
 export PATH="$T/bin:$PATH"
 
 S="$APPDIR/Resources/wheel-server.sh"
@@ -51,11 +57,11 @@ full "$S" start >/dev/null 2>&1
 [ "$(left)" = "APP CUR PREV RUN " ] || fail "start with no temp files left $(left)"
 
 bash "$S" restart >/dev/null 2>&1
-[ "$(left)" = "APP CUR RUN " ] || fail "restart left $(left)"
+[ "$(left)" = "APP RUN " ] || fail "restart left $(left)"
 
 kill "$running"
 wait "$running" 2>/dev/null || true
 running=
 bash "$S" start >/dev/null
-[ "$(left)" = "APP CUR " ] || fail "start after the process ended left $(left)"
-echo "ok: old versions deleted; Current, Previous, the app's and a running one kept"
+[ "$(left)" = "APP " ] || fail "start after the process ended left $(left)"
+echo "ok: old versions deleted; Current, Previous, the app's and a running one kept, the version before gone after a restart"
