@@ -5,6 +5,7 @@
 
 uniffi::setup_scaffolding!();
 
+pub mod accounts;
 pub mod agents;
 pub mod chart;
 pub mod edits;
@@ -26,6 +27,7 @@ pub mod status_line;
 pub mod voice;
 pub mod words;
 
+pub use accounts::{account_choices, account_variable, AccountChoice, LoginFact};
 pub use agents::{agent_groups, card_heading, card_mark, CardMark, AgentCard, AgentEntry, AgentGroup, CardState};
 pub use items::{parse_items, Item, ItemAlign, ItemBody, ItemPress};
 pub use edits::{DiffLine, TurnEditedFile, EditsSummary, EditsRest, LineCounts};

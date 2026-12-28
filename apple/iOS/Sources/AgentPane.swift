@@ -119,7 +119,7 @@ struct AgentPane: View {
                 stop: { model.cancel(chat) },
                 takeBack: { chat.takeBack() },
                 awaitingPermission: !mine.isEmpty,
-                accessory: AnyView(ModelButton(model: model, pane: pane, chat: chat)),
+                accessory: AnyView(ModelButton(model: model, pane: pane, chat: chat, harness: harness)),
                 dictation: showsDictation ? chat.name : nil,
                 voice: showsVoice ? openVoice : nil,
                 meter: AnyView(ContextButton(model: model, pane: pane, chat: chat))

@@ -498,6 +498,7 @@ struct ProtocolTests {
         #expect(try ClientMsg.paneChangeDir(req: 6, pane: "p1", dir: "/w", force: true).json() == #"{"dir":"\/w","force":true,"op":"pane_change_dir","pane":"p1","req":6}"#)
         #expect(try ClientMsg.paneRunning(req: 5, panes: ["p1"]).json() == #"{"op":"pane_running","panes":["p1"],"req":5}"#)
         #expect(try ClientMsg.paneReload(req: 6, pane: "p1").json() == #"{"op":"pane_reload","pane":"p1","req":6}"#)
+        #expect(try ClientMsg.paneReload(req: 7, pane: "p1", set: ["CODEX_HOME": ""]).json() == #"{"op":"pane_reload","pane":"p1","req":7,"set":{"CODEX_HOME":""}}"#)
         for kind in ["plugin", "files", "settings"] { #expect(PaneKind.unknown(kind: kind, raw: [:]).offersReload) }
         #expect(!PaneKind.unknown(kind: "later", raw: [:]).offersReload)
         #expect(!PaneKind.empty.offersReload && !PaneKind.browser(url: "").offersReload)

@@ -105,10 +105,20 @@ impl EnvChange {
         self.set.is_empty() && self.unset.is_empty()
     }
 
-    /// What a client shows for the reload while it waits in an agent's queue: `Reload with` and
-    /// each variable it sets, a value under the home directory written from `~`; `Reload` alone
-    /// when it sets none.
+    /// What a client shows for the reload while it waits in an agent's queue: `Switch to` and the
+    /// login's folder when all it sets is an agent's login; else `Reload with` and each variable
+    /// it sets, a value under the home directory written from `~`; `Reload` alone when it sets none.
     fn queued_text(&self) -> String {
+        if let (1, true, Some((name, value))) = (self.set.len(), self.unset.is_empty(), self.set.iter().next())
+            && let Some(harness) = [Harness::Claude, Harness::Codex].into_iter().find(|h| h.home_var() == name)
+        {
+            // An empty value picks the agent's own default folder.
+            let folder = Path::new(value).file_name().map(|f| f.to_string_lossy().into_owned());
+            let folder = folder.or_else(|| harness.default_home()?.file_name().map(|f| f.to_string_lossy().into_owned()));
+            if let Some(folder) = folder {
+                return format!("Switch to {folder}");
+            }
+        }
         let home = std::env::var("HOME").ok().filter(|h| !h.is_empty());
         let shown = |value: &str| match home.as_deref().and_then(|h| value.strip_prefix(h)) {
             Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),

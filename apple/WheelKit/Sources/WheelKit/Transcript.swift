@@ -130,6 +130,11 @@ public struct Transcript: Sendable, Equatable {
         }
     }
 
+    /// The turn of the reload waiting in the queue, if one is.
+    public var queuedReload: UInt64? {
+        rows[settledCount...].last { $0.reload }?.turn
+    }
+
     public init() {}
 
     /// Replace everything with a full transcript (`agent_attached`, sent on attach and on resync).

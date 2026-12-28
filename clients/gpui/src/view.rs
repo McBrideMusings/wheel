@@ -3,6 +3,7 @@
 //! panes and draggable dividers, and the real Ghostty and WKWebView views on the first
 //! terminal, web and browser pane. An agent pane draws its transcript, an empty pane offers
 //! what it can become; only a kind this build does not know is drawn as unimplemented.
+mod accounts;
 mod alone;
 pub use alone::{Drawer, draw_alone, drop_alone_feeds, feed_alone, inspect, unshown_size};
 mod card_rows;
@@ -1820,9 +1821,10 @@ impl Client {
         }
         let plus = (option == composer::PLUS_MENU).then(|| self.plus_items(&agent));
         let choices = self.menu_option().map(footer::control_choices);
+        let accounts = if self.menu_option().is_some_and(footer::is_model) { self.account_rows(&agent) } else { vec![] };
         let rows = match (&plus, &choices) {
             (Some(items), _) => items.len(),
-            (None, Some(choices)) => choices.len(),
+            (None, Some(choices)) => choices.len() + accounts.len(),
             (None, None) => {
                 // The agent's new list dropped the option: nothing is drawn, so nothing is open.
                 self.menu = None;
@@ -1843,7 +1845,11 @@ impl Client {
                 }
                 (None, Some(choices)) => {
                     if let Some((value, _)) = choices.get(at) {
-                        self.pick_config(&agent, &option, value);
+                        if !self.menu_option().is_some_and(|o| footer::locked(o, self.transcripts.get(&agent).is_some_and(|t| t.busy()))) {
+                            self.pick_config(&agent, &option, value);
+                        }
+                    } else if let Some(row) = accounts.get(at - choices.len()) {
+                        self.pick_account(&agent, row);
                     }
                 }
                 (None, None) => {}
@@ -2110,7 +2116,7 @@ impl Client {
     fn sync_columns(&mut self) {
         // A menu open on a control that just locked closes, so it does not come back on its own when the turn ends.
         if let Some((agent, id)) = &self.menu
-            && self.transcripts.get(agent).is_some_and(|t| t.config.iter().any(|o| &o.id == id && footer::locked(o, t.busy())))
+            && self.transcripts.get(agent).is_some_and(|t| t.config.iter().any(|o| &o.id == id && footer::locked(o, t.busy()) && !(footer::is_model(o) && !self.account_rows(agent).is_empty())))
         {
             self.menu = None;
         }
@@ -3265,7 +3271,7 @@ impl Client {
             }
             if let Some(model) = row_model(t) {
                 let tile = Some(self.pane_tile(header::kind_tile("agent", Some(harness)), 14., 3., 0., cx));
-                let chip = config_control(&p.leaf.id, a, model, tile, t.is_some_and(|t| t.busy()), menu.as_deref(), self.menu_at, &self.controls, cx).h(px(composer::ROW_BUTTON));
+                let chip = config_control(&p.leaf.id, a, model, tile, t.is_some_and(|t| t.busy()), menu.as_deref(), self.menu_at, &self.account_rows(a), &self.controls, cx).h(px(composer::ROW_BUTTON));
                 config.push(self.guarded(&format!("config-{a}-{}", model.id), chip).into_any_element());
             }
             let icon = title::symbol(&self.symbols, "sliders-horizontal", 15., crate::racks::TEXT_PRIMARY);
@@ -4400,19 +4406,21 @@ fn row_settings(t: Option<&Transcript>) -> Vec<&wheel_proto::ConfigOption> {
 
 /// One config control: its current choice in a chip that opens the menu of its choices when
 /// `menu` names it, the row `menu_at` lit for the arrow keys and Return.
-fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, tile: Option<gpui::Div>, busy: bool, menu: Option<&str>, menu_at: usize, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, tile: Option<gpui::Div>, busy: bool, menu: Option<&str>, menu_at: usize, accounts: &[wheel_chat::AccountChoice], controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     let choices = footer::control_choices(option);
     // The agent takes this option only when a turn starts and one is running: the chip stays where it is, disabled, until
     // the turn ends, and the server refuses a set meanwhile.
     let locked = footer::locked(option, busy);
     let settable = !choices.is_empty() && !locked;
+    // A login can be changed whatever the model is doing: that switch waits in the queue.
+    let opens = settable || !accounts.is_empty();
     let help = if locked { footer::locked_help(option) } else { footer::control_help(option) };
     let (agent_id, option_id) = (agent.to_owned(), option.id.clone());
     let mut control = div().id(gpui::ElementId::Name(format!("control-{pane}-{}", option.id).into())).tooltip(crate::tooltip::tip(&help)).relative().flex().flex_none().items_center().px(px(CONTROL_PAD / 2.)).gap_1p5().rounded_full().bg(rgb(crate::racks::SURFACE_RAISED)).text_size(rems(CONTROL_TEXT / 16.)).text_color(rgb(if settable { crate::racks::TEXT_PRIMARY } else { crate::racks::TEXT_TERTIARY }))
         .children(tile)
         .child(footer::control_text(option))
         .child(recorded(agent, &option.id, controls));
-    if settable {
+    if opens {
         control = control.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             // The pane under the control closes any menu on a press; this press is the control's.
             cx.stop_propagation();
@@ -4421,7 +4429,7 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, t
             cx.notify();
         }));
     }
-    if settable && menu == Some(option.id.as_str()) {
+    if opens && menu == Some(option.id.as_str()) {
         // Its bounds go to the pane host's overlay, so a card's page view in the transcript never covers it.
         let mut list = div().relative().flex().flex_col().min_w(px(120.)).rounded(px(10.)).bg(rgba(crate::racks::MENU_BG_RGBA)).border_1().border_color(rgb(crate::racks::MENU_BORDER)).py_1().text_xs().text_color(rgb(crate::racks::TEXT_PRIMARY))
             .child(recorded(agent, &format!("menu:{}", option.id), controls))
@@ -4431,7 +4439,9 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, t
         for (row, (value, name)) in choices.into_iter().enumerate() {
             let (agent_id, option_id, value_id) = (agent.to_owned(), option.id.clone(), value.clone());
             let unchanged = value == current;
-            let mut entry = div().relative().px_2().py_1().cursor_pointer().flex().gap_2();
+            let mut entry = div().relative().px_2().py_1().flex().gap_2()
+                .when(!locked, |d| d.cursor_pointer())
+                .when(locked, |d| d.text_color(rgb(crate::racks::TEXT_TERTIARY)));
             if row == menu_at {
                 entry = entry.bg(rgb(crate::racks::MENU_SELECTED));
             }
@@ -4442,9 +4452,32 @@ fn config_control(pane: &str, agent: &str, option: &wheel_proto::ConfigOption, t
                 .child(recorded(agent, &format!("{}:{value}", option.id), controls))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.pick_config(&agent_id, &option_id, &value_id);
+                    if !locked {
+                        this.pick_config(&agent_id, &option_id, &value_id);
+                    }
                     cx.notify();
                 })));
+        }
+        if !accounts.is_empty() {
+            let first = footer::control_choices(option).len();
+            list = list.child(div().mx_2().my_1().h(px(1.)).bg(rgb(crate::racks::MENU_BORDER)))
+                .child(div().px_2().py_1().text_color(rgb(crate::racks::TEXT_SECONDARY)).child("Account"));
+            for (ix, account) in accounts.iter().enumerate() {
+                let (agent_id, picked) = (agent.to_owned(), account.clone());
+                let lit = first + ix == menu_at;
+                let figure = if lit { crate::racks::TEXT_PRIMARY } else if account.warn { crate::racks::NEEDS_YOU } else { crate::racks::TEXT_SECONDARY };
+                list = list.child(div().relative().px_2().py_1().cursor_pointer().flex().gap_2()
+                    .when(lit, |d| d.bg(rgb(crate::racks::MENU_SELECTED)))
+                    .child(div().w(px(12.)).child(if account.current { "✓" } else { "" }))
+                    .child(div().flex_1().whitespace_nowrap().child(account.name.clone()))
+                    .child(div().pl_3().whitespace_nowrap().text_color(rgb(figure)).child(account.weekly.clone()))
+                    .child(recorded(agent, &format!("account:{}", account.name), controls))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.pick_account(&agent_id, &picked);
+                        cx.notify();
+                    })));
+            }
         }
         // Out of the chip's flex layout, so the menu's bottom-left corner sits at the chip's top-left.
         control = control.child(div().absolute().top_0().left_0().child(deferred(anchored().anchor(Anchor::BottomLeft).snap_to_window().child(list))));

@@ -7496,10 +7496,7 @@ async fn a_reload_asked_during_a_turn_waits_in_the_queue() {
         .collect();
     assert_eq!(reloads.len(), 1, "{shown:?}");
     assert_eq!(reloads[0].0, turn);
-    assert!(
-        reloads[0].1.starts_with("Reload with CLAUDE_CONFIG_DIR=") && reloads[0].1.ends_with("queued-home"),
-        "{reloads:?}"
-    );
+    assert_eq!(reloads[0].1, "Switch to queued-home", "{reloads:?}");
 
     // One reload waits at a time; `agent_unsend` takes it back.
     let refused = ok_or_error(&mut ws, with_home(904), 904).await;

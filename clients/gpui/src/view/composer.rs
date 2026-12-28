@@ -513,7 +513,7 @@ impl Client {
         }
     }
 
-    fn remove_queued(&mut self, agent: &str, turn: u64) {
+    pub(super) fn remove_queued(&mut self, agent: &str, turn: u64) {
         self.press(format!("remove {agent} {turn}"));
         let req = self.agent_req(agent, false, None);
         self.send(&ClientMsg::AgentUnsend { req: Some(req), agent: agent.to_owned(), turn });

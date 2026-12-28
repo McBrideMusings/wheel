@@ -1,4 +1,5 @@
 import SwiftUI
+import WheelChat
 import WheelKit
 import WheelUI
 
@@ -9,6 +10,7 @@ struct ModelButton: View {
     let model: PhoneModel
     let pane: String
     @ObservedObject var chat: AgentChat
+    let harness: String
     @State private var open = false
 
     var body: some View {
@@ -20,6 +22,7 @@ struct ModelButton: View {
                 Button {
                     Log.info("model pill: open settings for \(pane)")
                     model.requestPaneInfo(pane)
+                    model.requestHeader(pane, refresh: true)
                     open = true
                 } label: {
                     HStack(spacing: Racks.Chat.modelPillGap) {
@@ -43,7 +46,8 @@ struct ModelButton: View {
         }
         .onChange(of: open) { _, now in Log.info("model pill: settings sheet \(now ? "shown" : "closed")") }
         .sheet(isPresented: $open) {
-            AgentSettingsSheet(chat: chat, info: model.paneInfo[pane]) { model.setConfig(chat, $0, to: $1) }
+            AgentSettingsSheet(chat: chat, info: model.paneInfo[pane], accounts: model.accounts(for: chat, harness: harness),
+                               pick: { model.pickAccount($0, chat: chat, pane: pane, harness: harness) }) { model.setConfig(chat, $0, to: $1) }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -70,16 +74,23 @@ struct ModelButton: View {
 private struct AgentSettingsSheet: View {
     @ObservedObject var chat: AgentChat
     let info: [InfoField]?
+    /// The logins the Account row offers, listed under the model.
+    let accounts: [AccountChoice]
+    let pick: (AccountChoice) -> Void
     let set: (ConfigOption, String) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Form {
-            if !chat.config.isEmpty {
+            if !chat.config.isEmpty || !accounts.isEmpty {
                 // An option the agent takes only at a turn's start is disabled while one runs; the server refuses it then.
                 let locked = chat.config.filter { $0.nextTurn && chat.isBusy }
                 Section {
-                    ForEach(chat.config) { option in row(option).disabled(option.nextTurn && chat.isBusy) }
+                    ForEach(chat.config) { option in
+                        row(option).disabled(option.nextTurn && chat.isBusy)
+                        if option.category == "model" { accountRow }
+                    }
+                    if !chat.config.contains(where: { $0.category == "model" }) { accountRow }
                 } footer: {
                     if !locked.isEmpty {
                         Text("\(locked.map(\.name).joined(separator: ", ")) can be changed when the turn ends. The agent takes it only at the start of a turn.")
@@ -100,6 +111,19 @@ private struct AgentSettingsSheet: View {
             .padding(.vertical, 8)
             .background(.bar)
             .accessibilityIdentifier("settings done")
+        }
+    }
+
+    /// The login the agent runs under. A pick shows once the agent has started under it.
+    @ViewBuilder private var accountRow: some View {
+        if let current = accounts.first(where: \.current) {
+            Picker("Account", selection: Binding(get: { current.name }, set: { name in
+                if let row = accounts.first(where: { $0.name == name }) { pick(row) }
+            })) {
+                ForEach(accounts, id: \.name) { Text($0.weekly.isEmpty ? $0.name : "\($0.name) · \($0.weekly)").tag($0.name) }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("account picker")
         }
     }
 

@@ -5,6 +5,7 @@ import Security
 import SwiftUI
 import WebKit
 import UIKit
+import WheelChat
 import WheelKit
 import WheelUI
 
@@ -1020,7 +1021,10 @@ final class PhoneModel {
                 case let .failure(refusal): self?.client?.send(.renderRefused(id: id, message: refusal.message))
                 }
             }
-        case .usage, .usageChanged:
+        case let .usage(_, board):
+            receivedUsage(board)
+        case let .usageChanged(board):
+            receivedUsage(board)
             // A new reading changes the weekly figure of every login a header has asked about.
             if let client { for pane in logins.keys { client.send(.paneInfo(req: client.req(), pane: pane)) } }
         case let .settings(req, space, list):
@@ -2601,6 +2605,36 @@ final class PhoneModel {
     }
 
     // MARK: Pane menu ops. A refusal reaches `menuError`; the layout the daemon broadcasts is what moves the screen.
+
+    /// The usage board, whose logins the model sheet's Account row offers.
+    private(set) var usageBoard = UsageBoard()
+
+    private func receivedUsage(_ board: UsageBoard) {
+        usageBoard = board
+        // A new reading changes the weekly figure of every login a header has asked about.
+        if let client { for pane in logins.keys { client.send(.paneInfo(req: client.req(), pane: pane)) } }
+    }
+
+    /// The rows of the Account control for `chat`; empty when it has no choice to make.
+    func accounts(for chat: AgentChat, harness: String) -> [AccountChoice] {
+        guard serverOffer.has("pane_reload") else { return [] }
+        let logins = usageBoard.agents.first { $0.id == harness }?.accounts ?? []
+        return accountChoices(
+            harness: harness,
+            logins: logins.map { LoginFact(name: $0.name, dirs: $0.dirs, weeklyPct: $0.usage.reading?.window("weekly")?.pct) },
+            profile: chat.footer?.profile,
+            userHome: chat.footer?.userHome)
+    }
+
+    /// Move the agent in `pane` to the login of `row`. A switch already waiting is taken back first,
+    /// since wheeld holds only one.
+    func pickAccount(_ row: AccountChoice, chat: AgentChat, pane: String, harness: String) {
+        if let turn = chat.transcript.queuedReload { unsend(chat, turn: turn) }
+        guard !row.current, let variable = accountVariable(harness: harness) else { return }
+        let target = mirror(pane)?.source ?? pane
+        Log.info("account switch \(target) to \(row.name)")
+        menuOp { .paneReload(req: $0, pane: target, set: [variable: row.value]) }
+    }
 
     private func menuOp(clearsError: Bool = true, showing: ShowWhenMade? = nil, then: ((String) -> Void)? = nil, _ make: (UInt64) -> ClientMsg) {
         guard let client else { return }

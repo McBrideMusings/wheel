@@ -15,17 +15,24 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
     /// The config directory the agent runs with (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
     /// `PI_CODING_AGENT_DIR`); nil when it runs with the agent's own default.
     public let home: String?
+    /// The home folder on wheeld's machine.
+    public let userHome: String?
+    /// The name of the login the agent runs under, sent while its harness has two or more.
+    public let profile: String?
 
-    public init(directory: String, tasks: [RunningTask] = [], finished: [RunningTask] = [], stopsTasks: Bool = false, home: String? = nil) {
+    public init(directory: String, tasks: [RunningTask] = [], finished: [RunningTask] = [], stopsTasks: Bool = false, home: String? = nil, userHome: String? = nil, profile: String? = nil) {
         self.directory = directory
         self.tasks = tasks
         self.finished = finished
         self.stopsTasks = stopsTasks
         self.home = home
+        self.userHome = userHome
+        self.profile = profile
     }
 
-    private enum CodingKeys: String, CodingKey { case directory, tasks, finished, home
-        case stopsTasks = "stops_tasks" }
+    private enum CodingKeys: String, CodingKey { case directory, tasks, finished, home, profile
+        case stopsTasks = "stops_tasks"
+        case userHome = "user_home" }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -34,6 +41,8 @@ public struct AgentFooter: Decodable, Equatable, Sendable {
         finished = try c.decodeIfPresent([RunningTask].self, forKey: .finished) ?? []
         stopsTasks = try c.decodeIfPresent(Bool.self, forKey: .stopsTasks) ?? false
         home = try c.decodeIfPresent(String.self, forKey: .home)
+        userHome = try c.decodeIfPresent(String.self, forKey: .userHome)
+        profile = try c.decodeIfPresent(String.self, forKey: .profile)
     }
 
     /// The directory with the agent's home folder written `~`, as the background sheet shows it. The
