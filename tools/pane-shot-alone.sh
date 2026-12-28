@@ -33,6 +33,10 @@
 #      terminal, a plugin pane and a browser pane drawn alone, input to the browser's feed lands in
 #      its page, and `app` on the wheeld with no window is refused. A terminal and a browser pane the
 #      window shows stay fed by the window, with no page drawn alone for either.
+#  11. the app reaches the first wheeld through `older-wheeld-proxy.py`, as to one a build behind: its
+#      window raises "The server was updated" with Restart Server, and no picture or feed of a pane
+#      drawn alone holds it (the lower right corner of a terminal and of a filled WebView stays flat,
+#      plain and `--full`).
 # The app runs under a scratch HOME, where it keeps the paired credential in a file.
 # SHOTS=<dir> keeps the PNGs.
 #
@@ -52,6 +56,7 @@ DEBUG=$(free_port)
 PAGE_PORT=$(free_port)
 B_LOCAL=$(free_port)
 B_REMOTE=$(free_port)
+OLDER=$(free_port)
 PIDS=()
 FAILS=0
 cleanup() {
@@ -134,8 +139,12 @@ w pane background "$TRAY_FORM_B" > /dev/null
 echo "space C $SPACE_C: plugin with a filling WebView $FILL_C; space A $SPACE_A: terminal $TERM_A; space B $SPACE_B: plugin $PLUGIN_B, plugin with a WebView $WEBVIEW_B, tray terminal $TRAY_B, web $WEB_B, browser $BROWSER_B, agent $AGENT_B, popped terminal $POP_B"
 w pane ls
 
+python3 "$ROOT/tools/older-wheeld-proxy.py" "$OLDER" "$PORT" > "$T/proxy.out" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 1 100); do nc -z 127.0.0.1 "$OLDER" > /dev/null 2>&1 && break; sleep 0.1; done
 mkdir -p "$T/home"
-env -u WHEEL_SPACE -u WHEEL_PANE HOME="$T/home" WHEEL_GPUI_SERVERS_FILE="$T/servers.json" WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
+env -u WHEEL_SPACE -u WHEEL_PANE HOME="$T/home" WHEEL_GPUI_SERVERS_FILE="$T/servers.json" WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$OLDER/ws" \
+  WHEEL_SERVER_STOP="touch '$T/server.stop'" WHEEL_SERVER_START="touch '$T/server.start'" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE_A" \
   "$APP/Contents/MacOS/Wheel" --space "$SPACE_A" > "$T/app.out" 2>&1 &
 PIDS+=($!)
@@ -155,6 +164,12 @@ t = json.load(sys.stdin)["panes"][sys.argv[1]]["terminal"]
 sys.exit(0 if t and t.get("sent_grids") else 1)' "$TERM_A" 2>/dev/null && break
   sleep 0.2
 done
+notice() {
+  curl -s -H "$AUTH" "http://127.0.0.1:$DEBUG/state" | python3 -c 'import json,sys
+sys.exit(0 if any(t["id"] == "server-update" and "Restart Server" in t["actions"] for t in json.load(sys.stdin)["toasts"]) else 1)'
+}
+for _ in $(seq 1 50); do notice && break; sleep 0.2; done
+notice && pass "11 the window over a wheeld a build behind raises its notice with Restart Server" || fail "11 the window raised no server-update notice"
 BEFORE_VIEWS=$(views)
 BEFORE_SIZES=$(sizes)
 echo "views before:"; echo "$BEFORE_VIEWS"
@@ -232,6 +247,17 @@ says "$PLUGIN_B observes its plugin's view" "ALONE PLUGIN MARKER" observe "$PLUG
 for pane in "$FORM_B" "$TRAY_FORM_B" "$PLUGIN_B"; do
   opened=$(grep -c "pane $pane: kept-$pane drawn alone" "$T/app.out")
   [ "$opened" = 1 ] && pass "7 one unseen page answered every command of $pane" || fail "7 $pane had $opened unseen pages"
+done
+
+# 11. No notice in a picture of a pane drawn alone.
+flat() { # name png
+  local got
+  if got=$(python3 "$ROOT/tools/png-corner.py" "$2" 2>&1); then pass "11 $1 holds no notice: $got"; else fail "11 $1 has something over its corner: $got ($2)"; fi
+}
+flat "a tray terminal's shot" "$SHOTS/tray-terminal.png"
+flat "a filled WebView's shot" "$SHOTS/unshown-plugin-fill.png"
+for pane in "$TRAY_B" "$FILL_C"; do
+  if msg=$(w pane shot "$pane" "$SHOTS/full-$pane.png" --full 2>&1); then flat "$pane's --full shot" "$SHOTS/full-$pane.png"; else fail "11 $pane --full refused: $msg"; fi
 done
 
 # 4. The window visits B and comes back: B's web view stays open, hidden behind A, and a shot of it
@@ -338,9 +364,11 @@ feed_url() { "$1" pane feed "$2" | head -1; }
 watch_feed() { # wheel-function token-file pane name
   local url; url=$(feed_url "$1" "$3")
   local out="$SHOTS/feed-$4.multipart"
-  curl -s -m 15 -H "Authorization: Bearer $(cat "$2")" "$url/feed" -o "$out" &
+  curl -s -N -m 15 -H "Authorization: Bearer $(cat "$2")" "$url/feed" -o "$out" &
   local reader=$!
   for _ in $(seq 1 120); do grep -a -q "Content-Type: image/jpeg" "$out" 2>/dev/null && break; kill -0 $reader 2>/dev/null || break; sleep 0.1; done
+  # The first picture's bytes follow its header: a still pane sends no second one.
+  sleep 1
   if grep -a -q "Content-Type: image/jpeg" "$out" 2>/dev/null; then pass "10 $4 ($3) sends pictures"; else fail "10 $4 ($3) sent no picture: $(head -c 300 "$out" 2>/dev/null)"; fi
   kill $reader 2>/dev/null; wait $reader 2>/dev/null
 }
@@ -348,6 +376,19 @@ watch_feed w "$T/support/token" "$FILL_C" unshown-plugin
 watch_feed w "$T/support/token" "$TRAY_B" tray-terminal
 watch_feed o "$T/other/support/token" "$OTHER_TERM" no-window-terminal
 watch_feed o "$T/other/support/token" "$OTHER_WEB" no-window-browser
+# The feed's last whole picture, as a PNG: one with a notice sliding in sends several.
+feed_picture() { # multipart png
+  python3 -c 'import re, sys
+data = open(sys.argv[1], "rb").read()
+heads = re.finditer(rb"Content-Length: (\d+)\r\n.*?\r\n\r\n", data, re.S)
+picture = [data[h.end():h.end() + int(h[1])] for h in heads if len(data) - h.end() >= int(h[1])][-1]
+open(sys.argv[2], "wb").write(picture)' "$1" "$2.jpg"
+  sips -s format png "$2.jpg" --out "$2" > /dev/null 2>&1
+}
+for feed in tray-terminal unshown-plugin; do
+  feed_picture "$SHOTS/feed-$feed.multipart" "$SHOTS/feed-$feed.png"
+  flat "the $feed feed's picture" "$SHOTS/feed-$feed.png"
+done
 # Input reaches the page the watcher sees, and `pane eval` reads that same page.
 o pane eval "$OTHER_WEB" 'window.heard = ""; addEventListener("keydown", e => window.heard += e.key)' > /dev/null 2>&1
 OTHER_AUTH="Authorization: Bearer $(cat "$T/other/support/token")"
