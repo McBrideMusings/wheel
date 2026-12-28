@@ -42,7 +42,7 @@ charlie 300
 EOF
 git -C "$T/project" init -q
 
-SHELL=/bin/sh "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine/wheel.toml" \
+SHELL=/bin/sh "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine/wheel.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=("$!")
 for _ in $(seq 1 100); do

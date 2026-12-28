@@ -51,7 +51,7 @@ printf '[plugin]\nid = "probe"\nversion = "0.1.0"\n\n[[pane]]\nid = "main"\ntitl
   > "$T/unix/.wheel/plugins/probe/wheel-plugin.toml"
 echo 'return {}' > "$T/unix/.wheel/plugins/probe/main.luau"
 
-"$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+"$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 WHEELD_PID=$!
 PIDS+=($WHEELD_PID)

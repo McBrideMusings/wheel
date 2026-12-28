@@ -33,7 +33,7 @@ done
 rm -rf "$T"
 mkdir -p "$T/support" "$T/logs" "$T/proj"
 printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" > "$T/machine.toml"
-SHELL=/bin/sh "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+SHELL=/bin/sh "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 WHEELD_PID=$!
 PIDS+=("$WHEELD_PID")

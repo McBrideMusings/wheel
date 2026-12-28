@@ -30,7 +30,7 @@ mkdir -p "$T/support" "$T/logs" "$T/proj"
 git -C "$T/proj" init -q -b trunk && git -C "$T/proj" -c user.email=a@b.c -c user.name=n commit -q --allow-empty -m init
 printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" > "$T/machine.toml"
 start_wheeld() {
-  env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+  env -u WHEEL_SPACE -u WHEEL_PANE "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
     --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
   PIDS+=($!)
 }

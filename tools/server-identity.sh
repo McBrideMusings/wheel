@@ -19,7 +19,7 @@ stop() { [ -n "$PID" ] && kill "$PID" 2>/dev/null && wait "$PID" 2>/dev/null; PI
 trap stop EXIT
 
 start() {
-  "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+  "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
     --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
   PID=$!
   for _ in $(seq 1 100); do

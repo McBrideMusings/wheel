@@ -40,7 +40,7 @@ pub trait Host {
     fn shield(&self, _on: bool) {}
     /// Round `pane`'s slot itself, as the `clipShape` of the view it stands in for does (0 is square).
     fn corner_radius(&self, pane: &str, radius: f64);
-    /// Cut `rect` (the palette's, a sheet's) out of every slot, or close the cut with None.
+    /// Cut `rect` (a menu's, the preview card's) out of every slot, or close the cut with None.
     fn overlay(&self, rect: Option<[f64; 4]>);
     /// Give the keyboard to `pane`'s content view, else to the GPUI view; whether the window took it.
     fn focus(&self, pane: &str) -> bool;
@@ -536,7 +536,7 @@ impl Native {
             host.hole_radii(pane, radii);
         }
     }
-    /// Cut `rect` (the palette's, a sheet's; window points from the top left) out of every native
+    /// Cut `rect` (a menu's, the preview card's; window points from the top left) out of every native
     /// pane and give the keyboard to the GPUI view, or close the cut with None.
     pub fn overlay(&self, rect: Option<[f64; 4]>) {
         if let Some(host) = self.host().filter(|_| !self.parked.get()) {

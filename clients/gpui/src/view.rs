@@ -3031,7 +3031,7 @@ impl Client {
         }
         // The view drawn over the grid area is its embeds' page, under what draws over every layer.
         if let Some(address) = self.view_drawn.clone() {
-            self.pages.insert(address, (at(area), false, over_all.iter().copied().map(at).collect(), 1.));
+            self.pages.insert(address, (at(area), false, over_all.iter().copied().map(at).collect(), self.scrim_dim()));
         }
         let shown: HashSet<&String> = self.native_panes.iter().collect();
         let to_hide: Vec<(String, [f64; 4])> = self.placed.iter().filter(|(id, (_, hidden, _, _))| !shown.contains(id) && !hidden).map(|(id, (rect, _, _, _))| (id.clone(), *rect)).collect();

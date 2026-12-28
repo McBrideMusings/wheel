@@ -32,7 +32,7 @@ mkdir -p "$T/support" "$T/logs" "$T/proj/.wheel/plugins"
 : > "$T/machine.toml"
 ln -s "$ROOT/sdk/ts/examples/ticker" "$T/proj/.wheel/plugins/ticker"
 
-"$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+"$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" > "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do

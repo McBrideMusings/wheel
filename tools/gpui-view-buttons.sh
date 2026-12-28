@@ -40,7 +40,7 @@ fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
 rm -rf "$T"
 mkdir -p "$T/support" "$T/logs" "$T/proj/.wheel/plugins/board/views" "$T/proj/.wheel/plugins/clock/views"
 printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" > "$T/machine.toml"
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+env -u WHEEL_SPACE -u WHEEL_PANE "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do
@@ -263,7 +263,7 @@ link() { api /state | python3 -c 'import json,sys; print(json.load(sys.stdin)["c
 until_link() { for _ in $(seq 1 100); do [ "$(link)" "$1" connected ] && return 0; sleep 0.2; done; return 1; }
 kill "${PIDS[0]}"; wait "${PIDS[0]}" 2>/dev/null
 until_link != || fail "reconnect: the app did not see wheeld go"
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+env -u WHEEL_SPACE -u WHEEL_PANE "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
 PIDS[0]=$!
 until_link = || fail "reconnect: the app did not connect again ($(link))"

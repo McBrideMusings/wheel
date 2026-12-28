@@ -35,7 +35,7 @@ fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
 rm -rf "$T"
 mkdir -p "$T/support" "$T/logs" "$T/proj"
 printf '[agent.claude]\ncommand = "%s"\n' "$FAKE" > "$T/machine.toml"
-env -u WHEEL_SPACE -u WHEEL_PANE "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
+env -u WHEEL_SPACE -u WHEEL_PANE "$ROOT/tools/check-wheeld.sh" "$WHEELD" --listen "127.0.0.1:$PORT" --support-dir "$T/support" --machine-file "$T/machine.toml" \
   --log-dir "$T/logs" --cli "$WHEEL" >> "$T/wheeld.out" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 100); do
@@ -52,7 +52,7 @@ echo "space $SPACE: agent pane $PANE"
 
 env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \
-  "$APP/Contents/MacOS/Wheel" --space "$SPACE" > "$T/app.out" 2>&1 &
+  "$ROOT/tools/check-app.sh" "$T/home" "$APP" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
 
 # Prints "<wheeld's status of the pane>|<the app's last_reply of the pane>".
