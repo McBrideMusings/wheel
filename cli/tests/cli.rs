@@ -20,6 +20,25 @@ async fn daemon() -> Daemon {
     daemon_with(Some(std::env::temp_dir()), None, None).await
 }
 
+/// Every terminal here runs `/bin/sh` with an empty home: a test must not wait on, or depend on,
+/// the shell startup files of whoever runs it.
+fn plain_shell() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let home = std::env::temp_dir().join(format!("wheel-cli-home-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        // wheeld reports a directory by its real path, and macOS's temp directory is behind a link.
+        let home = std::fs::canonicalize(home).unwrap();
+        // SAFETY: every test waits here before it starts anything that reads the environment, and
+        // the reads std makes meanwhile take its environment lock.
+        unsafe {
+            std::env::set_var("SHELL", "/bin/sh");
+            std::env::set_var("HOME", home);
+            std::env::remove_var("ENV");
+        }
+    });
+}
+
 /// A daemon whose instance directory is `support`, or its own temp directory when `None` (where a machine-wide `wheel.toml` lands), whose
 /// agent panes run the scripted fake agent when `agent` is set, and which reads usage from `usage`
 /// when given.
@@ -28,6 +47,7 @@ async fn daemon_with(
     agent: Option<&str>,
     usage: Option<Arc<dyn wheeld::usage::UsageSource>>,
 ) -> Daemon {
+    plain_shell();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let dir = std::env::temp_dir().join(format!(
