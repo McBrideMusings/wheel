@@ -365,8 +365,8 @@ mod tests {
 
     #[test]
     fn the_list_round_trips_and_a_missing_file_is_empty() {
-        let dir = std::env::temp_dir().join(format!("wheel-servers-{}", std::process::id()));
-        let path = dir.join("servers.toml");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("servers.toml");
         assert_eq!(load(&path).unwrap(), vec![]);
         let list = vec![
             server("dev", "id-1"),
@@ -378,7 +378,6 @@ mod tests {
         assert_eq!(load(&path).unwrap()[1].answered.as_deref(), Some("ssh://me@box"));
         answered(&path, "id-2", "wss://elsewhere/ws").unwrap();
         assert_eq!(load(&path).unwrap()[1].answered.as_deref(), Some("ssh://me@box"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

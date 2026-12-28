@@ -89,10 +89,9 @@ mod tests {
 
     #[test]
     fn the_projects_status_line_wins_over_the_users() {
-        let base = std::env::temp_dir().join(format!("wheel-statusline-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let project = base.join("project");
-        let config = base.join("config");
+        let base = tempfile::tempdir().unwrap();
+        let project = base.path().join("project");
+        let config = base.path().join("config");
         std::fs::create_dir_all(project.join(".claude")).unwrap();
         std::fs::create_dir_all(&config).unwrap();
         assert_eq!(person_command(Some(&project), &config), None);
@@ -114,6 +113,5 @@ mod tests {
             person_command(Some(&project), &config).as_deref(),
             Some("project-line")
         );
-        let _ = std::fs::remove_dir_all(&base);
     }
 }
