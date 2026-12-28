@@ -3689,6 +3689,10 @@ impl AppState {
             tokio::pin!(notified);
             notified.as_mut().enable();
             let now = self.pane_exit_now(pane)?;
+            // An end a caller is told is in the saved layout first, so no restart forgets it.
+            if matches!(now, wheel_proto::PaneExit::Ended(_)) {
+                self.record_term_ends();
+            }
             let Some(deadline) = deadline.filter(|_| now == wheel_proto::PaneExit::Running) else {
                 return Ok(now);
             };
