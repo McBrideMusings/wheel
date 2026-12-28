@@ -46,6 +46,7 @@ struct Cli {
     token_file: Option<PathBuf>,
     /// Send the command to this paired server, by label or id (`wheel server list`); `local` is
     /// this machine's wheeld. Ids of panes, spaces and agents belong to the server that made them.
+    /// A folder or file on another machine is resolved there: give its absolute path on it.
     #[arg(long, global = true)]
     server: Option<String>,
     /// Print the guide to driving Wheel with this command, for an AI agent to read, and exit.
@@ -1500,7 +1501,8 @@ enum PaneCommand {
     /// layers the compositor draws on screen, without Screen Recording permission.
     Shot {
         pane: String,
-        /// The PNG file to write; a relative path is taken from this shell's directory.
+        /// The PNG file to write; a relative path is taken from this shell's directory. With
+        /// `--server`, an absolute path on that machine.
         out: PathBuf,
         /// Crop the picture to the first element this CSS selector matches (browser panes only).
         #[arg(long)]
@@ -1583,7 +1585,8 @@ enum PaneCommand {
     /// the pane is not a browser pane, or when every frame came out one solid colour.
     Record {
         pane: String,
-        /// The .mp4 file to write; a relative path is taken from this shell's directory.
+        /// The .mp4 file to write; a relative path is taken from this shell's directory. With
+        /// `--server`, an absolute path on that machine.
         out: PathBuf,
         /// How long to record, 1 to 60.
         #[arg(long)]
@@ -5273,10 +5276,13 @@ async fn artifact_new(
     webhook: Option<String>,
     description: Option<String>,
     url: Option<String>,
+    remote: bool,
 ) -> Result<(), Fail> {
     let path = path.map(from_here).transpose()?;
-    let mut files = post_files(files)?;
-    let snapshot = patch_snapshot(&files)?;
+    let mut files = post_files(files, if remote { Disk::There(conn) } else { Disk::Here }).await?;
+    // A snapshot is read from this machine's checkout into a file here, which another machine's
+    // wheeld can neither match to its patch nor copy.
+    let snapshot = if remote { None } else { patch_snapshot(&files)? };
     if let Some(snapshot) = &snapshot {
         if files.iter().any(|f| f.name == SNAPSHOT) {
             return Err(Fail::Other(format!(
@@ -5439,7 +5445,7 @@ fn snapshot_of(root: &Path, paths: &[String]) -> serde_json::Map<String, serde_j
 /// What a post holds: each file given, under its own name, and for a markdown file every local
 /// image it shows (`![alt](path)`) and every file it links (`[text](path)`), under the path the
 /// markdown writes it with, so the copied post reads as the original did.
-fn post_files(files: Vec<PathBuf>) -> Result<Vec<wheel_proto::PostFile>, Fail> {
+async fn post_files(files: Vec<PathBuf>, mut disk: Disk<'_>) -> Result<Vec<wheel_proto::PostFile>, Fail> {
     let mut out: Vec<wheel_proto::PostFile> = Vec::new();
     let mut add = |name: String, from: PathBuf| -> Result<(), Fail> {
         if let Some(have) = out.iter().find(|f| f.name == name) {
@@ -5464,19 +5470,18 @@ fn post_files(files: Vec<PathBuf>) -> Result<Vec<wheel_proto::PostFile>, Fail> {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .ok_or_else(|| Fail::Other(format!("{} names no file", file.display())))?;
-        if !file.is_file() {
+        if !disk.is_file(&file).await? {
             return Err(Fail::Other(format!("{} is not a file", file.display())));
         }
         if file
             .extension()
             .is_some_and(|x| x.eq_ignore_ascii_case("md"))
         {
-            let text = std::fs::read_to_string(&file)
-                .map_err(|e| Fail::Other(format!("{}: {e}", file.display())))?;
+            let text = disk.read_to_string(&file).await?;
             let dir = file.parent().map(PathBuf::from).unwrap_or_default();
             for (reference, image) in markdown_references(&text) {
                 let from = dir.join(&reference);
-                if !from.is_file() {
+                if !disk.is_file(&from).await? {
                     // A missing image is a broken page; a link to something that is not a file
                     // here (a page elsewhere, a folder) is left as written.
                     if !image {
@@ -5494,6 +5499,37 @@ fn post_files(files: Vec<PathBuf>) -> Result<Vec<wheel_proto::PostFile>, Fail> {
         add(name, file)?;
     }
     Ok(out)
+}
+
+/// The machine a post's files are on: this one, or the one whose wheeld `--server` reaches, which
+/// is then asked about them.
+enum Disk<'a> {
+    Here,
+    There(&'a mut Conn),
+}
+
+impl Disk<'_> {
+    async fn is_file(&mut self, path: &Path) -> Result<bool, Fail> {
+        let Disk::There(conn) = self else { return Ok(path.is_file()) };
+        let req = conn.req();
+        // No line and no context asks only whether the file is there.
+        let msg = ClientMsg::FilePeek { req: Some(req), path: path.display().to_string(), cwd: None, line: None, context: Some(0) };
+        let ServerMsg::FilePeek { found, .. } = conn.call(msg, req).await? else {
+            return Err(Fail::Other("unexpected reply to file_peek".into()));
+        };
+        Ok(found)
+    }
+
+    async fn read_to_string(&mut self, path: &Path) -> Result<String, Fail> {
+        let fail = |why: String| Fail::Other(format!("{}: {why}", path.display()));
+        let Disk::There(conn) = self else { return std::fs::read_to_string(path).map_err(|e| fail(e.to_string())) };
+        let ask = wheel_proto::fetch::Ask { path: path.display().to_string(), any: true, ..Default::default() };
+        let reply = get_file(conn, ask).await?;
+        if reply.status != 200 {
+            return Err(fail(reply.error()));
+        }
+        String::from_utf8(reply.body).map_err(|e| fail(e.to_string()))
+    }
 }
 
 /// The local files a markdown text points at, each with whether it is shown as an image
@@ -6649,6 +6685,70 @@ async fn artifact_data(conn: &mut Conn, pane: String, file: String) -> Result<()
     Ok(())
 }
 
+/// Refuse, for a `--server` that names another machine, a folder or file of that machine's that is
+/// not absolute: this command's directory means nothing there. Every argument wheeld reads or writes
+/// a file by belongs here; one this command reads or writes itself (`pane render`'s output) does not.
+fn refuse_relative(command: &Command, server: &str) -> Result<(), Fail> {
+    // Whether wheeld reads a leading `~` there as its user's home.
+    const HOME: bool = true;
+    let path = |p: &std::path::Path| p.display().to_string();
+    let mut given: Vec<(&str, String, bool)> = Vec::new();
+    match command {
+        Command::Space(SpaceCommand::New { dir: Some(dir), .. }) => given.push(("space new --dir", path(dir), !HOME)),
+        Command::Space(SpaceCommand::Browse { path: Some(dir), .. }) => given.push(("space browse", dir.clone(), HOME)),
+        Command::Term(TermCommand::Open { cwd: Some(cwd), .. }) => given.push(("term open --cwd", cwd.clone(), !HOME)),
+        Command::Pane(PaneCommand::Open { files_dir, file, .. }) => {
+            given.extend(files_dir.clone().map(|d| ("pane open --dir", d, HOME)));
+            given.extend(file.clone().map(|f| ("pane open --file", f, HOME)));
+        }
+        Command::Pane(PaneCommand::Kind { dir, file, .. }) => {
+            given.extend(dir.clone().map(|d| ("pane kind --dir", d, HOME)));
+            given.extend(file.clone().map(|f| ("pane kind --file", f, HOME)));
+        }
+        Command::Pane(PaneCommand::Start { dir: Some(dir), .. }) => given.push(("pane start --dir", dir.clone(), !HOME)),
+        Command::Pane(PaneCommand::Shot { out, .. }) => given.push(("pane shot", path(out), !HOME)),
+        Command::Pane(PaneCommand::Record { out, .. }) => given.push(("pane record", path(out), !HOME)),
+        Command::Pane(PaneCommand::Observe { shot: Some(out), .. }) => {
+            given.push(("pane observe --shot", path(out.as_ref()), !HOME))
+        }
+        Command::Artifact(ArtifactCommand::New { path: folder, files, .. }) => {
+            given.extend(folder.as_deref().map(|p| ("artifact new --path", path(p), !HOME)));
+            given.extend(files.iter().map(|f| ("artifact new", path(f), !HOME)));
+        }
+        Command::Artifact(ArtifactCommand::Add { path: page, .. }) => given.push(("artifact add", path(page), !HOME)),
+        Command::File(FileCommand::Peek { path, cwd, .. } | FileCommand::Image { path, cwd, .. }) => match cwd {
+            // wheeld reads a relative path against `--cwd`.
+            Some(cwd) => given.push(("file --cwd", cwd.clone(), HOME)),
+            None => given.push(("file", path.clone(), HOME)),
+        },
+        Command::Config(ConfigCommand::Homes { path: Some(dir), .. }) if !dir.trim().is_empty() => {
+            given.push(("config homes --path", dir.clone(), HOME))
+        }
+        Command::Store(
+            StoreCommand::Put { at, .. }
+            | StoreCommand::Get { at, .. }
+            | StoreCommand::List { at, .. }
+            | StoreCommand::Delete { at, .. },
+        ) if matches!(at.scope, StoreScopeArg::Folder) => match &at.id {
+            Some(folder) => given.push(("store --id", folder.clone(), !HOME)),
+            None => {
+                return Err(Fail::Other(format!(
+                    "store --scope folder: --server {server} names another machine; give --id with the absolute path of a folder on it"
+                )))
+            }
+        },
+        _ => {}
+    }
+    for (option, value, home) in given {
+        if !(std::path::Path::new(&value).is_absolute() || (home && value.starts_with('~'))) {
+            return Err(Fail::Other(format!(
+                "{option} {value}: --server {server} names another machine; give an absolute path on it"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The daemon resolves nothing against this command's directory, so send it absolute paths.
 fn absolute(path: &std::path::Path) -> Result<String, Fail> {
     Ok(std::fs::canonicalize(path)
@@ -6664,8 +6764,13 @@ async fn space_new(
     focus: bool,
     pane: Option<String>,
     session: Option<String>,
+    remote: bool,
 ) -> Result<(), Fail> {
-    let cwd = dir.as_deref().map(absolute).transpose()?;
+    let cwd = match dir {
+        // wheeld there resolves it; this machine's links are not that one's.
+        Some(dir) if remote => Some(dir.display().to_string()),
+        dir => dir.as_deref().map(absolute).transpose()?,
+    };
     create(conn, |req| ClientMsg::SpaceCreate {
         req: Some(req),
         cwd,
@@ -6769,7 +6874,7 @@ async fn space_browse(conn: &mut Conn, path: Option<String>, json: bool) -> Resu
     Ok(())
 }
 
-async fn space(conn: &mut Conn, command: SpaceCommand) -> Result<(), Fail> {
+async fn space(conn: &mut Conn, command: SpaceCommand, remote: bool) -> Result<(), Fail> {
     match command {
         SpaceCommand::Ls { json } => space_ls(conn, json).await,
         SpaceCommand::Status => space_status(conn).await,
@@ -6779,7 +6884,7 @@ async fn space(conn: &mut Conn, command: SpaceCommand) -> Result<(), Fail> {
             focus,
             pane,
             session,
-        } => space_new(conn, dir, name, focus, pane, session).await,
+        } => space_new(conn, dir, name, focus, pane, session, remote).await,
         SpaceCommand::Recent { json } => dir_recent(conn, json).await,
         SpaceCommand::Browse { path, json } => space_browse(conn, path, json).await,
         SpaceCommand::Close { id } => {
@@ -8348,7 +8453,12 @@ async fn run() -> ExitCode {
             }
         };
     }
+    let remote = cli.server.as_deref().filter(|s| !servers::is_local(s));
     let result = async {
+        if let Some(server) = remote {
+            refuse_relative(&command, server)?;
+        }
+        let remote = remote.is_some();
         let mut conn = match cli.server.as_deref() {
             None => Conn::open(&cli.url, cli.token_file).await?,
             Some(selector) if servers::is_local(selector) => Conn::open(&cli.url, cli.token_file).await?,
@@ -8383,8 +8493,7 @@ async fn run() -> ExitCode {
                 buttons,
                 clear,
             } => {
-                let elsewhere = cli.server.as_deref().is_some_and(|s| !servers::is_local(s));
-                let dir = (!elsewhere).then(|| std::env::current_dir().ok()).flatten().map(|d| d.display().to_string());
+                let dir = (!remote).then(|| std::env::current_dir().ok()).flatten().map(|d| d.display().to_string());
                 notify(&mut conn, text, level, id, pane, buttons, dir, clear).await
             }
             Command::Work(WorkCommand::Set {
@@ -8532,7 +8641,7 @@ async fn run() -> ExitCode {
                 .await
             }
             Command::Perm(PermCommand::Wait { timeout }) => perm_wait(&mut conn, timeout).await,
-            Command::Space(command) => space(&mut conn, command).await,
+            Command::Space(command) => space(&mut conn, command, remote).await,
             Command::Session(command) => session(&mut conn, command).await,
             Command::Client(command) => client(&mut conn, command).await,
             Command::Pane(command) => pane(&mut conn, command).await,
@@ -8561,7 +8670,7 @@ async fn run() -> ExitCode {
                 } else {
                     None
                 };
-                artifact_new(&mut conn, name, scope, space, path, ends_with_pane, expires, renderer, files, reply_to, notify, description, url).await
+                artifact_new(&mut conn, name, scope, space, path, ends_with_pane, expires, renderer, files, reply_to, notify, description, url, remote).await
             }
             Command::Artifact(ArtifactCommand::Add {
                 path,

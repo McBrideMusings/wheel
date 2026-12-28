@@ -1532,3 +1532,173 @@ fn a_closed_stdout_pipe_ends_the_cli_without_a_panic() {
     let out = child.wait_with_output().unwrap();
     assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+/// A wheeld that `--server far` reaches the way it reaches another machine: an ssh server in the
+/// list, with an `ssh` on PATH that reports the daemon and leaves its forward to this process.
+struct Far {
+    daemon: Daemon,
+    dir: tempfile::TempDir,
+}
+
+async fn far() -> Far {
+    use std::os::unix::fs::PermissionsExt as _;
+    let daemon = daemon().await;
+    let dir = scratch();
+    let status: serde_json::Value = serde_json::from_str(&ok(&daemon, &["status", "--json"]).await).unwrap();
+    let id = status["host"]["id"].as_str().unwrap().to_string();
+    let port: u16 = daemon.url.trim_start_matches("ws://127.0.0.1:").trim_end_matches("/ws").parse().unwrap();
+    // The first call asks for the report; the second names the socket it forwards with `-L`.
+    let ssh = format!(
+        r#"#!/bin/sh
+prev=
+for a in "$@"; do
+  if [ "$prev" = -L ]; then echo "${{a%%:127.0.0.1:*}}" > "{dir}/forward.tmp" && mv "{dir}/forward.tmp" "{dir}/forward"; exec sleep 60; fi
+  prev=$a
+done
+echo '{{"port":{port},"token":"{TOKEN}","server":"{id}","name":"far"}}'
+"#,
+        dir = dir.path().display()
+    );
+    std::fs::write(dir.path().join("ssh"), ssh).unwrap();
+    std::fs::set_permissions(dir.path().join("ssh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        dir.path().join("servers.toml"),
+        format!("[[server]]\nid = \"{id}\"\nlabel = \"far\"\n[[server.addresses]]\nroute = \"ssh\"\nurl = \"ssh://far\"\n"),
+    )
+    .unwrap();
+    let asked = dir.path().join("forward");
+    tokio::spawn(async move {
+        loop {
+            let Ok(socket) = std::fs::read_to_string(&asked) else {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                continue;
+            };
+            std::fs::remove_file(&asked).unwrap();
+            let listener = tokio::net::UnixListener::bind(socket.trim()).unwrap();
+            tokio::spawn(async move {
+                while let Ok((mut from, _)) = listener.accept().await {
+                    tokio::spawn(async move {
+                        let mut to = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+                        let _ = tokio::io::copy_bidirectional(&mut from, &mut to).await;
+                    });
+                }
+            });
+        }
+    });
+    Far { daemon, dir }
+}
+
+/// `wheel --server far <args>`, run in `cwd`. One at a time: the forward is one file.
+async fn wheel_far(far: &Far, cwd: &Path, args: &[&str]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wheel"));
+    let path = std::env::var("PATH").unwrap_or_default();
+    cmd.args(["--server", "far"])
+        .args(args)
+        .current_dir(cwd)
+        .env("PATH", format!("{}:{path}", far.dir.path().display()))
+        .env("WHEEL_SERVERS_FILE", far.dir.path().join("servers.toml"))
+        .env_remove("WHEEL_SERVER_ID");
+    tokio::task::spawn_blocking(move || cmd.output().unwrap()).await.unwrap()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relative_path_for_another_machine_is_refused() {
+    let far = far().await;
+    let here = scratch();
+    std::fs::create_dir(here.path().join("sub")).unwrap();
+    std::fs::write(here.path().join("sub/a.md"), "a").unwrap();
+    let cases: &[(&str, &[&str])] = &[
+        ("space new --dir sub", &["space", "new", "--dir", "sub"]),
+        ("space browse sub", &["space", "browse", "sub"]),
+        ("term open --cwd sub", &["term", "open", "--cwd", "sub"]),
+        ("pane open --dir sub", &["pane", "open", "p1", "--dir", "sub"]),
+        ("pane open --file sub/a.md", &["pane", "open", "p1", "--file", "sub/a.md"]),
+        ("pane kind --dir sub", &["pane", "kind", "p1", "files", "--dir", "sub"]),
+        ("pane kind --file sub/a.md", &["pane", "kind", "p1", "files", "--file", "sub/a.md"]),
+        ("pane start --dir sub", &["pane", "start", "p1", "agent", "--dir", "sub"]),
+        ("pane shot a.png", &["pane", "shot", "p1", "a.png"]),
+        ("pane record a.mp4", &["pane", "record", "p1", "a.mp4", "--seconds", "1"]),
+        ("pane observe --shot a.png", &["pane", "observe", "p1", "--shot", "a.png"]),
+        ("artifact new --path sub", &["artifact", "new", "x", "--path", "sub"]),
+        ("artifact new sub/a.md", &["artifact", "new", "x", "--renderer", "markdown", "sub/a.md"]),
+        ("artifact add sub", &["artifact", "add", "sub"]),
+        ("file sub/a.md", &["file", "peek", "sub/a.md"]),
+        ("file sub/a.md", &["file", "image", "sub/a.md"]),
+        ("file --cwd sub", &["file", "peek", "a.md", "--cwd", "sub"]),
+        ("config homes --path sub", &["config", "homes", "claude", "--path", "sub"]),
+        ("store --id sub", &["store", "list", "x", "--scope", "folder", "--id", "sub"]),
+    ];
+    for (named, args) in cases {
+        let o = wheel_far(&far, here.path(), args).await;
+        assert_eq!(o.status.code(), Some(1), "{args:?}: {}", stderr(&o));
+        let said = format!("wheel: {named}: --server far names another machine; give an absolute path on it");
+        assert!(stderr(&o).contains(&said), "{args:?}: {}", stderr(&o));
+    }
+    let o = wheel_far(&far, here.path(), &["store", "list", "x", "--scope", "folder"]).await;
+    assert!(stderr(&o).contains("give --id with the absolute path"), "{}", stderr(&o));
+}
+
+/// An absolute path goes to the other machine's wheeld as written: nothing here has to exist, and
+/// its wheeld is the one that says what is wrong with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_absolute_path_for_another_machine_is_resolved_there() {
+    let far = far().await;
+    let here = scratch();
+    let gone = here.path().join("gone");
+    let gone = gone.to_str().unwrap();
+    let o = wheel_far(&far, here.path(), &["space", "new", "--dir", gone]).await;
+    assert_eq!(o.status.code(), Some(6), "{}", stderr(&o));
+    assert!(stderr(&o).contains(&format!("{gone} is not an absolute path to a directory")), "{}", stderr(&o));
+
+    // Every other option: whatever the daemon makes of the command, this end does not refuse it.
+    let cases: &[&[&str]] = &[
+        &["space", "browse", gone],
+        &["term", "open", "--cwd", gone],
+        &["pane", "open", "p1", "--dir", gone],
+        &["pane", "open", "p1", "--file", "~/a.md"],
+        &["pane", "kind", "p1", "files", "--dir", gone],
+        &["pane", "kind", "p1", "files", "--file", gone],
+        &["pane", "start", "p1", "agent", "--dir", gone],
+        &["pane", "shot", "p1", gone],
+        &["pane", "record", "p1", gone, "--seconds", "1"],
+        &["pane", "observe", "p1", "--shot", gone],
+        &["artifact", "add", gone],
+        &["artifact", "new", "x", "--path", gone],
+        &["file", "peek", gone],
+        &["file", "peek", "a.md", "--cwd", gone],
+        &["config", "homes", "claude", "--path", gone],
+        &["store", "list", "x", "--scope", "folder", "--id", gone],
+    ];
+    for args in cases {
+        let o = wheel_far(&far, here.path(), args).await;
+        assert!(!stderr(&o).contains("names another machine"), "{args:?}: {}", stderr(&o));
+        assert!(!stderr(&o).contains("os error"), "{args:?}: {}", stderr(&o));
+    }
+}
+
+/// A post's files are on the other machine, so its wheeld says whether they are there and reads the
+/// markdown that names the images going with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_for_another_machine_reads_its_files_there() {
+    let far = far().await;
+    let there = scratch();
+    let root = std::fs::canonicalize(there.path()).unwrap();
+    std::fs::write(root.join("index.md"), "![shot](shot.png)").unwrap();
+    std::fs::write(root.join("shot.png"), "png").unwrap();
+    let space = ok(&far.daemon, &["space", "new", "--dir", root.to_str().unwrap()]).await;
+    let note = root.join("index.md");
+    ok(&far.daemon, &["artifact", "builtin", "install", "markdown"]).await;
+    let o = wheel_far(
+        &far,
+        Path::new("/"),
+        &["artifact", "new", "note", "--space", &space, "--renderer", "markdown", note.to_str().unwrap()],
+    )
+    .await;
+    assert!(o.status.success(), "{}", stderr(&o));
+    let post = PathBuf::from(stdout(&o).trim());
+    assert_eq!(std::fs::read_to_string(post.join("shot.png")).unwrap(), "png");
+}
