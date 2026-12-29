@@ -11,12 +11,11 @@ public struct ChatLinkSettings: Sendable, Equatable {
 
     public var files: Files = .pane
     public var fileLabel: FileLabel = .name
-    public var panes = true
     public var open: Open = .wheel
     /// Underline every link in a reply.
     public var underline = true
     public var color: LinkColor = .text
-    /// The links the person defined, in the order they are tried.
+    /// `chat.links.patterns`, in the order they are tried.
     public var patterns: [ChatLinkPattern] = []
 
     public init() {}
@@ -27,6 +26,8 @@ public enum ChatLinkPatternAction: Hashable, Sendable {
     case open(String)
     case run(String)
     case copy(String)
+    /// A pane, space or agent id, linked when it exists.
+    case lookup(String)
 }
 
 /// One entry of `chat.links.patterns`: a regular expression and what a match of it does. The
@@ -36,6 +37,7 @@ public struct ChatLinkPattern: @unchecked Sendable, Equatable {
         case open(url: String)
         case run(command: String)
         case copy(text: String)
+        case lookup
     }
 
     public var match: String
@@ -62,6 +64,7 @@ public struct ChatLinkPattern: @unchecked Sendable, Equatable {
             case "open": return (item["url"] as? String).flatMap { ChatLinkPattern(match: match, action: .open(url: $0)) }
             case "run": return (item["command"] as? String).flatMap { ChatLinkPattern(match: match, action: .run(command: $0)) }
             case "copy": return ChatLinkPattern(match: match, action: .copy(text: item["text"] as? String ?? "$0"))
+            case "lookup": return ChatLinkPattern(match: match, action: .lookup)
             default: return nil
             }
         }
@@ -95,6 +98,7 @@ public struct ChatLinkPattern: @unchecked Sendable, Equatable {
         case let .open(url): return .open(fill(url, Self.percentEncoded))
         case let .run(command): return .run(fill(command, Self.shellQuoted))
         case let .copy(template): return .copy(fill(template) { $0 })
+        case .lookup: return .lookup(text.substring(with: found.range))
         }
     }
 
@@ -116,7 +120,8 @@ public struct ChatLinkPattern: @unchecked Sendable, Equatable {
 public enum ChatLinkTarget: Hashable, Sendable {
     /// A file as the reply wrote it: absolute, `~/`, or relative to the pane's directory.
     case file(path: String, line: Int?)
-    case pane(String)
+    /// A pane, space or agent id (`p12`, `s3`, `w7`).
+    case id(String)
     case artifact(String)
     case web(String)
     /// A match of one of the person's own patterns.
@@ -127,6 +132,7 @@ public enum ChatLinkTarget: Hashable, Sendable {
 public enum ChatLinkAction: Equatable, Sendable {
     case file(path: String, line: Int?)
     case pane(String)
+    case space(String)
     case artifact(String)
     case web(String)
     /// Run a command in a new terminal pane beside the chat's.
@@ -144,6 +150,7 @@ public enum ChatLinkAction: Equatable, Sendable {
         return s
     }
     static func url(pane id: String) -> String { "\(scheme)://pane?id=\(escape(id))" }
+    static func url(space id: String) -> String { "\(scheme)://space?id=\(escape(id))" }
     static func url(artifact name: String) -> String { "\(scheme)://artifact?name=\(escape(name))" }
     static func url(loadImage target: String) -> String { "\(scheme)://image?url=\(escape(target))&key=\(key)" }
     static func url(run command: String) -> String { "\(scheme)://run?command=\(escape(command))&key=\(key)" }
@@ -176,6 +183,9 @@ public enum ChatLinkAction: Equatable, Sendable {
         case "pane":
             guard let id = value("id") else { return nil }
             self = .pane(id)
+        case "space":
+            guard let id = value("id") else { return nil }
+            self = .space(id)
         case "artifact":
             guard let name = value("name") else { return nil }
             self = .artifact(name)
@@ -280,25 +290,42 @@ public struct FileImage: Sendable, Equatable {
     }
 }
 
+/// What an id in a reply names: its chip text ("p1958 · Claude") and what a click shows.
+public struct ChatLinkIdentity: Hashable, Sendable {
+    public enum Place: Hashable, Sendable {
+        /// A pane id, or an agent id's pane.
+        case pane(String)
+        case space(String)
+    }
+
+    public var chip: String
+    public var place: Place
+
+    public init(chip: String, place: Place) {
+        self.chip = chip
+        self.place = place
+    }
+}
+
 /// What a client knows about the things a reply names.
 public struct ChatLinkKnowledge {
     public var file: (_ path: String) -> FileProbe
-    /// The chip text for a pane id that exists ("p1958 · Claude"); nil when no such pane.
-    public var pane: (_ id: String) -> String?
+    /// What a pane, space or agent id names; nil when there is no such thing.
+    public var identity: (_ id: String) -> ChatLinkIdentity?
     public var artifact: (_ name: String) -> Bool
 
     public init(
         file: @escaping (String) -> FileProbe = { _ in .unknown },
-        pane: @escaping (String) -> String? = { _ in nil },
+        identity: @escaping (String) -> ChatLinkIdentity? = { _ in nil },
         artifact: @escaping (String) -> Bool = { _ in false }
     ) {
         self.file = file
-        self.pane = pane
+        self.identity = identity
         self.artifact = artifact
     }
 }
 
-/// Finds the file paths, pane ids, web links and artifact names in a reply's Markdown and turns
+/// Finds the file paths, web links, artifact names and `chat.links.patterns` matches in a reply's Markdown and turns
 /// the ones that exist into Markdown links. A path inside a fenced code block is left alone; a
 /// path that is the whole of an inline code span stays a code span, now a link.
 public enum ChatLinks {
@@ -320,9 +347,12 @@ public enum ChatLinks {
                     label = original
                 }
                 return (label, ChatLinkAction.url(file: resolved, line: line))
-            case let .pane(id):
-                guard let label = knowledge.pane(id) else { return nil }
-                return (label, ChatLinkAction.url(pane: id))
+            case let .id(id):
+                guard let found = knowledge.identity(id) else { return nil }
+                switch found.place {
+                case let .pane(pane): return (found.chip, ChatLinkAction.url(pane: pane))
+                case let .space(space): return (found.chip, ChatLinkAction.url(space: space))
+                }
             case let .artifact(name):
                 guard knowledge.artifact(name) else { return nil }
                 return (original, ChatLinkAction.url(artifact: name))
@@ -333,6 +363,8 @@ public enum ChatLinks {
                 case let .open(url): return (original, url)
                 case let .run(command): return (original, ChatLinkAction.url(run: command))
                 case let .copy(text): return (original, ChatLinkAction.url(copy: text))
+                // Matched as `.id`.
+                case .lookup: return nil
                 }
             }
         }
@@ -347,7 +379,7 @@ public enum ChatLinks {
             switch target {
             case .file, .artifact:
                 if seen.insert(target).inserted { out.append(target) }
-            case .pane, .web, .pattern:
+            case .id, .web, .pattern:
                 break
             }
             return nil
@@ -522,14 +554,12 @@ public enum ChatLinks {
 
     private static let urlPattern = safeRegex(#"https?://[^\s<>()\[\]`"']+"#)
     private static let artifactPattern = safeRegex(#"(?<![\w-])artifact ([A-Za-z0-9][A-Za-z0-9._-]*)"#)
-    private static let panePattern = safeRegex(#"(?<![\w/.-])p(\d+)(?![\w/@-]|\.\w)"#)
     private static let filePattern = safeRegex(
         #"(?<![\w/.~@+:-])(?:(?:~|\.{1,2})?/)?(?:[\w@+.-]+/)*[\w@+.-]+(?::(\d+)(?::\d+)?)?(?![\w@+-])"#)
     private static let extensionPattern = safeRegex(#"[\w@+-]{2,}\.[A-Za-z][A-Za-z0-9]{0,9}$"#)
 
     /// Every target in `text`, in order, none overlapping another: a web link wins over a path
-    /// inside it, then the person's own patterns in the order they wrote them, an artifact name,
-    /// a pane id, a file.
+    /// inside it, then `chat.links.patterns` in their order, an artifact name, a file.
     static func matches(in text: String, settings: ChatLinkSettings) -> [Match] {
         let ns = text as NSString
         let all = NSRange(location: 0, length: ns.length)
@@ -552,12 +582,12 @@ public enum ChatLinks {
         }
         for pattern in settings.patterns {
             for m in pattern.regex.matches(in: text, range: all) where m.range.length > 0 && free(m.range) {
-                taken.append(Match(range: m.range, target: .pattern(pattern.resolved(m, in: ns))))
-            }
-        }
-        if settings.panes {
-            for m in panePattern?.matches(in: text, range: all) ?? [] where free(m.range) {
-                taken.append(Match(range: m.range, target: .pane(ns.substring(with: m.range))))
+                let action = pattern.resolved(m, in: ns)
+                if case let .lookup(id) = action {
+                    if standsAlone(m.range, in: ns) { taken.append(Match(range: m.range, target: .id(id))) }
+                } else {
+                    taken.append(Match(range: m.range, target: .pattern(action)))
+                }
             }
         }
         if settings.files != .off {
@@ -587,6 +617,20 @@ public enum ChatLinks {
         return taken.sorted { $0.range.location < $1.range.location }
     }
 
+    /// Whether an id at `r` is a word of its own, not part of a path, a file name, an address or
+    /// a longer name (`src/p3.rs`, `s3://bucket`, `w3.org`).
+    private static func standsAlone(_ r: NSRange, in ns: NSString) -> Bool {
+        let head = ns.substring(to: r.location).unicodeScalars.suffix(1)
+        let tail = Array(ns.substring(from: r.location + r.length).unicodeScalars.prefix(2))
+        func word(_ c: Unicode.Scalar) -> Bool { CharacterSet.alphanumerics.contains(c) || c == "_" }
+        let lead = head.first.map { word($0) || "/.-".unicodeScalars.contains($0) } ?? false
+        guard let next = tail.first else { return !lead }
+        let then = tail.count > 1 ? tail[1] : nil
+        let trail = word(next) || "/@-".unicodeScalars.contains(next)
+            || (next == "." && then.map(word) == true) || (next == ":" && then == "/")
+        return !lead && !trail
+    }
+
     /// A path has a folder in it, or a name with an extension; a lone word or number is not one.
     private static func looksLikeFile(_ s: String) -> Bool {
         if s.contains("/") { return s.count > 1 && !s.hasSuffix("/") }
@@ -605,11 +649,12 @@ extension ChatLinks {
         return nil
     }
 
-    /// Everything about `spaces` that `place(ofAgent:in:)` and `chip(for:in:)` read: each pane's
-    /// space, directory, id, chip and agent. Equal keys give equal links.
+    /// Everything about `spaces` that `place(ofAgent:in:)` and `identity(for:in:)` read: each
+    /// space's name and each pane's directory, id, chip and agent. Equal keys give equal links.
     public static func layoutKey(_ spaces: [SpaceInfo]) -> String {
         var parts: [String] = []
         for space in spaces {
+            parts.append("\(space.id) \(space.name)")
             for pane in space.allPanes {
                 var part = "\(space.id) \(space.dir(of: pane.id)) \(chip(for: pane.id, in: [space]) ?? pane.id)"
                 if case let .agent(name, _, _) = pane.kind { part += " \(name)" }
@@ -617,6 +662,20 @@ extension ChatLinks {
             }
         }
         return parts.joined(separator: "\n")
+    }
+
+    /// What `id` names in `spaces`: a space id its space, an agent id its pane, else a pane.
+    public static func identity(for id: String, in spaces: [SpaceInfo]) -> ChatLinkIdentity? {
+        if let space = spaces.first(where: { $0.id == id }) {
+            return ChatLinkIdentity(chip: "\(id) · \(space.name)", place: .space(space.id))
+        }
+        var pane = id
+        for candidate in spaces.flatMap(\.ownedPanes) {
+            if case let .agent(name, _, _) = candidate.kind, name == id { pane = candidate.id }
+        }
+        guard let chip = chip(for: pane, in: spaces) else { return nil }
+        // The chip names the id the reply wrote.
+        return ChatLinkIdentity(chip: id + chip.dropFirst(pane.count), place: .pane(pane))
     }
 
     /// The chip text for pane `id` in any of `spaces`: "p1958 · Claude", the id and what the pane

@@ -6777,7 +6777,7 @@ async fn link_patterns_resolve_per_layer_skip_a_bad_entry_and_run_beside_a_pane(
         one.machine.as_deref().unwrap().contains("m-"),
         "the machine's list is still reported"
     );
-    assert_eq!(one.default, "[]");
+    assert_eq!(one.default, r#"[{"match":"\\b[psw]\\d+\\b","action":"lookup"}]"#);
 
     // Written through the daemon, a list with a bad entry is refused whole and a good one is stored
     // as an array of tables.

@@ -1,8 +1,9 @@
 //! The `chat.links.patterns` setting: a list of entries that each turn text matching a regular
-//! expression into a link. An entry is `match` (the regular expression) and an `action`:
-//! `open` with a `url` template, `run` with a `command` template, or `copy` with an optional
-//! `text` template (the match itself without one). `$0` in a template is the match and `$1`… its
-//! groups.
+//! expression into a link or a style. An entry is `match` (the regular expression) and an `action`:
+//! `open` with a `url` template, `run` with a `command` template, `copy` with an optional
+//! `text` template (the match itself without one), `lookup` (the match is a pane, space or agent
+//! id, linked when it exists) or `style` with a `style` of `bold`, `italic`, `code`, `strike` and a
+//! `#rrggbb` colour in any mix. `$0` in a template is the match and `$1`… its groups.
 //!
 //! The setting's value is the list as JSON, so a client reads it without a TOML parser and
 //! `wheel config set` takes the same text; the file holds it as an array of tables. An entry is
@@ -12,7 +13,7 @@
 
 use serde_json::{Map, Value};
 
-const FIELDS: [&str; 5] = ["match", "action", "url", "command", "text"];
+const FIELDS: [&str; 6] = ["match", "action", "url", "command", "text", "style"];
 
 /// The list as the setting's value, or why it is refused. All or nothing: a value written through
 /// `wheel config set` with one bad entry is not written.
@@ -97,7 +98,20 @@ fn entry(item: &Value) -> Result<Value, String> {
     };
     let pattern = text("match")?.ok_or("has no match")?;
     let groups = groups(pattern)?;
-    let action = text("action")?.ok_or("has no action: open, run or copy")?;
+    let action = text("action")?.ok_or("has no action: open, run, copy, lookup or style")?;
+    if matches!(action, "lookup" | "style") {
+        let wanted = if action == "style" { Some(style(text("style")?.ok_or("is a style with no style")?)?) } else { None };
+        if let Some(stray) = ["url", "command", "text", "style"].iter().find(|f| fields.contains_key(**f) && !(action == "style" && **f == "style")) {
+            return Err(format!("{action} takes {}, not {stray}", if action == "style" { "style" } else { "no template" }));
+        }
+        let mut out = Map::new();
+        out.insert("match".into(), pattern.into());
+        out.insert("action".into(), action.into());
+        if let Some(wanted) = wanted {
+            out.insert("style".into(), wanted.into());
+        }
+        return Ok(Value::Object(out));
+    }
     let (field, template) = match action {
         "open" => ("url", text("url")?.ok_or("is an open with no url")?),
         "run" => (
@@ -105,9 +119,9 @@ fn entry(item: &Value) -> Result<Value, String> {
             text("command")?.ok_or("is a run with no command")?,
         ),
         "copy" => ("text", text("text")?.unwrap_or("$0")),
-        other => return Err(format!("action {other:?} is not open, run or copy")),
+        other => return Err(format!("action {other:?} is not open, run, copy, lookup or style")),
     };
-    if let Some(stray) = ["url", "command", "text"]
+    if let Some(stray) = ["url", "command", "text", "style"]
         .iter()
         .find(|f| **f != field && fields.contains_key(**f))
     {
@@ -141,6 +155,23 @@ fn entry(item: &Value) -> Result<Value, String> {
     out.insert("action".into(), action.into());
     out.insert(field.into(), template.into());
     Ok(Value::Object(out))
+}
+
+/// A style's words as stored: each of bold, italic, code, strike once, and at most one `#rrggbb`.
+fn style(words: &str) -> Result<String, String> {
+    let mut seen: Vec<&str> = vec![];
+    for word in words.split_whitespace() {
+        let colour = word.len() == 7 && word.starts_with('#') && word[1..].bytes().all(|b| b.is_ascii_hexdigit());
+        let known = colour && !seen.iter().any(|w| w.starts_with('#')) || matches!(word, "bold" | "italic" | "code" | "strike");
+        if !known || seen.contains(&word) {
+            return Err(format!("style word {word:?} is not bold, italic, code, strike or one #rrggbb colour"));
+        }
+        seen.push(word);
+    }
+    if seen.is_empty() {
+        return Err("style is empty".into());
+    }
+    Ok(seen.join(" "))
 }
 
 /// How many groups `pattern` captures, or why it is not a regular expression wheel takes.
@@ -193,6 +224,21 @@ fn references(template: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lookup_and_style_entries_are_checked() {
+        let v = take(r#"[{"match":"\\bp\\d+\\b","action":"lookup"},{"match":"TODO","action":"style","style":"bold #ff0000"}]"#).unwrap();
+        assert!(v.contains(r#""action":"lookup""#) && v.contains(r##""style":"bold #ff0000""##), "{v}");
+        for bad in [
+            r#"[{"match":"a","action":"lookup","url":"https://x"}]"#,
+            r#"[{"match":"a","action":"style"}]"#,
+            r#"[{"match":"a","action":"style","style":"blink"}]"#,
+            r##"[{"match":"a","action":"style","style":"#12345"}]"##,
+            r#"[{"match":"a","action":"copy","style":"bold"}]"#,
+        ] {
+            assert!(take(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn a_good_list_is_stored_with_only_the_fields_its_actions_use() {

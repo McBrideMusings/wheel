@@ -272,6 +272,25 @@ w config set --machine links.modifier shift > /dev/null 2>&1; settled 'l["modifi
 link "https://example.com/chat" click shift > /dev/null; sleep 0.3
 [ "$(last opened)" = '"system"' ] && pass "C9 links.modifier = shift: a Shift-click goes to the system" || fail "C9: $(last opened)"
 
+echo "== ids"
+OTHER=$(w space new --dir "$T/proj" --name other)
+w agent send "$AGENT_PANE" "Ids: space $OTHER and agent $AGENT." --timeout 30 > "$T/send-ids.out" 2>&1 || fail "agent send: $(cat "$T/send-ids.out")"
+quoted() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
+pane_label() { state | python3 -c 'import json,sys; print(json.load(sys.stdin)["panes"][sys.argv[1]]["label"])' "$AGENT_PANE"; }
+# Agent first: opening the other space takes the chat off the screen.
+CHIP=$(quoted "$AGENT · $(pane_label)")
+for _ in $(seq 1 50); do
+  out=$(link "$CHIP" click)
+  case "$out" in *"404"*|*"no drawn link"*) sleep 0.3 ;; *) break ;; esac
+done
+sleep 0.3
+[ "$(last opened)" = '"focus"' ] && [ "$(last pane)" = "\"$AGENT_PANE\"" ] && [ "$(last missing)" = null ] \
+  && pass "I1 an agent id opens its pane $AGENT_PANE" || fail "I1 agent id: $(last opened) $(last pane) (route said $out)"
+out=$(link "$(quoted "$OTHER · other")" click); sleep 1
+ACTIVE=$(state | python3 -c 'import json,sys; print(json.load(sys.stdin)["active"])')
+[ "$(last opened)" = '"space"' ] && [ "$ACTIVE" = "$OTHER" ] \
+  && pass "I2 a space id shows its space $OTHER" || fail "I2 space id: $(last opened), showing $ACTIVE (route said $out)"
+
 grep -c "page link from\|link from\|link card from" "$T/app.out" | sed 's/^/link log lines in app.out: /'
 echo "snapshots $T/chat-file-card.png $T/chat-web-card.png"
 [ "$FAILS" = 0 ] && echo "ALL PASS" || echo "$FAILS FAILED"

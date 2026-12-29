@@ -9,10 +9,17 @@ import Testing
             path.hasSuffix("nope.swift") ? .missing : path.hasSuffix("pending.swift") ? .unknown
                 : .found(path.hasPrefix("/") || path.hasPrefix("~") ? path : "/r/\(path)")
         },
-        pane: { $0 == "p1958" ? "p1958 · Claude" : nil },
+        identity: { $0 == "p1958" ? ChatLinkIdentity(chip: "p1958 · Claude", place: .pane("p1958")) : nil },
         artifact: { $0 == "dash" })
 
-    private func rewrite(_ s: String, _ settings: ChatLinkSettings = ChatLinkSettings()) -> String {
+    /// The settings a client holds with wheeld's default `chat.links.patterns`.
+    private static func withIds() -> ChatLinkSettings {
+        var settings = ChatLinkSettings()
+        settings.patterns = ChatLinkPattern.parse(#"[{"match":"\\b[psw]\\d+\\b","action":"lookup"}]"#)
+        return settings
+    }
+
+    private func rewrite(_ s: String, _ settings: ChatLinkSettings = withIds()) -> String {
         ChatLinks.rewrite(s, settings: settings, knowledge: knowledge)
     }
 
@@ -48,8 +55,29 @@ import Testing
     @Test func paneIdsLinkOnlyWhenThePaneExists() {
         #expect(rewrite("Look at p1958 and p99999.") == "Look at [p1958 · Claude](wheel-link://pane?id=p1958) and p99999.")
         var off = ChatLinkSettings()
-        off.panes = false
+        off.patterns = []
         #expect(rewrite("Look at p1958", off) == "Look at p1958")
+    }
+
+    @Test func spaceAndAgentIdsLinkToWhatTheyName() throws {
+        let knows = ChatLinkKnowledge(identity: {
+            switch $0 {
+            case "s4": ChatLinkIdentity(chip: "s4 · Work", place: .space("s4"))
+            case "w7": ChatLinkIdentity(chip: "w7 · Claude", place: .pane("p9"))
+            default: nil
+            }
+        })
+        let out = ChatLinks.rewrite("s4, w7 and s5", settings: Self.withIds(), knowledge: knows)
+        #expect(out == "[s4 · Work](wheel-link://space?id=s4), [w7 · Claude](wheel-link://pane?id=p9) and s5")
+        #expect(ChatLinkAction(url: URL(string: "wheel-link://space?id=s4")!) == .space("s4"))
+    }
+
+    @Test func anIdInsideAPathOrAnAddressIsNotOne() {
+        for text in ["s3://bucket", "w3.org", "a-p3", "p3@host", "src/p3"] {
+            #expect(ChatLinks.matches(in: text, settings: Self.withIds()).allSatisfy {
+                if case .id = $0.target { false } else { true }
+            }, "\(text)")
+        }
     }
 
     @Test func webLinksAndArtifactNamesLink() {
@@ -99,11 +127,10 @@ import Testing
         let list = [
             SettingInfo(key: "chat.links.files", value: "off", origin: .default, default: "pane", help: ""),
             SettingInfo(key: "chat.links.file_label", value: "full", origin: .default, default: "name", help: ""),
-            SettingInfo(key: "chat.links.panes", value: "false", origin: .default, default: "true", help: ""),
             SettingInfo(key: "links.open", value: "os", origin: .default, default: "wheel", help: ""),
         ]
         let links = ChatAppearance(settings: list).links
-        #expect(links.files == .off && links.fileLabel == .full && !links.panes && links.open == .os)
+        #expect(links.files == .off && links.fileLabel == .full && links.open == .os)
     }
 
     @Test func linkLookDefaultsToUnderlinedInTheLinkColour() {

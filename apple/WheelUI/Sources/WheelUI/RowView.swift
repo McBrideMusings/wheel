@@ -395,7 +395,7 @@ enum PreparedReply {
         let slot = "\(agent)\u{0}\(row)"
         let held = kept[slot]
         let current = held.map { held in
-            held.key == key && (held.value.reads.map { links?.stillReads($0, look: key.look, agent: agent) ?? false } ?? (links == nil))
+            held.key == key && (held.value.reads.map { links?.stillReads($0, agent: agent) ?? false } ?? (links == nil))
         } ?? false
         if let held, current {
             hits += 1
