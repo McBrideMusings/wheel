@@ -144,7 +144,7 @@ impl Client {
         if id.starts_with('s') {
             return self.spaces.iter().find(|s| s.id == id).map(|s| (format!("{id} · {}", s.name), Target::Space(id.to_owned())));
         }
-        let leaf = self.spaces.iter().find_map(|s| s.all().find(|l| if id.starts_with('w') { l.agent.as_deref() == Some(id) } else { l.id == id }))?;
+        let leaf = self.spaces.iter().find_map(|s| s.all().find(|l| if id.starts_with('w') { l.mirror.is_none() && l.agent.as_deref() == Some(id) } else { l.id == id }))?;
         Some((format!("{id} · {}", self.pane_label(leaf)), Target::Pane(leaf.id.clone())))
     }
     /// Run `make` with what the client knows about `agent`'s chat: its settings and the files and

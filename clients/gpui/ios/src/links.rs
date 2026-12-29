@@ -83,7 +83,7 @@ impl Phone {
             if id.starts_with('s') {
                 return spaces.iter().find(|s| s.id == id).map(|s| (format!("{id} · {}", s.name), chat_links::Target::Space(id.to_owned())));
             }
-            let leaf = spaces.iter().find_map(|s| s.all().find(|l| if id.starts_with('w') { l.agent.as_deref() == Some(id) } else { l.id == id }))?;
+            let leaf = spaces.iter().find_map(|s| s.all().find(|l| if id.starts_with('w') { l.mirror.is_none() && l.agent.as_deref() == Some(id) } else { l.id == id }))?;
             Some((format!("{id} · {}", crate::space::pane_name(leaf)), chat_links::Target::Pane(leaf.id.clone())))
         };
         Some(make(&settings, &Knowledge { file: &file, pane: &pane }))

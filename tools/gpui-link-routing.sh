@@ -48,6 +48,8 @@ done
 w() { env -u WHEEL_SPACE -u WHEEL_PANE "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$T/support/token" "$@"; }
 AUTH="Authorization: Bearer $(cat "$T/support/token")"
 
+# Listed before the agent's space, to hold a mirror of its pane (I1).
+EARLY=$(w space new --dir "$T/proj" --name early)
 SPACE=$(w space new --dir "$T/proj")
 AGENT_PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 SITE=$(w artifact new site --space "$SPACE")
@@ -274,6 +276,9 @@ link "https://example.com/chat" click shift > /dev/null; sleep 0.3
 
 echo "== ids"
 OTHER=$(w space new --dir "$T/proj" --name other)
+# The mirror carries the agent too and comes first in the layout: the id still opens the source.
+MIRROR=$(w pane mirror "$AGENT_PANE" --space "$EARLY") || fail "pane mirror"
+sleep 1
 w agent send "$AGENT_PANE" "Ids: space $OTHER and agent $AGENT." --timeout 30 > "$T/send-ids.out" 2>&1 || fail "agent send: $(cat "$T/send-ids.out")"
 quoted() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
 # The chip is the id and the pane's name as the reply draws it: "w8 · Claude".
@@ -295,7 +300,7 @@ for _ in $(seq 1 50); do
 done
 sleep 0.3
 [ "$(last opened)" = '"focus"' ] && [ "$(last pane)" = "\"$AGENT_PANE\"" ] && [ "$(last missing)" = null ] \
-  && pass "I1 an agent id opens its pane $AGENT_PANE" || fail "I1 agent id: $(last opened) $(last pane) (route said $out)"
+  && pass "I1 an agent id opens its pane $AGENT_PANE, not the mirror $MIRROR" || fail "I1 agent id: $(last opened) $(last pane) (route said $out)"
 out=$(link "$(quoted "$OTHER · other")" click); sleep 1
 ACTIVE=$(state | python3 -c 'import json,sys; print(json.load(sys.stdin)["active"])')
 [ "$(last opened)" = '"space"' ] && [ "$ACTIVE" = "$OTHER" ] \
