@@ -20,7 +20,7 @@ check "the rows are resolved for the space" wait_st ".settings.space == \"$SPACE
 eq "logs.push_url is marked machine-only" "$(st '.settings.rows[] | select(.key == "logs.push_url") | .machine_only')" true
 eq "browser.homepage is not" "$(st '.settings.rows[] | select(.key == "browser.homepage") | .machine_only')" false
 eq "every machine-only key is keybind or under one of the machine prefixes (daemon/src/settings.rs machine_only)" \
-  "$(st '[.settings.rows[] | select(.machine_only) | .key | select(test("^((usage|agent|remote|server|status|logs|push|spaces|sessions|interface|uploads)\\.|keybind$)") | not)] | length')" 0
+  "$(st '[.settings.rows[] | select(.machine_only) | .key | select(test("^((usage|agent|remote|server|status|logs|push|spaces|sessions|interface|uploads)\\.|keybind$|links\\.schemes$)") | not)] | length')" 0
 
 code() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $(TOKEN)" "http://127.0.0.1:$DEBUG_PORT$1"; }
 eq "the Project layer has no logs.push_url field (404)" "$(code '/settings?action=edit&layer=project&key=logs.push_url&text=x')" 404
@@ -28,9 +28,11 @@ eq "the Project layer edits browser.homepage (200)" "$(code '/settings?action=ed
 eq "the General layer still edits logs.push_url (200)" "$(code '/settings?action=edit&layer=global&key=logs.push_url&text=x')" 200
 # The upload limit is a slider on General, following what this machine's file sets.
 app_post "/settings?action=tab&tab=general" >/dev/null
-w config set uploads.file_limit 250 >/dev/null
+w config set uploads.file_limit 250 --machine >/dev/null
 check "the window takes the machine's upload limit" wait_st '.settings.rows[] | select(.key == "uploads.file_limit") | .value == "250"' 10
 sleep 2
+app_post "/settings?action=scroll&y=3000" >/dev/null
+sleep 1
 app_post "/window/snapshot?of=settings&path=${WHEEL_SHOTS:-$SCR}/upload-limit-mac.png" >/dev/null
 check "the settings window is pictured" test -s "${WHEEL_SHOTS:-$SCR}/upload-limit-mac.png"
 

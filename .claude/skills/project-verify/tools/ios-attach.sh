@@ -117,14 +117,18 @@ check "6: nothing reached the Mac" bash -c "! ls '$UP' | grep -q huge"
 
 # 11: the limit is this machine's `uploads.file_limit`, taken by the phone as it is set, and drawn as a slider.
 mkfile -n 30m "$FILES/mid.bin"
-w config set uploads.file_limit 25 >/dev/null
+w config set uploads.file_limit 25 --machine >/dev/null
 launch SIMCTL_CHILD_WHEEL_ATTACH="$FILES/mid.bin"
 check "11: a file over this machine's 25 MB is refused" poll 40 plog "upload mid.bin refused here: 31457280 bytes is over 25 MB"
-launch SIMCTL_CHILD_WHEEL_MACHINE="$(w status --json | jq -r .host.name)" SIMCTL_CHILD_WHEEL_SECTION=Uploads
+# Home, not a space, so the machine's ⋯ › Settings can open.
+xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1
+: >"$PLOG"
+env SIMCTL_CHILD_WHEEL_MACHINE="$(w status --json | jq -r .host.name)" SIMCTL_CHILD_WHEEL_SECTION=Uploads xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null
+check "11: that machine's settings open" poll 40 plog "machine page .* shown"
 sleep 8
 xcrun simctl io "$UDID" screenshot "$SHOTS/upload-limit.png" >/dev/null 2>&1
 echo "     shot $SHOTS/upload-limit.png"
-w config set uploads.file_limit 100 >/dev/null
+w config set uploads.file_limit 100 --machine >/dev/null
 
 # 9: a chip removed while the Mac cannot be reached has its file deleted at the next connect.
 launch SIMCTL_CHILD_WHEEL_ATTACH="$FILES/notes.txt" SIMCTL_CHILD_WHEEL_ATTACH_REMOVE_OFFLINE=1

@@ -1521,10 +1521,15 @@ impl Client {
         };
         let mut line = div().flex().items_center().gap_3().px_3().py_2()
             .child(div().w(px(96.)).flex_none().overflow_hidden().whitespace_nowrap().child(model::row_label(&setting.key)))
-            .child(text_field(&text, &inherited, editing.then(|| self.field_element(&super::fields::FieldId::SettingValue(field.clone()), &text)), refusal.is_some(), saving, click(cx, {
-                let field = field.clone();
-                move |this| this.edit_setting(field.clone())
-            })));
+            .child(if setting.step.is_some() {
+                let value = stored.clone().unwrap_or_else(|| inherited.clone());
+                self.setting_slider(setting, &field, &value, cx)
+            } else {
+                div().flex_1().flex().child(text_field(&text, &inherited, editing.then(|| self.field_element(&super::fields::FieldId::SettingValue(field.clone()), &text)), refusal.is_some(), saving, click(cx, {
+                    let field = field.clone();
+                    move |this| this.edit_setting(field.clone())
+                })))
+            });
         if let Some(agent) = model::home_agent(&setting.key).map(str::to_owned) {
             if let Some(home) = self.settings.home_checks.get(&field) {
                 let (glyph, colour, meaning) = model::home_look(home.state);
