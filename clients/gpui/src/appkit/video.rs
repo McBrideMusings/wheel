@@ -10,8 +10,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_av_foundation::{
-    AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput, AVMediaTypeAudio, AVPlayerTimeControlStatus, AVURLAsset,
+    AVAssetImageGenerator, AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput, AVMediaTypeAudio, AVPlayerTimeControlStatus, AVURLAsset,
 };
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
+use objc2_core_foundation::CGSize;
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
 use objc2_core_media::CMTime;
 use objc2_uniform_type_identifiers::{UTType, UTTypeAudiovisualContent};
@@ -30,8 +32,13 @@ const PLAYER_KEYS: [&str; 4] = ["rate", "timeControlStatus", "volume", "muted"];
 /// The most one request to wheeld asks for.
 const CHUNK: u64 = 1 << 20;
 
+/// The tallest first frame made, in pixels: `chat.images.max_height` at its most (600), at Retina scale.
+const POSTER_HEIGHT: f64 = 1200.;
+
 struct Source {
     path: String,
+    /// The folder a relative `path` is read against.
+    cwd: Option<String>,
     media: Daemon,
 }
 
@@ -96,7 +103,7 @@ impl Source {
                 return;
             }
             let last = next.saturating_add(CHUNK).min(end) - 1;
-            let ask = wheel_proto::fetch::Ask { path: source.path.clone(), range: Some((next, last)), ..Default::default() };
+            let ask = wheel_proto::fetch::Ask { path: source.path.clone(), cwd: source.cwd.clone(), range: Some((next, last)), ..Default::default() };
             let reply = source.media.fetch(&ask).and_then(|reply| match (reply.status, reply.total) {
                 (206, Some(total)) if !reply.body.is_empty() => Ok((reply, total)),
                 _ => Err(reply.error()),
@@ -268,7 +275,7 @@ impl VideoEmbed {
     pub fn new(url: &str, media: Option<&Daemon>, key: &str, frames: UnboundedSender<Frame>, frame: objc2_foundation::NSRect, mtm: MainThreadMarker) -> Option<Self> {
         // SAFETY: AVFoundation and AVKit objects made and wired on the main thread.
         unsafe {
-            let (asset, loader) = asset(url, media)?;
+            let (asset, loader) = asset(url, media, None)?;
             let item = AVPlayerItem::playerItemWithAsset(&asset, mtm);
             let output = AVPlayerItemVideoOutput::initWithPixelBufferAttributes(AVPlayerItemVideoOutput::alloc(), None);
             item.addOutput(&output);
@@ -361,7 +368,7 @@ impl VideoEmbed {
 }
 
 /// The asset for `url`, and with `media` the loader reading it from that wheeld; the asset does not keep its loader.
-fn asset(url: &str, media: Option<&Daemon>) -> Option<(Retained<AVURLAsset>, Option<Retained<Loader>>)> {
+fn asset(url: &str, media: Option<&Daemon>, cwd: Option<String>) -> Option<(Retained<AVURLAsset>, Option<Retained<Loader>>)> {
     // A custom scheme is what makes AVFoundation ask the loader.
     let address = match media {
         Some(_) => "wheel-file:///video",
@@ -372,12 +379,30 @@ fn asset(url: &str, media: Option<&Daemon>) -> Option<(Retained<AVURLAsset>, Opt
     unsafe {
         let asset = AVURLAsset::URLAssetWithURL_options(&address, None);
         let loader = media.map(|media| {
-            let loader = Loader::new(Source { path: url.to_owned(), media: media.clone() });
+            let loader = Loader::new(Source { path: url.to_owned(), cwd, media: media.clone() });
             let queue = dispatch2::DispatchQueue::new("wheel.video-loader", None);
             asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(&queue));
             loader
         });
         Some((asset, loader))
+    }
+}
+
+/// The first frame of the video at `url` as a PNG: a web address, or with `media` a file on that
+/// wheeld's machine read against `cwd`. It blocks on the reads, so it is called off the main thread.
+// The replacement answers through a block; this thread has nothing else to do while it waits.
+#[allow(deprecated)]
+pub fn poster(url: &str, media: Option<&Daemon>, cwd: Option<String>) -> Result<Vec<u8>, String> {
+    let (asset, _loader) = asset(url, media, cwd).ok_or("not an address")?;
+    // SAFETY: an image generator and a bitmap of its frame, both safe on any thread.
+    unsafe {
+        let generator = AVAssetImageGenerator::assetImageGeneratorWithAsset(&asset);
+        generator.setAppliesPreferredTrackTransform(true);
+        generator.setMaximumSize(CGSize { width: 0., height: POSTER_HEIGHT });
+        let frame = generator.copyCGImageAtTime_actualTime_error(CMTime::with_seconds(0., 600), std::ptr::null_mut()).map_err(|e| e.localizedDescription().to_string())?;
+        let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &frame);
+        let png = bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()).ok_or("its first frame does not encode")?;
+        Ok(png.to_vec())
     }
 }
 
@@ -498,7 +523,7 @@ mod tests {
         });
 
         let media = Daemon { ws, token: "t".into(), pin: None, server: None };
-        let (asset, _loader) = asset("/film.mp4", Some(&media)).unwrap();
+        let (asset, _loader) = asset("/film.mp4", Some(&media), None).unwrap();
         // SAFETY: a blocking load of a property, off the main thread.
         let duration = unsafe { asset.duration() };
         let fetched = sent.load(Ordering::SeqCst);

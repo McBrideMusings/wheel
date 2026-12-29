@@ -27,7 +27,7 @@ impl Client {
             let connection = self.images.connection;
             let url = key.1.clone();
             let (done, answer) = futures::channel::oneshot::channel();
-            std::thread::spawn(move || done.send(fetch_web(&url)));
+            std::thread::spawn(move || done.send(if is_video(&url) { web_poster(&url) } else { fetch_web(&url) }));
             cx.spawn(async move |this, cx| {
                 let Ok(answer) = answer.await else { return };
                 let _ = this.update(cx, |this, cx| {
@@ -78,7 +78,12 @@ impl Client {
             self.images.fetching.insert(key.clone());
             let connection = self.images.connection;
             let (done, answer) = futures::channel::oneshot::channel();
-            std::thread::spawn(move || done.send(endpoint.fetch(&ask)));
+            if is_video(&ask.path) {
+                let daemon = endpoint.daemon();
+                std::thread::spawn(move || done.send(file_poster(&endpoint, &daemon, ask)));
+            } else {
+                std::thread::spawn(move || done.send(endpoint.fetch(&ask)));
+            }
             cx.spawn(async move |this, cx| {
                 let Ok(answer) = answer.await else { return };
                 let _ = this.update(cx, |this, cx| {
@@ -119,6 +124,24 @@ impl Client {
     }
 }
 
+/// A video on wheeld's machine as the picture of its first frame. One byte is asked for first: it
+/// names the file's path and version, and an unchanged file makes no new frame.
+fn file_poster(endpoint: &Endpoint, daemon: &wheel_gpui_core::native::Daemon, mut ask: wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
+    ask.range = Some((0, 0));
+    let probe = endpoint.fetch(&ask)?;
+    if probe.status != 206 {
+        return Ok(probe);
+    }
+    let body = crate::appkit::video::poster(&ask.path, Some(daemon), ask.cwd.clone())?;
+    Ok(wheel_proto::fetch::Reply { status: 200, mime: Some("image/png".into()), body, ..probe })
+}
+
+/// The web video at `url` as the picture of its first frame.
+fn web_poster(url: &str) -> Result<wheel_proto::fetch::Reply, String> {
+    let body = crate::appkit::video::poster(url, None, None)?;
+    Ok(wheel_proto::fetch::Reply { status: 200, path: None, mime: Some("image/png".into()), etag: None, total: None, body })
+}
+
 /// The largest web image fetched, in bytes.
 const WEB_LIMIT: u64 = 20 * 1024 * 1024;
 
@@ -140,7 +163,7 @@ enum Part {
     Picture(String),
 }
 
-const PICTURE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "heic"];
+const PICTURE_EXTENSIONS: [&str; 10] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "mp4", "m4v", "mov"];
 
 /// `text` with each line that is only a backticked path to a picture split out (the composer
 /// puts an attachment's path after the message that way); other backticked lines lose their quotes.

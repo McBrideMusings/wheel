@@ -66,3 +66,12 @@ import Testing
         #expect(out == "[shot](\(ChatLinkAction.url(file: "/tmp/a.png", line: nil))) and [https://x.test/b.gif](https://x.test/b.gif) and `![c](d.png)`\n/tmp/shot.png")
     }
 }
+
+struct ChatVideoTests {
+    @Test func aVideoPathIsDrawnAsAPictureIsAndToldApart() {
+        #expect(ChatImages.isVideoTarget("/tmp/Clip.MOV"))
+        #expect(!ChatImages.isVideoTarget("/tmp/a.png"))
+        #expect(ChatImages.rewrite("/tmp/a.mp4", inline: true) == "![](/tmp/a.mp4)")
+        #expect(ChatImages.attachedPaths(in: "see\n`/a b/Video-1.mov`") == ["/a b/Video-1.mov"])
+    }
+}

@@ -1,4 +1,5 @@
 #if os(iOS)
+import AVKit
 import SwiftUI
 import UIKit
 
@@ -6,12 +7,35 @@ import UIKit
 /// button returns to the conversation where it was.
 struct ChatLightbox: View {
     let image: ChatLinkResolver.FullImage
+    var agent = ""
     let close: () -> Void
+    var links: ChatLinkResolver?
+    @State private var player: AVPlayer?
+    /// The player's asset holds its loader weakly.
+    @State private var loader: VideoLoader?
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
-            if let picture = UIImage(data: image.data) {
+            if let source = image.video {
+                VideoPlayer(player: player)
+                    .padding(.top, 56)
+                    .accessibilityIdentifier("chat-video-full")
+                    .onAppear {
+                        guard player == nil, let video = links?.video(source: source, agent: agent) else { return }
+                        loader = video.loader
+                        player = AVPlayer(playerItem: AVPlayerItem(asset: video.asset))
+                        // Voice mode records under `.playAndRecord`, which plays too: changing it would end the microphone.
+                        let session = AVAudioSession.sharedInstance()
+                        if session.category != .playAndRecord { try? session.setCategory(.playback) }
+                        player?.play()
+                    }
+                    .onDisappear {
+                        player?.pause()
+                        let session = AVAudioSession.sharedInstance()
+                        if session.category == .playback { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+                    }
+            } else if let picture = UIImage(data: image.data) {
                 ZoomingImage(image: picture).ignoresSafeArea()
             }
             Button(action: close) {

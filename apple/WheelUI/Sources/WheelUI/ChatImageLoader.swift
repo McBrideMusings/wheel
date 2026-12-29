@@ -1,3 +1,4 @@
+import AVFoundation
 import Observation
 import SwiftUI
 import Textual
@@ -127,6 +128,8 @@ struct ChatImageAttachment: Attachment {
     let content: Content
     let maxHeight: Double
     let open: ChatImageOpen
+    /// The picture is a video's first frame, drawn with a play mark.
+    var video = false
 
     var description: String { id }
 
@@ -138,9 +141,18 @@ struct ChatImageAttachment: Attachment {
                     .resizable()
                     .scaledToFit()
                     .frame(maxHeight: maxHeight)
+                    .overlay {
+                        if video {
+                            Image(systemName: "play.circle.fill")
+                                .font(.system(size: 44))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, .black.opacity(0.55))
+                        }
+                    }
                     .onTapGesture { open.run() }
-                    .chatControl("image", "Open this image")
-                    .accessibilityIdentifier("chat-image")
+                    .chatControl("image", video ? "Play this video" : "Open this image")
+                    .accessibilityLabel(video ? "Video" : "Image")
+                    .accessibilityIdentifier(video ? "chat-video" : "chat-image")
             }
         case let .failed(message):
             Label(message, systemImage: "photo")
@@ -184,6 +196,9 @@ struct ChatImageLoader: AttachmentLoader {
     func attachment(for url: URL, text: String, environment: ColorEnvironmentValues) async throws -> ChatImageAttachment {
         let source = url.scheme == nil ? url.absoluteString.removingPercentEncoding ?? url.absoluteString : url.absoluteString
         let agent = agent, row = row, resolver = resolver
+        if ChatImages.isVideoTarget(source) {
+            return await video(source: source)
+        }
         let loaded = await Self.bytes(of: url, source: source, agent: agent, resolver: resolver)
         var content = ChatImageAttachment.Content.failed(loaded.failure ?? "Cannot read the image")
         var failure = loaded.failure
@@ -210,6 +225,54 @@ struct ChatImageLoader: AttachmentLoader {
         }
         await MainActor.run { ChatImageRegistry.shared.record(record, agent: agent) }
         return ChatImageAttachment(id: "\(source)#\(loaded.data?.count ?? 0)", content: content, maxHeight: maxHeight, open: open)
+    }
+
+    /// A video as its first frame, which a tap plays.
+    @MainActor private func video(source: String) async -> ChatImageAttachment {
+        let agent = agent, row = row, resolver = resolver
+        var frame: Data?
+        var size = CGSize.zero
+        var failure: String?
+        if let video = resolver?.video(source: source, agent: agent) {
+            // `image(at:)` runs off the main actor; this generator is used by this call alone.
+            nonisolated(unsafe) let generator = AVAssetImageGenerator(asset: video.asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 0, height: maxHeight * 3)
+            do {
+                let first = try await generator.image(at: .zero).image
+                size = CGSize(width: first.width, height: first.height)
+                frame = jpeg(first)
+            } catch {
+                failure = "Cannot read the video: \(error.localizedDescription)"
+            }
+            // The asset holds its loader weakly.
+            withExtendedLifetime(video.loader) {}
+        } else {
+            failure = "not connected"
+        }
+        let data = frame
+        let open = ChatImageOpen {
+            Task { @MainActor in
+                guard let data else { return }
+                resolver?.openImage(agent: agent, row: row, path: source, data: data, video: source)
+            }
+        }
+        let content: ChatImageAttachment.Content = data.map { .image($0, width: Int(size.width), height: Int(size.height)) }
+            ?? .failed(failure ?? "Cannot read the video")
+        ChatImageRegistry.shared.record(
+            ChatImageRecord(row: row, source: source, path: source, loaded: data != nil, remote: ChatImages.isRemote(source),
+                            width: Int(size.width), height: Int(size.height), bytes: data?.count ?? 0, error: failure,
+                            open: data == nil ? nil : open),
+            agent: agent)
+        return ChatImageAttachment(id: "\(source)#video\(data?.count ?? 0)", content: content, maxHeight: maxHeight, open: open, video: true)
+    }
+
+    private func jpeg(_ image: CGImage) -> Data? {
+        #if os(macOS)
+        NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [:])
+        #else
+        UIImage(cgImage: image).jpegData(compressionQuality: 0.85)
+        #endif
     }
 
     /// The most a web image may be.

@@ -4,15 +4,27 @@ import Foundation
 /// is drawn in the transcript when `chat.images.inline` is on, and stays a link when it is off. A
 /// web image draws only after a click on its placeholder.
 public enum ChatImages {
+    /// The video types a reply may show, drawn as their first frame and played on a tap.
+    public static let videoExtensions: Set<String> = ["mp4", "m4v", "mov"]
     /// The file types a reply may show.
-    public static let extensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp"]
+    public static let extensions: Set<String> = videoExtensions.union(["png", "jpg", "jpeg", "gif", "webp"])
 
-    /// Whether `target` names an image file by its extension, ignoring a query or fragment.
+    /// Whether `target` names a video by its extension.
+    public static func isVideoTarget(_ target: String) -> Bool {
+        ending(target).map(videoExtensions.contains) ?? false
+    }
+
+    /// Whether `target` names a picture or video file by its extension, ignoring a query or fragment.
     public static func isImageTarget(_ target: String) -> Bool {
+        ending(target).map(extensions.contains) ?? false
+    }
+
+    private static func ending(_ target: String) -> String? {
         var path = target
-        if let cut = path.firstIndex(where: { $0 == "?" || $0 == "#" }) { path = String(path[..<cut]) }
-        guard let dot = path.lastIndex(of: "."), path[path.index(after: dot)...].allSatisfy({ $0.isLetter || $0.isNumber }) else { return false }
-        return extensions.contains(path[path.index(after: dot)...].lowercased())
+        // Only a web address has a query or fragment; a file's own name may hold `#` or `?`.
+        if isRemote(path), let cut = path.firstIndex(where: { $0 == "?" || $0 == "#" }) { path = String(path[..<cut]) }
+        guard let dot = path.lastIndex(of: "."), path[path.index(after: dot)...].allSatisfy({ $0.isLetter || $0.isNumber }) else { return nil }
+        return path[path.index(after: dot)...].lowercased()
     }
 
     /// Whether `word` is a bare path or URL that can stand alone as an image: absolute, `~/`,

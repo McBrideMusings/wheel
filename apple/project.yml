@@ -99,8 +99,9 @@ targets:
         # The keys INFOPLIST_KEY_ cannot express (nested dictionaries such as App Transport Security).
         INFOPLIST_FILE: iOS/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: Wheel
-        INFOPLIST_KEY_NSCameraUsageDescription: Wheel scans the pairing code your Mac shows in Settings > Devices, and takes the photos you attach to a message for an agent.
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: Wheel turns what you say into text on this iPhone, to dictate a message or talk to an agent in voice mode. Your voice never leaves it.
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Wheel saves a video you film for a message to Photos when it is too large to send.
+        INFOPLIST_KEY_NSCameraUsageDescription: Wheel scans the pairing code your Mac shows in Settings > Devices, and takes the photos and videos you attach to a message for an agent.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Wheel turns what you say into text on this iPhone, to dictate a message or talk to an agent in voice mode, and your voice never leaves it. It also records the sound of videos you attach.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

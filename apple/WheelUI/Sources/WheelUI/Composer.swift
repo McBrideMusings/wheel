@@ -616,6 +616,12 @@ private struct AttachmentChips: View {
                 if let data = item.thumbnail, let image = PlatformImage(data: data) {
                     Image(platform: image).resizable().scaledToFill()
                 }
+                if ChatImages.isVideoTarget(item.name), item.state == .ready {
+                    Image(systemName: "play.fill")
+                        .foregroundStyle(.white)
+                        .padding(7)
+                        .background(.black.opacity(0.55), in: Circle())
+                }
                 progress(item)
             }
             .frame(width: Self.side, height: Self.side)

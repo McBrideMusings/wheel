@@ -1,5 +1,7 @@
+import AVFoundation
 import Foundation
 import Observation
+import Photos
 import UIKit
 import UniformTypeIdentifiers
 import WheelKit
@@ -61,9 +63,9 @@ final class AttachmentTray {
     }
 
     /// The bytes of the chip `expect` made; nothing when the person has taken it out since.
-    func fill(_ id: UUID, _ data: Data, name: String, isImage: Bool) {
+    func fill(_ id: UUID, _ data: Data, name: String, isImage: Bool = false, thumbnail: Data? = nil) {
         guard items.contains(where: { $0.chip.id == id }) else { return }
-        let thumbnail = isImage ? Self.thumbnail(data) : nil
+        let thumbnail = isImage ? Self.thumbnail(data) : thumbnail
         Log.info("attach \(name): \(data.count) bytes\(isImage ? ", image" : "")")
         var refused: String?
         if data.count > Uploads.maxBytes {
@@ -88,6 +90,11 @@ final class AttachmentTray {
             $0.chip.detail = ""
             $0.chip.state = .failed(why)
         }
+    }
+
+    /// Whether chip `id` was turned down and holds no bytes to try again with.
+    func refused(_ id: UUID) -> Bool {
+        items.contains { $0.chip.id == id && $0.data == nil && $0.stored == nil }
     }
 
     /// A file too large to read in, shown failed without its bytes ever loaded.
@@ -252,6 +259,10 @@ enum AttachmentMedia {
     /// Read a file the document picker (or a check) named and add it to `tray`, refusing one over
     /// the limit before reading it.
     static func addFile(_ url: URL, to tray: AttachmentTray) {
+        if ChatImages.isVideoTarget(url.lastPathComponent) {
+            addVideo(url, to: tray)
+            return
+        }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let name = url.lastPathComponent
@@ -267,6 +278,54 @@ enum AttachmentMedia {
             tray.add(ready.data, name: ready.name, isImage: ready.isImage)
         } catch {
             tray.addUnreadable(name: name, why: "cannot read it: \(error.localizedDescription)")
+        }
+    }
+
+    /// A video, sent as it is, its chip showing its first frame. With `consume`, `url` is a copy
+    /// of ours, deleted once read.
+    /// `chip` is one already waiting for these bytes. A video just filmed exists nowhere else, so
+    /// one the tray refuses is saved to Photos.
+    static func addVideo(_ url: URL, to tray: AttachmentTray, name: String? = nil, chip: UUID? = nil, consume: Bool = false, filmed: Bool = false) {
+        let name = name ?? url.lastPathComponent
+        let scoped = url.startAccessingSecurityScopedResource()
+        let done = {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            if consume { try? FileManager.default.removeItem(at: url) }
+        }
+        if let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes > Uploads.maxBytes {
+            if let chip {
+                tray.lost(chip, name: name, why: "over \(Uploads.maxBytes >> 20) MB")
+            } else {
+                tray.addTooLarge(name: name, bytes: bytes)
+            }
+            if filmed { Task { await keep(url); done() } } else { done() }
+            return
+        }
+        let id = chip ?? tray.expect(name)
+        Task {
+            defer { done() }
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 0, height: 192)
+            let frame = try? await generator.image(at: .zero).image
+            do {
+                let data = try Data(contentsOf: url)
+                tray.fill(id, data, name: name, thumbnail: frame.flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.7) })
+                if filmed, tray.refused(id) { await keep(url) }
+            } catch {
+                tray.lost(id, name: name, why: "cannot read it: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private static func keep(_ video: URL) async {
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: video)
+            }
+            Log.info("filmed video saved to Photos")
+        } catch {
+            Log.info("filmed video not saved to Photos: \(error.localizedDescription)")
         }
     }
 

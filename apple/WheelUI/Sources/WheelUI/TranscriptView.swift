@@ -37,7 +37,7 @@ public struct TranscriptView: View {
                 get: { links?.fullImages[chat.name] },
                 set: { if $0 == nil { links?.closeImage(agent: chat.name) } }
             )) { image in
-                ChatLightbox(image: image) { links?.closeImage(agent: chat.name) }
+                ChatLightbox(image: image, agent: chat.name, close: { links?.closeImage(agent: chat.name) }, links: links)
             }
             #endif
     }

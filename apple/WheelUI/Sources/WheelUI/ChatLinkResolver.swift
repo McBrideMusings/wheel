@@ -1,3 +1,4 @@
+import AVFoundation
 import Observation
 import SwiftUI
 import WheelKit
@@ -267,6 +268,17 @@ public final class ChatLinkResolver {
         return await files.image(path: path, cwd: locate(agent)?.cwd)
     }
 
+    /// The video at `source`: a web address, or a file on wheeld's machine read against the
+    /// agent's folder. The loader must be kept as long as the asset is used.
+    func video(source: String, agent: String) -> (asset: AVAsset, loader: VideoLoader?)? {
+        if ChatImages.isRemote(source) {
+            return URL(string: source).map { (AVURLAsset(url: $0), nil) }
+        }
+        guard let files = daemonFiles() else { return nil }
+        let loader = VideoLoader(files: files, path: source, cwd: locate(agent)?.cwd)
+        return (loader.item().asset, loader)
+    }
+
     /// The Mermaid diagram `source` laid out by wheeld in `palette` and drawn at `scale` pixels per
     /// point; nil when the connected wheeld has no `diagram` op, is offline or does not answer in
     /// 20 seconds, so the block stays code.
@@ -313,15 +325,18 @@ public final class ChatLinkResolver {
     public struct FullImage: Identifiable, Equatable, Sendable {
         public let row: Int
         public let path: String
+        /// The picture's bytes; a video's first frame.
         public let data: Data
+        /// Where a video is played from; nil for a picture.
+        public var video: String?
         public var id: String { "\(row) \(path)" }
     }
 
     /// The full-size image open in each agent's chat, if any. One at a time per chat.
     public private(set) var fullImages: [String: FullImage] = [:]
 
-    func openImage(agent: String, row: Int, path: String, data: Data) {
-        fullImages[agent] = FullImage(row: row, path: path, data: data)
+    func openImage(agent: String, row: Int, path: String, data: Data, video: String? = nil) {
+        fullImages[agent] = FullImage(row: row, path: path, data: data, video: video)
     }
 
     public func closeImage(agent: String) {

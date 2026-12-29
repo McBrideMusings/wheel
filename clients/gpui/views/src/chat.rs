@@ -25,7 +25,7 @@ use wheel_chat::metrics::{HEADING_LINE_HEIGHT, block_gap, heading_metrics, line_
 use wheel_plugin_view::{
     Scoped,
     symbols::{Raster, Symbols, symbol},
-    images::{ImageState, Load, file_of, fitted, is_web, source},
+    images::{ImageState, Load, file_of, fitted, is_video, is_web, source},
 };
 
 /// Code blocks' highlight runs, by (language, code).
@@ -937,7 +937,8 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
             let (agent, open) = (texts.agent.clone(), texts.open_link.clone());
             let (lightbox, pane) = (texts.diagrams.lightbox.clone(), texts.pictures.scope());
             let shown = (source(image.clone()), (width as f32, height as f32), if alt.is_empty() { src.to_owned() } else { alt.to_owned() });
-            let picture = div().child(
+            let video = is_video(src);
+            let picture = div().relative().child(
                 div()
                     .id(gpui::ElementId::Name(format!("chat-image-{}-{}-{src}", texts.agent, texts.row).into()))
                     .cursor_pointer()
@@ -947,14 +948,15 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
                         let m = &e.modifiers;
                         // A plain press opens the lightbox, and reaches the pane, which takes focus for Esc;
                         // with a key held it opens the file as a link does.
-                        if lightbox.draws(&pane) && !(m.platform || m.shift || m.alt || m.control) {
+                        if !video && lightbox.draws(&pane) && !(m.platform || m.shift || m.alt || m.control) {
                             lightbox.show(&pane, shown.0.clone(), shown.1, &shown.2);
                             window.refresh();
                         } else {
                             cx.stop_propagation();
                             open(&agent, &address, Held { command: m.platform, shift: m.shift, option: m.alt, control: m.control }, window, cx);
                         }
-                    }),
+                    })
+                    .when(video, |d| d.relative().w(px(w)).max_w_full().child(play_mark())),
             );
             texts.hidden(src, picture)
         }
@@ -963,6 +965,13 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
     }
 }
 
+
+/// The mark over a video's first frame.
+fn play_mark() -> gpui::Div {
+    div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(
+        div().size(px(44.)).rounded_full().bg(gpui::rgba(0x0000008c)).flex().items_center().justify_center().text_color(rgb(0xffffff)).text_lg().child("\u{25B6}\u{FE0E}"),
+    )
+}
 
 fn link_line(text: String, address: String, texts: &mut Texts) -> gpui::Div {
     let runs = vec![Run { range: 0..text.len(), mark: Mark { link: Some(address), ..Mark::default() } }];

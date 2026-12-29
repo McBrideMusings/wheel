@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import WheelKit
 import WheelUI
 
-/// The composer's + on the phone (HANDOFF.md §4.6): Photo Library (several at once), Take Photo where the device has a camera, and Choose
+/// The composer's + on the phone (HANDOFF.md §4.6): Photo Library (pictures and videos, several at once), Take Photo or Video where the device has a camera, and Choose
 /// File, when wheeld takes uploads; then Clear chat, which asks first, where the harness resets on `/clear`. The model
 /// is picked in the sheet the composer's model button opens (`ModelButton`).
 /// Every pick lands in the pane's `AttachmentTray`.
@@ -37,9 +37,9 @@ struct AttachMenu: View {
         } message: {
             Text("The agent starts a new conversation.")
         }
-        // `.compatible` has Photos hand over a HEIC as JPEG, the form an agent can read.
-        .photosPicker(isPresented: $photosOpen, selection: $picked, maxSelectionCount: 10, matching: .images,
-                      preferredItemEncoding: .compatible)
+        // `.current` hands a video over as it was filmed; a HEIC is converted to JPEG here (`prepared`).
+        .photosPicker(isPresented: $photosOpen, selection: $picked, maxSelectionCount: 10, matching: .any(of: [.images, .videos]),
+                      preferredItemEncoding: .current)
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
@@ -52,7 +52,8 @@ struct AttachMenu: View {
             }
         }
         .fullScreenCover(isPresented: $cameraOpen) {
-            CameraPicker { image in AttachmentMedia.addPhoto(image, to: tray) }
+            CameraPicker(took: { image in AttachmentMedia.addPhoto(image, to: tray) },
+                         filmed: { url in AttachmentMedia.addVideo(url, to: tray, name: "Video-\(AttachmentMedia.stamp()).mov", filmed: true) })
                 .ignoresSafeArea()
         }
     }
@@ -61,7 +62,7 @@ struct AttachMenu: View {
         if canAttach {
             Button("Photo Library", systemImage: "photo.on.rectangle") { photosOpen = true }
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button("Take Photo", systemImage: "camera") { cameraOpen = true }
+                Button("Take Photo or Video", systemImage: "camera") { cameraOpen = true }
             }
             Button("Choose File", systemImage: "folder") { filesOpen = true }
             Divider()
@@ -71,11 +72,26 @@ struct AttachMenu: View {
         }
     }
 
-    /// Read each picked photo in order and add it.
+    /// Read each picked photo or video in order and add it.
     private func load(_ items: [PhotosPickerItem]) async {
         let stamp = AttachmentMedia.stamp()
         for (n, item) in items.enumerated() {
             let type = item.supportedContentTypes.first
+            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                let name = "Video-\(stamp)-\(n + 1).\(type?.preferredFilenameExtension ?? "mov")"
+                // The chip is there while Photos fetches the video, so Send waits for it.
+                let chip = tray.expect(name)
+                do {
+                    if let movie = try await item.loadTransferable(type: PickedMovie.self) {
+                        AttachmentMedia.addVideo(movie.url, to: tray, name: name, chip: chip, consume: true)
+                    } else {
+                        tray.lost(chip, name: name, why: "Photos gave no data")
+                    }
+                } catch {
+                    tray.lost(chip, name: name, why: error.localizedDescription)
+                }
+                continue
+            }
             let ext = type?.preferredFilenameExtension ?? "jpg"
             let name = items.count == 1 ? "Photo-\(stamp).\(ext)" : "Photo-\(stamp)-\(n + 1).\(ext)"
             do {
@@ -92,14 +108,30 @@ struct AttachMenu: View {
     }
 }
 
-/// The system camera, for one photo. SwiftUI has no camera picker of its own.
+/// A picked video as a file of our own: Photos removes its copy when the import returns.
+private struct PickedMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            let copy = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).\(received.file.pathExtension)")
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return PickedMovie(url: copy)
+        }
+    }
+}
+
+/// The system camera, for one photo or video. SwiftUI has no camera picker of its own.
 private struct CameraPicker: UIViewControllerRepresentable {
     let took: (UIImage) -> Void
+    let filmed: (URL) -> Void
     @Environment(\.dismiss) private var dismiss
 
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let picker = UIImagePickerController()
         picker.sourceType = .camera
+        picker.mediaTypes = [UTType.image.identifier, UTType.movie.identifier]
+        picker.videoQuality = .typeHigh
         picker.delegate = context.coordinator
         return picker
     }
@@ -113,7 +145,11 @@ private struct CameraPicker: UIViewControllerRepresentable {
         init(_ parent: CameraPicker) { self.parent = parent }
 
         func imagePickerController(_: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            if let image = info[.originalImage] as? UIImage { parent.took(image) }
+            if let movie = info[.mediaURL] as? URL {
+                parent.filmed(movie)
+            } else if let image = info[.originalImage] as? UIImage {
+                parent.took(image)
+            }
             parent.dismiss()
         }
 

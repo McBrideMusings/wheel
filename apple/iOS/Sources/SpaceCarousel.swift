@@ -537,6 +537,18 @@ struct SpaceCarousel: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+        // `WHEEL_PLAY_VIDEO=1` taps the first video the first agent pane's chat drew, once it is drawn.
+        if env["WHEEL_PLAY_VIDEO"] != nil {
+            for _ in 0 ..< 60 {
+                if let agent = firstAgent(), let chat = model.chats[agent.agent],
+                   let at = ChatImageRegistry.shared.images(agent: chat.name).firstIndex(where: { ChatImages.isVideoTarget($0.source) }),
+                   ChatImageRegistry.shared.click(agent: chat.name, index: at) {
+                    Log.info("tapped a chat video")
+                    break
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
         // `WHEEL_DRAFT=<text>` puts the text in the first agent pane's composer without sending it.
         if let text = env["WHEEL_DRAFT"] {
             for _ in 0 ..< 30 {

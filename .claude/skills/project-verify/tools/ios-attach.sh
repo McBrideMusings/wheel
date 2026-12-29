@@ -86,6 +86,26 @@ launch SIMCTL_CHILD_WHEEL_ATTACH="$FILES/notes.txt" SIMCTL_CHILD_WHEEL_SEND=""
 check "a message of attachments alone goes out" poll 40 plog "send to .*, 1 attachments"
 check "the agent gets the path alone" poll 30 bash -c "$WHEEL --url ws://127.0.0.1:$PORT/ws --token-file $INST/token agent read $P | grep -qF 'echo: \`$UP/2-notes.txt\`'"
 
+# A video: stored unchanged, its chip and the sent message show its first frame, and a tap plays it.
+ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=30 -f lavfi -i sine=frequency=440 -t 4 -pix_fmt yuv420p "$FILES/clip.mp4"
+launch SIMCTL_CHILD_WHEEL_ATTACH="$FILES/clip.mp4"
+check "10: the video is stored on the Mac" poll 40 plog "upload clip.mp4: stored at $UP/"
+check "10: unchanged" bash -c "cmp -s '$FILES/clip.mp4' \"\$(ls '$UP'/*clip.mp4 | tail -1)\""
+check "10: its chip is ready" poll 20 plog "attachments in $P: clip.mp4=ready"
+sleep 2
+xcrun simctl io "$UDID" screenshot "$SHOTS/video-chip.png" >/dev/null 2>&1
+echo "     shot $SHOTS/video-chip.png"
+launch SIMCTL_CHILD_WHEEL_ATTACH="$FILES/clip.mp4" SIMCTL_CHILD_WHEEL_SEND="play this" SIMCTL_CHILD_WHEEL_PLAY_VIDEO=1
+check "10: the message goes with the video" poll 40 plog "send to .*, 1 attachments"
+check "10: the sent video is drawn and tapped" poll 60 plog "tapped a chat video"
+sleep 4
+xcrun simctl io "$UDID" screenshot "$SHOTS/video-player.png" >/dev/null 2>&1
+echo "     shot $SHOTS/video-player.png"
+launch
+sleep 8
+xcrun simctl io "$UDID" screenshot "$SHOTS/video-sent.png" >/dev/null 2>&1
+echo "     shot $SHOTS/video-sent.png"
+
 # 6: over the limit, refused on the phone without reading it.
 launch SIMCTL_CHILD_WHEEL_ATTACH="$FILES/huge.bin"
 check "6: a file over 100 MB is refused on the phone" poll 40 plog "upload huge.bin refused here: 105906176 bytes is over 100 MB"

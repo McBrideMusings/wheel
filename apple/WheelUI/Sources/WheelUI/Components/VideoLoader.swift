@@ -12,10 +12,10 @@ public final class VideoLoader: NSObject, AVAssetResourceLoaderDelegate, @unchec
     private let fetch: @Sendable (ClosedRange<Int64>) async throws -> Files.Reply
     private let queue = DispatchQueue(label: "wheel.video-loader")
 
-    /// A file named by its absolute path on wheeld's machine.
-    init(files: Files, path: String) {
+    /// A file on wheeld's machine, a relative `path` read against `cwd`.
+    init(files: Files, path: String, cwd: String? = nil) {
         self.path = path
-        fetch = { try await files.get(path: path, cwd: nil, range: $0) }
+        fetch = { try await files.get(path: path, cwd: cwd, range: $0) }
     }
 
     /// A file a Files pane shows, named relative to the pane's folder.

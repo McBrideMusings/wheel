@@ -195,7 +195,7 @@ fn option(line: &str) -> Option<String> {
     Some(format!("{lead}**[{bold}]({PICK}{key}){tail}"))
 }
 
-/// A line that is only a local picture path, bare or in backticks, or a picture's web address.
+/// A line that is only a local picture or video path, bare or in backticks, or its web address.
 fn picture(line: &str) -> Option<String> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     if indent > 3 {
@@ -211,7 +211,7 @@ fn picture(line: &str) -> Option<String> {
     let spaced = !quoted && path.contains(char::is_whitespace);
     let named = if web { &path[..path.find(['?', '#']).unwrap_or(path.len())] } else { path };
     let kind = named.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
-    if !(local || web) || spaced || path.contains('`') || !matches!(kind.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
+    if !(local || web) || spaced || path.contains('`') || !matches!(kind.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "mp4" | "m4v" | "mov") {
         return None;
     }
     let target = if web { path.replace('(', "%28").replace(')', "%29") } else { encode(path) };
@@ -246,6 +246,13 @@ mod tests {
 
     fn drawn(md: &str) -> String {
         reply_markdown(md.to_owned(), String::new())
+    }
+
+    #[test]
+    fn a_line_that_is_only_a_video_path_draws_as_a_picture_does() {
+        assert_eq!(drawn("/a/clip.mp4"), "![](/a/clip.mp4)");
+        assert_eq!(drawn("`~/a b/Video.MOV`"), "![](~/a%20b/Video.MOV)");
+        assert_eq!(drawn("/a/clip.webm"), "/a/clip.webm");
     }
 
     #[test]

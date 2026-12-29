@@ -58,6 +58,13 @@ pub fn file_of(src: &str) -> Option<String> {
     (!src.is_empty() && !scheme).then(|| wheel_gpui_core::chat_links::unescape(src))
 }
 
+/// Whether `src` names a video, which a chat draws as its first frame.
+pub fn is_video(src: &str) -> bool {
+    // Only a web address has a query or fragment; a file's own name may hold `#` or `?`.
+    let path = if is_web(src) { src.split(['?', '#']).next().unwrap_or(src) } else { src };
+    path.rsplit_once('.').is_some_and(|(_, e)| ["mp4", "m4v", "mov"].iter().any(|v| e.eq_ignore_ascii_case(v)))
+}
+
 /// wheeld's `mime` as the format GPUI decodes.
 pub fn format_of(mime: Option<&str>) -> Option<gpui::ImageFormat> {
     Some(match mime? {
@@ -326,6 +333,15 @@ mod tests {
         assert_eq!(file_of("https://a.b/x.png"), None);
         assert_eq!(file_of("data:image/png;base64,AA"), None);
         assert_eq!(file_of(""), None);
+    }
+
+    #[test]
+    fn a_video_is_told_by_its_ending() {
+        assert!(is_video("/a b/Clip.MOV"));
+        assert!(is_video("/a/Clip_#2.mp4"));
+        assert!(is_video("https://a.b/x.mp4?t=1"));
+        assert!(!is_video("/a/mp4.png"));
+        assert!(!is_video("clip.webm"));
     }
 
     #[test]
