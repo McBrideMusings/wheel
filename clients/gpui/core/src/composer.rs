@@ -331,6 +331,10 @@ impl Tray {
     pub fn unsent(&self) -> Vec<(u64, PathBuf, String)> {
         self.items.iter().filter(|i| i.stored.is_none() && i.failed.is_none() && !i.uploading).map(|i| (i.id, i.path.clone(), i.name.clone())).collect()
     }
+    /// Forget where the agent's machine stored each chip's file, so it is sent there again.
+    pub fn restage(&mut self) {
+        self.items.iter_mut().for_each(|i| i.stored = None);
+    }
     /// Chip `id`'s file is on its way to the agent's machine.
     pub fn upload_started(&mut self, id: u64) {
         if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {

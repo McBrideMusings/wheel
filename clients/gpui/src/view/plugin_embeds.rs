@@ -649,8 +649,8 @@ impl Client {
             json!({
                 "pane": n.string("pane").unwrap_or(""), "agent": agent, "note": target.as_ref().err().cloned().unwrap_or_default(),
                 "state": chat.map(|t| t.state.clone()), "items": chat.map_or(0, |t| t.rows.len()),
-                "draft": agent.as_ref().and_then(|a| self.drafts.get(a)).cloned().unwrap_or_default(),
-                "error": agent.as_ref().and_then(|a| self.composer_errors.get(a)),
+                "draft": agent.as_ref().and_then(|a| self.drafts.get(&self.keys.of(a))).cloned().unwrap_or_default(),
+                "error": agent.as_ref().and_then(|a| self.composer_errors.get(&self.keys.of(a))),
             })
         }));
         let facts = |id: &str| self.native.embed_facts(&embed_key(pane, id));

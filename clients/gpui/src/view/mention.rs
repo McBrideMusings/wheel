@@ -57,10 +57,10 @@ impl Client {
     /// The list `agent`'s draft opens: the panes its `@` words match, best first (empty for "No
     /// match"), and the highlighted one; None while there is no `@` word or Esc shut the list.
     pub(super) fn mention_matches(&self, agent: &str) -> Option<(Vec<Candidate>, usize)> {
-        let draft = self.drafts.get(agent)?;
+        let draft = self.drafts.get(&self.keys.of(agent))?;
         let query = pane_mention::query(draft)?;
         let none = Picker::default();
-        let picker = self.pickers.get(agent).unwrap_or(&none);
+        let picker = self.pickers.get(&self.keys.of(agent)).unwrap_or(&none);
         if picker.is_shut(draft) {
             return None;
         }
@@ -85,8 +85,8 @@ impl Client {
     pub(super) fn mention_key(&mut self, agent: &str, e: &KeyDownEvent) -> bool {
         let k = &e.keystroke;
         let Some((rows, at)) = self.mention_matches(agent).filter(|(rows, _)| !rows.is_empty()) else { return false };
-        let draft = self.drafts.get(agent).cloned().unwrap_or_default();
-        let picker = self.pickers.entry(agent.to_owned()).or_default();
+        let draft = self.drafts.get(&self.keys.of(agent)).cloned().unwrap_or_default();
+        let picker = self.pickers.entry(self.keys.of(agent)).or_default();
         match k.key.as_str() {
             "down" | "up" => picker.step(rows.len(), k.key == "down"),
             "escape" => picker.dismiss(&draft),
@@ -100,7 +100,7 @@ impl Client {
     fn accept_mention(&mut self, agent: &str, pane: &Candidate) {
         let r = pane.reference();
         let tag = self.pane_chips.add(&r, r.block(&pane.kind), &r.name, pane_mention::machine(&r, &self.here_id()));
-        let draft = self.drafts.get(agent).cloned().unwrap_or_default();
+        let draft = self.drafts.get(&self.keys.of(agent)).cloned().unwrap_or_default();
         self.log(format!("mention in {agent}: {}", tag.replace(pane_mention::NBSP, " ")));
         self.set_draft(agent, pane_mention::accepted(&draft, &tag));
     }
@@ -260,7 +260,7 @@ impl Client {
     /// it names, and its machine when that is not this agent's. A tag nobody made a chip of
     /// (typed by hand) gets none.
     pub(super) fn chip_view(&self, agent: &str, cx: &mut Context<Self>) -> Option<ChipView> {
-        let draft = self.drafts.get(agent)?;
+        let draft = self.drafts.get(&self.keys.of(agent))?;
         let ranges = link_chips::ranges(draft);
         if ranges.is_empty() {
             return None;

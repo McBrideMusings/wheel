@@ -118,6 +118,58 @@ pub(super) struct AgentReq {
     editing: Option<u64>,
 }
 
+/// What a composer's draft, files and input are filed under: its pane, so they stay when the pane's
+/// agent is replaced (an account switch, a view switch, a resumed conversation).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ComposerKey(String);
+
+/// The pane each agent is or was in. Agent names are never reused, so a name kept by a request
+/// still under way resolves to the same composer after its agent is replaced.
+#[derive(Debug, Default)]
+pub(super) struct ComposerKeys {
+    panes: HashMap<String, String>,
+    shown: HashMap<String, Shown>,
+}
+
+/// What an agent pane last showed.
+#[derive(Debug)]
+struct Shown {
+    agent: String,
+    conversation: Option<String>,
+    /// It has been a terminal since.
+    terminal: bool,
+}
+
+impl ComposerKeys {
+    pub(super) fn of(&self, agent: &str) -> ComposerKey {
+        ComposerKey(self.panes.get(agent).cloned().unwrap_or_else(|| agent.to_owned()))
+    }
+
+    /// Note which pane each agent is in; returns the composers whose uploads wheeld deleted: a new
+    /// agent after a view switch or on another conversation. An account switch keeps both.
+    pub(super) fn learn(&mut self, spaces: &[Space]) -> Vec<ComposerKey> {
+        let mut deleted = vec![];
+        for leaf in spaces.iter().flat_map(Space::all).filter(|l| l.mirror.is_none()) {
+            if leaf.kind == "terminal" {
+                if let Some(was) = self.shown.get_mut(&leaf.id) {
+                    was.terminal = true;
+                }
+                continue;
+            }
+            let (true, Some(agent)) = (leaf.kind == "agent", &leaf.agent) else { continue };
+            self.panes.insert(agent.clone(), leaf.id.clone());
+            let now = Shown { agent: agent.clone(), conversation: leaf.visited.last().cloned(), terminal: false };
+            if let Some(was) = self.shown.insert(leaf.id.clone(), now)
+                && was.agent != *agent
+                && (was.terminal || was.conversation.as_ref() != leaf.visited.last())
+            {
+                deleted.push(ComposerKey(leaf.id.clone()));
+            }
+        }
+        deleted
+    }
+}
+
 impl Client {
     /// The focused pane's agent and harness, when it is an agent pane or an AgentChat embed holds
     /// the keyboard.
@@ -145,10 +197,10 @@ impl Client {
     /// The list `agent`'s draft opens: its rows (empty while shut), the highlighted one, and the
     /// harness's prefix.
     pub(super) fn command_matches(&self, agent: &str, harness: &str) -> (Vec<Command>, usize, Option<char>) {
-        let draft = self.drafts.get(agent).map(String::as_str).unwrap_or("");
+        let draft = self.drafts.get(&self.keys.of(agent)).map(String::as_str).unwrap_or("");
         let prefix = composer::prefix(harness);
         let none = Picker::default();
-        let picker = self.pickers.get(agent).unwrap_or(&none);
+        let picker = self.pickers.get(&self.keys.of(agent)).unwrap_or(&none);
         // The commands are gathered only for a draft that can open the list: this runs on every draw.
         let open = prefix.and_then(|p| composer::query(draft, p)).is_some();
         let rows = if open { picker.matches(draft, prefix, &self.commands_for(agent, harness)) } else { vec![] };
@@ -158,7 +210,7 @@ impl Client {
 
     /// `agent`'s draft changed: the highlight and the arrows' choice start over.
     pub(super) fn draft_edited(&mut self, agent: &str) {
-        if let Some(picker) = self.pickers.get_mut(agent) {
+        if let Some(picker) = self.pickers.get_mut(&self.keys.of(agent)) {
             picker.edited();
         }
     }
@@ -169,18 +221,18 @@ impl Client {
     pub fn set_draft(&mut self, agent: &str, text: String) {
         // A message put back or quoted brings its links back as chips.
         // Only what is new: a link half typed elsewhere in the draft stays text.
-        let added = crate::link_chips::inserted(self.drafts.get(agent).map_or("", String::as_str), &text);
+        let added = crate::link_chips::inserted(self.drafts.get(&self.keys.of(agent)).map_or("", String::as_str), &text);
         let text = self.link_chips.collapse(&text, added).unwrap_or(text);
-        self.drafts.insert(agent.to_owned(), text);
-        self.stale_inputs.insert(agent.to_owned());
+        self.drafts.insert(self.keys.of(agent), text);
+        self.stale_inputs.insert(self.keys.of(agent));
         self.draft_edited(agent);
     }
 
     /// `agent`'s composer input, made on first use holding its draft, and given any text the
     /// client set since it was drawn last. An edit in it copies into `drafts`.
     pub(super) fn composer_input(&mut self, agent: &str, placeholder: &str, window: &mut Window, cx: &mut Context<Self>) -> gpui::Entity<InputState> {
-        let draft = self.drafts.get(agent).cloned().unwrap_or_default();
-        let input = match self.inputs.get(agent) {
+        let draft = self.drafts.get(&self.keys.of(agent)).cloned().unwrap_or_default();
+        let input = match self.inputs.get(&self.keys.of(agent)) {
             Some(input) => input.clone(),
             None => {
                 let input = cx.new(|cx| InputState::new(window, cx).multi_line(true));
@@ -188,37 +240,38 @@ impl Client {
                 cx.subscribe_in(&input, window, move |this: &mut Self, input, event: &InputEvent, window, cx| {
                     if let InputEvent::Change = event {
                         let value = input.read(cx).value().to_string();
-                        let old = this.drafts.get(&name).cloned().unwrap_or_default();
+                        let old = this.drafts.get(&this.keys.of(&name)).cloned().unwrap_or_default();
                         if old != value {
                             let value = this.reshape_chips(input, &old, value, window, cx);
-                            this.drafts.insert(name.clone(), value);
+                            this.drafts.insert(this.keys.of(&name), value);
                             this.draft_edited(&name);
                             cx.notify();
                         }
                     }
                 })
                 .detach();
-                self.inputs.insert(agent.to_owned(), input.clone());
-                self.stale_inputs.insert(agent.to_owned());
+                self.inputs.insert(self.keys.of(agent), input.clone());
+                self.stale_inputs.insert(self.keys.of(agent));
                 // Load the speech model while the person reads, not after the first press.
                 crate::speech::send(crate::speech::Cmd::DictationPrepare);
                 input
             }
         };
-        if self.composer_placeholders.get(agent).map(String::as_str) != Some(placeholder) {
-            self.composer_placeholders.insert(agent.to_owned(), placeholder.to_owned());
+        if self.composer_placeholders.get(&self.keys.of(agent)).map(String::as_str) != Some(placeholder) {
+            self.composer_placeholders.insert(self.keys.of(agent), placeholder.to_owned());
             input.update(cx, |state, cx| state.set_placeholder(placeholder.to_owned(), window, cx));
         }
         self.load_draft_links(&draft, cx);
         let view = self.chip_view(agent, cx);
         input.update(cx, |state, _| state.set_chip_view(view));
-        if self.stale_inputs.remove(agent) && input.read(cx).value() != draft.as_str() {
+        if self.stale_inputs.remove(&self.keys.of(agent)) && input.read(cx).value() != draft.as_str() {
             input.update(cx, |state, cx| {
                 // Text goes in by `insert`, which leaves the caret after it.
                 state.set_value("", window, cx);
                 state.insert(draft.clone(), window, cx);
             });
         }
+        self.upload_attachments(agent, cx);
         self.retitle(agent, &input, window, cx);
         input
     }
@@ -228,13 +281,13 @@ impl Client {
     pub(super) fn insert_snippet(&mut self, agent: &str, pane: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.press(format!("snippet {agent}"));
         self.focus_pane(pane);
-        let Some(input) = self.inputs.get(agent).cloned() else { return };
+        let Some(input) = self.inputs.get(&self.keys.of(agent)).cloned() else { return };
         // `insert` changes the text silently, so the draft is copied here, not by the input's Change.
         let value = input.update(cx, |state, cx| {
             state.insert(text.to_owned(), window, cx);
             state.value().to_string()
         });
-        self.drafts.insert(agent.to_owned(), value);
+        self.drafts.insert(self.keys.of(agent), value);
         self.draft_edited(agent);
     }
 
@@ -243,7 +296,7 @@ impl Client {
     pub(super) fn above_composer_height(&self, agent: Option<&str>, width: f32) -> f32 {
         let Some(a) = agent else { return 0. };
         let look = self.composer_look_for(self.space_id.as_deref());
-        chips_height(self.attachments.get(a), width) + if look.hint.is_empty() { 0. } else { HINT } + if look.snippets.is_empty() { 0. } else { SNIPPETS }
+        chips_height(self.attachments.get(&self.keys.of(a)), width) + if look.hint.is_empty() { 0. } else { HINT } + if look.snippets.is_empty() { 0. } else { SNIPPETS }
     }
 
     /// The input that holds the keyboard, a composer's, a field's or the focused plugin pane's TextField's, if one does.
@@ -262,7 +315,7 @@ impl Client {
         }
         self.keyboard_field().or_else(|| if self.typing_elsewhere() { None } else { self.plugin_field_input() })
             .or_else(|| (!self.typing_elsewhere()).then(|| self.settings_pane_input()).flatten())
-            .or_else(|| self.composer_agent().and_then(|a| self.inputs.get(&a).cloned()))
+            .or_else(|| self.composer_agent().and_then(|a| self.inputs.get(&self.keys.of(&a)).cloned()))
             .or_else(|| (!self.typing_elsewhere()).then(|| self.files_input()).flatten())
     }
 
@@ -313,9 +366,9 @@ impl Client {
 
     /// `composer_fit` for the composer of `agent` in `pane`, `pane_w` wide.
     pub(super) fn composer_fit_for(&self, window: &Window, agent: Option<&str>, pane_w: f32) -> ComposerFit {
-        let draft = agent.and_then(|a| self.drafts.get(a)).map(String::as_str).unwrap_or("");
+        let draft = agent.and_then(|a| self.drafts.get(&self.keys.of(a))).map(String::as_str).unwrap_or("");
         // The refusal, else dictation's note: whichever the row draws beside the text.
-        let error = agent.and_then(|a| self.composer_errors.get(a).cloned().or_else(|| self.dictation_note(a)));
+        let error = agent.and_then(|a| self.composer_errors.get(&self.keys.of(a)).cloned().or_else(|| self.dictation_note(a)));
         wheel_views::composer::composer_fit(window, draft, error.as_deref(), pane_w - PANE_CHROME, crate::racks::Hands::Pointer)
     }
 
@@ -330,8 +383,8 @@ impl Client {
         let Some((agent, harness)) = self.typing_agent() else { return false };
         let (rows, at, prefix) = self.command_matches(&agent, &harness);
         let (true, Some(prefix)) = (!rows.is_empty(), prefix) else { return self.mention_key(&agent, e) };
-        let draft = self.drafts.get(&agent).cloned().unwrap_or_default();
-        let picker = self.pickers.entry(agent.clone()).or_default();
+        let draft = self.drafts.get(&self.keys.of(&agent)).cloned().unwrap_or_default();
+        let picker = self.pickers.entry(self.keys.of(&agent)).or_default();
         match k.key.as_str() {
             "down" | "up" => picker.step(rows.len(), k.key == "down"),
             "escape" => picker.dismiss(&draft),
@@ -348,7 +401,7 @@ impl Client {
         let (rows, _, prefix) = self.command_matches(agent, harness);
         if let (Some(command), Some(prefix)) = (rows.iter().find(|c| c.name == name), prefix) {
             self.press(format!("command {name}"));
-            let draft = self.drafts.get(agent).cloned().unwrap_or_default();
+            let draft = self.drafts.get(&self.keys.of(agent)).cloned().unwrap_or_default();
             self.set_draft(agent, composer::accepted(&draft, prefix, command));
         }
     }
@@ -381,7 +434,7 @@ impl Client {
         if k.modifiers.platform || k.modifiers.alt {
             return false;
         }
-        let empty = self.drafts.get(&agent).is_none_or(|d| d.trim().is_empty());
+        let empty = self.drafts.get(&self.keys.of(&agent)).is_none_or(|d| d.trim().is_empty());
         let plain = !k.modifiers.control && !k.modifiers.shift && !e.is_held;
         match k.key.as_str() {
             "escape" | "up" if plain && empty && self.take_back(&agent) => true,
@@ -412,26 +465,26 @@ impl Client {
         if self.paused() {
             return;
         }
-        let tray = self.attachments.get(agent);
+        let tray = self.attachments.get(&self.keys.of(agent));
         let paths = tray.map(Tray::paths).unwrap_or_default();
-        let text = composer::message(&self.pane_chips.expand(&self.link_chips.expand(self.drafts.get(agent).map(String::as_str).unwrap_or(""))), &paths);
+        let text = composer::message(&self.pane_chips.expand(&self.link_chips.expand(self.drafts.get(&self.keys.of(agent)).map(String::as_str).unwrap_or(""))), &paths);
         if text.is_empty() {
             return;
         }
         if !tray.is_none_or(Tray::ready) {
-            self.composer_errors.insert(agent.to_owned(), "A file could not be attached; remove it to send.".into());
+            self.composer_errors.insert(self.keys.of(agent), "A file could not be attached; remove it to send.".into());
             return;
         }
         if tray.is_some_and(Tray::uploading) {
-            self.composer_errors.insert(agent.to_owned(), "A file is still uploading; your message is still in the box.".into());
+            self.composer_errors.insert(self.keys.of(agent), "A file is still uploading; your message is still in the box.".into());
             return;
         }
         if self.link != Link::Up {
-            self.composer_errors.insert(agent.to_owned(), "Not connected to wheeld; your message is still in the box.".into());
+            self.composer_errors.insert(self.keys.of(agent), "Not connected to wheeld; your message is still in the box.".into());
             return;
         }
         self.set_draft(agent, String::new());
-        if let Some(tray) = self.attachments.get_mut(agent) {
+        if let Some(tray) = self.attachments.get_mut(&self.keys.of(agent)) {
             tray.sent();
         }
         self.log(format!("send to {agent}, {} chars, {} attachments", text.chars().count(), paths.len()));
@@ -446,7 +499,7 @@ impl Client {
     /// Returns the request wheeld will answer, or None when nothing was sent.
     pub(super) fn send_spoken(&mut self, agent: &str, text: String) -> Option<u64> {
         if self.paused() || self.link != Link::Up {
-            self.composer_errors.insert(agent.to_owned(), "Not connected to wheeld.".into());
+            self.composer_errors.insert(self.keys.of(agent), "Not connected to wheeld.".into());
             return None;
         }
         self.follow_end(agent);
@@ -457,7 +510,7 @@ impl Client {
 
     /// A request id for an op on `agent`'s messages, kept until wheeld answers it.
     pub(super) fn agent_req(&mut self, agent: &str, now: bool, editing: Option<u64>) -> u64 {
-        self.composer_errors.remove(agent);
+        self.composer_errors.remove(&self.keys.of(agent));
         let req = self.req();
         self.agent_reqs.insert(req, AgentReq { agent: agent.to_owned(), now, editing });
         req
@@ -472,7 +525,7 @@ impl Client {
             if let Some(turn) = r.editing {
                 self.editing.remove(&(r.agent.clone(), turn));
             }
-            self.composer_errors.insert(r.agent, why.to_owned());
+            self.composer_errors.insert(self.keys.of(&r.agent), why.to_owned());
         }
     }
 
@@ -519,7 +572,7 @@ impl Client {
     pub(super) fn on_retract(&mut self, agent: &str, turn: u64) {
         self.sending_now.remove(&(agent.to_owned(), turn));
         let Some(text) = self.editing.remove(&(agent.to_owned(), turn)) else { return };
-        let restored = composer::restored(self.drafts.get(agent).map(String::as_str).unwrap_or(""), &text);
+        let restored = composer::restored(self.drafts.get(&self.keys.of(agent)).map(String::as_str).unwrap_or(""), &text);
         self.set_draft(agent, restored);
         let pane = self.scene().0.into_iter().find(|p| p.leaf.kind == "agent" && p.leaf.agent.as_deref() == Some(agent)).map(|p| p.leaf.id);
         if let Some(pane) = pane {
@@ -575,18 +628,18 @@ impl Client {
             "listed": rows.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
             "highlighted": (!rows.is_empty()).then_some(at),
             "mention": self.mention_matches(agent).map(|(rows, at)| json!({"listed": rows.iter().map(|c| format!("{}/{}", c.server_id, c.pane)).collect::<Vec<_>>(), "highlighted": (!rows.is_empty()).then_some(at)})),
-            "chips": self.drafts.get(agent).map(|d| self.pane_chips.sent(d)).unwrap_or_default(),
+            "chips": self.drafts.get(&self.keys.of(agent)).map(|d| self.pane_chips.sent(d)).unwrap_or_default(),
             "queued": t.map(|t| t.queued_turns().to_vec()).unwrap_or_default(),
             "unanswered": t.and_then(Transcript::unanswered_turn),
             "sending_now": self.sending_now_for(agent),
-            "error": self.composer_errors.get(agent),
-            "attachments": self.attachments.get(agent).map(|t| t.items().iter().map(|i| json!({"id": i.id, "name": i.name, "detail": i.detail, "path": i.path, "image": i.thumbnail.is_some(), "failed": i.failed})).collect::<Vec<_>>()).unwrap_or_default(),
+            "error": self.composer_errors.get(&self.keys.of(agent)),
+            "attachments": self.attachments.get(&self.keys.of(agent)).map(|t| t.items().iter().map(|i| json!({"id": i.id, "name": i.name, "detail": i.detail, "path": i.path, "image": i.thumbnail.is_some(), "failed": i.failed})).collect::<Vec<_>>()).unwrap_or_default(),
         })
     }
 
     /// Whether `agent`'s composer holds a file for its next message.
     pub(super) fn holds_attachments(&self, agent: &str) -> bool {
-        self.attachments.get(agent).is_some_and(|t| !t.is_empty())
+        self.attachments.get(&self.keys.of(agent)).is_some_and(|t| !t.is_empty())
     }
 
     /// Changes the files a drag holds over a drop target, telling a plugin `dropDestination` the drag entered or left it.
@@ -605,11 +658,11 @@ impl Client {
 
     /// Attach files and folders to `agent`'s next message, where they are.
     pub fn attach_paths(&mut self, agent: &str, paths: &[PathBuf], cx: &mut Context<Self>) {
-        let tray = self.attachments.entry(agent.to_owned()).or_default();
+        let tray = self.attachments.entry(self.keys.of(agent)).or_default();
         for path in paths {
             tray.add_file(path);
         }
-        self.composer_errors.remove(agent);
+        self.composer_errors.remove(&self.keys.of(agent));
         self.log_local(format!("attach {} to {agent}", paths.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>().join(", ")));
         self.upload_attachments(agent, cx);
     }
@@ -622,7 +675,7 @@ impl Client {
             return;
         }
         let Some(pane) = self.agent_pane_id(agent) else { return };
-        let Some(tray) = self.attachments.get_mut(agent) else { return };
+        let Some(tray) = self.attachments.get_mut(&self.keys.of(agent)) else { return };
         for (id, path, name) in tray.unsent() {
             tray.upload_started(id);
             let (endpoint, target) = (self.endpoint.clone(), format!("/uploads/{pane}/{}", wheel_proto::hosts::query_value(&name)));
@@ -636,7 +689,7 @@ impl Client {
                     if let Err(why) = &answer {
                         this.log(format!("upload {name} to {agent}: {why}"));
                     }
-                    let Some(tray) = this.attachments.get_mut(&agent) else { return };
+                    let Some(tray) = this.attachments.get_mut(&this.keys.of(&agent)) else { return };
                     match answer {
                         Ok(stored) => tray.upload_done(id, stored),
                         Err(why) => tray.upload_failed(id, why),
@@ -650,10 +703,10 @@ impl Client {
 
     fn remove_attachment(&mut self, agent: &str, id: u64) {
         self.press(format!("remove attachment {agent} {id}"));
-        if let Some(tray) = self.attachments.get_mut(agent) {
+        if let Some(tray) = self.attachments.get_mut(&self.keys.of(agent)) {
             tray.remove(id);
         }
-        self.composer_errors.remove(agent);
+        self.composer_errors.remove(&self.keys.of(agent));
     }
 
     /// ⌘V in `agent`'s composer (`AppModel.pasteAttachments`): files on the pasteboard become
@@ -676,9 +729,9 @@ impl Client {
         } else if item.text().is_some() {
             false
         } else if let Some(bytes) = image {
-            let tray = self.attachments.entry(agent.to_owned()).or_default();
+            let tray = self.attachments.entry(self.keys.of(agent)).or_default();
             tray.add_image(&bytes, &composer::attachments_folder(), &composer::stamp_now());
-            self.composer_errors.remove(agent);
+            self.composer_errors.remove(&self.keys.of(agent));
             self.log(format!("attach a pasted image to {agent}: {} bytes", bytes.len()));
             self.upload_attachments(agent, cx);
             true
@@ -728,7 +781,7 @@ impl Client {
     /// message, leaving the draft and its attachments in the box.
     pub(super) fn clear_chat(&mut self, agent: &str) {
         if self.link != Link::Up {
-            self.composer_errors.insert(agent.to_owned(), "Not connected to wheeld; the chat was not cleared.".into());
+            self.composer_errors.insert(self.keys.of(agent), "Not connected to wheeld; the chat was not cleared.".into());
             return;
         }
         self.log(format!("clear chat {agent}"));

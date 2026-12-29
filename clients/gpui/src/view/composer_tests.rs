@@ -29,6 +29,7 @@ pub(super) fn rig(cx: &mut TestAppContext) -> Rig {
             cx.new(|cx| {
                 let mut client = Client::new(native, true, "test".into(), out, endpoint, None, None, cx.focus_handle());
                 client.spaces = vec![Space { id: "s1".into(), name: "s1".into(), dirs: Default::default(), root: Tree::Pane(leaf("p1", "agent", Some("a1"))), status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), muted: false }];
+                client.keys.learn(&client.spaces);
                 client.space_id = Some("s1".into());
                 client.focus.current = Some("p1".into());
                 client.link = Link::Up;
@@ -47,7 +48,7 @@ pub(super) fn rig(cx: &mut TestAppContext) -> Rig {
 
 impl Rig {
     fn draft(&mut self) -> String {
-        self.window.update(&mut self.cx, |c, _, _| c.drafts.get("a1").cloned().unwrap_or_default()).unwrap()
+        self.window.update(&mut self.cx, |c, _, _| c.drafts.get(&c.keys.of("a1")).cloned().unwrap_or_default()).unwrap()
     }
     fn keys(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
@@ -98,7 +99,7 @@ fn shift_return_starts_a_line_and_return_sends(cx: &mut TestAppContext) {
     assert_eq!(rig.draft(), "one\ntwo");
     rig.keys("enter");
     assert_eq!(rig.draft(), "");
-    let input_value = rig.window.update(&mut rig.cx, |c, _, cx| c.inputs["a1"].read(cx).value().to_string()).unwrap();
+    let input_value = rig.window.update(&mut rig.cx, |c, _, cx| c.inputs[&c.keys.of("a1")].read(cx).value().to_string()).unwrap();
     assert_eq!(input_value, "", "the input kept the sent text");
     assert!(rig.messages().iter().any(|m| m.contains("agent_send")), "no message went to wheeld");
 }
@@ -275,7 +276,7 @@ fn a_slash_opens_the_command_list_and_tab_takes_the_first(cx: &mut TestAppContex
     assert_eq!(listed(&mut rig), ["compact"]);
     rig.keys("tab");
     assert_eq!(rig.draft(), "/compact ");
-    let input_value = rig.window.update(&mut rig.cx, |c, _, cx| c.inputs["a1"].read(cx).value().to_string()).unwrap();
+    let input_value = rig.window.update(&mut rig.cx, |c, _, cx| c.inputs[&c.keys.of("a1")].read(cx).value().to_string()).unwrap();
     assert_eq!(input_value, "/compact ", "the input did not take the picked command");
     // The caret is after it: the next character follows the command.
     rig.typed("x");
@@ -367,7 +368,7 @@ fn a_stopped_message_the_agent_drops_comes_back_to_the_draft(cx: &mut TestAppCon
         t.event(&wheel_proto::AgentEvent::TurnStart { turn: 7 });
         c.stop_turn("a1");
         c.on_retract("a1", 7);
-        assert_eq!(c.drafts.get("a1").map(String::as_str), Some("long message"));
+        assert_eq!(c.drafts.get(&c.keys.of("a1")).map(String::as_str), Some("long message"));
     }).unwrap();
 }
 
@@ -421,7 +422,7 @@ fn the_box_is_tall_enough_at_every_length_a_draft_wraps(cx: &mut TestAppContext)
         // The caret's bottom in the text's own coordinates, and the draft box's height.
         let (caret, height) = rig.window.update(&mut rig.cx, |client, window, cx| {
             let height = client.control_bounds("a1", "draft").unwrap().3;
-            let caret = client.inputs["a1"].clone().update(cx, |state, cx| {
+            let caret = client.inputs[&client.keys.of("a1")].clone().update(cx, |state, cx| {
                 let end = state.value().encode_utf16().count();
                 state.bounds_for_range(end..end, Default::default(), window, cx)
             });
@@ -773,4 +774,35 @@ fn a_bound_command_u_leaves_the_draft_alone(cx: &mut TestAppContext) {
     rig.typed("keep");
     rig.keys("cmd-u");
     assert_eq!(rig.draft(), "keep");
+}
+
+/// Switching accounts starts a new agent in the same pane.
+#[gpui::test]
+fn a_replaced_agent_keeps_the_panes_composer(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.typed("half typed");
+    rig.window.update(&mut rig.cx, |c, _, _| {
+        let mut spaces = c.spaces.clone();
+        spaces[0].root = Tree::Pane(leaf("p1", "agent", Some("a2")));
+        c.apply(crate::layout::Layout { spaces, sessions: vec![] }, false);
+    }).unwrap();
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    rig.typed("!");
+    let draft = rig.window.update(&mut rig.cx, |c, _, _| c.drafts.get(&c.keys.of("a2")).cloned()).unwrap();
+    assert_eq!(draft.as_deref(), Some("half typed!"));
+}
+
+#[test]
+fn only_a_view_switch_or_another_conversation_sends_uploads_again() {
+    let space = |kind: &str, agent: &str, conversation: &str| {
+        let mut pane = leaf("p1", kind, Some(agent));
+        pane.visited = vec![conversation.into()];
+        vec![Space { id: "s1".into(), name: "s1".into(), dirs: Default::default(), root: Tree::Pane(pane), status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), muted: false }]
+    };
+    let mut keys = super::composer::ComposerKeys::default();
+    assert!(keys.learn(&space("agent", "a1", "c1")).is_empty());
+    assert!(keys.learn(&space("agent", "a2", "c1")).is_empty(), "an account switch keeps the uploads");
+    assert_eq!(keys.learn(&space("agent", "a3", "c2")), [keys.of("a1")]);
+    keys.learn(&space("terminal", "a3", "c2"));
+    assert_eq!(keys.learn(&space("agent", "a4", "c2")), [keys.of("a1")]);
 }

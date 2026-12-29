@@ -21,8 +21,9 @@ final class AttachmentTray {
     }
 
     let pane: String
-    /// The agent the pane showed when the tray was made; a new one under the pane's id gets a new tray.
-    let agent: String
+    /// The agent the pane shows and the conversation it is on, as the last layout said.
+    var agent: String
+    @ObservationIgnored var conversation: String?
     private(set) var items: [Item] = []
     /// The most the tray holds in bytes not yet stored on the Mac, or the server's file limit when
     /// that is larger, so many picks fail their chips rather than having iOS end the app for its
