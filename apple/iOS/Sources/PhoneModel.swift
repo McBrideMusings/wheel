@@ -2405,8 +2405,8 @@ final class PhoneModel {
         resolver.locate = { [unowned self] agent in
             ChatLinks.place(ofAgent: agent, in: spaces).map { .init(space: $0.space, cwd: $0.cwd, pane: $0.pane) }
         }
-        resolver.paneChip = { [unowned self] id in
-            return ChatLinks.chip(for: id, in: spaces)
+        resolver.identity = { [unowned self] id in
+            ChatLinks.identity(for: id, in: spaces)
         }
         resolver.showPane = { server, pane in
             let list = ServerList.shared
@@ -2450,6 +2450,7 @@ final class PhoneModel {
         switch action {
         case let .focusPane(id):
             if let space = spaces.first(where: { $0.allPanes.contains { $0.id == id } }) { focus(space: space.id, pane: id) }
+        case let .focusSpace(id): select(space: id)
         case let .openPage(url): beside(url: url)
         case let .openArtifact(name): beside(artifact: name)
         case let .openFile(path, line): openFileLink(path, line: line, agent: agent)

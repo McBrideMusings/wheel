@@ -121,6 +121,7 @@ public enum ChatLinkStyle {
                 switch ChatLinkAction(url: url) {
                 case .file: kind = "file"
                 case .pane: kind = "pane"
+                case .space: kind = "space"
                 case .artifact: kind = "artifact"
                 case .web: kind = "web"
                 case .run, .copy: kind = "pattern"

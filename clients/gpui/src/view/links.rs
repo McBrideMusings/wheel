@@ -35,8 +35,8 @@ pub struct LinkState {
     /// Moves per directory when a file there was answered (a probe, an image), so only the
     /// transcripts whose paths start there are made again.
     dirs: std::cell::RefCell<HashMap<String, u64>>,
-    /// What the links last read from the layout: every pane's chip, every agent's space and
-    /// directory. The generation moves only when it differs.
+    /// What the links last read from the layout: every space's name, every pane's chip and agent,
+    /// every agent's space and directory. The generation moves only when it differs.
     read_from_layout: u64,
     /// Replies whose links were made again, and columns measured again from their first row
     /// because the generation moved: counts for `/state` `links`.
@@ -138,9 +138,14 @@ impl Client {
             }
         }
     }
-    /// The chip for pane `id`: `p1958 · Claude`; none when no space holds it.
-    fn pane_chip(&self, id: &str) -> Option<String> {
-        self.spaces.iter().find_map(|s| s.all().find(|l| l.id == id)).map(|l| format!("{id} · {}", self.pane_label(l)))
+    /// The chip and target for a pane id (`p1958 · Claude`), a space id or an agent id, which
+    /// opens its pane; none when no space holds it.
+    fn pane_chip(&self, id: &str) -> Option<(String, Target)> {
+        if id.starts_with('s') {
+            return self.spaces.iter().find(|s| s.id == id).map(|s| (format!("{id} · {}", s.name), Target::Space(id.to_owned())));
+        }
+        let leaf = self.spaces.iter().find_map(|s| s.all().find(|l| if id.starts_with('w') { l.mirror.is_none() && l.agent.as_deref() == Some(id) } else { l.id == id }))?;
+        Some((format!("{id} · {}", self.pane_label(leaf)), Target::Pane(leaf.id.clone())))
     }
     /// Run `make` with what the client knows about `agent`'s chat: its settings and the files and
     /// panes a text names. With `ask`, a file not asked about yet is queued for wheeld.
@@ -166,8 +171,8 @@ impl Client {
         out.extend(self.with_knowledge(agent, false, |s, k| chat_links::link_blocks(&blocks[done..], s, k, &mut vec![])));
         out
     }
-    /// Move the generation when what links read from the layout changed: a pane's chip, or an
-    /// agent's space or directory.
+    /// Move the generation when what links read from the layout changed: a space's name, a pane's
+    /// chip or agent, or an agent's space or directory.
     fn read_layout(&mut self) {
         // Runs every frame: one hash, summed so neither pane nor map order counts.
         let one = |value: &dyn Fn(&mut DefaultHasher)| {
@@ -177,8 +182,9 @@ impl Client {
         };
         let mut read = 0u64;
         for s in &self.spaces {
+            read = read.wrapping_add(one(&|h| (&s.id, &s.name).hash(h)));
             for l in s.all() {
-                read = read.wrapping_add(one(&|h| (&l.id, Self::pane_label_source(l)).hash(h)));
+                read = read.wrapping_add(one(&|h| (&l.id, &l.agent, Self::pane_label_source(l)).hash(h)));
                 // Where an agent's paths resolve (`agent_place`).
                 let Some((agent, t)) = l.agent.as_ref().and_then(|a| Some((a, self.transcripts.get(a)?))) else { continue };
                 let dir = t.footer.as_ref().map(|f| f.directory.as_str()).filter(|d| !d.is_empty()).or_else(|| s.pane_dir(&l.id));

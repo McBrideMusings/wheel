@@ -3,7 +3,7 @@ import SwiftUI
 import WheelKit
 
 /// What the chat's links know and do: which files and artifacts exist (asked of the daemon, once
-/// each), which panes exist (read from the client's layout), and what a click does. The app makes
+/// each), which panes and spaces exist (read from the client's layout), and what a click does. The app makes
 /// one, fills in its closures, and hands it to the transcript through the environment.
 @MainActor @Observable
 public final class ChatLinkResolver {
@@ -25,8 +25,8 @@ public final class ChatLinkResolver {
 
     /// Where the pane of agent `agent` is; nil when the layout does not hold it.
     @ObservationIgnored public var locate: (String) -> Place? = { _ in nil }
-    /// The chip text for pane `id` ("p1958 · Claude"); nil when no pane has that id.
-    @ObservationIgnored public var paneChip: (String) -> String? = { _ in nil }
+    /// What a pane, space or agent id names; nil when the layout holds no such thing.
+    @ObservationIgnored public var identity: (String) -> ChatLinkIdentity? = { _ in nil }
     /// Show pane `pane` of the wheeld whose `host.id` is `server`, moving to its server and space; false when no layout holds it.
     @ObservationIgnored public var showPane: (_ server: String, _ pane: String) -> Bool = { _, _ in false }
     /// Send a request; returns its id, or nil while the client is offline.
@@ -41,6 +41,7 @@ public final class ChatLinkResolver {
     /// What the app is asked to do for a click.
     public enum Action: Equatable, Sendable {
         case focusPane(String)
+        case focusSpace(String)
         /// Open `page` in a browser pane beside the chat's pane.
         case openPage(String)
         case openArtifact(String)
@@ -144,7 +145,7 @@ public final class ChatLinkResolver {
     public struct Reads: Equatable, Sendable {
         var place: String?
         var files: [String: FileProbe] = [:]
-        var panes: [String: String?] = [:]
+        var ids: [String: ChatLinkIdentity?] = [:]
         var artifacts: [String: Bool] = [:]
         /// The signals of the lookups above.
         var keys: Set<String> = []
@@ -157,11 +158,11 @@ public final class ChatLinkResolver {
     }
 
     /// Whether every lookup in `reads` would answer the same now.
-    public func stillReads(_ reads: Reads, look: ChatAppearance, agent: String) -> Bool {
+    public func stillReads(_ reads: Reads, agent: String) -> Bool {
         let place = locate(agent)
         guard reads.place == place.map({ "\($0.space)\u{0}\($0.cwd)" }) else { return false }
         for (path, was) in reads.files where file(path, place: place) != was { return false }
-        for (id, was) in reads.panes where (look.links.panes ? paneChip(id) : nil) != was { return false }
+        for (id, was) in reads.ids where identity(id) != was { return false }
         for (name, was) in reads.artifacts where artifact(name, place: place) != was { return false }
         return true
     }
@@ -187,10 +188,10 @@ public final class ChatLinkResolver {
                 if let place { reads.keys.insert(Self.key(path, place.cwd)) }
                 return answer
             },
-            pane: { id in
-                let chip = settings.panes ? self.paneChip(id) : nil
-                reads.panes[id] = chip
-                return chip
+            identity: { id in
+                let found = self.identity(id)
+                reads.ids[id] = found
+                return found
             },
             artifact: { name in
                 let has = self.artifact(name, place: place)
@@ -374,6 +375,8 @@ public final class ChatLinkResolver {
             if look.links.files == .pane { perform(.openFile(path, line: line), agent) }
         case let .pane(id):
             perform(.focusPane(id), agent)
+        case let .space(id):
+            perform(.focusSpace(id), agent)
         case let .artifact(name):
             perform(.openArtifact(name), agent)
         case let .run(command):

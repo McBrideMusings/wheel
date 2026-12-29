@@ -48,6 +48,8 @@ done
 w() { env -u WHEEL_SPACE -u WHEEL_PANE "$WHEEL" --url "ws://127.0.0.1:$PORT/ws" --token-file "$T/support/token" "$@"; }
 AUTH="Authorization: Bearer $(cat "$T/support/token")"
 
+# Listed before the agent's space, to hold a mirror of its pane (I1).
+EARLY=$(w space new --dir "$T/proj" --name early)
 SPACE=$(w space new --dir "$T/proj")
 AGENT_PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 SITE=$(w artifact new site --space "$SPACE")
@@ -271,6 +273,38 @@ link "https://example.com/chat" click command > /dev/null; sleep 0.3
 w config set --machine links.modifier shift > /dev/null 2>&1; settled 'l["modifier"] == "Shift"' || fail "the app never read links.modifier = shift"
 link "https://example.com/chat" click shift > /dev/null; sleep 0.3
 [ "$(last opened)" = '"system"' ] && pass "C9 links.modifier = shift: a Shift-click goes to the system" || fail "C9: $(last opened)"
+
+echo "== ids"
+OTHER=$(w space new --dir "$T/proj" --name other)
+# The mirror carries the agent too and comes first in the layout: the id still opens the source.
+MIRROR=$(w pane mirror "$AGENT_PANE" --space "$EARLY") || fail "pane mirror"
+sleep 1
+w agent send "$AGENT_PANE" "Ids: space $OTHER and agent $AGENT." --timeout 30 > "$T/send-ids.out" 2>&1 || fail "agent send: $(cat "$T/send-ids.out")"
+quoted() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
+# The chip is the id and the pane's name as the reply draws it: "w8 · Claude".
+drawn_chip() { state | python3 -c 'import json,re,sys
+for t in json.load(sys.stdin).get("chat_texts") or []:
+    m = re.search(r"and agent (" + sys.argv[1] + r" · .*)\.$", t["text"])
+    if m: print(m.group(1)); break' "$AGENT"; }
+for _ in $(seq 1 50); do
+  CHIP=$(drawn_chip)
+  [ -n "$CHIP" ] && break
+  curl -s -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG/window/snapshot?path=$T/chat-ids.png" > /dev/null
+  sleep 0.3
+done
+curl -s -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG/window/snapshot?path=$T/chat-ids.png" > /dev/null
+CHIP=$(quoted "$CHIP")
+for _ in $(seq 1 50); do
+  out=$(link "$CHIP" click)
+  case "$out" in *"404"*|*"no drawn link"*) sleep 0.3 ;; *) break ;; esac
+done
+sleep 0.3
+[ "$(last opened)" = '"focus"' ] && [ "$(last pane)" = "\"$AGENT_PANE\"" ] && [ "$(last missing)" = null ] \
+  && pass "I1 an agent id opens its pane $AGENT_PANE, not the mirror $MIRROR" || fail "I1 agent id: $(last opened) $(last pane) (route said $out)"
+out=$(link "$(quoted "$OTHER · other")" click); sleep 1
+ACTIVE=$(state | python3 -c 'import json,sys; print(json.load(sys.stdin)["active"])')
+[ "$(last opened)" = '"space"' ] && [ "$ACTIVE" = "$OTHER" ] \
+  && pass "I2 a space id shows its space $OTHER" || fail "I2 space id: $(last opened), showing $ACTIVE (route said $out)"
 
 grep -c "page link from\|link from\|link card from" "$T/app.out" | sed 's/^/link log lines in app.out: /'
 echo "snapshots $T/chat-file-card.png $T/chat-web-card.png"

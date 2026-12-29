@@ -1,5 +1,5 @@
 //! The links in an agent's transcript, the port of WheelKit's `ChatLinks.swift`: web addresses,
-//! file paths, pane ids and the person's own `chat.links.patterns` found in plain text, plus the
+//! file paths and `chat.links.patterns` (by default pane, space and agent ids) found in plain text, plus the
 //! `wheel://` addresses a reply can write to name a pane, a space, a file or an artifact. A link
 //! is carried in a `Mark` as its address; a click reads the address back as a `Target`.
 use crate::markdown::{self, Block, Mark, Run, Text};
@@ -13,8 +13,6 @@ pub struct Settings {
     pub files: bool,
     /// `chat.links.file_label = full`: a file link shows its path as written, not its name.
     pub full_label: bool,
-    /// `chat.links.panes`: a pane id is a link.
-    pub panes: bool,
     /// `links.open = os`: a plain click on a link that leaves its view opens the system's app.
     pub open_os: bool,
     /// `links.modifier`: the key that, held, opens a link in the other place.
@@ -66,7 +64,7 @@ impl Modifier {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { files: true, full_label: false, panes: true, open_os: false, modifier: Modifier::Command, schemes: String::new(), patterns: vec![] }
+        Settings { files: true, full_label: false, open_os: false, modifier: Modifier::Command, schemes: String::new(), patterns: vec![] }
     }
 }
 impl Settings {
@@ -75,7 +73,6 @@ impl Settings {
         match key {
             "chat.links.files" => self.files = value != "off",
             "chat.links.file_label" => self.full_label = value == "full",
-            "chat.links.panes" => self.panes = value == "true",
             "links.open" => self.open_os = value == "os",
             "links.modifier" => self.modifier = Modifier::parse(value),
             "links.schemes" => self.schemes = value.to_owned(),
@@ -96,6 +93,25 @@ pub enum PatternAction {
     Open(String),
     Run(String),
     Copy(String),
+    /// A pane, space or agent id, linked when the client knows it.
+    Lookup,
+    /// Style the match without linking it.
+    Style(Mark),
+}
+
+/// A style entry's words as the marks they set.
+fn parse_style(words: &str) -> Mark {
+    let mut mark = Mark::default();
+    for word in words.split_whitespace() {
+        match word {
+            "bold" => mark.bold = true,
+            "italic" => mark.italic = true,
+            "code" => mark.code = true,
+            "strike" => mark.strike = true,
+            hex => mark.color = u32::from_str_radix(hex.trim_start_matches('#'), 16).ok(),
+        }
+    }
+    mark
 }
 
 /// One entry of `chat.links.patterns`.
@@ -115,6 +131,8 @@ impl Pattern {
                 "open" => PatternAction::Open(item["url"].as_str()?.to_owned()),
                 "run" => PatternAction::Run(item["command"].as_str()?.to_owned()),
                 "copy" => PatternAction::Copy(item["text"].as_str().unwrap_or("$0").to_owned()),
+                "lookup" => PatternAction::Lookup,
+                "style" => PatternAction::Style(parse_style(item["style"].as_str()?)),
                 _ => return None,
             };
             Some(Pattern { regex, action })
@@ -146,6 +164,8 @@ impl Pattern {
             PatternAction::Open(url) => Target::from_address(&fill(url, &|s| escape(s, URL_SAFE))).unwrap_or(Target::System(url.clone())),
             PatternAction::Run(command) => Target::Run(fill(command, &shell_quoted)),
             PatternAction::Copy(text) => Target::Copy(fill(text, &|s| s.to_owned())),
+            PatternAction::Lookup => Target::Pane(caps[0].to_owned()),
+            PatternAction::Style(_) => unreachable!("a style entry makes no link"),
         }
     }
 }
@@ -348,10 +368,6 @@ fn url_pattern() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r#"(?:https?|wheel)://[^\s<>()\[\]`"']+"#).unwrap())
 }
-fn pane_pattern() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"p\d+").unwrap())
-}
 fn file_pattern() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"(?:(?:~|\.{1,2})?/)?(?:[\w@+.-]+/)*[\w@+.-]+(?::(\d+)(?::\d+)?)?").unwrap())
@@ -371,8 +387,20 @@ fn after(text: &str, at: usize) -> Option<char> {
     text[at..].chars().next()
 }
 
+/// Whether an id at `r` is a word of its own, not part of a path, a file name, an address or a
+/// longer name (`src/p3.rs`, `s3://bucket`, `w3.org`).
+fn stands_alone(text: &str, r: &Range<usize>) -> bool {
+    let next = after(text, r.end);
+    let then = next.and_then(|c| after(text, r.end + c.len_utf8()));
+    let lead = before(text, r.start).is_some_and(|c| word(c) || "/.-".contains(c));
+    let trail = next.is_some_and(|c| word(c) || "/@-".contains(c))
+        || (next == Some('.') && then.is_some_and(word))
+        || (next == Some(':') && then == Some('/'));
+    !lead && !trail
+}
+
 /// Every target in `text`, sorted, none overlapping another: a web or `wheel://` address wins
-/// over a path inside it, then the person's own patterns in their order, a pane id, a file.
+/// over a path inside it, then the `chat.links.patterns` in their order, a file.
 pub fn scan(text: &str, settings: &Settings) -> Vec<Found> {
     let mut taken: Vec<Found> = vec![];
     let free = |taken: &[Found], r: &Range<usize>| !taken.iter().any(|f| f.range.start < r.end && r.start < f.range.end);
@@ -388,24 +416,12 @@ pub fn scan(text: &str, settings: &Settings) -> Vec<Found> {
             taken.push(Found { range: r, target });
         }
     }
-    for p in &settings.patterns {
+    for p in settings.patterns.iter().filter(|p| !matches!(p.action, PatternAction::Style(_))) {
         for caps in p.regex.captures_iter(text) {
             let m = caps.get(0).unwrap();
             let r = m.range();
-            if !r.is_empty() && free(&taken, &r) {
+            if !r.is_empty() && free(&taken, &r) && (p.action != PatternAction::Lookup || stands_alone(text, &r)) {
                 taken.push(Found { range: r, target: p.resolved(&caps) });
-            }
-        }
-    }
-    if settings.panes {
-        for m in pane_pattern().find_iter(text) {
-            let lead = before(text, m.start()).is_some_and(|c| word(c) || "/.-".contains(c));
-            let next = after(text, m.end());
-            let trail = next.is_some_and(|c| word(c) || "/@-".contains(c))
-                || (next == Some('.') && after(text, m.end() + 1).is_some_and(word));
-            let r = m.range();
-            if !lead && !trail && free(&taken, &r) {
-                taken.push(Found { range: r, target: Target::Pane(m.as_str().to_owned()) });
             }
         }
     }
@@ -579,8 +595,9 @@ pub fn in_dir(dir: Option<&str>, path: String) -> String {
 /// What a client knows about the things a reply names.
 pub struct Knowledge<'a> {
     pub file: &'a dyn Fn(&str) -> Probe,
-    /// The chip text for a pane id that exists (`p1958 · Claude`); none for no such pane.
-    pub pane: &'a dyn Fn(&str) -> Option<String>,
+    /// The chip text and target for a pane id (`p1958`), a space id (`s1957`) or an agent id
+    /// (`w1959`, which opens its pane) that exists (`p1958 · Claude`); none for no such thing.
+    pub pane: &'a dyn Fn(&str) -> Option<(String, Target)>,
 }
 
 /// The most distinct files one text asks wheeld about.
@@ -590,6 +607,24 @@ pub const MAX_FILE_PROBES: usize = 24;
 /// `full_label`) and a pane its chip. A target inside an existing link, or inside inline code that
 /// is not wholly the target, is left as it is. Marks over a replaced stretch move with it.
 pub fn link_text(text: &Text, settings: &Settings, knows: &Knowledge, files: &mut Vec<String>) -> Text {
+    let linked = link_targets(text, settings, knows, files);
+    let mut runs = linked.runs.clone();
+    for p in &settings.patterns {
+        let PatternAction::Style(mark) = &p.action else { continue };
+        for m in p.regex.find_iter(&linked.text).filter(|m| !m.is_empty()) {
+            let inside = |run: &Run| run.range.start < m.end() && m.start() < run.range.end;
+            if !linked.runs.iter().any(|run| inside(run) && (run.mark.link.is_some() || run.mark.code)) {
+                runs.push(Run { range: m.range(), mark: mark.clone() });
+            }
+        }
+    }
+    if runs.len() == linked.runs.len() {
+        return linked;
+    }
+    Text { text: linked.text.clone(), runs: markdown::flatten(&runs) }
+}
+
+fn link_targets(text: &Text, settings: &Settings, knows: &Knowledge, files: &mut Vec<String>) -> Text {
     let checked = check_links(text, settings, knows, files);
     let text = &checked;
     let mut edits: Vec<(Range<usize>, String, String)> = vec![];
@@ -621,8 +656,8 @@ pub fn link_text(text: &Text, settings: &Settings, knows: &Knowledge, files: &mu
                 (label, Target::File { path: resolved, line: *line }.address())
             }
             Target::Pane(id) => {
-                let Some(chip) = (knows.pane)(id) else { continue };
-                (chip, found.target.address())
+                let Some((chip, target)) = (knows.pane)(id) else { continue };
+                (chip, target.address())
             }
             other => (original.to_owned(), other.address()),
         };
@@ -750,8 +785,15 @@ mod tests {
         assert!(!s.opens_in_os(none) && s.opens_in_os(shift));
     }
 
+    /// The settings a client holds with wheeld's default `chat.links.patterns`.
+    fn with_ids() -> Settings {
+        let mut s = Settings::default();
+        s.apply("chat.links.patterns", r#"[{"match":"\\b[psw]\\d+\\b","action":"lookup"}]"#);
+        s
+    }
+
     fn targets(text: &str) -> Vec<(String, Target)> {
-        scan(text, &Settings::default()).into_iter().map(|f| (text[f.range].to_owned(), f.target)).collect()
+        scan(text, &with_ids()).into_iter().map(|f| (text[f.range].to_owned(), f.target)).collect()
     }
 
     #[test]
@@ -770,6 +812,10 @@ mod tests {
     fn leaves_words_numbers_and_mid_word_ids_alone() {
         assert!(targets("a plain sentence with 3 numbers, v1.2 and top10 and app5x.").is_empty());
         assert!(targets("the file/ folder and ap10041").is_empty());
+        // An id inside a path, an address or a domain is not one, and the path still links.
+        assert_eq!(targets("see src/p3.rs"), vec![("src/p3.rs".into(), Target::File { path: "src/p3.rs".into(), line: None })]);
+        let ids = targets("s3://bucket, w3.org, a-p3 and p3@host");
+        assert!(ids.iter().all(|(_, t)| !matches!(t, Target::Pane(_))), "{ids:?}");
         assert_eq!(targets("~/notes.md."), vec![("~/notes.md".into(), Target::File { path: "~/notes.md".into(), line: None })]);
     }
 
@@ -801,10 +847,15 @@ mod tests {
         let Block::Paragraph(t) = &parsed[0] else { panic!() };
         let knows = Knowledge {
             file: &|p| if p == "src/a.rs" { Probe::Found("/w/src/a.rs".into()) } else { Probe::Missing },
-            pane: &|id| (id == "p9").then(|| "p9 · Claude".into()),
+            pane: &|id| match id {
+                "p9" => Some(("p9 · Claude".into(), Target::Pane("p9".into()))),
+                "s4" => Some(("s4 · Work".into(), Target::Space("s4".into()))),
+                "w7" => Some(("w7 · Claude".into(), Target::Pane("p9".into()))),
+                _ => None,
+            },
         };
         let mut files = vec![];
-        let out = link_text(t, &Settings::default(), &knows, &mut files);
+        let out = link_text(t, &with_ids(), &knows, &mut files);
         assert_eq!(out.text, "Read a.rs:3 then p9 · Claude then gone.rs");
         assert_eq!(files, vec!["src/a.rs".to_owned(), "gone.rs".to_owned()]);
         let links = links_of(&out.runs);
@@ -813,6 +864,38 @@ mod tests {
         assert_eq!(Target::from_address(&links[0].1), Some(Target::File { path: "/w/src/a.rs".into(), line: Some(3) }));
         assert!(out.runs.iter().any(|r| r.mark.bold && &out.text[r.range.clone()] == "a.rs:3"), "{:?}", out.runs);
         assert_eq!(Target::from_address(&links[1].1), Some(Target::Pane("p9".into())));
+    }
+
+    #[test]
+    fn a_looked_up_id_links_to_its_pane_or_space_when_it_exists() {
+        let parsed = markdown::parse("s4, w7 and s5");
+        let Block::Paragraph(t) = &parsed[0] else { panic!() };
+        let knows = Knowledge {
+            file: &|_| Probe::Missing,
+            pane: &|id| match id {
+                "s4" => Some(("s4 · Work".into(), Target::Space("s4".into()))),
+                "w7" => Some(("w7 · Claude".into(), Target::Pane("p9".into()))),
+                _ => None,
+            },
+        };
+        let out = link_text(t, &with_ids(), &knows, &mut vec![]);
+        assert_eq!(out.text, "s4 · Work, w7 · Claude and s5");
+        let links: Vec<_> = links_of(&out.runs).iter().map(|(_, a)| Target::from_address(a)).collect();
+        assert_eq!(links, vec![Some(Target::Space("s4".into())), Some(Target::Pane("p9".into()))]);
+    }
+
+    #[test]
+    fn a_style_entry_marks_matches_outside_links_and_code() {
+        let mut s = Settings::default();
+        s.apply("chat.links.patterns", r##"[{"match":"TODO","action":"style","style":"bold #ff0000"}]"##);
+        let parsed = markdown::parse("TODO and `TODO` and [TODO](https://a.b)");
+        let Block::Paragraph(t) = &parsed[0] else { panic!() };
+        let knows = Knowledge { file: &|_| Probe::Missing, pane: &|_| None };
+        let out = link_text(t, &s, &knows, &mut vec![]);
+        let styled: Vec<_> = out.runs.iter().filter(|r| r.mark.bold && r.mark.color == Some(0xff0000)).collect();
+        assert_eq!(styled.len(), 1, "{:?}", out.runs);
+        assert_eq!(&out.text[styled[0].range.clone()], "TODO");
+        assert_eq!(styled[0].range.start, 0);
     }
 
     #[test]

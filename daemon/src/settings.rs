@@ -570,7 +570,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 96] = [
+const KEYS: [Key; 95] = [
     Key {
         id: TAILNET_ENABLED,
         accepts: Accepts::Bool,
@@ -986,12 +986,6 @@ const KEYS: [Key; 96] = [
         help: "Show a file link as its name or its full path.",
     },
     Key {
-        id: "chat.links.panes",
-        accepts: Accepts::Bool,
-        default: "true",
-        help: "Turn a pane id in a reply into a link that focuses the pane.",
-    },
-    Key {
         id: "chat.links.underline",
         accepts: Accepts::Bool,
         default: "true",
@@ -1006,8 +1000,8 @@ const KEYS: [Key; 96] = [
     Key {
         id: "chat.links.patterns",
         accepts: Accepts::Patterns,
-        default: "[]",
-        help: "Your own links in a reply: a list of entries, each a regular expression `match` and an `action` of open (a `url`), run (a `command`, in a new terminal pane beside the chat) or copy; $0, $1… stand for the match and its groups.",
+        default: r#"[{"match":"\\b[psw]\\d+\\b","action":"lookup"}]"#,
+        help: "How a reply's text becomes links and styles: a list of entries, each a regular expression `match` and an `action` of open (a `url`), run (a `command`, in a new terminal pane beside the chat), copy, lookup (the match is a pane, space or agent id, linked when it exists) or style (a `style` of bold, italic, code, strike and a #rrggbb colour); $0, $1… stand for the match and its groups. The default links pane, space and agent ids; a list you set replaces it.",
     },
     Key {
         id: "chat.composer.placeholder",

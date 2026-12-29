@@ -79,7 +79,13 @@ impl Phone {
         let probes = self.links.probes.get(&place.server)?;
         let file = |path: &str| probes.file(&place.dir, path, ask);
         let spaces = &self.remotes[place.server].layout.spaces;
-        let pane = |id: &str| spaces.iter().find_map(|s| s.all().find(|l| l.id == id)).map(|l| format!("{id} · {}", crate::space::pane_name(l)));
+        let pane = |id: &str| -> Option<(String, chat_links::Target)> {
+            if id.starts_with('s') {
+                return spaces.iter().find(|s| s.id == id).map(|s| (format!("{id} · {}", s.name), chat_links::Target::Space(id.to_owned())));
+            }
+            let leaf = spaces.iter().find_map(|s| s.all().find(|l| if id.starts_with('w') { l.mirror.is_none() && l.agent.as_deref() == Some(id) } else { l.id == id }))?;
+            Some((format!("{id} · {}", crate::space::pane_name(leaf)), chat_links::Target::Pane(leaf.id.clone())))
+        };
         Some(make(&settings, &Knowledge { file: &file, pane: &pane }))
     }
 
