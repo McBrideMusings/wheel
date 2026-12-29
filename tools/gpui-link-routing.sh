@@ -276,9 +276,19 @@ echo "== ids"
 OTHER=$(w space new --dir "$T/proj" --name other)
 w agent send "$AGENT_PANE" "Ids: space $OTHER and agent $AGENT." --timeout 30 > "$T/send-ids.out" 2>&1 || fail "agent send: $(cat "$T/send-ids.out")"
 quoted() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
-pane_label() { state | python3 -c 'import json,sys; print(json.load(sys.stdin)["panes"][sys.argv[1]]["label"])' "$AGENT_PANE"; }
-# Agent first: opening the other space takes the chat off the screen.
-CHIP=$(quoted "$AGENT · $(pane_label)")
+# The chip is the id and the pane's name as the reply draws it: "w8 · Claude".
+drawn_chip() { state | python3 -c 'import json,re,sys
+for t in json.load(sys.stdin).get("chat_texts") or []:
+    m = re.search(r"and agent (" + sys.argv[1] + r" · .*)\.$", t["text"])
+    if m: print(m.group(1)); break' "$AGENT"; }
+for _ in $(seq 1 50); do
+  CHIP=$(drawn_chip)
+  [ -n "$CHIP" ] && break
+  curl -s -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG/window/snapshot?path=$T/chat-ids.png" > /dev/null
+  sleep 0.3
+done
+curl -s -H "$AUTH" -X POST "http://127.0.0.1:$DEBUG/window/snapshot?path=$T/chat-ids.png" > /dev/null
+CHIP=$(quoted "$CHIP")
 for _ in $(seq 1 50); do
   out=$(link "$CHIP" click)
   case "$out" in *"404"*|*"no drawn link"*) sleep 0.3 ;; *) break ;; esac
