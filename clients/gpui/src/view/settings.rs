@@ -2012,7 +2012,7 @@ impl Client {
             }};
         }
         div().flex().items_center().gap_2()
-            .child(div().w(px(160.)).child(Slider::new(&state).horizontal())
+            .child(div().w(px(160.)).child(Slider::new(&state).horizontal().bg(rgb(crate::racks::ACCENT)).text_color(rgb(crate::racks::TEXT_PRIMARY)))
                 .on_mouse_up(MouseButton::Left, release!())
                 .on_mouse_up_out(MouseButton::Left, release!()))
             .child(div().w(px(64.)).text_right().child(format!("{number:.0} {}", setting.unit.as_deref().unwrap_or(""))))
