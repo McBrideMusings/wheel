@@ -824,11 +824,11 @@ impl Client {
         self.log(format!("plugin file importer pane={pane} node={id} multiple={multiple} types={}", types.join(",")));
         let chosen = crate::appkit::dialogs::pick_files(multiple, &types);
         let (pane, id, key) = (pane.to_owned(), id.to_owned(), key.to_owned());
-        let endpoint = self.endpoint.clone();
+        let (endpoint, limit) = (self.endpoint.clone(), self.settings.upload_limit());
         cx.spawn(async move |this, cx| {
             // A cancelled panel closes the channel: no files.
             let picked: Vec<std::path::PathBuf> = chosen.await.unwrap_or_default().into_iter().map(Into::into).collect();
-            let (stored, error) = stored_paths(&endpoint, &pane, picked).await;
+            let (stored, error) = stored_paths(&endpoint, &pane, picked, limit).await;
             let _ = this.update(cx, |this, cx| {
                 this.plugin_raise_files(&pane, &id, &key, stored, error, serde_json::json!({}), cx);
             });
@@ -863,8 +863,9 @@ impl Client {
         self.plugin_drop_targeted(key, false, cx);
         self.log(format!("plugin file drop pane={pane} node={id} files={}", paths.len()));
         let (endpoint, picked, action) = (self.endpoint.clone(), paths.to_vec(), format!("modifiers.{i}.dropDestination.action"));
+        let limit = self.settings.upload_limit();
         cx.spawn(async move |this, cx| {
-            let (stored, error) = stored_paths(&endpoint, &pane, picked).await;
+            let (stored, error) = stored_paths(&endpoint, &pane, picked, limit).await;
             let _ = this.update(cx, |this, cx| {
                 this.plugin_raise_files(&pane, &id, &action, stored, error, serde_json::json!({"x": at.0, "y": at.1}), cx);
             });
@@ -1177,7 +1178,7 @@ mod tests {
 
 /// `picked` as paths on the machine wheeld runs on: this Mac's own paths when wheeld is here, else each file uploaded to
 /// wheeld as `pane`'s upload, stopping at the first that fails (the ones that arrived, and why the rest did not).
-async fn stored_paths(endpoint: &crate::daemon::Endpoint, pane: &str, picked: Vec<std::path::PathBuf>) -> (Vec<String>, Option<String>) {
+async fn stored_paths(endpoint: &crate::daemon::Endpoint, pane: &str, picked: Vec<std::path::PathBuf>, limit: u64) -> (Vec<String>, Option<String>) {
     if picked.is_empty() || endpoint.remote.is_none() {
         return (picked.iter().map(|p| p.to_string_lossy().into_owned()).collect(), None);
     }
@@ -1188,8 +1189,7 @@ async fn stored_paths(endpoint: &crate::daemon::Endpoint, pane: &str, picked: Ve
         let mut error = None;
         for path in &picked {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            // Another server's limit is its own to apply.
-            match crate::composer::upload(&ep, path, format!("/uploads/{target}/{}", wheel_proto::hosts::query_value(&name)), wheel_proto::UPLOAD_LIMIT_MAX_MB << 20) {
+            match crate::composer::upload(&ep, path, format!("/uploads/{target}/{}", wheel_proto::hosts::query_value(&name)), limit) {
                 Ok(at) => stored.push(at),
                 Err(why) => {
                     error = Some(format!("{name}: {why}"));

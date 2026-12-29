@@ -146,6 +146,14 @@ where
 /// How long one request may take, connecting included.
 const DEADLINE: Duration = Duration::from_secs(60);
 
+/// The slowest link a body is still given time to cross: 256 KiB a second.
+const SLOWEST_UPLOAD: u64 = 256 << 10;
+
+/// How long a `PUT` of `len` bytes may take: [`DEADLINE`], and the body's time at [`SLOWEST_UPLOAD`].
+fn put_deadline(len: usize) -> Duration {
+    DEADLINE + Duration::from_secs(len as u64 / SLOWEST_UPLOAD)
+}
+
 /// Blocking requests this process has open at once. Each opens its own connection, and wheeld
 /// refuses a peer's connections past `MAX_PER_PEER` (16, daemon/src/remote.rs), which the socket,
 /// video ranges and other windows also use; a page of thumbnails asked together went past it and
@@ -194,7 +202,7 @@ pub fn get_blocking(
     token: &str,
     ask: &Ask,
 ) -> Result<Reply, String> {
-    blocking(socket_url, tls, async |io, authority| get(io, authority, token, ask).await)
+    blocking(socket_url, tls, DEADLINE, async |io, authority| get(io, authority, token, ask).await)
 }
 
 /// [`link`] for a caller with no async runtime, as [`get_blocking`] reaches wheeld.
@@ -204,7 +212,7 @@ pub fn link_blocking(
     token: &str,
     ask: &Ask,
 ) -> Result<Reply, String> {
-    blocking(socket_url, tls, async |io, authority| link(io, authority, token, ask).await)
+    blocking(socket_url, tls, DEADLINE, async |io, authority| link(io, authority, token, ask).await)
 }
 
 /// [`put`] for a caller with no async runtime, as [`get_blocking`] reaches wheeld.
@@ -214,7 +222,8 @@ pub fn put_blocking(
     token: &str,
     write: Put,
 ) -> Result<Reply, String> {
-    blocking(socket_url, tls, async |io, authority| put(io, authority, token, write).await)
+    let deadline = put_deadline(write.body.len());
+    blocking(socket_url, tls, deadline, async |io, authority| put(io, authority, token, write).await)
 }
 
 /// `GET target` on the wheeld whose socket is at `socket_url`, with its token: a file wheeld
@@ -225,7 +234,7 @@ pub fn get_target_blocking(
     token: &str,
     target: &str,
 ) -> Result<Reply, String> {
-    blocking(socket_url, tls, async |io, authority| {
+    blocking(socket_url, tls, DEADLINE, async |io, authority| {
         let request = hyper::Request::get(target)
             .header("host", authority)
             .header("authorization", format!("Bearer {token}"))
@@ -240,18 +249,19 @@ pub fn get_target_blocking(
 fn blocking<T>(
     socket_url: &str,
     tls: Option<rustls::ClientConfig>,
+    deadline: Duration,
     request: impl AsyncFnOnce(Box<dyn Io>, &str) -> Result<T, String>,
 ) -> Result<T, String> {
     let at = Address::of(socket_url)?;
-    // Waiting for a place is outside DEADLINE: the 60 s count from the connect.
+    // Waiting for a place is outside the deadline, which counts from the connect.
     let _place = IN_FLIGHT.enter();
     runtime()?.block_on(async {
-        tokio::time::timeout(DEADLINE, async {
+        tokio::time::timeout(deadline, async {
             let io = at.connect(tls).await?;
             request(io, &at.authority).await
         })
         .await
-        .map_err(|_| format!("wheeld at {} did not answer in {}s", at.with_port, DEADLINE.as_secs()))?
+        .map_err(|_| format!("wheeld at {} did not answer in {}s", at.with_port, deadline.as_secs()))?
     })
 }
 
@@ -523,6 +533,12 @@ pub fn send_blocking(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_large_put_is_given_time_for_its_body() {
+        assert_eq!(super::put_deadline(10), super::DEADLINE);
+        assert_eq!(super::put_deadline(500 << 20).as_secs(), 60 + 2000);
+    }
+
     use super::{Gate, PageRequest, Streamed, send_blocking, stop_pair};
     use std::io::{Read, Write};
     use std::sync::atomic::{AtomicUsize, Ordering};
