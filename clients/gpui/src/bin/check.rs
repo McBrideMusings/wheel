@@ -10639,6 +10639,14 @@ async fn server_lifecycle_and_restart(run: Run, native_panes: Vec<(String, Strin
     };
     let restart_expected = || wheel_gpui::view::server::with(|s| s.watch.restart_expected).unwrap_or(false);
     let control_kind = wheel_gpui::view::server::with(|s| s.control.kind().to_owned()).unwrap_or_default();
+    // The older window's Restart Server stopped nothing, so this Mac's wheeld reads Restarting…
+    // until the restart's deadline clears it.
+    for _ in 0..600 {
+        if window.update(cx, |c, _, _| c.server_status_word().word == "Running")? {
+            break;
+        }
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+    }
     let (word_before, control_log): (String, Vec<String>) = window.update(cx, |c, _, _| (c.server_status_word().word, log_lines(c, "daemon ")))?;
     ensure!(control_kind == "commands" && word_before == "Running", "over the fixture wheeld the control is {control_kind} and the word {word_before}");
     ensure!(control_log.is_empty(), "a bundled-server line over the fixture wheeld: {control_log:?}");
