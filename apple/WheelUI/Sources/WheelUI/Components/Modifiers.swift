@@ -1,8 +1,5 @@
 import WheelKit
 import SwiftUI
-#if os(iOS)
-import GameController
-#endif
 
 // A component's optional `modifiers` property is a list of SwiftUI modifiers applied in order, each named as SwiftUI names it
 // and taking SwiftUI's own arguments:
@@ -796,16 +793,6 @@ struct PaneFocus: ViewModifier {
     let list: [JSONValue]
     @FocusState private var isFocused: Bool
 
-    /// Keys come from a hardware keyboard only, and an iPhone view that takes focus without one raises the on-screen
-    /// keyboard over a long-press menu.
-    private var hasHardwareKeyboard: Bool {
-        #if os(iOS)
-        GCKeyboard.coalesced != nil
-        #else
-        true
-        #endif
-    }
-
     private var focusable: Bool {
         list.contains { $0.dictionaryValue?["focusable"]?.boolValue == true }
     }
@@ -821,7 +808,7 @@ struct PaneFocus: ViewModifier {
 
     func body(content: Content) -> some View {
         let (value, keyPath) = binding
-        let on = focusable && hasHardwareKeyboard
+        let on = focusable && HardwareKeyboard.shared.connected
         Group {
             if on { content.focusable() } else { content }
         }

@@ -502,7 +502,7 @@ private struct CanvasStage: View {
             .onChange(of: scene.fitKey) { _, _ in applyFocus(geo.size) }
         }
         .frame(height: height)
-        .focusable()
+        .focusable(HardwareKeyboard.shared.connected)
         .focusEffectDisabled()
         .onKeyPress { press in keyed(press) }
     }
