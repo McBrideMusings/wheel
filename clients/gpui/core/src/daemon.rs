@@ -103,7 +103,7 @@ impl Endpoint {
     /// body is its path on [`Endpoint::http_base`]. Blocks until answered.
     pub fn link(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
         let config = tls(&self.ws, self.pin()).map_err(|e| e.to_string())?;
-        wheel_proto::fetch::link_blocking(&self.ws, config, &self.token, ask)
+        wheel_proto::fetch::link_blocking(&self.ws, self.pin(), config, &self.token, ask)
     }
     /// This wheeld's HTTP address, `http://host:port` or `https://host:port`, from its socket's.
     pub fn http_base(&self) -> String {
@@ -117,12 +117,12 @@ impl Endpoint {
     /// The bytes wheeld serves at `target`, a path of its own. Blocks until answered.
     pub fn get(&self, target: &str) -> Result<wheel_proto::fetch::Reply, String> {
         let config = tls(&self.ws, self.pin()).map_err(|e| e.to_string())?;
-        wheel_proto::fetch::get_target_blocking(&self.ws, config, &self.token, target)
+        wheel_proto::fetch::get_target_blocking(&self.ws, self.pin(), config, &self.token, target)
     }
     /// Send `write` to this wheeld, secured as its socket is. Blocks until answered.
     pub fn put(&self, write: wheel_proto::fetch::Put) -> Result<wheel_proto::fetch::Reply, String> {
         let config = tls(&self.ws, self.pin()).map_err(|e| e.to_string())?;
-        wheel_proto::fetch::put_blocking(&self.ws, config, &self.token, write)
+        wheel_proto::fetch::put_blocking(&self.ws, self.pin(), config, &self.token, write)
     }
     /// The certificate pinned for this wheeld, when it has one.
     pub fn pin(&self) -> Option<&str> {
@@ -202,7 +202,7 @@ fn tls(ws: &str, pin: Option<&str>) -> Result<Option<rustls::ClientConfig>> {
 /// `GET /file` on the wheeld whose `/ws` URL is `ws`, secured as its socket is.
 pub fn fetch(ws: &str, pin: Option<&str>, token: &str, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
     let config = tls(ws, pin).map_err(|e| e.to_string())?;
-    wheel_proto::fetch::get_blocking(ws, config, token, ask)
+    wheel_proto::fetch::get_blocking(ws, pin, config, token, ask)
 }
 
 /// A web page's request on the wheeld whose `/ws` URL is `ws`, secured as its socket is.
