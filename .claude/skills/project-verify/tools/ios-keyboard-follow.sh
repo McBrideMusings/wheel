@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # § iOS keyboard: hidden by a drag or a tap on the conversation, the composer does not take it back. Touches go in
 # through idb (brew idb-companion, pip fb-idb) and are judged by phone.log. Needs WHEEL_IOS_DERIVED_DATA: a simulator
-# build of WheelPhone. IDB_DEVELOPER_DIR overrides DEVELOPER_DIR for idb_companion where its touches need it.
+# build of WheelPhone.
 # Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SIM=~/.local/share/kennel/vault/skills/swarm/tool/sim
@@ -34,8 +34,21 @@ PLOG="$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)/Documents/phone.l
 check "the phone opens the space" poll 40 grep -q "home: start space proj" "$PLOG"
 sleep 5
 
+# idb_companion loads SimulatorKit from the developer directory's PrivateFrameworks. An Xcode that keeps it in
+# SharedFrameworks gets a copy of its layout made of links, the framework where idb looks and Info.plist one level up.
+DEV="$(xcode-select -p)"
+if [ ! -d "$DEV/Library/PrivateFrameworks/SimulatorKit.framework" ]; then
+  X="$SCR/Xcode.app/Contents"
+  mkdir -p "$X/Developer/Library/PrivateFrameworks"
+  for f in "$DEV"/../*; do [ "${f##*/}" = Developer ] || ln -s "$f" "$X/"; done
+  for f in "$DEV"/*; do [ "${f##*/}" = Library ] || ln -s "$f" "$X/Developer/"; done
+  for f in "$DEV"/Library/*; do [ "${f##*/}" = PrivateFrameworks ] || ln -s "$f" "$X/Developer/Library/"; done
+  ln -s "$DEV/../SharedFrameworks/SimulatorKit.framework" "$X/Developer/Library/PrivateFrameworks/"
+  DEV="$X/Developer"
+fi
+
 SOCK="/tmp/wheel-kbd-idb-$$.sock"
-DEVELOPER_DIR="${IDB_DEVELOPER_DIR:-$(xcode-select -p)}" idb_companion --udid "$UDID" --grpc-domain-sock "$SOCK" >"$SCR/companion.log" 2>&1 &
+DEVELOPER_DIR="$DEV" idb_companion --udid "$UDID" --grpc-domain-sock "$SOCK" >"$SCR/companion.log" 2>&1 &
 CPID=$!
 sleep 4
 I() { idb --companion "$SOCK" "$@"; }
