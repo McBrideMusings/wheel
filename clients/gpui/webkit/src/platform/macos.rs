@@ -2,16 +2,21 @@
 //! the system opener, the transparent page background and the GPU-process watchdog.
 use crate::pages::{Pages, drive, evaluate_apart, evaluate_text, literal};
 use crate::main_thread;
-use block2::RcBlock;
+use block2::{DynBlock, RcBlock};
 use dispatch2::{DispatchObject as _, DispatchQueue, DispatchRetained, DispatchSource, DispatchTime, _dispatch_source_type_timer};
 use objc2::{MainThreadOnly, msg_send, rc::Retained, runtime::NSObjectProtocol, sel};
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSEvent, NSEventModifierFlags, NSEventType, NSWorkspace};
-use objc2_foundation::{NSDictionary, NSNumber, NSPoint, NSProcessInfo, NSRect, NSString, NSURL};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSEvent, NSEventModifierFlags, NSEventType, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSWorkspace};
+use objc2_uniform_type_identifiers::UTType;
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSPoint, NSProcessInfo, NSRect, NSString, NSURL};
 pub use objc2_web_kit::WKWebView;
-use objc2_web_kit::{WKNavigationAction, WKWebViewConfiguration};
+use objc2_web_kit::{WKNavigationAction, WKOpenPanelParameters, WKWebViewConfiguration};
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::BTreeSet, rc::Weak};
-use wheel_gpui_core::chat_links::Held;
+use std::{
+    cell::RefCell,
+    collections::{BTreeSet, HashMap},
+    rc::Weak,
+};
+use wheel_gpui_core::{chat_links::Held, file_chooser};
 
 pub type Slot = objc2_app_kit::NSView;
 pub type Image = objc2_app_kit::NSImage;
@@ -49,6 +54,92 @@ pub fn pane_view(configuration: &WKWebViewConfiguration) -> Retained<WKWebView> 
         let _: () = unsafe { msg_send![&*view, _setAutomaticallyAdjustsContentInsets: false] };
     }
     view
+}
+
+/// One of the lists WebKit keeps private on `parameters`; empty when this WebKit has no such getter.
+fn accepted(parameters: &WKOpenPanelParameters, selector: objc2::runtime::Sel) -> Vec<String> {
+    if !parameters.respondsToSelector(selector) {
+        return vec![];
+    }
+    // SAFETY: each selector passed here is an `NSArray<NSString *> *` getter with no arguments, checked present above.
+    let list: Retained<NSArray<NSString>> = unsafe { msg_send![parameters, performSelector: selector] };
+    list.to_vec().iter().map(|s| s.to_string()).collect()
+}
+
+thread_local! {
+    /// The chooser open for each view, by the view's address.
+    static CHOOSERS: RefCell<HashMap<usize, Retained<NSOpenPanel>>> = RefCell::default();
+}
+
+/// Cancel the chooser a page going away has open: nothing would take what the person picked.
+pub fn dismiss_chooser(view: &WKWebView) {
+    // Taken out first: cancelling answers the page, whose completion looks here again.
+    if let Some(panel) = CHOOSERS.with_borrow_mut(|c| c.remove(&std::ptr::from_ref(view).addr())) {
+        // SAFETY: the panel's own Cancel, which takes any sender.
+        unsafe { panel.cancel(None) };
+    }
+}
+
+/// The system's identifier for a MIME type; none for one it would only make a name up for.
+fn identifier(mime: &str) -> Option<String> {
+    // SAFETY: a UTType lookup, safe on any thread.
+    let kind = unsafe { UTType::typeWithMIMEType(&NSString::from_str(mime)) }?;
+    // SAFETY: a property read.
+    let name = unsafe { kind.identifier() }.to_string();
+    (!name.starts_with("dyn.")).then_some(name)
+}
+
+/// The system open panel for a page's `<input type="file">`, as a sheet on the window showing
+/// `view`. `handler` is called exactly once: with what the person picked, or nil for none.
+/// A page no window shows gets none, the see-through windows that take pictures included. A hidden app (a check) shows no panel and answers with the
+/// files of `WHEEL_CHOOSER_PICKS` (`:` between them), or none.
+pub fn choose_files(view: &WKWebView, parameters: &WKOpenPanelParameters, handler: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>, log: impl FnOnce(String)) {
+    let mtm = main_thread();
+    let types = file_chooser::allowed_types(
+        &accepted(parameters, sel!(_acceptedMIMETypes)),
+        &accepted(parameters, sel!(_acceptedFileExtensions)),
+        &accepted(parameters, sel!(_allowedFileExtensions)),
+        identifier,
+    );
+    let panel = NSOpenPanel::openPanel(mtm);
+    // SAFETY: plain property reads of the parameters WebKit passed.
+    let (multiple, folders) = unsafe { (parameters.allowsMultipleSelection(), parameters.allowsDirectories()) };
+    panel.setCanChooseFiles(!folders);
+    panel.setCanChooseDirectories(folders);
+    panel.setAllowsMultipleSelection(multiple);
+    if !types.is_empty() {
+        let names: Vec<_> = types.iter().map(|t| NSString::from_str(t)).collect();
+        #[allow(deprecated)]
+        panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&names)));
+    }
+    log(format!("file chooser: multiple {multiple}, folders {folders}, types {}", if types.is_empty() { "any".into() } else { types.join(" ") }));
+    if crate::is_hidden() {
+        let picks: Vec<Retained<NSURL>> = std::env::var("WHEEL_CHOOSER_PICKS")
+            .unwrap_or_default()
+            .split(':')
+            .filter(|p| !p.is_empty())
+            .map(|p| NSURL::fileURLWithPath(&NSString::from_str(p)))
+            .collect();
+        let urls = NSArray::from_retained_slice(&picks);
+        return handler.call((if picks.is_empty() { std::ptr::null_mut() } else { Retained::as_ptr(&urls).cast_mut() },));
+    }
+    let Some(window) = view.window().filter(|w| w.isVisible() && w.alphaValue() > 0. && !view.isHiddenOrHasHiddenAncestor()) else {
+        return handler.call((std::ptr::null_mut(),));
+    };
+    let handler = handler.copy();
+    let held = panel.clone();
+    let key = std::ptr::from_ref(view).addr();
+    CHOOSERS.with_borrow_mut(|c| c.insert(key, panel.clone()));
+    let done = RcBlock::new(move |response: NSModalResponse| {
+        CHOOSERS.with_borrow_mut(|c| c.remove(&key));
+        if response == NSModalResponseOK {
+            let urls = held.URLs();
+            handler.call((Retained::as_ptr(&urls).cast_mut(),));
+        } else {
+            handler.call((std::ptr::null_mut(),));
+        }
+    });
+    panel.beginSheetModalForWindow_completionHandler(&window, &done);
 }
 
 /// Whether `pid` is a running WebKit GPU process, so a pid reused by another program is never stopped.
