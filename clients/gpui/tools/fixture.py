@@ -124,7 +124,7 @@ def usage_readings(root):
 
 def html_page(title):
     """The HTML artifact's page under `title`; the check rewrites it to see the pane reload."""
-    return f'''<!doctype html><html><meta charset="utf-8"><title>{title}</title>
+    return f'''<!doctype html><html><meta charset="utf-8"><meta name="wheel-scripts" content="any"><title>{title}</title>
 <style>body{{background:#e9eee8;color:#1c3027;font:18px/1.6 system-ui;padding:22px}}</style>
 <h1>{title}</h1><p>Served by the fixture wheeld into the client's WKWebView pane.</p>
 <script src=".wheel/client.js"></script><script>wheel.set('seen', {{ok: true, title: document.title}})</script></html>'''
