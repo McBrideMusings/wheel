@@ -28,6 +28,8 @@ use objc2_foundation::{
     NSKeyValueObservingOptions, NSNumber, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID,
 };
 #[cfg(target_os = "macos")]
+use objc2_web_kit::WKOpenPanelParameters;
+#[cfg(target_os = "macos")]
 use objc2_foundation::NSOperationQueue;
 use objc2_web_kit::{
         WKBackForwardListItem, WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
@@ -311,8 +313,21 @@ define_class!(
     unsafe impl WKUIDelegate for PageDelegate {
         #[unsafe(method(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
         fn create_web_view(&self, web: &WKWebView, configuration: &WKWebViewConfiguration, action: &WKNavigationAction, features: &WKWindowFeatures) -> *mut WKWebView {
-            let popup = self.pages().and_then(|p| p.new_window(&self.ivars().pane, web, configuration, action, features));
+            // A web pane or an artifact page opens no window of its own; its delegate is for the file chooser.
+            let pane = &self.ivars().pane;
+            let popup = self.pages().filter(|p| p.is_browser(pane) || p.is_embedded(pane)).and_then(|p| p.new_window(pane, web, configuration, action, features));
             popup.map_or(std::ptr::null_mut(), Retained::autorelease_return)
+        }
+
+        // The phone's WebKit shows its own chooser.
+        #[cfg(target_os = "macos")]
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn run_open_panel(&self, web: &WKWebView, parameters: &WKOpenPanelParameters, _frame: &WKFrameInfo, handler: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+            platform::choose_files(web, parameters, handler, |line| {
+                if let Some(p) = self.pages() {
+                    p.log(format!("pane {}: {line}", self.ivars().pane));
+                }
+            });
         }
     }
 
@@ -764,8 +779,8 @@ impl Pages {
         let view = platform::pane_view(&configuration);
         unsafe {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+            view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             if browser {
-                view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
                 view.setAllowsBackForwardNavigationGestures(true);
                 // Shows the pane under Safari's Develop menu.
                 view.setInspectable(true);
@@ -879,7 +894,10 @@ impl Pages {
             }
         }
         let view = platform::pane_view(&configuration);
-        unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
+        unsafe {
+            view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+            view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        }
         if embedded {
             platform::make_transparent(&view);
         }
@@ -915,6 +933,8 @@ impl Pages {
         self.levels.borrow_mut().remove(pane);
         self.set_sounding(pane, false);
         silence(&page.view);
+        #[cfg(target_os = "macos")]
+        platform::dismiss_chooser(&page.view);
         unsafe {
             if page.browser.is_some() {
                 for key in OBSERVED {
@@ -922,7 +942,6 @@ impl Pages {
                 }
                 page.view.configuration().userContentController().removeScriptMessageHandlerForName(&NSString::from_str(CONSOLE));
                 page.view.configuration().userContentController().removeScriptMessageHandlerForName(&NSString::from_str(FRAMES));
-                page.view.setUIDelegate(None);
             }
             if let Some(scheme) = page.browser.as_ref().and_then(|b| b.loopback.as_ref()) {
                 page.view.stopLoading();
@@ -930,6 +949,7 @@ impl Pages {
                 page.view.configuration().userContentController().removeScriptMessageHandlerForName(&NSString::from_str(cookie_jar::HANDLER));
             }
             page.view.setNavigationDelegate(None);
+            page.view.setUIDelegate(None);
             if let Some(a) = &page.artifact {
                 page.view.stopLoading();
                 a.scheme.close();

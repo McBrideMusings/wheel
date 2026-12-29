@@ -4,6 +4,7 @@
 use crate::{
     main_thread,
     pages::{Pages, silence},
+    platform,
 };
 use block2::DynBlock;
 use objc2::{
@@ -12,9 +13,9 @@ use objc2::{
     runtime::{NSObject, NSObjectProtocol, ProtocolObject},
 };
 use objc2_app_kit::{NSBackingStoreType, NSWindow, NSWindowDelegate, NSWindowStyleMask};
-use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSNotification, NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_web_kit::{
-    WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWindowFeatures,
+    WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKOpenPanelParameters, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWindowFeatures,
 };
 use std::rc::{Rc, Weak};
 
@@ -42,6 +43,7 @@ impl Popup {
 
     /// Lets go of the delegates so no call reaches a popup that is gone, and silences its page.
     pub fn release(&self) {
+        platform::dismiss_chooser(&self.view);
         unsafe {
             self.view.setNavigationDelegate(None);
             self.view.setUIDelegate(None);
@@ -85,6 +87,15 @@ define_class!(
     }
 
     unsafe impl WKUIDelegate for PopupDelegate {
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn run_open_panel(&self, web: &WKWebView, parameters: &WKOpenPanelParameters, _frame: &WKFrameInfo, handler: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+            platform::choose_files(web, parameters, handler, |line| {
+                if let Some(p) = self.pages() {
+                    p.log(format!("popup {}: {line}", self.ivars().id));
+                }
+            });
+        }
+
         #[unsafe(method(webViewDidClose:))]
         fn did_close(&self, _web: &WKWebView) {
             if let Some(p) = self.pages() {

@@ -233,7 +233,7 @@ struct SpaceCarousel: View {
         if isBrowser(pane) {
             let source = model.mirror(pane.id)?.source ?? pane.id
             BrowserPage(model: model, pane: source, top: frame.top, pageTyping: keyboardUp) {
-                pageHeader(pane, title: browserTitle(pane.id, source: source), browserSource: source)
+                pageHeader(pane, browserSource: source)
             }
         } else if case .agent = pane.kind, model.mirror(pane.id) == nil {
             kindView(pane)
@@ -241,7 +241,7 @@ struct SpaceCarousel: View {
                 .padding(.bottom, frame.keptBottom)
         } else {
             VStack(spacing: 0) {
-                pageHeader(pane, title: model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id)
+                pageHeader(pane)
                 kindView(pane)
             }
             .padding(.top, frame.keptTop)
@@ -264,8 +264,9 @@ struct SpaceCarousel: View {
 
     /// The standard header of `pane`'s page: the name, then the panes stack and the pane's ⋯. A browser's ⋯ opens its
     /// panel, over `browserSource`'s browser.
-    private func pageHeader(_ pane: (id: String, kind: PaneKind), title: String, browserSource: String? = nil) -> some View {
-        PageHeader(title: title, subtitle: model.pageSubtitle, kind: pane.kind, back: back(from: pane.id), closes: true) {
+    private func pageHeader(_ pane: (id: String, kind: PaneKind), browserSource: String? = nil) -> some View {
+        PageHeader(title: model.headerTitle(pane.id), subtitle: model.pageSubtitle, kind: pane.kind, back: back(from: pane.id), closes: true,
+                   info: (model, pane.id)) {
             StackPill(stack: stack(shown: pane)) {
                 if let browserSource {
                     BrowserMenu(model: model, pane: pane.id, kind: pane.kind, source: browserSource)
@@ -274,13 +275,6 @@ struct SpaceCarousel: View {
                 }
             }
         }
-    }
-
-    /// A browser pane's name: a mirror's title or the one it was given, else the site the phone's browser is on.
-    private func browserTitle(_ pane: String, source: String) -> String {
-        if let name = model.mirror(pane)?.title ?? model.activeSpace?.paneNames[pane] { return name }
-        let site = model.browsers[source]?.site ?? ""
-        return site.isEmpty ? "Browser" : site
     }
 
     /// The panes list's round +: a pane of the chosen kind beside the shown one.
@@ -620,7 +614,7 @@ struct PageName: View {
 }
 
 /// The one header a page draws (HANDOFF.md §4.2): a round back or close button, the pane's icon with its name over a second
-/// line, both left-aligned plain text, and the pill it is given.
+/// line, both left-aligned plain text, and the pill it is given. On a pane's page a tap on the name opens its Pane info.
 struct PageHeader<Menu: View>: View {
     let title: String
     let subtitle: String
@@ -628,7 +622,10 @@ struct PageHeader<Menu: View>: View {
     let back: (() -> Void)?
     /// A pane's page draws the button as an ✕, a list's as a chevron.
     var closes = false
+    /// The pane the page shows; nil on a list, whose name is not tappable.
+    var info: (model: PhoneModel, pane: String)?
     @ViewBuilder var menu: () -> Menu
+    @State private var showingInfo = false
 
     var body: some View {
         HStack(spacing: Racks.Space.gapSmall) {
@@ -641,9 +638,7 @@ struct PageHeader<Menu: View>: View {
             .disabled(back == nil)
             .accessibilityLabel(closes ? "Close page" : "Back")
             .accessibilityIdentifier("page back")
-            PageName(title: title, subtitle: subtitle, kind: kind)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("page title")
+            name
             menu()
         }
         .padding(.horizontal, Racks.Chat.headerSide)
@@ -651,6 +646,30 @@ struct PageHeader<Menu: View>: View {
         .overlay(alignment: .bottom) { Racks.Tone.lineSeparator.color.frame(height: Racks.Chat.hairline) }
         // A check reads these: every page's header stays at one height while pages slide.
         .onGeometryChange(for: Int.self) { Int($0.frame(in: .global).minY.rounded()) } action: { Log.info("page header at y \($0)") }
+    }
+
+    @ViewBuilder private var name: some View {
+        let label = PageName(title: title, subtitle: subtitle, kind: kind)
+        if let info {
+            Button {
+                Log.info("page header: pane info \(info.pane)")
+                info.model.requestPaneInfo(info.pane)
+                // A keyboard left up squeezes the sheet.
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                showingInfo = true
+            } label: {
+                label.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // As the ⋯ menu's Pane info: nothing to ask while wheeld does not answer. `disabled` would dim the name.
+            .allowsHitTesting(info.model.isConnected)
+            .accessibilityIdentifier("page title")
+            .paneInfoSheet(isPresented: $showingInfo, model: info.model, pane: info.pane)
+        } else {
+            label
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("page title")
+        }
     }
 }
 

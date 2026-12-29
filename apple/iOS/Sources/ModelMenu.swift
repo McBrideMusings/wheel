@@ -21,7 +21,6 @@ struct ModelButton: View {
             if !concealed {
                 Button {
                     Log.info("model pill: open settings for \(pane)")
-                    model.requestPaneInfo(pane)
                     model.requestHeader(pane, refresh: true)
                     // A keyboard left up squeezes the sheet until the rows below Model are off it.
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -48,7 +47,7 @@ struct ModelButton: View {
         }
         .onChange(of: open) { _, now in Log.info("model pill: settings sheet \(now ? "shown" : "closed")") }
         .sheet(isPresented: $open) {
-            AgentSettingsSheet(chat: chat, info: model.paneInfo[pane], accounts: model.accounts(for: chat, harness: harness),
+            AgentSettingsSheet(chat: chat, accounts: model.accounts(for: chat, harness: harness),
                                pick: { model.pickAccount($0, chat: chat, pane: pane, harness: harness) }) { model.setConfig(chat, $0, to: $1) }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -71,11 +70,10 @@ struct ModelButton: View {
     }
 }
 
-/// Every setting the agent's harness offers, in the order it lists them, then the pane's info below a gap; scrolls
-/// at half height and opens to full height.
+/// Every setting the agent's harness offers, in the order it lists them; scrolls at half height and opens to full
+/// height.
 private struct AgentSettingsSheet: View {
     @ObservedObject var chat: AgentChat
-    let info: [InfoField]?
     /// The logins the Account row offers, listed under the model.
     let accounts: [AccountChoice]
     let pick: (AccountChoice) -> Void
@@ -98,9 +96,6 @@ private struct AgentSettingsSheet: View {
                         Text("\(locked.map(\.name).joined(separator: ", ")) can be changed when the turn ends. The agent takes it only at the start of a turn.")
                     }
                 }
-            }
-            Section {
-                PaneInfoView(fields: info)
             }
         }
         .safeAreaInset(edge: .bottom) {

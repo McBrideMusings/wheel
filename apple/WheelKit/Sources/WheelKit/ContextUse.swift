@@ -37,7 +37,8 @@ public struct ContextUse: Decodable, Equatable, Sendable {
         "Context window: \(Self.grouped(used)) of \(Self.grouped(size)) tokens used (\(percent)%)"
     }
 
-    private static func short(_ n: UInt64) -> String {
+    /// "74K", "1M".
+    public static func short(_ n: UInt64) -> String {
         func trimmed(_ v: Double) -> String {
             let s = String(format: "%.1f", v)
             return s.hasSuffix(".0") ? String(s.dropLast(2)) : s

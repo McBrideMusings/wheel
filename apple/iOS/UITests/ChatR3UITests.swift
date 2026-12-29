@@ -49,8 +49,27 @@ final class ChatR3UITests: XCTestCase {
         XCTAssertLessThan(abs(mic.frame.midY - field.frame.midY), 4, "the mic shares the field's line")
         XCTAssertFalse(app.buttons["hide keyboard"].exists, "row 2 has no hide-keyboard button")
         shot("idle-empty")
-        // The name is plain text; ⋯ holds the pane's actions and the space's.
-        XCTAssertFalse(app.buttons["page title"].exists, "the name is no button")
+        // A tap on the name opens the pane's info.
+        header.tap()
+        let info = app.buttons["Copy Pane"]
+        XCTAssertTrue(info.waitForExistence(timeout: 5), "the name opens Pane info")
+        XCTAssertFalse(app.buttons["Copy Weekly"].exists, "Pane info holds no usage limit")
+        // It opens at half height, and a swipe up takes the rest.
+        sleep(1)
+        let half = info.frame.minY
+        XCTAssertGreaterThan(half, app.frame.height * 0.45, "Pane info opens at half height")
+        shot("pane-info")
+        info.tap()
+        // The tick stays 1.5 s; the shot waits out the row's press shade first.
+        usleep(400_000)
+        shot("pane-info-copied")
+        drag(info, to: 0.1)
+        sleep(1)
+        XCTAssertLessThan(info.frame.minY, half - 100, "a swipe up makes it tall")
+        shot("pane-info-tall")
+        drag(info, to: 0.98)
+        XCTAssertTrue(waitGone(info), "a swipe down closes Pane info")
+        // ⋯ holds the pane's actions and the space's.
         more.tap()
         XCTAssertTrue(app.buttons["Rename Space"].waitForExistence(timeout: 5), "⋯ holds the space's actions")
         XCTAssertTrue(app.buttons["Pane info"].exists, "and the pane's")
@@ -81,6 +100,7 @@ final class ChatR3UITests: XCTestCase {
         // The model pill opens the agent's settings sheet (R12 restyles it).
         model.tap()
         XCTAssertTrue(app.buttons["model picker"].waitForExistence(timeout: 5), "the model pill opens the settings sheet")
+        XCTAssertFalse(app.buttons["Copy Pane"].exists, "the settings sheet holds no pane info")
         app.buttons["settings done"].tap()
         XCTAssertTrue(waitGone(app.buttons["model picker"]), "Done closes the sheet")
         sync("idle")
@@ -165,6 +185,12 @@ final class ChatR3UITests: XCTestCase {
     }
 
     private func waitGone(_ element: XCUIElement) -> Bool { waitUntil { !element.exists } }
+
+    /// Drags `element` to `height`, a share of the screen from its top.
+    private func drag(_ element: XCUIElement, to height: Double) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: height)))
+    }
 
     private func shot(_ name: String) {
         guard let dir = env["WHEEL_SHOTS"] else { return }

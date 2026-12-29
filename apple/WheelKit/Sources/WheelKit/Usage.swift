@@ -291,14 +291,14 @@ public struct UsageBoard: Sendable, Equatable, Decodable {
 
 /// How the usage views write times and percentages.
 public enum UsageText {
-    /// "resets 4h", "resets 3d", "resets 25m"; nil when the time is absent or unreadable.
-    public static func resets(_ iso: String?, now: Date = Date()) -> String? {
+    /// "resets in 4h", "resets in 3d", "resets now"; nil when the time is absent or unreadable.
+    public static func resetsIn(_ iso: String?, now: Date = Date()) -> String? {
         guard let iso, let at = parse(iso) else { return nil }
         let secs = Int(at.timeIntervalSince(now))
         if secs <= 0 { return "resets now" }
-        if secs < 3600 { return "resets \(max(1, secs / 60))m" }
-        if secs < 86_400 { return "resets \(secs / 3600)h" }
-        return "resets \(secs / 86_400)d"
+        if secs < 3600 { return "resets in \(max(1, secs / 60))m" }
+        if secs < 86_400 { return "resets in \(secs / 3600)h" }
+        return "resets in \(secs / 86_400)d"
     }
 
     /// The reset time as a clock: "7:00 PM" within the next day, else "Tue 7:00 PM"; nil when
