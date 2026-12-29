@@ -317,7 +317,8 @@ final class PhoneModel {
         guard let uploads = uploads() else { throw UploadFailed("not connected to the Mac") }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
+        // Mapped, so a file at the limit is not all in memory.
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
         return try await uploads.upload(data, name: url.lastPathComponent, pane: pane).path
     }
 

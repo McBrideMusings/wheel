@@ -146,7 +146,8 @@ public enum ChatImages {
                 guard isRemote(target), !loaded(target) else { return nil }
                 pending.append(target)
                 let name = alt.filter { $0 != "[" && $0 != "]" }
-                let label = name.isEmpty ? "Load image from \(host(of: target))" : "Load image \(name) from \(host(of: target))"
+                let kind = isVideoTarget(target) ? "video" : "image"
+                let label = name.isEmpty ? "Load \(kind) from \(host(of: target))" : "Load \(kind) \(name) from \(host(of: target))"
                 return "[\(label)](\(ChatLinkAction.url(loadImage: target)))"
             })
         }

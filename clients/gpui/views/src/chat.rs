@@ -922,7 +922,8 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
             Some(load) => load,
             None => {
                 let host = src.split('/').nth(2).unwrap_or(src);
-                let text = if alt.is_empty() { format!("Load image from {host}") } else { format!("Load image {alt} from {host}") };
+                let kind = if is_video(src) { "video" } else { "image" };
+                let text = if alt.is_empty() { format!("Load {kind} from {host}") } else { format!("Load {kind} {alt} from {host}") };
                 return link_line(text, format!("{LOAD_IMAGE}{src}"), texts);
             }
         },

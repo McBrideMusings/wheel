@@ -223,6 +223,10 @@ impl ImageState {
     /// [`ImageState::page`] for a file on server `server`, another the client is connected to
     /// (`""` for wheeld's own). Its key's directory is `@<server>`, which no real directory is.
     pub fn page_on(&self, server: &str, path: &str) -> Load {
+        // Only a chat draws a video's first frame: a page's `Image` is pictures, as SwiftUI's is.
+        if is_video(path) {
+            return Load::Failed { path: path.to_owned(), error: "Cannot read the image".to_owned() };
+        }
         if server.is_empty() {
             return self.page(path);
         }
@@ -399,6 +403,7 @@ mod tests {
     async fn a_picture_is_waited_for_until_answered_and_decoded(cx: &mut gpui::TestAppContext) {
         let state = ImageState::default();
         assert!(!state.unanswered());
+        assert!(matches!(state.page_on("", "/a.mp4"), Load::Failed { .. }));
         state.page("/a.png");
         state.page("/b.png");
         assert!(state.unanswered(), "a picture queued for wheeld is waited for");

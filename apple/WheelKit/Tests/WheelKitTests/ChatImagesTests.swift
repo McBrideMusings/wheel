@@ -72,6 +72,7 @@ struct ChatVideoTests {
         #expect(ChatImages.isVideoTarget("/tmp/Clip.MOV"))
         #expect(!ChatImages.isVideoTarget("/tmp/a.png"))
         #expect(ChatImages.rewrite("/tmp/a.mp4", inline: true) == "![](/tmp/a.mp4)")
+        #expect(ChatImages.rewritten("https://x.test/a.mp4", inline: true, loaded: { _ in false }).markdown.hasPrefix("[Load video from x.test]"))
         #expect(ChatImages.attachedPaths(in: "see\n`/a b/Video-1.mov`") == ["/a b/Video-1.mov"])
     }
 }

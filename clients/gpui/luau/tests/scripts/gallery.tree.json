@@ -48691,7 +48691,7 @@
                                         "foregroundStyle" : "secondary"
                                       }
                                     ],
-                                    "text" : "presented opens the picker; the action gets paths on wheeld's machine (empty on cancel)"
+                                    "text" : "presented opens the picker; the action gets paths on wheeld's machine (empty on cancel), and `error` for a file over that machine's upload limit"
                                   }
                                 ],
                                 "component" : "Column",
@@ -48794,7 +48794,7 @@
                                     "foregroundStyle" : "secondary"
                                   }
                                 ],
-                                "text" : "presented opens the picker; the action gets paths on wheeld's machine (empty on cancel)"
+                                "text" : "presented opens the picker; the action gets paths on wheeld's machine (empty on cancel), and `error` for a file over that machine's upload limit"
                               },
                               {
                                 "action" : {
