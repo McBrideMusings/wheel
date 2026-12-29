@@ -8959,9 +8959,10 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
     };
     press_handle(settings, &[chord("cmd-f")], cx)?;
     type_text("restore windows", cx)?;
-    ensure!(window.update(cx, |c, _, _| c.fields_json())?.as_array().is_some_and(|fields| {
+    let fields = window.update(cx, |c, _, _| c.fields_json())?;
+    ensure!(fields.as_array().is_some_and(|fields| {
         fields.iter().any(|f| f["field"] == "SettingsFilter" && f["text"] == "restore windows")
-    }), "Settings search did not take keyboard input");
+    }), "Settings search did not take keyboard input: {fields}");
     draw_handle(settings, Some(output.join("client-settings-search.png")), cx)?;
     press_handle(settings, &[chord("escape")], cx)?;
     let (tab_at_open, global_file, project_at_open, rows_per_topic) = window.update(cx, |c, _, _| {
