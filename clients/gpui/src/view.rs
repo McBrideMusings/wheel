@@ -3894,8 +3894,8 @@ stages.mark("chrome");
         if !space_held && !grid_off {
             root = root.children(self.tray_elements(window, cx));
         }
-        // A wheeld that cannot serve this window leaves the other machines in the sidebar.
-        if !little && self.sidebar_shown() && (self.session_id.is_some() || matches!(self.link, Link::Down(_) | Link::Incompatible { .. })) {
+        // With no session, or a wheeld that cannot serve this window, the sidebar is the way out.
+        if !little && self.sidebar_shown() {
             let sidebar = self.sidebar_cached(cx).into_any_element();
             root = root.child(timing::timed("sidebar".into(), None, sidebar)).child(self.sidebar_resize_strip(cx));
         }

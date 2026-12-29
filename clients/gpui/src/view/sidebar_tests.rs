@@ -121,3 +121,24 @@ fn dragging_a_session_heading_reorders_it_on_the_machine_that_holds_it(cx: &mut 
     assert!(matches!(ask, Ask::Reorder { ref server, ref session, index: 0 } if server == "b" && session == "b2"), "not the reorder of b2");
     crate::directory::clear();
 }
+
+#[gpui::test]
+fn closing_the_last_session_keeps_the_sidebar(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.window.update(&mut rig.cx, |c, _, cx| {
+        c.session_id = None;
+        c.sessions.clear();
+        c.spaces.clear();
+        c.set_sidebar(true);
+        cx.notify();
+    }).unwrap();
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    // The edge strip is drawn with the sidebar: dragging it resizes only when both are there.
+    let width = rig.window.update(&mut rig.cx, |c, _, _| c.win.sidebar_width).unwrap();
+    rig.cx.simulate_mouse_down(point(px(width), px(200.)), MouseButton::Left, Modifiers::default());
+    rig.cx.update(|window, cx| window.draw(cx).clear());
+    rig.cx.simulate_mouse_move(point(px(400.), px(200.)), Some(MouseButton::Left), Modifiers::default());
+    rig.cx.simulate_mouse_up(point(px(400.), px(200.)), MouseButton::Left, Modifiers::default());
+    assert_eq!(rig.window.update(&mut rig.cx, |c, _, _| c.win.sidebar_width).unwrap(), 400.);
+}
