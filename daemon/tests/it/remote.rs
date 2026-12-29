@@ -555,7 +555,7 @@ async fn a_peer_presenting_wrong_tokens_is_refused_even_with_a_right_one() {
 }
 
 #[tokio::test]
-async fn a_peer_past_its_connection_share_is_closed_and_gets_the_slot_back_when_it_drops() {
+async fn a_peer_past_its_connection_share_waits_and_past_its_line_is_closed() {
     use tokio::io::AsyncReadExt;
     let dir =
         Scratch(std::env::temp_dir().join(format!("wheeld-remote-cap-{}", std::process::id())));
@@ -569,38 +569,74 @@ async fn a_peer_past_its_connection_share_is_closed_and_gets_the_slot_back_when_
     .unwrap();
     let daemon = start(&dir.0, local);
 
-    // Sockets that never start a handshake each hold a slot until the daemon's 10s timeout.
+    let token = std::fs::read_to_string(dir.0.join("token")).unwrap();
+    let token = token.trim();
+    let fingerprint = remote_info(local, token).await["fingerprint"].as_str().unwrap().to_string();
+
+    // Sockets that never start a handshake each hold a place until the daemon's 10s timeout.
     let mut held = Vec::new();
-    let held_since = tokio::time::Instant::now();
     for _ in 0..16 {
         held.push(TcpStream::connect(("127.0.0.1", remote)).await.unwrap());
     }
-    // The listener accepts in connect order, so the 17th is judged after the sixteen above.
+    // The listener accepts in connect order, so the next 128 fill the line behind the sixteen above.
+    for _ in 0..127 {
+        held.push(TcpStream::connect(("127.0.0.1", remote)).await.unwrap());
+    }
+    // The 128th in line, a real client, is not served while the sixteen are held.
+    // Its credential is no device's, so being served reads as a 401.
+    let mut waiting = Box::pin(remote_ws(remote, &fingerprint, "token=nobody"));
+    let early = tokio::time::timeout(Duration::from_millis(500), &mut waiting).await;
+    assert!(early.is_err(), "the 17th connection from one peer was served at once");
+
     let mut over = TcpStream::connect(("127.0.0.1", remote)).await.unwrap();
     let mut byte = [0u8; 1];
-    let closed = tokio::time::timeout(Duration::from_secs(30), over.read(&mut byte)).await;
+    let closed = tokio::time::timeout(Duration::from_secs(5), over.read(&mut byte)).await;
     assert!(
         matches!(closed, Ok(Ok(0)) | Ok(Err(_))),
-        "the 17th connection from one peer stayed open: {closed:?}"
+        "a connection past the line stayed open: {closed:?}"
     );
 
-    // A slot comes back when its socket closes. Ask until a connection is held open, giving up
-    // before the daemon's 10s handshake timeout would free the held slots on its own, so only the
-    // drop can let this pass (the last 500ms read still ends before that timeout).
+    // Places come back when their sockets close, and the line is served.
     drop(held);
-    let deadline = held_since + Duration::from_secs(9);
-    loop {
-        let mut again = TcpStream::connect(("127.0.0.1", remote)).await.unwrap();
-        let waiting = tokio::time::timeout(Duration::from_millis(500), again.read(&mut byte)).await;
-        if waiting.is_err() {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "a freed slot still refused a connection"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    let served = tokio::time::timeout(Duration::from_secs(5), waiting).await;
+    let served = served.map(|r| r.map(drop).map_err(|e| e.to_string()));
+    assert!(
+        matches!(&served, Ok(Err(e)) if e.contains("401")),
+        "the waiting connection was not served: {served:?}"
+    );
+    drop(daemon);
+}
+
+#[tokio::test]
+async fn a_paired_device_is_not_held_to_a_strangers_connection_share() {
+    let dir = Scratch(std::env::temp_dir().join(format!("wheeld-remote-paired-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let (local, remote) = (free_port(), free_port());
+    std::fs::write(dir.0.join("wheel.toml"), format!("[remote]\nlisten = \"127.0.0.1:{remote}\"\n")).unwrap();
+    let daemon = start(&dir.0, local);
+    let token = std::fs::read_to_string(dir.0.join("token")).unwrap();
+    let token = token.trim();
+    let fingerprint = remote_info(local, token).await["fingerprint"].as_str().unwrap().to_string();
+    let issued = local_call(local, token, r#"{"op":"pairing_issue","req":1}"#, "pairing").await;
+    let pairing = issued["token"].as_str().unwrap();
+    let mut pairer = remote_ws(remote, &fingerprint, &format!("pair={pairing}&name=Mac")).await.unwrap();
+    let credential = next_event(&mut pairer, "paired").await.unwrap()["credential"].as_str().unwrap().to_string();
+    drop(pairer);
+
+    // As after a restart: nothing held, and many dialled at once, each past TLS before it names
+    // itself. More than the 16 a stranger may hold, the 64 the listener holds, and both together.
+    let query = format!("token={credential}");
+    let dials = (0..120).map(|_| async {
+        let mut ws = remote_ws(remote, &fingerprint, &query).await.expect("refused");
+        ws.send(Message::text(r#"{"op":"status","req":1}"#)).await.unwrap();
+        next_event(&mut ws, "status").await.unwrap();
+        ws
+    });
+    let held = tokio::time::timeout(Duration::from_secs(30), futures_util::future::join_all(dials))
+        .await
+        .expect("a paired device's connections were not all served");
+    assert_eq!(held.len(), 120);
     drop(daemon);
 }
 

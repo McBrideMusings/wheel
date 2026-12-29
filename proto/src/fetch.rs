@@ -155,9 +155,8 @@ fn put_deadline(len: usize) -> Duration {
 }
 
 /// Blocking requests this process has open at once. Each opens its own connection, and wheeld
-/// refuses a peer's connections past `MAX_PER_PEER` (16, daemon/src/remote.rs), which the socket,
-/// video ranges and other windows also use; a page of thumbnails asked together went past it and
-/// the refused ones failed with `tls handshake eof`. A request over the cap waits for a place.
+/// refuses a peer's new connections past a limit until they present a credential
+/// (`daemon/src/remote.rs`). A request over the cap waits for a place.
 const MAX_IN_FLIGHT: usize = 8;
 
 static IN_FLIGHT: Gate = Gate::new(MAX_IN_FLIGHT);
@@ -382,7 +381,7 @@ pub fn stop_pair() -> (Stop, Stopped) {
 /// drives them between requests.
 static IDLE: std::sync::Mutex<Vec<Idle>> = std::sync::Mutex::new(Vec::new());
 
-/// Kept per process. wheeld refuses a peer past 16 connections, which the socket and streams share.
+/// Kept per process.
 const IDLE_CAP: usize = 4;
 const IDLE_FOR: Duration = Duration::from_secs(20);
 

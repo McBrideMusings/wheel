@@ -3,7 +3,7 @@ import WheelKit
 
 /// The values pushed into the pages a remote client shows (`artifact_data`), carried on its one connection to wheeld
 /// (`pageWatch`, `pageData`). A page's `.wheel/events` stream is answered from here, so a client that keeps a page for
-/// every web pane holds no connection per page: wheeld's remote listener refuses a peer's connections past its 16th.
+/// every web pane holds no connection per page.
 @MainActor
 public final class PageFeed {
     private let send: (ClientMsg) -> Void

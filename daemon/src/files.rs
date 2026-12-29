@@ -496,9 +496,13 @@ async fn get_link(
     req: axum::extract::Request,
 ) -> Response {
     let paired = |device: &str| {
-        // Bound before the check, so a revoke between the two still cuts this connection.
-        state.links.bind(listener, device);
-        state.devices.name(device).is_some()
+        // Watched before the check, so a revoke between the two still cuts this connection.
+        state.links.watch(listener, device);
+        let paired = state.devices.name(device).is_some();
+        if paired {
+            state.links.bind(listener, device);
+        }
+        paired
     };
     let Some(file) = signed(&id, listener, Instant::now(), paired) else {
         return (StatusCode::NOT_FOUND, "no such link, or it is over").into_response();

@@ -32,8 +32,8 @@ use wheel_proto::fetch::{PageRequest, Stop, Stopped, Streamed};
 
 use crate::pages::Pages;
 
-/// Page requests in flight across every pane. wheeld's remote listener refuses a client its 16th
-/// open connection, and a page opens one per file; the event streams never count, since they stay open.
+/// Page requests in flight across every pane: a page opens one connection per file. The event
+/// streams never count, since they stay open.
 const LIMIT: usize = 4;
 
 type Task = Retained<ProtocolObject<dyn WKURLSchemeTask>>;

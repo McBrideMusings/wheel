@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# § iOS web pane, many files at once: a page of 40 images loads every one. The daemon refuses a
-# client address its 16th open connection, so a page that opens a connection per file at once breaks
-# the ones past the limit (`Network.NWError 54`); PinnedHTTP's pool holds at most 4 connections and
-# keeps each for the next request, so the load needs only a handful of client ports.
+# § iOS web pane, many files at once: a page of 40 images loads every one. PinnedHTTP's pool holds
+# at most 4 connections and keeps each for the next request, so the load needs only a handful of
+# client ports.
 # Otherwise as ios-web.sh (same needs).
 # (Derived from) § iOS web pane (wheel-20eq): a web pane on the phone loads its artifact from the Mac's remote
 # listener at a non-loopback address. App Transport Security refuses URLSession https there
@@ -62,7 +61,7 @@ check "the page finishes loading" poll 30 plog "web pane $PANE loaded, status 20
 loaded() { [ "$(grep -c "web pane $PANE page wheel-page://pages/artifacts/$PANE/i[0-9]*.png -> 200" "$PLOG")" -ge 40 ]; }
 check "all 40 images answered 200" poll 60 loaded
 check "no image request failed" sh -c "! grep -q 'web pane $PANE page .*png failed' '$PLOG'"
-check "the daemon refused no connection at its limit" sh -c "! grep -q 'peer at its connection limit' \"$(LOG)\""
+check "the daemon refused no connection at its limit" sh -c "! grep -q 'connection refused:' \"$(LOG)\""
 echo "remote connections accepted: $(grep -c 'remote connection accepted' "$(LOG)")"
 check "the load reused its connections (at most 6 accepted)" sh -c "[ \"\$(grep -c 'remote connection accepted' \"$(LOG)\")\" -le 6 ]"
 [ "$FAIL" -eq 0 ] || { echo "--- phone.log"; tail -40 "$PLOG"; echo "--- wheeld.log"; grep -E "artifact|remote|refused" "$(LOG)" | tail -20 | cut -c1-300; }

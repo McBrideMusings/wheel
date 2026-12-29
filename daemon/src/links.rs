@@ -11,9 +11,12 @@ use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
+use crate::remote::{Seated, Slot};
 use crate::server::Listener;
 
-type Open = HashMap<Listener, (CancellationToken, Vec<String>)>;
+/// Each open connection: what cuts it, the devices that authenticated on it and its place under the
+/// listener's limits.
+type Open = HashMap<Listener, (CancellationToken, Vec<String>, Option<Slot>)>;
 
 #[derive(Clone, Default)]
 pub(crate) struct Links {
@@ -23,32 +26,41 @@ pub(crate) struct Links {
 impl Links {
     /// `io`, the bytes of the connection `link` names, which end when a device that
     /// authenticated on it is revoked.
-    pub(crate) fn hold<Io>(&self, link: Listener, io: Io) -> Cut<Io> {
+    pub(crate) fn hold<Io: Seated>(&self, link: Listener, io: Io) -> Cut<Io> {
         let cut = CancellationToken::new();
-        self.open.lock().unwrap().insert(link, (cut.clone(), Vec::new()));
+        self.open.lock().unwrap().insert(link, (cut.clone(), Vec::new(), io.slot()));
         Cut { io, wait: Box::pin(cut.clone().cancelled_owned()), cut, link, links: self.clone() }
     }
 
-    /// Record that `device` authenticated on `link`. The local listener's connections are not
-    /// held, so this does nothing for them.
-    pub(crate) fn bind(&self, link: Listener, device: &str) {
-        if let Some((_, devices)) = self.open.lock().unwrap().get_mut(&link) {
+    /// Record that `device` named itself on `link`, so revoking it cuts the connection. The local
+    /// listener's connections are not held, so this does nothing for them.
+    pub(crate) fn watch(&self, link: Listener, device: &str) {
+        if let Some((_, devices, _)) = self.open.lock().unwrap().get_mut(&link) {
             if !devices.iter().any(|d| d == device) {
                 devices.push(device.to_string());
             }
         }
     }
 
+    /// [`Links::watch`], for a `device` known to be paired: the connection also stops counting
+    /// against the connection limits.
+    pub(crate) fn bind(&self, link: Listener, device: &str) {
+        self.watch(link, device);
+        if let Some((_, _, Some(slot))) = self.open.lock().unwrap().get(&link) {
+            slot.prove();
+        }
+    }
+
     /// Every device with a connection open.
     pub(crate) fn devices(&self) -> Vec<String> {
-        self.open.lock().unwrap().values().flat_map(|(_, devices)| devices.clone()).collect()
+        self.open.lock().unwrap().values().flat_map(|(_, devices, _)| devices.clone()).collect()
     }
 
     /// Cut every connection `device` authenticated on; how many there were.
     pub(crate) fn cut(&self, device: &str) -> usize {
         let open = self.open.lock().unwrap();
-        let held = open.values().filter(|(_, devices)| devices.iter().any(|d| d == device));
-        held.map(|(cut, _)| cut.cancel()).count()
+        let held = open.values().filter(|(_, devices, _)| devices.iter().any(|d| d == device));
+        held.map(|(cut, _, _)| cut.cancel()).count()
     }
 }
 
@@ -108,6 +120,12 @@ impl<Io: AsyncWrite + Unpin> AsyncWrite for Cut<Io> {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    impl Seated for tokio::io::DuplexStream {
+        fn slot(&self) -> Option<Slot> {
+            None
+        }
+    }
 
     #[tokio::test]
     async fn revoking_a_device_ends_its_connections_and_no_other() {

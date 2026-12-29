@@ -11,6 +11,7 @@
 //! old, and a phone pairs again with the new fingerprint.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::pin::Pin;
@@ -181,12 +182,19 @@ fn local_addresses() -> Vec<String> {
     found
 }
 
-/// Connections the listener holds at once, handshaking or served. A connection past this is closed
-/// before its handshake starts.
+/// Connections the listener holds at once that no credential has been presented on, handshaking or
+/// served. A connection a paired device authenticates on stops counting.
 const MAX_CONNECTIONS: usize = 64;
 
-/// Connections one peer address may hold at once, so one host cannot fill [`MAX_CONNECTIONS`].
+/// Of those, the ones one peer address may hold, so one host cannot fill [`MAX_CONNECTIONS`].
 const MAX_PER_PEER: usize = 16;
+
+/// Connections from one address that wait, unserved, for a place under the limits: a client
+/// reconnecting dials every terminal and page before any of them has presented its credential.
+const MAX_LINE_PER_PEER: usize = 128;
+
+/// The same across every address.
+const MAX_LINE: usize = 4 * MAX_LINE_PER_PEER;
 
 /// Wrong tokens one peer address may present within [`FAILURE_WINDOW`] before it is refused.
 const MAX_FAILURES: usize = 5;
@@ -197,53 +205,94 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 
 use wheel_proto::net::keep_alive;
 
-/// One connection's place under [`MAX_CONNECTIONS`] and [`MAX_PER_PEER`], given back on drop.
-pub(crate) struct Slot {
-    _permit: OwnedSemaphorePermit,
-    peers: Arc<Mutex<HashMap<IpAddr, usize>>>,
-    ip: IpAddr,
+/// One connection's place under [`MAX_CONNECTIONS`] and [`MAX_PER_PEER`], given back when the last
+/// holder drops it, or once [`Place::prove`] says it needs none.
+pub(crate) struct Place(Mutex<Option<[OwnedSemaphorePermit; 2]>>);
+
+pub(crate) type Slot = Arc<Place>;
+
+/// A connection that may hold a [`Slot`].
+pub(crate) trait Seated {
+    fn slot(&self) -> Option<Slot>;
 }
 
-impl Drop for Slot {
-    fn drop(&mut self) {
-        let mut peers = self.peers.lock().unwrap();
-        if let Some(count) = peers.get_mut(&self.ip) {
-            *count -= 1;
-            if *count == 0 {
-                peers.remove(&self.ip);
-            }
-        }
+impl Place {
+    /// A paired device authenticated on this connection: it no longer counts against either limit.
+    pub(crate) fn prove(&self) {
+        self.0.lock().unwrap().take();
     }
+}
+
+/// One address's places, and its line for them.
+struct Address {
+    places: Arc<Semaphore>,
+    line: Arc<Semaphore>,
 }
 
 /// The places a listener's connections take.
 #[derive(Clone)]
 pub(crate) struct Slots {
     all: Arc<Semaphore>,
-    peers: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    line: Arc<Semaphore>,
+    peers: Arc<Mutex<HashMap<IpAddr, Address>>>,
 }
 
 impl Default for Slots {
     fn default() -> Self {
-        Slots { all: Arc::new(Semaphore::new(MAX_CONNECTIONS)), peers: Arc::default() }
+        Slots {
+            all: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            line: Arc::new(Semaphore::new(MAX_LINE)),
+            peers: Arc::default(),
+        }
     }
 }
 
 impl Slots {
-    /// A place for a connection from `ip`, or None, logged, at either limit.
-    pub(crate) fn take(&self, ip: IpAddr) -> Option<Slot> {
-        let Ok(permit) = self.all.clone().try_acquire_owned() else {
-            tracing::warn!(%ip, max = MAX_CONNECTIONS, "connection refused: at the connection limit");
-            return None;
+    /// A place for a connection from `ip`: held at once when one is free, else after a wait of at
+    /// most [`HANDSHAKE_WAIT`]. None, logged, when the line is full or the wait runs out.
+    pub(crate) fn take(&self, ip: IpAddr) -> Option<impl Future<Output = Option<Slot>> + Send> {
+        let (places, line) = {
+            let mut peers = self.peers.lock().unwrap();
+            // A permit holds its semaphore, so one only the map holds has nobody on it.
+            peers.retain(|_, a| Arc::strong_count(&a.places) > 1 || Arc::strong_count(&a.line) > 1);
+            let address = peers.entry(ip).or_insert_with(|| Address {
+                places: Arc::new(Semaphore::new(MAX_PER_PEER)),
+                line: Arc::new(Semaphore::new(MAX_LINE_PER_PEER)),
+            });
+            (address.places.clone(), address.line.clone())
         };
-        let mut held = self.peers.lock().unwrap();
-        let count = held.entry(ip).or_default();
-        if *count >= MAX_PER_PEER {
-            tracing::warn!(%ip, max = MAX_PER_PEER, "connection refused: peer at its connection limit");
-            return None;
-        }
-        *count += 1;
-        Some(Slot { _permit: permit, peers: self.peers.clone(), ip })
+        let all = self.all.clone();
+        let free = places.clone().try_acquire_owned().ok().zip(all.clone().try_acquire_owned().ok());
+        let waiting = match free {
+            Some(_) => None,
+            None => {
+                let Ok(own) = line.try_acquire_owned() else {
+                    tracing::warn!(%ip, max = MAX_LINE_PER_PEER, "connection refused: peer's line is full");
+                    return None;
+                };
+                let Ok(any) = self.line.clone().try_acquire_owned() else {
+                    tracing::warn!(%ip, max = MAX_LINE, "connection refused: the listener's line is full");
+                    return None;
+                };
+                Some((own, any))
+            }
+        };
+        Some(async move {
+            if let Some((own, any)) = free {
+                return Some(Arc::new(Place(Mutex::new(Some([own, any])))));
+            }
+            let _waiting = waiting;
+            let deadline = tokio::time::Instant::now() + HANDSHAKE_WAIT;
+            let Ok(Ok(own)) = tokio::time::timeout_at(deadline, places.acquire_owned()).await else {
+                tracing::warn!(%ip, max = MAX_PER_PEER, "connection refused: peer at its connection limit");
+                return None;
+            };
+            let Ok(Ok(any)) = tokio::time::timeout_at(deadline, all.acquire_owned()).await else {
+                tracing::warn!(%ip, max = MAX_CONNECTIONS, "connection refused: at the connection limit");
+                return None;
+            };
+            Some(Arc::new(Place(Mutex::new(Some([own, any])))))
+        })
     }
 }
 
@@ -253,7 +302,13 @@ pub(crate) const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 /// A TLS connection that holds its [`Slot`] until it closes.
 struct Held {
     io: TlsStream<TcpStream>,
-    _slot: Slot,
+    slot: Slot,
+}
+
+impl Seated for Held {
+    fn slot(&self) -> Option<Slot> {
+        Some(self.slot.clone())
+    }
 }
 
 impl AsyncRead for Held {
@@ -297,7 +352,7 @@ impl AsyncWrite for Held {
 }
 
 /// A listener that completes each connection's TLS handshake on a task of its own, so one client
-/// that stalls its handshake holds up no other, and holds at most [`MAX_CONNECTIONS`] open.
+/// that stalls its handshake holds up no other, and bounds what it holds by [`Slots`].
 struct TlsListener {
     local: SocketAddr,
     ready: mpsc::Receiver<(Held, SocketAddr)>,
@@ -325,15 +380,16 @@ impl TlsListener {
                 if let Err(e) = keep_alive(&tcp) {
                     tracing::warn!(%peer, error = %e, "cannot set keepalive on a remote connection; a vanished peer keeps its slot");
                 }
-                let Some(slot) = slots.take(peer.ip()) else { continue };
+                let Some(place) = slots.take(peer.ip()) else { continue };
                 let (acceptor, tx) = (acceptor.clone(), tx.clone());
                 tokio::spawn(async move {
+                    let Some(slot) = place.await else { return };
                     let handshake =
                         tokio::time::timeout(HANDSHAKE_WAIT, acceptor.accept(tcp)).await;
                     match handshake {
                         Ok(Ok(io)) => {
                             tracing::debug!(%peer, "remote connection accepted");
-                            let _ = tx.send((Held { io, _slot: slot }, peer)).await;
+                            let _ = tx.send((Held { io, slot }, peer)).await;
                         }
                         Ok(Err(e)) => {
                             tracing::warn!(%peer, error = %e, "remote tls handshake failed")

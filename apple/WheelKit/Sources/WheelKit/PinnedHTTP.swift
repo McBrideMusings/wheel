@@ -321,8 +321,7 @@ struct Leases<Connection> {
     }
 }
 
-/// The connections to one pinned server, shared by every `PinnedHTTP` for it. The server refuses a
-/// client address its 16th open connection (`MAX_PER_PEER` in `daemon/src/remote.rs`) and a page
+/// The connections to one pinned server, shared by every `PinnedHTTP` for it. A page
 /// asks for many files at once, so at most `limit` connections are held and further requests wait
 /// their turn; each connection is kept after its response for the next request, and closed once it
 /// has sat idle for `idleFor`. Every field, connection and call of the pool is touched only on `queue`.

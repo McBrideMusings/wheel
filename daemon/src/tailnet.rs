@@ -28,7 +28,7 @@ use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use wheel_proto::{ServerMsg, TailnetInfo, TailnetState};
 use wheel_tailnet::{LocalApi, Node};
 
-use crate::remote::{Slot, Slots, HANDSHAKE_WAIT};
+use crate::remote::{Seated, Slot, Slots, HANDSHAKE_WAIT};
 use crate::AppState;
 
 const PORT: u16 = 443;
@@ -341,9 +341,15 @@ struct Conn {
     io: TlsStream<UnixStream>,
     read_cut: Pin<Box<WaitForCancellationFutureOwned>>,
     write_cut: Pin<Box<WaitForCancellationFutureOwned>>,
-    _slot: Slot,
+    slot: Slot,
     state: Arc<AppState>,
     id: u64,
+}
+
+impl Seated for Conn {
+    fn slot(&self) -> Option<Slot> {
+        Some(self.slot.clone())
+    }
 }
 
 impl Drop for Conn {
@@ -487,7 +493,7 @@ impl Door {
             io,
             read_cut: Box::pin(cut.clone().cancelled_owned()),
             write_cut: Box::pin(cut.cancelled_owned()),
-            _slot: slot,
+            slot,
             state: self.state.clone(),
             id,
         };
@@ -560,13 +566,17 @@ async fn serve(state: Arc<AppState>, node: &Node, api: LocalApi, domain: String,
                 continue;
             }
         };
-        let Some(slot) = slots.take(ip) else { continue };
+        let Some(place) = slots.take(ip) else { continue };
         let addr = SocketAddr::new(ip, (count % 65_535) as u16 + 1);
         let (door, ending) = (door.clone(), stop.clone());
         tokio::spawn(async move {
             tokio::select! {
                 _ = ending.cancelled() => {}
-                _ = door.enter(conn, ip, addr, count, slot) => {}
+                _ = async {
+                    if let Some(slot) = place.await {
+                        door.enter(conn, ip, addr, count, slot).await;
+                    }
+                } => {}
             }
         });
     }

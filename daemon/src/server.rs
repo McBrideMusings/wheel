@@ -127,6 +127,7 @@ pub(crate) async fn serve_heads_in_time<L, C>(
     link: impl Fn(&C) -> Listener,
 ) where
     L: axum::serve::Listener,
+    L::Io: crate::remote::Seated,
     C: Clone + Send + Sync + 'static,
 {
     loop {
