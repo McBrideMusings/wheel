@@ -9013,7 +9013,7 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
     }
     ensure!(seen_other.as_deref() == Some("https://other.test"), "the CLI's write never reached the window: {seen_other:?}");
     // A refused value shows under the field and stays in it.
-    let int_field = window.update(cx, |c, _, _| c.settings.settings.iter().find(|s| matches!(s.kind, wheel_proto::SettingKind::Int | wheel_proto::SettingKind::Float)).map(|s| c.settings.field(Layer::Global, &s.key)))?
+    let int_field = window.update(cx, |c, _, _| c.settings.settings.iter().find(|s| s.step.is_none() && matches!(s.kind, wheel_proto::SettingKind::Int | wheel_proto::SettingKind::Float)).map(|s| c.settings.field(Layer::Global, &s.key)))?
         .ok_or_else(|| anyhow::anyhow!("the daemon lists no number key to refuse a word for"))?;
     window.update(cx, |c, _, _| {
         let tab = Tab::ALL.into_iter().find(|tab| tab.topic() == Some(Topic::of(&int_field.key))).unwrap();

@@ -350,6 +350,11 @@ impl Client {
 
     /// Put the keyboard where `wanted_input` says, else on the root.
     pub(super) fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // GPUI runs this client's `observe_in` and `defer_in` in whichever window last drew it, the
+        // Settings window included, which places its own keyboard.
+        if self.settings_handle() == Some(window.window_handle()) {
+            return;
+        }
         match self.wanted_input() {
             // The editor's find box takes the keyboard from the editor and keeps it until it closes.
             Some(input) if input.read(cx).search_holds_keyboard(window, cx) => {}
