@@ -99,6 +99,8 @@ struct MachinePage: View {
     let servers: ServerList
     @Environment(\.dismiss) private var dismiss
     @State private var forgetting = false
+    /// A section a check opens: `WHEEL_SECTION=<name>`.
+    @State private var checked: String?
 
     var body: some View {
         Form {
@@ -136,10 +138,16 @@ struct MachinePage: View {
         }
         .navigationTitle(model.serverName)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $checked) { MachineSettings(model: model, section: $0) }
         .onAppear {
             Log.info("machine page \(model.serverName) shown")
             model.askSettings(for: nil)
         }
+        #if DEBUG
+        .task(id: model.settingsLoaded) {
+            if model.settingsLoaded { checked = ProcessInfo.processInfo.environment["WHEEL_SECTION"] }
+        }
+        #endif
         .confirmationDialog("Forget \(model.serverName)?", isPresented: $forgetting, titleVisibility: .visible) {
             Button("Forget", role: .destructive) {
                 servers.remove(model)

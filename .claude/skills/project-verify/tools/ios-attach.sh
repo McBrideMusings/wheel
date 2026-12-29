@@ -2,8 +2,8 @@
 # § iPhone composer attachments (wheel-r7tj): a file picked on the phone is uploaded to the Mac
 # (`PUT /uploads/<pane>/<name>`), stored under the instance's `uploads/<pane>/`, and its Mac path
 # goes into the message the agent gets. A HEIC becomes a JPEG on the phone, a chip's ✕ deletes the
-# stored file (at the next connect when the Mac cannot be reached), a file over 100 MB never leaves
-# the phone, and closing the pane removes its uploads.
+# stored file (at the next connect when the Mac cannot be reached), a file over the machine's limit never
+# leaves the phone, and closing the pane removes its uploads.
 # `simctl` cannot tap, so `WHEEL_ATTACH`, `WHEEL_ATTACH_REMOVE(_OFFLINE)` and `WHEEL_SEND` make the calls the
 # pickers and buttons make. Screenshots go to WHEEL_SHOTS=<dir>.
 #
@@ -114,6 +114,17 @@ sleep 1
 xcrun simctl io "$UDID" screenshot "$SHOTS/attach-failed.png" >/dev/null 2>&1
 echo "     shot $SHOTS/attach-failed.png"
 check "6: nothing reached the Mac" bash -c "! ls '$UP' | grep -q huge"
+
+# 11: the limit is this machine's `uploads.file_limit`, taken by the phone as it is set, and drawn as a slider.
+mkfile -n 30m "$FILES/mid.bin"
+w config set uploads.file_limit 25 >/dev/null
+launch SIMCTL_CHILD_WHEEL_ATTACH="$FILES/mid.bin"
+check "11: a file over this machine's 25 MB is refused" poll 40 plog "upload mid.bin refused here: 31457280 bytes is over 25 MB"
+launch SIMCTL_CHILD_WHEEL_MACHINE="$(w status --json | jq -r .host.name)" SIMCTL_CHILD_WHEEL_SECTION=Uploads
+sleep 8
+xcrun simctl io "$UDID" screenshot "$SHOTS/upload-limit.png" >/dev/null 2>&1
+echo "     shot $SHOTS/upload-limit.png"
+w config set uploads.file_limit 100 >/dev/null
 
 # 9: a chip removed while the Mac cannot be reached has its file deleted at the next connect.
 launch SIMCTL_CHILD_WHEEL_ATTACH="$FILES/notes.txt" SIMCTL_CHILD_WHEEL_ATTACH_REMOVE_OFFLINE=1

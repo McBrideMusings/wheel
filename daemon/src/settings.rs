@@ -1263,7 +1263,7 @@ fn read(table: &toml::Table, path: &Path) -> Layer {
         }
         let written = match (k.accepts, value) {
             (_, toml::Value::String(text)) => Some(text.clone()),
-            (Accepts::Int(..), toml::Value::Integer(n)) => Some(n.to_string()),
+            (Accepts::Int(..) | Accepts::Slider { .. }, toml::Value::Integer(n)) => Some(n.to_string()),
             (Accepts::Float(..), toml::Value::Float(n)) => Some(n.to_string()),
             (Accepts::Float(..), toml::Value::Integer(n)) => Some(n.to_string()),
             (Accepts::Bool, toml::Value::Boolean(b)) => Some(b.to_string()),
