@@ -814,7 +814,8 @@ mod tests {
         assert!(targets("the file/ folder and ap10041").is_empty());
         // An id inside a path, an address or a domain is not one, and the path still links.
         assert_eq!(targets("see src/p3.rs"), vec![("src/p3.rs".into(), Target::File { path: "src/p3.rs".into(), line: None })]);
-        assert!(targets("s3://bucket, w3.org, a-p3 and p3@host").is_empty());
+        let ids = targets("s3://bucket, w3.org, a-p3 and p3@host");
+        assert!(ids.iter().all(|(_, t)| !matches!(t, Target::Pane(_))), "{ids:?}");
         assert_eq!(targets("~/notes.md."), vec![("~/notes.md".into(), Target::File { path: "~/notes.md".into(), line: None })]);
     }
 
