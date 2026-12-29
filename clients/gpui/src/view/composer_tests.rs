@@ -32,6 +32,7 @@ pub(super) fn rig(cx: &mut TestAppContext) -> Rig {
                 client.space_id = Some("s1".into());
                 client.focus.current = Some("p1".into());
                 client.link = Link::Up;
+                client.awaiting_layout = false;
                 client
             })
         })

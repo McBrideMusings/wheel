@@ -142,3 +142,17 @@ fn closing_the_last_session_keeps_the_sidebar(cx: &mut TestAppContext) {
     rig.cx.simulate_mouse_up(point(px(400.), px(200.)), MouseButton::Left, Modifiers::default());
     assert_eq!(rig.window.update(&mut rig.cx, |c, _, _| c.win.sidebar_width).unwrap(), 400.);
 }
+
+#[gpui::test]
+fn the_title_row_says_no_session_once_wheeld_has_answered(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.window.update(&mut rig.cx, |c, _, _| {
+        c.sessions.clear();
+        c.session_id = None;
+        c.spaces.clear();
+        let pill = |c: &super::Client| c.header_chips().into_iter().find(|chip| chip.hit == crate::header::Hit::Host).unwrap().label;
+        assert_eq!(pill(c), "No session");
+        c.awaiting_layout = true;
+        assert_eq!(pill(c), "waiting for wheeld");
+    }).unwrap();
+}

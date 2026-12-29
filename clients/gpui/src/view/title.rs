@@ -187,6 +187,7 @@ impl Client {
         let name = match self.space() {
             Some(space) => space.name.clone(),
             None if matches!(self.link, Link::Incompatible { .. }) => "Wheel".into(),
+            None if self.link == Link::Up && !self.awaiting_layout => "No session".into(),
             None => "waiting for wheeld".into(),
         };
         let group = crate::directory::groups().into_iter().find(|g| g.key == self.server());
