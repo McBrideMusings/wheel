@@ -2531,6 +2531,20 @@ final class PhoneModel {
         spaces.first { $0.allPanes.contains { $0.id == pane } }.map { pageName(pane, in: $0) } ?? pane
     }
 
+    /// The name `pane`'s page header draws, which its Pane info sheet repeats.
+    func headerTitle(_ pane: String) -> String {
+        switch kind(ofPane: pane) {
+        case let .agent(agent, _, _)? where mirror(pane) == nil:
+            return AgentInfo.title(of: agent)
+        case .browser? where pluginPanes[pane] == nil && webPanes[pane] == nil:
+            if let name = mirror(pane)?.title ?? activeSpace?.paneNames[pane] { return name }
+            let site = browsers[mirror(pane)?.source ?? pane]?.site ?? ""
+            return site.isEmpty ? "Browser" : site
+        default:
+            return paneTitle(pane)
+        }
+    }
+
     func paneStatus(_ pane: String) -> PaneStatus? { spaces.status(ofPane: pane) }
 
     /// Write a setting into this machine's `wheel.toml` (`.global`) or the chosen project's.

@@ -167,24 +167,6 @@ impl AppState {
                 if let Some((dir, account)) = found {
                     login = Some(PaneLogin { dir, account });
                 }
-                let weekly = login
-                    .as_ref()
-                    .and_then(|l| l.account.as_ref())
-                    .map(|a| match &a.usage.reading {
-                        // Only the weekly window; an API-billed login or one with other windows has none.
-                        Some(r) => match r.windows.iter().find(|w| w.id == "weekly") {
-                            Some(w) => match &w.resets_at {
-                                Some(at) => format!("{}% (resets {at})", w.pct.round()),
-                                None => format!("{}%", w.pct.round()),
-                            },
-                            None => match &r.billing {
-                                Some(b) => format!("no weekly window ({b})"),
-                                None => "no weekly window".into(),
-                            },
-                        },
-                        None => a.usage.why.clone().unwrap_or_else(|| "no reading".into()),
-                    })
-                    .unwrap_or_else(|| "no usage reading".into());
                 let home = home.unwrap_or_else(|| "-".into());
                 let mut fields = vec![field(
                     "Program",
@@ -209,11 +191,6 @@ impl AppState {
                     "Home",
                     home,
                     &format!("{}, the config directory the agent runs with", parsed.map_or("its home variable", |a| a.home_var())),
-                ));
-                fields.push(field(
-                    "Weekly",
-                    weekly,
-                    "the weekly limit of the account whose login lives in Home",
                 ));
                 fields.push(field("Directory", pane_cwd, "where the agent runs"));
                 ("agent", fields)

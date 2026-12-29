@@ -16,8 +16,8 @@ struct AgentHeader: View {
     let stack: PaneStackButton?
 
     var body: some View {
-        PageHeader(title: AgentInfo.title(of: agent), subtitle: model.pageSubtitle,
-                   kind: model.kind(ofPane: pane), back: back, closes: stack != nil) {
+        PageHeader(title: model.headerTitle(pane), subtitle: model.pageSubtitle,
+                   kind: model.kind(ofPane: pane), back: back, closes: stack != nil, info: (model, pane)) {
             if let stack, let kind = model.kind(ofPane: pane) {
                 StackPill(stack: stack) { HeaderMenu(model: model, pane: pane, kind: kind) }
             }

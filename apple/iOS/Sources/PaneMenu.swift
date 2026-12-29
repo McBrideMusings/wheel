@@ -171,10 +171,7 @@ struct PaneDialogs: ViewModifier {
             }) {
                 FolderSheet(model: model, current: model.dir(ofPane: pane)) { ask.folder = $0 }
             }
-            .sheet(isPresented: $ask.showingInfo) {
-                ScrollView { PaneInfoView(fields: model.paneInfo[pane]) }
-                    .presentationDetents([.medium, .large])
-            }
+            .paneInfoSheet(isPresented: $ask.showingInfo, model: model, pane: pane)
             .addressAlert(isPresented: $ask.askingForAddress) { url in
                 if kind.endsAnAgent && model.mirror(pane) == nil { ask.confirmingKind = { model.openBrowser(pane, url) } } else { model.openBrowser(pane, url) }
             }
@@ -187,6 +184,21 @@ struct PaneDialogs: ViewModifier {
         case .terminal: "The shell in this pane is killed."
         case .agent: "This agent ends."
         default: ""
+        }
+    }
+}
+
+extension View {
+    /// The pane's info, opened from its ⋯ and from the name in its page header.
+    func paneInfoSheet(isPresented: Binding<Bool>, model: PhoneModel, pane: String) -> some View {
+        sheet(isPresented: isPresented) {
+            ScrollView {
+                PaneInfoView(title: model.headerTitle(pane), kind: model.kind(ofPane: pane), fields: model.paneInfo[pane])
+            }
+            // Opens at half height; a swipe up takes the rest.
+            .presentationDetents([.medium, .large])
+            // Solid at half height too: the glass there dims the grey text.
+            .presentationBackground(Color(uiColor: .systemBackground))
         }
     }
 }
