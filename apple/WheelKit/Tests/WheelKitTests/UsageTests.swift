@@ -78,11 +78,9 @@ import Testing
     @Test func resetsReadAsTheShortestWholeUnitAndAsAClock() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         let at = { (secs: Double) in ISO8601DateFormatter().string(from: now.addingTimeInterval(secs)) }
-        #expect(UsageText.resets(at(4 * 3600 + 120), now: now) == "resets 4h")
-        #expect(UsageText.resets(at(3 * 86_400 + 60), now: now) == "resets 3d")
-        #expect(UsageText.resets(at(25 * 60), now: now) == "resets 25m")
-        #expect(UsageText.resets(nil, now: now) == nil)
+        #expect(UsageText.resetsIn(at(4 * 3600 + 120), now: now) == "resets in 4h")
         #expect(UsageText.resetsIn(at(3 * 86_400 + 60), now: now) == "resets in 3d")
+        #expect(UsageText.resetsIn(at(25 * 60), now: now) == "resets in 25m")
         #expect(UsageText.resetsIn(at(-60), now: now) == "resets now")
         #expect(UsageText.resetsIn(nil, now: now) == nil)
         var utc = Calendar(identifier: .gregorian)

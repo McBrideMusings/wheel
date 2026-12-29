@@ -22,7 +22,7 @@ struct ContextButton: View {
                     usageOpen = true
                     model.requestHeader(pane, refresh: true)
                 } label: {
-                    ContextRing(fraction: chat.context?.fraction ?? 0, hot: (chat.context?.percent ?? 0) > 80)
+                    ContextRing(fraction: chat.context?.fraction ?? 0, hot: (chat.context?.percent ?? 0) >= 80)
                         .frame(width: Racks.Chat.ring, height: Racks.Chat.ring)
                         .overlay {
                             Text(chat.context.map { "\($0.percent)" } ?? "–")
