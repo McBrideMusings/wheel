@@ -19,6 +19,15 @@ struct AgentPanesTests {
         #expect(visited == .pane(id: "p7", kind: .agent(agent: "w9", harness: "claude", visited: ["c1", "c2", "c3"])))
     }
 
+    @Test func aReplacedAgentTakesItsPanesDraft() {
+        var drafts = PaneDrafts()
+        drafts.learn(["p1": "w1"])
+        drafts.learn(["p1": "w2"])
+        drafts.keep("half typed", of: "w1")
+        #expect(drafts.take(for: "w2") == "half typed")
+        #expect(drafts.take(for: "w2") == nil)
+    }
+
     /// A waiting request counts against the space whose agent pane runs the agent that asked.
     @Test func countsWaitingRequestsBySpace() throws {
         let text = #"{"ev":"spaces","spaces":[{"id":"s1","name":"a","cwd":"/a","focus":"p2","root":{"node":"pane","id":"p2","kind":"agent","agent":"w7","harness":"claude"}},{"id":"s2","name":"b","cwd":"/b","focus":"p4","root":{"node":"pane","id":"p4","kind":"agent","agent":"w9","harness":"claude"}}]}"#

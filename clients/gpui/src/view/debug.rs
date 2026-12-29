@@ -1227,7 +1227,7 @@ impl Client {
                     entry["files"] = self.files_json(&leaf.id);
                 }
                 if let Some(agent) = &leaf.agent {
-                    entry["draft"] = json!(self.drafts.get(agent).cloned().unwrap_or_default());
+                    entry["draft"] = json!(self.drafts.get(&self.keys.of(agent)).cloned().unwrap_or_default());
                     entry["rows"] = json!(self.transcripts.get(agent).map(|t| t.rows.len()).unwrap_or(0));
                     entry["scroll"] = json!(self.column_scroll(agent).map(|(top, offset, following)| json!({"top": top, "offset": offset, "following": following})));
                     entry["last_reply"] = json!(self.transcripts.get(agent).and_then(|t| t.rows.iter().rev().find_map(|r| match &r.kind {
@@ -1369,7 +1369,7 @@ impl Client {
             "edge": self.card_hot_edge().map(|e| crate::grid_drop::Zone::Edge(e).label())})));
         out["space_menu"] = json!(self.space_menu.as_ref().map(|(space, x, y)| json!({"space": space, "at": [x, y], "lines": crate::menu::lines(&self.space_menu_items(space)), "sub": self.menu_sub})));
         out["edge_bar"] = json!(self.edge_bar().map(|b| [b.x, b.y, b.w, b.h]));
-        out["composer_errors"] = json!(self.composer_errors);
+        out["composer_errors"] = json!(self.spaces.iter().flat_map(|s| s.all()).filter_map(|l| l.agent.as_ref()).filter_map(|a| Some((a, self.composer_errors.get(&self.keys.of(a))?))).collect::<HashMap<_, _>>());
         out["message_menu"] = self.message_menu_json();
         out["link_menu"] = self.link_menu_json();
         out["opened_files"] = self.files.opened.json();

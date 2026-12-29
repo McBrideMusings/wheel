@@ -143,6 +143,7 @@ final class PhoneModel {
     @ObservationIgnored private var voicePane: String?
     /// The files each agent pane's composer holds for its next message, keyed by pane id.
     private(set) var trays: [String: AttachmentTray] = [:]
+    @ObservationIgnored private var paneDrafts = PaneDrafts()
     /// Each agent pane's earlier conversations, drawn dimmed above its transcript, keyed by pane
     /// id, with the agent they belong to: a pane that shows another agent starts a new store.
     private var earlier: [String: (agent: String, store: EarlierConversations)] = [:]
@@ -587,6 +588,7 @@ final class PhoneModel {
         syncFilesPanes()
         chats = [:]
         trays = [:]
+        paneDrafts = PaneDrafts()
         islandAnswers = [:]
         perms = []
         agents = []
@@ -1529,23 +1531,33 @@ final class PhoneModel {
         relistPicker()
         dropGoneTerminals()
         showTerm()
-        // One tray per agent pane and agent: a pane that stops showing an agent, or shows a
-        // new agent under the same id, had its uploads deleted on the Mac, so its chips go too.
+        // One tray per agent pane. A new agent on the same conversation (an account switch) keeps
+        // it; a pane that stops showing an agent, or shows another conversation, had its uploads
+        // deleted on the Mac, so its chips go too.
         let agentPanes = AgentPanes.agents(spaces)
-        for (pane, tray) in trays where agentPanes[pane] != tray.agent {
-            trays[pane] = nil
-            Log.info("pane \(pane) no longer shows agent \(tray.agent); its attachments dropped")
+        let conversations = AgentPanes.conversations(spaces)
+        for (pane, tray) in trays {
+            if let agent = agentPanes[pane], agent == tray.agent || conversations[pane] == tray.conversation {
+                tray.agent = agent
+                tray.conversation = conversations[pane]
+            } else {
+                trays[pane] = nil
+                Log.info("pane \(pane) no longer shows agent \(tray.agent); its attachments dropped")
+            }
         }
         for (pane, agent) in agentPanes where trays[pane] == nil {
             let tray = AttachmentTray(pane: pane, agent: agent)
+            tray.conversation = conversations[pane]
             tray.uploads = { [weak self] in self?.uploads() }
             tray.limit = { [weak self] in self?.uploadMaxBytes ?? Uploads.defaultMaxBytes }
             trays[pane] = tray
         }
         guard let client else { return }
         let agents = Set(AgentPanes.agents(spaces).values)
+        paneDrafts.learn(agentPanes)
         for name in chats.keys where !agents.contains(name) {
             client.send(.agentDetach(agent: name))
+            if let draft = chats[name]?.draft { paneDrafts.keep(draft, of: name) }
             chats[name] = nil
             if voice.agent == name { voice.end("Voice mode ended: its pane closed.") }
             Log.info("agent \(name) left the layout; detached")
@@ -1568,6 +1580,10 @@ final class PhoneModel {
                 guard let self, let chat else { return false }
                 return self.serverOffer.has("agent_fork")
                     && AgentPanes.canFork(harness: AgentPanes.harness(ofAgent: chat.name, in: self.spaces))
+            }
+            if let draft = paneDrafts.take(for: name), !draft.isEmpty {
+                chat.draft = draft
+                Log.info("agent \(name) took its pane's draft, \(draft.count) char(s)")
             }
             chats[name] = chat
             attach(chat)
@@ -1693,7 +1709,7 @@ final class PhoneModel {
     func demoVoice(_ chat: AgentChat, pane: String, shot: String) {
         voicePane = pane
         if shot == "dictate" {
-            Dictation.shared.demoRecording(for: chat.name)
+            Dictation.shared.demoRecording(for: pane)
             return
         }
         let space = spaces.first { $0.allPanes.contains { $0.id == pane } }?.name

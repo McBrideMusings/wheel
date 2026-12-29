@@ -99,7 +99,7 @@ impl Client {
     /// Quote `text` at the top of `agent`'s draft and give its composer the keyboard, so the next
     /// keys type under the quote.
     pub(super) fn attach_quote(&mut self, agent: &str, text: &str) {
-        let quoted = crate::composer::attach_as_context(self.drafts.get(agent).map(String::as_str).unwrap_or(""), text);
+        let quoted = crate::composer::attach_as_context(self.drafts.get(&self.keys.of(agent)).map(String::as_str).unwrap_or(""), text);
         self.set_draft(agent, quoted);
         let pane = self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(agent)).map(|l| l.id.clone());
         if let Some(pane) = pane {

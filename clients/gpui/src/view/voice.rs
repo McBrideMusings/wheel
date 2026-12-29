@@ -86,12 +86,12 @@ impl Client {
     }
 
     pub fn draft(&self, agent: &str) -> String {
-        self.drafts.get(agent).cloned().unwrap_or_default()
+        self.drafts.get(&self.keys.of(agent)).cloned().unwrap_or_default()
     }
 
     /// Whether `agent`'s composer holds a message to send: text or files.
     pub(super) fn holds_message(&self, agent: &str) -> bool {
-        self.drafts.get(agent).is_some_and(|d| !d.trim().is_empty()) || self.holds_attachments(agent)
+        self.drafts.get(&self.keys.of(agent)).is_some_and(|d| !d.trim().is_empty()) || self.holds_attachments(agent)
     }
 
     /// The line under `agent`'s composer while dictation works for it.
@@ -258,7 +258,7 @@ impl Client {
     /// Keep `text` for `agent`: on the voice bar while voice talks to it, else in its draft.
     pub fn keep_unsent(&mut self, agent: &str, text: &str) {
         if self.voice.as_ref().is_some_and(|s| s.agent == agent) {
-            let kept = self.unsent.entry(agent.to_owned()).or_default();
+            let kept = self.unsent.entry(self.keys.of(agent)).or_default();
             *kept = crate::dictation::dictated(kept, text);
         } else {
             let draft = self.draft(agent);
@@ -268,7 +268,7 @@ impl Client {
 
     /// Voice is leaving `agent`: what it kept goes where the person can still send it.
     fn unsent_to_draft(&mut self, agent: &str) {
-        if let Some(text) = self.unsent.remove(agent) {
+        if let Some(text) = self.unsent.remove(&self.keys.of(agent)) {
             let draft = self.draft(agent);
             self.set_draft(agent, crate::dictation::dictated(&draft, &text));
         }
@@ -326,7 +326,7 @@ impl Client {
         // Whether these arrived is unknown, so they are kept for the person to send, never sent unasked.
         for (agent, text) in std::mem::take(&mut self.spoken_reqs).into_values() {
             self.keep_unsent(&agent, &text);
-            self.composer_errors.insert(agent, "The connection dropped; this may not have been sent.".into());
+            self.composer_errors.insert(self.keys.of(&agent), "The connection dropped; this may not have been sent.".into());
         }
         let Some(s) = self.voice.as_mut() else { return };
         s.link_down();
@@ -354,7 +354,7 @@ impl Client {
         let Some((agent, reclaiming)) = self.voice.as_ref().filter(|s| s.claim_req == Some(req)).map(|s| (s.agent.clone(), s.reclaiming)) else { return };
         self.close_voice();
         let why = if reclaiming { "Voice mode moved to another device.".to_owned() } else { format!("Voice mode could not start: {message}") };
-        self.composer_errors.insert(agent, why);
+        self.composer_errors.insert(self.keys.of(&agent), why);
     }
 
     /// The `voice` lease changed hands: another client taking it ends voice mode here.
@@ -367,7 +367,7 @@ impl Client {
         s.holder = None;
         let agent = s.agent.clone();
         self.close_voice();
-        self.composer_errors.insert(agent, "Voice mode moved to another device.".into());
+        self.composer_errors.insert(self.keys.of(&agent), "Voice mode moved to another device.".into());
     }
 
     /// `agent`'s turn ended: in voice mode its reply is spoken, unless wheeld streams what the
@@ -441,7 +441,7 @@ impl Client {
             "download" => speech::send(Cmd::VoiceDownload),
             "retry" => {
                 if let Some(agent) = self.voice.as_ref().map(|s| s.agent.clone())
-                    && let Some(text) = self.unsent.remove(&agent)
+                    && let Some(text) = self.unsent.remove(&self.keys.of(&agent))
                 {
                     self.say(&agent, text);
                 }
@@ -552,7 +552,7 @@ impl Client {
         // The person's words as they speak. The spacer keeps a short line at the left; a long one
         // is cut at its start, so the newest words stay in view.
         let heard = Some(v.heard.clone()).filter(|h| v.problem.is_none() && !v.muted && !h.is_empty() && (v.over || matches!(v.phase, Phase::Hearing | Phase::Transcribing)));
-        let unsent = self.unsent.get(agent);
+        let unsent = self.unsent.get(&self.keys.of(agent));
         let note = note.or_else(|| unsent.map(|u| (u.clone(), crate::racks::TEXT_PRIMARY)));
         let text = div().flex_1().min_w_0().overflow_hidden().text_sm().whitespace_nowrap();
         let text = match heard {
@@ -591,7 +591,7 @@ impl Client {
             .child(text)
             .children(download)
             .when(unsent.is_some(), |d| {
-                let why = self.composer_errors.get(agent).map_or_else(|| "Send again".to_owned(), |w| format!("Send again: {w}"));
+                let why = self.composer_errors.get(&self.keys.of(agent)).map_or_else(|| "Send again".to_owned(), |w| format!("Send again: {w}"));
                 d.child(button("retry", "arrow.clockwise", "↻", false, cx).tooltip(crate::tooltip::tip(&why)))
             })
             .child(div().flex_shrink(1.).min_w_0().overflow_hidden().flex().items_center().gap(px(6.)).children(config))

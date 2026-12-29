@@ -89,7 +89,7 @@ impl Client {
             Some(state.value().to_string())
         });
         if let Some(value) = done {
-            self.drafts.insert(agent.to_owned(), value);
+            self.drafts.insert(self.keys.of(agent), value);
         }
     }
 
@@ -124,7 +124,7 @@ impl Client {
     /// Copy or cut in the composer with a chip selected takes its link or pane, not the tag. True
     /// when it did, and the input's own copy must not run.
     fn copy_link(&mut self, agent: &str, cut: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(input) = self.inputs.get(agent).cloned() else { return false };
+        let Some(input) = self.inputs.get(&self.keys.of(agent)).cloned() else { return false };
         let done = input.update(cx, |state, cx| {
             let selected = state.selected_text_range(false, window, cx)?.range;
             let text = state.text_for_range(selected, &mut None, window, cx)?;
@@ -140,7 +140,7 @@ impl Client {
         if let Some(value) = &done
             && cut
         {
-            self.drafts.insert(agent.to_owned(), value.clone());
+            self.drafts.insert(self.keys.of(agent), value.clone());
             self.draft_edited(agent);
         }
         done.is_some()

@@ -13,6 +13,7 @@ pub use card_rows::PAGE_H as CARD_PAGE_H;
 mod closing;
 mod commands;
 mod composer;
+use composer::{ComposerKey, ComposerKeys};
 mod mention;
 #[cfg(test)]
 mod composer_tests;
@@ -384,9 +385,11 @@ pub struct Client {
     attached: HashSet<String>,
     /// The pane with the keyboard, and what has been typed to each agent and not yet sent.
     pub focus: Focus,
-    drafts: HashMap<String, String>,
+    drafts: HashMap<ComposerKey, String>,
+    /// The pane each agent's composer state is filed under.
+    keys: ComposerKeys,
     /// Each composer's command list: its highlight and whether Esc shut it.
-    pickers: HashMap<String, crate::composer::Picker>,
+    pickers: HashMap<ComposerKey, crate::composer::Picker>,
     /// What each `@` chip in a draft stands for, by its tag (`pane_mention`).
     pane_chips: crate::pane_mention::Chips,
     /// The link each link tag in a draft stands for, and its page's title (`link_chips`).
@@ -394,7 +397,7 @@ pub struct Client {
     /// Each link asked for its title and icon; the icon once it arrives.
     link_icons: HashMap<String, Option<std::sync::Arc<gpui::RenderImage>>>,
     /// The files each agent's composer holds for its next message.
-    attachments: HashMap<String, crate::composer::Tray>,
+    attachments: HashMap<ComposerKey, crate::composer::Tray>,
     /// Files dragged from outside the window and held over an agent's composer: the agent and
     /// the paths, attached when they are released there.
     file_drag: Option<(String, Vec<std::path::PathBuf>)>,
@@ -418,19 +421,19 @@ pub struct Client {
     /// The folder each empty pane's bookmarks were last asked for, and when.
     bookmarks_asked: HashMap<String, (String, std::time::Instant)>,
     /// wheeld's last refusal of a request about an agent's messages, shown under its composer.
-    composer_errors: HashMap<String, String>,
+    composer_errors: HashMap<ComposerKey, String>,
     /// Spoken turns wheeld has not answered yet: request, then agent and words.
     spoken_reqs: HashMap<u64, (String, String)>,
     /// Spoken words wheeld did not take, by agent, kept on the voice bar to send again.
-    unsent: HashMap<String, String>,
+    unsent: HashMap<ComposerKey, String>,
     /// Each agent's composer text input, made when its composer is first drawn. `drafts` stays
     /// the model every other piece reads; an edit in the input copies into it.
-    inputs: HashMap<String, gpui::Entity<InputState>>,
+    inputs: HashMap<ComposerKey, gpui::Entity<InputState>>,
     /// Each open one-line field (`fields`).
     fields: HashMap<fields::FieldId, fields::Field>,
     /// Agents whose draft changed by the client (a picked command, a restored message, a send)
     /// and whose input has not taken the new text yet.
-    stale_inputs: HashSet<String>,
+    stale_inputs: HashSet<ComposerKey>,
     /// GPUI delivers keys only to a focused element: the root holds this for good, while the
     /// keyboard itself moves between the window's views by AppKit's first responder.
     handle: FocusHandle,
@@ -486,7 +489,7 @@ pub struct Client {
     /// The placeholder, hint and snippets around an agent's composer, resolved per space.
     pub composer_looks: HashMap<Option<String>, crate::composer::Look>,
     /// The placeholder each agent's composer input was last given.
-    composer_placeholders: HashMap<String, String>,
+    composer_placeholders: HashMap<ComposerKey, String>,
     /// The dictate chord while it is held (`composer::TalkHold`).
     talk_hold: crate::composer::TalkHold,
     /// The agents wheeld lists, for the home each harness keeps its login in.
@@ -818,7 +821,7 @@ impl Client {
         Self {
             win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), ring: Default::default(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), popovers: Rc::default(), card_frames: vec![], toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
-            native_panes: vec![], awaiting_layout: true, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, follows_focus: false, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), pickers: HashMap::new(), pane_chips: Default::default(), link_chips: Default::default(), link_icons: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), spoken_reqs: HashMap::new(), unsent: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
+            native_panes: vec![], awaiting_layout: true, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, follows_focus: false, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), keys: Default::default(), pickers: HashMap::new(), pane_chips: Default::default(), link_chips: Default::default(), link_icons: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), spoken_reqs: HashMap::new(), unsent: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), settings_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], footer_drawn: HashMap::new(), strip_drawn: None, plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(), item_actions: HashMap::new(),
@@ -1251,7 +1254,15 @@ impl Client {
             layout.keep_statuses(&self.spaces);
         }
         let old_root = self.space().map(|s| s.root.clone());
+        // Read the outgoing layout too: it names the agents whose composers are about to move.
+        self.keys.learn(&self.spaces);
         self.spaces = layout.spaces;
+        for key in self.keys.learn(&self.spaces) {
+            // wheeld deleted the pane's uploads with the old agent; the chips send again.
+            if let Some(tray) = self.attachments.get_mut(&key) {
+                tray.restage();
+            }
+        }
         self.awaiting_layout = false;
         if self.parked {
             self.close_unkept_views();
@@ -3248,7 +3259,7 @@ impl Client {
         let list_h = composer::command_list_height(rows.len()) + mention::list_height(mention.as_ref().map(|(_, listed, _)| listed.len())) + prompt_h;
         let list = agent.zip(prefix).filter(|_| !rows.is_empty()).map(|(a, prefix)| composer::command_list(a, harness, &rows, at, prefix, &self.controls, cx))
             .or_else(|| mention.map(|(a, listed, at)| {
-                let query = self.drafts.get(a).and_then(|d| crate::pane_mention::query(d)).unwrap_or_default().to_owned();
+                let query = self.drafts.get(&self.keys.of(a)).and_then(|d| crate::pane_mention::query(d)).unwrap_or_default().to_owned();
                 self.mention_list(a, &listed, at, &query, cx)
             }));
         let prompt = agent.filter(|_| prompt_h > 0.).map(|a| if typing { composer::dictation_prompt(a, &self.speech.dictation, &self.speech.manage.chosen, &self.controls, cx) } else { self.voice_prompt(a, cx) });
@@ -3257,7 +3268,7 @@ impl Client {
             (list, prompt) => list.or(prompt),
         };
         // wheeld's refusal, else dictation's note, drawn grey.
-        let refusal = agent.and_then(|a| self.composer_errors.get(a)).cloned();
+        let refusal = agent.and_then(|a| self.composer_errors.get(&self.keys.of(a))).cloned();
         let note = agent.filter(|_| refusal.is_none()).and_then(|a| self.dictation_note(a));
         let muted = note.is_some();
         let error = refusal.or(note);
@@ -3267,7 +3278,7 @@ impl Client {
         let chips_h = if typing { self.above_composer_height(agent, box_w - 2. * PAD) } else { 0. };
         let hint = agent.filter(|_| typing).and_then(|_| composer::hint_line(&look.hint));
         let snippets = agent.and_then(|a| composer::snippet_row(a, &p.leaf.id, &look.snippets, &self.controls, cx));
-        let chips = agent.zip(agent.and_then(|a| self.attachments.get(a))).filter(|(_, tray)| !tray.is_empty()).map(|(a, tray)| composer::attachment_chips(a, tray, box_w - 2. * PAD, || title::symbol(&self.symbols, "doc", 14., crate::racks::TEXT_SECONDARY), &self.controls, cx));
+        let chips = agent.zip(agent.and_then(|a| self.attachments.get(&self.keys.of(a)))).filter(|(_, tray)| !tray.is_empty()).map(|(a, tray)| composer::attachment_chips(a, tray, box_w - 2. * PAD, || title::symbol(&self.symbols, "doc", 14., crate::racks::TEXT_SECONDARY), &self.controls, cx));
         let plus = agent.map(|a| {
             let items = self.plus_items(a);
             let button = composer::plus_button(a, menu.as_deref() == Some(composer::PLUS_MENU), self.menu_at, &items, title::symbol(&self.symbols, "plus", 14., crate::racks::TEXT_PRIMARY), &self.controls, cx);
@@ -4274,7 +4285,7 @@ impl Client {
                     let streaming = live && t.busy() && ix + 1 == t.rows.len();
                     let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), (u64::MAX, u64::MAX), false, Rc::new(vec![]), String::new()));
                     // Its boxes show what the composer holds ticked.
-                    let ticks = wheel_chat::marks::ticked_lines(self.drafts.get(agent).cloned().unwrap_or_default());
+                    let ticks = wheel_chat::marks::ticked_lines(self.drafts.get(&self.keys.of(agent)).cloned().unwrap_or_default());
                     if entry.0 != *x || entry.1 != generation || entry.2 != streaming || entry.4 != ticks {
                         let drawn = wheel_chat::marks::reply_markdown(x.clone(), ticks.clone());
                         let blocks = Rc::new(self.linked_blocks(agent, &markdown::parse(&drawn), streaming));

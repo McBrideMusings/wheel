@@ -90,7 +90,7 @@ impl Client {
         let Some((agent, _)) = self.focused_agent() else { return false };
         let Some((_, perm)) = self.composer_perm(&agent) else { return false };
         // The composer on screen is the focused agent's, whoever asks: a draft there means Return sends it.
-        let draft_empty = self.drafts.get(&agent).is_none_or(|d| d.trim().is_empty()) && !self.holds_attachments(&agent);
+        let draft_empty = self.drafts.get(&self.keys.of(&agent)).is_none_or(|d| d.trim().is_empty()) && !self.holds_attachments(&agent);
         let Some(answer) = Answer::for_key(&k.key, k.modifiers.platform, k.modifiers.shift || k.modifiers.control || k.modifiers.alt, draft_empty) else { return false };
         let Some(option) = answer.option(perm) else { return false };
         let (id, choice) = (perm.id.clone(), option.id.clone());
