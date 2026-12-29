@@ -154,7 +154,7 @@ public struct TranscriptView: View {
         }
         // A hardware keyboard's printable key typed over the transcript goes to the composer;
         // the Mac does the same from its key monitor, which sees the table view's keys.
-        .focusable()
+        .focusable(HardwareKeyboard.shared.connected)
         .focusEffectDisabled()
         .onKeyPress(phases: .down) { press in
             guard press.modifiers.isDisjoint(with: [.command, .control, .option]),
