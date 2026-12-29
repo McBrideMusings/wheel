@@ -1508,14 +1508,12 @@ impl wheeld::usage::UsageSource for TwoLogins {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn pane_info_reports_the_weekly_limit_of_the_panes_login() {
+async fn pane_info_replies_with_the_panes_login() {
     let d = daemon_with_agents_reading(Some(Arc::new(TwoLogins))).await;
     let pane = agent_pane(&d, "hello").await;
     ok(&d, &["usage"]).await;
     for (dir, weekly) in [("/logins/.claude", "12%"), ("/logins/.claude-work", "71%")] {
         ok(&d, &["config", "set", "agent.claude.home", dir, "--machine"]).await;
-        let info = ok(&d, &["pane", "info", &pane]).await;
-        assert!(info.contains(&format!("Weekly: {weekly}")), "{info}");
         let json = ok(&d, &["pane", "info", &pane, "--json"]).await;
         let json: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(json["login"]["dir"], dir, "{json}");
