@@ -304,9 +304,12 @@ final class PhoneModel {
     private var serverBehindKey: String { "serverBehind.\(saved?.key ?? "")" }
 
 
+    /// The largest file this server takes as an upload.
+    private var uploadMaxBytes: Int { host?.uploadLimitMB.map { $0 << 20 } ?? Uploads.defaultMaxBytes }
+
     /// The upload client for the connected Mac, with this device's current credential.
     private func uploads() -> Uploads? {
-        daemonHTTP().map { Uploads(client: $0.client, daemon: $0.url, token: $0.token) }
+        daemonHTTP().map { Uploads(client: $0.client, daemon: $0.url, token: $0.token, maxBytes: uploadMaxBytes) }
     }
 
     /// Sends the file at `url` (one the document picker handed over) to this Mac as `pane`'s upload and returns the path it was stored at.
@@ -1535,6 +1538,7 @@ final class PhoneModel {
         for (pane, agent) in agentPanes where trays[pane] == nil {
             let tray = AttachmentTray(pane: pane, agent: agent)
             tray.uploads = { [weak self] in self?.uploads() }
+            tray.limit = { [weak self] in self?.uploadMaxBytes ?? Uploads.defaultMaxBytes }
             trays[pane] = tray
         }
         guard let client else { return }
@@ -2556,6 +2560,10 @@ final class PhoneModel {
     /// so the screen asks again for its own.
     private func receivedSettings(_ list: [SettingInfo], for space: String?, req: UInt64?) {
         if let schemes = list.first(where: { $0.key == "links.schemes" }) { pageDaemon.linkSchemes = schemes.value }
+        if let mb = list.first(where: { $0.key == "uploads.file_limit" }).flatMap({ Int($0.value) }), host != nil, host?.uploadLimitMB != mb {
+            Log.info("uploads.file_limit = \(mb) MB")
+            host?.uploadLimitMB = mb
+        }
         if let host {
             let (renamed, seen) = host.renamed(by: list, seen: identitySeen)
             identitySeen = seen

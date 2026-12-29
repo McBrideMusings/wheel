@@ -6436,6 +6436,31 @@ async fn a_file_put_to_an_agent_pane_is_stored_for_its_agent_and_goes_with_the_p
     assert!(big.starts_with("HTTP/1.1 413"), "{big}");
     assert!(!path.parent().unwrap().join("1-big.bin").exists());
 
+    // This machine's `uploads.file_limit` is the limit from the next upload on, and status says so.
+    let mut ws = connect(&url).await;
+    send(&mut ws, ClientMsg::SettingSet { req: Some(9801), key: "uploads.file_limit".into(), value: "25".into(), space: None, machine: true }).await;
+    while !matches!(recv(&mut ws).await, ServerMsg::Settings { req: Some(9801), .. }) {}
+    send(&mut ws, ClientMsg::Status { req: Some(9802) }).await;
+    loop {
+        if let ServerMsg::Status { req: Some(9802), host, .. } = recv(&mut ws).await {
+            assert_eq!(host.upload_limit_mb, 25);
+            break;
+        }
+    }
+    let over = {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "PUT /uploads/{pane}/big.bin HTTP/1.1\r\nHost: {addr}\r\n{head}Content-Length: {}\r\nConnection: close\r\n\r\n",
+            (25 << 20) + 1
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        let _ = stream.read_to_string(&mut response).await;
+        response
+    };
+    assert!(over.starts_with("HTTP/1.1 413") && over.ends_with("over 25 MB"), "{over}");
+
     // DELETE takes one back; a name that leaves the directory is refused.
     let (status, _) = common::http(addr, "DELETE", &format!("/uploads/{pane}/2-My_Photo.jpg"), &bearer, b"").await;
     assert_eq!(status, 204);

@@ -904,6 +904,14 @@ impl Model {
         }
     }
 
+    /// The largest file this window's server takes as an upload, in bytes.
+    pub fn upload_limit(&self) -> u64 {
+        match self.host.as_ref().map(|h| h.upload_limit_mb) {
+            Some(mb) if mb > 0 => u64::from(mb) << 20,
+            _ => wheel_proto::UPLOAD_MAX_BYTES,
+        }
+    }
+
     /// A topic page's rows: the keys the shown layer takes whose title, description or key
     /// contains the search text.
     pub fn topic_rows(&self, topic: Topic) -> Vec<&SettingInfo> {
@@ -1021,6 +1029,8 @@ mod tests {
             choice_names: vec![],
             min: None,
             max: None,
+            step: None,
+            unit: None,
             machine_file: "/Users/me/.wheel/wheel.toml".into(),
             project_file: Some("/Users/me/p/wheel.toml".into()),
         }
@@ -1244,7 +1254,7 @@ mod tests {
         let logs = LogShipping { url: "https://l".into(), state: "failing".into(), last_ok_ms: None, waiting_bytes: 2048, error: Some("401".into()) };
         assert_eq!(log_shipping_title(Some(&logs)), "Failing: 401");
         assert_eq!(log_shipping_detail(Some(&logs)).as_deref(), Some("2 KB waiting on this Mac."));
-        let host = HostAccess { exe: "/x".into(), source: String::new(), folders: vec![
+        let host = HostAccess { exe: "/x".into(), source: String::new(), upload_limit_mb: 0, folders: vec![
             wheel_proto::FolderAccess { path: "/Users/me/Desktop".into(), allowed: true, waiting: false, error: None },
             wheel_proto::FolderAccess { path: "/Users/me/Documents".into(), allowed: false, waiting: false, error: Some("denied".into()) },
         ], ..Default::default() };

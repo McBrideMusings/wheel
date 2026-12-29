@@ -27,6 +27,9 @@ final class AttachmentTray {
     /// The most the tray holds in bytes not yet stored on the Mac, so a large pick fails its chip
     /// rather than having iOS end the app for its memory.
     static let maxHeld = 200 << 20
+    /// The largest file this pane's server takes, as it last said.
+    @ObservationIgnored var limit: () -> Int = { Uploads.defaultMaxBytes }
+    var maxBytes: Int { limit() }
     /// Where uploads go: set by the model at each connect, nil while there is no connection.
     @ObservationIgnored var uploads: (() -> Uploads?)?
     @ObservationIgnored private var running: (id: UUID, task: Task<Void, Never>)?
@@ -68,10 +71,10 @@ final class AttachmentTray {
         let thumbnail = isImage ? Self.thumbnail(data) : thumbnail
         Log.info("attach \(name): \(data.count) bytes\(isImage ? ", image" : "")")
         var refused: String?
-        if data.count > Uploads.maxBytes {
-            refused = "over \(Uploads.maxBytes >> 20) MB"
-            Log.info("upload \(name) refused here: \(data.count) bytes is over \(Uploads.maxBytes >> 20) MB")
-        } else if held + data.count > Self.maxHeld {
+        if data.count > maxBytes {
+            refused = "over \(maxBytes >> 20) MB"
+            Log.info("upload \(name) refused here: \(data.count) bytes is over \(maxBytes >> 20) MB")
+        } else if held + data.count > max(Self.maxHeld, maxBytes) {
             refused = "send or remove the others first"
             Log.info("upload \(name) held back: \(held) bytes already waiting")
         }
@@ -99,9 +102,9 @@ final class AttachmentTray {
 
     /// A file too large to read in, shown failed without its bytes ever loaded.
     func addTooLarge(name: String, bytes: Int) {
-        Log.info("upload \(name) refused here: \(bytes) bytes is over \(Uploads.maxBytes >> 20) MB")
+        Log.info("upload \(name) refused here: \(bytes) bytes is over \(maxBytes >> 20) MB")
         items.append(Item(chip: ComposerAttachment(id: UUID(), name: name, detail: Self.size(bytes), thumbnail: nil,
-                                                   state: .failed("over \(Uploads.maxBytes >> 20) MB")), data: nil))
+                                                   state: .failed("over \(maxBytes >> 20) MB")), data: nil))
     }
 
     /// A pick that could not be read on the phone.
@@ -267,12 +270,12 @@ enum AttachmentMedia {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let name = url.lastPathComponent
         let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
-        if let bytes = values?.fileSize, bytes > Uploads.maxBytes {
+        if let bytes = values?.fileSize, bytes > tray.maxBytes {
             tray.addTooLarge(name: name, bytes: bytes)
             return
         }
         do {
-            let data = try Data(contentsOf: url)
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
             let type = values?.contentType ?? UTType(filenameExtension: url.pathExtension)
             let ready = prepared(data, name: name, type: type)
             tray.add(ready.data, name: ready.name, isImage: ready.isImage)
@@ -292,9 +295,9 @@ enum AttachmentMedia {
             if scoped { url.stopAccessingSecurityScopedResource() }
             if consume { try? FileManager.default.removeItem(at: url) }
         }
-        if let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes > Uploads.maxBytes {
+        if let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes > tray.maxBytes {
             if let chip {
-                tray.lost(chip, name: name, why: "over \(Uploads.maxBytes >> 20) MB")
+                tray.lost(chip, name: name, why: "over \(tray.maxBytes >> 20) MB")
             } else {
                 tray.addTooLarge(name: name, bytes: bytes)
             }
@@ -309,7 +312,7 @@ enum AttachmentMedia {
             generator.maximumSize = CGSize(width: 0, height: 192)
             let frame = try? await generator.image(at: .zero).image
             do {
-                let data = try Data(contentsOf: url)
+                let data = try Data(contentsOf: url, options: .mappedIfSafe)
                 tray.fill(id, data, name: name, thumbnail: frame.flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.7) })
                 if filmed, tray.refused(id) { await keep(url) }
             } catch {

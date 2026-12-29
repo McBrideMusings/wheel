@@ -25,8 +25,12 @@ public struct UploadFailed: Error, LocalizedError, Equatable {
 /// with the body, `DELETE /uploads/<pane>/<stored name>` to take one back. The connection pins the
 /// pairing's certificate (`PinnedHTTP`) and carries the device's credential as a bearer token.
 public struct Uploads: Sendable {
-    /// The largest file the Mac takes: `UPLOAD_MAX_BYTES` in `proto/src/lib.rs`.
-    public static let maxBytes = 100 << 20
+    /// The largest file a server takes when it names no limit: `UPLOAD_MAX_BYTES` in
+    /// `proto/src/lib.rs`.
+    public static let defaultMaxBytes = 100 << 20
+
+    /// The largest file this server takes.
+    public let maxBytes: Int
 
     private let client: PinnedHTTP
     private let base: URL
@@ -34,7 +38,8 @@ public struct Uploads: Sendable {
 
     /// `daemon` is the pairing's WebSocket address (`wss://host:port/ws`); uploads go to the same
     /// host and port over HTTPS.
-    public init(client: PinnedHTTP, daemon: URL, token: String) {
+    public init(client: PinnedHTTP, daemon: URL, token: String, maxBytes: Int = Uploads.defaultMaxBytes) {
+        self.maxBytes = maxBytes
         self.client = client
         self.token = token
         var parts = URLComponents(url: daemon, resolvingAgainstBaseURL: false) ?? URLComponents()
@@ -56,7 +61,7 @@ public struct Uploads: Sendable {
         pane: String,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> UploadedFile {
-        guard data.count <= Self.maxBytes else { throw UploadFailed("over \(Self.maxBytes >> 20) MB") }
+        guard data.count <= maxBytes else { throw UploadFailed("over \(maxBytes >> 20) MB") }
         var request = URLRequest(url: address(pane: pane, name: name))
         request.httpMethod = "PUT"
         request.httpBody = data
@@ -95,7 +100,7 @@ public struct Uploads: Sendable {
         switch status {
         case 401: return UploadFailed("the Mac refused this phone's credential")
         case 404: return UploadFailed(said.isEmpty ? "the agent pane is gone" : said)
-        case 413: return UploadFailed(said.isEmpty ? "over \(maxBytes >> 20) MB" : said)
+        case 413: return UploadFailed(said.isEmpty ? "the file is too large" : said)
         default: return UploadFailed(said.isEmpty ? "the Mac answered \(status)" : said)
         }
     }

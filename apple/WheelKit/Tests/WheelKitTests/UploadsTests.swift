@@ -26,7 +26,7 @@ import Testing
     }
 
     @Test func aRefusalSaysWhyInWords() {
-        #expect(Uploads.failure(status: 413, body: Data()).reason == "over 100 MB")
+        #expect(Uploads.failure(status: 413, body: Data()).reason == "the file is too large")
         #expect(Uploads.failure(status: 404, body: Data("no agent pane p9".utf8)).reason == "no agent pane p9")
         #expect(Uploads.failure(status: 401, body: Data()).reason == "the Mac refused this phone's credential")
     }
@@ -35,5 +35,10 @@ import Testing
         let json = #"{"path":"/Users/x/Library/Application Support/wheel/uploads/p3/1-a.jpg","name":"1-a.jpg","bytes":42}"#
         let file = try JSONDecoder().decode(UploadedFile.self, from: Data(json.utf8))
         #expect(file == UploadedFile(path: "/Users/x/Library/Application Support/wheel/uploads/p3/1-a.jpg", name: "1-a.jpg", bytes: 42))
+    }
+
+    @Test func aServerNamesItsOwnUploadLimit() throws {
+        let host = try JSONDecoder().decode(HostAccess.self, from: Data(#"{"exe":"/w","upload_limit_mb":250,"folders":[]}"#.utf8))
+        #expect(host.uploadLimitMB == 250)
     }
 }

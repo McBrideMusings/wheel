@@ -26,7 +26,7 @@ use axum::routing::put;
 use axum::{Extension, Json, Router};
 use futures_util::StreamExt;
 use tokio::io::AsyncWriteExt;
-use wheel_proto::{plain_name, UPLOAD_MAX_BYTES};
+use wheel_proto::plain_name;
 
 use crate::server::{AppState, Listener};
 
@@ -48,16 +48,16 @@ enum Bound {
 }
 
 /// How many bytes an upload to a pane whose uploads hold `used` may take, with `free` bytes free
-/// on the disk, and which limit that is.
-fn room(used: u64, free: u64) -> (u64, Bound) {
+/// on the disk and a file limit of `file`, and which limit that is.
+fn room(used: u64, free: u64, file: u64) -> (u64, Bound) {
     let pane = PANE_MAX_BYTES.saturating_sub(used);
     let disk = free.saturating_sub(FREE_FLOOR_BYTES);
-    if disk < pane && disk < UPLOAD_MAX_BYTES {
+    if disk < pane && disk < file {
         (disk, Bound::Disk)
-    } else if pane < UPLOAD_MAX_BYTES {
+    } else if pane < file {
         (pane, Bound::Pane)
     } else {
-        (UPLOAD_MAX_BYTES, Bound::File)
+        (file, Bound::File)
     }
 }
 
@@ -66,9 +66,9 @@ fn mb(bytes: u64) -> u64 {
 }
 
 /// The answer to an upload that would pass `bound`.
-fn over(bound: Bound, pane: &str, used: u64, free: u64) -> (StatusCode, String) {
+fn over(bound: Bound, pane: &str, used: u64, free: u64, file: u64) -> (StatusCode, String) {
     match bound {
-        Bound::File => (StatusCode::PAYLOAD_TOO_LARGE, format!("over {} MB", mb(UPLOAD_MAX_BYTES))),
+        Bound::File => (StatusCode::PAYLOAD_TOO_LARGE, format!("over {} MB", mb(file))),
         Bound::Pane => (
             StatusCode::PAYLOAD_TOO_LARGE,
             format!(
@@ -307,8 +307,9 @@ async fn put_upload(
         .and_then(|v| v.parse::<u64>().ok());
     let used = held(&dir);
     let free = disk_free(&state.instance_dir);
-    let (limit, bound) = room(used, free);
-    let too_big = || over(bound, &pane, used, free);
+    let file = state.upload_limit();
+    let (limit, bound) = room(used, free, file);
+    let too_big = || over(bound, &pane, used, free, file);
     if declared.is_some_and(|n| n > limit) {
         let (status, why) = too_big();
         return refuse(&pane, status, why);
@@ -347,9 +348,9 @@ async fn put_upload(
                 format!("agent pane {pane} closed during the upload"),
             ))
         } else if now + received > PANE_MAX_BYTES {
-            Err(over(Bound::Pane, &pane, now, free_now))
+            Err(over(Bound::Pane, &pane, now, free_now, file))
         } else if free_now < FREE_FLOOR_BYTES {
-            Err(over(Bound::Disk, &pane, now, free_now + received))
+            Err(over(Bound::Disk, &pane, now, free_now + received, file))
         } else if let Err(e) = std::fs::create_dir_all(&dir) {
             Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -499,15 +500,18 @@ mod tests {
 
     #[test]
     fn room_is_the_tightest_of_file_pane_and_disk() {
+        const FILE: u64 = 100 << 20;
         let plenty = u64::MAX;
-        assert_eq!(room(0, plenty), (UPLOAD_MAX_BYTES, Bound::File));
-        assert_eq!(room(PANE_MAX_BYTES - 5, plenty), (5, Bound::Pane));
-        assert_eq!(room(PANE_MAX_BYTES + 5, plenty), (0, Bound::Pane));
-        assert_eq!(room(0, FREE_FLOOR_BYTES + 7), (7, Bound::Disk));
-        assert_eq!(room(0, FREE_FLOOR_BYTES / 2), (0, Bound::Disk));
-        assert_eq!(room(PANE_MAX_BYTES - 5, FREE_FLOOR_BYTES + 3), (3, Bound::Disk));
-        assert_eq!(over(Bound::Disk, "p1", 0, 3 << 20).0, StatusCode::INSUFFICIENT_STORAGE);
-        assert!(over(Bound::Pane, "p1", 1000 << 20, 0).1.starts_with("p1's uploads hold 1000 MB of the 1024 MB"));
+        assert_eq!(room(0, plenty, FILE), (FILE, Bound::File));
+        assert_eq!(room(PANE_MAX_BYTES - 5, plenty, FILE), (5, Bound::Pane));
+        assert_eq!(room(PANE_MAX_BYTES + 5, plenty, FILE), (0, Bound::Pane));
+        assert_eq!(room(0, FREE_FLOOR_BYTES + 7, FILE), (7, Bound::Disk));
+        assert_eq!(room(0, FREE_FLOOR_BYTES / 2, FILE), (0, Bound::Disk));
+        assert_eq!(room(PANE_MAX_BYTES - 5, FREE_FLOOR_BYTES + 3, FILE), (3, Bound::Disk));
+        assert_eq!(room(0, plenty, 25 << 20), (25 << 20, Bound::File));
+        assert_eq!(over(Bound::File, "p1", 0, 0, 25 << 20).1, "over 25 MB");
+        assert_eq!(over(Bound::Disk, "p1", 0, 3 << 20, FILE).0, StatusCode::INSUFFICIENT_STORAGE);
+        assert!(over(Bound::Pane, "p1", 1000 << 20, 0, FILE).1.starts_with("p1's uploads hold 1000 MB of the 1024 MB"));
     }
 
     #[test]

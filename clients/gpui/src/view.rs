@@ -626,6 +626,8 @@ pub struct Client {
     settings_status_poll: bool,
     /// What the keyboard types into while the Settings window is open.
     pub settings_edit: Option<SettingsEdit>,
+    /// Each slider a settings page draws: its state, and the value of the file it was made from.
+    settings_sliders: HashMap<crate::settings::Field, (gpui::Entity<gpui_component::slider::SliderState>, gpui::Subscription, f32)>,
     /// The Settings page's scroll, which the debug server's `/settings?action=scroll` moves.
     settings_scroll: ScrollHandle,
     settings_pane_scroll: ScrollHandle,
@@ -822,7 +824,7 @@ impl Client {
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), settings_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], footer_drawn: HashMap::new(), strip_drawn: None, plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(), item_actions: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, picker_card: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
-            settings_open: false, settings_pane_asked: None, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_scroll: ScrollHandle::new(), settings_pane_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
+            settings_open: false, settings_pane_asked: None, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_sliders: HashMap::new(), settings_scroll: ScrollHandle::new(), settings_pane_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), shortcuts: wheel_gpui_core::prefs::Store::shared((!hidden).then(wheel_gpui_core::prefs::Store::<pane_picker::Shortcuts>::default_file)), shortcut_query: String::new(), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), usage_open: false, usage_refreshing: false,
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], mcp_logos: Default::default(), mcp_width: Default::default(), pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
@@ -1020,6 +1022,11 @@ impl Client {
                                 match s.key.as_str() {
                                     // Machine-wide, whichever space the list was resolved for.
                                     "status.dots" => self.status_dots = status::listed(&s.value),
+                                    "uploads.file_limit" => {
+                                        if let (Some(host), Ok(mb)) = (self.settings.host.as_mut(), s.value.parse()) {
+                                            host.upload_limit_mb = mb;
+                                        }
+                                    }
                                     "chat.footer.artifact" => {
                                         self.footer_artifacts.insert(space.clone(), s.value.clone());
                                     }

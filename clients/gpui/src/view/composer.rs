@@ -627,7 +627,8 @@ impl Client {
             tray.upload_started(id);
             let (endpoint, target) = (self.endpoint.clone(), format!("/uploads/{pane}/{}", wheel_proto::hosts::query_value(&name)));
             let (done, answer) = futures::channel::oneshot::channel();
-            std::thread::spawn(move || done.send(composer::upload(&endpoint, &path, target)));
+            let limit = self.settings.upload_limit();
+            std::thread::spawn(move || done.send(composer::upload(&endpoint, &path, target, limit)));
             let agent = agent.to_owned();
             cx.spawn(async move |this, cx| {
                 let Ok(answer) = answer.await else { return };

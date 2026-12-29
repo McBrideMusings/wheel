@@ -1188,7 +1188,8 @@ async fn stored_paths(endpoint: &crate::daemon::Endpoint, pane: &str, picked: Ve
         let mut error = None;
         for path in &picked {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            match crate::composer::upload(&ep, path, format!("/uploads/{target}/{}", wheel_proto::hosts::query_value(&name))) {
+            // Another server's limit is its own to apply.
+            match crate::composer::upload(&ep, path, format!("/uploads/{target}/{}", wheel_proto::hosts::query_value(&name)), wheel_proto::UPLOAD_LIMIT_MAX_MB << 20) {
                 Ok(at) => stored.push(at),
                 Err(why) => {
                     error = Some(format!("{name}: {why}"));

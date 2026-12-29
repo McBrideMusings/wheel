@@ -971,13 +971,17 @@ public struct SettingInfo: Sendable, Equatable, Identifiable, Decodable {
     /// The bounds of an `int` or `float` key.
     public let min: Double?
     public let max: Double?
+    /// The step of a numeric key drawn as a slider between `min` and `max`, and what its number
+    /// counts; both nil for a key typed.
+    public let step: Double?
+    public let unit: String?
     /// The absolute path of this machine's `wheel.toml`, whether or not it exists yet.
     public let machineFile: String
     /// The absolute path of the `wheel.toml` of the space this list was resolved for; nil with no space.
     public let projectFile: String?
 
     private enum CodingKeys: String, CodingKey {
-        case key, value, origin, `default`, help, machine, project, problem, kind, choices, min, max
+        case key, value, origin, `default`, help, machine, project, problem, kind, choices, min, max, step, unit
         case machineOnly = "machine_only"
         case choiceNames = "choice_names"
         case machineFile = "machine_file"
@@ -1000,6 +1004,8 @@ public struct SettingInfo: Sendable, Equatable, Identifiable, Decodable {
         choiceNames = try c.decodeIfPresent([String].self, forKey: .choiceNames) ?? []
         min = try c.decodeIfPresent(Double.self, forKey: .min)
         max = try c.decodeIfPresent(Double.self, forKey: .max)
+        step = try c.decodeIfPresent(Double.self, forKey: .step)
+        unit = try c.decodeIfPresent(String.self, forKey: .unit)
         machineFile = try c.decodeIfPresent(String.self, forKey: .machineFile) ?? ""
         projectFile = try c.decodeIfPresent(String.self, forKey: .projectFile)
     }
@@ -1008,6 +1014,7 @@ public struct SettingInfo: Sendable, Equatable, Identifiable, Decodable {
                 machine: String? = nil, project: String? = nil, machineOnly: Bool = false,
                 problem: String? = nil, kind: SettingKind = .text, choices: [String] = [],
                 choiceNames: [String] = [], min: Double? = nil, max: Double? = nil,
+                step: Double? = nil, unit: String? = nil,
                 machineFile: String = "", projectFile: String? = nil) {
         self.machineFile = machineFile
         self.projectFile = projectFile
@@ -1016,6 +1023,8 @@ public struct SettingInfo: Sendable, Equatable, Identifiable, Decodable {
         self.choiceNames = choiceNames
         self.min = min
         self.max = max
+        self.step = step
+        self.unit = unit
         self.key = key
         self.value = value
         self.origin = origin
@@ -1221,10 +1230,17 @@ public struct HostAccess: Sendable, Equatable, Decodable {
     /// The icon of the host's mark (`laptop`, `rack`, ...); nil for the platform's own glyph.
     public var icon: String?
     public var platform: String?
+    /// The largest file it takes as an upload, in MB; nil from a server that predates it.
+    public var uploadLimitMB: Int?
     public var folders: [FolderAccess]
 
+    private enum CodingKeys: String, CodingKey {
+        case exe, source, id, name, color, icon, platform, folders
+        case uploadLimitMB = "upload_limit_mb"
+    }
+
     public init(exe: String, source: String? = nil, id: String? = nil, name: String? = nil, color: String? = nil,
-                icon: String? = nil, platform: String? = nil, folders: [FolderAccess]) {
+                icon: String? = nil, platform: String? = nil, uploadLimitMB: Int? = nil, folders: [FolderAccess]) {
         self.exe = exe
         self.source = source
         self.id = id
@@ -1232,6 +1248,7 @@ public struct HostAccess: Sendable, Equatable, Decodable {
         self.color = color
         self.icon = icon
         self.platform = platform
+        self.uploadLimitMB = uploadLimitMB
         self.folders = folders
     }
 

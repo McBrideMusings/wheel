@@ -1566,6 +1566,14 @@ impl AppState {
             .unwrap_or_default()
     }
 
+    /// The largest file an upload may be, in bytes, from this machine's `uploads.file_limit`.
+    pub(crate) fn upload_limit(&self) -> u64 {
+        self.setting(crate::settings::UPLOAD_FILE_LIMIT, None)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map_or(wheel_proto::UPLOAD_MAX_BYTES, |mb| mb << 20)
+    }
+
     /// Fill in who this wheeld is: its id, its name and colour from this machine's settings, and
     /// its platform (ADR-0057).
     fn identify(&self, host: &mut wheel_proto::HostAccess) {
@@ -1581,6 +1589,7 @@ impl AppState {
         host.platform = crate::identity::platform();
         host.pid = std::process::id();
         host.terms_carried = self.terms_carried.load(Ordering::SeqCst);
+        host.upload_limit_mb = (self.upload_limit() >> 20) as u32;
     }
 
     /// The log store's push URL from this machine's file, for this instance; empty when none is set.

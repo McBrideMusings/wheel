@@ -285,13 +285,13 @@ pub fn attachments_folder() -> PathBuf {
 /// and return the path wheeld stored it at, the one an agent there can read. A folder, a file over
 /// the limit or an answer other than success is an `Err` saying why. Blocks, so it runs off the
 /// window's thread.
-pub fn upload(endpoint: &crate::daemon::Endpoint, path: &Path, target: String) -> Result<String, String> {
+pub fn upload(endpoint: &crate::daemon::Endpoint, path: &Path, target: String, limit: u64) -> Result<String, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if meta.is_dir() {
         return Err("a folder cannot go to another machine".into());
     }
-    if meta.len() > wheel_proto::UPLOAD_MAX_BYTES {
-        return Err(format!("over {} MB", wheel_proto::UPLOAD_MAX_BYTES >> 20));
+    if meta.len() > limit {
+        return Err(format!("over {} MB", limit >> 20));
     }
     let body = std::fs::read(path).map_err(|e| e.to_string())?;
     let reply = endpoint.put(wheel_proto::fetch::Put { target, if_match: None, body })?;

@@ -49,8 +49,12 @@ pub const DEFAULT_INSTANCE: &str = "wheel";
 /// server's `ops`, and whether it can connect is `compat` (ADR-0050).
 pub const PROTOCOL_VERSION: u32 = 59;
 
-/// The largest file `PUT /uploads/<pane>/<name>` takes (protocol 3): 100 MB.
+/// The largest body `PUT /render/<id>` takes, and the file limit of `PUT /uploads/<pane>/<name>`
+/// (protocol 3) while `uploads.file_limit` is not set: 100 MB.
 pub const UPLOAD_MAX_BYTES: u64 = 100 << 20;
+
+/// The most `uploads.file_limit` can be set to, in MB.
+pub const UPLOAD_LIMIT_MAX_MB: u64 = 500;
 
 /// Where a client puts its answer to `render_pane` or `inspect_pane` `id` (a PNG, or with `film`
 /// the movie's frames and milliseconds and the movie), as the raw body of a `PUT` with its token.
@@ -2839,6 +2843,13 @@ pub struct SettingInfo {
     pub min: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<f64>,
+    /// The step of a numeric key a client draws as a slider between `min` and `max`; None for a
+    /// key typed or stepped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    /// What a slider's number counts, such as `MB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
     /// The absolute path of this machine's `wheel.toml`, whether or not it exists yet.
     #[serde(default)]
     pub machine_file: String,
@@ -5782,6 +5793,10 @@ pub struct HostAccess {
     /// 0 for a wheeld that started fresh.
     #[serde(default)]
     pub terms_carried: u32,
+    /// The largest file this wheeld takes as an upload, in MB (`uploads.file_limit`); 0 from a
+    /// server that predates it.
+    #[serde(default)]
+    pub upload_limit_mb: u32,
     /// One row per folder, in a fixed order.
     pub folders: Vec<FolderAccess>,
 }

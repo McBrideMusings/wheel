@@ -1892,6 +1892,7 @@ impl Client {
                 }
                 row
             }
+            SettingKind::Int if setting.step.is_some() => self.setting_slider(setting, &field, &value, cx),
             SettingKind::Int | SettingKind::Float => {
                 let whole = setting.kind == SettingKind::Int;
                 let (min, max) = (setting.min, setting.max);
@@ -1976,6 +1977,40 @@ impl Client {
             col = col.child(div().text_xs().text_color(rgb(RED)).child(format!("✗ {refusal}")));
         }
         col
+    }
+
+    /// A key with a step: a slider over its bounds with the number beside it, written when the
+    /// mouse lets go.
+    fn setting_slider(&mut self, setting: &wheel_proto::SettingInfo, field: &Field, value: &str, cx: &mut Context<Self>) -> gpui::Div {
+        use gpui_component::slider::{Slider, SliderState};
+        let current = value.parse::<f32>().unwrap_or_default();
+        if self.settings_sliders.get(field).is_none_or(|s| s.2 != current) {
+            let bound = |b: Option<f64>| b.unwrap_or_default() as f32;
+            let (min, max, step) = (bound(setting.min), bound(setting.max), bound(setting.step));
+            let state = cx.new(|_| SliderState::new().min(min).max(max).step(step).default_value(current));
+            let seen = cx.observe(&state, |_, _, cx| cx.notify());
+            self.settings_sliders.insert(field.clone(), (state, seen, current));
+        }
+        let state = self.settings_sliders[field].0.clone();
+        let number = state.read(cx).value().start();
+        // The same listener for a release over the slider and one outside it.
+        macro_rules! release {
+            () => {{
+                let (field, state) = (field.clone(), state.clone());
+                cx.listener(move |this: &mut Self, _: &gpui::MouseUpEvent, _, cx| {
+                    let number = state.read(cx).value().start();
+                    if number != current {
+                        this.write_control(&field, format!("{}", number.round() as i64));
+                        cx.notify();
+                    }
+                })
+            }};
+        }
+        div().flex().items_center().gap_2()
+            .child(div().w(px(160.)).child(Slider::new(&state).horizontal())
+                .on_mouse_up(MouseButton::Left, release!())
+                .on_mouse_up_out(MouseButton::Left, release!()))
+            .child(div().w(px(64.)).text_right().child(format!("{number:.0} {}", setting.unit.as_deref().unwrap_or(""))))
     }
 
     /// Settings › Artifacts: one row per built-in with its versions and its one action, and

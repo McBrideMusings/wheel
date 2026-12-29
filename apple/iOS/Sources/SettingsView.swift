@@ -248,7 +248,7 @@ private struct SettingsList: View {
                     NavigationLink("Appearance") { AppearanceView(model: model, layer: layer) }
                         .accessibilityIdentifier("appearance-\(layer.rawValue)")
                 }
-                ForEach(SettingSection.grouping(model.settings), id: \.name) { section in
+                ForEach(SettingSection.grouping(model.settings.filter { layer == .global || $0.step == nil || !$0.machineOnly }), id: \.name) { section in
                     Section(section.name) {
                         ForEach(section.settings) { setting in
                             SettingRow(model: model, setting: setting, field: SettingField(layer: layer, key: setting.key))
@@ -267,6 +267,7 @@ private struct SettingRow: View {
     let setting: SettingInfo
     let field: SettingField
     @State private var text = ""
+    @State private var number = 0.0
     @FocusState private var focused: Bool
 
     private var stored: String? { field.layer == .global ? setting.machine : setting.project }
@@ -274,6 +275,15 @@ private struct SettingRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let step = setting.step, let min = setting.min, let max = setting.max {
+                LabeledContent(SettingSection.rowLabel(setting.key), value: "\(Int(number)) \(setting.unit ?? "")")
+                Slider(value: $number, in: min...max, step: step) {
+                    Text(SettingSection.rowLabel(setting.key))
+                } onEditingChanged: { dragging in
+                    if !dragging { model.setSetting(field, to: String(Int(number))) }
+                }
+                .accessibilityIdentifier("setting-\(field.layer.rawValue)-\(setting.key)")
+            } else {
             HStack {
                 Text(SettingSection.rowLabel(setting.key))
                 TextField(inherited, text: $text)
@@ -284,6 +294,7 @@ private struct SettingRow: View {
                     .onSubmit { model.setSetting(field, to: text) }
                     .accessibilityIdentifier("setting-\(field.layer.rawValue)-\(setting.key)")
             }
+            }
             if let refusal = model.settingRefusals[field] {
                 Label(refusal, systemImage: "xmark").font(.caption).foregroundStyle(.red)
             }
@@ -293,9 +304,15 @@ private struct SettingRow: View {
             Text(help).font(.caption).foregroundStyle(.secondary)
             Text(setting.key).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
         }
-        .onAppear { text = stored ?? "" }
+        .onAppear {
+            text = stored ?? ""
+            number = Double(stored ?? inherited) ?? 0
+        }
         // Another client's change shows here unless this field is being typed in.
-        .onChange(of: stored) { _, new in if !focused { text = new ?? "" } }
+        .onChange(of: stored) { _, new in
+            if !focused { text = new ?? "" }
+            number = Double(new ?? inherited) ?? 0
+        }
     }
 
     private var help: String {

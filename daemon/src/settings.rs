@@ -79,6 +79,8 @@ pub(crate) enum Accepts {
     Choice(&'static [&'static str]),
     /// A whole number between the two bounds, inclusive.
     Int(i64, i64),
+    /// A whole number a client draws as a slider, `step` apart, counting `unit`.
+    Slider { min: i64, max: i64, step: i64, unit: &'static str },
     /// A number between the two bounds, inclusive.
     Float(f64, f64),
     /// `true` or `false`.
@@ -126,7 +128,7 @@ impl Accepts {
             Accepts::Meters => crate::usage::meters_in(value).map(|_| list_trimmed(value)),
             Accepts::Labels => crate::usage::labels_in(value).map(|l| l.join(",")),
             Accepts::Choice(words) => choice(value, words),
-            Accepts::Int(min, max) => int(value, min, max),
+            Accepts::Int(min, max) | Accepts::Slider { min, max, .. } => int(value, min, max),
             Accepts::Float(min, max) => float(value, min, max),
             Accepts::Bool => boolean(value),
             Accepts::Patterns => crate::link_patterns::take(value),
@@ -143,7 +145,7 @@ impl Accepts {
         use wheel_proto::SettingKind;
         match self {
             Accepts::Choice(_) | Accepts::Model => SettingKind::Choice,
-            Accepts::Int(..) => SettingKind::Int,
+            Accepts::Int(..) | Accepts::Slider { .. } => SettingKind::Int,
             Accepts::Float(..) => SettingKind::Float,
             Accepts::Bool => SettingKind::Bool,
             Accepts::Ordered(_) => SettingKind::Ordered,
@@ -164,8 +166,16 @@ impl Accepts {
     /// The bounds of a numeric kind.
     fn bounds(self) -> Option<(f64, f64)> {
         match self {
-            Accepts::Int(min, max) => Some((min as f64, max as f64)),
+            Accepts::Int(min, max) | Accepts::Slider { min, max, .. } => Some((min as f64, max as f64)),
             Accepts::Float(min, max) => Some((min, max)),
+            _ => None,
+        }
+    }
+
+    /// A slider's step and the unit its number counts.
+    fn slider(self) -> Option<(f64, &'static str)> {
+        match self {
+            Accepts::Slider { step, unit, .. } => Some((step as f64, unit)),
             _ => None,
         }
     }
@@ -174,7 +184,7 @@ impl Accepts {
     /// file a person reads shows `size = 17` and not `size = "17"`; a string for the rest.
     fn toml(self, value: &str) -> toml_edit::Value {
         match self {
-            Accepts::Int(..) => value
+            Accepts::Int(..) | Accepts::Slider { .. } => value
                 .parse::<i64>()
                 .map(Into::into)
                 .unwrap_or_else(|_| value.into()),
@@ -521,6 +531,9 @@ pub(crate) const SERVER_COLOR: &str = "server.color";
 /// The key holding the icon of the server's mark; empty means the platform's own glyph.
 pub(crate) const SERVER_ICON: &str = "server.icon";
 
+/// The key holding the largest file, in MB, this machine takes as an upload.
+pub(crate) const UPLOAD_FILE_LIMIT: &str = "uploads.file_limit";
+
 /// The key naming the Loki push endpoint the daemon ships its log lines to.
 pub(crate) const LOGS_PUSH_URL: &str = "logs.push_url";
 
@@ -563,6 +576,7 @@ fn machine_only(id: &str) -> bool {
         || id.starts_with("spaces.")
         || id.starts_with("sessions.")
         || id.starts_with("interface.")
+        || id.starts_with("uploads.")
         || id == "links.schemes"
 }
 
@@ -570,7 +584,7 @@ fn machine_only(id: &str) -> bool {
 /// refused, naming the keys that do exist. A key in a `wheel.toml` that is not one of these is a
 /// key wheel never reads, which `wheel config ls` cannot report because it reports settings, not
 /// file contents — so a typo in a hand-written file is silent, and finding it is reading the file.
-const KEYS: [Key; 95] = [
+const KEYS: [Key; 96] = [
     Key {
         id: TAILNET_ENABLED,
         accepts: Accepts::Bool,
@@ -714,6 +728,12 @@ const KEYS: [Key; 95] = [
         accepts: Accepts::Choice(&crate::identity::ICON_SETTING),
         default: "",
         help: "The icon of this server's mark in every paired client (laptop, rack, desktop, tower, cloud, globe, house, bolt); empty shows the glyph of the server's platform. Read from this machine's file only.",
+    },
+    Key {
+        id: UPLOAD_FILE_LIMIT,
+        accepts: Accepts::Slider { min: 25, max: wheel_proto::UPLOAD_LIMIT_MAX_MB as i64, step: 25, unit: "MB" },
+        default: "100",
+        help: "The largest file a Mac or iPhone can attach to an agent on this machine, 25 to 500 MB. Read from this machine's file only.",
     },
     Key {
         id: STATUS_DOTS,
@@ -1440,6 +1460,8 @@ impl AppState {
                     choice_names: models.iter().find(|(key, ..)| *key == k.id).map(|(_, _, n)| n.clone()).unwrap_or_default(),
                     min: k.accepts.bounds().map(|b| b.0),
                     max: k.accepts.bounds().map(|b| b.1),
+                    step: k.accepts.slider().map(|s| s.0),
+                    unit: k.accepts.slider().map(|s| s.1.to_string()),
                     machine_file: machine_shown.clone(),
                     project_file: project_path.clone(),
                 }
