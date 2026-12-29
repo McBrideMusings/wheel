@@ -281,6 +281,20 @@ impl Client {
             || self.procs.open.is_some() || self.conversations.open.is_some() || self.confirmation.is_some() || self.shortcuts_open
     }
 
+    /// Move the keyboard as soon as a change to the client moves where it belongs: a key may
+    /// arrive before the frame that draws the change.
+    pub(super) fn follow_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.follows_focus, true) {
+            return;
+        }
+        cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
+            if !this.parked {
+                this.sync_focus(window, cx);
+            }
+        })
+        .detach();
+    }
+
     /// Put the keyboard where `wanted_input` says, else on the root.
     pub(super) fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.wanted_input() {

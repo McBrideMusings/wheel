@@ -158,8 +158,8 @@ fn composer_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     if !composer {
         client.update(cx, |client, cx| client.catch_up_field(&input, cx));
     }
-    // The keyboard is about to leave the input (the pane changed, an overlay opened; the next
-    // frame moves it): the client takes the key and the input gets none.
+    // The keyboard belongs somewhere else and has not moved yet (the input it goes to is not
+    // drawn): the client takes the key and this input gets none.
     let leaving = client.read(cx).wanted_input().as_ref() != Some(&input);
     // A field opened over the composer this frame: its input takes the key, as it would with no input focused.
     if composer && leaving && client.read(cx).typing_in_field() {

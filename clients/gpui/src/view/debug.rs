@@ -29,10 +29,39 @@ fn ok(body: Value) -> Answer {
 fn refuse(status: &str, why: &str) -> Answer {
     Answer::Done(status.to_owned(), error(why))
 }
+/// The keystrokes typing `text` delivers: GPUI names the space bar `space`.
+fn typing(text: &str) -> Vec<gpui::Keystroke> {
+    text.chars().map(|ch| {
+        let key = if ch == ' ' { "space".to_owned() } else { ch.to_lowercase().to_string() };
+        gpui::Keystroke { modifiers: gpui::Modifiers::default(), key, key_char: Some(ch.to_string()) }
+    }).collect()
+}
 const BAD: &str = "400 Bad Request";
 const MISSING: &str = "404 Not Found";
 
 impl Client {
+    /// Deliver a left click at `click`, then `keys`, in one update of the window, so no frame is
+    /// drawn between them: a key that arrives before the next refresh of a visible window.
+    fn type_before_a_frame(&mut self, click: Option<(f32, f32)>, keys: Vec<gpui::Keystroke>, cx: &mut Context<Self>) {
+        let Some(window) = crate::window_handle(&self.window_id) else { return };
+        cx.defer(move |cx| {
+            let any: gpui::AnyWindowHandle = window.into();
+            let _ = any.update(cx, |_, window, cx| {
+                if let Some((x, y)) = click {
+                    let position = gpui::point(gpui::px(x), gpui::px(y));
+                    let down = gpui::MouseDownEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() };
+                    let up = gpui::MouseUpEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() };
+                    window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+                    window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+                }
+                for k in keys {
+                    window.dispatch_keystroke(k, cx);
+                }
+            });
+            let _ = window.update(cx, |client, _, _| client.key_down = None);
+        });
+    }
+
     /// Answer one request. `window` is the window the request reached, for a snapshot.
     pub fn debug_request(&mut self, request: &Request, cx: &mut Context<Self>) -> Answer {
         let q = |name: &str| request.query.get(name).cloned();
@@ -95,11 +124,20 @@ impl Client {
             }
             "/type" => {
                 let Some(text) = q("text") else { return refuse(BAD, "text= is required") };
-                // The event a key typing `ch` delivers: GPUI names the space bar `space`.
-                return Answer::Keys(text.chars().map(|ch| {
-                    let key = if ch == ' ' { "space".to_owned() } else { ch.to_lowercase().to_string() };
-                    gpui::Keystroke { modifiers: gpui::Modifiers::default(), key, key_char: Some(ch.to_string()) }
-                }).collect());
+                // `focus=<pane>` or `confirm=no` happens first, and the keys follow before a frame is drawn.
+                let (focus, no) = (q("focus"), q("confirm").as_deref() == Some("no"));
+                if focus.is_none() && !no {
+                    return Answer::Keys(typing(&text));
+                }
+                if let Some(pane) = focus {
+                    self.focus_pane(&pane);
+                }
+                if no {
+                    self.answer_confirmation(false);
+                }
+                cx.notify();
+                self.type_before_a_frame(None, typing(&text), cx);
+                None
             }
             "/action" => {
                 let Some(id) = q("id") else { return refuse(BAD, "id= is required") };
@@ -351,6 +389,11 @@ impl Client {
                     return refuse(BAD, "kind is down, drag, move or up");
                 }
                 let under = self.pane_under(point.0, point.1);
+                // `then=<text>` is a click through GPUI and the keys right behind it, with no frame between.
+                if let Some(text) = q("then") {
+                    self.type_before_a_frame(Some(point), typing(&text), cx);
+                    return ok(serde_json::json!({"pane": under}));
+                }
                 self.log(format!("pane {} {} at {},{}", kind.as_deref().unwrap_or("click"), under.as_deref().unwrap_or("nothing"), point.0, point.1));
                 let clicks = q("clicks").and_then(|c| c.parse::<i64>().ok()).unwrap_or(1);
                 return Answer::Click(self.native(), under, point, kind, clicks);
