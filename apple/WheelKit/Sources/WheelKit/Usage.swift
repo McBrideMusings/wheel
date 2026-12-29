@@ -301,6 +301,11 @@ public enum UsageText {
         return "resets \(secs / 86_400)d"
     }
 
+    /// `resets` as a sentence: "resets in 4h", "resets now".
+    public static func resetsIn(_ iso: String?, now: Date = Date()) -> String? {
+        resets(iso, now: now).map { $0 == "resets now" ? $0 : $0.replacingOccurrences(of: "resets ", with: "resets in ") }
+    }
+
     /// The reset time as a clock: "7:00 PM" within the next day, else "Tue 7:00 PM"; nil when
     /// absent or unreadable.
     public static func resetClock(_ iso: String?, now: Date = Date(), calendar: Calendar = .current) -> String? {

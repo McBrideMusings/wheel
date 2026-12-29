@@ -82,6 +82,9 @@ import Testing
         #expect(UsageText.resets(at(3 * 86_400 + 60), now: now) == "resets 3d")
         #expect(UsageText.resets(at(25 * 60), now: now) == "resets 25m")
         #expect(UsageText.resets(nil, now: now) == nil)
+        #expect(UsageText.resetsIn(at(3 * 86_400 + 60), now: now) == "resets in 3d")
+        #expect(UsageText.resetsIn(at(-60), now: now) == "resets now")
+        #expect(UsageText.resetsIn(nil, now: now) == nil)
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(identifier: "UTC")!
         utc.locale = Locale(identifier: "en_US")
