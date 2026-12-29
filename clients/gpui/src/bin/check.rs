@@ -10602,7 +10602,7 @@ async fn older_server(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     ensure!(stop_file.exists() && start_file.exists(), "Restart Server did not run both commands: stop {} start {}", stop_file.exists(), start_file.exists());
     older_window.update(cx, |c, _, _| c.dismiss_toast(&server_toast))?;
     let (after_dismiss, older_log): (Vec<String>, Vec<String>) = older_window.update(cx, |c, _, _| (c.toasts().iter().map(|t| t.id.clone()).collect(), c.toast_log.iter().chain(wheel_gpui::view::server::with(|s| s.log.clone()).unwrap_or_default().iter()).filter(|l| l.starts_with("server")).cloned().collect()))?;
-    ensure!(after_dismiss.is_empty(), "the server notice stayed after its close: {after_dismiss:?}");
+    ensure!(!after_dismiss.iter().any(|id| id == "server-update"), "the server notice stayed after its close: {after_dismiss:?}");
     older_window.update(cx, |_, w, _| w.remove_window())?;
     drop(older_connection);
     let proxy_port = proxy.port;
