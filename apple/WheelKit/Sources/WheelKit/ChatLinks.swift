@@ -625,7 +625,7 @@ public enum ChatLinks {
         func word(_ c: Unicode.Scalar) -> Bool { CharacterSet.alphanumerics.contains(c) || c == "_" }
         let lead = head.first.map { word($0) || "/.-".unicodeScalars.contains($0) } ?? false
         guard let next = tail.first else { return !lead }
-        let then = tail.count > 1 ? tail[1] : nil
+        let then = tail.dropFirst().first
         let trail = word(next) || "/@-".unicodeScalars.contains(next)
             || (next == "." && then.map(word) == true) || (next == ":" && then == "/")
         return !lead && !trail
