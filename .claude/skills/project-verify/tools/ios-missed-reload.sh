@@ -30,8 +30,10 @@ start_daemon --state-file "$SCR/spaces.json"
 PROJ="$SCR/proj"
 mkdir -p "$PROJ/site" "$PROJ/far" "$PROJ/.wheel/plugins/embeds" "$PROJ/.wheel/plugins/script"
 # phone.log says how many characters a loaded page shows: each version is one longer than the last.
-version() { printf '<!doctype html><title>site</title><style>body{background:#fff;color:#000}</style><h1>%s</h1>\n' "$(printf 'v%.0s' $(seq 1 "$1"))" >"$PROJ/site/index.html"; }
+version() { printf '<!doctype html><title>site</title><style>body{background:#fff;color:#000}</style><h1>%s</h1><script src=".wheel/client.js"></script><script src="echo.js"></script>\n' "$(printf 'v%.0s' $(seq 1 "$1"))" >"$PROJ/site/index.html"; }
 version 1
+# The page stores what is pushed to it, so the Mac reads back what reached the phone.
+printf 'wheel.onData((value) => { wheel.set("echo", value) })\n' >"$PROJ/site/echo.js"
 printf '[artifacts.site]\npath = "site"\n' >"$PROJ/wheel.toml"
 printf '[plugin]\nid = "embeds"\nversion = "1.0.0"\n\n[[pane]]\nid = "main"\ntitle = "Embeds an artifact"\nscript = "main.luau"\n' >"$PROJ/.wheel/plugins/embeds/wheel-plugin.toml"
 printf 'return { view = function() return ui.WebView{ artifact = "site", height = 200 } end }\n' >"$PROJ/.wheel/plugins/embeds/main.luau"
@@ -71,6 +73,11 @@ browser() { grep -c '"GET / ' "$FARLOG"; }
 script() { times "reload: $SCRIPT "; }
 # Embedded pages answer to ids wheeld makes (e<n>); what each fetched is in phone.log.
 embed() { times 'web pane e[0-9]+ page [^ ]+/artifacts/e[0-9]+/ -> 200'; }
+# talks <word> <what>: data pushed to the page reaches it, and what it sets is read back.
+talks() {
+  echo "\"$1\"" | w artifact data "$WEB" - >/dev/null || fail "artifact data"
+  check "$2" poll 15 is "w artifact state $WEB echo | jq -r ." "$1"
+}
 is() { [ "$(eval "$1" 2>/dev/null)" = "$2" ]; }
 count() { local n; n="$(eval "$1")"; echo "${n%% *}"; }
 mark_all() { for v in web mirror browser script embed; do eval "N_$v=$(count $v)"; eval "WAS_$v=\"$($v)\""; done; }
@@ -123,6 +130,8 @@ reconnects start_daemon "${DARGS[@]}"
 stays web "the web pane loads nothing"
 stays mirror "its mirror loads nothing"
 eq "a mirror made after the last reload loads nothing" "$(late)" "1 2"
+talks after "the page that stayed gets the data pushed to it, and what it sets is read"
+stays web "with no load of it"
 stays browser "the browser loads nothing"
 stays script "the script keeps running"
 

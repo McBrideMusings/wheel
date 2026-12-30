@@ -601,6 +601,12 @@ impl PageScheme {
     fn answered(&self, key: usize, serial: u64, status: u16, headers: Vec<(String, String)>) {
         let mut requests = self.ivars().requests.borrow_mut();
         let Some(r) = requests.get_mut(&key).filter(|r| r.serial == serial) else { return };
+        // 502 is wheeld saying nothing listens on the program's port, a connection refused to a page that reached it
+        // directly: an EventSource tries again after that, and never after a status.
+        if status == 502 && value(&r.sent.headers, "accept").is_some_and(|a| a.contains("text/event-stream")) {
+            drop(requests);
+            return self.completed(key, serial, Some(Failure::Unreached("its program is not listening".into())));
+        }
         if self.ivars().loopback
             && let Some(kept) = loopback::Validators::of(&headers)
         {

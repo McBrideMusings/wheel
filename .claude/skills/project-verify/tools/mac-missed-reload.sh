@@ -45,6 +45,8 @@ w pane kind "$SCRIPT" plugin --plugin script --plugin-pane main >/dev/null || fa
 w pane kind "$FOLDER" plugin --plugin folder --plugin-pane main >/dev/null || fail "pane kind folder"
 w pane kind "$EMBEDS" plugin --plugin embeds --plugin-pane main >/dev/null || fail "pane kind embeds"
 w pane start "$AGENT" agent --agent claude >/dev/null || fail "pane start agent"
+SERVED="$(w pane split "$AGENT" down)"
+w pane kind "$SERVED" plugin --plugin served --plugin-pane main >/dev/null || fail "pane kind served"
 MIRROR="$(w pane mirror "$WEB" --space "$SPACE")"
 
 # The other server.
@@ -71,6 +73,7 @@ web() { echo "$(asked "web pane $WEB page .*/ -> 200") $(js "$WEB" document.titl
 mirror() { echo "$(asked "web pane $MIRROR page .*/ -> 200") $(js "$MIRROR" document.title)"; }
 browser() { echo "$(asked "browser pane $BROWSER loaded") $(js "$BROWSER" document.title)"; }
 folder() { echo "$(asked "web pane $FOLDER page .*index.html -> 200") $(js "$FOLDER" document.title)"; }
+served() { echo "$(asked "web pane $SERVED page .*index.html -> 200") $(js "$SERVED" document.title)"; }
 plugin() { app_post "/plugin?pane=$1&action=state"; }
 script() { plugin "$SCRIPT" | jq -r '.. | objects | select(has("restarts")) | .restarts' | head -1; }
 embed() { echo "$(asked "web pane $EMBEDS#root page .*/ -> 200") $(js "$EMBEDS#root" document.title)"; }
@@ -78,7 +81,7 @@ is() { [ "$(eval "$1" 2>/dev/null)" = "$2" ]; }
 all() { echo "web $(web) | mirror $(mirror) | browser $(browser) | folder $(folder) | script $(script) | embed $(embed)"; }
 count() { local n; n="$(eval "$1")"; echo "${n%% *}"; }
 # mark_all: how often each has loaded; loaded_since <view> <times> [title]: it has loaded that often since, and shows it.
-mark_all() { for v in web mirror browser folder script embed; do eval "N_$v=$(count $v)"; eval "WAS_$v=\"$($v)\""; done; }
+mark_all() { for v in web mirror browser folder served script embed; do eval "N_$v=$(count $v)"; eval "WAS_$v=\"$($v)\""; done; }
 # stays <view> <what>: it has loaded nothing since mark_all, and shows what it did then, whichever version that is.
 stays() { local was="WAS_$1"; sleep 1; eq "$2" "$(eval "$1")" "${!was}"; }
 loaded_since() {
@@ -98,6 +101,7 @@ check "the web pane shows the first version" poll 30 is web "1 v1"
 check "its mirror does" poll 20 is mirror "1 v1"
 check "the browser loads" poll 20 is browser "1 far"
 check "the plugin's page loads" poll 20 is folder "1 Served from its folder"
+check "the page its backend serves loads" poll 30 is served "1 Served by its backend"
 check "the script runs" poll 20 is script 0
 check "the embedded page loads" poll 20 is embed "1 v1"
 
@@ -130,7 +134,7 @@ show "$B_ID" "$B_SESSION" || fail "the other server shows"
 bsleep
 show "$A_KEY" "$A_SESSION" || fail "the first server shows"
 bsleep
-for v in web mirror browser folder script embed; do stays "$v" "$v loads nothing"; done
+for v in web mirror browser folder served script embed; do stays "$v" "$v loads nothing"; done
 
 fi
 if part stopped; then
@@ -155,8 +159,18 @@ echo "--- 4: nothing changed while wheeld was stopped"
 LATE="$(w pane mirror "$WEB" --space "$SPACE")"
 late() { echo "$(asked "web pane $LATE page .*/ -> 200") $(js "$LATE" document.title)"; }
 check "a mirror made now loads" poll 20 is late "1 v4"
+# Marked before the stop, so a page that loads again cannot pass for one that recovered.
+ticks() { js "$SERVED" 'document.getElementById("ticks").textContent'; }
+ticking() { local n; n="$(ticks)"; case "$n" in ''|*[!0-9]*) return 1 ;; esac; }
+kept() { eq "$2" "$(js "$1" 'String(window.kept)')" yes; }
+check "the backend's page gets its live stream" poll 20 ticking
+PID="$(js "$SERVED" 'document.getElementById("pid").textContent')"
+js "$WEB" 'window.kept = "yes"' >/dev/null; js "$SERVED" 'window.kept = "yes"' >/dev/null
 mark_all
-restart_daemon
+stop_daemon
+wait_st '.connection != "connected"' 20 || fail "the app sees wheeld stop"
+js "$SERVED" 'document.getElementById("ticks").textContent = "stopped"' >/dev/null
+start_daemon "${DARGS[@]}"
 check "the app is connected again" back_up
 stays web "the web pane loads nothing"
 stays mirror "its mirror loads nothing"
@@ -164,8 +178,21 @@ eq "a mirror made after the last reload loads nothing" "$(late)" "1 v4"
 stays folder "the plugin's page loads nothing"
 stays browser "the browser loads nothing"
 stays script "the script keeps running"
-echo '"after"' | w artifact data "$WEB" - >/dev/null || fail "artifact data"
-check "a page that stayed still gets its live data" poll 15 is 'js "$WEB" document.body.dataset.value' after
+# talks <eval pane> <page id> <word> <what>: data pushed to the page reaches it, and what it sets is read back.
+talks() {
+  echo "\"$3\"" | w artifact data "$2" - >/dev/null || fail "artifact data $2"
+  check "$4 gets the data pushed to it" poll 15 is "js '$1' document.body.dataset.value" "$3"
+  js "$1" "void wheel.set('word', '$3')" >/dev/null
+  check "and what it sets is read" poll 10 is "w artifact state $2 word | jq -r ." "$3"
+}
+talks "$WEB" "$WEB" after "a page that stayed"
+kept "$WEB" "with no load of it"
+check "the backend's page that stayed gets its live stream again" poll 20 ticking
+js "$SERVED" 'void fetch("../../echo", {method: "POST", body: "{}"}).then((r) => r.json()).then((a) => { document.getElementById("pid").textContent = a.pid })' >/dev/null
+check "from a backend started again" poll 10 eval '[ "$(js "$SERVED" "document.getElementById(\"pid\").textContent")" -ne "$PID" ]'
+kept "$SERVED" "with no load of it"
+stays served "the backend's page loads nothing"
+talks "$EMBEDS#root" "$(plugin "$EMBEDS" | jq -r '.. | objects | select(.artifact? == "site") | .id' | head -1)" inside "the embedded page"
 
 echo "--- a load cut off by wheeld's stop, with nothing changed"
 mark_all
@@ -201,6 +228,19 @@ mark_all
 app_post "/panemenu?action=run&pane=$MIRROR&item=reload" >/dev/null
 loaded_since mirror 1 v6 "one press of a mirror's Reload loads its page once"
 loaded_since web 1 v6 "and its source's once"
+# The counts above are of the last 200 lines the pages logged; the retries below push those out.
+check "the pages' log held every line counted" eval '[ "$(curl -sf -X POST -H "Authorization: Bearer $(TOKEN)" --data "{\"op\":\"status\"}" "http://127.0.0.1:$DEBUG_PORT/native" | jq ".logs | length")" -lt 200 ]'
+
+echo "--- 4: nothing changed, and the backend opens its port late"
+js "$SERVED" 'window.kept = "yes"' >/dev/null
+stop_daemon
+wait_st '.connection != "connected"' 20 || fail "the app sees wheeld stop"
+js "$SERVED" 'document.getElementById("ticks").textContent = "stopped"' >/dev/null
+touch "$PROJ/.wheel/plugins/served/late"
+start_daemon "${DARGS[@]}"
+check "the app is connected again" back_up
+check "the backend's page gets its live stream again" poll 20 ticking
+kept "$SERVED" "with no load of it"
 fi
 
 finish

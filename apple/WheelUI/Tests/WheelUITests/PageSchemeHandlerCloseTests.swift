@@ -17,6 +17,7 @@ private final class StandIn: @unchecked Sendable {
     private var open = 0
     private var opened = 0
     private var loses = false
+    private var late = 0
 
     init() throws {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
@@ -40,6 +41,8 @@ private final class StandIn: @unchecked Sendable {
     }
 
     var losesData: Bool { get { lock.withLock { loses } } set { lock.withLock { loses = newValue } } }
+    /// How many more requests for the stream are answered 502, as wheeld does while a backend's port is closed.
+    var refusals: Int { get { lock.withLock { late } } set { lock.withLock { late = newValue } } }
     var streams: (open: Int, opened: Int) { lock.withLock { (open, opened) } }
 
     private func write(_ fd: Int32, _ text: String) {
@@ -52,7 +55,10 @@ private final class StandIn: @unchecked Sendable {
         let count = read(fd, &buffer, buffer.count)
         guard count > 0 else { return }
         let head = String(decoding: buffer[..<count], as: UTF8.self)
-        if head.hasPrefix("GET /artifacts/p1/.wheel/events") {
+        if head.hasPrefix("GET /artifacts/p1/.wheel/events"), refusals > 0 {
+            refusals -= 1
+            write(fd, "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        } else if head.hasPrefix("GET /artifacts/p1/.wheel/events") {
             write(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\ndata: hi\n\n")
             lock.withLock { open += 1; opened += 1 }
             changes.signal()
@@ -153,6 +159,23 @@ private final class StandIn: @unchecked Sendable {
         #expect(await changes.until { embeds.cutOff.isEmpty }, "the second load is not whole")
         watch.invalidate()
         embed.close()
+    }
+
+    /// A page's event stream asked for while its backend's port is closed opens once the port does.
+    @Test func aStreamRefusedByAClosedPortIsAskedForAgain() async throws {
+        let server = try StandIn()
+        server.refusals = 1
+        let daemon = PageDaemon()
+        daemon.url = URL(string: "ws://127.0.0.1:\(server.port)/ws")
+        daemon.token = "t"
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.setURLSchemeHandler(PageSchemeHandler(pane: "p1", daemon: daemon), forURLScheme: WebPanes.scheme)
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), configuration: config)
+        web.load(URLRequest(url: WebPanes.pageURL(pane: "p1")!))
+        #expect(await server.changes.until { server.streams.open == 1 }, "the stream was not asked for again: \(server.streams)")
+        #expect(server.refusals == 0)
+        PageSchemeHandler.close(web)
     }
 }
 #endif

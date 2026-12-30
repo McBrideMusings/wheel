@@ -416,6 +416,9 @@ public final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
                     for try await chunk in reply.body { held.append(chunk) }
                 }
                 guard !Task.isCancelled else { return }
+                // 502 is wheeld saying nothing listens on the program's port, a connection refused to a page that reached
+                // it directly: an EventSource tries again after that, and never after a status.
+                if reply.status == 502, accept.contains("text/event-stream") { throw URLError(.cannotConnectToHost) }
                 var headers = cors.map { LoopbackCORS.pageAnswer(reply.headers, origin: $0.mac, pageOrigin: $0.page) } ?? reply.headers
                 if jar?.credentials == true { self?.onCookies?() }
                 // The body is delivered inflated and unframed, so its encoding and framing no longer apply.

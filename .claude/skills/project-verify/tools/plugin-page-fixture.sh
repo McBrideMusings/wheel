@@ -84,8 +84,15 @@ class Pages(BaseHTTPRequestHandler):
         about = {k: urllib.parse.unquote(self.headers["Wheel-" + k]) for k in ("Pane", "Space", "Project", "Dir")}
         self.answer(200, json.dumps({"echo": body, "about": about, "pid": os.getpid()}).encode())
 
-server = ThreadingHTTPServer(("127.0.0.1", int(os.environ["WHEEL_PLUGIN_PORT"])), Pages)
-threading.Thread(target=server.serve_forever, daemon=True).start()
+def listen():
+    server = ThreadingHTTPServer(("127.0.0.1", int(os.environ["WHEEL_PLUGIN_PORT"])), Pages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+# A file named `late` beside it makes it open its port two seconds after it answers wheeld.
+if os.path.exists(os.path.join(HERE, "late")):
+    threading.Timer(2, listen).start()
+else:
+    listen()
 
 def send(message):
     body = json.dumps(dict(message, jsonrpc="2.0")).encode()
