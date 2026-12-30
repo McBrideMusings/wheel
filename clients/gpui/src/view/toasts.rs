@@ -105,9 +105,9 @@ impl Client {
             Some(why) => self.post(Toast::posted(format!("run:{}:{}", run.toast, run.label), Level::Error, format!("{} failed: {why}", run.label), None)),
         }
     }
-    /// Show the space holding `pane` and give it the keyboard.
+    /// Show the space that draws `pane` and give it the keyboard; a pane in a tray changes no space.
     pub fn show_pane(&mut self, pane: &str) {
-        if let Some(space) = self.spaces.holding(pane).map(|s| s.id.clone()) {
+        if let Some(space) = self.spaces.shown_pane(pane).and_then(|_| self.spaces.holding(pane)).map(|s| s.id.clone()) {
             self.show_space_anywhere(&space);
         }
         self.jump_to(pane);

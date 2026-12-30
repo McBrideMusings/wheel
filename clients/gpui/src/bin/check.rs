@@ -6365,7 +6365,7 @@ async fn web_panes(run: Run, webs: Vec<&String>, cli_path: String, before: Value
     tick(cx, 50).await;
     draw(window, None, cx)?;
     let left = picker_state(window, &new_pane, cx)?;
-    let kind_now = window.update(cx, |c, _, _| c.leaf(&new_pane).map(|l| l.kind))?;
+    let kind_now = window.update(cx, |c, _, _| c.spaces.shown_pane(&new_pane).map(|l| l.kind.clone()))?;
     ensure!(left["field_focused"] == false && kind_now.as_deref() == Some("empty"), "the second Esc left {left} with the pane {kind_now:?}");
     // No agent found: every agent button stays in its slot, dimmed, and nothing moves.
     let agents = window.update(cx, |c, _, _| c.agents.clone())?;
@@ -6422,7 +6422,7 @@ async fn web_panes(run: Run, webs: Vec<&String>, cli_path: String, before: Value
         let mut kind = None;
         for _ in 0..100 {
             pump(&mut connection, 100, &mut layouts, window, cx).await?;
-            kind = window.update(cx, |c, _, _| c.leaf(&other).map(|l| l.kind))?;
+            kind = window.update(cx, |c, _, _| c.spaces.shown_pane(&other).map(|l| l.kind.clone()))?;
             if kind.as_deref() == Some(want) {
                 break;
             }
@@ -6433,7 +6433,7 @@ async fn web_panes(run: Run, webs: Vec<&String>, cli_path: String, before: Value
         ensure!(closed.status.success(), "pane close failed: {}", String::from_utf8_lossy(&closed.stderr));
         for _ in 0..50 {
             pump(&mut connection, 100, &mut layouts, window, cx).await?;
-            if window.update(cx, |c, _, _| c.leaf(&other).is_none())? {
+            if window.update(cx, |c, _, _| c.spaces.shown_pane(&other).is_none())? {
                 break;
             }
         }

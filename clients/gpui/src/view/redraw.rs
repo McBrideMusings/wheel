@@ -1,7 +1,7 @@
 //! What a change draws again. A notify of the `Client` says anything may have changed, so every
 //! agent body draws again (`observe_bodies`). A change known to reach fewer chats marks those and
 //! draws the window through a view of its own, which leaves the other bodies to replay.
-use super::{Client, Event, Took};
+use super::{Client, Event, Took, composer::ComposerKey};
 use gpui::{Context, IntoElement, Render, Window, div};
 
 /// Draws nothing; its notify makes the `Client` above it draw a frame and notifies nobody else.
@@ -35,6 +35,16 @@ impl Client {
         let page = self.plugins.take_changed();
         self.bodies.mark(|p| p.leaf.agent.as_deref() == Some(agent), page, cx);
         self.redraw(cx);
+    }
+    /// Draw the window's next frame, and again each chat whose composer is `key`: an input outlives
+    /// the agent it was made for, and a mirror draws its source's.
+    pub(super) fn redraw_composer(&mut self, key: &ComposerKey, cx: &mut Context<Self>) {
+        let agent = self.bodies.placed.values().filter_map(|p| p.leaf.agent.as_ref()).find(|a| self.keys.of(a) == *key).cloned();
+        if let Some(agent) = agent {
+            self.redraw_agent(&agent, cx);
+        } else {
+            cx.notify();
+        }
     }
     /// Take one thing the connection reported and draw what it changed. Returns whether it was a layout.
     pub(crate) fn take(&mut self, event: Event, cx: &mut Context<Self>) -> bool {
@@ -73,7 +83,7 @@ impl Client {
 mod tests {
     use super::super::composer_tests::{Rig, leaf, rig, space};
     use super::*;
-    use crate::layout::{Layout, Tree};
+    use crate::layout::{Layout, Leaf, Mirror, Tree};
     use serde_json::json;
 
     /// The rig with agents `a1` and `a2` side by side, both drawn.
@@ -137,6 +147,31 @@ mod tests {
             c.card_panes.insert("p2".into());
             c.take(context(), cx);
         }), [true, true], "a card may show the other agent in any chat");
+    }
+
+    #[gpui::test]
+    fn typing_draws_the_agent_that_took_the_pane_and_its_mirror(cx: &mut gpui::TestAppContext) {
+        let mut rig = two_chats(cx);
+        let mirror = Leaf { mirror: Some(Mirror { source: "p1".into(), title: "mirror".into() }), ..leaf("p2", "agent", Some("a3")) };
+        let pane = Box::new(Tree::Pane(leaf("p1", "agent", Some("a3"))));
+        show(&mut rig, Tree::Split { id: "x".into(), horizontal: true, ratio: 0.5, a: pane, b: Box::new(Tree::Pane(mirror)) });
+        assert_eq!(drew(&mut rig, |c, cx| c.redraw_composer(&c.keys.of("a1"), cx)), [true, true]);
+    }
+
+    #[gpui::test]
+    fn a_pane_in_a_tray_is_not_shown_by_its_card(cx: &mut gpui::TestAppContext) {
+        let mut rig = two_chats(cx);
+        let shown = rig.window.update(&mut rig.cx, |c, _, _| {
+            let mut spaces = space(both());
+            let mut other = space(Tree::Pane(leaf("p3", "terminal", None))).remove(0);
+            other.id = "s2".into();
+            other.backgrounded = vec![Tree::Pane(leaf("p5", "agent", Some("a5")))];
+            spaces.push(other);
+            c.spaces = spaces.into();
+            c.show_pane("p5");
+            c.space_id.clone()
+        }).unwrap();
+        assert_eq!(shown.as_deref(), Some("s1"));
     }
 
     #[gpui::test]

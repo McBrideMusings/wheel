@@ -245,7 +245,7 @@ impl Client {
                             let value = this.reshape_chips(input, &old, value, window, cx);
                             this.drafts.insert(this.keys.of(&name), value);
                             this.draft_edited(&name);
-                            this.redraw_agent(&name, cx);
+                            this.redraw_composer(&this.keys.of(&name), cx);
                         }
                     }
                 })
