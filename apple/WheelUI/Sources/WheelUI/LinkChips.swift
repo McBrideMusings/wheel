@@ -86,11 +86,20 @@ func linkChipAttachment(_ url: String, font: UIFont) -> NSAttributedString {
     return out
 }
 
+/// Asks the composer's text view for the keyboard, or gives it up. A call per request, so no view update can replay one.
+@MainActor final class ComposerField {
+    fileprivate weak var view: KeyTextView?
+    func focus() { view?.becomeFirstResponder() }
+    func blur() { view?.resignFirstResponder() }
+}
+
 /// The composer's text on the iPhone: `text` is the message as it is sent, and each link in it
 /// that was pasted (or put back) draws as its chip.
 struct LinkTextView: UIViewRepresentable {
     @Binding var text: String
+    /// Whether the text view holds the keyboard. UIKit alone writes it; `field` asks for a change.
     @Binding var focused: Bool
+    let field: ComposerField
     /// The least and most the text's box is tall.
     var heights: ClosedRange<CGFloat>
     /// True when the composer took the key.
@@ -111,6 +120,7 @@ struct LinkTextView: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.accessibilityIdentifier = "composer text"
         context.coordinator.view = view
+        field.view = view
         context.coordinator.show(text, chipping: true)
         return view
     }
@@ -126,20 +136,6 @@ struct LinkTextView: UIViewRepresentable {
         } else if state != context.coordinator.drawn {
             context.coordinator.refresh(state)
         }
-        // Act on a change asked for, never on the value: an update during a resign still reads true and would take the keyboard back.
-        let coordinator = context.coordinator
-        if focused != coordinator.focused {
-            coordinator.focused = focused
-            let wanted = focused
-            Task { @MainActor in
-                if !wanted {
-                    view.resignFirstResponder()
-                } else if !view.becomeFirstResponder() {
-                    coordinator.focused = false
-                    coordinator.parent.focused = false
-                }
-            }
-        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: KeyTextView, context: Context) -> CGSize? {
@@ -152,8 +148,6 @@ struct LinkTextView: UIViewRepresentable {
         var parent: LinkTextView
         weak var view: KeyTextView?
         var drawn = ""
-        /// Where the view last knew focus to be, from the binding or from UIKit.
-        var focused = false
         /// The links that draw as chips; a link typed by hand is not one.
         private var chipped: Set<String> = []
 
@@ -260,15 +254,9 @@ struct LinkTextView: UIViewRepresentable {
             if textView.markedTextRange == nil { textView.typingAttributes = plain }
         }
 
-        func textViewDidBeginEditing(_ textView: UITextView) {
-            focused = true
-            if !parent.focused { parent.focused = true }
-        }
+        func textViewDidBeginEditing(_ textView: UITextView) { parent.focused = true }
 
-        func textViewDidEndEditing(_ textView: UITextView) {
-            focused = false
-            if parent.focused { parent.focused = false }
-        }
+        func textViewDidEndEditing(_ textView: UITextView) { parent.focused = false }
     }
 }
 

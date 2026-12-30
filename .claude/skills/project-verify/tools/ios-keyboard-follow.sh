@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# § iOS keyboard: hidden by a drag or a tap on the conversation, the composer does not take it back. Touches go in
+# § iOS keyboard: hidden by a drag or a tap on the conversation, the composer does not take it back; a
+# sideways swipe with it up changes pane. Touches go in
 # through idb (brew idb-companion, pip fb-idb) and are judged by phone.log. Needs WHEEL_IOS_DERIVED_DATA: a simulator
 # build of WheelPhone.
 # Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
@@ -20,6 +21,8 @@ mkdir -p "$SCR/proj"
 S="$(w space new --dir "$SCR/proj")"
 P="$(w space ls | jq -r --arg s "$S" '.spaces[] | select(.id==$s) | [.root | .. | select(.node? == "pane")][0].id')"
 w pane start "$P" agent >/dev/null
+P2="$(w pane split "$P" right)"
+w pane start "$P2" agent >/dev/null
 
 UDID="$("$SIM" acquire)"
 xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1
@@ -66,4 +69,14 @@ for gesture in drag tap; do
   sleep 3
   eq "the composer leaves it hidden after the $gesture" "$(count 'composer: keyboard up')" "$ups"
 done
+# A sideways drag with the keyboard up is the pager's: the next pane shows, and the keyboard stays closed.
+shown="$(count 'keyboard up, top')"
+I ui tap 150 800
+check "the keyboard is up before the sideways swipe" poll 20 bash -c "[ \$(grep -c 'keyboard up, top' '$PLOG') -gt $shown ]"
+sleep 2
+ups="$(count 'composer: keyboard up')"
+I ui swipe --duration 0.2 340 250 40 260
+check "the sideways swipe changes pane" poll 20 grep -q "page $P2: keyboard" "$PLOG"
+sleep 3
+eq "no composer takes the keyboard after the swipe" "$(count 'composer: keyboard up')" "$ups"
 finish

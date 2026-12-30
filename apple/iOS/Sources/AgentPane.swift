@@ -50,15 +50,16 @@ struct AgentPane: View {
                     Color.clear.frame(height: Racks.Chat.headerControl + Racks.Space.gap)
                 }
             }
-            // While the keyboard is up, a tap or a drag on the conversation hides it (design §8.1). A layer over the
-            // transcript takes them: the list's own scroll and its rows never see a touch in the empty space under a short
-            // conversation. The pager is an ancestor, so its sideways swipe still changes page through the layer.
+            // While the keyboard is up, a tap or an up or down drag on the conversation hides it (design §8.1). A layer over
+            // the transcript takes them: the list's own scroll and its rows never see a touch in the empty space under a
+            // short conversation. A sideways drag is the pager's: hiding the keyboard under it would stop the page change,
+            // which closes the keyboard itself.
             .overlay {
                 if keyboardUp {
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture { hideKeyboard("tap") }
-                        .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in hideKeyboard("drag") })
+                        .gesture(VerticalDrag { hideKeyboard("drag") })
                         .accessibilityHidden(true)
                 }
             }
@@ -180,6 +181,32 @@ struct AgentPane: View {
         keyboardUp = false
         let hidden = UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         Log.info("transcript \(how): keyboard \(hidden ? "hidden" : "was not up")")
+    }
+}
+
+/// A drag that begins only up or down. A sideways one is never recognised, so the pager around the chat has it: a
+/// SwiftUI `DragGesture` takes it from the pager whatever it then does with it.
+private struct VerticalDrag: UIGestureRecognizerRepresentable {
+    let began: () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        if pan.state == .began { began() }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.y) > abs(velocity.x)
+        }
     }
 }
 

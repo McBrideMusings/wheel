@@ -117,6 +117,7 @@ public struct Composer: View {
 
     #if os(iOS)
     @State private var focused = false
+    @State private var field = ComposerField()
     #else
     @FocusState private var focused: Bool
     #endif
@@ -152,6 +153,22 @@ public struct Composer: View {
         #endif
     }
 
+    private func takeKeyboard() {
+        #if os(iOS)
+        field.focus()
+        #else
+        focused = true
+        #endif
+    }
+
+    private func dropKeyboard() {
+        #if os(iOS)
+        field.blur()
+        #else
+        focused = false
+        #endif
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: Racks.Space.gapLarge) {
             let matches = matches
@@ -177,13 +194,13 @@ public struct Composer: View {
                             .allowsHitTesting(false)
                     }
                     #if os(iOS)
-                    LinkTextView(text: $draft, focused: $focused,
+                    LinkTextView(text: $draft, focused: $focused, field: field,
                                  heights: Self.fieldHeight...120, key: take, attach: attach)
                         .onChange(of: focused) { _, now in
                             UILog.info("composer: keyboard \(now ? "up" : "down")")
                             if now { onFocus() }
                         }
-                        .onChange(of: focusRequest) { focused = true }
+                        .onChange(of: focusRequest) { takeKeyboard() }
                         .onChange(of: draft) {
                             highlighted = 0
                             chosen = false
@@ -218,7 +235,7 @@ public struct Composer: View {
                 }
                 ZStack {
                     if let attachMenu {
-                        attachMenu.environment(\.composerBlur, ComposerBlur { focused = false })
+                        attachMenu.environment(\.composerBlur, ComposerBlur { dropKeyboard() })
                     } else if let pickFiles {
                         Button {
                             let paths = pickFiles()
@@ -266,7 +283,7 @@ public struct Composer: View {
                 .strokeBorder(focused ? Racks.Tone.lineDivider.color : Racks.Tone.lineHairline.color)
         )
         .contentShape(Rectangle())
-        .onTapGesture { focused = true }
+        .onTapGesture { takeKeyboard() }
         .modifier(AttachDrops(attach: attach))
         .animation(.snappy(duration: 0.2), value: collapsed)
         #if os(iOS)
