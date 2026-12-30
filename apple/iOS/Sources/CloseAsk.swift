@@ -58,8 +58,8 @@ extension PhoneModel {
         }
         let source = mirror(pane)?.source ?? pane
         Log.info("reload \(pane): \(kind.name) \(source)")
-        guard case .terminal = kind else { return reload(pane, source: source) }
-        askEnding([source], title: "Reload this pane?", button: "Reload Pane") { [weak self] _ in self?.reload(pane, source: source) }
+        guard case .terminal = kind else { return reload(source) }
+        askEnding([source], title: "Reload this pane?", button: "Reload Pane") { [weak self] _ in self?.reload(source) }
     }
 
     /// Move `pane` to `dir`, asking first when that ends what it runs.

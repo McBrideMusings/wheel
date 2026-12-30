@@ -108,6 +108,8 @@ final class PhoneModel {
     private(set) var webPanes: [String: WebPane] = [:]
     /// The page of each artifact card a chat shows now, by the card's page id (`CardRef.artifact`).
     private var cardPages: [String: WebPane] = [:]
+    /// Which pages wheeld told to reload, so one it told while this phone could not hear loads again.
+    @ObservationIgnored private var pageMarks = PageMarks()
     /// The phone's own browser of each browser pane in the layout.
     private(set) var browsers: [String: PhoneBrowser] = [:]
     /// The feed being sent of each watched browser pane, and the task sending it (`PaneFeed.swift`).
@@ -583,6 +585,7 @@ final class PhoneModel {
         shownTerm = nil
         shownPane = nil
         closePages()
+        pageMarks = PageMarks()
         views = [:]
         syncBrowsers()
         syncFilesPanes()
@@ -832,6 +835,10 @@ final class PhoneModel {
         // Until a code's pairing is kept, its server's broadcasts are not drawn over what this model
         // holds, which may be another server's; the first status carries the layout.
         if trying != nil { if case .paired = msg {} else { return } }
+        if case let .paneReload(page, mark) = msg {
+            if pageMarks.told(page, mark: mark) { reloadShown(page) }
+            return
+        }
         if links.received(msg) { return }
         if remoteRelay.handle(msg) { return }
         if pluginPanes.values.contains(where: { $0.handle(msg) }) { return }
@@ -839,7 +846,7 @@ final class PhoneModel {
         if artifactEmbeds?.handle(msg) == true { return }
         if pageFeed.handle(msg) { return }
         switch msg {
-        case let .status(_, _, _, _, _, perms, spaces, agents, _, _, _, host, offer, sessions, views):
+        case let .status(_, _, _, _, _, perms, spaces, agents, _, _, _, host, offer, sessions, views, reloads):
             if let host { named(host) }
             var offer = offer
             #if DEBUG
@@ -862,6 +869,9 @@ final class PhoneModel {
             self.views = views
             syncViewLinks()
             let heldFiles = Array(filesPanes.values)
+            // Before the layout makes new pages, which load what is there now.
+            let behind = pageMarks.listed(reloads)
+            behind.forEach(reloadShown)
             reportedView = nil
             // This connection's reqs start over, and the offer may now hold `plugin_ls`.
             forgetListingRequests()
@@ -874,7 +884,7 @@ final class PhoneModel {
             // And what panes on the phone's other servers read of this one.
             remoteRelay.connectedAgain()
             // And each Files pane watches its folder and lists what it shows again.
-            for files in heldFiles where filesPanes[files.pane] === files { files.connected() }
+            for files in heldFiles where filesPanes[files.pane] === files && !behind.contains(files.pane) { files.connected() }
             // wheeld's list of this phone's unsaved edits ended with the last connection.
             dirtySent = []
             linkLines = [:]
@@ -997,8 +1007,6 @@ final class PhoneModel {
             perms.removeAll { $0.id == id }
             islandWaits.removeValue(forKey: id)?.resume()
             Log.info("permission \(id) resolved: \(choice)")
-        case let .paneReload(pane):
-            reloadShown(pane)
         case let .feedStart(id, pane):
             startFeed(id, pane: pane)
         case let .feedStop(id):
@@ -2703,24 +2711,24 @@ final class PhoneModel {
         }
     }
     func split(_ pane: String, _ dir: Dir?) { menuOp(showing: .pane) { .paneSplit(req: $0, pane: pane, dir: dir, focus: false) } }
-    /// Send `pane_reload` for `source`. A mirror's own page is drawn under the mirror's id, which that message does
-    /// not name, so it is reloaded here.
-    func reload(_ pane: String, source: String) {
-        if source != pane {
-            _ = pluginPanes[pane]?.handle(.paneReload(pane: pane))
-            reloadShown(pane)
-        }
+    /// Send `pane_reload` for `source`: wheeld tells it and its mirrors to reload.
+    func reload(_ source: String) {
         menuOp { .paneReload(req: $0, pane: source) }
     }
-    /// Load what this phone draws for `pane` again: its page, its file tree and file (unsaved edits kept), or the
-    /// settings. A plugin pane's script runs again from its link.
-    private func reloadShown(_ pane: String) {
-        Log.info("reload: \(pane) shown here")
-        webPanes[pane]?.reload()
-        cardPages[pane]?.reload()
-        browsers[pane]?.reload()
-        filesPanes[pane]?.connected()
-        if kind(ofPane: pane)?.name == "settings" { askSettings(for: settingsSpace) }
+    /// Load what this phone holds for `page` again: its page, in a pane, a card or a plugin's embed, its plugin script,
+    /// its file tree and file (unsaved edits kept), or the settings.
+    private func reloadShown(_ page: String) {
+        let settings = kind(ofPane: page)?.name == "settings"
+        let web = [webPanes[page], cardPages[page]].compactMap { $0 }
+        let plugins = [pluginPanes[page], viewLinks[page]].compactMap { $0 }
+        let embedded = artifactEmbeds?.reload(page: page) ?? false
+        guard settings || embedded || !web.isEmpty || !plugins.isEmpty || browsers[page] != nil || filesPanes[page] != nil else { return }
+        Log.info("reload: \(page) shown here")
+        web.forEach { $0.reload() }
+        browsers[page]?.reload()
+        plugins.forEach { $0.reload() }
+        filesPanes[page]?.connected()
+        if settings { askSettings(for: settingsSpace) }
     }
     /// Closes waiting on `panes_running`, by request.
     private var closeWaits: [UInt64: PendingClose] = [:]

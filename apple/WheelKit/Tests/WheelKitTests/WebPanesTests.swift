@@ -103,10 +103,10 @@ struct WebPanesTests {
         // No scope: the daemon resolves project, then machine.
         #expect(try ClientMsg.paneSetKind(req: 5, pane: "p2", kind: .web, artifact: "site").json()
             == #"{"artifact":"site","kind":"web","op":"pane_set_kind","pane":"p2","req":5}"#)
-        guard case let .paneReload(pane) = try ServerMsg.decode(#"{"ev":"pane_reload","pane":"p2"}"#) else {
-            Issue.record("wrong case"); return
+        for (text, sent) in [(#"{"ev":"pane_reload","pane":"p2","mark":7}"#, UInt64(7)), (#"{"ev":"pane_reload","pane":"p2"}"#, 0)] {
+            guard case let .paneReload(pane, mark) = try ServerMsg.decode(text) else { Issue.record("wrong case"); return }
+            #expect(pane == "p2" && mark == sent)
         }
-        #expect(pane == "p2")
     }
 
     @Test func aGoneArtifactsStoreWaitsUntilNoPaneShowsItAndRetriesAFailure() throws {

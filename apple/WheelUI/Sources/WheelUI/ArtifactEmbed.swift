@@ -9,7 +9,7 @@ import UIKit
 
 /// The artifacts plugin pages embed (`WebView{artifact}`, ADR-0047) on one client: each asks wheeld for its page with
 /// `plugin_embed` and shows `/artifacts/<id>/` under the client's page scheme, exactly as a web pane's page. A host makes
-/// one, hands it every wheeld message (`handle`, for the replies and `pane_reload`) and calls `connected` on each new
+/// one, hands it every wheeld message (`handle`, for the replies), calls `reload` when a page is to load again and `connected` on each new
 /// connection, since a restarted wheeld knows none of the old page ids.
 @MainActor
 public final class ArtifactEmbeds {
@@ -37,6 +37,13 @@ public final class ArtifactEmbeds {
         for embed in live.values { open(embed) }
     }
 
+    /// Load page `page` again in every embed showing it; false when none does.
+    public func reload(page: String) -> Bool {
+        let shown = live.values.filter { $0.id == page }
+        shown.forEach { $0.reload() }
+        return !shown.isEmpty
+    }
+
     /// Take one wheeld message; true when it was for an embed.
     @discardableResult
     public func handle(_ msg: ServerMsg) -> Bool {
@@ -47,10 +54,6 @@ public final class ArtifactEmbeds {
         case let .error(req?, _, message):
             guard let embed = waiting.removeValue(forKey: req) else { return false }
             embed.fail(message)
-        case let .paneReload(pane):
-            let shown = live.values.filter { $0.id == pane }
-            shown.forEach { $0.reload() }
-            return !shown.isEmpty
         default: return false
         }
         return true
@@ -220,7 +223,8 @@ private struct ArtifactEmbedView: View {
     var body: some View {
         Group {
             if let web = embed.web {
-                ArtifactWebView(web: web, scrolls: !fits)
+                // A new page id makes a new web view, and SwiftUI shows the first one it made for as long as the identity is the same.
+                ArtifactWebView(web: web, scrolls: !fits).id(ObjectIdentifier(web))
             } else {
                 Text(embed.error ?? "Opening \(embed.name)")
                     .font(.footnote)

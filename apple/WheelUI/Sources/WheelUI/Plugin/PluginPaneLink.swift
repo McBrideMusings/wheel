@@ -105,6 +105,15 @@ public final class PluginPaneLink {
         for (feed, params) in plugin.feeds where !mine.contains(feed) { subscribe(feed, params) }
     }
 
+    /// Run the script again from the top, with no state kept. Offline, `start` on the next connection asks for it.
+    public func reload() {
+        plugin.restart()
+        guard live else { return }
+        let req = nextReq()
+        pending[req] = .source
+        send(.pluginSource(req: req, pane: pane))
+    }
+
     /// The connection to wheeld dropped: every request waiting on it is lost. The pane keeps its last view and says so
     /// until `start` on the next connection loads the script again.
     public func dropped() {
@@ -257,13 +266,6 @@ public final class PluginPaneLink {
     @discardableResult
     public func handle(_ msg: ServerMsg) -> Bool {
         switch msg {
-        case let .paneReload(pane):
-            // `wheel pane reload`: the script runs again from the top, with no state kept.
-            guard pane == self.pane else { return false }
-            plugin.restart()
-            let req = nextReq()
-            pending[req] = .source
-            send(.pluginSource(req: req, pane: pane))
         case let .pluginSource(req, pane, package, packagePane, chunk, source, modules):
             guard pane == self.pane else { return false }
             if let req { pending[req] = nil }

@@ -74,22 +74,28 @@ import WheelKit
         #expect(link.plugin.error == nil)
     }
 
-    @Test func aPaneReloadRunsTheScriptFromTheTopWithNoStateKept() throws {
+    @Test func aReloadRunsTheScriptFromTheTopWithNoStateKept() throws {
         let wire = Wire()
         let link = make(wire)
         link.handle(try source(Self.script, req: 1))
         #expect(link.plugin.press(component: "root/Button0"))
         #expect(texts(link).first == "Count 1")
-        // Another pane's reload is not this one's.
-        #expect(!link.handle(try msg(#"{"ev":"pane_reload","pane":"p2"}"#)))
         wire.sent = []
-        #expect(link.handle(try msg(#"{"ev":"pane_reload","pane":"p1"}"#)))
+        link.reload()
         #expect(link.plugin.restarts == 1)
         guard case let .pluginSource(req, pane)? = wire.sent.first else { Issue.record("no plugin_source asked: \(wire.sent)"); return }
         #expect(pane == "p1")
         #expect(link.handle(try source(Self.script, req: req)))
         #expect(texts(link).first == "Count 0")
         #expect(link.plugin.error == nil)
+
+        // While the connection is down it asks nothing: the next `start` does, once.
+        link.dropped()
+        wire.sent = []
+        link.reload()
+        #expect(wire.sent.isEmpty)
+        link.start()
+        #expect(wire.sent.filter { if case .pluginSource = $0 { true } else { false } }.count == 1)
     }
 
     @Test func feedsAndActionsGoOutAndTheirRepliesComeBack() throws {
