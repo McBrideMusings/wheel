@@ -148,7 +148,6 @@ pub enum Hit {
     /// The 11 pt arrow on the corner of a lit button in More's slot; a press opens the list.
     ModeArrow,
     Sidebar,
-    SessionMenu,
     /// A `[[title.button]]` entry, by id.
     Plugin(String),
     /// The window's title.
@@ -203,7 +202,6 @@ pub fn frame_id(hit: &Hit) -> Option<String> {
         Hit::View(mode) => format!("view-{mode}"),
         Hit::ModeArrow => "more-arrow".into(),
         Hit::Sidebar => "sidebar".into(),
-        Hit::SessionMenu => "session".into(),
         Hit::Mode => "more".into(),
         Hit::Plugin(id) => format!("plugin-{id}"),
         Hit::Processes => "processes".into(),
@@ -215,9 +213,6 @@ pub fn frame_id(hit: &Hit) -> Option<String> {
         Hit::Title => return None,
     })
 }
-
-/// The session button's width while it carries a server's mark and the session's name.
-pub const SESSION_W: f32 = 132.;
 
 /// One space's tab: its id, its name, the tile of each pane that holds something, and whether
 /// the window shows it.

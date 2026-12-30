@@ -5999,11 +5999,12 @@ async fn window_commands(run: Run, first_session: Option<String>, id1: String, c
     ensure!(window.update(cx, |c, _, _| (c.win.window_name.clone(), c.window_title()))? == (Some("Desk".into()), "Desk".into()), "Rename Window named it {:?}", window.update(cx, |c, _, _| c.win.window_name.clone())?);
     draw(window, Some(output.join("client-window-named.png")), cx)?;
     window.update(cx, |c, _, _| c.set_window_name(None))?;
-    // Rename Session… from the session menu: a card with the name in a field; Return sends it.
+    // Rename Session…: a card with the name in a field; Return sends it.
     let old_session_name = window.update(cx, |c, _, _| c.layout_lists().0.into_iter().find(|s| Some(s.id.as_str()) == c.session_id()).map(|s| s.name))?.unwrap_or_default();
     window.update(cx, |c, _, _| {
-        c.toggle_title_menu(wheel_gpui::view::TitleMenu::Session);
-        c.run_title_menu("rename-session");
+        if let Some(session) = c.session_id().map(str::to_owned) {
+            c.begin_session_rename(&session);
+        }
     })?;
     ensure!(window.update(cx, |c, _, _| c.name_edit.as_ref().map(|e| e.draft.clone()))? == Some(old_session_name.clone()), "Rename Session… opened no field holding {old_session_name:?}");
     window.update(cx, |c, _, _| { if let Some(e) = c.name_edit.as_mut() { e.draft = "Renamed".into(); } })?;

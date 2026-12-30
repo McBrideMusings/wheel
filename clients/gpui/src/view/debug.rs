@@ -1010,11 +1010,11 @@ impl Client {
                 self.move_view_pin(&mode, pinned, index);
                 None
             }
-            // The session or mode menu: open (`menu=session|mode`), close, or select a row (`item=`).
+            // The mode or agents menu: open (`menu=mode|agents`), close, or select a row (`item=`).
             "/titlemenu" => {
                 match q("action").as_deref() {
                     Some("open") => {
-                        let menu = match q("menu").as_deref() { Some("session") => TitleMenu::Session, Some("mode") => TitleMenu::Mode, Some("agents") => TitleMenu::Agents, _ => return refuse(BAD, "menu is session, mode or agents") };
+                        let menu = match q("menu").as_deref() { Some("mode") => TitleMenu::Mode, Some("agents") => TitleMenu::Agents, _ => return refuse(BAD, "menu is mode or agents") };
                         if self.title_menu != Some(menu) {
                             self.toggle_title_menu(menu);
                         }

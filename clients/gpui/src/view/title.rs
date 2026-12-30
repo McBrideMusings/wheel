@@ -38,7 +38,6 @@ const USAGE_H: f32 = 520.0;
 /// A menu open under a title-row button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitleMenu {
-    Session,
     Mode,
     /// The title's own menu: Rename Space… and Rename Window….
     Title,
@@ -119,43 +118,6 @@ pub fn agent_rows(list: &[wheel_gpui_core::agent_list::ServerAgent], groups: &[c
         });
         std::iter::once(heading).chain(cards).collect::<Vec<_>>()
     }).collect()
-}
-
-/// What the window shows, for the session menu's rows: its server, session, link and sessions.
-pub struct Shown<'a> {
-    pub server: &'a str,
-    pub session: Option<&'a str>,
-    pub up: bool,
-    pub sessions: &'a [Session],
-}
-
-/// The session menu's rows (SessionMenu.swift). With one server: its sessions, New Session,
-/// Rename Session…, Close Session…, then Add Remote Host…. With more, each server's heading and
-/// sessions (`session:<server>:<id>`, disabled while it is down), a New Session row per server,
-/// Rename and Close for the session shown, then Add Remote Host….
-pub fn session_rows(groups: &[crate::directory::Group], shown: &Shown) -> Vec<MenuRow> {
-    let row = |id: String, title: String, enabled: bool, checked: bool, divided: bool| MenuRow { note: None, note_phase: None, mark: None, id, title, enabled, checked, divided, heading: None, icon: None, detail: None };
-    let mut rows = vec![];
-    if groups.len() <= 1 {
-        rows.extend(shown.sessions.iter().map(|s| row(format!("session:{}", s.id), s.name.clone(), true, Some(s.id.as_str()) == shown.session, false)));
-        rows.push(row("new-session".into(), "New Session".into(), shown.up, false, true));
-    } else {
-        for g in groups {
-            let own = g.key == shown.server;
-            let up = if own { shown.up } else { g.up };
-            rows.push(MenuRow { note: None, note_phase: None, mark: None, id: format!("server:{}", g.key), title: g.name.clone(), enabled: false, checked: false, divided: !rows.is_empty(), heading: Some((g.icon().to_owned(), g.color.clone().filter(|_| up))), icon: None, detail: None });
-            let sessions: Vec<(String, String)> = if own { shown.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect() } else { g.sessions.clone() };
-            rows.extend(sessions.into_iter().map(|(id, name)| row(format!("session:{}:{id}", g.key), name, up, own && Some(id.as_str()) == shown.session, false)));
-        }
-        for (i, g) in groups.iter().enumerate() {
-            let up = if g.key == shown.server { shown.up } else { g.up };
-            rows.push(row(format!("new-session:{}", g.key), format!("New Session on {}", g.name), up, false, i == 0));
-        }
-    }
-    rows.push(row("rename-session".into(), "Rename Session…".into(), shown.session.is_some() && shown.up, false, false));
-    rows.push(row("close-session".into(), "Close Session…".into(), shown.session.is_some(), false, false));
-    rows.push(row("add-server".into(), "Add Remote Host…".into(), true, false, true));
-    rows
 }
 
 pub use wheel_plugin_view::symbols::{Symbols, tint};
@@ -271,7 +233,7 @@ impl Client {
             self.cancel_rename();
         }
         // A press on any other control dismisses an open menu, as a press outside a menu does.
-        if !matches!(hit, Hit::SessionMenu | Hit::Mode | Hit::ModeArrow | Hit::Host | Hit::Agents) {
+        if !matches!(hit, Hit::Mode | Hit::ModeArrow | Hit::Host | Hit::Agents) {
             self.close_title_menu();
         }
         match hit {
@@ -285,7 +247,6 @@ impl Client {
                 self.set_mode(&mode);
             }
             Hit::Sidebar => self.toggle_sidebar(),
-            Hit::SessionMenu => self.toggle_title_menu(TitleMenu::Session),
             Hit::Mode | Hit::ModeArrow => self.toggle_title_menu(TitleMenu::Mode),
             Hit::Agents => self.toggle_title_menu(TitleMenu::Agents),
             Hit::Plugin(id) => self.press_plugin(&id.clone()),
@@ -369,7 +330,6 @@ impl Client {
         match menu {
             // The switcher's rows are `switcher_rows`.
             TitleMenu::Switcher => vec![],
-            TitleMenu::Session => session_rows(&crate::directory::groups(), &Shown { server: self.server(), session: self.session_id.as_deref(), up: self.link == Link::Up, sessions: &self.sessions }),
             TitleMenu::Title => vec![
                 MenuRow { note: None, note_phase: None, mark: None, id: "rename-space".into(), title: "Rename Space…".into(), enabled: self.space_id.is_some(), checked: false, divided: false, heading: None, icon: None, detail: None },
                 MenuRow { note: None, note_phase: None, mark: None, id: "rename-window".into(), title: "Rename Window…".into(), enabled: true, checked: false, divided: false, heading: None, icon: None, detail: None },
@@ -402,45 +362,18 @@ impl Client {
             return;
         }
         self.log(format!("title menu: {id}"));
-        if let Some(key) = id.strip_prefix("server:") {
-            self.log(format!("title menu: server {key} heading is not pressable"));
-        } else if let Some(rest) = id.strip_prefix("session:") {
-            match rest.split_once(':') {
-                Some((server, session)) if server != self.server() => crate::directory::ask(crate::directory::Ask::Switch { window: self.window_id.clone(), server: server.to_owned(), session: session.to_owned() }),
-                Some((_, session)) => self.select_session(session),
-                None => self.select_session(rest),
-            }
-        } else if let Some((server, pane)) = id.strip_prefix("agent:").and_then(|r| r.rsplit_once(':')) {
+        if let Some((server, pane)) = id.strip_prefix("agent:").and_then(|r| r.rsplit_once(':')) {
             if let Err(why) = crate::directory::show_pane_of(&self.window_id, server, pane) {
                 self.log(format!("title menu: agent {pane} on {server}: {why}"));
             }
         } else if let Some(space) = id.strip_prefix("space:") {
             self.select_space(space);
-        } else if id == "add-server" {
-            self.begin_add_server();
-        } else if let Some(server) = id.strip_prefix("new-session:").filter(|s| *s != self.server()) {
-            crate::directory::ask(crate::directory::Ask::NewSession { window: self.window_id.clone(), server: server.to_owned() });
         } else if let Some(mode) = id.strip_prefix("mode:") {
             self.set_mode(mode);
-        } else if id == "new-session" || id.strip_prefix("new-session:").is_some() {
-            // The Swift app shows the new session in the focused window once it exists.
-            let taken: Vec<&str> = self.sessions.iter().map(|s| s.name.as_str()).collect();
-            let name = header::session_name(&taken);
-            let req = self.req();
-            self.layout_reqs.insert(req);
-            self.session_show_req = Some(req);
-            let dir = Some(self.new_session_dir());
-            self.send(&ClientMsg::SessionNew { req: Some(req), name, dir });
-        } else if id == "rename-session" && let Some(session) = self.session_id.clone() {
-            self.begin_session_rename(&session);
         } else if id == "rename-window" {
             self.begin_window_rename();
         } else if id == "rename-space" && let Some(space) = self.space_id.clone() {
             self.begin_rename(&space);
-        } else if id == "close-session"
-            && let Some(session) = self.session_id.clone()
-        {
-            self.ask_close_session(&session);
         }
     }
     /// A session this window asked for is listed now: show it.
@@ -637,13 +570,6 @@ impl Client {
                             cx.notify();
                         }));
                 }
-                Hit::SessionMenu if chip.rect.w > header::BUTTON_W => {
-                    // The server's mark in its colour, then the session's name cut at the end.
-                    let mark = tint(chip.tint.as_deref()).unwrap_or(DIM);
-                    el = el.justify_start().gap(px(5.)).px(px(6.)).rounded_md().cursor_pointer().hover(|s| s.bg(rgb(crate::racks::SURFACE_CARD))).text_xs().text_color(rgb(DIM))
-                        .child(div().flex_none().w(px(16.)).flex().justify_center().children(self.symbol(&chip.icon, 13., mark)))
-                        .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(chip.label.clone()));
-                }
                 _ => {
                     let plugin = matches!(chip.hit, Hit::Plugin(_));
                     let colour = if !chip.enabled { crate::racks::TEXT_TERTIARY } else if plugin { tint(chip.tint.as_deref()).unwrap_or(TEXT) } else { DIM };
@@ -701,7 +627,7 @@ impl Client {
             TitleMenu::Agents if sidebar_agents.is_some() => sidebar_agents?,
             // The list opens under More or the arrow.
             TitleMenu::Mode => chips.iter().find(|c| c.hit == Hit::Mode).or_else(|| chips.iter().find(|c| c.hit == Hit::ModeArrow)).map(|c| c.rect)?,
-            _ => chips.into_iter().find(|c| c.hit == match menu { TitleMenu::Session => Hit::SessionMenu, TitleMenu::Title => Hit::Title, TitleMenu::Agents => Hit::Agents, TitleMenu::Switcher | TitleMenu::Mode => Hit::Host })?.rect,
+            _ => chips.into_iter().find(|c| c.hit == match menu { TitleMenu::Title => Hit::Title, TitleMenu::Agents => Hit::Agents, TitleMenu::Switcher | TitleMenu::Mode => Hit::Host })?.rect,
         };
         let agents = menu == TitleMenu::Agents;
         let width = if agents { AGENTS_W } else { MENU_W };
@@ -1163,7 +1089,7 @@ impl Client {
             "strip": self.strip_drawn,
             "strip_line": self.strip_line().map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>()),
             "row": row.chips.iter().map(|c| json!({"id": header::frame_id(&c.hit).unwrap_or_else(|| "title".into()), "label": c.label, "sound": c.sound, "icon": c.icon, "marks": c.marks.iter().map(|t| t.name()).collect::<Vec<_>>(), "badge": c.badge, "tint": c.tint, "enabled": c.enabled, "pressable": c.pressable, "active": c.active, "dot": c.dot, "frame": [c.rect.x, c.rect.y, c.rect.w, c.rect.h]})).collect::<Vec<_>>(),
-            "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Session => "session", TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Agents => "agents", TitleMenu::Switcher => "switcher" },
+            "menu": if self.switcher_open() { self.switcher_json() } else { json!(self.title_menu.map(|m| json!({"kind": match m { TitleMenu::Mode => "mode", TitleMenu::Title => "title", TitleMenu::Agents => "agents", TitleMenu::Switcher => "switcher" },
                 "moving": self.agents_moving.get(), "rows": self.title_menu_placed().map(|(_, rows)| rows.iter().map(|(r, rect)| json!({"note": r.note, "note_phase": r.note_phase.map(|p| format!("{p:?}")), "id": r.id, "title": r.title, "icon": r.icon, "detail": r.detail, "enabled": r.enabled, "checked": r.checked, "heading": r.heading.is_some(), "card_mark": r.mark.map(|m| format!("{m:?}")), "mark": r.heading.as_ref().map(|(icon, color)| json!({"icon": icon, "color": color})), "frame": [rect.x, rect.y, rect.w, rect.h]})).collect::<Vec<_>>()).unwrap_or_default()}))) },
             "mode": self.win.mode,
             "pinned": self.win.pinned,
@@ -1231,37 +1157,6 @@ fn usage_bar_flex(pct: f64, stale: bool, pace: Option<f64>) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn group(key: &str, up: bool, sessions: &[&str]) -> crate::directory::Group {
-        crate::directory::Group { key: key.into(), id: String::new(), name: key.to_uppercase(), icon: String::new(), color: Some("blue".into()), platform: "linux_amd64".into(), up, restart: Default::default(), asked: None, update: None, failed: false, unpaired: false, behind: None, source: String::new(), sessions: sessions.iter().map(|s| (s.to_string(), format!("{s} name"))).collect(), tabs: vec![] }
-    }
-
-    #[test]
-    fn one_server_lists_todays_rows_then_add_server() {
-        let sessions = vec![Session { id: "s1".into(), name: "One".into(), spaces: vec![] }, Session { id: "s2".into(), name: "Two".into(), spaces: vec![] }];
-        let rows = session_rows(&[group("local", true, &["s1", "s2"])], &Shown { server: "local", session: Some("s2"), up: true, sessions: &sessions });
-        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, ["session:s1", "session:s2", "new-session", "rename-session", "close-session", "add-server"]);
-        assert!(rows[1].checked && !rows[0].checked);
-        assert!(rows.iter().all(|r| r.heading.is_none()), "no heading and no mark with one server");
-    }
-
-    #[test]
-    fn two_servers_group_by_server_and_disable_a_down_ones_rows() {
-        let sessions = vec![Session { id: "s1".into(), name: "Fresh".into(), spaces: vec![] }];
-        let groups = [group("local", true, &["stale"]), group("b", false, &["t1"])];
-        let rows = session_rows(&groups, &Shown { server: "local", session: Some("s1"), up: true, sessions: &sessions });
-        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, ["server:local", "session:local:s1", "server:b", "session:b:t1", "new-session:local", "new-session:b", "rename-session", "close-session", "add-server"]);
-        let row = |id: &str| rows.iter().find(|r| r.id == id).unwrap();
-        assert_eq!(row("session:local:s1").title, "Fresh", "the window's own server lists the sessions it holds");
-        assert!(row("session:local:s1").checked && row("session:local:s1").enabled);
-        assert!(!row("session:b:t1").enabled && !row("new-session:b").enabled, "a down server's rows are disabled");
-        assert!(row("server:local").heading.as_ref().is_some_and(|h| h.0 == "server.rack" && h.1.as_deref() == Some("blue")));
-        assert!(row("server:b").heading.as_ref().is_some_and(|h| h.1.is_none()), "a down server's mark is dimmed");
-        assert!(!row("server:b").enabled);
-        assert_eq!(row("new-session:b").title, "New Session on B");
-    }
 
     #[test]
     fn tint_spells_grey_two_ways_and_ignores_unknown_names() {
