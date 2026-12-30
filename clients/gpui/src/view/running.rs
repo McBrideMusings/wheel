@@ -171,7 +171,7 @@ impl Client {
             "rows": wheel_chat::steps::step_rows(&list, open).iter().enumerate().map(|(i, r)| json!({"text": r.text, "mark": format!("{:?}", r.mark).to_lowercase(),
                 "drawn": self.control_bounds(agent, &format!("step:{i}")).is_some()})).collect::<Vec<_>>()}));
         json!({"steps": steps, "subagents": subagents, "more": running::more_text(&strip_tasks(&footer.tasks, listed), state.all), "all_rows": state.all, "more_drawn": self.control_bounds(agent, "task-more").is_some(),
-            "background_text": crate::footer::background_text(footer), "branch": footer.branch, "tasks": tasks, "full_task": state.full, "marks": marks, "ticking": self.redraw_due.is_some(),
+            "background_text": crate::footer::background_text(footer), "branch": footer.branch, "tasks": tasks, "full_task": state.full, "marks": marks, "ticking": self.task_clock.is_some(),
             "full_view_drawn": state.full.as_ref().is_some_and(|task| self.control_bounds(agent, &format!("task-close:{task}")).is_some())})
     }
 
