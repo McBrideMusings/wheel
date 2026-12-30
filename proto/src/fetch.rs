@@ -398,7 +398,7 @@ pub fn stop_pair() -> (Stop, Stopped) {
 }
 
 /// The connections of page requests and blocking requests, kept after a reply for the next one:
-/// opening one costs two round trips and takes one of wheeld's places, and a video asks hundreds of
+/// opening one costs two round trips, and a video asks hundreds of
 /// times over. They live on a runtime of their own, which drives them between requests.
 static IDLE: std::sync::Mutex<Vec<Idle>> = std::sync::Mutex::new(Vec::new());
 
