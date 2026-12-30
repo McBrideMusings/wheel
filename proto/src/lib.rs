@@ -1084,6 +1084,16 @@ pub enum ClientMsg {
         agent: String,
         text: String,
     },
+    /// Give the coding agent in terminal pane `agent` a message once the person has nothing half
+    /// typed there: held from their first key until Return sends it or they delete it, and while
+    /// the agent waits on them. Replies `agent_typed` when it is in, or an error when no coding
+    /// agent runs there (any more). Dropped, with nothing typed, when this connection closes first.
+    AgentSendHeld {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        req: Option<u64>,
+        agent: String,
+        text: String,
+    },
     /// Put a card in an agent's transcript: `pane`, an id in any space, or `artifact`, a name
     /// looked for in the agent's space's project and then the machine's. Exactly one is set. The
     /// card arrives as a `card` agent event, in the turn running or between turns. Replies `ok`;
@@ -3147,7 +3157,7 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         context: Option<ContextUse>,
     },
-    /// The answer to `agent_send` to a terminal pane's agent: the message was pasted into its
+    /// The answer to `agent_send` and `agent_send_held` to a terminal pane's agent: the message was pasted into its
     /// composer and submitted. `queued` is true when the agent's hooks said it was mid-turn, so
     /// the message waits behind that turn.
     AgentTyped {

@@ -119,7 +119,7 @@ snapshot-deploy-linux:
 	bash $(ROOT)/tools/linux-server.sh pages
 	bash $(ROOT)/tools/linux-server.sh plugins
 
-deploy-linux-plugins: ## Copy this checkout's plugins (kennel, statusline) to each Linux host and link them there
+deploy-linux-plugins: ## Copy this checkout's plugins (kennel, statusline, swarmchat) to each Linux host, link them there and install swarmchat's command and hooks
 	bash $(ROOT)/tools/linux-server.sh plugins
 
 add-linux-host: ## Put Wheel on a new Linux host over ssh (HOST=user@box): deploy and start wheeld there, give it this checkout's plugins, list it in the CLI and the Mac app

@@ -213,6 +213,29 @@ struct Start {
     kept: Kept,
 }
 
+/// What the person has typed into a terminal and not sent.
+#[derive(Default)]
+struct Typing {
+    draft: crate::draft::Draft,
+    /// Some while a message is being pasted and submitted: what the person types meanwhile, which
+    /// goes in after it.
+    behind: Option<std::collections::VecDeque<Vec<u8>>>,
+    /// That message is in the composer and not submitted.
+    pasted: bool,
+}
+
+impl Typing {
+    fn keep(&mut self, bytes: &[u8]) -> bool {
+        match &mut self.behind {
+            Some(behind) if !behind.is_empty() || self.draft.typing(bytes) => {
+                behind.push_back(bytes.to_vec());
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 /// What a terminal an earlier wheeld ran carries over besides its screen.
 #[derive(Default)]
 struct Kept {
@@ -220,6 +243,7 @@ struct Kept {
     exited: Option<Option<u32>>,
     job_seen: bool,
     records: crate::program_status::Records,
+    draft: crate::draft::Draft,
     started: Option<std::time::Instant>,
 }
 
@@ -239,6 +263,9 @@ pub(crate) struct Frozen {
     pub job_seen: bool,
     pub age_ms: u64,
     pub records: crate::program_status::Records,
+    /// Whether the person may have a draft there; None from a wheeld that kept no track of it.
+    #[serde(default)]
+    pub draft: Option<bool>,
     /// `ghostty_vt::snapshot::encode` of the screen, base64.
     pub screen: String,
 }
@@ -264,6 +291,11 @@ pub struct Term {
     title: Mutex<Option<String>>,
     /// What the terminal's programs reported about themselves, in band.
     status: Mutex<crate::program_status::Records>,
+    typing: Mutex<Typing>,
+    /// An earlier wheeld started it.
+    adopted: bool,
+    /// Told when the person's draft is gone.
+    pub(crate) draft_gone: tokio::sync::Notify,
     on_status: OnStatus,
     reader: ReaderStop,
 }
@@ -398,6 +430,10 @@ impl Term {
                     exited: frozen.exited,
                     job_seen: frozen.job_seen,
                     records: frozen.records,
+                    draft: match frozen.draft {
+                        Some(false) => Default::default(),
+                        _ => crate::draft::Draft::unknown(),
+                    },
                     started: Some(started),
                 },
             },
@@ -424,10 +460,13 @@ impl Term {
             screen,
             exited: AtomicBool::new(kept.exited.is_some()),
             end: Mutex::new(kept.exited.map(|code| TermEnd { how: TermEndHow::Exited, code, signal: None })),
+            adopted: kept.started.is_some(),
             started: kept.started.unwrap_or_else(std::time::Instant::now),
             job_seen: AtomicBool::new(kept.job_seen),
             title: Mutex::new(kept.title.clone()),
             status: Mutex::new(kept.records),
+            typing: Mutex::new(Typing { draft: kept.draft, ..Typing::default() }),
+            draft_gone: tokio::sync::Notify::new(),
             on_status,
             reader: ReaderStop::default(),
         });
@@ -569,6 +608,11 @@ impl Term {
             .recv()
             .map_err(|_| anyhow::anyhow!("terminal {}'s screen thread is gone", self.id))?;
         let screen = screen.map_err(|e| anyhow::anyhow!("encode the screen: {e:?}"))?;
+        // A message half in is in doubt too.
+        let draft = {
+            let typing = self.typing.lock().unwrap();
+            typing.behind.is_some() || typing.draft.held()
+        };
         let master = self.master.lock().unwrap();
         let fd = master
             .as_raw_fd()
@@ -586,6 +630,7 @@ impl Term {
             job_seen: self.job_seen(),
             age_ms: u64::try_from(self.age().as_millis()).unwrap_or(u64::MAX),
             records: std::mem::take(&mut *self.status.lock().unwrap()),
+            draft: Some(draft),
             screen: base64::engine::general_purpose::STANDARD.encode(&screen),
         })
     }
@@ -699,6 +744,90 @@ impl Term {
         self.input
             .send(bytes)
             .map_err(|_| anyhow::anyhow!("terminal {} no longer accepts input", self.id))
+    }
+
+    /// Keep `bytes` for after the message being pasted, when one is and they hold a key.
+    pub(crate) fn typed_behind(&self, bytes: &[u8]) -> bool {
+        self.typing.lock().unwrap().keep(bytes)
+    }
+
+    /// Input a client sent, which the person may have typed. `kept`: it comes from
+    /// [`Term::typed_since`].
+    pub(crate) fn write_typed(&self, bytes: Vec<u8>, doing: crate::draft::Doing, kept: bool) -> Result<()> {
+        let scene = crate::draft::Scene {
+            doing,
+            cols: self.info().cols,
+            codex: &|| self.foreground().and_then(crate::resume::harness_of) == Some(crate::resume::Harness::Codex),
+            // An agent can be the terminal's own process, with no shell under it.
+            shell: &|| self.at_prompt() && self.pid.and_then(crate::resume::harness_of).is_none(),
+        };
+        // Written under the lock, so a held send that finds no draft pastes before the next key.
+        let mut typing = self.typing.lock().unwrap();
+        if !kept && typing.keep(&bytes) {
+            return Ok(());
+        }
+        typing.draft.take(&bytes, std::time::Instant::now(), &scene);
+        let sent = self.write(bytes);
+        self.tell_draft(typing);
+        sent
+    }
+
+    fn tell_draft(&self, typing: std::sync::MutexGuard<Typing>) {
+        let held = typing.draft.held();
+        drop(typing);
+        if !held {
+            self.draft_gone.notify_waiters();
+        }
+    }
+
+    /// The agent's hooks reported a turn's start, `first` when they had reported nothing yet.
+    pub(crate) fn turn_started(&self, first: bool) {
+        // After a wheeld restart the first report can come from the middle of a turn.
+        if first && self.adopted {
+            return;
+        }
+        let mut typing = self.typing.lock().unwrap();
+        typing.draft.turn_started(std::time::Instant::now());
+        self.tell_draft(typing);
+    }
+
+    pub(crate) fn prompted(&self) {
+        self.typing.lock().unwrap().draft.prompted();
+    }
+
+    /// Paste a message, and keep what the person types from here on for [`Term::typed_since`].
+    /// Ok(false), with nothing written, when they have a draft and `hold` is set.
+    pub(crate) fn paste_message(&self, paste: Vec<u8>, hold: bool) -> Result<bool> {
+        let mut typing = self.typing.lock().unwrap();
+        if hold && typing.draft.held() {
+            return Ok(false);
+        }
+        self.write(paste)?;
+        typing.behind = Some(Default::default());
+        typing.pasted = true;
+        Ok(true)
+    }
+
+    /// Submit the pasted message.
+    pub(crate) fn submit_message(&self, key: Vec<u8>) -> Result<()> {
+        let mut typing = self.typing.lock().unwrap();
+        typing.draft.submitted();
+        typing.pasted = false;
+        self.write(key)
+    }
+
+    /// The next of what the person typed while a message went in; None once there is no more, and
+    /// their keys go straight in again.
+    pub(crate) fn typed_since(&self) -> Option<Vec<u8>> {
+        let mut typing = self.typing.lock().unwrap();
+        if std::mem::take(&mut typing.pasted) {
+            typing.draft = crate::draft::Draft::unknown();
+        }
+        let next = typing.behind.as_mut().and_then(|b| b.pop_front());
+        if next.is_none() {
+            typing.behind = None;
+        }
+        next
     }
 
     /// Type `line` into the shell and press Return, as a person typing it at the prompt: the shell

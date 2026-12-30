@@ -1754,6 +1754,11 @@ enum AgentCommand {
         /// Seconds to wait for the reply to finish (0 to 3600).
         #[arg(long, default_value_t = 300.0, value_parser = parse_timeout)]
         timeout: f64,
+        /// For an agent in a terminal pane: wait while the person has something half typed there,
+        /// or the agent waits on them, and send once neither is so, however long that takes. A
+        /// chat agent's composer is apart from its messages, so there it changes nothing.
+        #[arg(long)]
+        hold: bool,
     },
     /// Print an agent's conversation so far.
     Read {
@@ -4077,6 +4082,7 @@ async fn agent_send(
     agent: String,
     text: String,
     timeout: f64,
+    hold: bool,
 ) -> Result<(), Fail> {
     let req = conn.req();
     // The daemon resolves a pane id to its agent, and events carry the agent's name.
@@ -4095,9 +4101,12 @@ async fn agent_send(
         // the reply shows in that pane, never here.
         ServerMsg::AgentInTerminal { pane, .. } => {
             let req = conn.req();
-            let ServerMsg::AgentTyped { pane, agent, queued, .. } = conn
-                .call(ClientMsg::AgentSend { req: Some(req), agent: pane, text }, req)
-                .await?
+            let sent = match hold {
+                // The person may leave a draft for as long as they like.
+                true => conn.call_within(ClientMsg::AgentSendHeld { req: Some(req), agent: pane, text }, req, Duration::from_secs(u32::MAX.into())).await?,
+                false => conn.call(ClientMsg::AgentSend { req: Some(req), agent: pane, text }, req).await?,
+            };
+            let ServerMsg::AgentTyped { pane, agent, queued, .. } = sent
             else {
                 return Err(Fail::Other("unexpected reply to agent_send".into()));
             };
@@ -8650,7 +8659,8 @@ async fn run() -> ExitCode {
                 agent,
                 text,
                 timeout,
-            }) => agent_send(&mut conn, agent, text, timeout).await,
+                hold,
+            }) => agent_send(&mut conn, agent, text, timeout, hold).await,
             Command::Agent(AgentCommand::Read { agent, json }) => {
                 agent_read(&mut conn, agent, json).await
             }

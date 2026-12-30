@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""SwarmChat's own command, signed in as the agent of the Wheel pane it runs in."""
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+import swarmchat_app  # noqa: E402
+
+pane = os.environ.get("WHEEL_PANE")
+helping = len(sys.argv) == 1 or {"-h", "--help", "--version"} & set(sys.argv[1:])
+if pane and not helping and not os.environ.get("SWARMCHAT_TOKEN"):
+    login = subprocess.run(["wheel", "plugin", "action", pane, "swarmchat.login"], capture_output=True, text=True)
+    if login.returncode:
+        sys.exit("swarmchat: " + login.stderr.strip())
+    login = json.loads(login.stdout)
+    os.environ.update(SWARMCHAT_SERVER=login["server"], SWARMCHAT_TOKEN=login["token"])
+os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [swarmchat_app.FOLDER, os.environ.get("PYTHONPATH")]))
+os.execv(sys.executable, [sys.executable, "-m", "swarmchat", *sys.argv[1:]])

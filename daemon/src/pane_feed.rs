@@ -442,7 +442,7 @@ async fn input(
         tracing::info!(pane, id = feed.id, events = events.len(), "feed input to a terminal");
         return match terminal_bytes(&events) {
             Err(why) => (StatusCode::CONFLICT, why).into_response(),
-            Ok(bytes) => match term.write(bytes) {
+            Ok(bytes) => match state.person_typed(&term, bytes, matches!(caller, Caller::Child(_))) {
                 Ok(()) => StatusCode::NO_CONTENT.into_response(),
                 Err(error) => (StatusCode::CONFLICT, error.to_string()).into_response(),
             },

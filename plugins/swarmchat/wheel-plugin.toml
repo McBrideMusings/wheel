@@ -1,0 +1,15 @@
+[plugin]
+id = "swarmchat"
+version = "0.1.0"
+icon = "messages-square"
+
+# Starts on an agent's first hook or `swarmchat` command, with no pane open, and then stays up.
+[backend]
+command = "exec python3 backend.py"
+restart = "always"
+watch = ["backend.py", "swarmchat_app.py"]
+needs = ["store"]
+
+# Called by hook.py and bin/swarmchat, which agents have on their PATH.
+[agent]
+actions = ["unread", "login"]

@@ -3142,6 +3142,14 @@ impl AppState {
         }
         let new = crate::server::Report { status, reason };
         let old = self.reports.lock().unwrap().insert(term.clone(), new.clone());
+        if let Some(term) = self.term(&term) {
+            use wheel_proto::ReportedStatus::{Idle, NeedsYou, Working};
+            match (old.as_ref().map(|r| r.status), status) {
+                (before @ (None | Some(Idle)), Working) => term.turn_started(before.is_none()),
+                (_, NeedsYou) => term.prompted(),
+                _ => {}
+            }
+        }
         if old.as_ref() != Some(&new) {
             // The reason can quote a command, token and all, so only its length goes in the info line.
             let reason_chars = new.reason.as_ref().map(|r| r.chars().count());
@@ -3166,7 +3174,8 @@ impl AppState {
         let mut reports = self.reports.lock().unwrap();
         let next = match (reports.get(term).map(|r| r.status), bytes) {
             (Some(NeedsYou), b) if b.iter().any(|b| matches!(b, b'\r' | b'\n')) => Working,
-            (Some(Working | NeedsYou), [0x1b | 0x03]) => Idle,
+            // As a byte, or as the kitty protocol spells them.
+            (Some(Working | NeedsYou), [0x1b | 0x03] | b"\x1b[27u" | b"\x1b[99;5u") => Idle,
             _ => return,
         };
         reports.insert(

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use wheel_proto::{ContextUse, PaneKind, ReportedStatus};
 
+use crate::draft::Doing;
 use crate::pty::Term;
 use crate::resume::Harness;
 use crate::server::AppState;
@@ -90,11 +91,83 @@ impl AppState {
         self.reports.lock().unwrap().get(term_id).map(|r| r.status)
     }
 
+    /// Bytes a client sent to `term`: the person's keys, or what their terminal answers by itself.
+    pub(crate) fn person_typed(&self, term: &Term, bytes: Vec<u8>, child: bool) -> anyhow::Result<()> {
+        match term.typed_behind(&bytes) {
+            true => Ok(()),
+            false => self.type_keys(term, bytes, child, false),
+        }
+    }
+
+    fn type_keys(&self, term: &Term, bytes: Vec<u8>, child: bool, kept: bool) -> anyhow::Result<()> {
+        let doing = match self.term_agent_status(&term.id) {
+            Some(ReportedStatus::Idle) => Doing::Idle,
+            Some(ReportedStatus::Working) => Doing::Working,
+            Some(ReportedStatus::NeedsYou) => Doing::Asking,
+            None => Doing::Unknown,
+        };
+        if !child && crate::tokens::answers_a_prompt(&bytes) {
+            self.waiting.remove(&term.id);
+        }
+        self.term_input_answers_prompt(&term.id, &bytes);
+        term.write_typed(bytes, doing, kept)
+    }
+
     /// Paste `text` into the agent's composer and submit it. Ok(true) when the agent was mid-turn,
     /// so the message is queued behind that turn.
     pub(crate) async fn term_agent_send(&self, found: &TermAgentRef, text: &str, by_child: bool) -> Result<bool, String> {
+        self.type_message(found, text, by_child, false).await.map(|queued| queued.unwrap_or_default())
+    }
+
+    /// [`AppState::term_agent_send`] to terminal pane `target`, held while the person may have a
+    /// draft in its composer or the agent waits on them, and sent once neither is so. None when
+    /// `gone` ends first, and nothing was typed.
+    pub(crate) async fn term_agent_send_held(
+        &self,
+        target: &str,
+        text: &str,
+        by_child: bool,
+        gone: impl std::future::Future<Output = ()>,
+    ) -> Result<Option<(TermAgentRef, bool)>, String> {
+        tokio::pin!(gone);
+        let mut told = false;
+        loop {
+            let found = self
+                .terminal_agent(target)
+                .ok_or_else(|| format!("{target} is not a terminal pane; `agent_send` reaches a chat agent"))??;
+            let mut global = self.global.subscribe();
+            let term = found.term.clone();
+            let draft_gone = term.draft_gone.notified();
+            tokio::pin!(draft_gone);
+            draft_gone.as_mut().enable();
+            if let Some(queued) = self.type_message(&found, text, by_child, true).await? {
+                return Ok(Some((found, queued)));
+            }
+            if !std::mem::replace(&mut told, true) {
+                tracing::info!(pane = %found.pane, term = %found.term_id, status = ?self.term_agent_status(&found.term_id), "agent send held");
+            }
+            // Its status or its pane may change, or the agent may quit: look again.
+            tokio::select! {
+                () = &mut gone => {
+                    tracing::info!(pane = %found.pane, term = %found.term_id, "held agent send dropped: its sender left or wheeld is stopping");
+                    return Ok(None);
+                }
+                () = &mut draft_gone => {}
+                _ = global.recv() => {}
+            }
+        }
+    }
+
+    /// None, with nothing typed, when `hold` is set and the person may have a draft there or the
+    /// agent waits on them.
+    async fn type_message(&self, found: &TermAgentRef, text: &str, by_child: bool, hold: bool) -> Result<Option<bool>, String> {
+        // Held from the paste to the submit key, so a second send's paste never lands between them.
+        let _typing = TYPING.lock().await;
         let status = self.term_agent_status(&found.term_id);
         if status == Some(ReportedStatus::NeedsYou) || (by_child && self.child_typing_refusal(&found.term_id).is_some()) {
+            if hold {
+                return Ok(None);
+            }
             return Err(format!(
                 "{}'s {} waits on a permission prompt, and typed text would answer it; answer it in the pane, then send again",
                 found.pane,
@@ -105,11 +178,13 @@ impl AppState {
         if !by_child {
             self.waiting.remove(&found.term_id);
         }
-        // Held from the paste to the submit key, so a second send's paste never lands between them.
-        let _typing = TYPING.lock().await;
-        found.term.write(paste).map_err(|e| e.to_string())?;
+        if !found.term.paste_message(paste, hold).map_err(|e| e.to_string())? {
+            return Ok(None);
+        }
+        // Dropped at the end, or when whoever sends is cut off between here and there.
+        let _after = After { state: self, term: &found.term };
         tokio::time::sleep(crate::submit::ENTER_DELAY).await;
-        found.term.write(submit.to_vec()).map_err(|e| e.to_string())?;
+        let submitted = found.term.submit_message(submit.to_vec()).map_err(|e| e.to_string());
         let queued = status == Some(ReportedStatus::Working);
         // The agent's own hook says so a moment later; marking it now keeps an `agent wait` sent
         // right after from reading the idle it reported before this message. Only for an agent whose
@@ -121,8 +196,11 @@ impl AppState {
             );
             self.refresh_statuses();
         }
+        // Apart from the submit key, or a TUI reads the two as one paste.
+        tokio::time::sleep(crate::submit::ENTER_DELAY).await;
+        submitted?;
         tracing::info!(pane = %found.pane, term = %found.term_id, agent = found.harness.name(), ?status, queued, chars = text.len(), "agent send typed into a terminal agent");
-        Ok(queued)
+        Ok(Some(queued))
     }
 
     /// Wait until the agent's hooks report it idle, up to `timeout`; the status last seen and
@@ -154,6 +232,21 @@ impl AppState {
     }
 }
 
+/// Lets what the person typed while a message went in follow it, and their next keys straight in.
+struct After<'a> {
+    state: &'a AppState,
+    term: &'a Term,
+}
+
+impl Drop for After<'_> {
+    fn drop(&mut self) {
+        while let Some(bytes) = self.term.typed_since() {
+            // As a child's: a key pressed before this turn answers none of its prompts.
+            let _ = self.state.type_keys(self.term, bytes, true, true);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +268,39 @@ mod tests {
         let (paste, _) = keystrokes(Harness::Codex, "x\x1b[201~y").unwrap();
         assert_eq!(paste, b"\x1b[200~xy\x1b[201~");
         assert!(keystrokes(Harness::Codex, " \n ").is_err());
+    }
+
+    /// A send whose caller goes away between the paste and the submit key (a page's Send, when its
+    /// request is dropped) leaves the keyboard working and what is in the composer unsent.
+    #[tokio::test]
+    async fn a_send_cut_off_half_way_lets_the_next_keys_through() {
+        use std::io::Read as _;
+        use std::os::fd::FromRawFd as _;
+        let base = crate::test_support::scratch();
+        let state = AppState::new("/dev/null".into(), "t".into(), base.join("inst"), "/bin/false".into());
+        let (mut master, mut slave) = (0, 0);
+        // SAFETY: openpty fills in two new descriptors, each owned once below.
+        let mut agent = unsafe {
+            assert_eq!(libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), 0);
+            let mut raw = std::mem::zeroed();
+            libc::tcgetattr(slave, &mut raw);
+            libc::cfmakeraw(&mut raw);
+            libc::tcsetattr(slave, libc::TCSANOW, &raw);
+            std::fs::File::from_raw_fd(slave)
+        };
+        let frozen = serde_json::json!({
+            "id": "t1", "fd": master, "pid": null, "cwd": "/", "cols": 80, "rows": 24, "title": null, "exited": null,
+            "job_seen": false, "age_ms": 0, "records": crate::program_status::Records::default(), "draft": false, "screen": "",
+        });
+        let term = Term::adopt(serde_json::from_value(frozen).unwrap(), (Box::new(|_| {}), Box::new(|| {}))).unwrap();
+        let found = TermAgentRef { pane: "p1".into(), term_id: "t1".into(), term: term.clone(), harness: Harness::Claude, context: None };
+
+        let cut = tokio::time::timeout(crate::submit::ENTER_DELAY / 4, state.type_message(&found, "note", false, true)).await;
+        assert!(cut.is_err(), "cut off before the submit key");
+        state.person_typed(&term, b"x".to_vec(), false).unwrap();
+        let mut read = [0; 17];
+        agent.read_exact(&mut read).unwrap();
+        assert_eq!(&read, b"\x1b[200~note\x1b[201~x");
+        assert_eq!(state.type_message(&found, "again", false, true).await, Ok(None), "the note still there is not sent");
     }
 }

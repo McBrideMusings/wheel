@@ -2545,6 +2545,31 @@ async fn handle(
             });
             None
         }
+        ClientMsg::AgentSendHeld { req, agent, text } => {
+            tracing::info!(%peer, %agent, chars = text.len(), "agent send to a terminal pane, held for a draft");
+            let (state, out) = (state.clone(), out.clone());
+            let by_child = matches!(caller, Caller::Child(_));
+            let mut stopping = state.stopping.subscribe();
+            tokio::spawn(async move {
+                let gone = async {
+                    tokio::select! {
+                        () = out.closed() => {}
+                        _ = stopping.recv() => {}
+                    }
+                };
+                let reply = match state.term_agent_send_held(&agent, &text, by_child, gone).await {
+                    Ok(Some((found, queued))) => {
+                        req.map(|req| ServerMsg::AgentTyped { req, pane: found.pane, agent: found.harness.name().to_string(), queued })
+                    }
+                    Ok(None) => None,
+                    Err(message) => Some(failed(req, message)),
+                };
+                if let Some(reply) = reply {
+                    let _ = out.send(reply).await;
+                }
+            });
+            None
+        }
         ClientMsg::AgentSend { req, agent, text } => {
             // Sized, never the text: a prompt can quote anything.
             tracing::info!(%peer, %agent, chars = text.len(), "agent send");

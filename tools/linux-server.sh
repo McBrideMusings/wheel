@@ -22,9 +22,10 @@
 #                             and ~/.local/bin/wheel to `current`, so a Mac's ssh route finds `wheel`
 #   linux-server.sh pages     copy this Mac's page files (~/.wheel/page-files, what pages load from
 #                             `.wheel/`) to the host's, over what is there
-#   linux-server.sh plugins   give the host this checkout's own plugins (plugins/kennel, plugins/statusline):
+#   linux-server.sh plugins   give the host this checkout's own plugins (kennel, statusline, swarmchat in plugins/):
 #                             copied to ~/.local/share/<instance>/plugins/wheel/, linked from the host's
-#                             ~/.wheel/plugins/<id>, and a backend running there is restarted
+#                             ~/.wheel/plugins/<id>; swarmchat's install.py puts its command and hooks on the
+#                             host, and a backend running there is restarted
 # The Linux programs are compiled on WHEEL_BUILD_HOST (an ssh destination of a Linux machine with
 # cargo-zigbuild), never on this Mac: `deploy` pushes this checkout's HEAD to a repo of its own there
 # (~/.cache/wheel-linux-build), builds it, and stages the result on the host.
@@ -162,7 +163,7 @@ if [ "$STEP" = pages ]; then
 fi
 
 if [ "$STEP" = plugins ]; then
-  PLUGINS=(kennel statusline)
+  PLUGINS=(kennel statusline swarmchat)
   STAGING="$(mktemp -d)"
   trap 'rm -rf "$STAGING"' EXIT
   git -C "$ROOT" archive HEAD "${PLUGINS[@]/#/plugins/}" | tar -x -C "$STAGING"
@@ -193,6 +194,7 @@ EOF
   report="$(remote "$link" "$LISTEN" "${PLUGINS[@]}" </dev/null)" || fail "linking the plugins on the host failed"
   for u in $(sed -n 's/^unlinked=//p' <<<"$report"); do say "unlinked $u, which this checkout no longer has"; done
   for k in $(sed -n 's/^kept=//p' <<<"$report"); do say "left $k alone: the host's ~/.wheel/plugins/$k is a folder, not a link this deploy made"; done
+  out="$(remote 'PATH="$HOME/.local/bin:$PATH" python3 "$HOME/.wheel/plugins/swarmchat/install.py"' </dev/null 2>&1)" || fail "swarmchat's install.py failed on the host: $out"
   # A backend already running keeps its old binary until restarted; one never started starts on first use.
   cli='"$HOME/.local/share/$1/server/current/wheel" --url "ws://$2/ws" --token-file "$HOME/.local/share/$1/token"'
   listing="$(remote "$cli plugin ls --json" "$LISTEN" </dev/null)" || fail "wheel plugin ls failed on the host"

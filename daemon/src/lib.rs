@@ -26,6 +26,7 @@ mod codex;
 mod console;
 mod devices;
 mod dirs;
+mod draft;
 mod files;
 mod fs_pane;
 mod guidance;
